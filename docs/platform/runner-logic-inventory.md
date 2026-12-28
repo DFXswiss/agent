@@ -1042,7 +1042,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: choose, fallback, local-state, policy-check
-  - Where: `src/agent_runner/model/selection.py` `choose_model` (88), `platform_env` (94); `src/agent_runner/model/access.py` `serves` (474), `refusal` (483); `src/agent_runner/model/catalog.py` `load_catalog` (204); `src/agent_runner/model/provision.py` `platform_credential` (99), `_models` (118)
+  - Where: `src/agent_runner/model/selection.py` `choose_model` (88), `platform_env` (94); `src/agent_runner/model/access.py` `serves` (474), `refusal` (483); `src/agent_runner/model/catalog.py` `load_catalog` (202); `src/agent_runner/model/provision.py` `platform_credential` (99), `_models` (118)
   - Decides: the owner's model when the device's catalog allows it for the access kind, else silently the kind's default; the allowed models, context limits and provider allow-list given to the gateway.
   - Package: WP-21
 - ID: MQ-31

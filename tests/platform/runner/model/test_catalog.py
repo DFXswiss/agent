@@ -92,13 +92,11 @@ def test_a_long_request_is_priced_as_a_whole_by_the_long_context_price(
 
 
 def test_the_second_programs_models_are_priced_and_allowed_for_no_access() -> None:
-    """Their entries only value the use: no access allows them, so the entries open and choose nothing; and no model an
-    access allows has a price step, because the relay's runs price summed counts (`relay.runs.Runs.cost`)."""
+    """Their entries only value the use: no access allows them, so the entries open and choose nothing."""
     catalog = load_catalog(None)
     allowed = {model for policy in catalog.access.values() for model in policy.allowed}
     assert not {CODEX, ASTRA} & allowed
     assert set(catalog.models) - allowed == {CODEX, ASTRA}
-    assert [model for model in sorted(allowed) if catalog.models[model].long_context is not None] == []
     assert all(info.price is not None for info in catalog.models.values())
 
 
@@ -153,6 +151,7 @@ def _price(**values: object) -> Callable[[dict[str, Any]], None]:
         (_broken(lambda d: d["models"][ASTRA]["long_context_price"].update(input=-1)), "models"),
         (_broken(lambda d: d["models"][ASTRA]["long_context_price"].update(extra=1)), "models"),
         (_broken(lambda d: d["models"][ASTRA].pop("price_per_mtok")), "models"),  # a step without its ordinary price
+        (_broken(lambda d: d["models"][ASTRA].update(long_context_price=None)), "models"),  # absent is not null
         (_broken(lambda d: d["access"].pop("api_key")), "access/api_key"),
         (_broken(lambda d: d["access"]["platform"].__setitem__("allowed", "x")), "access/platform"),
         (_broken(lambda d: d["access"]["platform"].__setitem__("default", PRO + "x")), "access/platform"),
