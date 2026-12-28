@@ -492,6 +492,25 @@ def test_a_write_that_leaves_the_own_login_alone_says_so_where_the_hub_knows_it(
         assert account.bodies == [said]
 
 
+def test_a_write_over_one_state_alone_goes_without_its_signature_to_an_older_hub() -> None:
+    known = {"record": login(), "expected_version": 3}
+    put = {**known, "expected_sig": "a-b_c"}
+    account = at({("PUT", BY_ID): {"version": 4}})
+    assert sublist.store(account, RECORD, put) == {"version": 4}
+    assert account.bodies == [put]
+
+    class Before(Account):
+        def call(self, method: str, path: str, body: Any = None) -> Json:
+            answer = super().call(method, path, body)
+            if "expected_sig" in body:
+                raise refused("request_invalid", {"pointers": [""]})
+            return answer
+
+    older = cast(Any, Before({("PUT", BY_ID): {"version": 4}}))
+    assert sublist.store(older, RECORD, put) == {"version": 4}
+    assert older.bodies == [put, known]
+
+
 def test_a_removal_names_the_kind_the_hub_names() -> None:
     kind = PROGRAM_KIND
     assert sublist.discard(at({("DELETE", BY_ID): {"kind": kind}}), RECORD) == kind
@@ -499,6 +518,17 @@ def test_a_removal_names_the_kind_the_hub_names() -> None:
     assert sublist.discard(at({("DELETE", BY_ID): GONE}), RECORD) is None
     with pytest.raises(PlatformError):
         sublist.discard(at({("DELETE", BY_ID): refused("forbidden")}), RECORD)
+
+
+def test_a_removal_of_one_state_alone_names_its_version_and_signature() -> None:
+    record = {"header": {"version": 3}, "sig": "a-b_c"}
+    assert sublist.seen(record) == (3, "a-b_c")
+    for malformed in (None, {}, {"header": {"version": 3}}, {"header": {"version": "3"}, "sig": "s"}):
+        assert sublist.seen(malformed) is None
+    path = ("DELETE", f"{BY_ID}?version=3&sig=a-b_c")
+    account = at({path: {"kind": PROGRAM_KIND}})
+    assert sublist.discard(account, RECORD, only=(3, "a-b_c")) == PROGRAM_KIND
+    assert account.calls == [path]
 
 
 def test_a_hub_that_removes_by_the_kind_alone_is_asked_for_no_removal() -> None:
