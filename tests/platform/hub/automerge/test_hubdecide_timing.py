@@ -68,8 +68,9 @@ WHERE ct.org_id = %(org)s AND ct.number %% 4 = 0
 """
 """Every link of a finished pull request holds an attempt handed to the executor whose request is still open (none is
 written, as for a request that waits): `_LINKS_OF` probes each for its ended request (`hubdecide._ENDED_ATTEMPT`)."""
-LEFT_ALONE = 1_000
-"""The finished pull requests whose links the hub leaves alone on their build (`hubdecide.TRIED`, `_TRIED_PULL`)."""
+LEFT_ALONE = hubdecide.TRIED_PULLS_MAX
+"""The finished pull requests whose links the hub leaves alone on their build (`hubdecide.TRIED`, `_TRIED_PULL`): the
+most one statement names, whatever `TRIED` holds (`hubdecide._pulls_left_alone`)."""
 
 
 def values_of(now: datetime) -> dict[str, Any]:

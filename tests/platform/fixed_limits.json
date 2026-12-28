@@ -2887,7 +2887,8 @@
   "src/agent_hub/automerge/hubdecide.py": {
    "ASKED_LIMIT": "size",
    "SCAN_LIMIT": "size",
-   "TRIED_MAX": "size"
+   "TRIED_MAX": "size",
+   "TRIED_PULLS_MAX": "size"
   },
   "src/agent_hub/coordinator/carry.py": {
    "MAX_FILES": "external"

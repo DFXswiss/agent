@@ -481,12 +481,13 @@ _FOUND = (
     " JOIN LATERAL (SELECT * FROM hub.pr_link l WHERE l.wg_id = a.wg_id AND l.epoch = a.epoch AND l.tag = a.tag"
     " LIMIT 1) l ON true"
     f" JOIN hub.task t ON t.id = l.task_id JOIN LATERAL ({NEWEST_MAIN.format(task='l.task_id')}) n ON true"
-    f" WHERE a.state = 'merging' AND {_SCOPE} AND n.device_id = %(device)s"
+    f" WHERE (a.state = 'merging' OR a.untold IS NOT NULL) AND {_SCOPE} AND n.device_id = %(device)s"
 )
 """The links the reading device watches, whatever their watch says (ADR-1191), in three parts no link is in twice: the
 links of its open tasks (`_MINE`) without an outcome, or `closed` with `HUB_OUTCOME` (`_SETTLED`); the links of closed
 tasks an open task of the device adopted (`_WATCHER`); and the links whose auto-merge outcome is pending
-(`automerge.OUTCOME_PENDING`), of an open task or a closed one. Found from the device, not by reading every open link of
+(`automerge.OUTCOME_PENDING`: `merging`, or the notice of an outcome the hub took itself not handed over yet), of an
+open task or a closed one. Found from the device, not by reading every open link of
 its workgroups and dropping those of the other devices at the end (before #2703), it reads what one device watches."""
 _WATCH_COLUMNS = (
     "w.state, w.told_session_id, w.told_key, w.checked_at, w.conflict_key, w.conflict_at, w.conflict_since,"

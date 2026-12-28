@@ -1,5 +1,5 @@
-"""U-HUB-automerge (ADR-695 section 10 point 9, owner decision of 2026-12-28: "ich will das der hub immer sofort instant
-merged"): the hub decides a waiting link again as soon as its last condition turns true, without a device's report and
+"""U-HUB-automerge (ADR-695 section 10 point 9, amended on 2026-12-28 by the owner's rule that the hub always merges at
+once): the hub decides a waiting link again as soon as its last condition turns true, without a device's report and
 without waiting for `hubdecide.TRIED_SECONDS` (`agent_hub.automerge.hubdecide`).
 
 Red on the old state:
@@ -9,7 +9,8 @@ Red on the old state:
 - a freeze ended, a person's setting, the workgroup switch or a merge order made no new build, so the link waited in
   `TRIED` for a minute;
 - more than `SCAN_LIMIT` newer finished pull requests the hub left alone hid a ready one behind the limit;
-- a merge state GitHub computed after the waits of `told.AGAIN_S` (79 s) waited for the ordinary rebuild (300 s).
+- a merge state GitHub computed after the waits of `told.AGAIN_S` (79 s) waited for the ordinary rebuild (300 s);
+- (Review 1 of #3843) the notice of an outcome the hub took itself was lost, since only a report tells the session.
 
 The merge conditions stay as they are: a refusal of the same head orders nothing again, a held link orders nothing."""
 
@@ -28,12 +29,27 @@ from agent_hub.merging import policy
 from agent_hub.pulls import handoff, told
 from agent_hub.pulls.queue import DirtyQueue, Key
 from tests.platform.hub.automerge.support import NUMBER, creation
-from tests.platform.hub.automerge.test_decision import NEW_HEAD, OTHER_FACTS, facts, ready, setting, switch
+from tests.platform.hub.automerge.test_decision import (
+    HEAD,
+    NEW_HEAD,
+    OTHER_FACTS,
+    assignment,
+    facts,
+    full,
+    ready,
+    setting,
+    switch,
+)
 from tests.platform.hub.automerge.test_executor_handover import core_repo, request_of
 from tests.platform.hub.automerge.test_hubdecide import finished, hub_pass, hub_rows, requests, state_of
 from tests.platform.hub.automerge.test_merge_orders import UNCLASSED, order, owner
+from tests.platform.hub.automerge.test_merge_orders import end as end_order
+from tests.platform.hub.automerge.test_mergerules import put as put_rule
+from tests.platform.hub.automerge.test_mergerules import seed_of
+from tests.platform.hub.automerge.test_selfmerge import AGENT
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_links import TAG
+from tests.platform.hub.contexts.test_pr_watch import item
 from tests.platform.hub.merging.support import freeze_path, manage
 
 
@@ -162,6 +178,111 @@ def test_an_attempt_whose_request_waits_or_runs_is_not_decided(checkpoints: Chec
     assert state_of(checkpoints)[:4] == ("merging", None, True, True)
 
 
+def untold(checkpoints: Checkpoints) -> Any:
+    """The notice the hub keeps for the next report (`hub.auto_merge_state.untold`)."""
+    [(found,)] = checkpoints.outbox.desk.rows("SELECT untold FROM hub.auto_merge_state WHERE tag = %s", TAG)
+    return found
+
+
+def reported(checkpoints: Checkpoints) -> Any:
+    """The `auto_merge` answer of the device's next report of the link: no attempt of its own, the hub's facts as the
+    hub keeps them (no facts sent, so `full` changes none)."""
+    [found] = full(checkpoints, item("clean", auto_merge={"attempt": None}))
+    return found
+
+
+def told_once(checkpoints: Checkpoints, event: str) -> None:
+    """The device's next report hands the kept notice over as its `tell`, the report after it tells nothing."""
+    first = reported(checkpoints)
+    assert first["tell"] is not None
+    assert (first["tell"]["event"], first["tell"]["head_key"]) == (event, HEAD)
+    assert untold(checkpoints) is None
+    second = reported(checkpoints)
+    assert second["tell"] is None or second["tell"]["event"] != event
+    assert untold(checkpoints) is None
+
+
+def test_a_refusal_the_hub_takes_reaches_the_session_with_the_next_report_once(checkpoints: Checkpoints) -> None:
+    """Review 1 of #3843: the hub takes the refusal in its own pass, and the notice of it is not lost - it is kept with
+    the state, the link stays assigned, the next report tells it once and the one after it does not."""
+    ident = handed(checkpoints)
+    end(checkpoints, ident, "refused", "github_refused")
+    assert hub_pass(checkpoints) == 0
+    assert hub_rows(checkpoints)[-1] == ("refused", "hub", None, None)
+    assert untold(checkpoints)["event"] == "refused"
+    assert assignment(checkpoints) is not None
+    told_once(checkpoints, "refused")
+
+
+def test_a_refusal_and_the_next_order_of_the_hub_keep_the_notice_for_the_next_report(
+    checkpoints: Checkpoints,
+) -> None:
+    """The outcome and the new order are kept at once (the head was pushed over): the notice of the refused old head
+    still reaches the session once."""
+    ident = handed(checkpoints)
+    end(checkpoints, ident, "refused", "stale_head")
+    finished(checkpoints, facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS))
+    assert hub_pass(checkpoints) == 1
+    assert state_of(checkpoints)[0] == "merging"
+    assert untold(checkpoints)["event"] == "refused"
+    first = reported(checkpoints)
+    assert (first["tell"]["event"], first["tell"]["head_key"]) == ("refused", HEAD)
+    assert reported(checkpoints)["tell"] is None
+    assert untold(checkpoints) is None
+
+
+def test_a_stop_the_hub_takes_reaches_the_session_once_and_orders_nothing(checkpoints: Checkpoints) -> None:
+    """The third refusal of one head stops the link in the hub's own pass: the notice `stopped` reaches the session
+    with the next report once, and no later pass orders anything for the stopped link (ADR-695 section 7)."""
+    ident = handed(checkpoints)
+    checkpoints.outbox.desk.execute("UPDATE hub.auto_merge_state SET refusals = 2 WHERE tag = %s", TAG)
+    end(checkpoints, ident, "refused", "github_refused")
+    assert hub_pass(checkpoints) == 0
+    assert state_of(checkpoints)[:2] == ("stopped", "stopped")
+    assert untold(checkpoints)["event"] == "stopped"
+    assert assignment(checkpoints) is not None  # assigned for the notice alone
+    told_once(checkpoints, "stopped")
+    assert assignment(checkpoints) is None  # nothing is left to report
+    for _ in range(3):
+        hubdecide.TRIED.clear()
+        assert hub_pass(checkpoints) == 0
+    assert requests(checkpoints) == 1
+    assert state_of(checkpoints)[:2] == ("stopped", "stopped")
+
+
+def test_a_merge_the_hub_takes_reaches_the_session_once(checkpoints: Checkpoints) -> None:
+    ident = handed(checkpoints)
+    end(checkpoints, ident, "merged", None)
+    assert hub_pass(checkpoints) == 0
+    assert untold(checkpoints)["event"] == "merged"
+    told_once(checkpoints, "merged")
+
+
+def test_a_request_a_person_cancelled_is_not_ordered_again_by_the_hub(checkpoints: Checkpoints) -> None:
+    """A person cancelled the executor's request: the hub's pass takes it as a refusal of the head's facts and orders
+    nothing again on the same facts, pass after pass."""
+    ident = handed(checkpoints)
+    end(checkpoints, ident, "cancelled", "cancelled")
+    assert hub_pass(checkpoints) == 0
+    assert state_of(checkpoints)[:3] == ("waiting", "refused", False)
+    for _ in range(3):
+        hubdecide.TRIED.clear()
+        assert hub_pass(checkpoints) == 0
+    assert requests(checkpoints) == 1
+
+
+def test_the_pull_requests_left_alone_in_one_statement_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hint of Review 1 of #3843: `TRIED` may hold up to `TRIED_MAX` links, but the statement names at most
+    `TRIED_PULLS_MAX` pull requests, those of the newest builds."""
+    monkeypatch.setattr(hubdecide, "TRIED_PULLS_MAX", 2)
+    now = parse_time("2026-12-28T10:00:00.000Z")
+    repo = uuid4()
+    for number in range(1, 5):
+        built = parse_time(f"2026-12-28T09:0{number}:00.000Z")
+        hubdecide._remember(("wg", number, "tag"), built, now, (repo, number))
+    assert [number for _repo, number, _built in hubdecide._pulls_left_alone(now)] == [3, 4]
+
+
 # --------------------------------------------------------------------- a condition that turns true without a build
 
 
@@ -223,6 +344,49 @@ def test_a_new_merge_order_decides_the_link_at_once(checkpoints: Checkpoints) ->
     assert status == 200, body
     assert hub_pass(checkpoints) == 1
     assert request_of(checkpoints)[1] == "merge_order"
+
+
+def test_ending_a_merge_order_decides_the_links_again_at_once(checkpoints: Checkpoints, woken: list[str]) -> None:
+    """The end of a merge order (the route) drops every link from `TRIED` and wakes the sweep after its commit, so the
+    hub's stop of the order's attempts and the links it no longer covers are decided at once."""
+    task, _session, _identity = ready(checkpoints)
+    status, made = order(checkpoints, person_id=owner(checkpoints, task), repo="dfxswiss/agent")
+    assert status == 200, made
+    now = checkpoints.outbox.desk.hub.clock()
+    hubdecide._remember((str(checkpoints.scene.wg), 9, "left-alone"), now, now, (uuid4(), 9))
+    woken.clear()
+    assert end_order(checkpoints, made["id"])[0] == 200
+    assert hubdecide.TRIED == {}
+    assert woken == [hubdecide.JOB]
+
+
+def test_saving_a_merge_rule_decides_the_links_again_at_once(checkpoints: Checkpoints, woken: list[str]) -> None:
+    """A merge rule saved (the route) may let a held link pass: every link is dropped from `TRIED` after the commit and
+    the sweep woken; a save that changes nothing wakes nothing."""
+    seed_of(checkpoints).repo(AGENT)
+    now = checkpoints.outbox.desk.hub.clock()
+    hubdecide._remember(("wg", 9, "left-alone"), now, now, (uuid4(), 9))
+    woken.clear()
+    assert put_rule(checkpoints)[0] == 200
+    assert hubdecide.TRIED == {}
+    assert woken == [hubdecide.JOB]
+    hubdecide._remember(("wg", 9, "left-alone"), now, now, (uuid4(), 9))
+    woken.clear()
+    assert put_rule(checkpoints)[0] == 200  # the same rule again: nothing changed
+    assert len(hubdecide.TRIED) == 1
+    assert woken == []
+
+
+def test_a_persons_setting_wakes_the_links_of_every_workgroup(checkpoints: Checkpoints, woken: list[str]) -> None:
+    """Review 1 of #3843: an `off` and a person's wait hold the pull request for the links of every workgroup
+    (`store.PULL_OFF`), so a person's setting drops the links of every workgroup from `TRIED`, not only its own."""
+    ready(checkpoints)
+    now = checkpoints.outbox.desk.hub.clock()
+    hubdecide._remember((str(uuid4()), 9, "another-workgroup"), now, now, (uuid4(), 9))
+    woken.clear()
+    assert setting(checkpoints, "off")[0] == 200
+    assert hubdecide.TRIED == {}
+    assert hubdecide.JOB in woken
 
 
 def test_a_link_still_held_stays_left_alone_after_a_write_of_another_workgroup(checkpoints: Checkpoints) -> None:

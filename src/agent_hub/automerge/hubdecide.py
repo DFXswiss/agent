@@ -30,8 +30,9 @@ Now the hub also decides a link whose pull request may be finished by its own re
 - **Only an order is kept**: the hub keeps the decision only when it handed an attempt to the executor and carries
   nothing a device must carry out or say - no Ready, no start of the light checks, no notice (`_ordered_only`) -, or
   when it took the outcome of the executor's request and carries nothing else a device must carry out
-  (`_outcome_only`: the notice of that outcome alone, which the audit and the pull request's page show, is no reason
-  to leave the outcome to a device; an order on new facts may follow it in the same decision). A refusal keeps its
+  (`_outcome_only`: the notice of that outcome is no reason to leave the outcome to a device - the decision keeps it
+  with the link's state, `store.State.untold`, the link stays assigned, and the device's next report hands it to the
+  session once, `store._handed_tell`; an order on new facts may follow it in the same decision). A refusal keeps its
   facts and `MAX_REFUSALS` of one head stop the link (`store._against_head`), so the same head is never ordered again
   in a loop, and a `stopped` link stays stopped until a person sets it again (ADR-695 section 7). Any
   other decision is rolled back to its savepoint, so the device's next report decides it as before and nothing it alone
@@ -110,6 +111,10 @@ HAND_OVERS_PER_PASS = 10
 TRIED_MAX = 20_000
 """The memory bound of `TRIED` (`tests/platform/fixed_limits.json`): at the bound it is emptied, which costs only a
 decision again."""
+TRIED_PULLS_MAX = 1_000
+"""The most pull requests left alone that one statement names (`_TRIED_PULL`, `_pulls_left_alone`), those of the
+newest builds: the bound `test_hubdecide_timing.py` measures (`LEFT_ALONE`). A pull request beyond it is only no
+longer read after the others; its links are still left alone by `TRIED`."""
 TRIED_SECONDS = 60.0
 """How long the sweep leaves a link it decided without an order on the same build of its facts (`TRIED`): what held it
 may pass without a new build; the writes of the hub that let it pass end the wait at once (`again`: a freeze ended, a
@@ -293,9 +298,10 @@ OUTCOMES = frozenset({store.MERGED, store.STOPPED, "refused", "outdated"})
 def _outcome_only(answer: dict[str, Any], events: list[str]) -> bool:
     """Whether the decision took the outcome of an attempt the hub's executor carried out (`_ENDED_ATTEMPT`) and carries
     nothing else a device must carry out or say: no Ready, no start of the light checks, no notice but the one of that
-    outcome - which the audit and the pull request's page show, so it is no reason to leave the outcome to a device's
-    report -; an order on new facts may follow it (the order is the hub's own, `_ordered_only`). A notice of a reason to
-    wait (`outdated` has none of its own) stays a device's: its decision is rolled back as before."""
+    outcome - which the decision keeps with the link's state (`store.State.untold`, `store._handed_tell`) until the
+    device's next report hands it to the session once, so it is no reason to leave the outcome to a device's report -;
+    an order on new facts may follow it (the order is the hub's own, `_ordered_only`). A notice of a reason to wait
+    (`outdated` has none of its own) stays a device's: its decision is rolled back as before."""
     tell = answer.get("tell")
     return (
         not OUTCOMES.isdisjoint(events)
@@ -329,10 +335,13 @@ def _left_alone(now: datetime) -> list[tuple[Key, datetime]]:
 
 
 def _pulls_left_alone(now: datetime) -> list[tuple[UUID, int, datetime]]:
-    """The pull requests with the build whose links the hub leaves alone now (`TRIED`, `_TRIED_PULL`), each once."""
+    """The pull requests with the build whose links the hub leaves alone now (`TRIED`, `_TRIED_PULL`), each once: at
+    most `TRIED_PULLS_MAX` of them, those of the newest builds, so the statement's arrays stay within the bound its
+    timing test covers whatever `TRIED` holds (up to `TRIED_MAX`)."""
     with _TRIED_LOCK:
         found = {(pull[0], pull[1], built) for built, until, pull in TRIED.values() if pull is not None and until > now}
-    return sorted(found, key=lambda each: (str(each[0]), each[1], each[2]))
+    newest = sorted(found, key=lambda each: (each[2], str(each[0]), each[1]), reverse=True)[:TRIED_PULLS_MAX]
+    return sorted(newest, key=lambda each: (str(each[0]), each[1], each[2]))
 
 
 def again(*, wg: UUID | str | None = None, repo: UUID | None = None, every: bool = False) -> None:

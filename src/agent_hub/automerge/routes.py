@@ -107,8 +107,9 @@ def _set_link(
             session=session,
         )
     # after the commit: a taken-back `off`, new conditions or the end of a wait for a person (`personwaits.end`) let
-    # the links of the workgroup be decided again at once
-    hubdecide.again(wg=wg)
+    # the links be decided again at once - of every workgroup, since an `off` and a person's wait hold the pull request
+    # for the links of every workgroup (`store.PULL_OFF`, `personwaits`)
+    hubdecide.again(every=True)
     return answer
 
 
