@@ -57,7 +57,8 @@ const aside = createRoot(document.createElement('div'));
  * of an answer of the hub some time after its rows are there: a test that saw the rows (`waitFor`) may come before
  * them, when nothing watches the end yet or only the observer of the rows before, which has done its step. A browser's
  * observer reports an end that is near as soon as it watches it; this one reports only once, so it must not be asked
- * too early. React runs all waiting effects before it renders again, whichever root that is.
+ * too early. React runs all waiting effects before it renders again, whichever root that is. Inside an `act` of the test
+ * nothing runs before that one ends, so a test scrolls outside of it.
  */
 const runEffects = (): void => act(() => aside.render(null));
 
@@ -94,6 +95,7 @@ export function readBack(testId: string): void {
 
 /** The reader scrolls to the last entry the list `testId` holds; the next step there reads a page of the hub. */
 export function toEnd(testId: string, inside: HTMLElement = document.body): void {
+  runEffects();
   const list = within(inside).getByTestId(testId);
   const atEnd = () => list.querySelector(`[aria-posinset="${list.dataset.total}"]`) !== null;
   for (let step = 0; !atEnd(); step += 1) {
