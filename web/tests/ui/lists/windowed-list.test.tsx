@@ -1060,14 +1060,45 @@ describe('reading position', () => {
       draw(10);
       expect(scroll).toBe(25);
       past.unmount();
-      // the person scrolls meanwhile
-      const other = joined();
-      document.documentElement.scrollTop = 40;
+      // further rows come in above the line before the new row is drawn: it is held on
+      // (first with all rows in view, where they come in right above the new row)
+      const all = joined(-60);
+      all.update({ items: [head!, ...make(80, 2), ...make(90, 1), ...rest], ...props });
+      expect(scroll).toBe(14);
       draw(10);
-      document.documentElement.scrollTop = 0;
+      expect(scroll).toBe(-40);
+      all.unmount();
+      const twice = joined(25);
+      twice.update({ items: [head!, ...make(80, 2), ...make(90, 1), ...rest], ...props });
+      expect(scroll).toBe(99);
+      draw(10);
+      expect(scroll).toBe(45);
+      // the line that is held goes: the next one is held
+      twice.update({ items: [head!, ...make(80, 2), ...make(90, 1), ...rest.slice(1)], ...props });
+      expect(scroll).toBe(35);
       draw(20);
-      expect(scroll).toBe(59);
-      other.unmount();
+      expect(scroll).toBe(45);
+      twice.unmount();
+      // the person scrolls meanwhile; seen at the scroll event, else at the next size
+      for (const event of [true, false]) {
+        const other = joined();
+        document.documentElement.scrollTop = 40;
+        if (event) fireEvent.scroll(window);
+        else draw(10);
+        document.documentElement.scrollTop = 0;
+        draw(20);
+        expect(scroll).toBe(59);
+        other.unmount();
+      }
+      // a scroll event of its own correction ends nothing; a click does
+      const clicked = joined();
+      fireEvent.scroll(window);
+      draw(10);
+      expect(scroll).toBe(5);
+      fireEvent.click(screen.getByText('t2'));
+      draw(20);
+      expect(scroll).toBe(5);
+      clicked.unmount();
       // the list goes
       joined().unmount();
       draw(10);

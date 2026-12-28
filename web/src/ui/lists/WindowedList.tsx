@@ -188,7 +188,7 @@ export type WindowedListProps<T> = Content<T> & {
 };
 
 interface Snapshot {
-  readonly row: Element;
+  readonly row: HTMLElement;
   readonly top: number;
   /** Rows come in between the rows in view, or in the place of one that goes: they may still get their real height there
    *  (`ScrollKeeper.settle`). */
@@ -255,8 +255,10 @@ class ScrollKeeper extends Component<KeeperProps> {
       return null;
     }
     const known = new Set(previous.shown);
+    /** The line that is held right now: this update carries the hold on, the rows before it may not be drawn yet. */
+    const held = this.held !== null && stays.has(this.held.dataset.key!) ? this.held : undefined;
     /** A row above the one that is held goes: older calls may have joined a run. */
-    let goes = false;
+    let goes = this.held !== null;
     for (const row of rows) {
       const box = row.getBoundingClientRect();
       if (!stays.has(row.dataset.key!)) {
@@ -264,12 +266,14 @@ class ScrollKeeper extends Component<KeeperProps> {
         continue;
       }
       if (box.bottom > edge) {
-        const line = this.props.ascends ? this.belowInserted(rows, known, view) : undefined;
+        const inserted = this.props.ascends ? this.belowInserted(rows, known, view) : undefined;
+        // the lower one: above the line that is held a row may not be drawn yet
+        const line = rows.findLast((other) => other === inserted || other === held);
         return line === undefined
           ? { row, top: box.top, between: goes }
           : { row: line, top: line.getBoundingClientRect().top, between: true };
       }
-      first ??= { row, top: box.top, between: false };
+      first ??= { row, top: box.top, between: this.held !== null };
     }
     return first;
   }
@@ -301,18 +305,25 @@ class ScrollKeeper extends Component<KeeperProps> {
 
   /** Ends the `settle` that runs. */
   private leave: () => void = () => undefined;
+  /** The line that `settle` holds. */
+  private held: HTMLElement | null = null;
 
   /** Keeps the line below the rows that came in while those get their real height: a new row has the estimated one
    *  (`HEIGHT`) until the browser draws it, which it does before it reports the size of the list, and that before it
    *  paints. Each correction may bring further rows near the view, so it ends `SETTLED_MS` after the last one, or as soon
-   *  as something else scrolled or the person did something there (`settling`). */
+   *  as something else scrolled or the person clicked there: the scroll event comes before the browser draws, so whoever
+   *  holds a line then (`useFollowEnd`) does so from the new place. A further change of the rows carries it on
+   *  (`getSnapshotBeforeUpdate`). */
   private settle({ row, top }: Snapshot, scroller: Element | Window): void {
     this.leave();
     const box = scroller instanceof Element ? scroller : document.documentElement;
     let at = box.scrollTop;
     let end: ReturnType<typeof setTimeout>;
+    const onScroll = () => {
+      if (elsewhere(box, at)) leave();
+    };
     const observer = new ResizeObserver(() => {
-      if (!row.isConnected || !settling.has(scroller) || elsewhere(box, at)) return leave();
+      if (!row.isConnected || elsewhere(box, at)) return leave();
       const delta = row.getBoundingClientRect().top - top;
       if (Math.abs(delta) < 1) return;
       scroller.scrollBy(0, delta);
@@ -323,11 +334,18 @@ class ScrollKeeper extends Component<KeeperProps> {
     const leave = () => {
       observer.disconnect();
       clearTimeout(end);
+      scroller.removeEventListener('scroll', onScroll);
+      scroller.removeEventListener('click', leave, { capture: true });
       settling.delete(scroller);
+      this.held = null;
+      this.leave = () => undefined;
     };
     end = setTimeout(leave, SETTLED_MS);
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    scroller.addEventListener('click', leave, { capture: true });
     settling.add(scroller);
     observer.observe(this.props.list.current!);
+    this.held = row;
     this.leave = leave;
   }
 

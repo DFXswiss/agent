@@ -772,7 +772,7 @@ describe('the protocol opens at its newest line and follows it (pull request #10
     expect(topOf(protocol, 'Line 0')).toBe(top);
   });
 
-  it('leaves the place to the list while that holds a line, until the person clicks', async () => {
+  it('leaves the place to the list while that holds a line, and holds the line in view from there on', async () => {
     const t = await taskWorld();
     await taskPage(t);
     await screen.findByTestId('terminal.input');
@@ -784,7 +784,10 @@ describe('the protocol opens at its newest line and follows it (pull request #10
     heights.set(itemsOf(protocol)[1]!.dataset.key!, LINE * 2);
     act(() => resized());
     expect(protocol.scrollTop).toBe(300);
-    fireEvent.click(within(protocol).getByText('Line 7'));
+    settling.delete(protocol);
+    act(() => resized());
+    expect(protocol.scrollTop).toBe(300);
+    heights.set(itemsOf(protocol)[1]!.dataset.key!, LINE * 3);
     act(() => resized());
     expect(protocol.scrollTop).toBe(300 + LINE);
   });

@@ -132,9 +132,11 @@ export function useFollowEnd(): {
   useLayoutEffect(() => {
     const node = box.current!;
     const inner = content.current!;
-    // at the end: to the end again; away: the line that is held back to its place
+    // at the end: to the end again; away: the line that is held back to its place. While the list itself holds a line,
+    // because rows that just came in are still to be drawn, the view is only noted anew
     const pin = () => {
       if (follow.current) scrollToEnd(node);
+      else if (settling.has(node)) anchor.current = firstInView(node);
       else if (anchor.current !== null) anchor.current = keep(node, anchor.current);
     };
     const onScroll = () => {
@@ -144,7 +146,6 @@ export function useFollowEnd(): {
     };
     // a control of a line, by pointer or key; before the line changes
     const onClick = (event: MouseEvent) => {
-      settling.delete(node);
       anchor.current = changed(anchor.current, [event.target as Node]);
     };
     // the first lines and every later change of the content: new lines, a folded run opened, a page loaded
@@ -156,11 +157,8 @@ export function useFollowEnd(): {
       pin();
     });
     changes.observe(node, { childList: true, subtree: true, characterData: true });
-    // a change of size without a change of the DOM: the window, full screen, fonts, rows drawn late. Away, the list
-    // itself holds a line while rows that just came in are drawn
-    const sizes = new ResizeObserver(() => {
-      if (follow.current || !settling.has(node)) pin();
-    });
+    // a change of size without a change of the DOM: the window, full screen, fonts, rows drawn late
+    const sizes = new ResizeObserver(pin);
     sizes.observe(node);
     sizes.observe(inner);
     return () => {
