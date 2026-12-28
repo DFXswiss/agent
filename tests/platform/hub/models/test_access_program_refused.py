@@ -1,5 +1,5 @@
-"""ADR-1882: several subscriptions of the second program of one organization, each refused by the runner of the session's
-device, in the decision log of the access decision (`agent_hub.models.access._program_order`), through the real hub."""
+"""ADR-1882: several subscriptions of the second program of one organization, each refused by the runner of the
+session's device, in the log of the access decision (`agent_hub.models.access._program_order`), through the real hub."""
 
 from __future__ import annotations
 
