@@ -73,6 +73,7 @@ from tests.platform.hub.mergepolicy.test_engine import row as core_row
 from tests.platform.hub.operations.support import Ops, tag
 from tests.platform.hub.operations.test_review_records import ACCEPTED, told, verdict
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.tasks.support import audit_rows
 
 __all__ = ["core_org"]  # the fixture of the module it comes from
 
@@ -168,6 +169,14 @@ def asked(ops: Ops) -> list[tuple[Any, ...]]:
 def marks(ops: Ops) -> list[tuple[Any, ...]]:
     found: list[tuple[Any, ...]] = ops.desk.rows("SELECT merge_asked, merge_failure FROM hub.pull_record_pull")
     return found
+
+
+def holds_audited(ops: Ops) -> list[tuple[Any, ...]]:
+    """The reason and who can merge of each hold audited `pr.merge_held` on the row, by the hub."""
+    rows = audit_rows(ops.desk, outside_merge.AUDIT)
+    row = str(ops.desk.rows("SELECT id FROM hub.pull_record_pull WHERE number = %s", NUMBER)[0][0])
+    assert {(kind, target, detail["number"]) for kind, _actor, target, detail in rows} <= {("hub", row, NUMBER)}
+    return [(detail["reason"], detail["merged_by"]) for *_who, detail in rows]
 
 
 def pinned(ops: Ops) -> Pinned:
@@ -300,6 +309,7 @@ def test_a_members_pull_request_is_kept_for_a_person_until_its_person_is_an_admi
     assert merged(ops) == {"not_admin": 1}
     assert asked(ops) == []
     assert marks(ops) == [(None, "held:not_admin")]
+    assert holds_audited(ops) == [("not_admin", "person")]
     ops.hub.clock.advance(hubfacts.MAX_AGE_S + 1)
     assert build(ops) == 0
     by_admin(ops, task)
@@ -881,11 +891,25 @@ def test_a_rebuild_holds_the_build_in_the_transaction_that_keeps_it(ops: Ops, an
         assert build(ops) == 1
         assert marks(ops) == [(None, "held:protected_path")]
         assert merged(ops) == {}
+        assert holds_audited(ops) == [("protected_path", "person")]  # once while the rebuild finds the same hold
         _stale(ops)
     answered["facts"] = guardless()
     assert build(ops) == 1
     assert marks(ops) == [(None, None)]  # the job asks for it
     assert merged(ops) == {"asked": 1}
+
+
+def test_each_new_reason_of_a_hold_is_audited_with_who_can_merge(ops: Ops, answered: dict[str, Any]) -> None:
+    """Red before: why the hub does not merge a pull request outside the core repositories was written nowhere but on
+    its row, where the next build replaces it."""
+    kept(ops)
+    read(ops, READ)
+    for facts in (guardless(wording=False), guardless(protected=True), guardless(wording=False), guardless()):
+        answered["facts"] = facts
+        assert build(ops) == 1
+        _stale(ops)
+    # the text is open again after the path: a new hold; a build that holds nothing writes nothing
+    assert holds_audited(ops) == [("pr_text", "hub"), ("protected_path", "person"), ("pr_text", "hub")]
 
 
 def test_a_judgement_that_fails_keeps_the_build_for_the_job(

@@ -3,9 +3,9 @@
 // readable"; the subscriptions that ask their owner are listed for "Needs your decision", the longest waiting first, and
 // one click leads to their login; the notification `subscription.attention` names what is to be done and leads there.
 import { describe, expect, it } from 'vitest';
+import { KIND } from '../../../src/core/credentials/subscriptions';
 import {
   asksOwner,
-  KIND,
   listedItems,
   loadSubscriptions,
   loginPath,
@@ -145,15 +145,20 @@ describe('the need of a subscription', () => {
     expect(ownerRequests(rows, ['b', 'c', 'gone']).map((found) => found.key)).toEqual(['c', 'b']);
     expect(rows.filter(ownerAsks([])).map((found) => found.key)).toEqual([]);
     // every record's login by its ID on the list, whatever it is used for
-    expect(loginPath({ key: 'a b', source: 'record' })).toBe('/subscriptions/all?login=a%20b');
-    expect(loginPath({ key: 'operator:x', source: 'operator' })).toBe('/subscriptions/all');
-    expect(loginPath({ key: 'p', source: 'program' })).toBe('/subscriptions/access#settings-credentials');
-    // a click that starts a login opens the second program's own login at once ("Log in again"); every other way is
+    expect(loginPath({ key: 'a b', source: 'record', provider: 'claude' })).toBe('/subscriptions/all?login=a%20b');
+    expect(loginPath({ key: 'operator:x', source: 'operator', provider: 'claude' })).toBe('/subscriptions/all');
+    // every login of the second provider stands on "Model access"
+    expect(loginPath({ key: 'p', source: 'record', provider: 'openai' })).toBe(
+      '/subscriptions/access#settings-credentials',
+    );
+    // a click that starts a login opens that one at once there ("Log in again"); every other way is
     // `loginPath`
-    expect(startLoginPath({ key: 'p', source: 'program' })).toBe(
+    expect(startLoginPath({ key: 'p', source: 'record', provider: 'openai' })).toBe(
       `/subscriptions/access?${RENEW_PARAM}=openai#settings-credentials`,
     );
-    expect(startLoginPath({ key: 'a b', source: 'record' })).toBe('/subscriptions/all?login=a%20b');
+    expect(startLoginPath({ key: 'a b', source: 'record', provider: 'claude' })).toBe(
+      '/subscriptions/all?login=a%20b',
+    );
   });
 });
 

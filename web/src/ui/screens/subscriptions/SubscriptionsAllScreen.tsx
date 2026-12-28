@@ -28,6 +28,7 @@ import { inOrder, LIST_ORDERS, type ListOrder, WAITING_ORDERS } from '../../../c
 import { CATEGORIES } from '../../../core/subscriptions/summary';
 import {
   LOGIN_PARAM,
+  onAccessPage,
   opening,
   ownerAsks,
   providerName,
@@ -77,8 +78,8 @@ function useListPage() {
   const [round, setRound] = useState(0);
   const onLogin = useCallback<OnLogin>(
     (row) => {
-      // the second agent program's own login opens on "Model access" (`startLoginPath`)
-      if (row.source === 'program') {
+      // the second provider's own login opens on "Model access" (`startLoginPath`)
+      if (onAccessPage(row)) {
         void navigate(startLoginPath(row));
       } else {
         setLoginKey(row.key);
@@ -103,11 +104,11 @@ function useListPage() {
     setSearch(next, { replace: true });
   }, [wanted, search, setSearch]);
   // a login starts once its record is opened (whether it holds its own mailbox decides how it runs)
-  const login = rows?.find((row) => row.key === loginKey && row.source === 'record' && !opening(row)) ?? null;
-  // the second program's own login is on "Model access": a link to it (the hub's notification names its ID) goes there
-  // and opens it at once ("Log in again"). It is no listed record: only the summary names it
-  const named = loginKey === null ? undefined : page?.entries.get(loginKey)?.row;
-  const own = named?.source === 'program' ? named : null;
+  const login =
+    rows?.find((row) => row.key === loginKey && row.source === 'record' && !onAccessPage(row) && !opening(row)) ?? null;
+  // one that logs in on "Model access": a link to it (the hub's notification names its ID) goes there and opens
+  // its login at once ("Log in again")
+  const own = rows?.find((row) => row.key === loginKey && row.source === 'record' && onAccessPage(row)) ?? null;
   useEffect(() => {
     if (own !== null) void navigate(startLoginPath(own));
   }, [own, navigate]);

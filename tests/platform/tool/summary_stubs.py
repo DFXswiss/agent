@@ -176,7 +176,8 @@ def hold(answer: Json, key: str, *, source: str = "record", category: str = "vie
             item["entry"] = entry
         section = next(found for found in variant["sections"] if found["category"] == item["category"])
         parts = {part["key"]: part for part in section["subscriptions"]}
-        parts[key] = {**parts.get(key, {"key": key}), "free_percent": 0.0, "left": None}
+        part = parts.get(key, {"key": key, "provider": item["provider"]})
+        parts[key] = {**part, "free_percent": 0.0, "left": None}
         order = [row["key"] for row in rows]
         section["subscriptions"] = sorted(parts.values(), key=lambda part: order.index(part["key"]))
     # the release of a blocked record or shared one, once both variants hold its row (its listed reading is the one

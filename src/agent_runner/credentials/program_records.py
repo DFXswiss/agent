@@ -26,6 +26,8 @@ that names a record ID gets exactly that record:
   (`holding`) and does not renew its records (`quota.program_renewal`): it heals a change whose notice was cleared
   before the device read it. The list clears the notice, and only up to its own time.
 - `store_login(...)`: the login of one record - by its ID, without one the unnamed one.
+  An organization's and a person's record keep their owner's words alike (`kept.kept_fields`), also when the
+  request names neither the record nor its words, as an older client's.
 """
 
 from __future__ import annotations
@@ -205,8 +207,8 @@ async def store_login(
     sleep: Sleep | None = None,
 ) -> int:
     """Store a login as the owner's record `record_id`; without an ID as the unnamed one (module docstring). The stored
-    version. `name`, `note` and - for the same account - `email` of the record stay unless `fields` names them; a
-    current record that does not open here is not replaced (`CredentialUnavailable`)."""
+    version. `name`, `note`, `use` and - for the same account - `email` of the record stay unless `fields` names
+    them; a current record that does not open here is not replaced (`CredentialUnavailable`)."""
     if record_id is not None:
         try:
             return await subscriptions.store_login(

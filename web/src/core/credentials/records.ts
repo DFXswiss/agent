@@ -22,7 +22,8 @@
 //   `contracts/credentials/<kind>.json` allows it (`params_invalid` otherwise).
 // - `putCredential`: `PUT /v1/me/credentials/{kind}` with `expected_version` (0 = create; an update keeps the stored
 //   record ID, HUB-13); a `409 version_conflict` (another browser or device wrote in between) is retried once with
-//   the stored version.
+//   the stored version. A new token of the second agent program's subscription keeps the owner's words of the record it
+//   replaces (`withKept`, PR-3381), as every login on a device does.
 // - `deleteCredential`: `DELETE /v1/me/credentials/{kind}`; `404` counts as done.
 // - `loadCredentials`: the list (`GET /v1/me/credentials`) with every record opened and summarized, into the
 //   `credentials` slice.
@@ -728,7 +729,7 @@ export async function loadCredentials(context: RequestsContext): Promise<readonl
  *  `agent_runner.credentials.kept`): what the person set on it. */
 const KEPT: Readonly<Partial<Record<CredentialKind, readonly string[]>>> = {
   claude_subscription: ['name', 'note', 'use', 'own_sessions', 'mailbox'],
-  openai_subscription: ['name', 'note'],
+  openai_subscription: ['name', 'note', 'use'],
 };
 
 /** What a login with `body` keeps from the body it replaces: `KEPT`, and for the second program the account's address

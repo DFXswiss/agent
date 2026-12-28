@@ -450,13 +450,14 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the placements of a work VM on a device (ML-18, 20261222222426_work_placement): the table is the only record
         # of a placement's life (no audit row of its own, audit/generic_routes.py), so every change of its state is
         # kept, and so is the time since when its source no longer named it, which a later list of the source clears
-        # (`missing_since`, 20261227132217_work_placement_missing); a report that only renews the lease calls no
-        # trigger function; the hub deletes no row
+        # (`missing_since`, 20261227132217_work_placement_missing), and what a stop and a resume overwrite: until when
+        # the disk was kept, the time of the resume and the reason (20261227192456_work_placement_stopped); a
+        # report that only renews the lease calls no trigger function; the hub deletes no row
         "work_placement": (
             Kept(
                 (("session", "session_id"),),
                 ("id",),
-                watched=("state", "missing_since"),
+                watched=("state", "missing_since", "kept_until", "resumed_at", "reason"),
                 events="UPDATE",
                 changed=True,
             ),

@@ -1,16 +1,16 @@
 // Every model subscription of the user at a glance (rule E-30, KOR-68, ADR-091; data of KOR-69, ADR-090; twin of
 // `agent_platform/subscriptions.py` `subscriptions list`), measured centrally – nothing runs on the user's computer:
 //
-// - `GET /v1/me/subscriptions`: every `claude_subscription` record of the user with its newest reading (windows,
-//   reading device, `unreadable`). The page shows what the list names at once (`listedRows`: the hub's reading and
-//   need, no name yet, owner rule 2026-12-12: everything within 100 ms) and the opened rows of the same load once they
-//   are there. Each record is fetched at every load (`GET /v1/subscriptions/{id}`, side by side with the logs and the
-//   own keys, `openSubscriptions`; nothing of an earlier load is kept, owner rule 2026-12-10) and opened here like
-//   every own record (owner, ID and kind of the header, author the user, any active agent of the user or a device the
-//   verified logs entitle to the user's `CK`, signature, `CK` of the record's epoch) for what only the owner may
-//   read: name, note, address, whether it holds a token ("not logged in" without one) and its use. A record that does
-//   not open still shows its reading (`unverifiable` with the code) but nothing the hub says about it: no state, no
-//   need, never a login (ADR-082 section 9.14; `unverifiable`). Whether it counts is the hub's verdict from the
+// - `GET /v1/me/subscriptions`: every subscription of the user of both providers (`ownList`) with its newest reading
+//   (windows, reading device, `unreadable`). The page shows what the list names at once (`listedRows`: the hub's
+//   reading and need, no name yet, owner rule 2026-12-12: everything within 100 ms) and the opened rows of the same
+//   load once they are there. Each record is fetched at every load (`GET /v1/subscriptions/{id}`, side by side with the
+//   logs and the own keys, `openSubscriptions`; nothing of an earlier load is kept, owner rule 2026-12-10) and opened
+//   here like every own record (owner, ID and kind of the header, author the user, any active agent of the user or a
+//   device the verified logs entitle to the user's `CK`, signature, `CK` of the record's epoch) for what only the owner
+//   may read: name, note, address, whether it holds a token ("not logged in" without one) and its use. A record that
+//   does not open still shows its reading (`unverifiable` with the code) but nothing the hub says about it: no state,
+//   no need, never a login (ADR-082 section 9.14; `unverifiable`). Whether it counts is the hub's verdict from the
 //   database.
 // - The token files of the holder of the platform role `operator` (KOR-50, ADR-081 section 6) and every figure – the
 //   one figure of each subscription, the totals per category and provider ("usable now: X of N", the next release, the
@@ -35,7 +35,7 @@ import { openCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
 import { meOrgs } from '../account/session';
 import type { OperatorSubscription } from '../credentials/orgQuotas';
-import { isSubscriptionRecord, loginIsPlain, servesOwn } from '../credentials/subscriptions';
+import { isBodyOf, loginIsPlain, type Program, providerOfKind, servesOwn } from '../credentials/subscriptions';
 import { orderedWindows, WINDOW_RE } from '../credentials/quotas';
 import { listOwnKeys, type OwnKey } from '../credentials/records';
 import { authorKey } from '../github/connection';
@@ -55,14 +55,13 @@ import {
   openAddressOf,
   type OpenedAddress,
   type OpenedRecord,
-  ownProgramAddress,
-  PROGRAM_KIND,
+  programEmail,
   recordSig,
   type RowAddress,
   writeAddresses,
 } from './addresses';
+import { ownList, readById } from './onelist';
 
-export const KIND = 'claude_subscription';
 /** The platform role `operator` (its one definition is `core/platform/admin.ts`). */
 export { OPERATOR_ROLE } from '../platform/admin';
 /** The window id of an operator subscription whose hub reading names only its binding window (KOR-50). */
@@ -162,9 +161,9 @@ export interface SubscriptionRow {
   /** The record ID, or `operator:<label>` for an operator subscription of a token file. */
   readonly key: string;
   readonly provider: string;
-  /** `shared`: a subscription of another owner the user's sessions may use (ADR-703); `program`: the user's own
-   *  subscription login of the second agent program, while the hub has `multi_agent` on (`programRow`). */
-  readonly source: 'record' | 'operator' | 'shared' | 'program';
+  /** What the row is to the user, never its provider: `record` an own subscription, `operator` a token file, `shared`
+   *  a subscription of another owner the user's sessions may use (ADR-703). */
+  readonly source: 'record' | 'operator' | 'shared';
   /** It serves the user's own sessions (a use of the record; several may). */
   readonly ownSessions: boolean;
   /** An older device may log it in without its ID (`loginIsPlain` of `core/credentials/subscriptions.ts`). */
@@ -192,9 +191,6 @@ export interface SubscriptionRow {
   readonly mailbox: boolean;
   /** A subscription of another owner (`source` `shared`): what only it carries; absent for every other row. */
   readonly shared?: SharedUse;
-  /** The own login of the second program (`source` `program`): its address as the read of the summary opened it from
-   *  its record (`programRow`); absent for every other row. */
-  readonly program?: RowAddress;
   /** An own record of the list the load is still opening (`listedRow`): no name, no use, no login yet; absent for
    *  every other row. */
   readonly opening?: true;
@@ -369,14 +365,12 @@ export async function openSharedAddresses(
 
 /**
  * The owner's writes after a load opened its records (`core/subscriptions/addresses.ts`): the addresses of `rows` (the
- * opened own records, by the address each names) and of the own login of the second program (opened from its stored
- * record when the list names one, one request) for every organization `own_addresses` of `list` names due or where the
- * stored one is another; each request only while `live()`.
- * Each write names the version in the verified header of the record the load opened and its signature (`opened`,
- * filled by `openSubscriptions`), never the `version` of `own_addresses`: the list and the records are read apart.
- * `opened` names only a record whose body passes its contract (`isSubscriptionRecord`): a verified record that names
- * no address (`email` null) ends its stored ones; a record that did not open, or whose body the lenient display reads
- * but the contract refuses, is written nothing (`unreadable`).
+ * opened own records of both providers, by the address each names) for every organization `own_addresses` of `list`
+ * names due or where the stored one is another; each request only while `live()`. Each write names the version in the
+ * verified header of the record the load opened and its signature (`opened`, filled by `openSubscriptions`), never the
+ * `version` of `own_addresses`: the list and the records are read apart. `opened` names only a record whose body passes
+ * its contract (`isBodyOf`): a verified record that names no address (`email` null) ends its stored ones; a record that
+ * did not open, or whose body the lenient display reads but the contract refuses, is written nothing (`unreadable`).
  * Returns the outcome of every record with work (`AddressOutcome`); `stale` when the hub refused a version a login
  * replaced since the load: the page loads again.
  */
@@ -387,7 +381,11 @@ export async function syncOwnAddresses(
   opened: ReadonlyMap<string, OpenedRecord>,
   live: () => boolean,
 ): Promise<AddressOutcome[]> {
-  const entries = addressEntries(isRecord(list.body) ? list.body.own_addresses : undefined);
+  // an address of a record the list does not name (its provider switched off) is nobody's to write now
+  const listed = new Set(list.listed.map((item) => item.id));
+  const entries = addressEntries(isRecord(list.body) ? list.body.own_addresses : undefined).filter((entry) =>
+    listed.has(entry.id),
+  );
   if (entries.length === 0) return [];
   const writable = new Map<string, OpenedAddress>();
   for (const row of rows) {
@@ -397,11 +395,6 @@ export async function syncOwnAddresses(
     if (found === undefined) continue;
     if (row.source === 'record' && row.code === null && row.status !== 'unverifiable' && !opening(row))
       writable.set(row.key, { ...found, email: shownEmail(row) });
-  }
-  if (entries.some((entry) => entry.kind === PROGRAM_KIND) && live()) {
-    const program = await ownProgramAddress(context);
-    if (program !== null && program !== 'unopened')
-      writable.set(program.id, { version: program.version, sig: program.sig, email: program.email });
   }
   const { writes, outcomes } = await addressWrites(context.store.getState(), entries, writable);
   return joinOutcomes(outcomes, await writeAddresses(context, writes, live));
@@ -428,22 +421,22 @@ export interface Opened {
   readonly plain: boolean;
 }
 
-export function openedBody(body: unknown): Opened {
+export function openedBody(body: unknown, provider: Program = 'claude'): Opened {
   if (!isRecord(body)) throw new RequestError('params_invalid');
   return {
     name: text(body.name, 64),
     note: text(body.note, 500),
-    email: text(body.email, 254),
+    email: provider === 'openai' ? programEmail(body) : text(body.email, 254),
     token: typeof body.token === 'string' && body.token.length > 0,
     use: parseUse(body.use),
     mailbox: isRecord(body.mailbox),
-    plain: loginIsPlain(true, body),
+    plain: loginIsPlain(true, body, provider),
   };
 }
 
-/** Verifies and opens an own subscription record (module comment), with the version of its verified header and its
- *  signature (`OpenedRecord`); `contract` whether its body passes `contracts/credentials/claude_subscription.json`
- *  (`isSubscriptionRecord`): only such a body may end its stored addresses. `RequestError`/`CryptoError` with the
+/** Verifies and opens an own subscription record of either provider (module comment), with the version of its verified
+ *  header and its signature (`OpenedRecord`); `contract` whether its body passes the contract of its kind (`isBodyOf`):
+ *  only such a body may end its stored addresses. `RequestError`/`CryptoError` with the
  *  code. */
 export async function openSubscription(
   context: RequestsContext,
@@ -455,19 +448,20 @@ export async function openSubscription(
   if (userId === null || identity === null) throw new RequestError('unauthorized');
   const record = isRecord(answer) ? answer.record : null;
   const header = isRecord(record) && isRecord(record.header) ? (record.header as Fields) : {};
-  if (header.id !== id || header.owner !== userId || header.kind !== KIND) throw new RequestError('header_invalid');
+  const provider = providerOfKind(header.kind);
+  if (header.id !== id || header.owner !== userId || provider === null) throw new RequestError('header_invalid');
   const sigKey = authorKey(context.store, userId, identity, header.author);
   if (sigKey === null) throw new RequestError('author_not_writer');
   const checked = await verifyCredential(record, sigKey);
   const key = keys.find((found) => found.epoch === checked.epoch);
   if (key === undefined) throw new RequestError('epoch_stale');
   const body = parseJson(await openCredential(key.key, record, sigKey));
-  const opened = openedBody(body);
+  const opened = openedBody(body, provider);
   return {
     ...opened,
     version: checked.version as number,
     sig: recordSig(record),
-    contract: isSubscriptionRecord(body),
+    contract: isBodyOf(provider, body),
   };
 }
 
@@ -589,57 +583,6 @@ export function operatorRow(sub: OperatorSubscription): SubscriptionRow {
   };
 }
 
-/** What the summary names of the user's own subscription login of the second agent program besides its figures (the
- *  hub's `program` of a subscription of source `program`, `summary.ts`). */
-export interface ProgramLogin {
-  /** The record ID. */
-  readonly key: string;
-  /** Its provider family. */
-  readonly provider: string;
-  /** Unix ms of its newest reading, null before the first one. */
-  readonly measuredAt: number | null;
-  readonly unreadable: boolean;
-  /** What it needs (the hub's `need`), null when nothing. */
-  readonly need: Need | null;
-  /** The hub's verdict of its stored record verifies it (`verified`, the rule of the first program's records). */
-  readonly verified: boolean;
-  /** Its address as the owner's browser opened it from the record at this read (`programAddress`); absent until it
-   *  is opened. */
-  readonly address?: RowAddress;
-}
-
-/** The row of the user's own subscription login of the second agent program (shown only while the hub has
- *  `multi_agent` on: the hub names it only then), from the summary as a token file's row comes from its entry
- *  (`operatorRow`): its own subscription like one of the first program - used by the user's own sessions
- *  only, its status from the hub's need -; its figures are the summary's. Its record is sealed under the owner's `CK`
- *  like the first program's and is managed on "Model access"; its address is the one the read of the summary opened
- *  from it (`address`, `loadSummary`), its title says why when there is none. One the hub does not verify is "not
- *  verifiable" and nothing else (ADR-082 section 9.14), as a record of the first program that does not verify. */
-export function programRow(login: ProgramLogin): SubscriptionRow {
-  return {
-    key: login.key,
-    provider: login.provider,
-    source: 'program',
-    ownSessions: true,
-    plainLogin: false,
-    name: null,
-    note: null,
-    email: login.verified && login.address?.status === 'found' ? login.address.email : null,
-    program: login.address ?? { status: 'missing', reason: 'loading' },
-    status: !login.verified ? 'unverifiable' : login.need !== null ? needStatus(login.need) : 'measured',
-    code: null,
-    use: null,
-    state: null,
-    reading:
-      login.measuredAt === null
-        ? null
-        : { fetchedAt: login.measuredAt, deviceId: null, unreadable: login.unreadable, windows: [] },
-    changedAt: null,
-    need: login.verified ? login.need : null,
-    mailbox: false,
-  };
-}
-
 export type LoadContext = RequestsContext & { readonly refreshLog: (org: string) => Promise<boolean> };
 
 /** What "alphabetical" sorts a subscription by: a token file its label, a record its own sealed name; a record that
@@ -681,7 +624,7 @@ export function operatorOrgs(context: RequestsContext): string[] {
 /** The record `item` as the hub answers it now (owner rule 2026-12-10: "Das Frontend zeigt an, was in der Datenbank
  *  steht."): read at every load, never an answer kept from an earlier one; `not_found` and every refusal are thrown. */
 const recordAnswer = (context: RequestsContext, item: Listed): Promise<unknown> =>
-  context.client.request('GET', `/v1/subscriptions/${encodeURIComponent(item.id)}`);
+  readById(context, item.id, item.provider === 'openai');
 
 /** The most records read from the hub at once by one load (the rest wait for a free place): a load of many records
  *  does not crowd out the other reads of the page. */
@@ -709,14 +652,10 @@ export interface SubscriptionList {
   readonly body: unknown;
 }
 
-/** The list without the user's own use and tasks of the subscriptions of other owners (`shared=brief`,
- *  SUB-SHARED-BRIEF): no page of the browser reads them (`sharedRows`; they are on "Who used how much"), and the hub
- *  answers faster without them. */
-export const LIST = '/v1/me/subscriptions?shared=brief';
-
-/** Reads the list (one request): everything the hub names of the subscriptions, before a record is opened. */
+/** Reads the one list of both providers (`ownList`, one request): everything the hub names of the subscriptions, before
+ *  a record is opened. */
 export async function listSubscriptions(context: RequestsContext): Promise<SubscriptionList> {
-  const body = await context.client.request('GET', LIST);
+  const body = await ownList(context);
   return { listed: listedItems(body), body };
 }
 
@@ -866,12 +805,17 @@ export function ownerRequests(rows: readonly SubscriptionRow[], asking: readonly
 /** The search parameter of the list `/subscriptions/all` that starts the login of one subscription at once. */
 export const LOGIN_PARAM = 'login';
 
+/** Whether an own subscription logs in on the page "Model access": every login of the second provider, whose device
+ *  login stands there. */
+export const onAccessPage = (row: Pick<SubscriptionRow, 'source' | 'provider'>): boolean =>
+  row.source === 'record' && row.provider === 'openai';
+
 /** Where one click leads to log a subscription in (or to its check for humans): a record's login on the list
- *  of the subscriptions (started at once), the own login of the second program on the page "Model access" (ADR-642), a
+ *  of the subscriptions (started at once), the second provider's own one on the page "Model access" (ADR-642), a
  *  token file's place in the list. */
-export function loginPath(row: Pick<SubscriptionRow, 'key' | 'source'>): string {
+export function loginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'provider'>): string {
   if (row.source === 'operator') return '/subscriptions/all';
-  if (row.source === 'program') return '/subscriptions/access#settings-credentials';
+  if (onAccessPage(row)) return '/subscriptions/access#settings-credentials';
   return `/subscriptions/all?${LOGIN_PARAM}=${encodeURIComponent(row.key)}`;
 }
 
@@ -882,10 +826,10 @@ export const RENEW_PARAM = 'renew';
 /** The value of `RENEW_PARAM` that opens the own ChatGPT login; every other value opens the first program's. */
 export const RENEW_OPENAI = 'openai';
 
-/** Where one click starts a login (an action, a notification): `loginPath`, for the own login of the second program
- *  with `RENEW_PARAM`, so it opens at once on "Model access" (its way to manage it stays `loginPath`). */
-export function startLoginPath(row: Pick<SubscriptionRow, 'key' | 'source'>): string {
-  if (row.source !== 'program') return loginPath(row);
+/** Where one click starts a login (an action, a notification): `loginPath`, for the second provider's own one with
+ *  `RENEW_PARAM`, so it opens at once on "Model access" (its way to manage it stays `loginPath`). */
+export function startLoginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'provider'>): string {
+  if (!onAccessPage(row)) return loginPath(row);
   return `/subscriptions/access?${RENEW_PARAM}=${RENEW_OPENAI}#settings-credentials`;
 }
 

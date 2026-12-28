@@ -3931,6 +3931,7 @@ Otherwise the runner provisions the direct form:
   An own order that names no record means the one `own_order` names.
   `program.login` for an organization takes `subscription_id`, `name` and `note`; for a person it takes `subscription_id` alone, the person's own stored record, and any other ID ends `upstream_error` before the program starts.
   Without `subscription_id` it writes the record a form without an ID means.
+  A login over a stored record, a person's too (PR-3381), keeps its `name`, `note` and `use`, and for the same account its `email`; a record the device cannot open is not replaced.
   The device lists the records of both programs on its change notice, and the elected device renews each with `PUT /v1/device/subscriptions/{id}` (its pending renewal in `runner.subscription_renewal`, one row per record) and reports per record ID what it needs (`quota.need` with `unavailable`, no quota reading; §10.6a).
   Towards a hub below `subscriptions.api` 11 (`subscriptions.BY_ID_API`) the record a form without an ID means is renewed, measured and reported through the forms without an ID, because that hub refuses it by its ID; towards one below 9 an organization has that one record of the second program alone.
   The hub keeps one change notice per owner and kind, which the list and a read without an ID both clear.

@@ -5,17 +5,12 @@
 // subject of `subscription-logins.test.tsx`.
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import type { PlatformConfig } from '../../src/core/config/check';
 import { HubError } from '../../src/core/net/signedFetch';
-import { setConfig } from '../../src/core/store/slices/config';
 import { SubscriptionManager, SubscriptionManagerAll } from '../../src/ui/subscriptions/SubscriptionManager';
 import { STATUS_TONE } from '../../src/ui/subscriptions/SubscriptionCard';
 import { routes } from '../../src/ui/screens/subscriptions/routes';
 import { setPhase } from '../../src/core/store/slices/session';
-import { type CredWorld, seed as storeCredential } from '../core/credentials/world';
 import { body, ORG, reading, type SubHub, world } from '../core/credentials/sub-hub';
-import { TS } from '../core/log/world';
-import { account, answer, SUMMARY, variant } from '../core/subscriptions/answer';
 import { mount } from './chat-world';
 
 const id = (index: number) => `0190f000-0000-7000-8000-0000000009${String(index).padStart(2, '0')}`;
@@ -54,9 +49,9 @@ async function seed(hub: SubHub) {
   await hub.add(id(11), body(), { owner: ORG });
 }
 
-async function page(path: string, fill: (hub: SubHub, t: CredWorld) => Promise<void> = seed) {
+async function page(path: string, fill: (hub: SubHub) => Promise<void> = seed) {
   const { t, hub } = await world();
-  await fill(hub, t);
+  await fill(hub);
   t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
   const mounted = mount(t, PAGES, path);
   return { t, hub, ...mounted };
@@ -190,37 +185,17 @@ describe('Manage subscriptions: the landing page', () => {
   });
 });
 
-const PROGRAM_RECORD = 'GET /v1/me/credentials/openai_subscription';
-const PROGRAM_BODY = {
-  token: 'waiting-program-not-real',
-  refresh_token: 'waiting-refresh-not-real',
-  kind: 'oauth_login',
-  email: 'waiting@example.com',
-};
-
 /** The subscription of the own sessions of `provider`, whose login the provider refuses (`refused`) or not, beside
- *  another one, while the hub has `multi_agent` on. */
-const ownSessions = (provider: string, refused: boolean) => async (hub: SubHub, t: CredWorld) => {
-  setConfig(t.store, { models: {}, defaults: {}, features: { multi_agent: true } } as unknown as PlatformConfig);
-  t.client.on(PROGRAM_RECORD, () => {
-    const found = t.hub.records.get('openai_subscription');
-    if (found === undefined) throw new HubError('not_found', 404);
-    return { record: found.record };
-  });
+ *  another one of the first provider: rows of the one list. */
+const ownSessions = (provider: string, refused: boolean) => async (hub: SubHub) => {
   await hub.add(id(1), body({ name: 'Further', email: 'further@example.com' }));
-  if (provider === 'claude') {
-    await hub.add(id(0), body({ email: 'own@example.com' }), {
-      primary: true,
-      ...(refused && { reading: reading(50, true) }),
-    });
-    return;
-  }
-  const login = { token: 'own-program-not-real', kind: 'oauth_login', refresh_token: 'not-real-either' };
-  await storeCredential(t, 'openai_subscription', { ...login, email: 'own@example.com' }, { id: id(0) });
-  const need = refused ? { cause: 'token_refused', blocker: 'manual', since: TS } : null;
-  const at = Date.parse(TS);
-  const row = account(id(0), { source: 'program', provider: 'openai', program: { need } });
-  t.client.on(SUMMARY, () => answer(at, variant(at, [row])));
+  const email = 'own@example.com';
+  const login = { token: 'own-not-real', kind: 'oauth_login', refresh_token: 'not-real-either', email };
+  await hub.add(id(0), provider === 'claude' ? body({ email }) : login, {
+    primary: true,
+    ...(provider === 'openai' && { kind: 'openai_subscription' }),
+    ...(refused && { reading: reading(50, true) }),
+  });
 };
 
 describe.each([
@@ -228,14 +203,9 @@ describe.each([
   { provider: 'openai', shown: 'ChatGPT' },
 ])('Manage subscriptions: the $shown subscription of the own sessions', ({ provider, shown }) => {
   it.each([
-    { refused: false, state: 'Logged in', link: 'Model access', to: '/subscriptions/access#settings-credentials' },
-    {
-      refused: true,
-      state: 'Login needed',
-      link: 'Log in now',
-      to: '/subscriptions/access?renew=openai#settings-credentials',
-    },
-  ])('is a counted row with its provider: $state', async ({ refused, state, link, to }) => {
+    { refused: false, state: 'Logged in' },
+    { refused: true, state: 'Login needed' },
+  ])('is a counted row with its provider: $state', async ({ refused, state }) => {
     await page('/subscriptions/manage', ownSessions(provider, refused));
     const own = within(await screen.findByTestId(`subcard.${id(0)}`));
     await counted(2);
@@ -245,15 +215,13 @@ describe.each([
     expect(own.getByTestId('subcard.program')).toHaveTextContent(shown);
     expect(own.getByTestId('subcard.use-kind')).toHaveTextContent('own sessions');
     expect(own.getByTestId('subcard.state')).toHaveTextContent(state);
-    if (provider === 'claude') {
-      // changed here like every other one
-      expect(own.queryByTestId('subcard.access')).toBeNull();
-      expect(own.getByTestId('subcard.actions')).toBeVisible();
-    } else {
-      // changed on "Model access": one link there, and no action the hub would refuse here
-      expect(own.getByTestId('subcard.access')).toHaveTextContent(link);
-      expect(own.getByTestId('subcard.access')).toHaveAttribute('href', to);
-      expect(own.queryByTestId('subcard.actions')).toBeNull();
+    // changed here like every other one; the second provider's one has the link to "Model access" beside its actions
+    expect(own.getByTestId('subcard.actions')).toBeVisible();
+    if (refused) expect(own.getByTestId('subcard.login')).toHaveTextContent('Log in now');
+    if (provider === 'claude') expect(own.queryByTestId('subcard.access')).toBeNull();
+    else {
+      expect(own.getByTestId('subcard.access')).toHaveTextContent('Model access');
+      expect(own.getByTestId('subcard.access')).toHaveAttribute('href', '/subscriptions/access#settings-credentials');
     }
     expect(document.body.innerHTML).not.toContain('not-real');
     // and so is another one
@@ -263,49 +231,38 @@ describe.each([
   });
 
   it('is there beside the others while the rest is still read, without a number of the list', async () => {
-    const route = provider === 'claude' ? SUMMARY : 'GET /v1/me/subscriptions';
-    const path = '/subscriptions/manage/all';
-    await page(path, async (hub, t) => {
-      await ownSessions(provider, false)(hub, t);
-      if (provider === 'claude') await storeCredential(t, 'openai_subscription', PROGRAM_BODY, { id: id(2) });
-      t.client.on(route, () => new Promise(() => undefined));
+    await page('/subscriptions/manage/all', async (hub) => {
+      await ownSessions(provider, false)(hub);
+      hub.heldGet.set(id(1), new Promise(() => undefined));
     });
     const own = within(await screen.findByTestId(`subcard.${id(0)}`));
-    await waitFor(() => expect(own.getByTestId('subcard.state')).toHaveTextContent('Logged in'));
+    expect(own.getByTestId('subcard.state')).toHaveTextContent('Logged in');
     expect(screen.getByTestId('submanage.loading')).toBeVisible();
     expect(screen.queryByTestId('submanage.all.count')).toBeNull();
-    if (provider !== 'claude') return;
-    // the login whose need is still read has its address, and no verdict
-    const waiting = within(await screen.findByTestId(`subcard.${id(2)}`));
-    expect(waiting.getByTestId('subcard.title')).toHaveTextContent(/^waiting@example\.com$/);
-    expect(waiting.getByTestId('subcard.state')).toHaveTextContent('Not checked yet');
+    expect(screen.queryByTestId(`subcard.${id(1)}`)).toBeNull();
   });
 
-  it('stays when the subscriptions of the other provider cannot be read, with a way to try again', async () => {
-    const other = provider === 'claude' ? PROGRAM_RECORD : 'GET /v1/me/subscriptions';
-    let answer: (() => unknown) | null = null;
-    await page('/subscriptions/manage', async (hub, t) => {
-      await ownSessions(provider, false)(hub, t);
-      t.client.on(other, () => {
-        if (answer !== null) return answer();
-        throw new HubError('unavailable', 503);
-      });
+  it('stays when the list cannot be read again, with a way to try again', async () => {
+    const { t, hub } = await page('/subscriptions/manage', async (hub) => {
+      await ownSessions(provider, false)(hub);
+      hub.failGet.set(id(1), new HubError('unavailable', 503));
     });
-    expect(await screen.findByTestId(`subcard.${id(0)}`)).toBeVisible();
-    await waitFor(() =>
-      expect(screen.getByTestId('submanage.failed')).toHaveTextContent('Not all subscriptions could be loaded'),
-    );
-    expect(screen.getByTestId('submanage.failed')).toHaveAttribute('data-code', 'unavailable');
-    // no number of a list some of which is not read
-    expect(figure('all')).toHaveTextContent(/^Subscriptions–$/);
+    await counted(2);
+    t.client.on('GET /v1/me/subscriptions', () => {
+      throw new HubError('unavailable', 503);
+    });
+    fireEvent.click(await screen.findByTestId('submanage.retry'));
+    // no number of a list that is not read
+    await waitFor(() => expect(figure('all')).toHaveTextContent(/^Subscriptions–$/));
     expect(figure('logged_in')).toHaveTextContent(/–$/);
-    answer = () => {
-      if (provider !== 'claude') return { subscriptions: [] };
-      throw new HubError('not_found', 404);
-    };
+    expect(screen.getByTestId('submanage.failed')).toHaveTextContent('Not all subscriptions could be loaded');
+    expect(screen.getByTestId('submanage.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getByTestId(`subcard.${id(0)}`)).toBeVisible();
+    hub.failGet.clear();
+    t.client.on('GET /v1/me/subscriptions', () => hub.list());
     fireEvent.click(screen.getByTestId('submanage.retry'));
-    await waitFor(() => expect(figure('all')).toHaveTextContent(provider === 'claude' ? /2$/ : /1$/));
-    expect(screen.queryByTestId('submanage.failed')).toBeNull();
+    await counted(2);
+    await waitFor(() => expect(screen.queryByTestId('submanage.failed')).toBeNull());
     expect(screen.queryByTestId('submanage.loading')).toBeNull();
     expect(screen.getByTestId(`subcard.${id(0)}`)).toBeVisible();
   });
@@ -368,6 +325,19 @@ describe('Manage subscriptions: the full list', () => {
     expect(cards('submanage.all.rows').slice(0, 3)).toEqual([id(11), id(10), id(9)]);
     fireEvent.change(screen.getByTestId('submanage.all.sort'), { target: { value: 'room' } });
     expect(cards('submanage.all.rows').slice(0, 2)).toEqual([id(0), id(1)]);
+  });
+
+  it('lists the subscriptions of both providers in one list and filters by the provider', async () => {
+    const { router } = await page('/subscriptions/manage/all', async (hub) => {
+      await hub.add(id(0), body({ name: 'First' }));
+      await hub.add(id(1), { token: 'not-real', name: 'Second' }, { kind: 'openai_subscription' });
+    });
+    await waitFor(() => expect(screen.getByTestId('submanage.all.rows')).toHaveAttribute('data-total', '2'));
+    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'openai' } });
+    expect(address(router)).toBe('/subscriptions/manage/all?program=openai');
+    expect(cards('submanage.all.rows')).toEqual([id(1)]);
+    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'claude' } });
+    expect(cards('submanage.all.rows')).toEqual([id(0)]);
   });
 
   it('orders by name also the subscriptions without one, which come first', async () => {

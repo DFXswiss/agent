@@ -14,6 +14,8 @@ standard library, so the script runs without an installed hub.
   diff of the two texts, of at most `MAX_EDITS` lines, leaves them where they are. A merge that put the same lines
   beside another occurrence of their context has the same patch, so the patch alone does not say where they stand; and
   where the base branch changed the reviewed place, an equal one elsewhere may be another one, left over or new.
+  There the patch also has to be whole: applied to the text at each merge base it makes the blob of the head
+  (`certain`).
 - **A file without a patch** (binary, a rename, a mode change, too large): the same content by its blob IDs
   (`same_contents`); at the merge bases under its earlier name. GitHub answers a renamed file whose content changed like
   one whose content did not, so a missing patch alone never says that nothing changed.
@@ -37,6 +39,7 @@ standard library, so the script runs without an installed hub.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
@@ -77,7 +80,7 @@ class File:
 @dataclass(frozen=True)
 class Difference:
     """What two own changes leave open (`difference`): the files that changed, the CSV files that differ, which is no
-    change, the files with the same patch whose place is still to be judged (`placed`, else `resolved`), those with
+    change, the files with the same patch whose place is still to be judged (`certain`, else `resolved`), those with
     another patch (`resolved`), and the Markdown files only a conflict explains (`conflicted`)."""
 
     changed: tuple[str, ...]
@@ -105,6 +108,54 @@ def placed(file: File, old_base: str, new_base: str) -> bool:
     old, new = old_base.split("\n"), new_base.split("\n")
     edits = _edits(old, new, MAX_EDITS)
     return bool(parts) and edits is not None and all(_stays(old, new, part, edits) for part in parts)
+
+
+def certain(file: File, old_base: str, new_base: str, found: Entries) -> bool:
+    """Whether the file's patch, the same at both heads, is the whole change of both: it has one place (`placed`), and
+    at that place it makes of the text at each merge base the very blob the head holds. A patch cut anywhere, also
+    inside its last line, makes another one."""
+    if not placed(file, old_base, new_base):
+        return False
+    return all(_makes(file, text, head) for text, head in ((old_base, found[1]), (new_base, found[3])))
+
+
+def _makes(file: File, base: str, head: Entry | None) -> bool:
+    """Whether the file's patch makes the blob of `head` of the text at a merge base."""
+    text = _applied(file.patch or "", base)
+    if text is None or head is None:
+        return False
+    data = text.encode("utf-8", "surrogateescape")
+    data = b"blob %d\0" % len(data) + data
+    digest = hashlib.sha256(data) if len(head[1]) == 64 else hashlib.sha1(data, usedforsecurity=False)
+    return digest.hexdigest() == head[1]
+
+
+def _applied(patch: str, base: str) -> str | None:
+    """A text with a patch applied, each hunk where its unchanged and removed lines stand; None where they do not stand
+    exactly once, in the order of the hunks."""
+    parts: list[tuple[list[str], list[str]]] = []
+    sides: tuple[list[str], ...] = ()
+    for line in patch.split("\n"):
+        if HUNK.match(line):
+            parts.append(([], []))
+        elif parts and line[:1] == "\\":  # the line before it ends without a line feed
+            for side in sides:
+                side[-1] = side[-1].removesuffix("\n")
+        elif parts and line[:1] in (" ", "-", "+"):
+            old, new = parts[-1]
+            sides = {" ": (old, new), "-": (old,), "+": (new,)}[line[:1]]
+            for side in sides:
+                side.append(f"{line[1:]}\n")
+    lines = _lines(base)
+    out: list[str] = []
+    at = 0
+    for old, new in parts:
+        places = _places(lines, old)
+        if len(places) != 1 or places[0] < at:
+            return None
+        out += lines[at : places[0]] + new
+        at = places[0] + len(old)
+    return "".join(out + lines[at:])
 
 
 def _stays(old: list[str], new: list[str], part: list[str], edits: int) -> bool:

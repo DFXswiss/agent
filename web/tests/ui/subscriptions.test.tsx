@@ -8,13 +8,15 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatClock, localTimeZone } from '../../src/core/i18n/format';
 import { HubError } from '../../src/core/net/signedFetch';
+import { notificationTarget } from '../../src/core/notifications/text';
 import { setPhase } from '../../src/core/store/slices/session';
 import { ed25519KeyPair } from '../../src/core/crypto/keys';
 import { Secret } from '../../src/core/crypto/secret';
 import { buildPlatformEntries } from '../../src/core/log/entries';
 import { appendPlatform } from '../../src/core/log/platform';
 import { addKeys, setPlatform } from '../../src/core/store/slices/orgs';
-import { KIND, OPERATOR_ROLE, programRow } from '../../src/core/subscriptions/subscriptions';
+import { KIND } from '../../src/core/credentials/subscriptions';
+import { OPERATOR_ROLE, type SubscriptionRow } from '../../src/core/subscriptions/subscriptions';
 import { routes } from '../../src/ui/screens/subscriptions/routes';
 import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsAllScreen';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
@@ -2170,14 +2172,24 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
       screen.getAllByTestId('attention.subscription.provider').map((el) => [el.dataset.provider, el.textContent]);
     expect(providers()).toEqual(found.map(() => ['claude', 'Claude']));
     cleanup();
-    const second = programRow({
+    const second: SubscriptionRow = {
       key: id(9),
       provider: 'openai',
-      measuredAt: null,
-      unreadable: false,
+      source: 'record',
+      ownSessions: true,
+      plainLogin: false,
+      name: null,
+      note: null,
+      email: null,
+      status: 'login_needed',
+      code: null,
+      use: { pool: false, orgs: [] },
+      state: null,
+      reading: null,
+      changedAt: null,
       need: { cause: 'token_expired', blocker: 'manual', since: NOW - H },
-      verified: true,
-    });
+      mailbox: false,
+    };
     mount(t, [{ path: '/', element: <SubscriptionRequests rows={[second]} asking={null} now={NOW} /> }], '/');
     await waitFor(() => expect(providers()).toEqual([['openai', 'ChatGPT']]));
     cleanup();

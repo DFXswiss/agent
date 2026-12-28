@@ -10,7 +10,7 @@ from collections.abc import Mapping
 KIND = "claude_subscription"
 PROGRAM_KIND = "openai_subscription"
 """The second agent program's subscription kind."""
-KEPT = {KIND: ("name", "note", "use", "own_sessions", "mailbox"), PROGRAM_KIND: ("name", "note")}
+KEPT = {KIND: ("name", "note", "use", "own_sessions", "mailbox"), PROGRAM_KIND: ("name", "note", "use")}
 """Body fields a new login keeps from the record it replaces, by kind (`kept_fields`)."""
 
 

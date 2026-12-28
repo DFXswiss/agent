@@ -17,7 +17,8 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase, setActiveOrg } from '../../src/core/store/slices/session';
-import { KIND, type SubscriptionRow } from '../../src/core/subscriptions/subscriptions';
+import { KIND } from '../../src/core/credentials/subscriptions';
+import type { SubscriptionRow } from '../../src/core/subscriptions/subscriptions';
 import { dayOf } from '../../src/core/subscriptions/usage';
 import { routes } from '../../src/ui/screens/subscriptions/routes';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';

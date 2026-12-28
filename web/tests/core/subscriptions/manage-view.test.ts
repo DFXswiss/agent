@@ -14,6 +14,7 @@ import {
 
 const sub = (id: string, status: SubscriptionStatus, extra: Partial<Subscription> = {}): Subscription => ({
   id,
+  provider: 'claude',
   ownSessions: false,
   plainLogin: false,
   status,

@@ -164,9 +164,9 @@ export function screenOffered(view: RequestView): boolean {
  * device runs the program's device-code login, answers `authorize` with the address and, where the program shows one,
  * the code to confirm there, then stores the owner's `openai_subscription` record under `CK` itself and answers `done`
  * - the token never reaches the browser. No follow-up: the person confirms at the provider, not here. With `target` the
- * login of an organization's subscription by an active admin (ADR-1882 as amended): without `subscriptionId` its primary
- * record, which every device takes; with it that record - a stored one or a new further one -, named as the request's
- * `slot` too, and only then with a label and a note. */
+ * login of an organization's subscription by an active admin (ADR-1882 as amended): without `subscriptionId` the
+ * record such a form means, which every device takes; with it that record - a stored one or a new one -, named as the
+ * request's `slot` too, and only then with a label and a note. */
 export async function startProgramLogin(
   context: RequestsContext,
   device: string,
