@@ -32,7 +32,8 @@ time stays under the bound of every statement: the first execution after `quiet`
 cold (21 to 30 ms on a 1-core work VM in Review 1 of #1970 at 4b2c88f), the warm ones take 2 to 3 ms.
 
 Every test run (ADR-3753): `test_every_read_of_the_check_reads_by_its_index_in_its_generic_plan` proves the plans, the
-page of undecided cases and the answers with the same assertions on the volume `SMALL`, without a time.
+page of undecided cases and the answers with the same assertions on the volume `SMALL` - nearly as many cases, few tasks
+-, with the planner's normal settings and without a time.
 """
 
 from __future__ import annotations
@@ -60,10 +61,13 @@ CASES = 260_000
 """Cases of other sessions: a found and an ordered row each, a delivered row for every second one (650,000 rows)."""
 TRANSITIONS, OPERATIONS = 200_000, 200_000
 LISTED = 30
-FULL = {"tasks": TASKS, "cases": CASES, "transitions": TRANSITIONS, "operations": OPERATIONS}
-SMALL = {"tasks": 3_000, "cases": 8_000, "transitions": 2_000, "operations": 2_000}
-"""The volume of the test every run executes: a ninth of its cases are within `store.SCAN_WINDOW`, still more than the
-`store.SCAN_PAGE_LIMIT` of one read of undecided cases."""
+FULL = {"tasks": TASKS, "cases": CASES, "transitions": TRANSITIONS, "operations": OPERATIONS, "subagents": 0}
+SMALL = {"tasks": 3_000, "cases": 230_000, "transitions": 2_000, "operations": 2_000, "subagents": 1}
+"""The volume of the test every run executes, at which PostgreSQL chooses the indexes with its normal settings. A sixth
+of the cases are within `store.SCAN_WINDOW`. Below about 210,000 decided cases it expects all of them to fit into a hash
+of `work_mem` (4 MB, twice that for a hash) and reads the whole table for `store._UNDECIDED`. The subagents' sessions
+make `session_device_open` larger than `session_device_live`, which serves the reads of main sessions alone; without
+them the two hold the same rows, and `notices._LISTED` may take either."""
 EXECUTIONS = 16
 """Executions per connection: the first five custom, from the sixth prepared on the server, then generic plans."""
 BOUND_MS = 100.0
@@ -95,6 +99,10 @@ _SEED = (
     " md5('d' || (g %% %(devices)s))::uuid, 0, (ARRAY['idle', 'stopped', 'suspended', 'working'])[1 + g %% 4],"
     " %(now)s - make_interval(secs => g)"
     " FROM generate_series(1, %(tasks)s) g",
+    # `subagents` subagent sessions of each main session, in its state and on its device
+    "INSERT INTO hub.session (id, task_id, parent_session_id, org_id, wg_id, owner_id, device_id, depth, state,"
+    " created_at) SELECT gen_random_uuid(), s.task_id, s.id, s.org_id, s.wg_id, s.owner_id, s.device_id, 1, s.state,"
+    " s.created_at FROM hub.session s CROSS JOIN generate_series(1, %(subagents)s) WHERE s.depth = 0",
     # their cases: found, ordered and every second one delivered, half within the list window
     "INSERT INTO hub.moved_target_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, turn_at,"
     " turn_seq, answers, heads, device_id, at)"
@@ -230,12 +238,17 @@ def _plan(connection: psycopg.Connection[Any], statement: str) -> str:
     return "\n".join(row[0] for row in rows)
 
 
-def _plan_by_index(connection: psycopg.Connection[Any], name: str, statement: str) -> str:
-    """The generic plan of `statement`: no sequential scan of a seeded table, and the indexes of `INDEXES` named."""
-    plan = _plan(connection, statement)
+def _by_index(name: str, plan: str) -> None:
+    """`plan` scans no seeded table in sequence and names the indexes of `INDEXES`."""
     assert not _SCANNED.search(plan), f"{name}\n{plan}"
     for index in INDEXES.get(name, ()):
         assert index in plan, f"{name} does not name {index}\n{plan}"
+
+
+def _plan_by_index(connection: psycopg.Connection[Any], name: str, statement: str) -> str:
+    """The generic plan of `statement`, which reads by index (`_by_index`)."""
+    plan = _plan(connection, statement)
+    _by_index(name, plan)
     return plan
 
 
@@ -306,24 +319,26 @@ def _answers(
 
 
 def _entered(connection: psycopg.Connection[Any], name: str, plan: str) -> None:
-    """Every index scan of a seeded table in `plan` has an index condition on the first column of its index: with
-    sequential scans off, a read whose condition does not fit the index walks all of it, and its plan names it too."""
+    """Every index scan of a seeded table in `plan`, a bitmap's as well, has an index condition on the first column of
+    its index: a read whose condition does not fit the index can walk all of it, and its plan names it too."""
     lines = plan.split("\n")
     for line, below in zip(lines, [*lines[1:], ""], strict=True):
-        scan = re.search(r"Index (?:Only )?Scan (?:Backward )?using (\w+) on (\w+)", line)
-        if scan is None or f"hub.{scan[2]}" not in _SEEDED:
+        scan = re.search(r"Index (?:Only )?Scan (?:Backward )?(?:using|on) (\w+)", line)
+        if scan is None:
             continue
-        [(first,)] = connection.execute(
-            "SELECT pg_catalog.pg_get_indexdef(('hub.' || %s)::regclass, 1, true)", (scan[1],)
+        [(first, table)] = connection.execute(
+            "SELECT pg_catalog.pg_get_indexdef(indexrelid, 1, true), indrelid::regclass::text FROM pg_catalog.pg_index"
+            " WHERE indexrelid = ('hub.' || %s)::regclass",
+            (scan[1],),
         ).fetchall()
-        assert re.search(rf"Index Cond: .*\b{first}\b", below), f"{name} walks {scan[1]}\n{plan}"
+        if table in _SEEDED:
+            assert re.search(rf"Index Cond: .*\b{first}\b", below), f"{name} walks {scan[1]}\n{plan}"
 
 
 def test_every_read_of_the_check_reads_by_its_index_in_its_generic_plan(migrated_db: HubDatabase) -> None:
-    """With the statistics of `SMALL`, and with sequential and bitmap scans off, so that a small table names the index a
-    large one is read by, which the read must enter by its first column (`_entered`). `work_mem` is the smallest, so
-    that the decided cases are looked up one by one as at `FULL` and not all read into a hash. A read answers the same
-    rows with a custom and with its generic plan."""
+    """With the statistics of `SMALL` and the planner's normal settings, the custom and the generic plan of every read
+    scan no seeded table whole, name the indexes of `INDEXES` and enter each index by its first column (`_entered`). A
+    read answers the same rows with both."""
     now = datetime.now().astimezone() - timedelta(seconds=1)
     ids = _seed(migrated_db, now, SMALL)
     with migrated_db.admin() as admin:
@@ -332,10 +347,6 @@ def test_every_read_of_the_check_reads_by_its_index_in_its_generic_plan(migrated
         migrated_db.connect(migrated_db.writer_role, autocommit=True) as default,
         migrated_db.connect(migrated_db.writer_role, autocommit=True) as forced,
     ):
-        for connection in (default, forced):
-            connection.execute("SET enable_seqscan = off")
-            connection.execute("SET enable_bitmapscan = off")
-            connection.execute("SET work_mem = '64kB'")
         default.execute("SET plan_cache_mode = force_custom_plan")
         forced.execute("SET plan_cache_mode = force_generic_plan")
         for name, statement in INSERTS.items():
@@ -343,6 +354,9 @@ def test_every_read_of_the_check_reads_by_its_index_in_its_generic_plan(migrated
         for name, read in _statements(ids, now).items():
             plan = _plan_by_index(forced, name, read[0])
             _entered(default, name, plan)
+            custom = "\n".join(row[0] for row in default.execute(f"EXPLAIN {read[0]}", read[1]).fetchall())
+            _by_index(name, custom)
+            _entered(default, name, custom)
             rows = default.execute(*read).fetchall()
             assert forced.execute(*read, prepare=True).fetchall() == rows, name
             _answers(default, forced, name, read, plan=plan, answered=len(rows))
