@@ -1203,6 +1203,32 @@ def test_a_launch_records_the_first_prompt_the_worker_before_had_taken(
     assert manager._meta(SESSION)["run"]["deferred_prompt_id"] == recorded["deferred_prompt_id"] == kept[0]
 
 
+def test_a_worker_told_to_stop_leaves_the_first_prompt_to_the_next_one(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stop comes after the program listed its tools and before the worker takes the initial prompt."""
+    launcher = ThreadLauncher()
+    enable(manager, launcher)
+    reached = threading.Event()
+
+    def listed(_session_id: str, running: Any) -> bool:
+        reached.set()
+        return bool(running.stop.wait(5))
+
+    monkeypatch.setattr(manager, "_piped_tools", listed)
+    manager.create(codex_request())
+    assert manager.start(SESSION) is True
+    running = manager._codex[SESSION]
+    assert reached.wait(5)
+    running.stop.set()
+    assert running.thread is not None
+    running.thread.join(5)
+    assert not running.thread.is_alive()
+    assert SESSION in manager._deferred
+    assert running.prompts.empty()
+    assert state_of(context) == "agent_starting"
+
+
 def test_a_refused_first_prompt_is_not_kept_for_a_restart(
     manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1460,3 +1486,25 @@ def test_a_full_disk_keeps_no_older_turn(
     monkeypatch.setattr("tempfile.mkstemp", full)
     manager._turn_file_write(SESSION, "newer", None)
     assert manager._unrecorded_turn(session) is None
+
+
+def test_a_failed_write_leaves_no_temporary_file(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started(manager, context)
+    manager._deferred_file_write(SESSION, (FOLLOW_UP, "older"))
+
+    def full(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError(errno.ENOSPC, "full")
+
+    monkeypatch.setattr("os.replace", full)
+    manager._turn_file_write(SESSION, "newer", None)
+    with pytest.raises(OSError, match="full"):
+        manager._deferred_file_write(SESSION, (FOLLOW_UP, "newer"))
+    kept = manager._meta(SESSION)
+    with pytest.raises(OSError, match="full"):
+        manager._write_meta(SESSION, {**kept, "stopped_at": 1})
+    base = Path(manager.paths.session_dir(SESSION))
+    assert [*base.glob(".turn-*"), *base.glob(".prompt-*"), *Path(manager.paths.meta_dir).glob(".meta-*")] == []
+    assert manager._deferred_file_read(SESSION) == (FOLLOW_UP, "older")
+    assert kept and manager._meta(SESSION) == kept
