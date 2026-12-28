@@ -20,7 +20,11 @@ without the new index (dropped and built again), printed only, for the report "b
 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
 stack (`Timer`, `Bench`), every one of `CALLS` calls below 100 ms (section 1), as an admin and as a member; the 99th
-percentile and the median are printed only as an aid for reports."""
+percentile and the median are printed only as an aid for reports.
+
+The timed test runs only in a measuring run of the response times (ADR-3753). The plan is judged in every test run by
+`test_the_view_of_the_intents_reads_by_its_indexes_in_their_order`, on `SMALL_TOTAL` intents and without a clock, by
+the same assertions (`assert_plan`)."""
 
 from __future__ import annotations
 
@@ -46,6 +50,8 @@ TOTAL = 50_000
 """Every seeded intent (module docstring)."""
 MINE = 30_000
 """The measured organization's intents, the oldest: the core organization holds nearly every intent in reality."""
+SMALL_TOTAL, SMALL_MINE = 4_000, 2_400
+"""The same shares for the test of the plan; the measured organization holds more intents than the view shows."""
 OTHERS = 8
 """The other organizations, which hold the newer `TOTAL - MINE` intents."""
 FIRST, WARM = 5, 15
@@ -88,17 +94,23 @@ Connect = Callable[[], "psycopg.Connection[Any]"]
 """A new connection of the hub's role and database, in autocommit."""
 
 
+def seed(checkpoints: Checkpoints, owner: psycopg.Connection[Any], total: int, mine: int) -> None:
+    """`total` intents, the oldest `mine` of them of the measured organization, without statistics."""
+    now = checkpoints.outbox.hub.clock()
+    for table in SEEDED:  # no statistics of the seed until the test measured that state
+        owner.execute(f"ALTER TABLE {table} SET (autovacuum_enabled = false)")
+    values = {"org": str(checkpoints.scene.org), "now": now, "start": now, "total": total, "mine": mine}
+    for statement in VOLUME.split(";"):
+        owner.execute(statement, values)
+
+
 def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> Bench:
     """Seed the volume without statistics and put the timer around the app (module docstring)."""
     for kind in limits.PER_MINUTE:  # the test measures the route, not the rate limits of one client
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
-    org, now = str(scene_.org), hub.clock()
-    for table in SEEDED:  # no statistics of the seed until the test measured that state
-        owner.execute(f"ALTER TABLE {table} SET (autovacuum_enabled = false)")
-    values = {"org": org, "now": now, "start": now, "total": TOTAL, "mine": MINE}
-    for statement in VOLUME.split(";"):
-        owner.execute(statement, values)
+    org = str(scene_.org)
+    seed(checkpoints, owner, TOTAL, MINE)
     admin, reader = scene_.admin.browser, scene_.reader.browser
     path = f"/v1/orgs/{org}/pr-intents"
 
@@ -173,6 +185,42 @@ def _report(kind: str, measured: tuple[float, float]) -> None:
     print(f"ms statement {kind} first {measured[0] * 1000:.1f} warm {measured[1] * 1000:.1f}")
 
 
+def assert_plan(connect: Connect, org: str, state: str, *, ordered: bool) -> None:
+    """The plan of the statement as the route sends it reads the intents and their runs by their indexes, and `ordered`
+    in the order of the index."""
+    found = plan(connect, org)
+    print(f"plan {state}\n{found}")
+    lower = found.lower()
+    assert "on core_pull_intent_org_recorded" in lower or "using core_pull_intent_org_recorded" in lower, (state, found)
+    # the intents and their runs only through their indexes (the handful of repositories may be scanned)
+    assert "seq scan on core_pull_intent " not in lower, (state, found)
+    assert "seq scan on core_pull_intent_run" not in lower, (state, found)
+    assert "using core_pull_intent_run_" in lower, (state, found)
+    if ordered:  # the newest rows in the index's order: no read of the organization's older intents
+        assert "index scan using core_pull_intent_org_recorded on core_pull_intent" in lower, (state, found)
+
+
+def test_the_view_of_the_intents_reads_by_its_indexes_in_their_order(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any]
+) -> None:
+    """The view reads an organization's newest intents by `core_pull_intent_org_recorded` and their runs by an index of
+    the runs, never a table whole, without statistics and with them, there in the order of the index, past none of the
+    other organizations' newer intents; it reads one row more than it shows and says that it cut the list."""
+    seed(checkpoints, owner, SMALL_TOTAL, SMALL_MINE)
+    org, pool = str(checkpoints.scene.org), checkpoints.outbox.hub.pool
+
+    def connect() -> psycopg.Connection[Any]:
+        return psycopg.connect(pool.conninfo, **{**(pool.kwargs or {}), "autocommit": True})
+
+    assert_plan(connect, org, "no statistics", ordered=False)
+    owner.execute("ANALYZE " + ", ".join(SEEDED))
+    assert_plan(connect, org, "analyzed", ordered=True)
+    with connect() as connection:
+        assert len(view.read(connection, UUID(org))) == view.SHOWN + 1
+    body = ok(checkpoints.scene.reader.browser.get(f"/v1/orgs/{org}/pr-intents"))
+    assert (len(body["intents"]), body["cut"]) == (view.SHOWN, True)
+
+
 @pytest.mark.timing
 def test_the_view_of_the_intents_stays_below_100_ms(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -184,21 +232,6 @@ def test_the_view_of_the_intents_stays_below_100_ms(
     def connect() -> psycopg.Connection[Any]:
         """A new connection of the hub's own role and database (the pool's settings), outside the pool."""
         return psycopg.connect(pool.conninfo, **{**(pool.kwargs or {}), "autocommit": True})
-
-    def assert_plan(state: str, *, ordered: bool) -> None:
-        found = plan(connect, org)
-        print(f"plan {state}\n{found}")
-        lower = found.lower()
-        assert "on core_pull_intent_org_recorded" in lower or "using core_pull_intent_org_recorded" in lower, (
-            state,
-            found,
-        )
-        # the intents and their runs only through their indexes (the handful of repositories may be scanned)
-        assert "seq scan on core_pull_intent " not in lower, (state, found)
-        assert "seq scan on core_pull_intent_run" not in lower, (state, found)
-        assert "using core_pull_intent_run_" in lower, (state, found)
-        if ordered:  # the newest rows in the index's order: no read of the organization's older intents
-            assert "index scan using core_pull_intent_org_recorded on core_pull_intent" in lower, (state, found)
 
     counted = owner.execute("SELECT count(*) FROM hub.core_pull_intent").fetchone()
     assert counted == (TOTAL,), counted
@@ -215,7 +248,7 @@ def test_the_view_of_the_intents_stays_below_100_ms(
     ).fetchone()
     assert columns == (0,), columns  # no column statistics, as after a restore or an upgrade
     # without statistics the planner may read the organization's rows by a bitmap and sort them; timed all the same
-    assert_plan("no statistics", ordered=False)
+    assert_plan(connect, org, "no statistics", ordered=False)
     unanalyzed = executions(connect, org)
     _report("no statistics", unanalyzed)
     for table in SEEDED:
@@ -228,7 +261,7 @@ def test_the_view_of_the_intents_stays_below_100_ms(
         print(f"plan base\n{plan(connect, org)}")
         owner.execute(INDEX)
         owner.execute("ANALYZE hub.core_pull_intent")
-    assert_plan("analyzed", ordered=True)
+    assert_plan(connect, org, "analyzed", ordered=True)
     analyzed = executions(connect, org)
     _report("analyzed", analyzed)
     generic_plan, generic_slowest = generic(connect, org)
