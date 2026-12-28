@@ -13,7 +13,12 @@ person's:
 
 - none of its cases is `unexplained`, but a write that failed and what GitHub took of it;
 - without one of its intents nothing agrees in that intent's place, and without a fact nothing agrees for it;
-- every intent is one case, and the days it is cut into have together the cases of the whole, each once.
+- every intent is one case, and the days it is cut into have together the cases of the whole, each once;
+- none is `unexplained` either where the planner's statuses are interrupted (`_interrupted`): once in a while a pass has
+  no assessment, or names what allows the same steps otherwise.
+
+In a second world the other path never carries out one kind of step (`World.idle`). None of its intents agrees, and one
+is explained only where the pull request moved on or a status that refuses the step really ended its time (`_lapsed`).
 """
 
 from __future__ import annotations
@@ -52,12 +57,18 @@ MORE = 6
 JOBS = parity.ORDERS
 WRITES = (*parity.RUN_KINDS, "ready")
 """What the hub carries out itself in the worlds where it writes."""
+IDLE = (*parity.ORDERS, "ready", "merge_request")
+"""The kinds the other path never carries out in one world each."""
+ALIKE = {"review1_missing": "review1_invalid", "review2_missing": "review2_invalid"}
+"""Statuses that allow the same steps."""
+HOUR, MINUTE = timedelta(hours=1), timedelta(minutes=1)
 
 
 class World:
     """One pull request, what happens to it and the rows the hub keeps of it."""
 
-    def __init__(self, seed: int, repo: str) -> None:
+    def __init__(self, seed: int, repo: str, idle: str = "") -> None:
+        self.idle = idle
         self.random, self.repo, self.person = random.Random(seed), repo, light.manual_retry(repo)
         self.now, self.end = AT, AT + timedelta(hours=HOURS)
         self.queue: list[tuple[datetime, int, Callable[[], None]]] = []
@@ -313,6 +324,8 @@ class World:
             detail = {"cycle": "0", **intent.detail}
             self.keys[intent.key] = (intent.kind, intent.head_sha, self.now, detail)
             self.intents.append(Intent(intent.kind, intent.head_sha, self.now, detail=detail))
+            if intent.kind == self.idle:
+                continue
             if self.writes and intent.kind in WRITES:
                 place = len(self.intents) - 1
                 self.later(1, 300, lambda place=place, key=intent.key: self.write(place, key))  # type: ignore[misc]
@@ -379,7 +392,7 @@ class World:
             self.later(0, 55, self.early)
 
     def early(self) -> None:
-        for kind in sorted(self.wanted() - {"ci_cancel", "status", *(WRITES if self.writes else ())}):
+        for kind in sorted(self.wanted() - {"ci_cancel", "status", self.idle, *(WRITES if self.writes else ())}):
             self.follow(kind, self.head, again=False)
 
     def follow(self, kind: str, head: str, *, again: bool = True) -> None:
@@ -525,6 +538,83 @@ def _in_days(history: History) -> list[parity.Case]:
     return found
 
 
+def _interrupted(history: History, chance: random.Random) -> History:
+    """The history of a planner that every 20 to 50 minutes a status stood had no assessment of the head for one pass,
+    or named the status otherwise (`ALIKE`): never in a pass that recorded a step."""
+    more: list[Intent] = []
+    steps = {(i.head, i.at) for i in history.intents if i.kind != "status"}
+    moves = [c.at for c in history.changes if c.kind in ("head", "closed", "merged")]
+    for head in dict.fromkeys(i.head for i in history.intents if i.kind == "status"):
+        seen = sorted((i.at, i.detail["description"]) for i in history.intents if (i.kind, i.head) == ("status", head))
+        for n, (at, text) in enumerate(seen):
+            ends = [seen[n + 1][0] if n + 1 < len(seen) else AT + timedelta(hours=HOURS + MORE)]
+            end = min([*ends, *(move for move in moves if move > at)])
+            while (at := at + chance.randrange(20, 50) * MINUTE) + 2 * MINUTE < end:
+                if (head, at) not in steps:
+                    other = chance.choice((plan.PENDING, ALIKE.get(text, plan.PENDING)))
+                    for when, said in ((at, other), (at + MINUTE, text)):
+                        more.append(Intent("status", head, when, detail={"description": said}))
+    return replace(history, intents=(*history.intents, *more))
+
+
+def _departed(history: History, intent: Intent) -> datetime | None:
+    """When the pull request left the head of the intent or ended, or returned to draft before its merge."""
+    kinds = ("head", "closed", "merged")
+    ends = [c.at for c in history.changes if c.kind in kinds and c.at > intent.at]
+    if intent.kind == "merge_request":
+        ends += [c.at for c in history.changes if (c.kind, c.new) == ("draft", "true") and c.at > intent.at]
+    return min(ends, default=None)
+
+
+def _lapsed(history: History, intent: Intent) -> bool:
+    """A status that refuses the step ended its time within the hour the intent could run, and the step was not allowed
+    again for more than an hour until the next refusal or the departure. Told from the statuses one by one."""
+    moves = [c.at for c in history.changes if c.kind in ("head", "closed", "merged")]
+    left = min((at for at in moves if at > intent.at), default=None)
+    own = [i for i in history.intents if (i.kind, i.head) == ("status", intent.head)]
+    rows = _saw(history, intent.head, intent.at) == plan.HEAVY_ROWS
+    refused = False
+    allowed: datetime | None = None
+    for at, text in sorted((i.at, i.detail["description"]) for i in own):
+        if at <= intent.at or (left is not None and at >= left):
+            continue
+        said = parity.PLANNED[intent.kind].get("held" if text.startswith("held:") else text, parity.NOTHING)
+        if said == parity.NOTHING or (intent.kind == "ready" and text in parity.READIED):
+            continue
+        if said == parity.FORBIDS or (intent.kind == "fix_checks" and (text == plan.HEAVY_ROWS) != rows):
+            if (not refused and at - intent.at > HOUR) or (allowed is not None and at - allowed > HOUR):
+                return False
+            refused, allowed = True, None
+        elif refused and allowed is None:
+            allowed = at
+    return refused and (allowed is None or (left is not None and left - allowed <= HOUR))
+
+
+def idled(seed: int, repo: str) -> Counter[tuple[str, str, str]]:
+    """The cases of the kind nobody carried out in a history, whose statuses are interrupted as well."""
+    kind = IDLE[seed % len(IDLE)]
+    whole = World(seed, repo, idle=kind).play()
+    found = Counter[tuple[str, str, str]]()
+    for history in (whole, _interrupted(whole, random.Random(seed))):
+        planned = {(i.head, i.at): i for i in history.intents if i.kind == kind}
+        cases = [case for case in _cases(history) if case.kind == kind]
+        for case in cases:
+            assert case.result != "agree", _told(history, [case])
+            intent = planned.get((case.head, case.at))
+            if intent is None:
+                continue
+            if case.cause == "head_left":
+                left = _departed(history, intent)
+                within = left is not None and left - intent.at <= HOUR
+                assert within, _told(history, [case])
+            elif case.cause in ("state_ended", "nothing_followed"):
+                assert (case.cause == "state_ended") is _lapsed(history, intent), _told(history, [case])
+            else:
+                assert case.result != "explained", _told(history, [case])
+        found += parity.counted(cases)
+    return found
+
+
 def _without_a_fact(history: History) -> list[tuple[str, str, History]]:
     """The history without the facts of a step at a head, by the kind of the step and the head."""
     found = []
@@ -565,6 +655,9 @@ def played(seed: int, repo: str) -> tuple[Counter[tuple[str, str, str]], Counter
     split = [case for case in _in_days(history) if case.kind != "status"]
     apart = Counter(split) - Counter(cases) + (Counter(c for c in cases if c.kind != "status") - Counter(split))
     assert not apart, _told(history, list(apart))
+    for other in (_interrupted(history, random.Random(seed)),):
+        wrong = [case for case in _cases(other) if case.result == "unexplained" and not _expected(world, case)]
+        assert not wrong, _told(other, wrong)
     for kind, head, rest in _without_a_fact(history):
         still = [case for case in _cases(rest) if (case.kind, case.head, case.result) == (kind, head, "agree")]
         assert not still, _told(rest, still)
@@ -608,6 +701,13 @@ def _told(history: History, about: list[Any]) -> str:
 @pytest.mark.parametrize("seed", SEEDS)
 def test_a_history_that_was_followed_has_no_difference_and_no_intent_stands_for_another(seed: int, repo: str) -> None:
     played(seed, repo)
+
+
+def test_an_intent_nobody_followed_is_explained_only_by_what_ended_its_state() -> None:
+    """Of every kind some are explained by a refusal, and some are not though their state had been refused."""
+    found = sum((idled(seed, repo) for repo in REPOS for seed in SEEDS), Counter[tuple[str, str, str]]())
+    assert {kind for kind, _, cause in found if cause == "nothing_followed"} == set(IDLE)
+    assert {kind for kind, _, cause in found if cause == "state_ended"} >= {"review_1", "review_2"}
 
 
 def test_the_simulation_reaches_what_it_is_for() -> None:

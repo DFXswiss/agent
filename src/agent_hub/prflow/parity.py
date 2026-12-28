@@ -72,7 +72,8 @@ in one stay and with nothing undone between them, are one. A part of what an int
 (`partly_followed`). A Ready, a hold or a merge at a time the planner's status had come to refuse it answers no
 earlier intent (`_turned`): the hub's executor reads the same conditions right before it merges, a Review 2 with
 defects among them also where Review 2 follows the merge (`automerge.conditions.review2_holds`). An intent whose state
-ended that way within the hour it could run is explained (`state_ended`).
+ended that way within the hour it could run, and never began again for longer than that, is explained (`state_ended`).
+How long a state stood is the time of its period, whatever statuses lie in between (`_periods`).
 
 **The states**: since when the planner orders a step, until when, and what it waits for beyond the state.
 
@@ -114,7 +115,7 @@ often given again, and there is one for each start, re-run, departure and transi
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
@@ -541,45 +542,45 @@ def _unfollowed(history: History, intent: Intent, undone: Iterable[datetime] = (
     return UNEXPLAINED, NOTHING_FOLLOWED
 
 
-def _later(history: History, intent: Intent) -> list[tuple[datetime, datetime | None, bool]]:
-    """The planner's statuses of the head since `intent` that decide its kind: since when and until when each stood, and
-    whether it refuses the step. One that says no more than that the pull request left draft refuses no Ready. A fix of
-    a red light check and one for the rows of the heavy runs are two steps (`_for_rows`)."""
-    said = [(at, end, text) for at, end, text in _views(history, intent.head) if at > intent.at]
-    if intent.kind == "ready":
-        said = [view for view in said if view[2] not in READIED]
-    verdicts = [(at, end, _verdict(text, intent.kind)) for at, end, text in said]
-    if intent.kind == "fix_checks":
-        rows = _for_rows(history, intent.head, intent.at)
-        other = [(text == HEAVY_ROWS) != rows for _, _, text in said]
-        verdicts = [
-            (at, end, FORBIDS if turned and verdict != NOTHING else verdict)
-            for (at, end, verdict), turned in zip(verdicts, other, strict=True)
-        ]
-    return [(at, end, verdict == FORBIDS) for at, end, verdict in verdicts if verdict != NOTHING]
+def _later(history: History, intent: Intent, before: datetime | None = None) -> list[Period]:
+    """The periods (`_periods`) in which the planner's statuses of the head since `intent`, and `before` a time, refuse
+    its step (`FORBIDS`) or allow it (`PLANS`). One that says no more than that the pull request left draft refuses no
+    Ready. A fix of a red light check and one for the rows of the heavy runs are two steps (`_for_rows`)."""
+    fix = intent.kind == "fix_checks"
+    rows = fix and _for_rows(history, intent.head, intent.at)
+
+    def says(text: str) -> str | None:
+        verdict = _verdict(text, intent.kind)
+        if verdict == NOTHING or (intent.kind == "ready" and text in READIED):
+            return None
+        return FORBIDS if verdict == FORBIDS or (fix and (text == HEAVY_ROWS) != rows) else PLANS
+
+    views = [view for view in _views(history, intent.head) if view[0] > intent.at]
+    return _periods([view for view in views if before is None or view[0] < before], says)
 
 
 def _lapsed(history: History, intent: Intent) -> bool:
-    """The state of `intent` ended within the hour it could run, and no later status allowed the step for as long."""
+    """The state of `intent` ended within the hour it could run, and the step was never allowed again for longer than
+    that until the next status that refuses it or the departure from the head."""
     later = _later(history, intent)
-    first = next((at for at, _, refuses in later if refuses), None)
+    first = next((period.since for period in later if period.says == FORBIDS), None)
     if first is None or first - intent.at > LEFT_WITHIN:
         return False
     left = _left(history, intent.head, intent.at)
-    again = [(at, _first(end, left)) for at, end, refuses in later if not refuses and at > first]
+    again = [(p.since, _first(p.until, left)) for p in later if p.says != FORBIDS and p.since > first]
     return all(end is not None and end - at <= LEFT_WITHIN for at, end in again)
 
 
 def _turned(history: History, intent: Intent, at: datetime) -> str | None:
     """Whether what happened at `at` can still answer `intent`: None where the planner's newest status since the intent
-    does not refuse the step; `FORBIDS` where it had for a pass; `between_passes` where nothing says so for a pass."""
-    last = next((view for view in reversed(_later(history, intent)) if view[0] < at), None)
-    if last is None or not last[2]:
+    does not refuse the step; `FORBIDS` where they had for a pass; `between_passes` where nothing says so for a pass."""
+    later = _later(history, intent, at)
+    if not later or later[-1].says != FORBIDS:
         return None
-    since, end, _ = last
-    stood = end is None or end >= at
+    last = later[-1]
+    stood = last.shown is None or last.shown >= at
     changed = _changed(history, intent.kind, intent.head, at)
-    return FORBIDS if stood and at - max(since, changed) >= PASS else "between_passes"
+    return FORBIDS if stood and at - max(last.since, changed) >= PASS else "between_passes"
 
 
 def _changed(history: History, kind: str, head: str, at: datetime) -> datetime:
@@ -588,8 +589,9 @@ def _changed(history: History, kind: str, head: str, at: datetime) -> datetime:
     `EVER` when nothing did. The planner may not have seen it for a pass, nor the hub the end of a run, whose time is
     GitHub's, for as long as the clocks lie apart."""
     views = _views(history, head)
-    said = (text for since, _, text in reversed(views) if since < at and text not in UNDECIDED)
-    if kind != "draft_hold" and next(said, "") == HEAVY_ROWS:  # also where the head has had no assessment since
+    # the last one that says something, also where the head has had no assessment since
+    said = next((text for since, _, text in reversed(views) if since < at and text not in UNDECIDED), "")
+    if kind != "draft_hold" and said == HEAVY_ROWS:
         return at - timedelta(microseconds=1)
     times = [c.at for c in history.changes if c.kind in ("head", "reopened", "draft")]
     ends = [(c.at, JUDGED) for c in history.changes if c.kind == "mergeable"]
@@ -626,20 +628,50 @@ def _by_head(history: History, *kinds: str) -> dict[str, list[Intent]]:
     return found
 
 
-def _views(history: History, head: str) -> list[tuple[datetime, datetime | None, str]]:
+View = tuple[datetime, datetime | None, str]
+"""A status the planner recorded of a head: since when, until when (None: it still stands), and its text."""
+
+
+class Period(NamedTuple):
+    """A time in which the statuses of a head say the same, whatever their texts (`_periods`)."""
+
+    seen: datetime
+    """Since when it may have gone on unseen: a head without an assessment shows no state, so from the first of the
+    statuses right before it on that say nothing."""
+    since: datetime
+    shown: datetime | None
+    """Until when a status still said it (None: one still does)."""
+    until: datetime | None
+    """When the next status said something else (None: none did)."""
+    says: str
+
+
+def _periods(views: Iterable[View], says: Callable[[str], str | None]) -> list[Period]:
+    """The `views` of a head as the periods in which they say the same. How long something stood is always the time of
+    its period, never of one status: another status that says the same goes on with it, and one that says nothing
+    (None), such as a missing assessment, does not end it."""
+    found: list[Period] = []
+    unseen: datetime | None = None
+    for at, end, text in views:
+        said = says(text)
+        if said is None:
+            unseen = unseen or at
+            continue
+        if found and found[-1].says == said:
+            found[-1] = found[-1]._replace(shown=end)
+        else:
+            found[-1:] = [period._replace(until=at) for period in found[-1:]]
+            found.append(Period(unseen or at, at, end, None, said))
+        unseen = None
+    return found
+
+
+def _views(history: History, head: str) -> list[View]:
     """How the planner saw `head`: each status it recorded, since when and until when (None: it still stands)."""
     seen = sorted(
         ((i.at, i.detail.get("description", "")) for i in history.intents if i.kind == "status" and i.head == head),
     )
     return [(at, seen[n + 1][0] if n + 1 < len(seen) else None, text) for n, (at, text) in enumerate(seen)]
-
-
-def _sighted(views: Sequence[tuple[datetime, datetime | None, str]], n: int) -> datetime:
-    """Since when the state of the status `n` of a head may have stood unseen, less the pass it may have been seen late:
-    a head without an assessment shows none, so from the first of the undecided statuses right before it on."""
-    while n and views[n - 1][2] in UNDECIDED:
-        n -= 1
-    return views[n][0]
 
 
 def _named(text: str) -> str:
@@ -706,25 +738,31 @@ def _missing(history: History, kind: str, head: str, stay: Stay | None, state: S
     return (UNEXPLAINED, NO_INTENT) if cause is None else (NOT_JUDGED_RESULT, cause)
 
 
-def _unseen(
-    history: History, kind: str, views: Sequence[tuple[datetime, datetime | None, str]], span: Span
-) -> str | None:
-    """Why the `views` of a head do not say that the planner had a pass to plan `kind` in `span`; None where one of them
-    does."""
+def _unseen(history: History, kind: str, views: Sequence[View], span: Span) -> str | None:
+    """Why the `views` of a head do not say that the planner had a pass to plan `kind` in `span`; None where one period
+    of them (`_periods`) does, from its first status in `span` to the end of its last one."""
     views = [view for view in views if span.until is None or view[0] < span.until]
     if not views:
         return "planner_silent"
     if history.route in (None, "off_route"):
         return "route_not_kept"
-    cause = span.unknown or "planner_waited"
-    for at, end, text in views:
-        began, ended = max(at, span.since), _first(end, span.until)
-        if _blocks(text, kind, shown=span.unknown is None) or (ended is not None and ended <= began):
-            continue
-        if ended is None or ended - began >= PASS:
+
+    def says(text: str) -> str | None:
+        verdict = _verdict(text, kind)
+        if verdict == NOTHING:
             return None
-        cause = "between_passes"
-    return cause
+        if _blocks(text, kind, shown=span.unknown is None):
+            return NOTHING
+        if kind == "fix_checks" and text == HEAVY_ROWS:  # another step than the fix of a red light check
+            return HEAVY_ROWS
+        return FORBIDS if verdict == FORBIDS else PLANS
+
+    inside = [(max(at, span.since), _first(end, span.until), text) for at, end, text in views]
+    periods = _periods([view for view in inside if view[1] is None or view[0] < view[1]], says)
+    proving = [period for period in periods if period.says != NOTHING]
+    if any(period.shown is None or period.shown - period.since >= PASS for period in proving):
+        return None
+    return "between_passes" if proving else span.unknown or "planner_waited"
 
 
 Fact = tuple[datetime, bool]
@@ -823,10 +861,11 @@ def _for_rows(history: History, head: str, at: datetime) -> bool:
     """A fix of `head` at `at` is for the missing rows of its heavy runs, not for a red light check: the planner's
     status names them then, or does within its next pass that assesses the head while no kept light run is red."""
     views = _views(history, head)
-    seen = [n for n, (_, end, text) in enumerate(views) if text == HEAVY_ROWS and (end is None or end > at)]
-    if any(views[n][0] <= at for n in seen):
+    if any(text == HEAVY_ROWS and since <= at and (end is None or end > at) for since, end, text in views):
         return True
-    return any(_sighted(views, n) - at < PASS for n in seen) and _lights(history, head, at) != "failed"
+    found = _periods(views, lambda text: None if text in UNDECIDED else HEAVY_ROWS if text == HEAVY_ROWS else NOTHING)
+    rows = [period for period in found if period.says == HEAVY_ROWS and (period.shown is None or period.shown > at)]
+    return any(period.seen - at < PASS for period in rows) and _lights(history, head, at) != "failed"
 
 
 def _unanswered(history: History, intent: Intent, free: Sequence[Fact], end: datetime | None) -> tuple[str, str]:
@@ -945,14 +984,13 @@ def _clean_since(reviews: Sequence[Review]) -> datetime | None:
 def _said(history: History, kind: str, head: str, at: datetime) -> datetime:
     """Since when the planner's statuses at `at` without a break allow the step `kind`, less the pass it may have seen
     the state late and the clocks; `at` where they never did."""
-    allowed, views = at, _views(history, head)
-    for n, (since, _, text) in reversed(list(enumerate(views))):
+
+    def says(text: str) -> str | None:
         verdict = _verdict(text, kind)
-        if since <= at and verdict == FORBIDS:
-            break
-        if since <= at and verdict != NOTHING:
-            allowed = _sighted(views, n) - PASS - CLOCKS
-    return allowed
+        return None if verdict == NOTHING else FORBIDS if verdict == FORBIDS else PLANS
+
+    found = _periods([view for view in _views(history, head) if view[0] <= at], says)
+    return found[-1].seen - PASS - CLOCKS if found and found[-1].says == PLANS else at
 
 
 def _light(history: History, head: str, file: str, at: datetime) -> str:
