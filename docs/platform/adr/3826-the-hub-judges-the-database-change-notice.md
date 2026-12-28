@@ -60,7 +60,7 @@ It amends the facts of auto-merge of [ADR-1316](1316-hub-work-runs-only-on-the-h
 ## Amendment of 2026-12-28: a merge rule, the controller's own aggregate and nothing in the request
 
 On the findings of Review 2 of its pull request.
-Points 2, 3, 4 and 5 of the decision change as follows; the rest stands.
+Points 2, 3, 4 and 5 of the decision change as follows and point 6 is new; the rest stands.
 
 1. **Where it applies is a merge rule (replaces point 2).**
    Whether the hub judges the notice is the field `database_notice` of the organization's merge rule per repository and base (`hub.core_merge_rule`, [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md)), no constant of the code.
@@ -76,8 +76,19 @@ Points 2, 3, 4 and 5 of the decision change as follows; the rest stands.
    Of the statuses `agent/ci` of the head only the newest one of the CI controller's account counts (the account of the platform's GitHub App, `light.controller`), and only when its description carries the digest of the base's current `.agent/ci.json` (`gate.version_in`, `gate.version_of`, as the controller stamps it).
    A status of another account, one of an earlier definition and a list, definition or account that does not read count none: the head stays held and the tree names why (`aggregate_foreign`, `aggregate_earlier`, `aggregate_unread`).
    A finished head is not held for ever: when the base's definition changes, the controller ends the head's checks with `new_definition` and attributes the head anew on its next poll (`agent_runner.ci.controller._followed`), so a new aggregate under the new digest follows without anybody starting it.
+   The build judges one consistent state, and a build whose evidence does not agree is neither counted nor remembered:
+   - the definition is read at the base's SHA that the build's own answer of the pull request names (`hubfacts._definition`), never by the base's name, whose answer the builds of a pass share for up to 30 seconds;
+   - GitHub's list of the head's statuses is read newest first, page by page and only until the controller's newest status of the context is found, within ten pages (`hubfacts._newest_own`); GitHub documents that order, and the build checks it: every ID falls below the one before, across pages too, else nothing counts;
+   - the newest status of the context in that list must be the one the head's combined status shows, or the hub's mirror in its place, by GitHub's ID and state (`hubfacts._agrees`); where they disagree the head counts no better than the worst of them, is held as unread, and the build notes the fault `disagreed`, so it is not remembered and is built again at the waits of a passing failure.
 4. **Nothing is computed in the request (amends point 3).**
    The failed judgement and the reasons of the aggregate stand in the kept facts where the refused rows of the list of test runs stand (`check_details.HELD`), so the merge conditions read them as they read those rows; `GET …/merge-conditions` and the tree are as before this decision but for the four words of the tree.
+   The link of each held entry is chosen by the fixed map `tree.HELD_LINKS` from its stored word alone: `notice_missing` to the pull request, whose text is repaired, every `aggregate_*` to its checks, and a row of the list of test runs to its files as before; a lookup, nothing counted or judged in the request.
    A failed judgement keeps the triage's runs to start again and whether a check still runs.
 5. **The last read decides (new).**
    The build raises `Moved` when its last read of the pull request shows another head, text, base or number of changed files than it began with, so no kept judgement stands on a text that changed during the build; the next build reads the new state, and an edit delivered during a build whose answer the deliveries proved makes the facts due again.
+   A build that judged the notice or the aggregate asks GitHub for that last read whatever the deliveries prove (`hubfacts._last_read`): the deliveries prove that the pull request is open at the same head, not its text or the SHA of its base.
+   Such a build also compares GitHub's figures of the files, and where the base moved during the build it reads the definition at the new SHA: a different definition raises `Moved`, the same one keeps the build, so a busy `develop` starves no build (`hubfacts._definition_moved`).
+   A build of any other repository asks nothing more than before.
+6. **Every stored rule counts (new).**
+   An admin's save leaves an organization at most 100 rules, but a migration that seeds a rule adds it whatever was stored, so an organization at the bound holds more.
+   The readers of one repository's rules that a build enforces (`mergerules.gated`, `repairing`, `noticing`) take no bound; every read of all rules is bounded by `mergerules.STORED_MAX`, the 100 and the at most 10 rules the migrations seed, which a test counts from the migrations.

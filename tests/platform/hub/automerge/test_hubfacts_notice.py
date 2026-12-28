@@ -4,7 +4,8 @@ change notice and of the aggregate of the platform's light checks that need no d
 - The account whose aggregate counts is the CI controller's (`light.controller`), from the versioned identity of the
   App; an identity that does not load counts none.
 - The build raises `Moved` when its last read shows another text, base or number of changed files at the same head
-  (`hubfacts._moved`), and only then.
+  (`hubfacts._moved`), and only then; a build that judged the notice asks GitHub for that read whatever the
+  deliveries prove, through the real `AppRead` (`hubfacts._last_read`, `AppRead.fresh`).
 - A failed judgement keeps the triage's runs to start again and whether a check still runs (`hubfacts._notice_failed`).
 - What the build holds the head for itself stands where the refused rows stand (`check_details.HELD`): the judgement of
   the rows keeps it in front (`ignores.with_reasons`), and the readers of the rows tell it from them
@@ -17,18 +18,22 @@ change notice and of the aggregate of the platform's light checks that need no d
 from __future__ import annotations
 
 import asyncio
+import copy
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
-from agent_hub.automerge import check_details, hubfacts, ignores
+from agent_hub.automerge import check_details, hubfacts, ignores, mirrored
 from agent_hub.automerge.rules import checks, database_notice
 from agent_hub.coordinator import light as platform_light
 from agent_hub.dfx_app import identity
 from agent_hub.prflow import facts as prflow_facts
+from agent_hub.pulls.github_app import GitHubAppError, RestAnswer
 from tests.platform.hub.automerge import test_hubfacts_backend as world
+from tests.platform.hub.automerge.rules import fake_github
 from tests.platform.hub.automerge.test_hubfacts_build import HEAD, NOW, NUMBER, Answers
 
 # -- the controller's account ------------------------------------------------------------------------------------
@@ -86,9 +91,11 @@ class Edited(Answers):
         super().__init__(answers=read.answers, files=read.files, pulls=read.pulls)
         self.change = change
         self.fresh_reads = 0
+        self.whole: list[bool] = []
 
-    async def fresh(self, path: str, params: Any = None) -> Any:
+    async def fresh(self, path: str, params: Any = None, *, whole: bool = False) -> Any:
         self.fresh_reads += 1
+        self.whole.append(whole)
         return {**(await self.get(path)), **self.change}
 
 
@@ -114,13 +121,116 @@ def test_an_edit_at_the_same_head_during_the_build_moves_it(rules: world.JudgedR
     read = Edited(world.finished(files=[world.MIGRATION]), change)
     with pytest.raises(hubfacts.Moved):
         build(read)
-    assert read.fresh_reads == 1
+    assert (read.fresh_reads, read.whole) == (1, [True])
 
 
 def test_a_last_read_that_shows_the_same_state_keeps_the_build(rules: world.JudgedRules) -> None:
     read = Edited(world.finished(), {"title": "another title"})
     assert build(read).facts["checks"] == "success"
-    assert read.fresh_reads == 1
+    assert (read.fresh_reads, read.whole) == (1, [True])
+
+
+# -- the last read through the real `AppRead` (to-do 3 of Review 2 of #3884) ----------------------------------------
+
+
+@dataclass
+class WorldApp:
+    """The reader's App client as `AppRead` uses it (`rest`), answering the world of `test_hubfacts_backend`: GitHub's
+    answers of the pull request one after the other (`pulls`), a file of the world as GitHub's contents, a page beyond
+    the first as empty; every request is recorded by its path."""
+
+    world: Answers
+    repo: str
+    pulls: list[dict[str, Any]]
+    calls: list[str] = field(default_factory=list)
+
+    async def rest(self, path: str, params: Any = None, *, keep: bool = True) -> RestAnswer:
+        self.calls.append(path)
+        if path == f"/repos/{self.repo}/pulls/{NUMBER}":
+            return RestAnswer(copy.deepcopy(self.pulls.pop(0) if len(self.pulls) > 1 else self.pulls[0]))
+        contents_of = f"/repos/{self.repo}/contents/"
+        if path.startswith(contents_of):
+            text = self.world.files.get(path.removeprefix(contents_of))
+            if text is None:
+                raise GitHubAppError("not_found", 404)
+            return RestAnswer(fake_github.contents(str(text).encode("utf-8")))
+        if int((params or {}).get("page", 1)) > 1:
+            return RestAnswer([])
+        return RestAnswer(copy.deepcopy(self.world.answers[path]))
+
+
+class StillMirrored(mirrored.Mirrored):
+    """The pull request as the deliveries prove it: open at the same head (`still`), and no list of it answered from
+    the mirror, so every other read goes to GitHub."""
+
+    def answer(self, path: str, query: Any, merge: object = None) -> Any:
+        return None
+
+    def still(self) -> bool:
+        return True
+
+
+def app_build(repo: str, first: dict[str, Any], last: dict[str, Any], noticing: tuple[str, ...]) -> WorldApp:
+    """The real build over `AppRead` while the deliveries prove the head: GitHub's answer `first` of the pull request,
+    then `last`; the App client whose requests it made."""
+    app = WorldApp(world.finished(repo, files=[world.MIGRATION]), repo, [first, last])
+    held = world.mirrored_with(world.mirror_status(77))
+    proven = StillMirrored(**{name: getattr(held, name) for name in held.__dataclass_fields__})
+    proven.repo = repo
+    read = hubfacts.AppRead(app, lambda: NOW)  # type: ignore[arg-type]
+    token = hubfacts.HELD.set(proven)
+    try:
+        named: dict[str, Any] = {"noticing": noticing} if noticing else {}
+        asyncio.run(hubfacts.build(read, repo, NUMBER, protected=(), now=NOW, **named))
+    finally:
+        hubfacts.HELD.reset(token)
+    return app
+
+
+def test_an_edit_the_deliveries_have_not_projected_moves_a_build_that_judged_the_text(
+    rules: world.JudgedRules,
+) -> None:
+    """The deliveries prove that the pull request is open at the same head (`Mirrored.still`), not its text: the line
+    of the notice was removed after the build's first read, and until the edit is projected the build's own first
+    answer would come back as its last one. A build that judged the notice asks GitHub, which shows the edit."""
+    first = world.finished(files=[world.MIGRATION]).answers[f"/repos/{world.JUDGED}/pulls/{NUMBER}"]
+    with_line = {**first, "body": f"Summary\n\n{database_notice.MARKER}"}
+    with pytest.raises(hubfacts.Moved):
+        app_build(world.JUDGED, with_line, {**with_line, "body": "Summary"}, world.NOTICING)
+
+
+def test_a_build_that_judged_nothing_takes_the_deliveries_for_its_last_read(rules: world.JudgedRules) -> None:
+    """Another repository: the deliveries stand for the last read, as before, so it asks GitHub nothing more; an edit
+    of the text changes nothing such a build judged and makes its facts due again by `changed_at`."""
+    first = world.finished(world.OTHER).answers[f"/repos/{world.OTHER}/pulls/{NUMBER}"]
+    app = app_build(world.OTHER, first, {**first, "body": "edited"}, ())
+    assert app.calls.count(f"/repos/{world.OTHER}/pulls/{NUMBER}") == 1
+
+
+def test_the_last_read_asks_github_only_where_the_build_judged_the_text(rules: world.JudgedRules) -> None:
+    """`AppRead.fresh` with `whole` asks GitHub although the deliveries prove the head; without it the build's own
+    answer stands. A read of another form answers with `get` (`_last_read`)."""
+    first = world.finished().answers[f"/repos/{world.JUDGED}/pulls/{NUMBER}"]
+    app = WorldApp(world.finished(), world.JUDGED, [first, {**first, "body": "edited"}])
+    read = hubfacts.AppRead(app, lambda: NOW)  # type: ignore[arg-type]
+    held = world.mirrored_with(world.mirror_status(77))
+    proven = StillMirrored(**{name: getattr(held, name) for name in held.__dataclass_fields__})
+    path = f"/repos/{world.JUDGED}/pulls/{NUMBER}"
+
+    async def reads() -> list[Any]:
+        await read.get(path)
+        return [
+            (await hubfacts._last_read(read, path, whole=False))["body"],
+            (await hubfacts._last_read(read, path, whole=True))["body"],
+            (await hubfacts._last_read(Answers(answers={path: first}), path, whole=True))["body"],
+        ]
+
+    token = hubfacts.HELD.set(proven)
+    try:
+        assert asyncio.run(reads()) == ["Summary", "edited", "Summary"]
+    finally:
+        hubfacts.HELD.reset(token)
+    assert app.calls == [path, path]
 
 
 # -- a failed judgement -------------------------------------------------------------------------------------------
