@@ -30,10 +30,18 @@
     ["role", ["none", "read", "triage", "write", "maintain", "admin"]],
     ["outcome", ["done", "act_not_connected", "act_no_access", "act_refused", "act_stale", "act_invalid", "act_unclear"]]
   ],
+  "plaintext_allowed": [
+    "repo",
+    "branch"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
       "one act of a person on GitHub through their own account (ADR-3726, migration 20261228123000_person_acts)"
+    ],
+    "plaintext_allowed": [
+      "the core repository and the branch an act names, which the hub keeps in the clear (ADR-1137) - names, never a file",
+      "or a text of the repository"
     ],
     "writer": [
       "its write and its outcome set once, never deleted (E-66, migration 20261228123000_person_acts)"

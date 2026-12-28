@@ -631,6 +631,7 @@
       "paths": [
         "tests/platform/hub/deploy/",
         "tests/platform/hub/release/",
+        "tests/platform/hub/personacts/",
         "tests/platform/hub/deliveryledger/",
         "tests/platform/hub/downloads/",
         "tests/platform/hub/images/"
@@ -1549,7 +1550,8 @@
         "tests/platform/runner/github/test_text*",
         "tests/platform/runner/github/test_label*",
         "tests/platform/runner/github/test_issues*",
-        "tests/platform/runner/github/test_vendor*"
+        "tests/platform/runner/github/test_vendor*",
+        "tests/platform/runner/github/test_person*"
       ]
     },
     {

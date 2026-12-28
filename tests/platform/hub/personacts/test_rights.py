@@ -169,9 +169,17 @@ def test_the_job_reads_with_the_reader_app(two: Checkpoints, monkeypatch: pytest
             other.execute("SELECT pg_advisory_lock(%s)", (jobs.LOCK_KEY,))
             assert jobs.collect(context) == 0
             other.execute("SELECT pg_advisory_unlock(%s)", (jobs.LOCK_KEY,))
+        monkeypatch.setattr(scope, "permits", lambda _org, _repo: False)
+        assert jobs.collect(context) == 0  # the App may read none of the repositories
     finally:
         process.loop.close()
 
 
 def test_the_jobs_are_registered() -> None:
     assert [job.name for job in jobs.JOBS] == ["personacts.rights", "personacts.settle"]
+
+
+@pytest.mark.parametrize("item", [None, {}, {"id": "7", "permissions": {}}, {"id": 7, "permissions": []}])
+def test_a_collaborator_out_of_form_is_no_right(item: Any) -> None:
+    with pytest.raises(ValueError, match="out of form"):
+        rights.role_of(item)

@@ -3385,6 +3385,12 @@
   },
   "src/agent_hub/platform/fleet_pages.py": {
    "SEARCH_MAX": "size"
+  },
+  "src/agent_hub/personacts/models.py": {
+   "ACCOUNT_MAX": "integer"
+  },
+  "src/agent_hub/personacts/rights.py": {
+   "MAX_AGE": "time"
   }
  },
  "slices": {
@@ -3601,6 +3607,9 @@
   },
   "src/agent_hub/tasks/kept.py": {
    "type(error).__name__[:64]": "size"
+  },
+  "src/agent_hub/personacts/store.py": {
+   "_FIELDS[:20]": "answer"
   }
  },
  "sql": {
@@ -4542,7 +4551,9 @@
    "/$defs/pull_record/properties/visual/anyOf/0/properties/files/maximum": "answer",
    "/$defs/orchestration_lead/properties/target/oneOf/1/properties/number/maximum": "integer",
    "/$defs/orchestration_passes/properties/events/maximum": "page",
-   "/$defs/orchestration_passes/properties/open/anyOf/0/properties/events/maximum": "answer"
+   "/$defs/orchestration_passes/properties/open/anyOf/0/properties/events/maximum": "answer",
+   "/$defs/github_right/properties/account_id/anyOf/0/maximum": "integer",
+   "/$defs/person_act/properties/passed_over/maxItems": "answer"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"
@@ -5149,7 +5160,8 @@
    "/$defs/story_points/maximum": "integer",
    "/$defs/device_task_mode/properties/turns/anyOf/0/properties/quiet_operations/maxItems": "answer",
    "/$defs/run_model/properties/max_tokens/maximum": "integer",
-   "/$defs/run_model/properties/models/maxItems": "answer"
+   "/$defs/run_model/properties/models/maxItems": "answer",
+   "/$defs/error/properties/detail/properties/open_conditions/maxItems": "answer"
   },
   "contracts/credentials/claude_subscription.json": {
    "/$defs/mailbox/properties/imap_port/maximum": "integer",
@@ -6561,7 +6573,8 @@
   },
   "contracts/api/workgroup-release-approvals-post.request.json": {
    "/properties/exception/anyOf/0/maxItems": "answer",
-   "/properties/seq/maximum": "integer"
+   "/properties/seq/maximum": "integer",
+   "/properties/act/anyOf/0/properties/passed_over/maxItems": "answer"
   },
   "contracts/api/workgroup-release-approvals.response.json": {
    "/properties/canary/properties/created/maxItems": "answer",
@@ -6584,7 +6597,8 @@
    "/properties/pulls/anyOf/0/maxItems": "answer",
    "/properties/pulls_total/anyOf/0/maximum": "integer",
    "/properties/switches_total/anyOf/0/maximum": "integer",
-   "/properties/total/anyOf/0/maximum": "integer"
+   "/properties/total/anyOf/0/maximum": "integer",
+   "/properties/own/properties/conditions/maxItems": "answer"
   },
   "contracts/audit/pr.release_approval.json": {
    "/properties/count/maximum": "integer",
@@ -6912,6 +6926,37 @@
    "/properties/admins/anyOf/0/maximum": "page",
    "/properties/members/anyOf/0/maximum": "page",
    "/properties/total/maximum": "page"
+  },
+  "contracts/api/device-request-person-act.request.json": {
+   "/properties/account_id/maximum": "integer"
+  },
+  "contracts/api/device-request-person-act.response.json": {
+   "/properties/act/anyOf/0/properties/number/anyOf/0/maximum": "integer",
+   "/properties/act/anyOf/0/properties/run_id/anyOf/0/maximum": "integer"
+  },
+  "contracts/api/me-github-account-put.request.json": {
+   "/properties/account_id/maximum": "integer"
+  },
+  "contracts/api/org-person-acts-post.request.json": {
+   "/properties/number/anyOf/0/maximum": "integer",
+   "/properties/passed_over/maxItems": "answer",
+   "/properties/run_id/anyOf/0/maximum": "integer"
+  },
+  "contracts/api/org-person-acts.response.json": {
+   "/properties/acts/items/properties/conditions/maxItems": "answer",
+   "/properties/acts/maxItems": "page",
+   "/properties/newest/maxItems": "page",
+   "/properties/number/maximum": "integer"
+  },
+  "contracts/audit/pr.person_act.json": {
+   "/properties/count/maximum": "integer",
+   "/properties/part/maximum": "integer",
+   "/properties/parts/maximum": "integer",
+   "/properties/pull/anyOf/0/maximum": "integer"
+  },
+  "contracts/requests/github.person_act.request.json": {
+   "/properties/number/anyOf/0/maximum": "integer",
+   "/properties/run_id/anyOf/0/maximum": "integer"
   }
  }
 }

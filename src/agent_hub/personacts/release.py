@@ -146,6 +146,11 @@ def _rollout_right(connection: Connection, scope: Scope, wg: UUID, right: rights
     return right.refusal(store.NEEDS[store.MERGE]) or (None if right.confirmed else UNCONFIRMED)
 
 
+def _unready(pull: store.Pull | None) -> bool:
+    """A draft whose node ID the hub does not keep yet: the merge would have to mark it ready first and could not."""
+    return pull is not None and pull.draft and pull.node_id is None
+
+
 def own(
     connection: Connection, scope: Scope, number: int, shown: Shown, found: exception.Found | None, *, wg: UUID
 ) -> dict[str, Any]:
@@ -154,7 +159,8 @@ def own(
     right = rights.of(connection, scope.person, scope.org, REPO, scope.now)
     if shown.open:
         judged = conditions(connection, scope.org, shown, found)
-        refusal = judged.refusal or right.refusal(judged.needs)
+        unready = judged.refusal is None and _unready(store.pull(connection, scope, REPO, number))
+        refusal = judged.refusal or ("facts_missing" if unready else right.refusal(judged.needs))
         return _offer(store.MERGE, refusal, judged.conditions, right)
     sha, reason = merged_as(connection, scope.org, number)
     if sha is None:
@@ -230,7 +236,7 @@ def order(
         method=None if admitted.merged is not None else METHOD,
     )
     pull = store.pull(connection, scope, REPO, release.pull)
-    if asked.act == store.MERGE and pull is not None and pull.draft and pull.node_id is None:
+    if asked.act == store.MERGE and _unready(pull):
         raise HubError("conflict", detail={"reason": "facts_missing"})
     node = None if pull is None else pull.node_id
     act = store.insert(

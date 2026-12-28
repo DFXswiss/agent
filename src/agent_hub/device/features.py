@@ -138,6 +138,9 @@ device otherwise), a central executor included.
 person's own connected account (`RELEASE_REVIEW`). The hub offers the purpose `release_review` only to a central
 executor that announced it.
 
+`github.person_act` (ADR-3726): the runner writes an act of a person on GitHub through that person's own connected
+account (`PERSON_ACT`). The hub offers the purpose `person_act` only to a central executor that announced it.
+
 `capacity.move` (ADR-1284 decision 6): the runner takes part in the moves of ADR-631 - `child_elsewhere`, the release
 requests of `capacity_move` and the claims of `outside_claims` (`CAPACITY_MOVE`). The hub uses them only with devices
 that announced it; a device without it keeps the behaviour it had before.
@@ -506,7 +509,12 @@ and cuts the last ones, `work.placed` first (`tests/platform/hub/device/test_fea
 Since `model.program_personal` (ADR-1882 as amended on 2026-12-27) `agent_runner.sync.ws.FEATURES` holds 49, so the
 largest valid announcement is 66 tokens and 72 leaves room for six. The token sorts early and stays; a hub of 64 cuts
 `wait.self_pull` beside `work.placed`, and one of 60, 56, 52 or 48 cuts one more token for it, `terminal.files`,
-`subscriptions.parallel`, `subagent.beside` and `review.ended`, only of a fully configured central executor."""
+`subscriptions.parallel`, `subagent.beside` and `review.ended`, only of a fully configured central executor.
+
+Since `github.person_act` (ADR-3726) `agent_runner.sync.ws.FEATURES` holds 50, so the largest valid announcement is 67
+tokens and 72 leaves room for five. The token sorts early and stays; a hub of 64, 60, 56, 52 or 48 cuts one more token
+for it, `vnc`, `terminal`, `subscriptions.addresses`, `start.confirmed` and `ready.hub`, only of a fully configured
+central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 
