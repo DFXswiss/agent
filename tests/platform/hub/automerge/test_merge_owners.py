@@ -271,7 +271,7 @@ def authored(checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], case
         " head_ref, head_sha, base_ref, base_sha, label_ids, labels, created_at, auto_merge, declared_switches,"
         " text_seq, text_digest, fact_digest, seq, as_of, written_at, source) VALUES (424242, 'dfxswiss', 9001, %s,"
         " 'open', false, false, %s, 'the-owner', 'feature', %s, 'develop', %s, '{}', '{}', now(), false, '{}', 1,"
-        " '\\x00'::bytea, '\\x00'::bytea, 1, now(), now(), 'delivery')",
+        " decode(repeat('00', 32), 'hex'), decode(repeat('00', 32), 'hex'), 1, now(), now(), 'delivery')",
         NUMBER,
         ACCOUNT,
         sha_of(HEAD),

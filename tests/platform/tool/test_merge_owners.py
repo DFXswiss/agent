@@ -61,9 +61,10 @@ def test_a_refusal_of_the_hub_is_shown(tool: Tool, hub: HubFake, org: str) -> No
     assert repos(hub).owners == []
 
 
-def test_an_ordinary_member_reads_the_owners_and_changes_none(tool: Tool, hub: HubFake, tmp_path: Path) -> None:
+def test_an_ordinary_member_reads_the_owners_and_changes_none(
+    tool: Tool, hub: HubFake, org: str, tmp_path: Path
+) -> None:
     member, _bob, team, _wg = reader(tool, hub, tmp_path)
-    repos(hub).admins = [PERSON]
     save = ("repo", "merge-owner", "set", "--org", team, "--person", PERSON, "--merges")
     code, shown = tool.run(*save, "on")
     assert code == 0, shown

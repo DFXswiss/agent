@@ -107,6 +107,8 @@ ROW: LiteralString = (
 facts with `holds.FACTS` and the check runs of its head (as `hubfacts._KEPT_MANY`), the default workgroup's switch and
 merge account (as `merging.requests.COORDINATOR_HOLD`), an `off` of any of its links, an open link, a request of its
 head, whether it is an owner's and its review columns (`review_columns.NAMED`)."""
+_COLUMNS = 23
+"""The columns of `ROW` before its review columns."""
 
 
 def released(base: str) -> bool:
@@ -196,7 +198,8 @@ def _decide_one(connection: Connection, repo_id: UUID, number: int, now: datetim
         return False
     row = tuple(found)
     (_org, _wg, repo, base, head, _pull, built_head, facts, checks_read, failure, built_at, source_at, changed_at,
-     reader, read_error, read_failure, checks, enabled, account, off, linked, asked, owned) = row[:23]  # fmt: skip
+     reader, read_error, read_failure, checks, enabled, account, off, linked, asked,
+     owned) = row[:_COLUMNS]  # fmt: skip
     records = review_columns.records()
     read = (head, built_head, facts, failure, built_at, source_at, changed_at, reader, read_error, read_failure)
     if owned is not True or linked or asked or not hubfacts.decidable(read, now, records=records):
@@ -218,7 +221,7 @@ def _decide_one(connection: Connection, repo_id: UUID, number: int, now: datetim
         str(base),
         True,
         cast(datetime | None, built_at),
-        tuple(row[23 : 23 + review_columns.COUNT]) if records else None,
+        tuple(row[_COLUMNS : _COLUMNS + review_columns.COUNT]) if records else None,
     )
     conditions = Conditions(self_merge=selfmerge.on(), review2_after=selfmerge.review2_after(facts, str(base)))
     decided = hubfacts.facts_of(kept, conditions, records=records)
