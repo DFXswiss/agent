@@ -935,28 +935,32 @@ describe('platform overview: the landing page', () => {
     expect(screen.getByTestId('platform-fleet.show-all')).toHaveAttribute('href', '/platform/fleet/all?sort=vms');
   });
 
-  // while a search, a state or a kind narrows the rows, "Show all" names the matches where the page knows them exactly
-  // - it holds every device of the hub, or the state alone is chosen and the hub counts that state - and else no number
+  // Review 2 of #3523, point 2: "Show all" names only a number the hub counted (CONTRIBUTING.md: the client computes no
+  // count) - its devices without a filter, its count of the state while the state alone is chosen, and else no number:
+  // with a kind or a search, or from an older hub without the states, whether the hub cut the list or not
   it.each([
     {
       locale: 'en',
       truncated: false,
+      older: false,
       all: 'Show all 12',
       state: 'Show all 11 matches',
-      narrowed: 'Show all 10 matches',
-      searched: 'Show all 12 matches',
+      narrowed: 'Show all matches',
+      searched: 'Show all matches',
     },
     {
       locale: 'de',
       truncated: false,
+      older: false,
       all: 'Alle 12 anzeigen',
       state: 'Alle 11 Treffer anzeigen',
-      narrowed: 'Alle 10 Treffer anzeigen',
-      searched: 'Alle 12 Treffer anzeigen',
+      narrowed: 'Alle Treffer anzeigen',
+      searched: 'Alle Treffer anzeigen',
     },
     {
       locale: 'en',
       truncated: true,
+      older: false,
       all: 'Show all 12,000',
       state: 'Show all 11,000 matches',
       narrowed: 'Show all matches',
@@ -965,14 +969,33 @@ describe('platform overview: the landing page', () => {
     {
       locale: 'de',
       truncated: true,
+      older: false,
       all: 'Alle 12.000 anzeigen',
       state: 'Alle 11.000 Treffer anzeigen',
       narrowed: 'Alle Treffer anzeigen',
       searched: 'Alle Treffer anzeigen',
     },
+    {
+      locale: 'en',
+      truncated: false,
+      older: true,
+      all: 'Show all 12',
+      state: 'Show all matches',
+      narrowed: 'Show all matches',
+      searched: 'Show all matches',
+    },
+    {
+      locale: 'de',
+      truncated: false,
+      older: true,
+      all: 'Alle 12 anzeigen',
+      state: 'Alle Treffer anzeigen',
+      narrowed: 'Alle Treffer anzeigen',
+      searched: 'Alle Treffer anzeigen',
+    },
   ] as const)(
-    'names the filtered count of "Show all" where it is exact, else none ($locale, cut list $truncated)',
-    async ({ locale, truncated, all, state, narrowed, searched }) => {
+    'names only the hub\'s count in "Show all" ($locale, cut list $truncated, older hub $older)',
+    async ({ locale, truncated, older, all, state, narrowed, searched }) => {
       const w = await adminWorld();
       const many = Array.from({ length: 12 }, (_, index) =>
         deviceJson({
@@ -994,7 +1017,12 @@ describe('platform overview: the landing page', () => {
               online: 11_000,
               states: { offline: 900, paused: 60, restricted: 40, online: 11_000 },
             }
-          : { ...EMPTY_SUMMARY, devices: 12, online: 11, states: { offline: 1, paused: 0, restricted: 0, online: 11 } },
+          : {
+              ...EMPTY_SUMMARY,
+              devices: 12,
+              online: 11,
+              ...(!older && { states: { offline: 1, paused: 0, restricted: 0, online: 11 } }),
+            },
         ...(truncated && { devices_truncated: true }),
       }));
       mount(w, at, '/platform/fleet', {}, locale);
@@ -1007,10 +1035,10 @@ describe('platform overview: the landing page', () => {
       // the state alone: the hub counts it, whether or not it cut the list
       fireEvent.change(screen.getByTestId('platform-fleet.filter.state'), { target: { value: 'online' } });
       expect(link()).toBe(state);
-      // a kind as well: exact only while the page holds every device (ten online platform devices of the twelve)
+      // a kind as well: the hub counts no such match, so no number - even while the page holds every device
       fireEvent.change(screen.getByTestId('platform-fleet.filter.kind'), { target: { value: 'platform' } });
       expect(link()).toBe(narrowed);
-      // a search alone the same: every device matches it, twelve exactly while the page holds them all
+      // a search alone the same
       fireEvent.click(screen.getByTestId('platform-fleet.filter.reset'));
       fireEvent.change(screen.getByTestId('platform-fleet.filter.search'), { target: { value: 'device' } });
       expect(link()).toBe(searched);

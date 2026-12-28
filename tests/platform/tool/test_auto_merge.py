@@ -159,11 +159,12 @@ def test_auto_merge_line_names_who_can_merge_what_the_hub_does_not() -> None:
     """A head that waits for a reason only a person ends names who can merge it; every other reason, and a link the hub
     no longer waits for, stays the hub's answer alone."""
     assert pulls.auto_merge_line({**MERGE, "reason": "not_admin"}) == (
-        "Auto-merge: waiting - not_admin (no task of an admin created it: a person with a merge grant asks for the"
-        " merge (pr merge), or an admin sets a merge order (wg merge-orders))"
+        "Auto-merge: waiting - not_admin (the hub could not confirm that a task of an admin created it: a person with a"
+        " merge grant asks for the merge (pr merge), or an admin sets a merge order (wg merge-orders))"
     )
     assert pulls.auto_merge_line({**MERGE, "reason": "protected_path"}) == (
-        "Auto-merge: waiting - protected_path (it changes a protected path: a person merges it)"
+        "Auto-merge: waiting - protected_path (it changes a protected path, or the hub could not rule that out: a"
+        " person merges it)"
     )
     assert set(pulls.AUTO_MERGE_PERSON) <= set(pulls.AUTO_MERGE_REASONS)
     for reason in pulls.AUTO_MERGE_REASONS:

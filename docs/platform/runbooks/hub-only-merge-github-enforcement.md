@@ -47,7 +47,7 @@ A read GitHub refuses (401, 403 or 404) is recorded as `unreadable`, never as "n
 - The release gate of [ADR-1065](../adr/1065-a38-test-and-review-protocol.md) (fresh results of the heavy tests at the newest `staging` head, the release review and the Cloudflare security review) exists for `main` of `agent`, `app` and `wallet-api`;
   the gate of `wallet-api` still asks for the `Full-stack E2E` of the app on that head as well; `docs` has none (ADR-1065 section 4).
   `packages` has one as well (ADR-1065 section 12), without an item for heavy tests.
-- The hub declares the gate for `main` of `agent`, `app` and `wallet-api`, the organization's setting "When the hub merges" names it for `main` of `packages`, and the hub's merge executor waits for it ([ADR-1688](../adr/1688-the-merge-executor-decides-with-the-merge-assessment.md)).
+- The organization's setting "When the hub merges" names the gate for `main` of `agent`, `app`, `wallet-api` and `packages`, and the hub's merge executor waits for it ([ADR-1688](../adr/1688-the-merge-executor-decides-with-the-merge-assessment.md)).
   For `main` of `agent` an administrator of the organization may approve the release past a gate that failed, is missing or still runs ([ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 12).
   GitHub's `main` rulesets do not require the status `release gate`, and nobody has them require it without a bypass for the owner (ADR-1921, amendment of 2026-12-27).
 - In `front-api` and the private API repository the items of ADR-1065 section 4 hold before the `staging` -> `main` merge as well; with no gate there that the hub waits for, the person who asks the hub for that merge under a release grant checks them on the head, as ADR-1065 section 4 says.

@@ -439,6 +439,117 @@ def test_a_gap_no_pass_saw_during_a_resume_starts_the_time_again(ops: Ops) -> No
         assert (len(found), found[0][1]) == (sessions, state if sessions == 1 else "stopped"), minute
 
 
+@pytest.mark.parametrize(("back", "kept"), [(5, True), (10, False)])
+def test_two_outages_between_two_passes_count_by_their_length(ops: Ops, back: int, kept: bool) -> None:
+    """The device is lost at 0:10, back at 15:05 or 15:10 and lost again at 15:40; the pass at 16:00 meets it offline.
+    Red on the old states: only a device that was online at the pass had come back, so the time ended after a short
+    outage too; then one of exactly `DELIVERY_BOUND` kept it."""
+    task, _session_id, now = _ordered(ops)
+    start, device = now + ABLE, str(ops.device.id)
+    _able(ops, now)
+    order = _state(ops, task).order
+    assert order is not None
+    since = order.able_since
+    assert since is not None
+    lost = "UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s"
+    for minute in range(1, 16):
+        _online(ops, start + timedelta(minutes=minute))
+        ops.desk.execute(lost, start + timedelta(seconds=10), device)
+        _sweep(ops, start + timedelta(minutes=minute))
+    _connected(ops, start + timedelta(minutes=15, seconds=back))
+    ops.desk.execute(lost, start + timedelta(minutes=15, seconds=40), device)
+    _sweep(ops, start + timedelta(minutes=16))
+    order = _state(ops, task).order
+    assert order is not None
+    assert order.able_since == (since if kept else None)
+
+
+def test_a_pass_at_the_end_of_a_long_outage_starts_the_time_again(ops: Ops) -> None:
+    """The device is lost at 0:10 and back at 15:10, the moment of the pass. Red on the old state: the contact was not
+    older than `DELIVERY_BOUND` yet, so the time went on over an outage of that length."""
+    task, _session_id, now = _ordered(ops)
+    start, device = now + ABLE, str(ops.device.id)
+    _able(ops, now)
+    for minute in range(1, 16):
+        _online(ops, start + timedelta(minutes=minute))
+        ops.desk.execute(
+            "UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s",
+            *(start + timedelta(seconds=10), device),
+        )
+        _sweep(ops, start + timedelta(minutes=minute))
+    back = start + timedelta(minutes=15, seconds=10)
+    _connected(ops, back)
+    _sweep(ops, back)
+    order = _state(ops, task).order
+    assert order is not None
+    assert order.able_since == back
+
+
+def _held(ops: Ops, patch: pytest.MonkeyPatch, session: str, case: str, at: datetime) -> str | None:
+    """The hold `case` of the session begins at `at`; returns the ID of its operation or subagent."""
+    if case == "operation":
+        operation = str(uuid7())
+        ops.desk.execute(
+            "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
+            " created_at) SELECT %s, org_id, wg_id, task_id, id, device_id, owner_id, 'test.run', 'executing', %s"
+            " FROM hub.session WHERE id = %s",
+            *(operation, at, session),
+        )
+        return operation
+    if case == "subagent":
+        return _helper(ops, session, at)
+    if case == "quota":
+        ops.desk.execute("UPDATE hub.session SET wait_until = %s WHERE id = %s", at + timedelta(hours=3), session)
+    elif case == "credit":
+        ops.desk.execute("UPDATE hub.session SET state_reason = 'credit_exhausted' WHERE id = %s", session)
+        patch.setattr(credit, "exhausted", lambda *_args: True)
+    elif case == "budget":
+        ops.desk.execute("UPDATE hub.session SET state_reason = 'budget_exceeded' WHERE id = %s", session)
+        patch.setattr(binding, "budget_limit", lambda: Decimal(0))
+    else:
+        ops.desk.execute(
+            "UPDATE hub.device SET runner_version = NULL, runner_below_since = %s WHERE id = %s", at, str(ops.device.id)
+        )
+    return None
+
+
+@pytest.mark.parametrize("case", ["operation", "subagent", "quota", "credit", "budget", "update"])
+def test_a_hold_during_a_resume_gives_the_session_its_time_again(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """The time already runs when the session resumes. The hold begins and ends during the resume, which fails right
+    after it. Red on the old state: no hold was judged during a resume, so the first pass at rest replaced the session
+    a minute after the hold."""
+    task, session, now = _ordered(ops)
+    device = str(ops.device.id)
+    [(version,)] = ops.desk.rows("SELECT runner_version FROM hub.device WHERE id = %s", device)
+    _able(ops, now)
+    start = now + ABLE
+    _ended(ops, session, "resuming", start + timedelta(seconds=30))
+    with monkeypatch.context() as patch:
+        held = _held(ops, patch, session, case, start + timedelta(seconds=40))
+        for minute in range(1, 21):
+            _online(ops, start + timedelta(minutes=minute))
+            _sweep(ops, start + timedelta(minutes=minute))
+            assert _main_sessions(ops, task) == [(session, "resuming", None)]
+    over = start + timedelta(minutes=20, seconds=10)
+    if case == "operation":
+        ops.desk.execute("UPDATE hub.operation SET state = 'succeeded', finished_at = %s WHERE id = %s", over, held)
+    elif held is not None:
+        _ended(ops, held, "idle", over)
+    elif case == "quota":
+        ops.desk.execute("UPDATE hub.session SET wait_until = NULL WHERE id = %s", session)
+    elif case == "update":
+        ops.desk.execute(
+            "UPDATE hub.device SET runner_version = %s, runner_below_since = NULL WHERE id = %s", version, device
+        )
+    _ended(ops, session, "suspended", start + timedelta(minutes=20, seconds=20))
+    for minute, sessions in ((21, 1), (35, 1), (37, 2)):
+        _online(ops, start + timedelta(minutes=minute))
+        _sweep(ops, start + timedelta(minutes=minute))
+        assert len(_main_sessions(ops, task)) == sessions, minute
+
+
 def test_a_resume_that_fails_does_not_restart_the_hour(ops: Ops) -> None:
     task, session, now = _ordered(ops)
     for minute in (20, 50):
