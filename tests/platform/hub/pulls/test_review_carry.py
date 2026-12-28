@@ -31,6 +31,7 @@ from agent_hub.pulls.review_carry import Due, Judged, Pace
 from agent_hub.records import lists, store
 from agent_hub.records.store import Finding
 from tests.platform.hub.conftest import uuid7
+from tests.platform.hub.pulls.github_double import blob_id
 from tests.platform.hub.records.test_decide import columns, decide, reviews
 from tests.platform.hub.records.test_store import HEAD, NOW, NUMBER, OTHER, Scene, make_scene, review
 
@@ -413,22 +414,40 @@ def test_the_rule_holds_in_every_repository_the_hub_coordinates(
         assert name.lower() not in Path(str(module.__file__)).read_text(encoding="utf-8").lower()
 
 
+def held(app: App, *found: str) -> None:
+    """`src/a.py` at the old merge base, the reviewed head, the new merge base and the new head, by its true blobs."""
+    for ref, text in zip((OLD_BASE, OTHER, MAIN, HEAD), found, strict=True):
+        app.content("src/a.py", ref, text)
+        app.entries["src/a.py", ref] = (0o100644, blob_id(text))
+
+
 def test_a_file_the_base_changed_too_needs_one_place_for_the_change(app: App) -> None:
-    app.blobs(("src/a.py", OLD_BASE, "1"), ("src/a.py", OTHER, "2"), ("src/a.py", MAIN, "3"), ("src/a.py", HEAD, "4"))
-    app.content("src/a.py", OLD_BASE, "top\na\nb\nend\n")
-    app.content("src/a.py", OTHER, "top\na\nc\nend\n")
-    app.content("src/a.py", HEAD, "no automatic merge\n")
-    app.content("src/a.py", MAIN, "new\ntop\na\nb\nend\n")
+    held(app, "top\na\nb\nend\n", "top\na\nc\nend\n", "new\ntop\na\nb\nend\n", "new\ntop\na\nc\nend\n")
     assert judge(app).proof == "patch"
-    app.content("src/a.py", MAIN, "a\nb\nnew\na\nb\n")
+    assert not [key for key in app.asked if key.startswith("contents/") and key.endswith((OTHER, HEAD))]
+    held(app, "top\na\nb\nend\n", "top\na\nc\nend\n", "a\nb\nnew\na\nb\n", "a\nb\nnew\na\nc\n")
     assert judge(app).reason == "own_change"
     # the base changed one of two equal places: the one left over may not be the reviewed one
-    app.content("src/a.py", OLD_BASE, "a\nb\nmiddle\na\nb\nend\n")
-    app.content("src/a.py", MAIN, "a\nother\nmiddle\na\nb\nend\n")
+    theirs, head = "a\nother\nmiddle\na\nb\nend\n", "a\nother\nmiddle\na\nc\nend\n"
+    held(app, "a\nb\nmiddle\na\nb\nend\n", "a\nc\nmiddle\na\nb\nend\n", theirs, head)
     assert judge(app).reason == "own_change"
     # the base changed the reviewed place, and the same lines came new at another one
-    app.content("src/a.py", OLD_BASE, "a\nb\nmiddle\nend\n")
+    held(app, "a\nb\nmiddle\nend\n", "a\nc\nmiddle\nend\n", theirs, head)
     assert judge(app).reason == "own_change"
+
+
+def test_a_patch_cut_inside_its_last_line_proves_nothing(app: App) -> None:
+    """Both patches end in the middle of the last added line, so they are the same and hold every line GitHub counts;
+    the rest of that line is another one at the new head."""
+    old, reviewed_text, new = "top\na\nb\n", "top\na\nc reviewed\n", "new\ntop\na\nb\n"
+    held(app, old, reviewed_text, new, "new\ntop\na\nc by hand\n")
+    assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN)
+    held(app, old, reviewed_text, new, "new\ntop\na\nc\n")  # cut at the reviewed head alone
+    assert judge(app).reason == "own_change"
+    held(app, old, "top\na\nc\n", new, "new\ntop\na\nc by hand\n")  # cut at the new head alone
+    assert judge(app).reason == "own_change"
+    held(app, old, reviewed_text, new, "new\ntop\na\nc reviewed\n")  # the whole texts prove the same change
+    assert judge(app) == Judged("patch", None, OLD_BASE, MAIN)
 
 
 def test_a_list_only_the_new_head_changes_keeps_its_mode(app: App) -> None:
@@ -514,15 +533,12 @@ def test_a_file_without_a_patch_is_judged_by_its_blobs(app: App) -> None:
 @pytest.mark.parametrize("cut", [OTHER, HEAD], ids=["reviewed", "new"])
 @pytest.mark.parametrize("count", ["additions", "deletions"])
 def test_a_cut_patch_counts_as_none(app: App, cut: str, count: str) -> None:
-    """The patch of one head ends after the reviewed hunk, though GitHub counts one more line: the texts of the merge
-    bases place the hunk, and only the count tells of the line by hand after it."""
-    for ref, digit in ((OLD_BASE, "1"), (MAIN, "1"), (OTHER, "2"), (HEAD, "3")):
-        app.blobs(("src/a.py", ref, digit))
-        app.content("src/a.py", ref, "a\nb\nend\n")
+    """GitHub counts one more line than the patch of one head holds: it is read as none, whatever the rest proves."""
+    held(app, "a\nb\nend\n", "a\nc\nend\n", "new\na\nb\nend\n", "new\na\nc\nend\n")
     assert judge(app).proof == "patch"
     app.compared(cut, {OTHER: OLD_BASE, HEAD: MAIN}[cut], file() | {count: 2})
     assert judge(app).reason == "own_change"
-    app.blobs(("src/a.py", HEAD, "2"))  # the same blob at both heads needs no patch
+    held(app, "a\nb\nend\n", "a\nc\nend\n", "a\nb\nend\n", "a\nc\nend\n")  # the same blobs need no patch
     assert judge(app).proof == "patch"
 
 
@@ -641,14 +657,14 @@ def test_a_text_counts_only_whole_and_as_utf_8(app: App, large: bool) -> None:
     for wrong in (MERGED.encode(), b"", b"\xff" + data[1:]):  # cut, empty, no UTF-8 of the right size
         app.answers[address] = whole | {"content": base64.b64encode(wrong).decode()}
         assert judge(app) == Judged(reason="unreadable")
-    app.answers[address] = whole | {"content": "*" + whole["content"]}  # no base64
-    assert judge(app) == Judged(reason="unreadable")
+    # no base64, and an answer without its text or its size
+    for change in ({"content": "*" + whole["content"]}, {"content": None} if large else {"size": None}):
+        app.answers[address] = whole | change
+        assert judge(app) == Judged(reason="unreadable")
 
 
 def test_a_place_counts_only_as_the_blob_the_merge_base_names(app: App) -> None:
-    app.blobs(("src/a.py", OLD_BASE, "1"), ("src/a.py", OTHER, "2"), ("src/a.py", MAIN, "3"), ("src/a.py", HEAD, "4"))
-    app.content("src/a.py", OLD_BASE, "top\na\nb\nend\n")
-    app.content("src/a.py", MAIN, "new\ntop\na\nb\nend\n")
+    held(app, "top\na\nb\nend\n", "top\na\nc\nend\n", "new\ntop\na\nb\nend\n", "new\ntop\na\nc\nend\n")
     assert judge(app).proof == "patch"
     app.answers[f"contents/src/a.py@{MAIN}"]["sha"] = "8" * 40
     assert judge(app) == Judged(reason="unreadable")
