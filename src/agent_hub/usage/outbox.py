@@ -112,7 +112,7 @@ from agent_hub.subscriptions.reported import kind_of
 from agent_hub.subscriptions.store import store_family_reading, store_reading
 from agent_hub.usage import binding
 from agent_hub.usage.budget import utc_day
-from agent_hub.usage.polling import opened_failed, polls_for, subscription_kinds
+from agent_hub.usage.polling import eligible, opened_failed, polls_for, subscription_kinds
 
 COUNTERS = (
     "requests",
@@ -378,13 +378,12 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     """Store the windows of the owner when this device polls them (module docstring)."""
     if binding.family_ignored(body.family):
         return  # the second program's reading while `multi_agent` is off: dropped like an ignored item
-    central = binding.measuring(item)
-    kinds = subscription_kinds(binding.features())
-    if not polls_for(
-        item.connection, item.device, body.owner_id, item.now, binding.online_window(), central=central, kinds=kinds
-    ):
-        raise HubError("forbidden")
-    if body.unopened is not None:  # no reading: the election prefers a device that opens the record (`usage.polling`)
+    kinds, window = subscription_kinds(binding.features()), binding.online_window()
+    if body.unopened is not None:
+        # no reading: the election prefers a device that opens the record (`usage.polling`); the item before may have
+        # moved the duty, so every eligible device may say it
+        if not eligible(item.connection, item.device, body.owner_id, item.now, window, kinds=kinds):
+            raise HubError("forbidden")
         opened_failed(
             item.connection,
             record=UUID(body.subscription_id or ""),
@@ -394,6 +393,9 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
             now=item.now,
         )
         return
+    central = binding.measuring(item)
+    if not polls_for(item.connection, item.device, body.owner_id, item.now, window, central=central, kinds=kinds):
+        raise HubError("forbidden")
     fetched = moment(body.fetched_at)
     subscription = None if body.subscription_id is None else UUID(body.subscription_id)
     if not _counts(item, body, subscription, fetched) or _gave_none(item, body, subscription, fetched):

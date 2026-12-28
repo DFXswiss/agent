@@ -12,7 +12,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.usage import polling
-from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.usage.support import PROGRAMS, Meter, window
 
 FORMER = polling._POLL.format(eligible=polling._ELIGIBLE_OWNERS.format(owner="%(owner)s::uuid IS NULL"))
@@ -141,7 +141,6 @@ def test_a_device_that_cannot_open_a_record_gives_the_duty_up_and_gets_it_back(
     record = _record(meter, writer)
     _runners(meter, 21, 20)
     assert _elected(meter) == [meter.low.id]
-    assert _unopened(meter, meter.high, record) == ("rejected", "forbidden")  # it is not asked to open it
     assert _unopened(meter, meter.low, record) == ("ok", None)
     assert _elected(meter) == [meter.high.id]
     assert meter.poll_owners(meter.high) == [writer.id]
@@ -159,6 +158,47 @@ def test_a_device_that_cannot_open_a_record_gives_the_duty_up_and_gets_it_back(
     assert _elected(meter) == [meter.low.id]
     assert _unopened(meter, meter.low, record) == ("ok", None)  # a late word about the former version
     assert _elected(meter) == [meter.low.id]
+
+
+def _further(meter: Meter, owner: Actor) -> str:
+    """Another record like the owner's stored one."""
+    record = new_id()
+    meter.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
+        " is_primary) SELECT %s, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at, false"
+        " FROM hub.credential WHERE owner_id = %s AND is_primary",
+        record,
+        owner.id,
+    )
+    return record
+
+
+@pytest.mark.parametrize(("kind", "_family"), PROGRAMS)
+def test_every_failure_of_a_round_counts_although_the_first_one_moves_the_duty(
+    meter: Meter, kind: str, _family: str | None
+) -> None:
+    """The elected device opens none of three records and says so one after the other; the next one opens two of them.
+    Were the later words of the first device refused, one failure would stand against one, and the duty would go back
+    to the device that opens fewer."""
+    writer = meter.scene.writer
+    meter.login(writer, kind)
+    records = [_record(meter, writer), _further(meter, writer), _further(meter, writer)]
+    _runners(meter, 21, 20)
+    assert _elected(meter) == [meter.low.id]
+    assert [_unopened(meter, meter.low, record) for record in records] == [("ok", None)] * 3
+    assert _elected(meter) == [meter.high.id]
+    assert _unopened(meter, meter.high, records[0]) == ("ok", None)
+    assert _elected(meter) == [meter.high.id]
+
+
+def test_a_device_that_cannot_serve_the_owner_says_nothing_of_the_records(meter: Meter) -> None:
+    stranger = meter.scene.stranger
+    meter.subscribe(stranger)
+    record = _record(meter, stranger)
+    body = {"owner_id": stranger.id, "subscription_id": record, "unopened": 1, "fetched_at": meter.outbox.now(-1)}
+    for device in (meter.low, meter.high):
+        assert meter.status("quota", body, device) == ("rejected", "forbidden")
+    assert meter.rows("SELECT 1 FROM hub.quota_unopened") == []
 
 
 @pytest.mark.parametrize(("kind", "_family"), PROGRAMS)

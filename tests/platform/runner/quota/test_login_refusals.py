@@ -330,35 +330,32 @@ ROLE = pytest.mark.parametrize("central", [True, False], ids=["central", "ordina
 
 
 @ROLE
-def test_only_a_central_executor_renews_a_first_program_primary_login(store_dsn: str, central: bool) -> None:
-    """The renewal this device did not make before (KONZEPT E-62, E-95): an ordinary runner reports the login."""
-
-    async def body(scene: Scene, provider: Provider) -> None:
-        scene.central = central
-        await ticks(scene, NOW, 120)
-        expected = (["access-1"], 1, []) if central else (["access-0"], 0, ["renewal_failed"])
-        assert (provider.reads, provider.asked, await scene.causes()) == expected
-
-    run(store_dsn, PRIMARY, ALICE, body, login={**login_of(PRIMARY, "0"), "expires_at": time_text(NOW - 1)})
-
-
-@ROLE
 @pytest.mark.parametrize(
     ("kind", "owner", "primary"),
     [
+        (PRIMARY, ALICE, True),
         (KIND, ALICE, False),
         (KIND, ORG_A, False),
         (PROGRAM_KIND, ALICE, True),
+        (PROGRAM_FURTHER, ALICE, False),
         (PROGRAM_KIND, ORG_A, True),
         (PROGRAM_KIND, ORG_A, False),
     ],
-    ids=["first-person", "first-organization", "second-person", "second-organization", "second-organization-further"],
+    ids=[
+        "first-primary",
+        "first-person",
+        "first-organization",
+        "second-primary",
+        "second-person",
+        "second-organization",
+        "second-organization-further",
+    ],
 )
-def test_the_device_the_hub_names_renews_every_other_login_in_both_roles(
+def test_the_device_the_hub_names_renews_every_login_in_both_roles(
     store_dsn: str, kind: str, owner: str, primary: bool, central: bool
 ) -> None:
-    """Until a central executor measures, that device is an ordinary runner (ADR-538 step P2): no login that is renewed
-    there may stop being renewed."""
+    """Until a central executor measures, that device is an ordinary runner (ADR-538 step P2), for the logins of either
+    program and for a person's primary one as for every other."""
     login = {**login_of(kind, "0"), "expires_at": time_text(NOW - 1)}
 
     async def body(scene: Scene, provider: Provider) -> None:
@@ -577,16 +574,15 @@ def test_a_primary_login_keeps_its_place_until_the_list_proves_it_gone(store_dsn
 
 @pytest.mark.parametrize("way", ["notice", "round"])
 @pytest.mark.parametrize(
-    ("login", "central"),
+    "login",
     [
-        ({"token": "access-0", "kind": "setup_token", "email": None}, True),
-        ({"kind": "oauth_login", "email": None, "relogin": "renewal_refused"}, True),
-        (login_of(PRIMARY, "0"), False),
+        {"token": "access-0", "kind": "setup_token", "email": None},
+        {"kind": "oauth_login", "email": None, "relogin": "renewal_refused"},
     ],
-    ids=["setup-token", "renewal-refused", "ordinary-runner"],
+    ids=["setup-token", "renewal-refused"],
 )
 def test_a_primary_login_this_device_does_not_renew_is_replaced_at_a_lower_version(
-    store_dsn: str, login: dict[str, object], central: bool, way: str
+    store_dsn: str, login: dict[str, object], way: str
 ) -> None:
     """Nothing here ever renews the deleted login, so its owner's list alone decides: the one read after a change
     notice, or the regular one of the device that measures the owner."""
@@ -601,7 +597,6 @@ def test_a_primary_login_this_device_does_not_renew_is_replaced_at_a_lower_versi
                 await scene.further.tick(desired, at)
             await scene.tick(at)
 
-        scene.central = central
         scene.store_login(login, 5)
         await scene.notice()
         await scene.tick(NOW)
