@@ -118,9 +118,9 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    name a check the base renamed since. Only a `taken` the hub confirmed becomes a pending command exactly as a
    comment's, from where it starts like a comment (`_take_orders`, `_grow`); an unknown outcome keeps the intent and
    asks the same end again, also after a restart, and the hub answers the repeat of its own end with the same
-   state. The hub's end is conditional, so a start applies at most once, also across restarts and between two controllers. The hub alone decides the
-   head and the open pull request: it no longer lists a start whose head was
-   pushed over or whose pull request closed, and refuses its end. The comment command works unchanged beside it
+   state. The hub's end is conditional, so a start applies at most once, also across restarts and
+   between two controllers. The hub alone decides the head and the open pull request: it no longer lists a start whose
+   head was pushed over or whose pull request closed, and refuses its end. The comment command works unchanged beside it
    until the hub offers the action (the runner's `starts` answers `action` true, the hub's switch `ci_start_action`,
    turned on in the one activation): from then on no command starts anything, so the comments are not read at all and
    the action alone starts checks (`comments_end`); the repository is `seeding` meanwhile, so after the way back the
