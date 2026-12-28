@@ -818,9 +818,9 @@ def test_every_route_answers_while_another_transaction_holds_the_audit_lock(
         _switched(scene, monkeypatch, on=False)
         assert decided(scene) == 1  # the job ends a request without the lock too
         assert (poll(scene, last)["state"], poll(scene, last)["reason"]) == ("gone", store.UNPLACED)
+        # the hub's sweeper may have chained some of them between two holds; the table keeps every row
         waited = scene.desk.rows(
-            "SELECT DISTINCT detail->>'route' FROM hub.audit_read_wait"
-            " WHERE chained_seq IS NULL AND action = 'request.write'"
+            "SELECT DISTINCT detail->>'route' FROM hub.audit_read_wait WHERE action = 'request.write'"
         )
     assert {route for (route,) in waited} == {route for _method, route in readwait.CI_PLACEMENT_ROUTES}
     readwait.chain_all(scene.desk.hub.pool)
