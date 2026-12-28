@@ -459,6 +459,7 @@
   "reason.enqueued": "The pull request waits in its base's merge queue; GitHub merges it once the queue's check passed.",
   "reason.unclear": "GitHub's answer to the merge was unclear; the hub checks before it tries again.",
   "reason.github_refused": "GitHub refused the merge.",
+  "reason.workflows_permission_missing": "The hub lacks the workflows permission for this merge, which changes or may change a workflow file.",
   "reason.not_found": "The hub may not merge in this repository.",
   "reason.attempts_exhausted": "The merge failed three times.",
   "reason.cancelled": "The merge was stopped.",

@@ -121,6 +121,27 @@ def test_the_end_switches_the_key_and_every_record_at_once(desk: Any) -> None:
     assert {row[0] for row in studio.rows("SELECT epoch FROM hub.credential WHERE owner_id = %s", studio.org)} == {2}
 
 
+@pytest.mark.parametrize("way", ["at once", "in parts"])
+def test_a_rotation_takes_the_claimed_renewals_of_its_records_along(desk: Any, way: str) -> None:
+    """Each record holds the same login under the new key, so a device goes on with the renewal it claimed before
+    (`agent_hub.credentials.claims.carry`); a claim of an earlier version ended before and stays behind."""
+    studio = _studio(desk)
+    scene, held = studio.scene, _held(studio)
+    claims = "INSERT INTO hub.renewal_claim (credential_id, device_id, version, claimed_at) VALUES (%s, %s, %s, %s)"
+    for record_id in held:
+        studio.rows(f"{claims} RETURNING version", record_id, scene.device.id, 1, desk.hub.clock())
+    sealed = [_again(studio, record_id) for record_id in held]
+    if way == "at once":
+        readers = [scene.device, scene.other_device, scene.admin]
+        done = _key_epoch(studio, 2, readers, sealed)
+    else:
+        rotation = str(uuid7())
+        assert _upload(studio, rotation, sealed).json() == {"records": 3}
+        done = _finish(studio, rotation)
+    assert done.status_code == 200, done.text
+    assert studio.rows("SELECT version FROM hub.renewal_claim") == [(2,)] * 3
+
+
 def test_an_incomplete_or_stale_upload_changes_nothing(desk: Any) -> None:
     """A record never uploaded, one stored since, one renewed since and one removed since each refuse the end."""
     studio = _studio(desk)

@@ -245,6 +245,7 @@ EXPECTED = {
     "changes_requested": False,
     "approvals": 1,
     "protected": False,
+    "changes_workflows": False,
     "head_at": "2026-12-15T09:00:00.000Z",
     "change_class": "none",
     "class_check": None,
@@ -360,6 +361,7 @@ def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
         "changes_unread": True,  # nobody requests changes: the reviews did not read
         "approvals": 0,
         "protected": True,
+        "changes_workflows": None,  # the file list did not read: not known whether it changes a workflow file
         "head_at": "2026-12-15T20:00:00.000Z",
         "migration_files": True,
         "wording": False,
@@ -811,6 +813,36 @@ def test_a_head_without_merge_commit_and_a_cut_file_list(rules: Rules) -> None:
     built = build(read)
     assert built.checked == hubfacts.Checked(True, None)  # the head is its own: nothing to keep beside the reader's
     assert built.facts["protected"] is True  # fewer files than GitHub counts: the list may be cut
+    assert built.facts[hubfacts.WORKFLOWS] is None  # and so it is not known whether it changes a workflow file
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        ([{"filename": "src/a.py"}, {"filename": ".github/pr-guard.json"}], False),  # below .github/, no workflow
+        ([{"filename": ".github/workflows/ci.yml", "status": "modified"}], True),
+        ([{"filename": ".github/workflows/old.yml", "status": "removed"}], True),  # a deletion
+        # a rename out of the directory and one into it: the old path counts as much as the new one
+        ([{"filename": "ci/old.yml", "previous_filename": ".github/workflows/old.yml", "status": "renamed"}], True),
+        ([{"filename": ".github/workflows/new.yml", "previous_filename": "ci/new.yml", "status": "renamed"}], True),
+        ([{"filename": ".github/workflows-notes.md"}], False),  # only the directory itself
+    ],
+)
+def test_the_fact_whether_the_head_changes_a_workflow_file(
+    rules: Rules, files: list[dict[str, str]], expected: bool
+) -> None:
+    """ADR-1759 section 3: the merge writer asks for the permission `workflows` exactly when the head changes a file
+    below `.github/workflows/`; the fact comes from the file list the build reads anyway."""
+    read = world()
+    read.answers[f"/repos/{REPO}/pulls/{NUMBER}/files"] = files
+    read.pulls = [pull(changed_files=len(files))]
+    assert build(read).facts[hubfacts.WORKFLOWS] is expected
+
+
+def test_an_unknown_file_list_is_not_known_to_change_workflows() -> None:
+    assert hubfacts.changes_workflows(None) is None
+    assert hubfacts.changes_workflows([]) is False
+    assert hubfacts.changes_workflows(["docs/a.md", ".github/workflows/a.yml"]) is True
 
 
 def test_a_protected_path_and_a_class(rules: Rules) -> None:

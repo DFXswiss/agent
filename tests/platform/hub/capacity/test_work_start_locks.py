@@ -230,6 +230,33 @@ def test_a_held_poll_answers_moving_and_ends_at_the_backstop_without_the_audit_l
     assert _post(scene, request(session)).json() == {"state": "closed"}
 
 
+def test_a_call_that_judges_nothing_takes_neither_the_audit_nor_the_placement_lock(scene: Moves) -> None:
+    """The renewal of a live grant, the poll of a ticket before its retry time, the poll of a held task (`moving`) and a
+    `close` answer while another transaction holds both locks (`occupancy.lock`): each answer is read before they are
+    given back, so a call that waited for either would not answer."""
+    granted, waiting, released = (scene.task(state="working")[1] for _ in range(3))
+    scene.desk.offline(scene.room)
+    assert _post(scene, request(granted)).json() == {"state": "grant"}
+    for ticket, session in ((2, waiting), (3, released)):
+        assert waits(_post(scene, request(session, ticket)).json()) == ("waiting", "busy")
+    _held(scene, released)
+    with (
+        ThreadPoolExecutor(max_workers=1) as worker,
+        scene.desk.hub.pool.connection() as writer,
+        writer.transaction(),
+    ):
+        occupancy.lock(writer)
+
+        def answered(body: dict[str, Any]) -> Any:
+            return worker.submit(_post, scene, body).result(timeout=20).json()  # ends a regression, bounds no time
+
+        assert answered(request(granted)) == {"state": "grant"}
+        assert answered(request(waiting, 2)) == {"state": "waiting"}
+        assert answered(request(released, 3)) == {"state": "moving"}
+        assert answered(request(granted, action="close")) == {"state": "closed"}
+        assert answered(request(granted, 100, action="close")) == {"state": "closed"}  # a ticket never opened
+
+
 def test_a_grant_voided_without_the_audit_lock_reserves_no_disk_any_more(scene: Moves) -> None:
     """The unlocked path voids a grant as the judged path does (#1855, `disk.reservations` counts a grant by its
     `granted_at`): a granted ticket whose task's release is then asked answers `moving` without the audit lock, and
