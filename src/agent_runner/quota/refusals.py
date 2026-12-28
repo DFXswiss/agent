@@ -18,8 +18,9 @@ the renewed or the refused one gets its own renewal.
   (`quota.further`). It is no mark of a reading: it stays with windows of the same version, whose token may only be
   about to end.
 
-A settled reading of a version ends the marks up to that version (`settled`): windows, and a `403` of a version that no
-`401` refused, end both; a refusal that stands (a settled `401`, a `403` of the refused version) ends `renewed` and
+A settled reading of a version ends the marks up to that version (`settled`): windows, a `403` of a version that no
+`401` refused, and a record of the second program without a token or an account
+(`program_quota.ProgramQuotaPoller.poll`) end both; a refusal that stands (a settled `401`, a `403` of the refused version) ends `renewed` and
 sets `refused`. A document without windows settles nothing. The mark of a renewal that still waits for its write names a
 later version and stays: a late answer for the login it replaces says nothing about it.
 """

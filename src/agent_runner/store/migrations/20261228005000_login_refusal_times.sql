@@ -3,7 +3,9 @@
 --
 -- `renewed_at`: when the renewal after a `401` was made. Its mark holds as long as the one of a refusal, 24 h, so a
 -- login first read again later (another device measured it meanwhile) gets a renewal of its own. NULL beside a
--- `renewed_version`: noted by a release before this migration, or by one after a rollback; that mark has no limit.
+-- `renewed_version`: noted by a release that does not know the column, in a row without a time; that mark has no limit.
+-- After a rollback such a release changes `renewed_version` alone, so a `renewed_at` noted before stays beside the new
+-- version: its mark ends earlier then, at worst with one renewal more.
 -- `failed_version`, `failed_blocker` and `retry_at`: the version the platform's last own login failed for, what stopped
 -- it (`human_check`, `login_failed`, `mailbox_missing`) and when it may be tried again. A restart of the daemon forgot
 -- them and started the login again within that time. They go with a login that worked and with a reading with windows of

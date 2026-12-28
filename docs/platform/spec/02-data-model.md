@@ -3616,10 +3616,12 @@ wipe never changes the identity (legacy rule).
 - Table: `login_refusal` (ADR-1882, section "Built: the need of every login", runner migrations `20261227214605_login_refusal`, `20261228005000_login_refusal_times`)
   - Columns: `id` uuid PK (the record), `renewed_version` NULL, `renewed_at` NULL, `refused_version` NULL, `refused_at` NULL (set exactly with `refused_version`), `failed_version`, `failed_blocker` and `retry_at` (all three NULL or none)
   - Notes: what a `401` of the usage endpoint already led to, for one version of a login of either program: the version the renewal after it writes, and the version whose `401` settled (`agent_runner.quota.refusals`).
-    Both marks hold for 24 h; a `renewed_version` without `renewed_at` was noted by a release before the second migration and holds until a reading settles.
+    Both marks hold for 24 h; a `renewed_version` without `renewed_at` was noted by a release that does not know the time, and holds until a reading settles.
+    After a rollback such a release changes `renewed_version` alone, so a `renewed_at` noted before stays beside the new version: its mark then ends earlier, at worst with one renewal more.
     These readings end marks, always only up to the version that was read:
     - windows end `renewed_version` and `refused_version`;
     - a `403` of a version that no `401` refused ends both as well;
+    - a record of the second program that opens but holds no token or no account is not read, and ends both as well;
     - a `401` that settled, and a `403` of the refused version, end `renewed_version` and set `refused_version` to the version that was read.
     A document without windows, a `429` and a failed reading end nothing.
     The mark of a renewal that still waits for its write names a later version, so it stays; it goes when that renewal is given up.
