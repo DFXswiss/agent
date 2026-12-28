@@ -1477,7 +1477,9 @@ job of a suite is now")."""
 
 SKIPPED_SELECTIONS = {"legacy": {"timing"}, "platform": {"timing and not linux and not live"}}
 """What the runs of a kind start besides the tests of the jobs: the tests marked `timing`, which every run skips because
-only a measuring run of the response times judges a time (ADR-3753). No job of the suites starts them."""
+only a measuring run of the response times judges a time (ADR-3753). No job of the suites starts them, so the job
+`enter` of heavy-results.yml reports their skips, and a run still passes by its other tests alone
+(`test_a_run_whose_marked_tests_no_job_reports_is_judged_by_its_other_tests` of test_last_test_results.py)."""
 
 WITHOUT_A_ROW = {
     "test.yml": {"pytest", "cancelled"},
