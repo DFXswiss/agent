@@ -19,7 +19,8 @@
       "task": null,
       "task_hidden": true,
       "person_id": null,
-      "next": "release"
+      "next": "release",
+      "work": null
     }
   ],
   "more": true,

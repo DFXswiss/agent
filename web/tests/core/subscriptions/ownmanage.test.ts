@@ -21,6 +21,7 @@ import { loadOwnManaged, type OwnManaged, type Reading, unreadCode } from '../..
 import { manageWorld, MINE, programBody, SEAT } from '../credentials/manage-hub';
 import { A, B, body, ORG, reading, world } from '../credentials/sub-hub';
 import { actor, TS } from '../log/world';
+import { ownedEntry } from '../../ui/addresses-world';
 import { SUMMARY } from './answer';
 
 const LIST = 'GET /v1/me/subscriptions';
@@ -33,7 +34,8 @@ const LOGIN = {
   email: 'own@example.com',
 };
 const unavailable = () => {
-  throw new HubError('unavailable', 503);
+  // an answer the page cannot use: a failure the read does not ask again, unlike a 503 (`ordered`)
+  throw new HubError('unavailable', 200);
 };
 
 type World = Awaited<ReturnType<typeof world>>;
@@ -171,6 +173,25 @@ describe('an older hub that says later, or never, what the own login of the seco
     await last;
   });
 
+  it('says of each row when the read that brought it was started, of a kept one the earlier read', async () => {
+    const { t, release, hold } = await slowHub();
+    const times = (found: OwnManaged) => found.items.map((item) => item.readAt);
+    release();
+    const shown = await loadOwnManaged(t.context, { ...parts().reading, readAt: 1 });
+    expect(times(shown)).toEqual([1, 1]);
+    hold();
+    const { seen, reading: read } = parts(shown);
+    const loading = loadOwnManaged(t.context, { ...read, readAt: 2 });
+    await vi.waitFor(() => expect(seen.at(-1)?.whole).toBe(true));
+    // every row of an earlier read says so until its record is read again
+    for (const { items } of seen) for (const item of items) expect([1, 2]).toContain(item.readAt);
+    expect(times(seen.at(-1)!)).toEqual([2, 2]);
+    release();
+    expect(times(await loading)).toEqual([2, 2]);
+    // nobody asked for it
+    for (const item of (await loadOwnManaged(t.context)).items) expect(item).not.toHaveProperty('readAt');
+  });
+
   it('gives up the kept verdict when the new figures fail', async () => {
     const { t, needs, release } = await slowHub();
     needs.set(MINE, NEED);
@@ -285,6 +306,7 @@ describe('the own subscriptions of both providers in one list', () => {
         windowPercent: null,
         windowResetsAt: null,
       },
+      failure: null,
     });
     // no token leaves the module
     expect(JSON.stringify(items)).not.toContain('not-real');
@@ -429,6 +451,32 @@ describe('the state of the own login of the second provider', () => {
     await second(hub);
     t.client.on(LIST, () => ({ subscriptions: hub.list().subscriptions.map((item) => ({ ...item, need })) }));
     expect((await loadOwnManaged(t.context)).items).toMatchObject([{ status, code: null, email: 'own@example.com' }]);
+  });
+
+  it('is named by the address the hub holds when its record names none, and is in no list without any', async () => {
+    const { t, hub } = await world();
+    await second(hub, { token: LOGIN.token, kind: LOGIN.kind });
+    const serve = async (email: string | null) => {
+      const entry = await ownedEntry(t.me.id, t.credKey, SECOND, email, { kind: 'openai_subscription' });
+      t.client.on(LIST, () => ({ ...hub.list(), own_addresses: [entry] }));
+    };
+    await serve('stored@example.com');
+    expect((await loadOwnManaged(t.context)).items).toMatchObject([
+      { id: SECOND, status: 'logged_in', email: 'stored@example.com' },
+    ]);
+    await serve(null);
+    expect(await loadOwnManaged(t.context)).toEqual({ items: [], whole: true, failed: null });
+  });
+
+  it('carries why its newest measurement failed', async () => {
+    const { t, hub } = await world();
+    await second(hub);
+    const failure = { cause: 'provider_error', at: TS };
+    t.client.on(LIST, () => ({ subscriptions: hub.list().subscriptions.map((item) => ({ ...item, failure })) }));
+    expect((await loadOwnManaged(t.context)).items[0]!.failure).toEqual({
+      cause: 'provider_error',
+      at: Date.parse(TS),
+    });
   });
 
   it.each([

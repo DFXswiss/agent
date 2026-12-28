@@ -87,6 +87,10 @@ PROGRAM_LOGIN_PURPOSE = "program_login"
 """The purpose of `GET /v1/me/devices` for the second agent program's login (`program.login`): a device that announced
 `login.program` - its runner handles the kind and the program's login command is there
 (`agent_hub.requests.purposes`)."""
+PROGRAM_PARALLEL, PROGRAM_SCREEN = "program_parallel", "program_screen"
+"""That login with the options of the first program's one (automatic, a mailbox, a registration; the device announced
+`login.program_options`), and with the screen of its sandbox as well (`vnc`)."""
+PROGRAM_PURPOSES = frozenset({PROGRAM_LOGIN_PURPOSE, PROGRAM_PARALLEL, PROGRAM_SCREEN})
 LOGIN_CLI_MISSING = "login.cli_missing"
 """The feature of a device whose login program is missing (`agent_runner.sync.ws.LOGIN_CLI_MISSING`)."""
 SIGNING_OUTCOMES = ("registered", "scope_missing", "refused")
@@ -114,6 +118,8 @@ FALLBACK_REASONS = frozenset(
     }
 )
 """Why a login's automation gave up (`authorize.reason`, KOR-73)."""
+PROGRAM_FALLBACK_REASONS = FALLBACK_REASONS | {"device_code_off"}
+"""The second program's login: `device_code_off` as well - the account does not allow the login with a code."""
 IMAGE_DATA_RE = re.compile(r"[A-Za-z0-9+/]+={0,2}")
 IMAGE_DATA_MAX = 136536
 MAX_FRAMES = 100
@@ -213,20 +219,24 @@ def _login(body: dict[str, Any]) -> bool:
 
 PROGRAM_LOGIN = "program.login"
 """The second agent program's subscription login (the owner decision of 2026-12-14), routed like `claude.login`."""
+LOGIN_KINDS = ("claude.login", PROGRAM_LOGIN)
+"""The subscription logins of both programs: the same steps, pictures and follow-ups."""
 PROGRAM_URL_RE = re.compile(r"https://[!-~]{1,2040}")
 PROGRAM_CODE_RE = re.compile(r"[A-Za-z0-9-]{4,32}")
 
 
 def _program_login(body: dict[str, Any]) -> bool:
     """`contracts/requests/program.login.response.json`: `authorize` with the address and, where the program shows
-    one, the code to confirm there; `done` without a token (`failed` is checked for every kind)."""
+    one, the code to confirm there; every other step as of `claude.login` (`failed` is checked for every kind)."""
     if body.get("step") == "authorize":
         return (
-            _keys(body, {"step", "url"}, frozenset({"user_code"}))
+            _keys(body, {"step", "url"}, frozenset({"user_code", "automation", "reason"}))
             and _match(body.get("url"), PROGRAM_URL_RE)
             and ("user_code" not in body or _match(body["user_code"], PROGRAM_CODE_RE, 32))
+            and body.get("automation", "failed") == "failed"
+            and body.get("reason", "human_check") in PROGRAM_FALLBACK_REASONS
         )
-    return body.get("step") == "done" and set(body) == {"step"}
+    return _login(body)
 
 
 def _check(body: dict[str, Any]) -> bool:
@@ -489,14 +499,14 @@ def serving_reason(
     the chosen one), `device_offline` (a device can serve it but none is online: the web's "no device"),
     `login_cli_missing` (the named device, or without a name one of the devices, announced that its login program is
     missing, `LOGIN_CLI_MISSING`: install it there as runner-installation.md §1 says; that announcement concerns the
-    first program's login only, never `PROGRAM_LOGIN_PURPOSE`) or `device_outdated` (no device can serve it, or the
+    first program's login only, never `PROGRAM_PURPOSES`) or `device_outdated` (no device can serve it, or the
     named one cannot)."""
     if serves or not rows:
         return "device_not_assigned"
     if device is None and any(purpose in row["can"] for row in rows):
         return "device_offline"
     named = [row for row in rows if device is None or str(row.get("device_id")) == chosen]
-    if purpose != PROGRAM_LOGIN_PURPOSE and any(LOGIN_CLI_MISSING in _features(row) for row in named):
+    if purpose not in PROGRAM_PURPOSES and any(LOGIN_CLI_MISSING in _features(row) for row in named):
         return "login_cli_missing"
     return "device_outdated"
 
@@ -530,7 +540,7 @@ def submit(
     slot: str | None = None,
 ) -> dict[str, Any]:
     """Seal and post a request to the device `(id, keys)` (with `org`: the plaintext `org_id` of a company account;
-    with `slot`: the plaintext subject of a root, the subscription of a `claude.login`, so logins of different
+    with `slot`: the plaintext subject of a root, the subscription of a login (`LOGIN_KINDS`), so logins of different
     subscriptions run side by side, ADR-100 section 2); the prepared request `{id, kind, device, keys}`. A failure
     after which the request may exist all the same (`hub.may_have_taken_effect`) names it as `request_id`."""
     device, keys = target
@@ -606,9 +616,9 @@ def read(account: Account, prepared: dict[str, Any]) -> dict[str, Any]:
 def picture(account: Account, prepared: dict[str, Any], item: object) -> dict[str, Any] | None:
     """The relayed picture of a check for humans (`picture` of the request's view, ADR-100 amendment of 2026-12-12):
     `{frame, image}` when its envelope is signed by the request's device, names this request, the actor, device and
-    kind with `seq` = `frame` and not final, opens with the actor's key and holds `claude.login.picture`; None for none
+    kind with `seq` = `frame` and not final, opens with the actor's key and holds its `*.login.picture`; None for none
     (also an older hub) and for anything else - a picture is never shown unverified."""
-    if prepared["kind"] != "claude.login" or not isinstance(item, dict):
+    if prepared["kind"] not in LOGIN_KINDS or not isinstance(item, dict):
         return None
     frame, sig = item.get("frame"), prepared["keys"][1]
     try:
@@ -646,7 +656,7 @@ ORG_SUBSCRIPTION_KINDS = frozenset({"claude.login", "mailbox.check", "program.lo
 def resume(account: Account, request: str, kinds: tuple[str, ...], *, org: str | None = None) -> dict[str, Any]:
     """The prepared request of an earlier call, from the hub's view and the verified logs; `org`: a request about an
     organization's subscription (ADR-1892), whose device holds the organization's key - also without it when the hub's
-    view names the organization of such a request (`org_id`), so a follow-up (`claude login --request --code`,
+    view names the organization of such a request (`org_id`), so a follow-up (`subscriptions login --request`,
     `subscriptions check`) and the screen (`vnc --login`) of an admin's login find its device. A given `org` the view
     contradicts is `invalid_argument`. The prepared request names it as `org` (None for a user's own)."""
     view = account.call("GET", f"/v1/device-requests/{segment(uuid_argument(request))}")

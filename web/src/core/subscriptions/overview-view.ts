@@ -38,22 +38,31 @@ export function waiting(
  * (it asks its owner for a login or a check – by its status (the hub's `need`), also with a figure: one the provider
  * refused has the figure 0 % until a new login or, for a further record whose block is not confirmed, until a reading or
  * an answered request shows its current version works, the own subscription only once it has a reading –, or it has no
- * figure and the platform renews its login), `view` (only to look at: never "usable", it shows what is left), `no-data`
- * or `not-measured` (no figure otherwise: with counted windows, or none yet), else `usable` or `unusable` by the hub's
- * figure.
+ * figure and the platform renews its login; also one of another owner, whose owner has to log it in, and every one with
+ * a refused reading, `entries` of `summary.ts`), `view` (only to look at: never "usable", it shows what is left),
+ * `no-data` or `failed` (no figure otherwise: with a reading, or without one - then its measurement failed; one with a
+ * reading is never `failed`, also while `account.failure` says that a later measurement failed), else `usable` or
+ * `unusable` by the hub's figure.
  */
-export type RowState = 'unverifiable' | 'view' | 'needs' | 'no-data' | 'not-measured' | 'usable' | 'unusable';
+export type RowState = 'unverifiable' | 'view' | 'needs' | 'no-data' | 'failed' | 'usable' | 'unusable';
 
 export function rowState({ row, account }: Entry): RowState {
   if (unverifiable(row)) return 'unverifiable';
   if (asksOwner(row.status)) return 'needs';
   if (account.figure === null) {
     if (row.need !== null) return 'needs';
-    return account.factors.length > 0 ? 'no-data' : 'not-measured';
+    return account.factors.length > 0 || account.measuredAt !== null ? 'no-data' : 'failed';
   }
   if (account.category === 'view') return 'view';
   return account.figure.usable ? 'usable' : 'unusable';
 }
+
+/** Whether a row says that and why its measurement failed (`account.failure`): one without a reading, also one that
+ * asks for a login or counts 0 % beside it, and one whose newest measurement failed after its reading, beside that
+ * reading and its age; never one that does not verify, of which the page shows nothing else. It is a line of the row
+ * only: its state (`rowState`) and every count go by the reading. */
+export const measurementFailed = (entry: Entry): boolean =>
+  !unverifiable(entry.row) && (entry.account.failure !== null || rowState(entry) === 'failed');
 
 /** The login a row offers: `check` or `login` for one that asks its owner (an own record), `login` for a subscription
  *  that holds no token, else none. */

@@ -6,7 +6,8 @@ its own. This module holds what the decision writes besides the order, and nothi
 
 - `Former` - what the session ran on before a new order and why it leaves it: `exhausted` with the release time of
   the former access, `removed` (the owner's own record is gone), `unusable` (blocked, refused, no longer released),
-  `model` (a subscription of the organization does not cover the session's model) or `released` (the former access
+  `model` (a subscription of the organization, or the owner's own one of either agent program, does not cover the
+  session's model) or `released` (the former access
   is free: the session moves back in the order of the kinds, or its wait ended). The order carries it as
   `cause.former {access, why, until}`: the runner renders the continuation sentence of ADR-081 section 5 from these
   fields and nothing else (prompts are sealed, so the hub cannot write it).
@@ -40,7 +41,7 @@ Connection = psycopg.Connection[Any]
 EXHAUSTED, REMOVED, UNUSABLE, RELEASED, MODEL = "exhausted", "removed", "unusable", "released", "model"
 WHY = (EXHAUSTED, REMOVED, UNUSABLE, RELEASED, MODEL)
 """Why a session leaves the access it ran on (`cause.former.why` of an access order); `model`: a subscription of the
-organization does not cover the session's model."""
+organization, or the owner's own one, does not cover the session's model."""
 AUDIT_CAUSE = {
     EXHAUSTED: "exhausted",
     REMOVED: "unusable",

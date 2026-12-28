@@ -23,8 +23,8 @@ GitHub Actions run (App `github-actions`, whose suite always belongs to a workfl
 mirror does not hold makes the state `unknown` (`unsettled`) until that workflow run is held, and so does one
 whose held workflow run names no readable file (`checks._workflow_run` keeps a missing, empty or too long
 `path` as none), until a workflow run of the suite with a file is held; a run of
-another App has no workflow, as the pull reader keeps it too. The hub's own entry of the light checks is in the list
-of the statuses and never counts, as the pull reader leaves it out (`derive.counts_as_check`, ADR-2915). A run's
+another App has no workflow, as the pull reader keeps it too. The hub's own statuses (`derive.HUB_STATUSES`) are in the
+list of the statuses and never count, as the pull reader leaves them out (`derive.counts_as_check`, ADR-2915). A run's
 result is its conclusion and none before it completed, a status's its state and none while `pending`. The state is
 `success`, `failure` or `pending` only while the facts are current, and `unknown` with its `reasons` otherwise, the
 lists then empty:

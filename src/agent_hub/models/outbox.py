@@ -201,8 +201,8 @@ def quota_read(item: ItemContext, body: QuotaBody) -> None:
     sessions that wait on it.
 
     Nothing follows when the owner holds no such record (`agent_hub.subscriptions.store.record_keys`)."""
-    if binding.family_ignored(body.family):
-        return
+    if binding.family_ignored(body.family) or body.failure is not None:
+        return  # a failed measurement read nothing: no limit ends and no decision follows from it
     owner, kind = UUID(str(body.owner_id)), records.subscription_kind(body.family)
     named = ownuse.unnamed(item.connection, owner, kind) if body.subscription_id is None else UUID(body.subscription_id)
     keys = [] if named is None else store.record_keys(item.connection, owner, kind, named)

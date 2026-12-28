@@ -11,6 +11,8 @@ The key of the company record (section 1) and the CI controller's copy are never
 Amended on 2026-12-19 by the owner's rule that DEV and STG never reach a real DFX repository ([addendum](#addendum-2026-12-19-no-real-dfx-repository-outside-production)): access is decided by the organization records an environment's hub holds, never by a name in code; turning `environments.dev` on is task #2184's step once that isolation is verified.
 Amended on 2026-12-21 by the owner's order ([ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), "Correction of 2026-12-21 (owner order)"): the required check `agent/approval` is withdrawn for the `develop` rulesets of every repository of section 2.
 No instruction applies a required status check to a `develop` branch, and a person can always merge into `develop` by hand; `staging` and `main` stay as decided.
+Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md), for section 2: the platform changes no ruleset, and a person whom GitHub lets pass a required check, `agent/approval` included, does so on the platform as well.
+The person's own GitHub account writes that merge or that approving review; the App still submits no approving review and passes no rule.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-19](../KONZEPT.md#e-19), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -219,6 +221,7 @@ is a **required check from one App**:
   actor merges into it, and the workgroup keeps `main` as a protected branch, so `github.merge` refuses it as well.
   Amended on 2026-12-24 for the release of DFXswiss/agent by [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 12: an admin of the organization on the platform may release with named checks that did not pass, only where GitHub itself does not require them.
   A required check, `agent/approval` among them where a ruleset of `main` requires it, is never excepted on the platform; merging past it stays with a bypass actor on GitHub's page.
+  Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): that person merges past it on the platform as well, through their own GitHub account with the role `admin`, and GitHub records the bypass as before.
 
 **Ruleset changes** (Settings → Rules → Rulesets of each repository, the owner's admin account; read on 2026-12-09
 from the public rulesets pages; the API repository's rulesets were not readable and get the same change on its

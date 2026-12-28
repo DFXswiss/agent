@@ -42,6 +42,7 @@ from agent_hub.storage.history import (
 )
 from agent_hub.subscriptions import store as subscriptions_store
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase, uuid7
+from tests.platform.hub.subscription_addresses import KINDS, SEALED
 
 ROOT = Path(__file__).resolve().parents[4]
 SOURCE = ROOT / "src" / "agent_hub"
@@ -616,10 +617,12 @@ def test_the_selection_kinds(writer: Connection) -> None:
 
 def _credential(connection: Connection, owner: UUID, kind: str, owner_kind: str) -> UUID:
     record = uuid7()
+    address = (SEALED, 1) if kind in KINDS else (None, None)  # no subscription without one (ADR-1892 section 6e)
     connection.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
-        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, %s, %s, %s)",
-        (record, owner, kind, b"sealed", bytes(64), FIXED_NOW, owner_kind, FIXED_NOW, owner_kind == "user"),
+        " created_at, is_primary, address, address_epoch)"
+        " VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, %s, %s, %s, %s, %s)",
+        (record, owner, kind, b"sealed", bytes(64), FIXED_NOW, owner_kind, FIXED_NOW, owner_kind == "user", *address),
     )
     return record
 
@@ -1103,6 +1106,8 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         "core_list",
         # ADR-3234: a read of the skipped tests that only started (20261227094500_core_skips)
         "core_skip_read",
+        # ADR-3726: a re-read of a right that changes nothing but its time (20261228123000_person_acts)
+        "github_right",
         # ADR-1088 section 11: the sweep's last look at an order (20261214082911_pr_auto_fix)
         "pr_fix",
         # TASK-GLANCE: a re-check that changes only its time and the branch head it saw

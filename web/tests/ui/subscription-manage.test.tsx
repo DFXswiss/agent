@@ -554,7 +554,7 @@ describe('Manage subscriptions: while the list is read', () => {
     expect(own.getByTestId('subcard.state')).toHaveTextContent(/^Not verifiable$/);
     expect(figure('unverifiable')).toHaveTextContent(/1$/);
     expect(figure('login_needed')).toHaveTextContent(/0$/);
-    expect(own.getByTestId('subcard.title')).toHaveTextContent('Address cannot be read');
+    expect(own.getByTestId('subcard.title')).toHaveTextContent(new RegExp(`^${id(0)}$`));
     expect(own.queryByTestId('subcard.login')).toBeNull();
   });
 });
@@ -601,7 +601,7 @@ describe('Manage subscriptions: the full list', () => {
     // the orders
     fireEvent.change(screen.getByTestId('submanage.all.sort'), { target: { value: 'name' } });
     expect(address(router)).toBe('/subscriptions/manage/all?sort=name');
-    expect(cards('submanage.all.rows').slice(0, 3)).toEqual([id(11), id(10), id(9)]);
+    expect(cards('submanage.all.rows').slice(0, 3)).toEqual([id(11), id(10), id(0)]);
     fireEvent.change(screen.getByTestId('submanage.all.sort'), { target: { value: 'room' } });
     expect(cards('submanage.all.rows').slice(0, 2)).toEqual([id(0), id(1)]);
   });
@@ -609,7 +609,8 @@ describe('Manage subscriptions: the full list', () => {
   it('lists the subscriptions of both providers in one list and filters by the provider', async () => {
     const { router } = await page('/subscriptions/manage/all', async (hub) => {
       await hub.add(id(0), body({ name: 'First' }));
-      await hub.add(id(1), { token: 'not-real', name: 'Second' }, { kind: 'openai_subscription' });
+      const login = { token: 'not-real', name: 'Second', email: 'second@example.com' };
+      await hub.add(id(1), login, { kind: 'openai_subscription' });
     });
     await waitFor(() => expect(screen.getByTestId('submanage.all.rows')).toHaveAttribute('data-total', '2'));
     fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'openai' } });
@@ -619,7 +620,7 @@ describe('Manage subscriptions: the full list', () => {
     expect(cards('submanage.all.rows')).toEqual([id(0)]);
   });
 
-  it('orders by name also the subscriptions without one, which come first', async () => {
+  it('orders the ones of one address by their name, the ones without a name first', async () => {
     await page('/subscriptions/manage/all?sort=name', async (hub) => {
       await hub.add(id(0), body({ name: 'Beta' }));
       await hub.add(id(1), body());

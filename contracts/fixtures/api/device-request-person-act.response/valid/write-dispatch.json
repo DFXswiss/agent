@@ -1,0 +1,16 @@
+{
+  "state": "write",
+  "reason": null,
+  "act": {
+    "act": "dispatch",
+    "repo": "dfxswiss/services",
+    "number": null,
+    "base": null,
+    "head_sha": null,
+    "method": null,
+    "run_id": null,
+    "workflow": "ci.yaml",
+    "branch": "feature"
+  },
+  "node_id": null
+}

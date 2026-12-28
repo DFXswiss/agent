@@ -682,7 +682,8 @@ describe('the numbers of a situation on its sub-page', () => {
     const t = await world(true);
     // the figures cannot be read: the tile's number is not taken for the own ones
     t.client.on(FIGURES, () => {
-      throw new HubError('unavailable', 503);
+      // an answer the page cannot use: a failure the read does not ask again, unlike a 503 (`ordered`)
+      throw new HubError('unavailable', 200);
     });
     mount(t, `/o/${t.org}/situation?show=decision`);
     const link = await screen.findByTestId('home.situation.subscriptions');
@@ -707,7 +708,8 @@ describe('the numbers of a situation on its sub-page', () => {
       })),
     );
   const unavailable = () => {
-    throw new HubError('unavailable', 503);
+    // an answer the page cannot use: a failure the read does not ask again, unlike a 503 (`ordered`)
+    throw new HubError('unavailable', 200);
   };
   /** The way to the list without a number. */
   const plain = () => {

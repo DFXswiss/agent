@@ -1190,6 +1190,7 @@ Only presentation stays in the
 client: units and locale (a byte count in GiB, a share in percent, the hub's `cost_micro_usd` in USD) and the age of a
 value on its own clock, greyed once that clock is past the hub's `stale_at`.
 Smartphone: one column, every chart drawn across the content width of its card with its value range and its time range (`06-web.md` §12.1, ADR-3670).
+At every width every chart fills the full width of its content area and never stands beside another chart ([ADR-3757](../adr/3757-every-chart-fills-the-full-width.md)).
 
 CPU state of a VM (CPU-HEALTH): the overview gives every VM and work VM `cpu_state` - `ok`, `tight` or `full`, the
 light names of the memory state - from its newest fresh sample that measured the CPU, null without one (`cpu_state`,

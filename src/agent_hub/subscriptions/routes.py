@@ -15,6 +15,8 @@
 | `PUT /v1/subscriptions/{id}/addresses` | `user`: the record's addresses for members (`addresses`, ADR-1892 §6c) |
 | `GET /v1/device/subscriptions?owner_id=&kind=` | `device_eligible`: the metadata of the owner's subscriptions |
 | `GET /v1/device/subscriptions/{id}` | `device_eligible`: the device holds the owner's `CK` |
+| `GET /v1/device/subscription-addresses?owner_id=` | `device_eligible`: the addresses the measuring device writes |
+| `PUT /v1/device/subscriptions/{id}/addresses` | `device_eligible`: the same, written by the measuring device |
 | `PUT /v1/device/subscriptions/{id}` | `device_eligible`: a `claude.login` of the owner, a re-seal or a renewal |
 
 While the switch `urgency_quota_pause` is on, the summary also names `urgency_holds` (ADR-1148 section 7 point 3,
@@ -22,7 +24,11 @@ While the switch `urgency_quota_pause` is on, the summary also names `urgency_ho
 the rule is not asked. The request itself reads and computes no figure: it leaves an order or fetches the answer of one
 (`agent_hub.subscriptions.orders`). So do the two reads of the token use per hour (`_hours`), of which the workspace's
 checks the membership in every request, and the caller's own, before it hands out an answer, that the caller may still
-see all it shows.
+see all it shows. A page of the hours from before SUB-HOURS-ORDER, which names no order but `partial`, is told to repeat
+its request (`429 rate_limited`) and gets the figures with its repetition (`_unnamed`, PR-3672). None of these three
+reads waits for the disk: an answer holds no figure whose read is not on the disk yet, so its audit row commits without
+waiting (`ANSWERED`, ADR-063 section 3 as amended on 2026-12-28), and whether an order's reads are on the disk is known
+from memory (`orders.durable`).
 While the switch `multi_agent` is on, the summary also has a row of the caller's own subscription login of the second
 agent program (`summary.program_rows`); switched off it is not read.
 
@@ -89,7 +95,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import psycopg
-from fastapi import Response
+from fastapi import Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.background import BackgroundTask
 
@@ -97,6 +103,7 @@ from agent_hub.agents.notify import account_change
 from agent_hub.agents.scope import session_paired
 from agent_hub.credentials import notices, orgkas, records, renewal
 from agent_hub.credentials.eligibility import holds, is_org, writes_for
+from agent_hub.credentials.given import Addresses, OwnerAddressBody, given
 from agent_hub.credentials.routes import bind_scheduler, user_author
 from agent_hub.crypto.encoding import b64u_decode, format_time
 from agent_hub.db import snapshot
@@ -113,13 +120,14 @@ from agent_hub.features import (
     WORKSPACE_USAGE,
 )
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
+from agent_hub.http.readlog import DEFERRED_KEY, Deferred
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.models import candidate_rows, occasions, pending
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
 from agent_hub.orgs.routes import parse_id, user_id
-from agent_hub.requests.store import authorizes_write, bind_record, bound_record, login_record
+from agent_hub.requests.store import SUBSCRIPTION_LOGINS, authorizes_write, bind_record, bound_record, login_record
 from agent_hub.sessions import model_retry
 from agent_hub.sessions.effects import Effects
 from agent_hub.subscriptions import (
@@ -154,6 +162,17 @@ ORDER_NEW = "new"
 """`order` of the first request of who used how much (SUB-USAGE-ORDER): the client fetches the figures later."""
 REPEAT_AFTER_S = 1
 """How soon a client that names no order repeats its request for a chosen span."""
+ANSWERED = frozenset({200})
+"""The statuses of an ordered read whose row commits without waiting for the disk: its answer names an order and no
+figure, or hands out an answer whose order's reads are on the disk (`agent_hub.http.readlog.Deferred`). A refusal
+(`403`, `404`, `400`) commits as before."""
+TOLD_TO_REPEAT = frozenset({200, 429})
+"""The same for a page of the hours that names no order: its `429 rate_limited` holds no figure either."""
+
+
+def _defer(request: Request, deferred: Deferred) -> None:
+    """The request's read holds no figure that is not on the disk yet (`ANSWERED`): the pipeline records it so."""
+    request.scope[DEFERRED_KEY] = deferred
 
 
 class UseBody(BaseModel):
@@ -176,6 +195,11 @@ class PutBody(BaseModel):
     org_id: Uuid | None = None
     """A new record of the organization (ADR-1892): the caller is an active admin of it; the switch
     `org_subscriptions` on."""
+    address: OwnerAddressBody | None = None
+    """The account's address (ADR-1892 section 6e): always with a new record; with a stored one it names the account
+    anew, so it ends the addresses of every organization `addresses` leaves out."""
+    addresses: Addresses | None = None
+    """The same address for organizations: the owning one of a new record and every one `use` newly names."""
 
 
 class DevicePutBody(BaseModel):
@@ -186,6 +210,9 @@ class DevicePutBody(BaseModel):
     record: dict[str, Any]
     expected_version: Version
     request_id: Uuid | None = None
+    address: OwnerAddressBody | None = None
+    """The account's address, always with a login (ADR-1892 section 6e)."""
+    addresses: Addresses | None = None
 
 
 async def _in_transaction[T](context: HubContext, work: Callable[[Any], T], *, once_more: bool = False) -> T:
@@ -397,7 +424,8 @@ async def get_subscriptions(
 
     def own(connection: Any, page_of: ordered.Wanted) -> dict[str, Any]:
         # every record of this list is one of the first program
-        held = store.owner_records(connection, user) if which.provider in (None, store.PROVIDER) else []
+        stored = store.owner_records(connection, user) if which.provider in (None, store.PROVIDER) else []
+        held = store.listed(connection, stored)
         rows: Sequence[Mapping[str, Any]]
         if asked.judges:
             judged = asked.chosen(held, lambda records: store.rows_for(connection, user, now, records))
@@ -498,7 +526,7 @@ async def get_subscriptions_usage(
     if found is None or found.asked != asked:  # an order answers the parameters it was left for, and no others
         found = orders.place(context, user, asked, leave(), scope=orders.USAGE)
     elif found.answer.done():
-        return Response(found.answer.result(), media_type="application/json")
+        return Response(orders.handed(found), media_type="application/json")
     placed = {"id": found.id, "state": found.state}
     return Response(
         _json({"period": period, "subscriptions": None, "people": None, "people_total": None, "order": placed}),
@@ -516,6 +544,7 @@ async def get_subscriptions_usage(
 async def get_subscriptions_usage_hours(
     context: Context,
     principal: CurrentPrincipal,
+    request: Request,
     *,
     since: str | None = None,
     until: str | None = None,
@@ -536,14 +565,16 @@ async def get_subscriptions_usage_hours(
         kept.shown = listed.shown()
         return _json(hours.answer(connection, user, begun, platform, listed))
 
-    def still(connection: Any) -> bool:
-        shown = asked.kept.shown
+    def still(connection: Any, taking: Asked) -> Asked:
+        if not taking.made:
+            return taking
+        shown = taking.kept.shown
         # only the pool's use of a shared subscription depends on the platform log
-        return hours.still_shown(connection, user, shown, platform_state(connection, root) if shown.shared else None)
+        platform = platform_state(connection, root) if shown.shared else None
+        return taking if hours.still_shown(connection, user, shown, platform) else taking.anew()
 
-    if asked.made and not await _checked(context, still):
-        asked = asked.anew()
-    return _hours(context, user, asked, read)
+    asked = await _settled(context, asked, still)
+    return await _hours(context, request, user, asked, read)
 
 
 @dataclass(eq=False)
@@ -569,11 +600,96 @@ class Asked:
     order: orders.Order | None
     kept: Kept
     made: bool = False
+    unnamed: Kept | None = None
+    """A request of a page from before SUB-HOURS-ORDER (`partial` without `order`, `_unnamed`): its own span as checked
+    now. It is told to repeat its request (`429`) until an answer is made, and then gets that one."""
+    others: tuple[orders.Order, ...] = ()
+    """For such a page: the older made answers it could take as well, the newest first, for when `order` still waits
+    for the disk (`_settled`)."""
 
     def anew(self) -> Asked:
         """The same read with an order of its own instead of the kept one. It keeps the span as it was checked for that
-        one: the longest span would be too long now, and the client asked for no other."""
+        one: the longest span would be too long now, and the client asked for no other. A request of a page that names
+        no order takes its own span, and the answer it may not take is no longer kept for its next repetition."""
+        if self.unnamed is not None:
+            if self.order is not None:
+                orders.forget(self.order)
+            return replace(self, order=None, kept=Kept(self.unnamed.query), made=False)
         return replace(self, order=None, kept=Kept(self.kept.query), made=False)
+
+    @property
+    def statuses(self) -> frozenset[int]:
+        """The statuses whose read holds no figure that is not on the disk yet (`ANSWERED`)."""
+        return ANSWERED if self.unnamed is None else TOLD_TO_REPEAT
+
+    def key(self) -> tuple[str | None, ...]:
+        """What its order is left for (`orders.place`): the span as named, by a page that names no order behind
+        `orders.PAGE` (`_unnamed`)."""
+        return self.named if self.unnamed is None else (orders.PAGE, *_start(self.named), self.named[1])
+
+
+def _start(named: tuple[str | None, ...]) -> tuple[str | None, str | None]:
+    """The start and the minute of a named span (`since`, `until`, `minute`), by which a page that names no order finds
+    the order of its request before."""
+    return named[0], named[2]
+
+
+def _near(kept: Kept, query: hours.Query) -> bool:
+    """Whether an order of a page that names no order answers a request of the span `query` (`_unnamed`): both end now,
+    or both name an end and these lie at most `orders.PAGE_KEPT_SECONDS` apart. The start and the minute are the same
+    (`orders.unnamed`); a span that differs more is another read."""
+    before = kept.query
+    if before.opened or query.opened:
+        return before.opened == query.opened
+    return abs((query.until - before.until).total_seconds()) <= orders.PAGE_KEPT_SECONDS
+
+
+def _unnamed(
+    context: HubContext,
+    user: UUID,
+    *,
+    scope: orders.Scope,
+    named: tuple[str | None, str | None, str | None],
+    figures: tuple[str, ...],
+) -> Asked:
+    """A request with `partial` and without `order`: a page from before SUB-HOURS-ORDER, which reads `hours: null` as a
+    malformed answer and shows `unavailable` (PR-3672: the likeliest cause, inferred and not proven, of the error the
+    owner saw on 2026-12-28). Its span is checked now. It takes the newest made answer of
+    such an order of the same start and minute whose end is near its own (`_near`), else it is told to repeat its
+    request; it repeats it with a new end, at the latest with its next read a minute later."""
+    query = hours.checked(*named, context.clock())
+
+    def fits(order: orders.Order) -> bool:
+        return isinstance(order.about, Kept) and _near(order.about, query)
+
+    found = orders.unnamed(context, user, _start(named), scope=scope, fits=fits)
+    if not found:
+        return Asked(scope, named, figures, None, Kept(query), unnamed=Kept(query))
+    newest = found[0]
+    return Asked(scope, named, figures, newest, newest.about, True, unnamed=Kept(query), others=tuple(found[1:]))
+
+
+def _took(asked: Asked, taken: orders.Order | None) -> Asked:
+    """The read with the made answer `taken`, or with none: then it is the read of an answer not made yet."""
+    if taken is None:
+        return replace(asked, made=False, others=())
+    return replace(asked, order=taken, kept=taken.about, others=())
+
+
+async def _settled(
+    context: HubContext, asked: Asked, check: Callable[[Any, Asked], Asked], *, always: bool = False
+) -> Asked:
+    """The read with the made answer it may take now: the one it names, or for a page that names no order the newest of
+    its answers, once the reads of that order are on the disk (`orders.first_durable`, from memory alone); while none
+    is, the read of an answer not made yet. Then the route's `check` that the caller may see that answer, on every
+    request with `always`, else only when it takes one; it may give the read with an order of its own (`Asked.anew`).
+    The check runs in one hand-over to a worker thread, none when there is nothing to check: under load each hand-over
+    waits for a thread and for the interpreter (PR-3672)."""
+    if asked.order is not None and asked.made:
+        asked = _took(asked, orders.first_durable((asked.order, *asked.others)))
+    if not (always or asked.made):
+        return asked
+    return await _checked(context, lambda connection: check(connection, asked))
 
 
 def _asked(
@@ -589,32 +705,63 @@ def _asked(
     """The checked request. One that names a kept order with the span the order was left for goes by that span as it was
     checked then, also for the order that replaces it (`Asked.anew`): the clock moved since, so the longest span would
     be too long now. Every other request leaves a new order, and its span is checked. `partial` of older clients is
-    refused but for its one value and changes nothing: every answer names `prepared` (ADR-2880)."""
+    refused but for its one value and changes nothing else: every answer names `prepared` (ADR-2880). Without `order`
+    it is the request of a page that knows no orders of the hours (`_unnamed`); the current clients never send it."""
     if partial not in (None, "true"):
         raise HubError("request_invalid", detail={"pointers": ["/partial"]})
+    if partial is not None and order is None:
+        return _unnamed(context, user, scope=scope, named=named, figures=figures)
     found = orders.find(context, user, order, scope=scope)
     if found is not None and found.asked == named:
         return Asked(scope, named, figures, found, found.about, found.answer.done())
     return Asked(scope, named, figures, None, Kept(hours.checked(*named, context.clock())))
 
 
-def _hours(context: HubContext, user: UUID, asked: Asked, read: Callable[[Any, hours.Query, Kept], bytes]) -> Response:
-    """The answer of the order the request names, once it is made, else the state of that order or of the new one the
-    request leaves (`agent_hub.subscriptions.orders`, SUB-HOURS-ORDER). Its route has checked in this request that the
-    caller may see the answer. The figures are those of the time the work begins, so also a request that shares a
-    waiting order gets none older than itself."""
+def _leave(
+    context: HubContext, user: UUID, asked: Asked, kept: Kept, read: Callable[[Any, hours.Query, Kept], bytes]
+) -> orders.Order:
+    """The order of `asked` for the span `kept`, left or shared by this request, whose read the pipeline records for it
+    (`orders.recording`)."""
+
+    def work() -> bytes:
+        begun = kept.query.begun(context.clock())
+        with context.pool.connection() as connection, connection.transaction():
+            connection.execute(usagedays.SNAPSHOT)
+            return read(connection, begun, kept)
+
+    return orders.place(context, user, asked.key(), work, scope=asked.scope, about=kept, leaving=True)
+
+
+async def _hours(
+    context: HubContext,
+    request: Request,
+    user: UUID,
+    asked: Asked,
+    read: Callable[[Any, hours.Query, Kept], bytes],
+) -> Response:
+    """The answer of the order the request names, once it is made and its reads are on the disk (`_settled`), else the
+    state of that order or of the new one the request leaves (`agent_hub.subscriptions.orders`, SUB-HOURS-ORDER). Its
+    route has checked in this request that the caller may see the answer. The figures are those of the time the work
+    begins, so also a request that shares a waiting order gets none older than itself. A page that names no order
+    (`Asked.unnamed`) gets `429 rate_limited` instead of the state, and with an answer it takes, the order of its own
+    span is left for its next read. A failed answer is handed out once (`orders.handed`) and leaves no order: the next
+    read leaves one. No answer of these holds a figure whose read is not on the disk, so none waits for the disk
+    (`ANSWERED`)."""
     found, kept = asked.order, asked.kept
+    if found is not None and asked.made:
+        if asked.unnamed is not None and found.answer.exception() is None:
+            # the next read of the page takes the answer of this one's span
+            _defer(request, orders.recording(_leave(context, user, asked, asked.unnamed, read), asked.statuses))
+        else:
+            _defer(request, orders.unordered(context, asked.statuses))
+        return Response(orders.handed(found), media_type="application/json")
     if found is None:
-
-        def work() -> bytes:
-            begun = kept.query.begun(context.clock())
-            with context.pool.connection() as connection, connection.transaction():
-                connection.execute(usagedays.SNAPSHOT)
-                return read(connection, begun, kept)
-
-        found = orders.place(context, user, asked.named, work, scope=asked.scope, about=kept)
-    elif asked.made:
-        return Response(found.answer.result(), media_type="application/json")
+        found = _leave(context, user, asked, kept, read)
+        _defer(request, orders.recording(found, asked.statuses))
+    else:
+        _defer(request, orders.unordered(context, asked.statuses))
+    if asked.unnamed is not None:
+        raise HubError("rate_limited", headers={"Retry-After": str(REPEAT_AFTER_S)})
     query = kept.query
     body = {
         "since": format_time(query.since),
@@ -637,6 +784,7 @@ def _hours(context: HubContext, user: UUID, asked: Asked, read: Callable[[Any, h
 async def get_workspace_usage_hours(
     context: Context,
     principal: CurrentPrincipal,
+    request: Request,
     org: str,
     *,
     since: str | None = None,
@@ -652,8 +800,15 @@ async def get_workspace_usage_hours(
     user, found = user_id(principal), path_id(org)
     scope = orders.Scope("org.usage.hours", found)
     asked = _asked(context, user, order, partial, scope=scope, named=(since, until, minute), figures=tokens.FIGURES)
-    await _checked(context, lambda c: rights.require(c, user, rights.ORG_MEMBER, org_id=found))
-    return _hours(context, user, asked, lambda connection, begun, _kept: tokens.answer(connection, found, begun))
+
+    def member(connection: Any, taking: Asked) -> Asked:
+        rights.require(connection, user, rights.ORG_MEMBER, org_id=found)
+        return taking
+
+    asked = await _settled(context, asked, member, always=True)
+    return await _hours(
+        context, request, user, asked, lambda connection, begun, _kept: tokens.answer(connection, found, begun)
+    )
 
 
 @router.get(
@@ -666,6 +821,7 @@ async def get_workspace_usage_hours(
 async def get_subscriptions_summary(
     context: Context,
     principal: CurrentPrincipal,
+    request: Request,
     *,
     skip: str | None = None,
     unloaded: str | None = None,
@@ -696,8 +852,13 @@ async def get_subscriptions_summary(
         params |= {"limit": limit, "sort": sort, "before": before}
         params |= {"part": part, "section": section, "provider": provider}
         found = _ordered(context, user, summary.checked(params, now), (*params.values(), list), one=one)
-    elif found.answer.done():
-        return Response(found.answer.result(), media_type="application/json")
+        _defer(request, orders.recording(found, ANSWERED))
+    else:
+        # the answer is handed out once the reads of its order are on the disk, as this process knows from memory;
+        # until then it is one being made
+        _defer(request, orders.unordered(context, ANSWERED))
+        if found.answer.done() and orders.durable(found):
+            return Response(orders.handed(found), media_type="application/json")
     placed = {"id": found.id, "state": found.state}
     return Response(
         _json({"at": format_time(now), "general": None, "fable": None, "order": placed}), media_type="application/json"
@@ -737,7 +898,7 @@ def _ordered(
             body["urgency_holds"] = holds
         return _json(body)
 
-    return orders.place(context, user, asked, answer)
+    return orders.place(context, user, asked, answer, leaving=True)
 
 
 def _org_on(context: HubContext) -> bool:
@@ -823,7 +984,21 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
             kind=kind,
             org_subscriptions=enabled,
             create=create or owner.kind == records.USER,
+            given=given(body.address, body.addresses),
         )
+        used = addresses.newly_used(connection, record_id, user, body.use.orgs) if body.use is not None else []
+        # a repeat of the stored bytes changes no address, but it may release the record to further organizations
+        if change.stored or used:
+            named = change.stored and body.address is not None  # a new record always names it
+            org = owner.kind == records.ORG
+            addresses.with_record(
+                connection,
+                addresses.Record(record_id, change.version, user, now),
+                given(None, body.addresses).addresses,
+                allowed=lambda: addresses.targets(connection, record_id, user),
+                replace=named,
+                required=(owner.id,) if org and named else used,
+            )
         if body.use is not None:
             store.set_use(connection, record_id, owner.id, pool=body.use.pool, orgs=list(body.use.orgs), now=now)
             if body.use.own is not None:
@@ -859,7 +1034,7 @@ async def delete_subscription(context: Context, principal: CurrentPrincipal, id:
             connection, identity, actor=actor, now=now, root_key=context.config.platform_root_key
         )
         # ADR-1892 section 6c: the addresses end with the record, so one created again under its ID shows none of them
-        addresses.clear_for_login(connection, record_id, now)
+        addresses.clear(connection, record_id, now)
         account = account_change(connection, user, "credential_changed", now, target=identity.kind)
         _decide_again(connection, effects, identity.owner.id, record_id, now, kind=identity.kind)
         return change, account, identity
@@ -872,24 +1047,20 @@ async def delete_subscription(context: Context, principal: CurrentPrincipal, id:
     return {"kind": identity.kind}
 
 
-class AddressBody(BaseModel):
-    """One address of `PUT /v1/subscriptions/{id}/addresses`: sealed for the members of `org_id` under the current
-    epoch of its scope key (04-crypto.md section 4.4d), or `sealed` null when the opened version names no address."""
-
-    model_config = ConfigDict(extra="forbid")
-    org_id: Uuid
-    epoch: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
-    sealed: Annotated[str, Field(min_length=496, max_length=496, pattern="^[A-Za-z0-9_-]+$")] | None
-
-
 class AddressesBody(BaseModel):
-    """Body of `PUT /v1/subscriptions/{id}/addresses` (ADR-1892 section 6c): the version of the signed header and the
-    signature (`sig`) of the record the writer opened, and its addresses."""
+    """Body of `PUT /v1/subscriptions/{id}/addresses` (ADR-1892 sections 6c and 6e): the version of the signed header
+    and the signature (`sig`) of the record the writer opened, its addresses sealed for organizations and, for a record
+    whose own one is due, `address`; at least one of the two."""
 
     model_config = ConfigDict(extra="forbid")
     version: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
     sig: Annotated[str, Field(pattern="^[A-Za-z0-9_-]{85}[AQgw]$")]
-    addresses: list[AddressBody] = Field(min_length=1, max_length=addresses.MAX_WRITE)
+    address: OwnerAddressBody | None = None
+    addresses: Addresses
+
+    def own(self) -> tuple[int, str] | None:
+        """The owner's own address, None without one."""
+        return None if self.address is None else (self.address.epoch, self.address.sealed)
 
 
 @router.put("/v1/subscriptions/{id}/addresses", auth="browser", right="user")
@@ -904,7 +1075,9 @@ async def put_subscription_addresses(
     user, record_id, now = user_id(principal), _path(id), context.clock()
     items = [(item.org_id, item.epoch, item.sealed) for item in body.addresses]
     opened = addresses.Opened(body.version, b64u_decode(body.sig))
-    written = await _in_transaction(context, lambda c: addresses.write(c, record_id, user, opened, items, now=now))
+    written = await _in_transaction(
+        context, lambda c: addresses.write(c, record_id, user, opened, items, now=now, own=body.own())
+    )
     return written.body()
 
 
@@ -946,6 +1119,65 @@ async def get_device_subscription(context: Context, principal: ActiveDevice, id:
         return store.answer(identity)
 
     return await _in_transaction(context, work)
+
+
+@router.get(
+    "/v1/device/subscription-addresses",
+    auth="device",
+    right="device_eligible",
+    read_resource="device.subscription_addresses",
+)
+async def list_device_addresses(
+    context: Context, principal: ActiveDevice, *, owner_id: str | None = None
+) -> dict[str, Any]:
+    """Per subscription record of the owner the sealed addresses the hub holds and the organizations one is due in
+    (`addresses.measured_addresses`, ADR-1892 section 6c), for the device that measures the owner; any other device
+    `404 not_found`."""
+    device, owner, now = device_id(principal), _path(owner_id or ""), context.clock()
+    root = context.config.platform_root_key
+
+    def work(connection: Any) -> dict[str, Any]:
+        if not holds(connection, device, owner, root) or not renewal.measures_owner(
+            connection, owner=owner, device=device, now=now, root_key=root
+        ):
+            raise HubError("not_found")
+        platform = platform_state(connection, root)
+        return {"addresses": addresses.measured_addresses(connection, owner, device, platform)}
+
+    return await _in_transaction(context, work)
+
+
+@router.put("/v1/device/subscriptions/{id}/addresses", auth="device", right="device_eligible")
+async def put_device_subscription_addresses(
+    context: Context, principal: ActiveDevice, id: str, body: AddressesBody
+) -> dict[str, Any]:
+    """The addresses of a record sealed by the device that measures its owner (`addresses.write_measured`)."""
+    device, record_id, now, root = (
+        device_id(principal),
+        _path(id, write=True),
+        context.clock(),
+        context.config.platform_root_key,
+    )
+    items = [(item.org_id, item.epoch, item.sealed) for item in body.addresses]
+    opened = addresses.Opened(body.version, b64u_decode(body.sig))
+
+    def work(connection: Any) -> addresses.Written:
+        return addresses.write_measured(
+            connection,
+            record_id,
+            device,
+            opened,
+            items,
+            now=now,
+            own=body.own(),
+            platform=platform_state(connection, root),
+            measures=lambda owner: (
+                holds(connection, device, owner, root)
+                and renewal.measures_owner(connection, owner=owner, device=device, now=now, root_key=root)
+            ),
+        )
+
+    return (await _in_transaction(context, work)).body()
 
 
 def _device_write_allowed(
@@ -1046,20 +1278,36 @@ async def put_device_subscription(
             root_key=context.config.platform_root_key,
             kind=kind,
             create=create,
+            given=given(body.address, body.addresses, needed=body.request_id is not None),
         )
-        if (
-            program
-            and body.request_id is not None
-            and not bind_record(connection, UUID(body.request_id), str(record_id))
+        if body.request_id is not None and not bind_record(
+            connection, UUID(body.request_id), str(record_id), SUBSCRIPTION_LOGINS
         ):
             raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
-        if body.request_id is not None and change.stored:
-            # Limit 1 of ADR-1892 section 6c: a login may name a new account, and the device holds no member key, so
-            # the stored addresses are cleared with the record's write; renewals and re-seals keep them, and so does an
-            # idempotent repeat of a login whose version is stored already (an address written since stays)
-            addresses.clear_for_login(connection, record_id, now)
-        if body.request_id is None and found is not None and change.stored:
-            accounts.login_renewed(connection, record_id, version=found.version, stored_at=found.updated_at, now=now)
+        if change.stored:
+            # ADR-1892 section 6e: a login, and a write that names an address (a new version of a pool secret), may name
+            # a new account, so it ends the stored addresses and brings its own; renewals and re-seals name none and
+            # keep them, and an idempotent repeat stores no version
+            account = body.request_id is not None or body.address is not None
+            addresses.with_record(
+                connection,
+                addresses.Record(record_id, change.version, device, now),
+                given(None, body.addresses).addresses,
+                allowed=lambda: addresses.reached(
+                    connection,
+                    owner_id,
+                    device,
+                    org=org,
+                    platform=platform_state(connection, root),
+                    pooled=addresses.pooled(connection, record_id),
+                ),
+                replace=account,
+                required=(owner_id,) if account and org else (),
+            )
+            if found is not None and not account:
+                accounts.login_renewed(
+                    connection, record_id, version=found.version, stored_at=found.updated_at, now=now
+                )
         if org and not program and found is None and change.stored:
             _created_use(connection, device, owner_id, record_id, now)
         if body.request_id is not None:  # a renewal or a re-seal is no login and starts nothing (ADR-079)
@@ -1151,8 +1399,9 @@ async def get_org_subscriptions(
         lists: dict[str, Any]
         read: onelist.Read | None = None
         if wanted is not None:
+            listed = store.listed(connection, held)
             lists = orgowned.limited(
-                held, kas, wanted, lambda kept: store.rows_for(connection, found, now, kept), asked
+                listed, kas, wanted, lambda kept: store.rows_for(connection, found, now, kept), asked
             )
             if wanted.part is not None:
                 if sealed:
@@ -1208,6 +1457,9 @@ class TransferItemBody(BaseModel):
     record: dict[str, Any] | None = None
     expected_version: Version | None = None
     failed: Annotated[str, Field(pattern="^[a-z0-9_]{1,64}$")] | None = None
+    address: OwnerAddressBody | None = None
+    """The account's address sealed for the new owner, always with a record (ADR-1892 section 6e)."""
+    addresses: Addresses | None = None
     use: UseBody | None = None
     """The mirror of the moved record's sealed use, only with `record` (`_moved_use`); None from an older client."""
 
@@ -1358,6 +1610,7 @@ async def put_subscription_transfer_item(
             now=now,
             root_key=context.config.platform_root_key,
             create=_creates_program(context),
+            given=given(body.address, body.addresses, needed=True),
         )
         owner = orgowned.moved_record(connection, record_id)
         if change.stored:

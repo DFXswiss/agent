@@ -193,6 +193,7 @@ The rule requires the following; this decision states them as requirements, not 
 - A metric of these durations and an alarm for every single request and every statement over the bound.
 - A view for the operator of the routes and statements that broke the bound recently, with their figures.
 - A test in CI that fails when a single request of a route, or a statement behind it, takes longer than 100 ms, measured as section 2 says, at a volume like production's.
+  Under [ADR-3753](3753-software-tests-and-the-100-ms-measurement-are-separate.md) the separate measurement of the response times takes the place of this test, and the bound, the volume and the measure stay as they are.
 - A statement timeout and pool settings that fit the rule: no statement runs longer than 100 ms, and no call waits for a connection so long that it cannot answer within 100 ms.
 - A bound on every wait for a lock inside a request, also for the advisory locks the hub takes with `pg_advisory_xact_lock`: at the snapshot of section 6 no request path sets a `lock_timeout`, so such a wait has no bound (section 9).
 - A bound on identical work that runs at the same time: the same expensive request of several callers does not run several times side by side.
@@ -246,12 +247,13 @@ Settings of the hub without a text of the specification:
   Further `AUDIT_LOCK` places: failover/sweep.py:306 and :347, failover/watchdog.py:184, handling/settings.py:106, milestones/service.py:673 and :738, models/access.py:744, operations/jobs.py:73, operations/register.py:937, sessions/overflow.py:124, whiteboards/projection.py:134.
   The other locks, each a global key or a key per organization, workgroup, task, user or subject: `ACCESS_LOCK` models/access.py:745; `PAIRING_LOCK` agents/store.py:213 and :373; `ATTACHMENT_LOCK` attachments/store.py:98; `EVENT_BATCH_LOCK` audit/eventbatch.py:77; `CHECKPOINT_LOCK` audit/jobs.py:33; `MIGRATE_LOCK` backup/restore.py:869 and db/migrate.py:300.
   Also `hub.fx_rate` billing/fx.py:111, `hub.price_list` billing/prices.py:375, `hub.market_price` consumption/prices.py:140, `EPOCH_LOCK` community/distribution.py:76, `MESSAGE_LOCK` community/store.py:339, `CONTEXT_LOCK` and `COMMIT_LOCK` contexts/store.py:336 and :447, `PROMPT_LOCK` contexts/watch.py:873, tasks/queue.py:230 and tasks/service.py:780.
+  Also, since #3712, `CHOICE_LOCK` agents/choice.py (`_in_turn`), which a task creation takes before every other one.
   Also `TASK_CREATE_LOCK` events/store.py:298, the CI check key events/store.py:410, `hub.host.<id>` hostbridge/service.py:213, `hub.loki.query` loki/service.py:60, `PLATFORM_LOG_LOCK` platform/log.py:221, the sync key pulls/sync.py:136, `hub.repo_watch` repos/store.py:194, `OWNER_LOCK` sessions/model_retry.py:56 and the day key telemetry/store.py:77.
   Also `vault_send:<subject>` vault/hold.py:94, `vault:<scope>` vault/store.py:461, `hub.github_delivery` and `hub.github_hook` webhooks/store.py:46 and :74, `CONFIG_LOCK` workflows/store.py:150 and workitems/store.py:153, `TREE_LOCK` workitems/store.py:502 and `KEY_LOCK` workitems/store.py:507.
   A lock taken only by a job still makes a request that takes the same lock wait (section 3).
   The places are given as file and line of `src/agent_hub`, as the repository's documents cite code elsewhere; they hold at the snapshot of section 6, whose `src/` this pull request carries unchanged, and the lock keys and modules stay the way to find them when lines move.
 
-Tests that hold a hub route, or the work behind it, to a bound that does not fit the rule; the Python tests are marked `timing` except `tests/platform/hub/stream/test_latency.py`, and the end-to-end specs of `e2e/platform/perf` are Playwright specs:
+Tests that hold a hub route, or the work behind it, to a bound that does not fit the rule; the Python tests are marked `timing`, and the end-to-end specs of `e2e/platform/perf` are Playwright specs:
 
 - `tests/platform/hub/tasks/test_query_cost.py`: a request of the worst task-query trees within 5 s (`BUDGET`).
 - `tests/platform/hub/contexts/test_pr_who_timing.py` and `tests/platform/hub/contexts/test_pr_who.py`: `GET /v1/me/pr-involvement` within 100 ms at the 95th percentile and at the median (`BOUND_S`), not for every request.
@@ -260,7 +262,7 @@ Tests that hold a hub route, or the work behind it, to a bound that does not fit
 - `tests/platform/hub/pulls/routes/test_pulls_read_timing.py`: the four read routes of the core pull requests within 100 ms at the 95th percentile of 200 signed requests each (`P95_SECONDS`), not for every request.
 - `tests/platform/hub/pulls/test_pulls_read_timing.py`: the read behind each of these routes (`agent_hub.pulls.read`) within 100 ms at the 95th percentile of 200 calls each (`P95_SECONDS`), not for every request.
 - `tests/platform/hub/models/test_subscription_summary_rules.py`: the computation of `GET /v1/me/subscriptions/summary` (`agent_hub.subscriptions.summary`) within 0.5 s, 2 s and 2.5 s.
-- `tests/platform/hub/stream/test_latency.py` (not marked `timing`): an event from the hub's receive to the browser's frame within 300 ms at the 95th percentile (`P95_LIMIT_SECONDS`).
+- `tests/platform/hub/stream/test_latency.py` (not marked `timing`) held an event from the hub's receive to the browser's frame to 300 ms at the 95th percentile until ADR-3753; since then it only prints the latency and judges no bound.
 - `tests/platform/hub/stream/test_terminal_e2e.py`: the median time from a key to its echo through the hub's terminal WebSocket `/v1/sessions/{session}/terminal/{request}` below 1000 ms (line 436).
 - `e2e/platform/perf/perf-03-event-latency.spec.ts` (PERF-03) with `e2e/platform/orchestrator/routes/latency.py:38`: runner outbox write to browser frame within 300 ms at the 95th percentile (`EVENT_LIMIT_MS`), a chain through the outbox push and the live channel of the hub.
 - `e2e/platform/perf/perf-03-reconnect-latency.spec.ts:26`: the catch-up of a turn's backlog after a reconnect ("a few seconds of pushes and one gap pull" by the spec's comment) within 5 s (`CATCH_UP_LIMIT_MS`), a chain of hub calls; its reconnect wait (`RECONNECT_LIMIT_MS`, line 24) is the clients' backoff before any call and bounds no call.

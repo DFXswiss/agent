@@ -4,6 +4,7 @@ Status: Accepted (2026-12-02; operator's request of the same day)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the `kas` record is opened, and the mailbox it sets is checked, only by the central executor; runner devices of the platform cache no credential record from P6 (§2, §6); devices of an organization keep this decision until D-538-1 (§6).
 Amended 2026-12-23 by the owner's decision on the KAS login (section "Amendment of 2026-12-23" below, with [ADR-1892](1892-subscriptions-owned-by-an-organization.md)): the `kas` record belongs to the organization; a user's record stays only until it is moved.
 Amended 2026-12-27 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Built: one list and one shape"): with `list=one` the organization's list names the KAS login in its own field `kas`, null for an agent paired to a session; where this record says `program_records`, that is the form for older clients.
+Amended a second time on 2026-12-27 by ADR-1882 (section "Amendment of 2026-12-27: one login for both programs"): `subscriptions mailbox --from-kas` takes the subscriptions of both providers.
 
 - [KONZEPT](../KONZEPT.md): [E-04](../KONZEPT.md#e-04), [E-31](../KONZEPT.md#e-31), [E-33](../KONZEPT.md#e-33)
 - Deviates from DESIGN.md: no

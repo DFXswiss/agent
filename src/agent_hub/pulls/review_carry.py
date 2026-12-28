@@ -23,7 +23,8 @@ list, file or switch names one.
 - **Judged** (`judge`), with the reader's read-only App, never in a request:
   1. from the new head back along the first parent to the reviewed head every commit is a merge of two parents whose
      second one is on the base branch (`other_branch`), or a commit of one parent that changed nothing but CSV files
-     which are plain data files before and after it (`Reads.only_lists`, else `own_commit`); at most `MAX_STEPS` of
+     which are plain data files before and after it (`Reads.only_lists`, else `own_commit`), as both GitHub's answer
+     for the commit and its comparison with the parent say; at most `MAX_STEPS` of
      both (`too_many`). A merge of the platform's conflict operation is such a commit, a rebase or a forced push is
      not. So whatever else differs between the two heads was done in a merge;
   2. each of these merges (`_merged`), the oldest first, leaves the own change as it was. Its two parents are compared
@@ -38,7 +39,10 @@ list, file or switch names one.
      only when GitHub's comparison of the merge base with it names it removed (`Reads.removed`): a renamed one merges
      into its new name; a comparison GitHub may have cut (`MAX_FILES` files, a next page) proves nothing (`too_large`),
      nor does a file over `MAX_TEXT_BYTES` whose text it needs. Of a file over 1 MB GitHub names the blob only, which is
-     read then;
+     read then. A Markdown file both sides still hold was in conflict only where Git's default merge ran: a
+     `.gitattributes` that may name another one for it, such as `merge=union`, ends the exception
+     (`Reads.by_default`). All merges and files of one comparison share the steps of `own_change.budget`; what is not
+     told within them is not proved;
   3. the pull request never changed its base branch, and that branch was never rewritten under its name (a forced
      push, a deletion), by GitHub's own history of it (`retargeted`), read last: a review given while it went into a
      side branch, or while the base held commits a rewrite dropped since, read its change against that state only, so
@@ -47,6 +51,9 @@ list, file or switch names one.
      before that history (`kept_base`): the reduced review of a conflict resolution needs that commit
      (`agent_hub.coordinator.basehold`, ADR-3099). After a commit of the branch's own it keeps none, because that review
      reads merges alone.
+- **Bound answers**: every answer has to name what it was asked for - a commit itself and its parents, a comparison its
+  two ends, an entry its commit, a text its blob. One that names another commit, or two that contradict each other,
+  prove nothing (`unreadable`).
 - **Failed reads**: one the budget holds ends the pass (raised); any other one is tried again after `RETRY_SECONDS`, and
   a refusal GitHub repeats `TRIES` times is `unreadable`. A failure that may pass (`TRANSIENT`) is never recorded. A
   pull request outside the core repositories that GitHub names closed, at another head, as a release or into another
@@ -289,6 +296,16 @@ def _sha(found: object) -> str | None:
     return sha if isinstance(sha, str) and SHA.fullmatch(sha) is not None else None
 
 
+def _parents(data: object, sha: str) -> list[str]:
+    """The parents of a commit in GitHub's answer for it, which has to name the commit `sha` itself: an answer for
+    another one, or for none, proves nothing."""
+    found = data.get("parents") if isinstance(data, dict) and data.get("sha") == sha else None
+    shas = [_sha(item) for item in found] if isinstance(found, list) else [None]
+    if None in shas:
+        raise Unproven(UNREADABLE)
+    return [str(value) for value in shas]
+
+
 class Reads:
     """The reads of one comparison over the reader's App client."""
 
@@ -317,24 +334,27 @@ class Reads:
 
     async def parents(self, sha: str) -> list[str]:
         """The parents of a commit, in their order."""
-        data = (await self.app.rest(f"/repos/{self.item.repo}/git/commits/{sha}")).data
-        found = data.get("parents") if isinstance(data, dict) else None
-        shas = [item.get("sha") if isinstance(item, dict) else None for item in found or ()]
-        if not isinstance(found, list) or not all(isinstance(value, str) and SHA.fullmatch(value) for value in shas):
-            raise Unproven(UNREADABLE)
-        return [str(value) for value in shas]
+        return _parents((await self.app.rest(f"/repos/{self.item.repo}/git/commits/{sha}")).data, sha)
 
     async def only_lists(self, sha: str, parent: str) -> bool:
         """Whether a commit of one parent changed nothing but CSV files, each a plain data file wherever it is there: a
         change of its mode counts, also one a later commit takes back. GitHub's answer carries patches, so nothing of it
-        is kept (E-67), and one it may have cut proves nothing."""
+        is kept (E-67), and one it may have cut proves nothing. It has to be that of this commit and parent, and
+        GitHub's comparison of the two has to name the same files: this list alone says that the review stays valid."""
         answer = await self.app.rest(f"/repos/{self.item.repo}/commits/{sha}", keep=False)
-        found = answer.data.get("files") if isinstance(answer.data, dict) else None
-        files = own_change.plain(_files(found))
+        if _parents(answer.data, sha) != [parent]:
+            raise Unproven(UNREADABLE)
+        files = own_change.plain(_files(answer.data.get("files")))
         if not all(own_change.is_list(file) for file in files):
             return False
         if answer.has_next or len(files) >= MAX_FILES:
             raise Unproven(TOO_LARGE)
+        change = await self.own(sha, parent)
+        named, compared = (
+            {(file.name, file.status) for file in own} for own in (files, own_change.plain(change.files))
+        )
+        if change.base != parent or named != compared:
+            raise Unproven(UNREADABLE)
         entries = await self.entries(files, (parent, sha))
         return all(own_change.data(entries[file.name]) for file in files)
 
@@ -342,14 +362,25 @@ class Reads:
         """Whether the base branch removed a file between the two merge bases, by GitHub's comparison of them; a file it
         names renamed or does not name is not proved removed."""
         found = await self.own(new_base, old_base)
+        if found.base != old_base:
+            raise Unproven(UNREADABLE)
         return any((file.name, file.status) == (name, "removed") for file in found.files)
 
     async def compare(self, sha: str, base: str) -> RestAnswer:
         """GitHub's comparison of a branch or a commit with a commit; it carries patches, so nothing of it is kept
-        (E-67)."""
+        (E-67). It has to be that of these two: it names the base commit, and its last commit is `sha`, or without one
+        the merge base is. Any other answer proves nothing."""
         path = f"/repos/{self.item.repo}/compare/{quote(base, safe='')}...{sha}"
         answer = await self.app.rest(path, keep=False)
         if not isinstance(answer.data, dict):
+            raise Unproven(UNREADABLE)
+        commits = answer.data.get("commits")
+        if (
+            not isinstance(commits, list)
+            or _sha(commits[-1] if commits else answer.data.get("merge_base_commit")) != sha
+        ):
+            raise Unproven(UNREADABLE)
+        if SHA.fullmatch(base) is not None and _sha(answer.data.get("base_commit")) != base:
             raise Unproven(UNREADABLE)
         return answer
 
@@ -361,7 +392,12 @@ class Reads:
 
     async def on_base(self, sha: str) -> bool:
         """Whether a commit is on the base branch."""
-        return (await self.with_base(sha)).get("status") in ON_BASE
+        found = await self.with_base(sha)
+        if found.get("status") not in ON_BASE:
+            return False
+        if _sha(found.get("merge_base_commit")) != sha:
+            raise Unproven(UNREADABLE)
+        return True
 
     async def merge_base(self, sha: str) -> str:
         """The merge base of a commit with the base branch."""
@@ -383,8 +419,9 @@ class Reads:
     async def one_base(self, sha: str, change: OwnChange) -> bool:
         """Whether the merge base of an own change of the commit `sha` is the only one. GitHub names one alone; a commit
         both sides have beside it is one `sha` is ahead of that base by, but not of the merged commit."""
-        ahead = (await self.compare(sha, change.base)).data.get("ahead_by")
-        return type(ahead) is int and ahead == change.ahead
+        found = (await self.compare(sha, change.base)).data
+        ahead = found.get("ahead_by")
+        return _sha(found.get("merge_base_commit")) == change.base and type(ahead) is int and ahead == change.ahead
 
     async def retargeted(self) -> bool:
         """Whether the base branch of the pull request was ever changed or rewritten (`RETARGETS`)."""
@@ -400,12 +437,16 @@ class Reads:
     async def entries(self, files: Sequence[own_change.File], places: tuple[str, ...]) -> dict[str, own_change.Entries]:
         """The mode and blob ID of each file at the two merge bases, under its earlier name, and at the two heads, or at
         the parent of a commit and at the commit (`FILES_PER_QUERY` files a query). A file is never asked for where its
-        status says it is absent, so every asked one has to be there, but for one of the status `own_change.OPEN`."""
+        status says it is absent, so every asked one has to be there, but for one of the status `own_change.OPEN`. Every
+        commit has to name itself in the answer."""
         found: dict[str, own_change.Entries] = {}
         for start in range(0, len(files), FILES_PER_QUERY):
             part = files[start : start + FILES_PER_QUERY]
             answer = await self.app.graphql(*_query(self.item.repo, part, places))
             repository = answer.data.get("repository")
+            commits = [repository.get(f"c{at}") if isinstance(repository, dict) else None for at in range(len(places))]
+            if [found.get("oid") if isinstance(found, dict) else None for found in commits] != list(places):
+                raise Unproven(UNREADABLE)
             paths = {issue.path for issue in answer.issues if issue.type == "NOT_FOUND"}
             absent = {
                 (at, index)
@@ -431,6 +472,28 @@ class Reads:
         if found.get("encoding") != "base64" or not isinstance(found.get("content"), str):
             raise Unproven(TOO_LARGE)
         return _whole(found.get("content"), found.get("size"))
+
+    async def by_default(
+        self, files: Sequence[own_change.File], places: tuple[str, str, str, str], work: list[int]
+    ) -> bool:
+        """Whether Git merged each of the files with its default merge, as far as the commits tell: no `.gitattributes`
+        for one of them (`own_change.attribute_files`) at the merge bases, the first parent or the merge can name
+        another one (`own_change.merged_by_default`). An attribute file that is a link or a directory proves nothing."""
+        names = dict.fromkeys(name for file in files for name in own_change.attribute_files(file))
+        found = await self.entries([own_change.File(name, own_change.OPEN) for name in names], places)
+        if not all(own_change.regular(entries) for entries in found.values()):
+            return False
+        texts: dict[str, dict[str, str]] = {}  # of each attribute file its texts by their blob
+        for name, entries in found.items():
+            held = texts[name] = {}
+            for place, entry in zip(places, entries, strict=True):
+                if entry is not None and entry[1] not in held:
+                    held[entry[1]] = await self.text(name, place, entry) or ""
+        for file in files:
+            named = [text for name in own_change.attribute_files(file) for text in texts[name].values()]
+            if not await asyncio.to_thread(own_change.merged_by_default, file, named, work):
+                return False
+        return True
 
     async def _blob(self, sha: str, size: object) -> str:
         """The text of the blob of a file over 1 MB, of at most `MAX_TEXT_BYTES`, of the size GitHub names for the
@@ -476,7 +539,7 @@ def _query(repo: str, files: Sequence[own_change.File], places: tuple[str, ...])
                 side = "h" if at % 2 else "b"
                 variables[f"{side}{index}"] = file.name if at % 2 else file.base_name
                 fields += f" f{index}: file(path: ${side}{index}) {{ mode oid }}"
-        asked += f" c{at}: object(oid: $c{at}) {{ __typename{f' ... on Commit {{{fields} }}' if fields else ''} }}"
+        asked += f" c{at}: object(oid: $c{at}) {{ __typename oid{f' ... on Commit {{{fields} }}' if fields else ''} }}"
     kinds = {"c": "GitObjectID!"}
     declared = ", ".join(f"${key}: {kinds.get(key[0], 'String!')}" for key in variables if key not in ("owner", "name"))
     return (
@@ -528,28 +591,33 @@ async def _walk(reads: Reads) -> tuple[str | None, bool, list[Merge]]:
 
 
 async def _resolved(
-    reads: Reads, file: own_change.File, places: tuple[str, str, str, str], entries: own_change.Entries
+    reads: Reads,
+    file: own_change.File,
+    places: tuple[str, str, str, str],
+    entries: own_change.Entries,
+    work: list[int],
 ) -> str | None:
     """What proves that a file both sides changed is no change of the pull request's own (`own_change.resolved`), judged
     off the loop."""
     names = (file.base_name, file.name, file.base_name, file.name)
     texts = [await reads.text(*asked) for asked in zip(names, places, entries, strict=True)]
-    proof = await asyncio.to_thread(own_change.resolved, file, texts, entries)
+    proof = await asyncio.to_thread(own_change.resolved, file, texts, entries, work)
     if proof != own_change.CONFLICT or texts[0] is None or texts[2] is not None:
         return proof
     return proof if await reads.removed(file.base_name, places[0], places[2]) else None
 
 
-async def _merged(reads: Reads, merge: Merge) -> tuple[str | None, str, str]:
+async def _merged(reads: Reads, merge: Merge, work: list[int]) -> tuple[str | None, str, str]:
     """What proves that one merge leaves the own change as it was (module docstring, "Judged", 2), `PATCH` or `LISTS`,
-    None when nothing does, and the merge bases of its two sides."""
+    None when nothing does, and the merge bases of its two sides. `work` is what the comparison of the two heads has
+    left (`own_change.budget`)."""
     first, second = await reads.own(merge.parent, merge.merged), await reads.own(merge.commit, merge.merged)
-    if not await reads.one_base(merge.parent, first):
+    if second.base != merge.merged or not await reads.one_base(merge.parent, first):
         raise Unproven(UNREADABLE)  # Git merged several merge bases first, a text no answer holds
     before, after = own_change.plain(first.files, second.files), own_change.plain(second.files, first.files)
     places = (first.base, merge.parent, second.base, merge.commit)
     shared = await reads.entries(own_change.common(before, after), places)
-    found = own_change.difference(before, after, shared)
+    found = await asyncio.to_thread(own_change.difference, before, after, shared)
     if found.changed:
         return None, first.base, second.base
     open_files = list(found.markdown + found.merged)
@@ -558,15 +626,19 @@ async def _merged(reads: Reads, merge: Merge) -> tuple[str | None, str, str]:
         entries = shared[file.name]
         old_base, new_base = [await reads.text(file.base_name, places[at], entries[at]) or "" for at in (0, 2)]
         # off the loop: a large file takes longer than a request may wait
-        if not await asyncio.to_thread(own_change.certain, file, old_base, new_base, entries):
+        if not await asyncio.to_thread(own_change.certain, file, old_base, new_base, entries, work):
             open_files.append(file)
-    free = bool(found.lists)
+    conflicts: list[own_change.File] = []
     for file in open_files:
-        proof = await _resolved(reads, file, places, shared[file.name])
+        proof = await _resolved(reads, file, places, shared[file.name], work)
         if proof is None:
             return None, first.base, second.base
-        free = free or proof == own_change.CONFLICT
-    return LISTS if free else PATCH, first.base, second.base
+        if proof == own_change.CONFLICT:
+            conflicts.append(file)
+    settled = [file for file in conflicts if own_change.both_hold(shared[file.name])]
+    if settled and not await reads.by_default(settled, places, work):
+        return None, first.base, second.base
+    return LISTS if found.lists or conflicts else PATCH, first.base, second.base
 
 
 async def judge(app: GitHubApp, item: Due) -> Judged:
@@ -582,8 +654,9 @@ async def judge(app: GitHubApp, item: Due) -> Judged:
             return Judged(reason=reason)
         bases: list[str] = [] if merges else [await reads.merge_base(item.head)]
         proofs: list[str | None] = [LISTS if own else PATCH]
+        work = own_change.budget()
         for merge in merges:
-            proof, old_base, new_base = await _merged(reads, merge)
+            proof, old_base, new_base = await _merged(reads, merge, work)
             proofs.append(proof)
             bases += [old_base, new_base]
             if proof is None:

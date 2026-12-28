@@ -196,8 +196,9 @@ Tokens are attributed to the hour they were requested, not to the task's creatio
 **Who sees what.**
 Every active member sees every figure of the organization, as ADR-1010 section 5; a task of a workgroup the caller does not read is listed with `readable: false`.
 The hub sends user and subscription IDs, never names; both clients name people from the member list.
-The web client names a subscription by its owner, a member of the member list or the organization itself (`owner_id`), as "Operator pool" (`pool`) or as "No active member of the organization", and shows no part of its ID: the copy control gives the ID on request only.
-The agent tool prints each subscription with its `label` (`shared-` and the last eight characters of its ID, as ADR-703) and its owner's name (`owner_name`: the member's or the organization's, null without an owner).
+Both clients title a subscription by the e-mail address of its account, by its ID while the address does not open for the reader ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6e).
+The web client names its owner below, a member of the member list or the organization itself (`owner_id`), "Operator pool" (`pool`) or "No active member of the organization".
+The agent tool prints each subscription with its `title` and its owner's name (`owner_name`: the member's or the organization's, null without an owner).
 The monthly prices per tier are shown to every member: they are the assumptions the subscription value rests on.
 
 ### 6. The feature switch
@@ -215,7 +216,7 @@ The settings tables are not behind the switch in the database (the migration alw
   The sub-page of the assumptions shows the tiers with their prices and active days and the assumptions as translated sentences, and offers an admin the editor of the prices per tier.
   The sub-page of the counted subscriptions lists them for an admin, who chooses the tier of each there.
   Its API value headline and its API value per model show the computed token costs of the cost monitoring once more: a kept overlap, recorded with the owner's order of 2026-12-14 as its reason in [ADR-642](642-every-view-in-one-place.md) §6; while `cost_monitoring` is on, the pages link to the cost pages.
-- Agent tool: `agent-platform costs value --org <org> [period options of costs overview] [--all-tasks] [--all-people] [--tasks-sort] [--people-sort] [--models-sort]` prints the hub's answer with only what a reader needs beside it (`labels`, `headline`, the member names, the `label` and `owner_name` of a subscription).
+- Agent tool: `agent-platform costs value --org <org> [period options of costs overview] [--all-tasks] [--all-people] [--tasks-sort] [--people-sort] [--models-sort]` prints the hub's answer with only what a reader needs beside it (`labels`, `headline`, the member names, the `title` and `owner_name` of a subscription).
   `agent-platform costs value-settings --org <org>` without options reads the stored settings, and with `[--price <tier>=<usd>|none]... [--tier <subscription>=<tier>|none]...` writes them.
 
 ## Consequences

@@ -207,7 +207,12 @@ def test_the_back_fill_sums_the_subscriptions_that_serve_sessions_alone(
     # a row of another kind, which no hub writes: the superuser makes one
     with migrated_db.admin() as connection:
         for record, kind in ((second, "openai_subscription"), (other, "openai_api_key")):
-            connection.execute("UPDATE hub.credential SET kind = %s, is_primary = true WHERE id = %s", (kind, record))
+            connection.execute(
+                "UPDATE hub.credential SET kind = %(kind)s, is_primary = true,"
+                " address = CASE WHEN %(kind)s = 'openai_subscription' THEN address END,"
+                " address_epoch = CASE WHEN %(kind)s = 'openai_subscription' THEN address_epoch END WHERE id = %(id)s",
+                {"kind": kind, "id": record},
+            )
     assert jobs.fill_usage_hours(_context(meter)) == 8 * 24
     summed = {row[0]: row[6] for row in meter.rows(HOURS, EVER)}
     assert (set(summed), summed[alone], summed[second]) == ({used.record, alone, second}, 21, 23)

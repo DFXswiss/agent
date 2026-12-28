@@ -21,8 +21,8 @@ without an ID means, for clients and runners from before.
   subscription of one of the user's organizations (`agent_hub.subscriptions.accounts`, HOT-39), false for every other
   record. `need` is what the record needs before it can be measured or used again (`{cause, blocker, since}`,
   `need_of`): the measuring device's (`agent_hub.subscriptions.need`), else a login by its owner while the provider
-  refuses it (a `blocked` limit of `agent_hub.models.limits`) or for an unreadable reading that came without a need and
-  without a stored one; null when it needs nothing.
+  refuses it (a `blocked` limit of `agent_hub.models.limits`) or for a reading the provider refused and that came
+  without a need (the hub's own cause `unreadable`); null when it needs nothing.
   `reading_of(...)`: that reading of one record (also of another owner's record, for the usage overview of ADR-103);
   `readings_of(...)` those of many records in one read.
 - `set_use(...)` / `shared_for(...)`: the plaintext mirror of a subscription's `use` (ADR-090 section 3) and
@@ -69,8 +69,8 @@ from agent_hub.errors import HubError
 from agent_hub.events import ordered
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
-from agent_hub.models.quotas import Known, observed_limits, own_usage
-from agent_hub.subscriptions import need
+from agent_hub.models.quotas import Known, observed_limits, own_usage, unread
+from agent_hub.subscriptions import need, outcomes
 from agent_hub.subscriptions.accounts import duplicate_records
 from agent_hub.subscriptions.shared import released_in, walk_kinds
 
@@ -128,6 +128,12 @@ def owner_records(connection: Connection, owner: UUID, kind: str = SUBSCRIPTION)
     return [identity_of(row) for row in rows]
 
 
+def listed(connection: Connection, identities: Sequence[Identity]) -> list[Identity]:
+    """Those of `identities` a list shows (`outcomes.LISTED`), in their order: what a page is cut from and counts."""
+    unlisted = outcomes.pending(connection, [identity.id for identity in identities])
+    return [identity for identity in identities if identity.id not in unlisted]
+
+
 def place(identity: Identity) -> tuple[int, int]:
     """The place of a record in the order of `owner_records` (`agent_hub.events.ordered`)."""
     return ordered.newest(identity.updated_at, identity.id)
@@ -179,7 +185,7 @@ def readings_of(connection: Connection, records: Sequence[UUID]) -> dict[UUID, d
     return _further_readings(connection, "credential_id = ANY(%s::uuid[])", list(records))
 
 
-PROVIDER_REFUSED, UNREADABLE, MANUAL = "provider_refused", "unreadable", "manual"
+PROVIDER_REFUSED, UNREADABLE, MANUAL = "provider_refused", need.UNREADABLE, need.MANUAL
 """The causes the hub derives itself (`need_of`) and their blocker: a login by the owner."""
 
 
@@ -196,17 +202,20 @@ def need_of(
       an answered request that shows its current version works after the block - unless the block is confirmed
       (`agent_hub.models.limits`, "A record that works again") -, never a reset. It is never stored, so it ends with
       the block;
-    - else, for a reading that could not be read and came without a need, a login by its owner since that reading
-      (cause `unreadable`, blocker `manual`): the usage endpoint refused the reading alone (`403`), so the record may
-      still work, or an older device reported it, which names no need. A stored need wins, also while the platform's own
-      login runs (blocker null) or after it stopped at a check for humans (`human_check`). The hub cannot see whether
-      the sealed record still holds a token, so this need also stands for a record whose token its owner removed after
-      such a reading (the browser's former rule asked only when the opened record held one): it asks for a login until
-      a device reads the subscription again."""
-    if stored is not None:
+    - else, for a reading its provider refused and that came without a need, a login by its owner since the first
+      refusal (cause `unreadable`, blocker `manual`): the usage endpoint refused the reading alone (`403`), so the
+      record may still work, or an older device reported it, which names no need. It is the hub's own stored need
+      (`need.refused`), or derived from the reading for one from before the hub stored it. A need the device reported
+      wins, also while the platform's own login runs (blocker null) or after it stopped at a check for humans
+      (`human_check`). The hub cannot see whether the sealed record still holds a token, so this need also stands for a
+      record whose token its owner removed after such a reading (the browser's former rule asked only when the opened
+      record held one): it asks for a login until a device reads the subscription again."""
+    if stored is not None and stored["cause"] != UNREADABLE:
         return stored
     if blocked is not None:
         return {"cause": PROVIDER_REFUSED, "blocker": MANUAL, "since": format_time(blocked)}
+    if stored is not None:
+        return stored
     if reading is None or not reading["unreadable"]:
         return None
     return {"cause": UNREADABLE, "blocker": MANUAL, "since": reading["fetched_at"]}
@@ -251,17 +260,24 @@ def rows_for(
     asked = [key for found in keys.values() for key in found]
     active = limits.active(connection, asked, now) if held is None else held
     observed = observed_limits(connection, [identity.id for identity in records])
+    # a record is listed only with an outcome of its measurement (ADR-1892 section 6d): its reading, its failure or both
+    # and only as a finished one with an address (`outcomes.LISTED`, section 6e)
+    failed = outcomes.failures(connection, keys)
+    unlisted = outcomes.pending(connection, keys)
     found = []
     for identity in records:
+        reading = readings.get(identity.id)
+        if identity.id in unlisted:
+            continue
         its = [limit for key in keys[identity.id] for limit in active.get(key, [])]
         blocked = blocked_since(its)
-        reading = readings.get(identity.id)
         # the state everybody reads: with the limit its device observed last and those the hub keeps (ADR-818 section 6)
         known = Known(identity.id, reading, its, observed)
         seen = reading is not None or bool(its) or identity.id in observed
         state, fable = (own_usage(known, now, fable=f) if seen else None for f in (False, True))
         row = {**subscription_meta(identity), "own_use": identity.own_use, "reading": reading}
-        row = {**row, "state": state, "fable_state": fable}
+        row = {**row, "state": unread(state, reading), "fable_state": unread(fable, reading)}
+        row["failure"] = outcomes.beside(failed.get(identity.id), reading)
         wanted = need_of(needs.get(identity.id), reading, blocked)
         found.append({**row, "duplicate": identity.id in duplicates, "need": wanted})
     return found
@@ -312,7 +328,7 @@ class Observed:
     readable: bool
 
 
-UPSERT_LIMIT = (
+UPSERT_BLOCKED = (
     "INSERT INTO hub.subscription_limit (credential_id, owner_id, at, until, readable, device_id, fetched_at)"
     " SELECT c.id, c.owner_id, %(at)s, %(until)s, %(readable)s, %(device)s, %(fetched)s FROM hub.credential c"
     + _MEASURED
@@ -342,7 +358,7 @@ def store_limit(
         connection.execute(RELEASE_LIMIT, values)
         return
     limit = {"at": observed.at, "until": observed.until, "readable": observed.readable, "device": device}
-    connection.execute(UPSERT_LIMIT, {**values, **limit})
+    connection.execute(UPSERT_BLOCKED, {**values, **limit})
 
 
 _UPSERT_PROGRAM_READING = (
@@ -414,33 +430,37 @@ class FamilyRecord:
     family: str
     identity: Identity
     reading: dict[str, Any] | None
+    failure: dict[str, Any] | None = None
+    """Why its newest measurement gave no reading (`outcomes.beside`)."""
     need: dict[str, Any] | None = None
 
 
 FAMILY_RECORDS = (
     f"SELECT {', '.join('c.' + column for column in SUBSCRIPTION_NAMES.split(', '))}"
-    ", q.windows, q.unreadable, q.fetched_at, q.device_id, n.cause, n.blocker, n.since"
-    f" FROM (SELECT {SUBSCRIPTION_COLUMNS} FROM hub.credential WHERE owner_id = %s AND kind = ANY(%s)) c"
+    ", q.windows, q.unreadable, q.fetched_at, q.device_id, x.cause, x.failed_at, n.cause, n.blocker, n.since"
+    f" FROM (SELECT {SUBSCRIPTION_COLUMNS}, address_legacy FROM hub.credential"
+    " WHERE owner_id = %s AND kind = ANY(%s)) c"
     " LEFT JOIN hub.subscription_own_use o ON o.credential_id = c.id"
     " LEFT JOIN hub.subscription_quota q ON q.credential_id = c.id"
-    " LEFT JOIN hub.subscription_need n ON n.credential_id = c.id"
-    " ORDER BY c.kind, o.since, c.id"
+    " LEFT JOIN hub.subscription_failure x ON x.credential_id = c.id"
+    " LEFT JOIN hub.subscription_need n ON n.credential_id = c.id AND n.cause <> ALL(%s::text[])"
+    f" WHERE {outcomes.LISTED} ORDER BY c.kind, o.since, c.id"
 )
 """Every own subscription login of a further program's family of the owner with its newest reading and its stored need,
 in one read (`family_records`), by the index `credential_owner_kinds`: of each kind those that serve the owner's own
 sessions first, in the order of the rule (`agent_hub.subscriptions.ownuse`; the others have no `since`), then the
-others by ID."""
+others by ID. A need of a record in no list (`outcomes.UNSHOWN`) is none (`need.of_owner`)."""
 
 
 def family_records(connection: Connection, owner: UUID) -> list[FamilyRecord]:
-    """The owner's own subscription logins of the further programs' families (`FAMILY_KINDS`), whatever their uses, by
-    kind, each with its newest reading in the form of `rows_for` (`fetched_at` as text, `device_id`, `unreadable`,
-    `windows`) and its stored need: the rows of "My subscriptions" of the second agent program
-    (`agent_hub.subscriptions.summary.program_rows`)."""
+    """The listed own subscription logins (`outcomes.LISTED`) of the further programs' families (`FAMILY_KINDS`),
+    whatever their uses, by kind, each with its newest reading in the form of `rows_for` (`fetched_at` as text,
+    `device_id`, `unreadable`, `windows`) and its stored need: the rows of "My subscriptions" of the second agent
+    program (`agent_hub.subscriptions.summary.program_rows`)."""
     found = []
-    for row in connection.execute(FAMILY_RECORDS, (owner, list(KIND_FAMILIES))).fetchall():
-        identity = identity_of(row[:-7])
-        windows, unreadable, fetched, device, cause, blocker, since = row[-7:]
+    for row in connection.execute(FAMILY_RECORDS, (owner, list(KIND_FAMILIES), list(outcomes.UNSHOWN))).fetchall():
+        identity = identity_of(row[:-9])
+        windows, unreadable, fetched, device, failed, failed_at, cause, blocker, since = row[-9:]
         reading = (
             None
             if fetched is None
@@ -451,8 +471,11 @@ def family_records(connection: Connection, owner: UUID) -> list[FamilyRecord]:
                 "windows": [] if windows is None else list(windows),
             }
         )
+        named = None if failed is None else {"cause": str(failed), "at": format_time(failed_at)}
+        failure = outcomes.beside(named, reading)
         wanted = None if cause is None else need.body(cause, blocker, since)
-        found.append(FamilyRecord(KIND_FAMILIES[identity.kind], identity, reading, wanted))
+        family = KIND_FAMILIES[identity.kind]
+        found.append(FamilyRecord(family, identity, reading, failure=failure, need=wanted))
     return found
 
 

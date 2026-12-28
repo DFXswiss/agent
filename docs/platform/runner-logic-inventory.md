@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 92 | 24 | 92 | 208 |
 | total | 424 | 69 | 110 | 603 |
 
-603 items in 1051 modules; 538 modules decide nothing (their line in the module table names why).
+603 items in 1059 modules; 545 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -112,6 +112,8 @@ On 2026-12-27 #3146 added the module line of `src/agent_runner/workvm/runkeep.py
 On 2026-12-27 #3228 added the module lines of `src/agent_runner/operations/pull_note.py` and `src/agent_runner/queries/notes.py` (#2925), neither of which names an item, and removed the second line of `src/agent_runner/workvm/runkeep.py`: 603 items, 1042 module lines, of which 529 name no item.
 On 2026-12-27 #3351 added the module line of `src/agent_runner/runplace/shutdown.py`, which names no item: 603 items, 1043 module lines, of which 530 name no item.
 On 2026-12-27 #3422 added the module line of `src/agent_runner/github/rights.py` (#3069), which names no item, and counted the module table again, with module lines no count above included: 603 items, 1049 module lines, of which 536 name no item.
+On 2026-12-27 #3327 counted the module table again and added no item: the device reports that a record holds no login and nothing a login left, and the hub decides when it goes (ADR-1892 section 6e): 603 items, 1056 module lines, of which 542 name no item, with the two of #3390 and `src/agent_runner/subscription_kinds.py` (#3383) included.
+On 2026-12-28 #3726 added the module line of `src/agent_runner/github/person_act.py`, which names no item, and counted the module table again, with module lines no count above included: 603 items, 1059 module lines, of which 545 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -1091,8 +1093,8 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: schedule, retry-policy, choose
-  - Where: `src/agent_runner/quota/further.py` `FurtherPoller.attend` (272), `FurtherPoller.harvest` (240), `FurtherPoller.can_sign_in` (228)
-  - Decides: logs a subscription in again without a person when it has a need and a mailbox, one login per record, again after 1 h or 6 h by blocker.
+  - Where: `src/agent_runner/quota/own_logins.py` `OwnLogins` (`can_sign_in`, `start`, `ended`, `login_refused`, `blocker`, both programs); `src/agent_runner/quota/further.py` `FurtherPoller.attend`, `FurtherPoller.harvest`; `src/agent_runner/quota/program_renewal.py` `ProgramRenewer._report`
+  - Decides: logs a subscription in again without a person when it has a need and a mailbox, one login per record, again after 1 h or 6 h by blocker; a login whose token the usage endpoint refuses counts as failed.
   - Package: WP-24
 - ID: MQ-51
   - Risk: high
@@ -1103,7 +1105,7 @@ covers that.
     `src/agent_runner/quota/refusals.py` `Known.settles`, `note_renewed`, `moved`, `dropped`, `settled`; `src/agent_runner/quota/subscription.py` `SubscriptionPoller.renew_due`, `SubscriptionPoller.refused`, `accepts_renewal` (a person's own login of the first program);
     `src/agent_runner/credentials/subscriptions.py` `held_at_hub`, `_served`; `src/agent_runner/credentials/cache.py` `unread`, `read_failed`; `src/agent_runner/credentials/reconcile.py` `step`
   - Decides: renews 1800 s before expiry or at once after a `401`; keeps the new refresh token of either program in `runner.subscription_renewal`, by record ID, until the hub confirmed it, or until the owner's list proves the record gone;
-    after a `401` renews one version once and keeps that version in `runner.login_refusal`;
+    after a `401` renews one version once and keeps that version in `runner.login_refusal`, then not for another refusal of it until the endpoint took its token or 24 h passed;
     on a conflict decides whose tokens win; marks a record "log in again"; gives its own sessions the new token before the hub has it;
     on a device that holds an organization's key and does not renew its records, reads the organization's list of the second program every 900 s without a notice;
     reads the records of an owner again with the next reconcile after a read that failed for the moment (`cache.unread`, in memory).
@@ -1606,14 +1608,14 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: local-state, schedule, policy-check, threshold
-  - Where: `src/agent_runner/login/automation.py` `Driver` (143), `Driver.register` (296), `Driver.hold` (221), `mail_lock` (70), `authorize` (334)
+  - Where: `src/agent_runner/login/automation.py` `Driver` (`register`, `hold`, `device_code`), `mail_lock`, `authorize`, `confirm` (the second program's device-code login)
   - Decides: at most 16 page steps; that logins sharing one mailbox take turns; that a consent box is ticked exactly when the owner consented (`consent_missing`, `account_missing` otherwise).
   - Package: WP-25
 - ID: CR-23
   - Risk: medium
   - Verdict: moves
   - Kind: choose, fallback, local-state
-  - Where: `src/agent_runner/login/unattended.py` `login` (87), `mailbox_of` (58), `_run` (105)
+  - Where: `src/agent_runner/login/unattended.py` `login`, `mailbox_of`, `_run` (`_first` and `_second`: the login of either program)
   - Decides: mailbox and address of the re-login, that it needs `LOGIN_AUTOMATION` on this device, that a check for humans is given up at once, and the outcome class (`renewed`, `human_check`, `login_failed`, `mailbox_missing`).
   - Package: WP-25
 - ID: CR-24
@@ -2530,9 +2532,10 @@ covers that.
   - Verdict: moves
   - Kind: schedule, threshold, retry-policy, local-state
   - Where: `src/agent_runner/quota/tasks.py` `run` (57), `tick` (36); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.tick` (160), `SubscriptionPoller.eligible` (110);
-    `src/agent_runner/quota/further.py` `FurtherPoller.due` (306), `FurtherPoller.again` (335); `src/agent_runner/quota/renewal.py` `EARLY_RETRY_S`; `src/agent_runner/quota/reader.py` `backoff` (57); `src/agent_runner/quota/openrouter.py` `SpendPoller.tick` (53)
+    `src/agent_runner/quota/further.py` `FurtherPoller.due` (306), `FurtherPoller.again` (335); `src/agent_runner/quota/renewal.py` `EARLY_RETRY_S`, `REFUSED_AGAIN_S`; `src/agent_runner/quota/reader.py` `backoff` (57); `src/agent_runner/quota/openrouter.py` `SpendPoller.tick` (53)
   - Where (the second program's login, the schedule of `subscription`): `src/agent_runner/quota/program_quota.py` `ProgramQuotaPoller.tick`, `ProgramQuotaPoller._due`, `ProgramQuotaPoller._again`
-  - Decides: every 900 s per owner, record or key; 24 h silence after `401`/`403`; at least 300 s after `429`; early retries of a new version; all schedules in memory.
+  - Where (the addresses the hub names due, on the same intervals): `src/agent_runner/quota/addresses.py` `AddressWriter._owner`
+  - Decides: every 900 s per owner, record or key, also after `401`/`403`; at least 300 s after `429`; early retries of a new version; a refused login is renewed for a refusal again after 24 h at the earliest (MQ-51); a provider that names no address is asked once per record version; all schedules in memory.
   - Package: WP-24
 - ID: MQ-49
   - Risk: medium
@@ -3352,8 +3355,8 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: fallback, threshold
-  - Where: `src/agent_runner/login/requests.py` `_probe` (533), `_model` (525), `credential_check` (562)
-  - Decides: the probe's model (the device's catalog default, else the fixed name in `CHECK_MODEL`) and that 2xx is valid and 401/403 is not valid.
+  - Where: `src/agent_runner/login/requests.py` `_probe`, `_first_program`, `_second_program`, `_model`, `credential_check`
+  - Decides: the probe's model (the device's catalog default, else the fixed name in `CHECK_MODEL`) and that 2xx is valid and 401/403 is not valid; for the second program's subscription the usage endpoint, whose `403` counts only with its own JSON error.
   - Package: WP-25
 - ID: CR-19
   - Risk: low
@@ -5400,6 +5403,8 @@ covers that.
   - Items: none - empty package marker
 - Module: `src/agent_runner/credentials/acting.py`
   - Items: CR-01, CR-02, CR-03, CR-04
+- Module: `src/agent_runner/credentials/addresses.py`
+  - Items: none - seals the address of a login beside its record
 - Module: `src/agent_runner/credentials/cache.py`
   - Items: CR-05, CR-06, CR-07
 - Module: `src/agent_runner/credentials/hints.py`
@@ -5755,6 +5760,8 @@ covers that.
   - Items: GB-17
 - Module: `src/agent_runner/github/people.py`
   - Items: GB-18
+- Module: `src/agent_runner/github/person_act.py`
+  - Items: none - carries out, on the central executor only, one act of a person on GitHub through that person's own account (ADR-3726); the hub decides whether it is written, its own checks of the sender, the form and the release approval protect the person's account from a dishonest hub, and the outcomes are facts for the hub
 - Module: `src/agent_runner/github/precheck.py`
   - Items: GB-19, GB-20
 - Module: `src/agent_runner/github/hubpull.py`
@@ -6371,6 +6378,8 @@ covers that.
   - Items: none - empty file
 - Module: `src/agent_runner/quota/account.py`
   - Items: none - measuring and hashing
+- Module: `src/agent_runner/quota/addresses.py`
+  - Items: MQ-47
 - Module: `src/agent_runner/quota/after_limit.py`
   - Items: MQ-28
 - Module: `src/agent_runner/quota/after_login.py`
@@ -6381,6 +6390,10 @@ covers that.
   - Items: MQ-49
 - Module: `src/agent_runner/quota/openrouter.py`
   - Items: MQ-47
+- Module: `src/agent_runner/quota/outcome.py`
+  - Items: none - the form of a measurement without a reading
+- Module: `src/agent_runner/quota/own_logins.py`
+  - Items: MQ-50
 - Module: `src/agent_runner/quota/parsers.py`
   - Items: none - parsing only
 - Module: `src/agent_runner/quota/program_account.py`
@@ -6388,7 +6401,7 @@ covers that.
 - Module: `src/agent_runner/quota/program_quota.py`
   - Items: MQ-47
 - Module: `src/agent_runner/quota/program_renewal.py`
-  - Items: MQ-49, MQ-51
+  - Items: MQ-49, MQ-50, MQ-51
 - Module: `src/agent_runner/quota/reader.py`
   - Items: MQ-47
 - Module: `src/agent_runner/quota/refusals.py`
@@ -6668,6 +6681,10 @@ covers that.
   - Items: RV-09, SE-27, SE-31, SE-56, SE-57, SE-58
 - Module: `src/agent_runner/subagents/vm_retire.py`
   - Items: SE-58
+- Module: `src/agent_runner/subscription_address.py`
+  - Items: none - table of the providers' address sources
+- Module: `src/agent_runner/subscription_kinds.py`
+  - Items: none - registry of the subscription kinds (ADR-3383), the twin of the hub's
 - Module: `src/agent_runner/supervisor.py`
   - Items: SE-07
 - Module: `src/agent_runner/sync/__init__.py`

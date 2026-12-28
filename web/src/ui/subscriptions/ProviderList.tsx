@@ -39,10 +39,10 @@ import {
   type SubscriptionRow,
   unverifiable,
 } from '../../core/subscriptions/subscriptions';
+import { measurementFailed } from '../../core/subscriptions/overview-view';
 import type { Account as Figures, Entry, Factor, Section, Totals } from '../../core/subscriptions/summary';
 import { Info } from '../calm/Info';
 import { useI18n } from '../i18n';
-import { AddressNote } from './AddressOutcomes';
 import { OLD_MS, useTexts, useWhen } from './texts';
 import { OrgName } from './UseEditor';
 import { WhyAccount, WhyTotal, WhyWindow } from './Why';
@@ -98,7 +98,8 @@ function Triangle({ open }: { readonly open: boolean }) {
 /**
  * What a subscription that needs something shows instead of "not readable": what is to be done, the button
  * to it and since when – "Login needed – log in now · for 13 h" – and below why (the cause, what stops the platform).
- * The platform at work (`renewing`) has no button.
+ * The platform at work (`renewing`) has no button, and neither has one of another owner: it says that its owner has to
+ * log it in or pass the check (ADR-1892 section 6f).
  */
 export function NeedLine({
   row,
@@ -109,13 +110,14 @@ export function NeedLine({
   readonly now: number;
   readonly onLogin: OnLogin;
 }) {
-  const { t, since } = useTexts();
+  const { t, since, needText } = useTexts();
   const need = row.need;
   if (need === null) return null;
   const action = row.status === 'check_needed' ? 'check' : 'login';
   const label = t(`subscriptions.action.${action}`);
   // an own record logs in
   const asking = asksOwner(row.status) && row.source === 'record';
+  const foreign = row.source === 'shared';
   return (
     <span className="flex min-w-0 flex-col" data-testid="subscriptions.need" data-status={row.status}>
       <span>
@@ -135,13 +137,19 @@ export function NeedLine({
             </button>
           </>
         )}
+        {foreign && asksOwner(row.status) && (
+          <span className="text-gray-700" data-testid="subscriptions.need.owner">
+            {' – '}
+            {t(`subscriptions.owner.${action}`)}
+          </span>
+        )}
         <span className="text-gray-700" data-testid="subscriptions.need.since">
           {' · '}
           {since(need.since, now)}
         </span>
       </span>
       <span className="text-xs text-gray-700" data-testid="subscriptions.need.why">
-        {t(`subscriptions.cause.${need.cause}`)} · {t(`subscriptions.blocker.${need.blocker ?? 'none'}`)}
+        {needText(need, foreign)}
       </span>
     </span>
   );
@@ -306,7 +314,7 @@ export function Account({
   /** The row menu (`SubscriptionRows.tsx`). */
   readonly menu: ReactNode;
 }) {
-  const { t, locale, age, title, detail, netText, statusText } = useTexts();
+  const { t, locale, age, title, detail, netText, statusText, failureLine } = useTexts();
   const when = useWhen();
   const { open, button, id } = useOpen();
   const { row, account } = entry;
@@ -317,21 +325,26 @@ export function Account({
   // the one name of a subscription, its address (`title`), and its second line: the own name or use (`detail`)
   const name = title(row);
   const more = detail(row);
-  // a subscription that needs something says since when itself (`NeedLine`), never "old"
-  const old = read !== null && now - read > OLD_MS && row.need === null;
+  // a subscription that needs something says since when itself (`NeedLine`), never "old", and a refused reading is no
+  // old one, also of a subscription that does not verify, which names no need
+  const old = read !== null && now - read > OLD_MS && row.need === null && !account.unreadable;
   // one only to look at is never "usable" and never red: it shows what is left and when it resets; its category says so
   const only = account.category === 'view';
   // one that does not verify is never usable either: it says so, with why (ADR-082 section 9.14)
   const notVerifiable = unverifiable(row);
-  // what stands in place of bar and share: the status itself only when there is nothing else to say
+  // one whose newest measurement failed says so and why (`account.failure`), also beside its reading
+  const failed = measurementFailed(entry);
+  // an older hub names no failure: then the status says more than that there is no reading
+  const byStatus =
+    read === null &&
+    windows.length === 0 &&
+    account.failure === null &&
+    row.need === null &&
+    row.status !== 'logged_in' &&
+    row.status !== 'measured';
+  // what stands in place of bar and share: with a reading never "measurement failed"
   const none =
-    figure !== null
-      ? null
-      : !notVerifiable && (windows.length > 0 || row.need !== null)
-        ? 'no-data'
-        : row.status === 'logged_in' || row.status === 'measured'
-          ? 'not-measured'
-          : 'status';
+    figure !== null ? null : notVerifiable || byStatus ? 'status' : failed && read === null ? 'failed' : 'no-data';
   const toggle = (
     <button {...button} className={TOGGLE} data-testid="subscriptions.account.toggle">
       <Triangle open={open} />
@@ -382,8 +395,6 @@ export function Account({
                   </span>
                 )}
               </span>
-              {/* why its address was not stored for the members by this page's writes (`AddressNote`) */}
-              <AddressNote id={row.key} testId="subscriptions.account.address" />
               <span className="flex min-w-0 flex-col pl-5">
                 {row.source === 'shared' && <SharedLine row={row} />}
                 {only && (
@@ -410,6 +421,11 @@ export function Account({
                     </span>
                   </span>
                 )}
+                {failed && (
+                  <span className="text-gray-700" data-testid="subscriptions.account.failure">
+                    {failureLine(account.failure, now)}
+                  </span>
+                )}
                 <NeedLine row={row} now={now} onLogin={onLogin} />
                 <UnverifiableLine row={row} />
                 {/* a subscription without a token logs in again, also one that keeps its last measurement */}
@@ -429,7 +445,7 @@ export function Account({
               <span className={`${NONE} col-span-2 pl-5 sm:pl-0`} data-testid="subscriptions.account.none">
                 {none === 'status'
                   ? statusText(row)
-                  : t(none === 'no-data' ? 'subscriptions.no-data' : 'subscriptions.not-measured')}
+                  : t(none === 'no-data' ? 'subscriptions.no-data' : 'subscriptions.row.failed')}
               </span>
             ) : (
               <>
@@ -550,7 +566,10 @@ function TotalLine({
   const { t, locale, age, release, netText } = useTexts();
   const { now } = view;
   const count = (value: number) => formatNumber(value, locale);
-  const measured = totals.parts.some((part) => (view.found.get(part.key)?.measuredAt ?? null) !== null);
+  // without a figure: nothing it holds has a reading and some measurement failed (the hub's `failed`), else no data
+  const failed =
+    totals.parts.some((part) => part.left === 'failed') &&
+    totals.parts.every((part) => (view.found.get(part.key)?.measuredAt ?? null) === null);
   // how many of them ask their owner to act (a login or a check for humans), and below how many it holds: the hub's
   // numbers (SUB-OVERVIEW-COUNTS), none named while an older hub sends none or the newest read failed (`current`)
   const asking = view.current ? (totals.asking ?? 0) : 0;
@@ -617,7 +636,7 @@ function TotalLine({
         </span>
         {totals.headline === null ? (
           <span className={NONE} data-testid={`${prefix}.none`}>
-            {t(measured ? 'subscriptions.no-data' : 'subscriptions.not-measured')}
+            {t(failed ? 'subscriptions.row.failed' : 'subscriptions.no-data')}
           </span>
         ) : (
           <>

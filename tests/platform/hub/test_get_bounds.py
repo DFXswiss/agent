@@ -64,6 +64,10 @@ BOUNDS: dict[str, str] = {
     # `credentials.records.MAX_SUBSCRIPTIONS` and an organization's primary one of the second program (ADR-1882)
     "/v1/device/subscriptions": "capped:201",
     "/v1/device/subscriptions/{id}": ONE,
+    "/v1/device/subscription-addresses": (
+        "structural: one entry per subscription of one owner (at most 200,"
+        " agent_hub.credentials.records.MAX_SUBSCRIPTIONS)"
+    ),
     # ADR-849 sections 3.5 and 4: the deploy targets of a workgroup and the mailbox of one, `limit` at most 50
     "/v1/workgroups/{wg}/deploy-targets": "paged",
     "/v1/deploy-targets/{id}": ONE,
@@ -105,6 +109,8 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/github/{owner}/entries": "capped:100",
     # the two reviews of one release pull request and at most `release.review_page.START_IN_MAX` workgroups
     "/v1/orgs/{org}/release-reviews": "capped:10",
+    # ADR-3726: the five acts on one pull request and the newest `personacts.store.SHOWN` (10) acts
+    "/v1/orgs/{org}/person-acts": "capped:10",
     "/v1/orgs/{org}/records/{record}/findings": "paged",
     # ADR-1516: the organization's one setting of at most `pulls.overview.MAX_REPOS` (50) repositories, and one count
     # per repository of that setting

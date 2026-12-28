@@ -18,7 +18,7 @@ import psycopg
 import pytest
 
 from agent_hub.db import migrate
-from agent_hub.db.migrate import load_migrations, run_migrate
+from agent_hub.db.migrate import run_migrate
 from tests.platform.hub.conftest import HubDatabase
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
@@ -54,12 +54,14 @@ def _record(
 def test_it_applies_on_the_previous_schema_and_leaves_every_record_as_it_was(
     hub_db: HubDatabase, tmp_path: Path
 ) -> None:
-    previous = tmp_path / "previous"
-    previous.mkdir()
-    before = [path for path in sorted(MIGRATIONS.glob("*.sql")) if path.stem < STEM]
-    for path in before:
-        shutil.copy(path, previous / path.name)
-    assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"applied {len(before)}", 0)
+    paths = sorted(MIGRATIONS.glob("*.sql"))
+    before = [path for path in paths if path.stem < STEM]
+    until = [path for path in paths if path.stem <= STEM]  # a later one adds columns and rules of its own
+    for name, found in (("previous", before), ("until", until)):
+        (tmp_path / name).mkdir()
+        for path in found:
+            shutil.copy(path, tmp_path / name / path.name)
+    assert run_migrate(hub_db.migrate_env(), directory=tmp_path / "previous") == (f"applied {len(before)}", 0)
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         _record(writer, 1, ORG, "org", PROGRAM, primary=True, version=7)
         _record(writer, 2, ORG, "org", FIRST, primary=False)
@@ -70,15 +72,16 @@ def test_it_applies_on_the_previous_schema_and_leaves_every_record_as_it_was(
             _record(writer, 5, ORG, "org", PROGRAM, primary=False)
         stored = writer.execute(ROWS).fetchall()
     assert len(stored) == 4
-    assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
+    assert run_migrate(hub_db.migrate_env(), directory=tmp_path / "until") == (f"applied {len(until)}", 0)
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         assert writer.execute(ROWS).fetchall() == stored
         kept = "SELECT id::text, version, is_primary FROM hub.credential WHERE owner_id = %s AND kind = %s"
         assert writer.execute(kept, (ORG, PROGRAM)).fetchall() == [(_id(1), 7, True)]
         _record(writer, 5, ORG, "org", PROGRAM, primary=False)
-    assert run_migrate(hub_db.migrate_env()) == (f"unchanged {len(load_migrations())}", 0)
+    assert run_migrate(hub_db.migrate_env(), directory=tmp_path / "until") == (f"unchanged {len(until)}", 0)
 
 
+@pytest.mark.usefixtures("scene_db")
 def test_an_organization_may_own_further_records_of_the_kind(writer: psycopg.Connection[Any]) -> None:
     """Several records of one organization; exactly one carries the mark the previous hub code finds a record by (since
     `20261227182400_subscription_own_use` the one that serves the organization longest)."""
@@ -106,6 +109,7 @@ def test_an_organization_may_own_further_records_of_the_kind(writer: psycopg.Con
         ("org", "personal_rules", False, "credential_org_check"),
     ],
 )
+@pytest.mark.usefixtures("scene_db")
 def test_the_checks_refuse_what_they_refused_before(
     writer: psycopg.Connection[Any], owner_kind: str, kind: str, primary: bool, check: str
 ) -> None:
@@ -127,6 +131,7 @@ def test_the_checks_refuse_what_they_refused_before(
         ("org", "github", False),
     ],
 )
+@pytest.mark.usefixtures("scene_db")
 def test_the_checks_admit_what_they_admitted_before(
     writer: psycopg.Connection[Any], owner_kind: str, kind: str, primary: bool
 ) -> None:

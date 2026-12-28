@@ -370,9 +370,17 @@ def test_a_refused_row_orders_its_repair_and_no_heavy_run(
     assert store.checks_of(after.facts) == "failure"
     assert store.checks_of(before.facts) == (machine.ROWS_OPEN if rows_open else "success")
     assert (checks.LIGHT_ALONE in after.facts) is rows_open
+    assert after.facts[check_details.KEY][ignores.LIGHT_KEY] == {"red": False, "checks": "success"}
     ignores.READ.clear()
     unread = run(monkeypatch, writer, scene, Read(added(text), failure="invalid_answer", text=text), before)
     assert store.checks_of(unread.facts) == "pending"  # it holds the head and is no red check
+
+
+def test_the_refused_rows_are_read_from_the_kept_facts_and_nothing_else_is_one() -> None:
+    kept = [[ROW, ignores.OWN], [FILE, ignores.UNREAD], ["web", "another word"], ["alone"], "ab", None]
+    assert ignores.refused(kept) == ((ROW, ignores.OWN),)
+    others: tuple[Any, ...] = (None, [], "ab", {"a": 1}, 7)
+    assert [ignores.refused(other) for other in others] == [()] * len(others)
 
 
 def test_a_named_open_task_leaves_the_checks_as_they_are(

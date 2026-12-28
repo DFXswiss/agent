@@ -18,7 +18,7 @@ import pytest
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
-from agent_hub.models import access, limits, occasions, quotas
+from agent_hub.models import access, limits, moves, occasions, quotas
 from agent_hub.models.access import SHARED, Order
 from agent_hub.models.limits import Limit
 from agent_hub.outbox import bodies
@@ -69,6 +69,18 @@ def _placed(keys: Keys, device: Actor | None = None) -> tuple[str, Order]:
     order = _decide(keys, session, _now(keys), applied=True)
     assert order is not None
     return session, order
+
+
+def _model_unavailable(keys: Keys, session: str) -> list[tuple[Any, ...]]:
+    """`(to_access, until, cause)` of the audit rows `session.model_switched` of a session that waits for its model
+    (`moves.MODEL_UNAVAILABLE`), in order."""
+    return keys.rows(
+        "SELECT detail->>'to_access', detail->>'until', detail->>'cause' FROM hub.audit WHERE action = %s"
+        " AND session_id = %s AND detail->>'cause' = %s ORDER BY seq",
+        moves.ACTION,
+        session,
+        moves.MODEL_UNAVAILABLE,
+    )
 
 
 def _observe(keys: Keys, session: str, status: str, seq: int = 1, device: Actor | None = None, **fields: Any) -> Any:
@@ -329,7 +341,10 @@ def test_the_grace_after_an_order_the_window_of_a_streak_and_a_success(keys: Key
     assert meter.usage(plain, keys.device, output_tokens=7) == ("ok", None)
     _settings(keys, "api_key")
     keys.bill.meter.subscribe(keys.bill.scene.writer)
-    keys.execute("UPDATE hub.credential SET kind = 'anthropic_api_key' WHERE id = %s", own_record(keys, writer))
+    keys.execute(
+        "UPDATE hub.credential SET kind = 'anthropic_api_key', address = NULL, address_epoch = NULL WHERE id = %s",
+        own_record(keys, writer),
+    )
     keyed, order = _placed(keys)
     assert order == Order("api_key", "own")
     assert meter.usage(keyed, keys.device, output_tokens=7) == ("ok", None)
@@ -1610,6 +1625,38 @@ def test_a_refused_model_excludes_the_access_for_that_model_for_six_hours(keys: 
     assert _decide(keys, probe, until) == Order("subscription", SHARED, first)
 
 
+def test_a_model_refused_at_the_start_of_a_first_placement_counts_within_the_grace(keys: Keys) -> None:
+    """Review 1 of #3768, for the first program as for the second (`test_program_limits`): a `model_not_in_plan` of a
+    session that ran on no other access before is a fact about this access and its model also within `GRACE`
+    (`limits.FIRST_PLACEMENT_FACTS`), so the refusal at the session's start makes the `refused_model` limit at once,
+    the session moves by a central decision, and the next session of that model is not placed on the refused access. A
+    session that moved from another access keeps the grace for it, as for a `401`."""
+    writer = keys.bill.scene.writer.id
+    first, second = _further(keys, writer, 20), _further(keys, writer, 25)
+    _settings(keys, "auto", FABLE)
+    _wait(keys, 120)  # the records were written long before: no renewal race
+    session, order = _placed(keys)
+    assert order == Order("subscription", SHARED, first)
+    _wait(keys, 5)  # well within the grace of the first order
+    assert _observe(keys, session, "model_not_in_plan", model=FABLE) == ("ok", None)
+    until = _now(keys) + timedelta(hours=6)
+    assert _effects(keys, session) == ["refused_model"]
+    assert _held(keys, first) == [("refused_model", until, None)]
+    assert _current(keys, session)[:4] == (2, "subscription", SHARED, second)
+    assert _candidates(keys, session)[first]["reason"] == "refuses_model"
+    # the next session of that model is placed elsewhere, one of another model still on the refused access
+    assert _placed(keys)[1] == Order("subscription", SHARED, second)
+    _settings(keys, "auto", OPUS)
+    assert _placed(keys)[1] == Order("subscription", SHARED, first)
+    # the session that moved to the second subscription keeps the grace there for a refusal of its model
+    _settings(keys, "auto", FABLE)
+    assert _decide(keys, session, _now(keys), applied=True) == Order("subscription", SHARED, second)
+    _wait(keys, 5)
+    assert _observe(keys, session, "model_not_in_plan", seq=2, model=FABLE) == ("ok", None)
+    assert _effects(keys, session)[-1] == "grace"
+    assert _held(keys, second) == []
+
+
 def test_the_own_subscription_a_streak_a_refused_model_and_a_reading(keys: Keys) -> None:
     meter, writer = keys.bill.meter, keys.bill.scene.writer
     meter.subscribe(writer)
@@ -1672,6 +1719,10 @@ def test_the_own_subscription_a_streak_a_refused_model_and_a_reading(keys: Keys)
         own,
         {"until": format_time(refused), "dfx_choice": True},
     )
+    # the wait names the refused model, as on a subscription of the organization that refuses it (amendment of
+    # 2026-12-28): not a used-up subscription with a release
+    assert _current(keys, other)[5]["former"] == {"access": "subscription", "why": "model", "until": None}
+    assert _model_unavailable(keys, other) == [("subscription", None, "model_unavailable")]
     _settings(keys, "auto", OPUS)
     assert _placed(keys)[1] == own_order(keys)
     assert pooled in _candidates(keys, other)

@@ -9,8 +9,7 @@ kind fails. No row holds anything of the sealed content.
 `OPEN` holds the paths one program does not take like the other yet, each with the pull request or the part of the
 order that closes it. Until then each is a strict expected failure that names the exact step, answer and rows of the
 hub, so it turns red once anything of them changes: the change that closes it removes its entry from `OPEN` and is held
-to the same rows. `UNCONTRACTED` holds the path whose request the contract does not allow for the second program yet, as
-strictly. The next attempt of a task after a stored login exists for both programs;
+to the same rows. The next attempt of a task after a stored login exists for both programs;
 `tests/platform/hub/scheduler/test_model_retry.py` holds its rows for every kind.
 """
 
@@ -25,7 +24,6 @@ from typing import Any, NamedTuple
 from uuid import UUID
 
 import pytest
-from jsonschema import ValidationError
 from psycopg.types.json import Jsonb
 
 from agent_hub.central import renewals
@@ -365,8 +363,8 @@ def login_expiry(stage: Stage) -> None:
 
 def credential_check(stage: Stage) -> None:
     """The request that checks a stored credential: sent, delivered and answered. The hub sees only its sealed body, so
-    the kind in it never reaches a row, and the hub cannot refuse a body its contract does not allow. The path holds
-    the body against the contract itself, before it sends anything (`UNCONTRACTED`)."""
+    the kind in it never reaches a row, and the hub cannot refuse a body its contract does not allow: the path holds
+    the body against the contract itself, before it sends anything."""
     desk, scene = stage.desk, stage.studio.scene
     check, client, body = "credential.check", desk.client(scene.device), {"kind": stage.kind}
     contracts_registry().validate(f"requests/{check}.request.json", body)
@@ -556,17 +554,17 @@ def duplicate_account(stage: Stage) -> None:
     stage.check(answer, _guard("<writer>", f"PUT {OWN}", ("kind", "<kind>"), refused=refused), status=409)
 
 
-# --- the paths the second program does not have yet (part B) -------------------------------------------------------
-
-
 def login_picture(stage: Stage) -> None:
     """The picture of a check for humans during a login (`agent_hub.requests.store.PICTURE_KINDS`)."""
     desk, login = stage.desk, LOGIN[stage.kind]
     root = _root(desk, login)
     stage.names[root] = "<request>"
     stage.rows()
-    answer = _post(desk.client(stage.studio.scene.device), root, _picture(desk, root, kind=login))
+    answer = _post(desk.client(stage.studio.scene.device), root, _picture(desk, login, root))
     stage.check(answer, _guard("<device>", PICTURE, ("id", "<request>")))
+
+
+# --- the path the second program does not take yet ------------------------------------------------------------------
 
 
 def renewal_hand_over(stage: Stage) -> None:
@@ -610,49 +608,35 @@ SHARED: tuple[Path, ...] = (
     person_record_by_id,
     use_and_release,
     duplicate_account,
-)
-PART_B: tuple[Path, ...] = (
     login_picture,
     renewal_hand_over,
 )
 
 
 class Gap(NamedTuple):
-    """A path one program does not take like the other yet: the pull request that closes it, and exactly what the hub
-    does at the step it stops at."""
+    """A path one program does not take like the other yet: what closes it, and exactly what the hub does at the step it
+    stops at."""
 
     closes: str
     found: Found
 
 
-def _refused(request: str, target: tuple[str, str], actor: str, body: Json, refused: tuple[int, str, str]) -> Found:
-    """The hub refuses the first step of a path with `body` and leaves the pipeline's row alone."""
-    return Found(1, refused[0], body, [_guard(actor, request, target, refused=refused)])
-
-
 HAND_OVER = f"POST {HANDOVERS}"
 OPEN: dict[tuple[Path, str], Gap] = {
-    (login_picture, SECOND): Gap(
-        "part B",
-        _refused(PICTURE, ("id", "<request>"), "<device>", {"error": "forbidden"}, FORBIDDEN),
-    ),
     (renewal_hand_over, SECOND): Gap(
-        "part B",
+        "the hand-over of a renewal",
         Found(2, 200, {"handed": False, "confirmed": False, "outcome": None}, [_guard("<device>", HAND_OVER)]),
     ),
 }
 """The paths one program does not take like the other yet, each with the step it stops at and the hub's exact answer
-and audit rows there: a login of the second program relays no picture, and its renewal is not handed over (an unchanged
-request, `handed` false)."""
-UNCONTRACTED: dict[tuple[Path, str], str] = {(credential_check, SECOND): "part B"}
-"""The paths whose sealed body the contract does not allow for one program yet, each with the part of the
-order that closes it: the hub cannot read such a body, so the gap is in the contract and not in an answer of the hub."""
+and audit rows there: a runner device writes a pending renewal of the second program itself
+(`agent_runner.quota.program_renewal`), so the hub takes no hand-over of it (an unchanged request, `handed` false)."""
 
 
 def _paths() -> Iterator[Any]:
-    for path in (*SHARED, *PART_B):
+    for path in SHARED:
         for kind in LOGIN:
-            if (path, kind) not in OPEN and (path, kind) not in UNCONTRACTED:
+            if (path, kind) not in OPEN:
                 yield pytest.param(path, kind, id=f"{path.__name__}-{kind}")
 
 
@@ -676,18 +660,6 @@ def test_an_open_path_stops_exactly_where_its_pull_request_closes_it(desk: Desk,
     with pytest.raises(Unlike) as stopped:
         _alike(path, stage, gap.closes)
     assert stopped.value.found == gap.found
-
-
-def test_the_contract_of_a_credential_check_does_not_allow_the_second_program_yet(desk: Desk) -> None:
-    """The strict expected failure of the path of `UNCONTRACTED`: the contract refuses the kind and nothing else of the
-    body, and nothing was sent. Once the contract allows the kind, the path runs through the hub and this test turns
-    red."""
-    stage = Stage.of(desk, SECOND)
-    with pytest.raises(ValidationError) as refused:
-        _alike(credential_check, stage, UNCONTRACTED[credential_check, SECOND])
-    found = refused.value
-    assert (list(found.path), found.validator, found.instance) == (["kind"], "enum", SECOND)
-    assert (stage.steps, stage.rows()) == (0, [])
 
 
 @pytest.mark.parametrize("event", [True, False], ids=["with_its_event", "without_its_event"])

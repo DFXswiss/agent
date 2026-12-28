@@ -4,7 +4,7 @@ This document is part of [ADR-2032](../adr/2032-webhook-deliveries-replace-githu
 It was read from the code at commit `a3896471`.
 
 It lists every request that `src/agent_hub`, `src/agent_platform` and `src/agent_core` send to GitHub, without tests and without `src/agent_doubles`.
-The IDs H-01 to H-115 are stable; H-67 to H-70 are not used.
+The IDs H-01 to H-116 are stable; H-67 to H-70 are not used.
 
 Three findings shape the plan:
 
@@ -142,7 +142,8 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   Since WP-29b (#1939) also job `prflow.ready` (`INTERVAL_SECONDS` 10 s) → `sweep` → `run_pass` → `_held_write` → `OrgWriters.writer_of(org)` → `GitHubWriter._lifecycle` for the intents of the mode `hub` (`ready` and its `draft_hold` compensation), with the node ID the central reader keeps (`hub.core_pull.node_id`), so no H-72 read.
   Amended on 2026-12-24 (#2531): behind the switch `pull_records_outside_hub` the hub's start registers the Ready-only writer `prflow.ready_writer` for the organization of its installation (role `coordinator`, operation `pull.lifecycle`, over E2), so `prflow.ready` reaches H-73.
   Behind the same switch the job `records.outside_write` (`INTERVAL_SECONDS` 10 s) → `run_pass` → `_carried_out` → `OrgWriters.write` sends H-73 for a Ready outside the core list, with the node ID of H-97.
-  Amended on 2026-12-26 (#2801): while the switch `hub_pr_live` is on the start registers the full writer `prflow.full_writer` instead (role `coordinator` over E2), so `prflow.live` reaches H-71, H-73 (`draft_hold`), H-75 to H-77 and H-82, and the two jobs above reach H-73 through it.
+  Amended on 2026-12-26 (#2801): while the switch `hub_pr_live` is on the start registers the full writer `prflow.full_writer` instead (role `coordinator` over E2), so `prflow.live` reaches H-71, H-75 to H-77 and H-82, and the two jobs above reach H-73 through it.
+  Amended on 2026-12-28: `prflow.live` no longer sends H-73, since the planner's `draft_hold` is a record alone ([ADR-1661](../adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md)).
 - Amended on 2026-12-24: #2558 adds one caller to E1 and E2, the same pass → `records.outside_merge.build_due` → `hubfacts.build` and `mergepolicy.inputs.with_inputs`, only while the switches `pull_records_outside_hub` and `merge_executor` are on (note 16).
   It sends the rows H-14 to H-56 of a pull request outside the core list over the client of H-97, so the reader's one rate guard holds it; no new exit and no new request row.
   The job `records.outside_merge` sends nothing; it asks E4, whose `merging.execute` then sends H-62 to H-66 for such a pull request as for any other, with the writer of the shared provider (role `writer`, operation `merge`).
@@ -239,7 +240,7 @@ One row per distinct call site: one endpoint in one function.
 | H-66 | src/agent_hub/merging/github_writer.py | `dequeue` | GraphQL | Mutation `dequeuePullRequest` | A stopped enqueued request (cancel, freeze, moved head) | Once per stopped request | WRITE; writer identity (note 10) | Take the pull out of the merge queue | Not replaceable |
 | H-71 | src/agent_hub/prflow/live.py | `_status` | REST | `POST /repos/{o}/{r}/statuses/{sha}` | `prflow.live` 30 s, intent `status` | Once per intent; behind `hub_pr_live` (note 11) | WRITE; `status.hub` | Status `agent/hub` on the head | Not replaceable |
 | H-72 | src/agent_hub/prflow/live.py | none | - | removed by #2801; was `_node` with `GET /repos/{o}/{r}/pulls/{n}` | - | - | - | `hub.core_pull.node_id` | - |
-| H-73 | src/agent_hub/prflow/live.py | `_lifecycle` | GraphQL | `markPullRequestReadyForReview` (answers `pullRequest { headRefOid isDraft }`) or `convertPullRequestToDraft` | Intent `ready` or `draft_hold`; mode `hub`: `prflow.ready` 10 s (#1939) | Once per intent; `prflow.live` behind `hub_pr_live` (note 11) | WRITE; `pull.lifecycle` | Draft state; answered head checked | Not replaceable |
+| H-73 | src/agent_hub/prflow/live.py | `_lifecycle` | GraphQL | `markPullRequestReadyForReview` (answers `pullRequest { headRefOid isDraft }`) or `convertPullRequestToDraft` | Intent `ready` or `draft_hold` of the mode `hub`: `prflow.ready` 10 s (#1939) | Once per intent (note 11) | WRITE; `pull.lifecycle` | Draft state; answered head checked | Not replaceable |
 | H-74 | src/agent_hub/prflow/live.py | none | - | removed by #2801; was `_runs` with `GET …/actions/runs?head_sha=&per_page=100&page=` | - | - | - | `agent_hub.ghmirror.runs` | - |
 | H-75 | src/agent_hub/prflow/live.py | `_posted` | REST | `POST …/actions/runs/{id}/cancel` | Intent `ci_cancel` | Once per active run; behind `hub_pr_live` (note 11) | WRITE; `actions.runs` | Cancel runs of a left head | Not replaceable |
 | H-76 | src/agent_hub/prflow/live.py | `_posted` | REST | `POST …/actions/runs/{id}/rerun-failed-jobs` | Intent `ci_rerun` | Once per red light run; behind `hub_pr_live` (note 11) | WRITE; `actions.runs` | Re-run failed light checks | Not replaceable |
@@ -270,11 +271,11 @@ One row per distinct call site: one endpoint in one function.
 | H-101 | src/agent_hub/automerge/rules/migrations.py | `_listing` | REST | `GET …/contents/{parent of a series directory}` at the base, then `GET …/git/trees/{sha}` | Facts build of a pull that changes a migration | 2 per declared series per build | Reader, core bucket, 304 free (note 1) | Fact `migrations`: the file names of the base | Minutes |
 | H-102 | src/agent_hub/automerge/rules/migrations.py | `_required` | REST | `GET …/git/blobs/{sha}` | The same build, for the new files of an ID series | Once per blob SHA, ≤ `MAX_NEW` 500, no ETag | Reader, core bucket, always counted (note 1) | The `-- requires:` lines per blob, kept without other content | Immutable |
 | H-103 | src/agent_hub/automerge/rules/migrations.py | `_released` | REST | `GET …/contents/{series directory}/released.txt` at the base | The same build, when the pull renames a migration of the base | 1 per series with a rename | Reader, core bucket, 304 free (note 1) | Whether a repair moves a released file | Minutes |
-| H-104 | src/agent_hub/prflow/cistatus.py | `StatusWriter.post` | REST | `POST /repos/{o}/{r}/statuses/{sha}` | `prflow.ci_status` 15 s, an entry that differs from the last one posted (#2915) | Once per change of the state of a head's light checks, about 5 per head; ≤ `POSTS` 15 per pass | WRITE; DFX Agent App `status.hub` | Status `agent/light-checks` on the head | Not replaceable |
+| H-104 | src/agent_hub/prflow/cistatus.py | `StatusWriter.post` | REST | `POST /repos/{o}/{r}/statuses/{sha}` | `prflow.ci_status` 15 s, an entry that differs from the last one posted (#2915) | Once per change of the state of a head's light checks, about 5 per head; within the shared budget (note 11) | WRITE; DFX Agent App `status.hub` | Status `agent/light-checks` on the head | Not replaceable |
 | H-105 | src/agent_hub/pulls/review_carry.py | `Reads.parents`, `Reads.only_lists` | REST | `GET …/git/commits/{sha}`; with one parent also `GET …/commits/{sha}` | Comparison of a new head with the reviewed one (ADR-2930), pass `pulls.read` | ≤ 2 per commit since, ≤ `MAX_STEPS` 20 commits | Reader, core bucket (note 1) | Parents and files of the branch's commits | Per commit, immutable |
-| H-106 | src/agent_hub/pulls/review_carry.py | `Reads.compare`, `Reads.removed` | REST | `GET …/compare/{base branch, merged commit or merge base}...{sha}` | The same comparison | Four per merge, one per Markdown file the base dropped, one without a merge | Reader, core bucket (note 1) | The merge base, whether there is one alone, both own patches of a merge | Per merge, immutable |
-| H-107 | src/agent_hub/pulls/review_carry.py | `Reads.text`, `Reads._blob` | REST | `GET …/contents/{path}?ref={sha}`; over 1 MB also `GET …/git/blobs/{sha}` | The same comparison, for a file whose text decides, never a CSV file | ≤ 6 per such file, twice over 1 MB | Reader, core bucket (note 1) | Whether a change has one place, or a Markdown file was in conflict | Per commit, immutable |
-| H-108 | src/agent_hub/pulls/review_carry.py | `Reads.entries` | GraphQL | `Entries`: `Commit.file(path){mode oid}` of the changed files at the commits of a merge or a CSV commit | The same comparison | One per 50 files (`FILES_PER_QUERY`) of each | Reader, GraphQL bucket | The mode and blob of each changed file | Per commit, immutable |
+| H-106 | src/agent_hub/pulls/review_carry.py | `Reads.compare`, `Reads.removed` | REST | `GET …/compare/{base branch or commit}...{sha}` | The same comparison | Four per merge, one per CSV commit or Markdown file the base dropped, one without a merge | Reader, core bucket (note 1) | Merge bases, own patches | Per merge, immutable |
+| H-107 | src/agent_hub/pulls/review_carry.py | `Reads.text`, `Reads._blob` | REST | `GET …/contents/{path}?ref={sha}`; over 1 MB also `GET …/git/blobs/{sha}` | The same comparison, for a file whose text decides, never a CSV file | ≤ 6 per file, twice over 1 MB; one per `.gitattributes` text | Reader, core bucket (note 1) | Whether a change has one place or a conflict | Per commit, immutable |
+| H-108 | src/agent_hub/pulls/review_carry.py | `Reads.entries` | GraphQL | `Entries`: `Commit.file(path){mode oid}` of the changed files at the commits of a merge or a CSV commit | The same comparison | One per 50 files (`FILES_PER_QUERY`) of each, and per 50 `.gitattributes` of a merge | Reader, GraphQL bucket | The mode and blob of each changed file | Per commit, immutable |
 | H-109 | src/agent_hub/pulls/review_carry.py | `Reads.pull` | REST | `GET …/pulls/{n}` | The same comparison, only outside the core repositories | One per comparison | Reader, core bucket (note 1) | Whether it is open, its head, its base branch and the default branch | Seconds |
 | H-110 | src/agent_hub/pulls/review_carry.py | `Reads.retargeted` | GraphQL | `RETARGETS`: `PullRequest.timelineItems` of the changes, forced pushes and deletions of the base branch | The same comparison, last, after the own changes of both heads | One per comparison | Reader, GraphQL bucket | Whether the base branch was ever changed or rewritten | Until the next change |
 | H-111 | src/agent_hub/workflowruns/sender.py | `send` | REST | `POST …/actions/workflows/{file}/dispatches` | `workflowruns.send` for a stored start | Once per request, never retried | WRITE; `actions.dispatch` | Start a permitted workflow | Not replaceable |
@@ -282,6 +283,7 @@ One row per distinct call site: one endpoint in one function.
 | H-113 | src/agent_hub/measuring/writer.py | `Repository.standing`, `Repository.write` | REST | Two branches, a commit, the open pull, the lists and their blobs, then the writes of section 6 | `measuring.publish` 30 s, a finished measuring run (#3152) | ≤ 12 per run and pass, at most six hours | DFX Agent App `measuring.results` | Commit and pull request of a run | Seconds |
 | H-114 | src/agent_hub/measuring/sources.py | `SourceReader.link` | REST | `GET /repos/{o}/{r}/tarball/{sha}`, redirect not followed | `measuring.source` 5 s, a VM that waits (#3205) | Once per repository and group of waiting VMs | DFX Agent App `measuring.source` | The download links the VM gets | Seconds: a link ends after minutes |
 | H-115 | src/agent_hub/automerge/hubfacts.py | `AppRead.merge_settings` | GraphQL | `repository { mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed }` | Facts build, only when H-52 names no merge setting (a token without contents write, #3336) | Once per repository and `standing.STANDS_S` 300 s | Reader, graphql bucket | Fact `merge_methods` | Hours |
+| H-116 | src/agent_hub/personacts/rights.py | `read` | REST | `GET /repos/{o}/{r}/collaborators?per_page=100&page=` | `personacts.rights` 120 s, named accounts only (ADR-3726) | Once per repository × pages ≤ `PAGES` 10, ≤ `REPOS_PER_PASS` 50 repositories per pass | Reader, core bucket, 304 free (note 1) | The role of each named account (`hub.github_right`) | ≤ `MAX_AGE` 15 min |
 
 Notes:
 
@@ -351,7 +353,8 @@ Notes:
     `AppWriter` has no rate guard and only maps GitHub's rate-limit answers to `unclear` or `rate_limited`.
 11. Since #2801 (2026-12-26) the hub's start sets `live.WRITER` to the full writer `prflow.full_writer` while the switches `hub_pr_orchestration` and `hub_pr_live` are on and the one App of DFX Agent is configured.
     Before it no code bound the path of `prflow.live`; without the switch or the App `live.run_pass` still sends nothing.
-    `prflow.live` sends each intent once, at most `PACE_BURST` 20 requests at once and one more every `PACE_SECONDS` 10 s: at most 20 + 3600 / 10 = 380 requests an hour per hub process, plus the rest of the last write.
+    `prflow.live` sends each intent once and shares one budget with `prflow.ci_status`, `prflow.dispatch` and `prflow.ready`: `PACE_BURST` 20 requests at once and one more every `PACE_SECONDS` 10 s.
+    That is at most 20 + 3600 / 10 = 380 requests an hour of the one hub process, plus the rest of the last write; only the last two jobs never wait for it (ADR-1661).
     That is less than 5 percent of the installation's 7,850 an hour; the planner plans at most `plan.STATUS_LIMIT` 100 statuses per head.
     Amended on 2026-12-24: #2441 constructs `GitHubWriter` in `prflow.dispatch` for H-77 alone, over E2 with the role `coordinator`, while the switch `records_decide` is on (section 1, callers of E2).
     Amended on 2026-12-24: #2549 constructs `GitHubWriter` in `records.outside_light` for H-77 alone, over E2 with the role `coordinator`, while the switch `pull_records_outside_hub` acts.
@@ -403,7 +406,7 @@ Notes:
 | `HOLD_SECONDS`, `MAX_WAIT_SECONDS` | `pulls/github_app.py` | 60 s, 24 h | Hold after a rate-limit answer without a time; cap of a named time |
 | `GUARD_SECONDS` | `pulls/reader.py` | 600 s | The `guardFile` part of H-10 |
 | `LISTS_SECONDS` | `pulls/reader.py` | 300 s | H-100 per repository (#2784) |
-| `INTERVAL_SECONDS`, `POSTS`, `RETRY_FIRST`, `RETRY_MAX` | `prflow/cistatus.py` | 15 s, 15, 30 s, 15 min | H-104 (#2915) |
+| `INTERVAL_SECONDS`, `RETRY_FIRST`, `RETRY_MAX` | `prflow/cistatus.py` | 15 s, 30 s, 15 min | H-104 (#2915) |
 | `MERGEABLE_DELAYS` | `pulls/reader.py` | 2, 4, 8, 16, 30 s, then 30 s | Re-read of a pull while `mergeable` is `UNKNOWN` |
 | `TAKE` | `pulls/reader.py` | 100 | Queue keys read per pass |
 | `DEFAULT_MIN_INTERVAL`, `DEFAULT_BOUND` | `pulls/queue.py` | 3.0 s, 10,000 | Minimum gap between two reads of one key; queue size |
@@ -433,10 +436,11 @@ Notes:
 | `INTERVAL_SECONDS` | `centralbuilds/jobs.py` | 60 s | H-13 |
 | `INTERVAL_SECONDS`, `DELAY_SECONDS` | `release/jobs.py` | 30 s, 20 s | H-61 |
 | `PULLS_PER_PASS`, `MAX_AGE` | `release/facts.py` | 20, 180 s | H-61 |
+| `RIGHTS_SECONDS`, `REPOS_PER_PASS`, `PAGES`, `MAX_AGE` | `personacts/jobs.py`, `personacts/rights.py` | 120 s, 50, 10, 15 min | H-116 |
 | `INTERVAL_SECONDS`, `DELAY_SECONDS` | `merging/jobs.py` | 10 s, 30 s | H-62 to H-66 |
 | `RECHECK_SECONDS`, `LEASE_SECONDS`, `MAX_ATTEMPTS`, `BASES_PER_PASS` | `merging/executor.py` | 60 s, 120 s, 3, 20 | Looks at enqueued requests; attempts; bases per pass |
-| `LIVE_INTERVAL_SECONDS`, `LIVE_LIMIT`, `PAGES` | `prflow/live.py` | 30 s, 100, 10 | H-71, H-73, H-75 to H-77, H-82 (note 11) |
-| `PACE_BURST`, `PACE_SECONDS` | `prflow/live.py` | 20, 10 s | The same rows: at most 380 requests an hour (#2801, note 11) |
+| `LIVE_INTERVAL_SECONDS`, `LIVE_LIMIT`, `PAGES` | `prflow/live.py` | 30 s, 100, 10 | H-71, H-75 to H-77, H-82 (note 11) |
+| `PACE_BURST`, `PACE_SECONDS` | `prflow/live.py` | 20, 10 s | The same rows and H-104: together at most 380 requests an hour (#2801, note 11) |
 | `INTERVAL_SECONDS`, `MAX_ATTEMPTS` | `prflow/ready.py`, `operations/readying.py` | 10 s, 3 per head | H-73 for the hub's own Ready and its `draft_hold` (WP-29b, #1939) |
 | `READ_SECONDS`, `PER_PASS`, `EVENTS_MAX` | `records/outside_read.py` | 60 s, 5, 30 | H-97 (#2531) |
 | `QUIET_SECONDS`, `RECENT_SECONDS`, `HOUR_MAX` | `records/outside_read.py` | 30 min, 30 min, 360 per hour | The read budget of H-97 (#2549, note 15) |
@@ -547,12 +551,13 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-100 | ≤ 12 per hour × repositories with a list, 0 while no list changes |
 | H-101, H-103 | Builds of pulls that change a migration × (2 per series, plus 1 per series with a rename), mostly 304 |
 | H-102 | Once per blob SHA of a new migration |
-| H-104 | About 5 per head of an open pull request: Review 1 ordered, runs, checks started, run, ended; ≤ 60 per minute |
+| H-104 | About 5 per head of an open pull request: Review 1 ordered, runs, checks started, run, ended; ≤ 18 per minute |
 | H-105 to H-110 | Once per head whose clean review names an earlier head; per pass ≤ 5 in and 5 outside the core repositories |
 | H-111, H-112 | One per request a user's agent stored, ≤ 20 per pass of 5 s |
 | H-113 | ≤ 12 per finished measuring run: one per repository and night, and those started by hand |
 | H-114 | ≤ 1 per measuring VM and repository it needs |
 | H-115 | About 12 per hour and repository that hides its settings, no bound (note 24) |
+| H-116 | 30 per hour × repositories × pages, at most 1,500 repository reads per hour; unchanged pages answer `304` |
 
 Notes to the formulas:
 
@@ -763,6 +768,7 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-113 | `c-event` | `push` to the two branches and `pull_request` give the heads and the open pull request; no delivery carries a file | Once per run; a gap of E-93 until the hub's own rows answer it | - |
 | H-114 | `c-key` | No delivery carries a link, which ends after minutes | Once per VM; a gap of E-93 until the owner decides | - |
 | H-115 | `b` | The repository object of every payload | A field of the anchor reconciliation's repository query | S8 |
+| H-116 | `b` | `member`, `team`, `membership`, `organization` | The list every 120 seconds and no read at a membership event, as the deliveries name no role in a repository | - |
 
 Notes to the verdicts:
 
@@ -835,11 +841,11 @@ A row that ends gets no new work in any package; its verdict and package above s
 | `a + b + c-event` | 1 |
 | `a + c-event` | 2 |
 | `a + c-key` | 1 |
-| `b` | 8 |
+| `b` | 9 |
 | `c-event` | 10 |
 | `c-key` | 29 |
 | `c-content` | 0 |
 | `c-token` | 10 |
 | `write` | 13 |
 | `none` | 9 |
-| Total | 110 |
+| Total | 111 |

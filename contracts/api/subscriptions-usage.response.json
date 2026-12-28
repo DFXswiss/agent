@@ -288,6 +288,10 @@
       "properties": {
         "subscription_id": { "$ref": "../common.json#/$defs/uuid" },
         "owner_id": { "$ref": "../common.json#/$defs/uuid" },
+        "address": {
+          "$ref": "objects.json#/$defs/subscription_address",
+          "description": "ADR-1892 section 6e: only and always for a subscription of another owner (own false) - its address sealed for one of the caller's organizations; absent from an older hub"
+        },
         "primary": {
           "type": "boolean",
           "description": "the one record the endpoints and items without a record ID mean: the record that serves its owner's own sessions longest, then the lowest ID; no rank among the owner's subscriptions, only for clients and runners that name no ID"

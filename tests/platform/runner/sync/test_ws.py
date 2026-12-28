@@ -212,9 +212,9 @@ def test_session_order_heartbeat_and_hint_dispatch(
                 "code.runner_outdated,model.access_order,orchestrator.lookups,model.relay,profile.tools,"
                 "mac.booking,vm.cpus,capacity.move,review.once,subagent.retry,model.admin_private,"
                 "model.program_records,model.program_personal,ready.hub,review.ended,github.release_review,"
-                "wait.self_pull,mac.refusal,loki.pending,program.sessions,start.confirmed,subagent.beside,"
-                "log.capacity,child.program,work.placed,model.own_records,"
-                "central.requests,central.measurement,central.revocation"
+                "github.person_act,wait.self_pull,mac.refusal,loki.pending,subscriptions.addresses,program.sessions,"
+                "start.confirmed,subagent.beside,log.capacity,child.program,work.placed,model.own_records,"
+                "login.program_options,central.requests,central.measurement,central.revocation"
             ]
             assert "runner.sync hint_invalid\n" in log
             assert "runner.sync hint_unknown type=bogus\n" in log

@@ -73,7 +73,7 @@ export async function offerScreen(
   return send(context, { device, kind: 'vnc.open', body, slot: session });
 }
 
-/** Asks the device of the `claude.login` request `login` for the screen of its check for humans. The login of an
+/** Asks the device of the login request `login` (either provider) for the screen of its check for humans. The login of an
  *  organization's subscription names its organization here too (ADR-1892), under which the device offers it. */
 export async function offerLoginScreen(context: RequestsContext, login: PreparedRequest): Promise<PreparedRequest> {
   const body = { kind: 'login', id: login.id };

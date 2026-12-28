@@ -84,7 +84,10 @@ def test_the_model_of_a_combination() -> None:
     # the second program's family takes a model of its table although it is no relayed family any more
     assert not relayed.relayed
     assert relayed.further
-    assert combinations.model_allowed(CATALOG, relayed, "gpt-5.2-codex")
+    assert combinations.model_allowed(CATALOG, relayed, "gpt-6.2-sol")
+    # a model of the table its access kind does not run is not the combination's, as for the first program's catalog
+    assert not combinations.model_allowed(CATALOG, relayed, "gpt-5.2-codex")
+    assert combinations.model_allowed(CATALOG, ALLOWED[4], "gpt-5.2-codex")
     assert combinations.model_allowed(CATALOG, ALLOWED[6], "gemini-4-neon-high")
     assert combinations.model_allowed(CATALOG, claude_key, None)
     assert combinations.model_allowed(CATALOG, claude_key, "key-model")

@@ -1900,8 +1900,8 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-102
   - Ref: [E-102](../KONZEPT.md#e-102)
   - Rule (short): Everything the owner can do directly on github.com is also technically possible through agent.dfx.swiss, the bypass of a check as an administrator included; the platform is never stricter than GitHub for carrying out merges and comparable actions.
-  - Status: offen
-  - Where: `CONTRIBUTING.md` ("Priority 1 owner rules"); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
+  - Status: built
+  - Where: [ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md): `agent_hub.personacts`, `agent_runner.github.person_act`; `CONTRIBUTING.md` ("Priority 1 owner rules", "A person's own act")
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

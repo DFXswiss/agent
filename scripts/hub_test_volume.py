@@ -16,6 +16,8 @@
   key, which this process never holds): their readings, the usage per person and session, and the subscriptions of
   another owner (the founder) shared with the volume org (`subscriptions`), and the limits of the user's first own
   subscription with the observations that made them (`limits`, SUB-LIMITS).
+- `POST /volume/measured {"owner_id"}`: the outcome of the measurement for every further subscription of an owner (an
+  organization, whose records its admin's client wrote) without a reading; the hub lists none before (`measured`).
 - `POST /volume/live {"seconds", "rate"}`: live load for `seconds` - session events of the live sessions (in other
   tasks of the big workgroup), about `rate` per second in total, stored and announced like the outbox does.
 
@@ -80,11 +82,13 @@ from agent_hub.community import distribution as community_keys
 from agent_hub.community import store as community_store
 from agent_hub.contexts import store as context_store
 from agent_hub.credentials import records as credential_records
+from agent_hub.credentials.given import Given
 from agent_hub.crypto import context as context_format
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto import directmessage as dm_format
 from agent_hub.crypto import event as event_format
 from agent_hub.crypto import invite as invite_format
+from agent_hub.crypto import subaddress as address_format
 from agent_hub.crypto import wrap as wrap_format
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, body_json, format_time
 from agent_hub.crypto.ids import uuid7
@@ -352,6 +356,20 @@ SLOTS_PER_DAY = 288
 """Five-minute slots of `hub.subscription_usage` per day."""
 SESSION_SLOTS = 12
 """A session of the usage rows lasts an hour (twelve slots)."""
+NO_READING = (
+    "INSERT INTO hub.subscription_failure (credential_id, owner_id, cause, failed_at)"
+    " VALUES (%s, %s, 'no_device', now())"
+)
+"""The outcome of a seeded subscription's measurement (ADR-1892 section 6d); the hub lists and counts none without."""
+UNREAD = (
+    "INSERT INTO hub.subscription_failure (credential_id, owner_id, cause, failed_at)"
+    " SELECT c.id, c.owner_id, 'no_device', now() FROM hub.credential c"
+    " WHERE c.owner_id = %s AND c.kind IN ('claude_subscription', 'openai_subscription') AND NOT c.is_primary"
+    " AND NOT EXISTS (SELECT 1 FROM hub.subscription_quota q WHERE q.credential_id = c.id)"
+    " ON CONFLICT (credential_id) DO NOTHING"
+)
+"""The same outcome for every further subscription of an owner that has no reading; the hub's own job may have written
+it before (`agent_hub.subscriptions.outcomes`)."""
 VALUE_USAGE = (
     "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
     " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)"
@@ -1356,7 +1374,8 @@ class Seeder:
         with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
             cursor.executemany(
                 "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-                " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, '{}', %s, %s, %s, %s, false)",
+                " created_at, is_primary, address_epoch, address)"
+                " VALUES (%s, %s, 'claude_subscription', 1, 1, '{}', %s, %s, %s, %s, false, 1, repeat('A', 496))",
                 [
                     (record, owner, secrets.token_bytes(32), secrets.token_bytes(64), at, at)
                     for record, owner in records
@@ -1367,6 +1386,13 @@ class Seeder:
                 " VALUES (%s, %s, false, %s, %s)",
                 [(record, owner, Jsonb([org.id]), at) for record, owner in records],
             )
+            cursor.executemany(
+                "INSERT INTO hub.subscription_address"
+                " (record_id, org_id, epoch, sealed, reason, author_id, written_at, record_version)"
+                " VALUES (%s, %s, 1, repeat('A', 496), 'written', %s, %s, 1)",
+                [(record, org.id, owner, at) for record, owner in records],
+            )
+            cursor.executemany(NO_READING, records)
         return [record for record, _owner in records]
 
     def value(
@@ -1477,7 +1503,8 @@ class Seeder:
         with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
             cursor.executemany(
                 "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-                " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, %s, %s)",
+                " created_at, is_primary, address_epoch, address)"
+                " VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, %s, %s, 1, repeat('A', 496))",
                 [
                     (
                         record,
@@ -1491,6 +1518,13 @@ class Seeder:
                     )
                     for index, (record, owner) in enumerate(zip(records, owners, strict=True))
                 ],
+            )
+            cursor.executemany(NO_READING, list(zip(records, owners, strict=True)))
+            cursor.executemany(
+                "INSERT INTO hub.subscription_address"
+                " (record_id, org_id, epoch, sealed, reason, author_id, written_at, record_version)"
+                " VALUES (%s, %s, 1, repeat('A', 496), 'written', %s, %s, 1)",
+                [(record, org.id, owner, created) for record, owner in zip(records, owners, strict=True)],
             )
             cursor.execute(
                 "INSERT INTO hub.subscription_tier_assignment (org_id, credential_id, set_at, tier, set_by)"
@@ -3085,6 +3119,8 @@ class Seeder:
                         device=UUID(device.id),
                     )  # fmt: skip
             shared = self.founder_subscriptions(connection, counts["founder_subscriptions"], at)
+            for owner in (user_id, org.founder.id):
+                connection.execute(UNREAD, (owner,))
             people = [
                 user_id,
                 *(
@@ -3188,11 +3224,18 @@ class Seeder:
         )
         return count
 
+    def measured(self, owner_id: str) -> Json:
+        """`{"records": n}`: the subscriptions of the owner that got the outcome of a measurement now (`UNREAD`)."""
+        with self.pool.connection() as connection, connection.transaction():
+            return {"records": connection.execute(UNREAD, (owner_id,)).rowcount}
+
     def founder_subscriptions(self, connection: Connection, count: int, at: datetime) -> list[UUID]:
         """`count` subscriptions of the founder shared with the volume org, with their readings (once: the founder's
         credential key lives only in this call): the founder's first `CK` epoch with its self-wrap through the hub's
-        rotation, each record sealed under it and signed by the founder (`put_identity`), the mirror of its use
-        (`set_use`) and its reading (`store_reading`). The joined user sees them as subscriptions of another owner."""
+        rotation, each record sealed under it and signed by the founder (`put_identity`) with the address of its
+        account (`Given`, ADR-1892 section 6e), the mirror of its use (`set_use`), the address sealed for the members
+        of the volume org and its reading (`store_reading`). The joined user sees them as subscriptions of another
+        owner."""
         org, device = self.org, self.device
         assert org is not None
         assert device is not None
@@ -3217,9 +3260,10 @@ class Seeder:
         )
         found = []
         for index in range(count):
+            email = f"shared-seat-{index + 1}@example.com"
             body = {
                 "token": "volume-token-not-real",
-                "email": f"shared-seat-{index + 1}@example.com",
+                "email": email,
                 "kind": "setup_token",
                 "name": f"Shared subscription {index + 1:02d}",
                 "use": {"pool": False, "orgs": [org.id]},
@@ -3232,11 +3276,24 @@ class Seeder:
                 key, header, json.dumps(body, separators=(",", ":")).encode(), founder.identity.sig
             )
             record_id = UUID(str(header["id"]))
+            own = address_format.seal_owner_address(
+                key, owner_id=founder.id, epoch=1, record_id=str(record_id), email=email
+            )
             credential_records.put_identity(
                 connection, owner=credential_records.Owner(owner, credential_records.USER), record_id=record_id,
                 record=record, expected_version=0, author=author, now=at, root_key=self.root_key, kind=SUBSCRIPTION,
+                given=Given(address=(1, own)),
             )  # fmt: skip
             subscription_store.set_use(connection, record_id, owner, pool=False, orgs=[org.id], now=at)
+            shown = address_format.seal_address(
+                org.keys["org", org.id, 1], org_id=org.id, epoch=1, record_id=str(record_id), email=email
+            )
+            connection.execute(
+                "INSERT INTO hub.subscription_address"
+                " (record_id, org_id, epoch, sealed, reason, author_id, written_at, record_version)"
+                " VALUES (%s, %s, 1, %s, 'written', %s, %s, 1)",
+                (record_id, org.id, shown, owner, at),
+            )
             windows = self.reading(index, at)
             if windows is not None:
                 subscription_store.store_reading(

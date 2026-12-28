@@ -219,7 +219,7 @@ describe('the order of the figures (SUB-SUMMARY-ORDER)', () => {
     const refused = expect(loadSummary(context(client), null, NOW)).rejects.toMatchObject({ code: 'unavailable' });
     await vi.advanceTimersByTimeAsync(61_000);
     await refused;
-    expect(client.calls).toHaveLength(121);
+    expect(client.calls).toHaveLength(61); // the first request and the 60 more of `ordered`
     for (const bad of ['x', null, { state: 'waiting' }, { id: 5, state: 'waiting' }]) {
       const read = loadSummary(context(serve([placed(bad)])), null, NOW);
       await expect(read).rejects.toMatchObject({ code: 'unavailable' });
@@ -396,6 +396,7 @@ describe('the answer', () => {
       verdict: 'verified',
       measuredAt: NOW - 60_000,
       unreadable: false,
+      failure: null,
       state: 'usable',
       release: null,
       figure: { freePercent: 40, usable: true, at: NOW + DAY },
@@ -435,7 +436,7 @@ describe('the answer', () => {
         nextRelease: NOW + 3600_000,
         total: 2,
         asking: 0,
-        leftOut: { unverifiable: 0, unmeasured: 0, unreadable: 0, 'no-figure': 0 },
+        leftOut: { unverifiable: 0, failed: 0, unreadable: 0, 'no-figure': 0 },
         parts: [
           { key: id(1), freePercent: 40, left: null },
           { key: id(2), freePercent: 0, left: null },
@@ -635,8 +636,6 @@ describe('the answer', () => {
       { ...good_, verdict: 5 },
       { ...good_, unreadable: 'no' },
       { ...good_, state: 'later' },
-      // an older hub's state of a token file that is neither usable nor used up
-      { ...good_, state: 'other' },
       { ...good_, measured_at: 'soon' },
       { ...good_, release: 5 },
       { ...good_, figure: 'x' },
@@ -647,12 +646,28 @@ describe('the answer', () => {
       { ...good_, uncounted: null },
     ];
     expect(malformed.map(parseAccount)).toEqual(malformed.map(() => null));
+    // one whose reading the provider refused is neither usable nor used up
+    expect(parseAccount({ ...good_, state: 'other' })?.state).toBe('other');
     // `by_file` says nothing any more: an older hub's `true` and a hub without it change nothing
     for (const by_file of [true, undefined]) expect(parseAccount({ ...good_, by_file })).toEqual(parseAccount(good_));
     expect(parseAccount({ ...good_, release: null, measured_at: null })).toMatchObject({
       release: null,
       measuredAt: null,
     });
+  });
+
+  it('reads why the newest measurement failed, without a reading and beside one', () => {
+    const failure = (value: unknown, measured: string | null = null) =>
+      parseAccount({ ...account(id(1)), measured_at: measured, failure: value })!.failure;
+    expect(failure({ cause: 'rate_limited', at: iso(NOW) })).toEqual({ cause: 'rate_limited', at: NOW });
+    // a cause this client does not know is kept, the page says the general sentence, and a time it cannot read is null;
+    // an older hub names no failure
+    expect(failure({ cause: 'later', at: null })).toEqual({ cause: 'later', at: null });
+    expect(failure(undefined)).toBeNull();
+    // beside a reading: the newest measurement after it failed, and the reading stays
+    const both = { ...account(id(1)), measured_at: iso(NOW - 1000), failure: { cause: 'unreachable', at: iso(NOW) } };
+    expect(parseAccount(both)).toMatchObject({ measuredAt: NOW - 1000, failure: { cause: 'unreachable', at: NOW } });
+    expect(failure(null, iso(NOW))).toBeNull();
   });
 
   it('leaves a token file of an older hub out and changes no figure by it', () => {
@@ -731,11 +746,12 @@ describe('the answer', () => {
     ];
     expect(malformed.map(parseTotals)).toEqual(malformed.map(() => null));
     // the counts of SUB-OVERVIEW-COUNTS: absent from an older hub, and one that is no count is not known either
-    expect(parseTotals(good_)).toMatchObject({ total: 1, asking: 0, leftOut: { unmeasured: 0 } });
+    expect(parseTotals(good_)).toMatchObject({ total: 1, asking: 0, leftOut: { failed: 0 } });
+    // an older hub's word for a failed measurement
+    const older = { unverifiable: 0, unmeasured: 3, unreadable: 0, 'no-figure': 0 };
+    expect(parseTotals({ ...good_, left_out: older })).toMatchObject({ leftOut: { failed: 3 } });
     for (const unknown of [undefined, 'x', -1, 0.5])
-      expect(
-        parseTotals({ ...good_, total: unknown, asking: unknown, left_out: { unmeasured: unknown } }),
-      ).toMatchObject({
+      expect(parseTotals({ ...good_, total: unknown, asking: unknown, left_out: { failed: unknown } })).toMatchObject({
         total: null,
         asking: null,
         leftOut: null,
@@ -749,13 +765,18 @@ describe('the answer', () => {
           part('k', 10),
           { key: 5, free_percent: 1, left: null },
           part('k2', null),
-          part('k3', 10, 'unmeasured'),
+          part('k3', 10, 'failed'),
+          // an older hub's word for a failed measurement
+          part('k6', null, 'unmeasured'),
+          part('k7', null, 'failed'),
           part('k4', null, 'later'),
           part('k5', null, 'no-figure'),
         ],
       })!.parts,
     ).toEqual([
       { key: 'k', freePercent: 10, left: null },
+      { key: 'k6', freePercent: null, left: 'failed' },
+      { key: 'k7', freePercent: null, left: 'failed' },
       { key: 'k5', freePercent: null, left: 'no-figure' },
     ]);
     const body = copy();
@@ -815,6 +836,45 @@ describe('what the page shows', () => {
     expect([...found.keys()]).toEqual([id(1), id(2), id(3), id(4)]);
     expect(found.get(id(1))!.row.name).toBe('alpha');
     expect(found.get(id(1))!.account.figure).toEqual({ freePercent: 70, usable: true, at: null });
+  });
+
+  it('gives every one with a refused reading its need, also when the list was read before the refusal', () => {
+    const read = iso(NOW - 60_000);
+    const refused = { measured_at: read, unreadable: true, state: 'other' };
+    const listed = { cause: 'token_expired', blocker: 'human_check', since: NOW - 120_000 };
+    const general = parseSummary(
+      answer(
+        NOW,
+        variant(NOW, [
+          account(id(1), refused),
+          account(id(2), refused),
+          account(id(3), { ...refused, state: null }),
+          account(id(4), { measured_at: read, state: 'usable' }),
+          account(id(5), { ...refused, source: 'shared' }),
+        ]),
+      ),
+    ).general!;
+    const found = entries(
+      [
+        row(id(1)),
+        row(id(2), { status: 'check_needed', need: listed }),
+        row(id(3), { status: 'unverifiable', code: 'header_invalid' }),
+        row(id(4)),
+        row(id(5), { source: 'shared', status: 'measured' }),
+      ],
+      general,
+    );
+    const shown = (n: number) => [found.get(id(n))!.row.status, found.get(id(n))!.row.need];
+    const need = { cause: 'unreadable', blocker: 'manual', since: NOW - 60_000 };
+    expect(shown(1)).toEqual(['login_needed', need]);
+    expect(shown(5)).toEqual(['login_needed', need]);
+    // the need the list names stays, one that does not verify says nothing else, and one that was read needs nothing
+    expect(shown(2)).toEqual(['check_needed', listed]);
+    expect(shown(3)).toEqual(['unverifiable', null]);
+    expect(shown(4)).toEqual(['logged_in', null]);
+    // robustness only, no answer the hub sends: a refusal without its time gives no time to name
+    const timeless = { ...general, accounts: [{ ...general.accounts[0]!, measuredAt: null }] };
+    expect(entries([row(id(1))], timeless).get(id(1))!.row.need).toBeNull();
   });
 
   it('sorts by name, or by the rank of the hub and within one rank by name; it never leaves one out', () => {

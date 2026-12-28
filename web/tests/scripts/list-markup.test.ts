@@ -50,14 +50,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'what holds one release pull request: a line per kind of the hub (closed), and in it its counts or the items of the ' +
       'gate (a handful)',
   },
-  'src/ui/subscriptions/AddOrgSubscription.tsx': { count: 1, reason: 'the two agent programs (closed list)' },
   'src/ui/subscriptions/AddSeveral.tsx': {
     count: 2,
     reason: 'the rows and the progress of one batch of subscriptions (at most 200, ADR-090, ADR-100)',
   },
   'src/ui/subscriptions/fields.tsx': {
-    count: 1,
-    reason: 'the three consents of a new account (closed list)',
+    count: 2,
+    reason: 'the two agent programs and the three consents of a new account (closed lists)',
   },
   'src/ui/settings/SettingsScreen.tsx': {
     count: 2,
@@ -384,11 +383,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the first people of a workspace above its bars (at most PEOPLE_SHOWN, five; ADR-896 section 8)',
   },
   'src/ui/charts/Sparkline.tsx': {
-    count: 4,
+    count: 5,
     reason:
       'the series of one chart (a closed list: the metrics of a chart or the providers of the platform), as lines or ' +
-      'as one path of bars each (SUB-HOURS), the dots of its preview (at most one per series, ADR-091 section 3d) and ' +
-      'the names of the series with the drawing across the card (ADR-3670)',
+      'as one path of bars each (SUB-HOURS), the dots of its preview (at most one per series, ADR-091 section 3d), ' +
+      'the dots of a point alone in the measured or the foreseen part of a preview (SVG marks of its points, no list ' +
+      'of the page, ADR-3670) and the names of the series with the drawing across the card (ADR-3670)',
   },
   'src/ui/task-tabs/terminal/ClaudeInput.tsx': {
     count: 1,
@@ -651,6 +651,19 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'each task that links it there (at most OVERVIEW_LIMIT = 10; pull-request-records.md "The page") and the ' +
       'blockers of its stored decision (at most OVERVIEW_LIMIT = 10, the others folded; at most MAX_BLOCKERS = 64)',
   },
+  // the acts of a person on GitHub (ADR-3726)
+  'src/ui/personacts/ActDialog.tsx': { count: 1, reason: 'the three merge methods of GitHub' },
+  'src/ui/personacts/PersonActs.tsx': {
+    count: 5,
+    reason:
+      'the workflows the hub knows of one repository, as suggestions of one text field; the acts GitHub would take and ' +
+      'those it would refuse (five acts in all); the newest acts (at most ten, a WindowedList); and the organisations ' +
+      'of the user (a handful)',
+  },
+  'src/ui/personacts/words.tsx': {
+    count: 1,
+    reason: 'what one act passes over: a list with its own scroll, whole before the person confirms it (at most 80)',
+  },
   'src/ui/records/PullNotes.tsx': {
     count: 2,
     reason:
@@ -722,13 +735,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the subscriptions of one organization and of the second program that do not open in this browser (at most 200, ' +
       'as a rule none), named one by one in the note after a login or a move until it is closed (ADR-1882)',
-  },
-  'src/ui/subscriptions/AddressOutcomes.tsx': {
-    count: 1,
-    reason:
-      "the summary of the page's own writes of the members' addresses: one line per kind of outcome, a closed set " +
-      '(unreadable, unwritable, one per reason of a refusal), at most OVERVIEW_LIMIT = 10 with the rest counted on ' +
-      "the last line; each record's outcome stands on its own row (ADR-1892 section 6c)",
   },
   'src/ui/subscriptions/FreePreview.tsx': {
     count: 3,
@@ -818,6 +824,7 @@ const NATIVE_SELECTS: Readonly<Record<string, Allowed>> = {
   'src/ui/analysis/AnalysisButton.tsx': { count: 1, reason: 'the four periods of the process analysis' },
   'src/ui/browser/BrowserTab.tsx': { count: 1, reason: 'the three bandwidths' },
   'src/ui/composer/HandlingChoice.tsx': { count: 1, reason: 'the three ways a task is handled' },
+  'src/ui/personacts/ActDialog.tsx': { count: 1, reason: 'the three merge methods of GitHub' },
   'src/ui/pulls/AutoMerge.tsx': { count: 1, reason: 'the three settings of auto-merge' },
   'src/ui/screens/audit/AuditView.tsx': { count: 1, reason: 'the four periods, "all" included' },
   'src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx': {

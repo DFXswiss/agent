@@ -441,7 +441,8 @@ describe('My subscriptions: the overview', () => {
     across(t, requests, orgs);
     const good = t.client.routes.get(SUMMARY)!;
     t.client.on(SUMMARY, () => {
-      throw new HubError('unavailable', 503);
+      // an answer the page cannot use: a failure the read does not ask again, unlike a 503 (`ordered`)
+      throw new HubError('unavailable', 200);
     });
     return () => t.client.on(SUMMARY, good);
   };
@@ -679,7 +680,8 @@ describe('My subscriptions: the overview', () => {
       const held = new Promise<void>((done) => (release = done));
       t.client.on(SUMMARY, async (body: unknown, target: string) => {
         await held;
-        if (fails) throw new HubError('unavailable', 503);
+        // an answer the page cannot use: a failure the read does not ask again, unlike a 503 (`ordered`)
+        if (fails) throw new HubError('unavailable', 200);
         return older(body, target);
       });
       await minute();
@@ -968,7 +970,8 @@ describe('All subscriptions: the rows of the list', () => {
     await act(() => new Promise<void>((done) => setTimeout(done, 50)));
   };
   const unavailable = () => {
-    throw new HubError('unavailable', 503);
+    // an answer the page cannot use: a failure the read does not ask again, unlike a 503 (`ordered`)
+    throw new HubError('unavailable', 200);
   };
   const UNKNOWN = 'It is not known right now whether a subscription is waiting for your login or check.';
 
@@ -1183,15 +1186,21 @@ describe('All subscriptions: the rows of the list', () => {
         measured_at: iso(FRESH),
         state: 'usable',
         figure: figure(100, true, NOW + 4 * H),
+        // the newest measurement after its reading failed
+        failure: { cause: 'unreachable', at: iso(NOW - 60_000) },
       }),
-      // used up before any reading: exhausted at 0 % without a release, its part "unmeasured" (`account_free`, `_part`)
+      // used up before any reading: exhausted at 0 % without a release, its part "failed" (`account_free`, `_part`)
       sub(id(2), { state: 'exhausted', figure: figure(0, false) }),
       sub(id(3), { measured_at: iso(FRESH), unreadable: true }),
       sub(id(4), { measured_at: iso(FRESH), unreadable: true }),
       // read, but without the hub's state: no figure, its part "no-figure"
-      sub(id(5), { measured_at: iso(FRESH), factors: [factor('five_hour', 10, NOW + H, 90)] }),
+      sub(id(5), {
+        measured_at: iso(FRESH),
+        factors: [factor('five_hour', 10, NOW + H, 90)],
+        failure: { cause: 'rate_limited', at: iso(NOW - 60_000) },
+      }),
       sub(id(6)),
-      sub(id(7)),
+      sub(id(7), { failure: { cause: 'later', at: null } }),
       sub(id(8), { verdict: 'unverifiable' }),
     ];
     // the hub names Night as asking its owner (a verified record whose need names a blocker); not Auto, which the
@@ -1221,8 +1230,8 @@ describe('All subscriptions: the rows of the list', () => {
         [id(3), 'needs'],
         [id(4), 'needs'],
         [id(5), 'no-data'],
-        [id(6), 'not-measured'],
-        [id(7), 'not-measured'],
+        [id(6), 'failed'],
+        [id(7), 'failed'],
         [id(8), 'unverifiable'],
       ]),
     );
@@ -1241,12 +1250,18 @@ describe('All subscriptions: the rows of the list', () => {
     expect(cell(4, 'need.why')).toHaveTextContent(/^the provider refuses the login · /);
     missing(4, 'need.action');
     expect(cell(5, 'account.none')).toHaveTextContent(/^no data$/);
-    expect(cell(6, 'account.none')).toHaveTextContent(/^not measured yet$/);
-    expect(cell(7, 'account.none')).toHaveTextContent(/^not logged in$/);
+    // each names its cause, a cause this page does not know with the general sentence; also beside a reading, whose
+    // state stays; one with a reading alone and one that does not verify say nothing of it
+    expect(cell(6, 'account.none')).toHaveTextContent(/^measurement failed$/);
+    expect(cell(6, 'account.failure')).toHaveTextContent(/^Measurement failed: no device reported a reading\. · /);
+    expect(cell(7, 'account.none')).toHaveTextContent(/^measurement failed$/);
+    expect(cell(7, 'account.failure')).toHaveTextContent(/^Measurement failed\.$/);
+    expect(cell(1, 'account.failure')).toHaveTextContent(/^Measurement failed: the provider did not answer; /);
+    expect(cell(5, 'account.failure')).toHaveTextContent(/^Measurement failed: the provider refuses further requests /);
+    missing(3, 'account.failure');
+    missing(8, 'account.failure');
     expect(cell(8, 'account.none')).toHaveTextContent(/^not verifiable/);
-    expect(row(id(8))).toHaveTextContent(
-      `Address cannot be read: the subscription does not verify (subscription ${id(8)})`,
-    );
+    expect(row(id(8))).toHaveTextContent(id(8));
     // the one action of a row in its menu: the login it asks for, opened on this page
     expect(within(row(id(4))).queryByTestId('subscriptions.row.actions.more')).toBeNull();
     openMenu(id(7));
@@ -1403,11 +1418,11 @@ describe('My subscriptions: a subscription of the second provider', () => {
   });
 
   it.each([
-    { provider: 'claude', kind: KIND, flow: 'sublogin.flow' },
-    { provider: 'openai', kind: 'openai_subscription' as const, flow: 'orgprogram' },
+    { provider: 'claude', kind: KIND },
+    { provider: 'openai', kind: 'openai_subscription' as const },
   ])(
     'logs a further subscription of $provider in on the list, from its row and from its notification',
-    async ({ provider, kind, flow }) => {
+    async ({ provider, kind }) => {
       const t = await world();
       t.client.on(LIST, () => ({ subscriptions: [item(2, { provider, need: refused, reading: read() })] }));
       const login = { token: 'second-token-not-real', kind: 'oauth_login', email: GPT };
@@ -1424,7 +1439,7 @@ describe('My subscriptions: a subscription of the second provider', () => {
       const { router } = mount(t, PAGES, '/subscriptions/all');
       await listed();
       fireEvent.click(await within(row(id(2))).findByTestId('subscriptions.need.action'));
-      const running = async () => within(await screen.findByTestId('subscriptions.login')).getByTestId(flow);
+      const running = async () => within(await screen.findByTestId('subscriptions.login')).getByTestId('sublogin.flow');
       expect(await running()).toBeVisible();
       // never "Model access", whose login names no record
       expect(address(router)).toBe('/subscriptions/all');

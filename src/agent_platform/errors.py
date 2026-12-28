@@ -46,9 +46,12 @@ NEXT: dict[str, str] = {
         "for a new connection; on an account of an agent alone its agent confirms again with "
         "`agent-platform agents confirm`."
     ),
-    "claude_login_missing": "Claude Code is not logged in on this computer; run `agent-platform claude setup-token`.",
+    "claude_login_missing": (
+        "Claude Code is not logged in on this computer; run `agent-platform claude setup-token --email <address>`."
+    ),
     "claude_login_expired": (
-        "Use Claude Code once, then run `agent-platform claude sync`, or run `agent-platform claude setup-token`."
+        "Use Claude Code once, then run `agent-platform claude sync`, or run "
+        "`agent-platform claude setup-token --email <address>`."
     ),
     "claude_cli_missing": "Install Claude Code (the `claude` program) or set AGENT_PLATFORM_CLAUDE.",
     "claude_account_unreadable": (
@@ -68,9 +71,9 @@ NEXT: dict[str, str] = {
         "`printf '%s' \"$TOKEN\" | agent-platform github connect --token -`."
     ),
     "setup_token_failed": (
-        "Run `agent-platform claude setup-token` again and ask the user to authorize in the browser. Without a person: "
-        "`agent-platform claude connect` takes this computer's Claude Code login, or store an API key "
-        "(`agent-platform credentials set-api-key`)."
+        "Run `agent-platform claude setup-token --email <address>` again and ask the user to authorize in the browser. "
+        "Without a person: `agent-platform claude connect` takes this computer's Claude Code login, or store an API "
+        "key (`agent-platform credentials set-api-key`)."
     ),
     "no_org": "Create an organization (`agent-platform org create`) or name an existing one.",
     "no_device": (
@@ -357,22 +360,43 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "and kept its name and note. The other one is unchanged. Sign in with another account, and end this login at "
         "`revoke_at` if you no longer need it."
     ),
-    ("invalid_argument", "program_org"): (
-        "A new subscription of the second agent program beside your own one belongs to an organization: name it with "
-        "`--for-org <org_id>` (you are an admin of it). Your own one is logged in with `agent-platform program login`."
+    ("invalid_argument", "login_target"): (
+        "Name one login: `--id <subscription_id>` starts one, `--request <request_id>` follows one that runs (with "
+        "`--code` the code of the first agent program's login on stdin)."
     ),
-    ("invalid_argument", "program_options"): (
-        "The second agent program signs in with its own code in the browser, so the options of the first program's "
-        "login do not go with it (`--automatic`, `--email`, `--vnc`, `--org`, a mailbox, a registration): leave them "
-        "out. `--name`, `--note`, `--device` and `--wait` do."
+    ("invalid_argument", "login_code"): (
+        "This login takes no code from here: its user enters the code it shows at its address, and it ends by itself. "
+        "Follow it with `agent-platform subscriptions login --request <request_id> --wait 120`."
     ),
     ("invalid_argument", "own_use"): (
         "The use for your own sessions is set only on your own subscription; one of an "
         "organization serves the organizations of its use (`agent-platform subscriptions use --id <id> --org <org>`)."
     ),
-    ("invalid_argument", "first_program_only"): (
-        "Only a subscription of the first agent program has an own mailbox; this one is of the second program. "
-        "`rename`, `note`, `use`, `login`, `logout` and `remove` take it by its ID."
+    ("invalid_argument", "email_required"): (
+        "No subscription is stored without its account's e-mail address, and nothing names it here: run the command "
+        "again with `--email <address>`, the address the account signs in with. Nothing was sent."
+    ),
+    ("invalid_argument", "login_unnamed"): (
+        "Neither the provider nor this computer's Claude Code names the e-mail address of its login, and no "
+        "subscription is stored without it: sign Claude Code in again (`claude`, then `/login`), then run the command "
+        "again. Nothing was stored."
+    ),
+    ("invalid_argument", "address_unknown"): (
+        "Nobody names the account of this subscription from before, and the members it is released to see it by its "
+        "e-mail address: log it in once, which stores the address (`agent-platform subscriptions login --id "
+        "<subscription_id>`), then run the command again. Nothing was changed."
+    ),
+    ("hub_refused", "address_required"): (
+        "The hub stores no subscription without its account's e-mail address, and this request brought none for its "
+        "owner or an organization whose members see it. Run the command again with `--email "
+        "<address>` where it has the option, or log the subscription in again; if it stays, update this tool. Nothing "
+        "was stored."
+    ),
+    ("hub_refused", "address_key_missing"): (
+        "The current member key of the organization `org_id` is not here, or its log does not verify, so the "
+        "subscription's e-mail address cannot be sealed for its members, and no subscription is stored without it. "
+        "Another member's client hands the key on: run the command again later. If it stays, an admin rotates the key. "
+        "Nothing was stored."
     ),
     ("hub_refused", "claim_held"): (
         "Another orchestrator of your user (`holder`) runs the passes until `until`: run none now. Take them once the "
@@ -429,7 +453,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "environment). Nothing was sent; `agent-platform subscriptions org --org <org_id>` lists the ones there are."
     ),
     ("hub_refused", "program_device_outdated"): (
-        "The device's runner keeps only one subscription of the second agent program per organization, so nothing was "
+        "The device's runner keeps only one subscription of the second agent program per owner, so nothing was "
         "sent to it: name an updated device with `--device <device_id>` (`agent-platform device list`), or run the "
         "command again once the device is updated."
     ),
@@ -775,7 +799,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "(repeatable), for example `--project my-app-prd --project my-app-stg`."
     ),
     ("invalid_argument", "vnc_target"): (
-        "Name exactly one screen: `--login <request_id>` (a Claude login waiting for a check for humans), "
+        "Name exactly one screen: `--login <request_id>` (a login waiting for a check for humans), "
         "`--session <session_id>` or `--task <task_id>` (an open platform browser), or `--mac <session_id>` (the "
         "dedicated Mac of a session)."
     ),
@@ -837,6 +861,12 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The choice of agent program, provider family and access kind is switched off on this hub, or the hub does not "
         "have it yet; nothing was changed. Every task runs on the first agent program as before. It is switched per "
         "environment by the platform, not by a setting of yours: run the command again once it is switched on."
+    ),
+    ("hub_refused", "combination_fixed"): (
+        "A task keeps the agent program, provider family and access kind it was created with for its whole life, also "
+        "before its first turn; its model changes only to one of the same family and access kind "
+        "(`agent-platform models --org <org_id>`). Nothing was changed. For a model of another program, create a new "
+        "task with it (`agent-platform task create --wg <wg_id> --model <model_id> ...`)."
     ),
     ("hub_refused", "task_handling_off"): (
         "Task handling (to-do only, one session or an orchestrator session, and the organization's role models) is "

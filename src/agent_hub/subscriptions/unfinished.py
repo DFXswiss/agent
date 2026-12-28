@@ -1,0 +1,83 @@
+"""Subscription records that are no subscription (ADR-1892 section 6e, addition of 2026-12-27): a login that never
+completed, and a record from before whose account nobody can name. No list, count or figure holds one.
+
+The hub opens no record, so the device that measures its owner says what it is (`agent_runner.quota.need`):
+
+- `INCOMPLETE`: the record holds no login, and nothing one left. Nothing of it can be used or shown, so it is in no
+  list from the report on. The device says only that; the hub decides when its login can not complete any more: once
+  the stored version is `LOGIN` old by the hub's own time, the job `subscriptions.unfinished` removes the record
+  (`remove`), with the audit row of every removal of a record (`credential.delete`, the hub as actor). The report names
+  the version of the record the device opened and counts for that version alone: a login stored meanwhile stays.
+- `ADDRESS_UNKNOWN`: nobody names the account of the record. It stays, and a login that works serves its sessions; its
+  owner is told to log it in again (`subscription.attention`), and that login stores the address. One whose login has
+  ended keeps the need of its token instead and is never removed either.
+
+`UNFINISHED` is the rule as an SQL condition over a record `c`. A record from before that has no address yet and needs a
+person is out of every list at once, before its device had its first round: with the address of its body stored it is
+listed again. Neither cause is a need an answer names (`CAUSES`), since no answer holds such a record.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.credentials import notices, records
+from agent_hub.db.pool import transaction
+from agent_hub.models import candidate_rows, pending
+from agent_hub.sessions.effects import Effects
+from agent_hub.subscriptions import addresses
+from agent_hub.subscriptions.outcomes import INCOMPLETE
+
+Connection = psycopg.Connection[Any]
+LOG = logging.getLogger("agent_hub")
+LOGIN = timedelta(minutes=30)
+"""How long after its record was stored a login may still complete: twice the 15 minutes a login request lives. A client
+from before writes the record first, and it never loses the record while that login runs."""
+MOST = 50
+"""The most records one pass removes, each in its own transaction; the next pass takes the rest."""
+_REPORTED = f"n.cause = '{INCOMPLETE}' AND n.record_version = c.version AND c.updated_at <= %s"
+FOUND = (
+    "SELECT n.credential_id FROM hub.subscription_need n JOIN hub.credential c ON c.id = n.credential_id"
+    f" WHERE {_REPORTED} ORDER BY n.credential_id LIMIT %s"
+)
+"""The records to remove, by the partial index `subscription_need_incomplete`."""
+STILL = (
+    "SELECT 1 FROM hub.subscription_need n JOIN hub.credential c ON c.id = n.credential_id"
+    f" WHERE n.credential_id = %s AND {_REPORTED} FOR UPDATE OF c"
+)
+
+
+def _remove(context: Any, record: UUID) -> bool:
+    """Remove the record while it is still unfinished under its owner's lock (module docstring), like its owner's own
+    removal: the addresses end, the devices are told and the sessions on it are decided again."""
+    effects, now = Effects(), context.clock()
+    with transaction(context.pool) as connection:
+        identity = records.load_subscription(connection, record)
+        if identity is None:
+            return False
+        records.lock_owner(connection, identity.owner.id, identity.owner.kind)
+        if connection.execute(STILL, (record, now - LOGIN)).fetchone() is None:
+            return False
+        change = records.delete_identity(
+            connection, identity, actor=None, now=now, root_key=context.config.platform_root_key
+        )
+        addresses.clear(connection, record, now)
+        pending.credential(connection, effects, identity.owner.id, identity.kind, now, record=record)
+    candidate_rows.moved(record=record)
+    notices.hint_devices(change.devices, identity.owner.id)
+    effects.flush()
+    LOG.warning("subscription_unfinished_removed record=%s kind=%s", record, identity.kind)
+    return True
+
+
+def remove(context: Any) -> int:
+    """One pass of the job `subscriptions.unfinished`; the number of records removed."""
+    before: datetime = context.clock() - LOGIN
+    with transaction(context.pool) as connection:
+        found = [UUID(str(row[0])) for row in connection.execute(FOUND, (before, MOST)).fetchall()]
+    return sum(_remove(context, record) for record in found)

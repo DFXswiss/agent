@@ -265,6 +265,16 @@ def unopened(value: dict[str, Any] | None) -> dict[str, Any]:
     return {"usable": False, "binding": None if value is None else value["binding"], "release": None}
 
 
+def unread(value: dict[str, Any] | None, reading: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """The state a list shows of a subscription with its newest `reading`: one whose reading the provider refused is
+    not usable, with no known release, because nothing says what is left of it (ADR-1892 section 6f). A state that is
+    not usable for another reason stays as it is. The access decision does not read this state: there such a record has
+    no figure and ranks last (ADR-818 section 4), and its need for a login excludes it."""
+    if value is None or reading is None or not reading["unreadable"] or not value["usable"]:
+        return value
+    return {"usable": False, "binding": None, "release": None}
+
+
 def _own(connection: Connection, user: UUID) -> dict[str, Any]:
     """The `own` part: the windows, since when it is not readable and the latest observed limit."""
     record = ownuse.unnamed(connection, user, subscription_kind(None))

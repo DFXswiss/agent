@@ -1,7 +1,7 @@
 """Subscriptions side by side against the hub double (KOR-73, ADR-100; rule E-33): `add` with an own mailbox, the use
-for organizations and a registration (the record written before the login, `slot`, `extended`), `add-many`, the check
-for humans (`check`: picture, a person's click, `relay`), `mailbox` (set, clear, check) and the parser of the new
-responses."""
+for organizations and a registration (all of it with the login, no record before it completed, `slot`, `extended`),
+`add-many`, the check for humans (`check`: picture, a person's click, `relay`), `mailbox` (set, clear, check) and the
+parser of the new responses."""
 
 from __future__ import annotations
 
@@ -21,11 +21,13 @@ from agent_platform.state import Home
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
+from .fakes.programs import BOTH, FIRST, Program, runs_both
 from .fakes.relay import Picture, opened, relay, relay_picture, respond, verify
 from .fakes.subscriptions import add, state_of
 from .hubfake import HubFake, Json, User
 from .seeding import assign_device
-from .test_subscriptions import body, sealed, stored
+from .test_admit import team
+from .test_subscriptions import completes, login_of, sealed, stored
 
 ORG = "01930001-0000-7000-8000-0000000000aa"
 JPEG = base64.b64encode(b"\xff\xd8\xff\xe0 picture").decode()
@@ -34,7 +36,7 @@ VERIFY = Picture(1, IMAGE)
 """A check for humans as the device answers it: the picture into the hub's relay, then `verify {frame}` (ADR-100
 amendment of 2026-12-12: the hub stores no pictures)."""
 VERIFY_BODY = {"step": "verify", "frame": 1}
-AUTHORIZE = {"step": "authorize", "url": "https://claude.ai/oauth/authorize?x=1"}
+AUTHORIZE = FIRST.authorize
 PASSWORD = "mailbox-password-of-the-test"
 MAILBOX = ("--mailbox-host", "imap.example.com", "--mailbox-user", "sub@example.com")
 MAILBOX_EMAIL = ("--mailbox-email", "sub@example.com")
@@ -55,7 +57,7 @@ def fast_polls(monkeypatch: pytest.MonkeyPatch, hub: HubFake) -> None:
 
 def parallel_device(tool: Tool, hub: HubFake, account: User) -> str:
     _org, _wg, device = assign_device(tool, hub, account)
-    state_of(hub).parallel.add(device)
+    runs_both(hub, device)
     return device
 
 
@@ -63,10 +65,13 @@ def slot_of(hub: HubFake, request_id: str) -> object:
     return relay(hub).requests[request_id]["slot"]
 
 
-def test_add_with_mailbox_use_and_registration_writes_the_record_first(tool: Tool, hub: HubFake, account: User) -> None:
+@BOTH
+def test_add_sends_mailbox_and_registration_with_the_login_and_writes_nothing(
+    tool: Tool, hub: HubFake, account: User, program: Program
+) -> None:
     parallel_device(tool, hub, account)
-    relay(hub).script["claude.login"] = [[(VERIFY, False)]]
-    argv = ("subscriptions", "add", "--name", "Ada", "--note", "team", *MAILBOX, *MAILBOX_EMAIL)
+    relay(hub).script[program.request] = [[(VERIFY, False)]]
+    argv = ("subscriptions", "add", *program.flag, "--name", "Ada", "--note", "team", *MAILBOX, *MAILBOX_EMAIL)
     extra = ("--mailbox-password-stdin", "--org", ORG, "--org", ORG, "--register-name", "Ada Example")
     consents = ("--birth-date", "1990-04-01", "--consent", "terms", "--consent", "age", "--consent", "terms")
     code, added = tool.run(*argv, *extra, *consents, "--wait", "5", stdin=PASSWORD + "\n")
@@ -76,34 +81,49 @@ def test_add_with_mailbox_use_and_registration_writes_the_record_first(tool: Too
     assert "image" not in added
     assert f"subscriptions check --request {added['request_id']} --out frame.jpg" in added["next"]
     record_id = added["subscription_id"]
-    assert stored(hub, account, record_id) == {
-        "email": None,
-        "kind": "oauth_login",
-        "name": "Ada",
-        "note": "team",
-        "mailbox": BOX,
-        "use": {"pool": False, "orgs": [ORG]},
-    }
-    assert state_of(hub).puts[-1]["use"] == {"pool": False, "orgs": [ORG]}
-    assert state_of(hub).puts[-1]["expected_version"] == 0
-    assert opened(hub, added["request_id"]) == {
-        "mode": "automatic",
-        "subscription_id": record_id,
-        "extended": True,
-        "account": {"name": "Ada Example", "birth_date": "1990-04-01", "consents": ["terms", "age"]},
-    }
+    # no record before the login completed (ADR-1892 section 6e): the use follows it
+    assert (state_of(hub).records, state_of(hub).puts) == ({}, [])
+    assert added["then"].endswith(f"agent-platform subscriptions use --id {record_id} --org {ORG}")
+    person = {"name": "Ada Example", "birth_date": "1990-04-01", "consents": ["terms", "age"]}
+    root = program.root(record_id, mode="automatic", name="Ada", note="team", account=person, mailbox=BOX)
+    assert opened(hub, added["request_id"]) == root
     assert slot_of(hub, added["request_id"]) == record_id
     assert PASSWORD not in json.dumps(added)
-    listed = {item["id"]: item for item in tool.run("subscriptions", "list")[1]["subscriptions"]}
-    assert listed[record_id]["mailbox"] == "sub@example.com"
+    assert tool.run("subscriptions", "list")[1]["subscriptions"] == []
     # an e-mail of an automatic login and the waiting state name their next step
-    relay(hub).script["claude.login"] = [[({"step": "progress", "stage": "verified"}, False)]]
-    waiting = tool.run(
-        "subscriptions", "add", "--name", "B", "--automatic", "--email", "b@example.com", "--org", ORG, "--wait", "0"
-    )
+    relay(hub).script[program.request] = [[({"step": "progress", "stage": "verified"}, False)]]
+    options = ("--automatic", "--email", "b@example.com", "--org", ORG, "--wait", "0")
+    waiting = tool.run("subscriptions", "add", *program.flag, "--name", "B", *options)
     assert waiting[1]["next"] == f"agent-platform subscriptions check --request {waiting[1]['request_id']}"
-    assert stored(hub, account, waiting[1]["subscription_id"])["email"] == "b@example.com"
     assert cast(Json, opened(hub, waiting[1]["request_id"]))["email"] == "b@example.com"
+
+
+@BOTH
+@pytest.mark.parametrize("refused", [False, True])
+def test_the_use_of_a_new_subscription_is_sealed_once_its_login_is_done(
+    tool: Tool, hub: HubFake, account: User, program: Program, refused: bool
+) -> None:
+    """The device writes the record with the login; then the tool seals the use. A refused write names the command that
+    sets the use, and the login stays, alike for `add` and `add-many`."""
+    parallel_device(tool, hub, account)
+    acme = team(tool, "Acme")
+    relay(hub).script[program.request] = [[(completes(hub, account, kind=program.kind), True)]] * 2
+    state_of(hub).refuse_put = refused
+    code, added = tool.run("subscriptions", "add", *program.flag, "--name", "Seat", "--org", acme, "--wait", "5")
+    [record_id] = state_of(hub).records
+    command, use = "agent-platform subscriptions use --id", {"pool": False, "orgs": [acme]}
+    if refused:
+        assert (code, added["step"], added["then"]) == (0, "done", f"{command} {record_id} --org {acme}")
+        assert (added["use_failed"]["error"], added["use_failed"]["hub_error"]) == ("hub_refused", "forbidden")
+        entries = json.dumps([program.entry(name="Two", orgs=[acme])])
+        many = tool.run("subscriptions", "add-many", "--file", "-", "--wait", "5", stdin=entries)[1]
+        [row] = many["subscriptions"]
+        assert (row["step"], row["use_failed"]["error"]) == ("done", "hub_refused")
+        assert row["then"].startswith(command)
+        return
+    assert (code, added["step"], added["use"]) == (0, "done", use)
+    assert stored(hub, account, record_id)["use"] == state_of(hub).puts[-1]["use"] == use
+    assert "then" not in added
 
 
 @pytest.mark.parametrize(
@@ -120,43 +140,60 @@ def test_add_with_mailbox_use_and_registration_writes_the_record_first(tool: Too
         ("--mailbox-host", "bad host", "--mailbox-user", "u", *MAILBOX_EMAIL, "--mailbox-password-stdin"),
     ],
 )
-def test_add_refuses_malformed_options(tool: Tool, hub: HubFake, account: User, argv: tuple[str, ...]) -> None:
+@BOTH
+def test_add_refuses_malformed_options(
+    tool: Tool, hub: HubFake, account: User, program: Program, argv: tuple[str, ...]
+) -> None:
     parallel_device(tool, hub, account)
-    found = tool.run("subscriptions", "add", "--name", "x", *argv, stdin=PASSWORD)[1]
+    found = tool.run("subscriptions", "add", *program.flag, "--name", "x", *argv, stdin=PASSWORD)[1]
     assert found["error"] == "invalid_argument", found
     assert relay(hub).requests == {}
 
 
-def test_new_fields_need_a_device_that_runs_logins_side_by_side(tool: Tool, hub: HubFake, account: User) -> None:
+@BOTH
+def test_new_fields_need_a_device_that_runs_logins_side_by_side(
+    tool: Tool, hub: HubFake, account: User, program: Program
+) -> None:
+    kind = program.kind
     _org, _wg, device = assign_device(tool, hub, account)
-    found = tool.run("subscriptions", "add", "--name", "x", "--org", ORG)[1]
+    runs_both(hub, device, side=False)
+    found = tool.run("subscriptions", "add", *program.flag, "--name", "x", "--register-name", "Ada")[1]
     assert (found["error"], found["reason"]) == ("no_device", "device_outdated")
     # the new login of a record with its own mailbox too; without one the device from before is fine
-    boxed = add(hub, account.id, sealed(hub, account, body(token=None, name="Boxed", mailbox=BOX)))
+    boxed = add(hub, account.id, sealed(hub, account, login_of(kind, name="Boxed", mailbox=BOX), kind=kind))
     assert tool.run("subscriptions", "login", "--id", boxed)[1]["reason"] == "device_outdated"
-    relay(hub).script["claude.login"] = [[(AUTHORIZE, False)]]
-    plain = add(hub, account.id, sealed(hub, account, body(token=None, name="Plain")))
+    automatic = tool.run("subscriptions", "add", "--program", "--automatic")[1]  # the second program's needs it too
+    assert automatic["reason"] == "device_outdated"
+    relay(hub).script[program.request] = [[(program.authorize, False)]]
+    plain = add(hub, account.id, sealed(hub, account, login_of(kind, name="Plain"), kind=kind))
     again = tool.run("subscriptions", "login", "--id", plain, "--wait", "5")[1]
-    assert opened(hub, again["request_id"]) == {"mode": "manual", "subscription_id": plain}
-    assert slot_of(hub, again["request_id"]) is None
-    state_of(hub).parallel.add(device)
-    relay(hub).script["claude.login"] = [[(AUTHORIZE, False)]]
+    assert opened(hub, again["request_id"]) == program.root(plain, side=False)
+    # an older device of the first program runs one login at a time; the second program's ID always goes with its slot
+    assert slot_of(hub, again["request_id"]) == (None if program is FIRST else plain)
+    runs_both(hub, device)
+    relay(hub).script[program.request] = [[(program.authorize, False)]]
     boxed_again = tool.run("subscriptions", "login", "--id", boxed, "--automatic", "--wait", "5")[1]
-    assert opened(hub, boxed_again["request_id"]) == {
-        "mode": "automatic",
-        "subscription_id": boxed,
-        "extended": True,
-    }
+    assert opened(hub, boxed_again["request_id"]) == program.root(boxed, mode="automatic")
     assert slot_of(hub, boxed_again["request_id"]) == boxed
-    # a record that does not open, or went between the list and its read
-    broken = add(hub, account.id, sealed(hub, account, body(), key=b"w" * 32))
-    assert tool.run("subscriptions", "login", "--id", broken)[1]["reason"] == "decrypt_failed"
-    with pytest.raises(PlatformError) as gone:
-        subscriptions._login_form(cast(Any, SimpleNamespace(call=_not_found)), uuid7())
-    assert gone.value.code == "not_found"
+    # what a record holds that does not open here is unknown, maybe a mailbox: the login writes it anew, on a device
+    # that keeps one
+    broken = add(hub, account.id, sealed(hub, account, login_of(kind), key=b"w" * 32, kind=kind))
+    healed = tool.run("subscriptions", "login", "--id", broken, "--wait", "0")[1]
+    assert opened(hub, healed["request_id"]) == program.root(broken)
+    state_of(hub).parallel.clear()
+    state_of(hub).options.clear()
+    assert tool.run("subscriptions", "login", "--id", broken)[1]["reason"] == "device_outdated"
+
+
+@pytest.mark.parametrize(("refusal", "code"), [("not_found", "not_found"), ("forbidden", "hub_refused")])
+def test_a_login_of_a_record_the_hub_does_not_give_ends(refusal: str, code: str) -> None:
+    def call(_method: str, _path: str, _body: object = None) -> Json:
+        raise PlatformError("hub_refused", hub_error=refusal)
+
+    args = SimpleNamespace(id=uuid7(), email=None, automatic=False, wait=0)
     with pytest.raises(PlatformError) as refused:
-        subscriptions._login_form(cast(Any, SimpleNamespace(call=_forbidden)), uuid7())
-    assert refused.value.fields["hub_error"] == "forbidden"
+        subscriptions.login(cast(Any, SimpleNamespace(call=call)), args, cast(Any, None))
+    assert refused.value.code == code
 
 
 PURPOSE = Path(__file__).resolve().parents[3] / "contracts/fixtures/api/me-devices.response/valid/purpose.json"
@@ -220,26 +257,23 @@ def test_the_login_goes_to_the_device_the_hub_prefers(monkeypatch: pytest.Monkey
         assert malformed.value.fields["reason"] == "response_invalid"
 
 
-def _forbidden(_method: str, _path: str, _body: object = None) -> Json:
-    raise PlatformError("hub_refused", hub_error="forbidden")
-
-
-def _not_found(_method: str, _path: str, _body: object = None) -> Json:
-    raise PlatformError("hub_refused", hub_error="not_found")
-
-
-def test_add_many_starts_every_login_then_follows_them(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
+@BOTH
+def test_add_many_starts_every_login_then_follows_them(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, program: Program
+) -> None:
     parallel_device(tool, hub, account)
-    entries = [
-        {"name": "Done", "automatic": True},
+    acme = team(tool, "Acme")
+    entries: list[Json] = [
+        {"name": "Done", "automatic": True, "orgs": [acme]},
         {"name": "Check", "mailbox": {k: v for k, v in BOX.items() if k != "imap_port"}, "orgs": [ORG]},
         {"name": "Link", "account": {"name": "Ann"}, "email": "ann@example.com"},
         {"name": "Slow", "note": "n"},
     ]
-    relay(hub).script["claude.login"] = [
-        [({"step": "done", "email": "x@example.com"}, True)],
+    entries = [program.entry(**entry) for entry in entries]
+    relay(hub).script[program.request] = [
+        [(completes(hub, account, kind=program.kind), True)],
         [(VERIFY, False)],
-        [(AUTHORIZE, False)],
+        [(program.authorize, False)],
         [({"step": "progress", "stage": "browser_started"}, False)],
     ]
     path = tmp_path / "subscriptions.json"
@@ -253,32 +287,43 @@ def test_add_many_starts_every_login_then_follows_them(tool: Tool, hub: HubFake,
         ("Link", "authorize"),
         ("Slow", "progress"),
     ]
-    assert [row["provider"] for row in rows] == ["claude"] * 4
+    assert [row["provider"] for row in rows] == ["claude" if program is FIRST else "openai"] * 4
     assert "next" not in rows[0]
     assert "check --request" in rows[1]["next"]
-    assert "claude login --request" in rows[2]["next"]
+    assert program.follow(rows[2]["request_id"]) in rows[2]["next"]
     assert rows[3]["next"] == f"agent-platform subscriptions check --request {rows[3]['request_id']}"
     assert {slot_of(hub, row["request_id"]) for row in rows} == {row["subscription_id"] for row in rows}
-    assert stored(hub, account, rows[1]["subscription_id"])["mailbox"] == BOX
+    # only the completed login has a record, and its use followed it; the open one names the command that sets its use
+    assert list(state_of(hub).records) == [rows[0]["subscription_id"]]
+    assert rows[0]["use"] == stored(hub, account, rows[0]["subscription_id"])["use"] == {"pool": False, "orgs": [acme]}
+    assert rows[1]["then"].endswith(f"subscriptions use --id {rows[1]['subscription_id']} --org {ORG}")
+    assert cast(Json, opened(hub, rows[1]["request_id"]))["mailbox"] == BOX
     assert cast(Json, opened(hub, rows[2]["request_id"]))["account"] == {"name": "Ann"}
-    assert opened(hub, rows[3]["request_id"]) == {
-        "mode": "manual",
-        "subscription_id": rows[3]["subscription_id"],
-        "extended": True,
-        "name": "Slow",
-        "note": "n",
-    }
+    slow = program.root(rows[3]["subscription_id"], name="Slow", note="n")
+    assert opened(hub, rows[3]["request_id"]) == slow
+    if program is not FIRST:
+        return
     # a login that cannot start is reported with its error, the others still run (stdin as the file)
-    state_of(hub).refuse_put = True
+    refusals: list[tuple[int, Json]] = [(403, {"error": "forbidden"})]
+    hub.hooks[("POST", "/v1/device-requests")] = lambda _body, _request: refusals.pop() if refusals else None
     relay(hub).script["claude.login"] = [[({"step": "failed", "code": "timeout"}, True)]]
-    mixed = [{"name": "Refused", "orgs": [ORG]}, {"name": "Failed"}]
+    mixed = [{"name": "Refused", "orgs": [ORG]}, {"name": "Failed", "orgs": [ORG]}]
     rows = tool.run("subscriptions", "add-many", "--file", "-", "--wait", "5", stdin=json.dumps(mixed))[1]
     assert [(row["name"], row.get("error"), row.get("step")) for row in rows["subscriptions"]] == [
         ("Refused", "hub_refused", None),
         ("Failed", None, "failed"),
     ]
+    assert not any({"use", "then"} & set(row) for row in rows["subscriptions"])
     # also one whose login never started names its provider (SUB-PROVIDER)
     assert [row["provider"] for row in rows["subscriptions"]] == ["claude", "claude"]
+
+
+def test_add_many_takes_subscriptions_of_both_programs_in_one_file(tool: Tool, hub: HubFake, account: User) -> None:
+    parallel_device(tool, hub, account)
+    entries = json.dumps([{"name": "One"}, {"name": "Two", "program": True}])
+    rows = tool.run("subscriptions", "add-many", "--file", "-", "--wait", "0", stdin=entries)[1]["subscriptions"]
+    kinds = [relay(hub).requests[row["request_id"]]["kind"] for row in rows]
+    assert kinds == ["claude.login", "program.login"]
 
 
 def test_add_many_takes_two_hundred_and_paces_its_reads(
@@ -383,6 +428,8 @@ def test_add_many_waits_when_the_hub_limits_its_rate(
         ('[{"name": "x"}, {"name": "x", "other": 1}]', 1),
         ('[{"name": ""}]', 0),
         ('[{"name": "x", "automatic": "yes"}]', 0),
+        ('[{"name": "x", "program": "yes"}]', 0),
+        (json.dumps([{"name": "x", "mailbox": {**BOX, "name": "more"}}]), 0),
         ('[{"name": "x", "mailbox": "box"}]', 0),
         ('[{"name": "x", "mailbox": {"imap_host": "h"}}]', 0),
         ('[{"name": "x", "account": "Ann"}]', 0),
@@ -391,7 +438,7 @@ def test_add_many_waits_when_the_hub_limits_its_rate(
         ('[{"name": "x", "account": {"name": "Ann", "consents": ["age", "age"]}}]', 0),
         ('[{"name": "x", "orgs": "org"}]', 0),
         (json.dumps([{"name": "x", "orgs": [str(uuid7()) for _ in range(51)]}]), 0),
-        ('[{"name": "x", "email": "a@example.com"}]', 0),
+        ('[{"name": "x", "email": "bad"}]', 0),
         ('[{"name": "x", "automatic": true, "email": "bad"}]', 0),
     ],
 )
@@ -417,12 +464,14 @@ def test_add_many_refuses_an_unreadable_or_too_large_file(
     assert tool.run("subscriptions", "add-many", "--file", str(big), "--wait", "700")[1]["error"] == "invalid_argument"
 
 
+@BOTH
 def test_check_writes_the_picture_and_sends_a_persons_click_or_the_relay(
-    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, program: Program
 ) -> None:
     parallel_device(tool, hub, account)
-    relay(hub).script["claude.login"] = [[(VERIFY, False)]]
-    root = tool.run("subscriptions", "add", "--name", "C", "--automatic", "--wait", "5")[1]["request_id"]
+    relay(hub).script[program.request] = [[(VERIFY, False)]]
+    argv = ("subscriptions", "add", *program.flag, "--name", "C", "--automatic", "--wait", "5")
+    root = tool.run(*argv)[1]["request_id"]
     out = tmp_path / "frame.jpg"
     code, seen = tool.run("subscriptions", "check", "--request", root, "--out", str(out))
     assert code == 0, seen
@@ -442,6 +491,7 @@ def test_check_writes_the_picture_and_sends_a_persons_click_or_the_relay(
     assert clicked["picture"]["frame"] == 2
     follow = [item for item in relay(hub).requests.values() if item["follows"] == root]
     assert [opened(hub, item["request_id"]) for item in follow] == [{"click": {"x": 0.25, "y": 0.5}}]
+    assert {item["kind"] for item in follow} == {program.request}
     monkeypatch.setattr(subscriptions, "submit", original)
     # a `verify` whose picture has not reached the relay yet (or is of another frame): nothing is written
     respond(hub, root, {"step": "verify", "frame": 3})
@@ -453,12 +503,12 @@ def test_check_writes_the_picture_and_sends_a_persons_click_or_the_relay(
     unchanged = tool.run("subscriptions", "check", "--request", root, "--click", "0.5,0.5", "--wait", "1")[1]
     assert (unchanged["step"], unchanged["frame"]) == ("verify", 2)
     # relay: the device ends with the link; the wait ends at the new step
-    relay(hub).script["claude.login"] = [[]]
-    respond(hub, root, {**AUTHORIZE, "automation": "failed", "reason": "human_check"})
+    relay(hub).script[program.request] = [[]]
+    respond(hub, root, {**program.authorize, "automation": "failed", "reason": "human_check"})
     given_up = tool.run("subscriptions", "check", "--request", root, "--relay", "--wait", "5")[1]
     assert given_up["step"] == "authorize"
     assert given_up["reason"] == "human_check"
-    assert "claude login --request" in given_up["next"]
+    assert program.follow(root) in given_up["next"]
     assert "picture" not in given_up
     # a click with --wait 0 returns after one read; a finished login has no next step
     respond(hub, root, {"step": "done"}, final=True)
@@ -479,21 +529,28 @@ def test_check_refuses_bad_clicks_and_a_click_of_an_agent(tool: Tool, hub: HubFa
     assert (refused.value.code, refused.value.fields["reason"]) == ("invalid_argument", "human_only")
 
 
-def test_the_mailbox_check_of_an_organizations_subscription_names_its_owner(monkeypatch: pytest.MonkeyPatch) -> None:
+@BOTH
+def test_the_mailbox_check_of_an_organizations_subscription_names_its_owner(
+    monkeypatch: pytest.MonkeyPatch, program: Program
+) -> None:
     """`subscriptions mailbox --check` of a subscription the organization owns asks a device of that organization and
     names the owner in its request (ADR-1892)."""
     record_id, org = str(uuid7()), str(uuid7())
     seen: dict[str, Any] = {}
 
-    def device(_account: object, chosen: object, *, parallel: bool, org: str | None) -> tuple[str, Json, None]:
-        seen["device"] = (chosen, parallel, org)
+    def device(
+        _account: object, chosen: object, *, parallel: bool, org: str | None, kind: str
+    ) -> tuple[str, Json, None]:
+        seen["device"] = (chosen, parallel, org, kind)
         return "device", {}, None
 
     def submit(_account: object, target: object, kind: str, request: Json, *, org: str | None) -> Json:
         seen["submit"] = (target, kind, request, org)
         return {"id": "request"}
 
-    monkeypatch.setattr(subscriptions, "fetch", lambda _account, found: {"id": found})
+    monkeypatch.setattr(
+        subscriptions, "fetch", lambda _account, found: {"id": found, "record": {"header": {"kind": program.kind}}}
+    )
     monkeypatch.setattr(subscriptions, "owner_keys", lambda _account, _answer: (org, {}))
     monkeypatch.setattr(subscriptions, "_device", device)
     monkeypatch.setattr(subscriptions, "submit", submit)
@@ -504,13 +561,17 @@ def test_the_mailbox_check_of_an_organizations_subscription_names_its_owner(monk
     args = SimpleNamespace(**given, **flags, id=record_id, check=True, wait=5)
     found = subscriptions.mailbox(cast(Any, None), args, cast(Any, None))
     assert found == {"subscription_id": record_id, "step": "done"}
-    assert seen["device"] == (None, True, org)
+    assert seen["device"] == (None, True, org, program.kind)
     assert seen["submit"] == (("device", {}), "mailbox.check", {"subscription_id": record_id, "owner": org}, org)
 
 
-def test_mailbox_sets_clears_and_checks_the_own_mailbox(tool: Tool, hub: HubFake, account: User) -> None:
+@BOTH
+def test_mailbox_sets_clears_and_checks_the_own_mailbox(
+    tool: Tool, hub: HubFake, account: User, program: Program
+) -> None:
     device = parallel_device(tool, hub, account)
-    record_id = add(hub, account.id, sealed(hub, account, body(name="Team", use={"pool": False, "orgs": [ORG]})))
+    content = login_of(program.kind, name="Team", use={"pool": False, "orgs": [ORG]})
+    record_id = add(hub, account.id, sealed(hub, account, content, kind=program.kind))
     argv = ("subscriptions", "mailbox", "--id", record_id, *MAILBOX, *MAILBOX_EMAIL, "--mailbox-password-stdin")
     code, done = tool.run(*argv, stdin=PASSWORD)
     assert code == 0, done
@@ -521,12 +582,13 @@ def test_mailbox_sets_clears_and_checks_the_own_mailbox(tool: Tool, hub: HubFake
     checked = tool.run("subscriptions", "mailbox", "--id", record_id, "--check", "--wait", "5")[1]
     assert (checked["step"], checked["valid"], checked["device_id"]) == ("done", True, device)
     assert opened(hub, checked["request_id"]) == {"subscription_id": record_id}
-    # a device whose login program is missing takes no mailbox check of a subscription either (it serves that login)
-    state_of(hub).cli_missing.add(device)
-    refused = tool.run("subscriptions", "mailbox", "--id", record_id, "--check", "--wait", "5")[1]
-    assert (refused["error"], refused["reason"]) == ("no_device", "login_cli_missing")
-    assert "mailbox check" in refused["next"]
-    state_of(hub).cli_missing.clear()
+    if program is FIRST:
+        # a device whose login program is missing takes no mailbox check of a subscription either (it serves that login)
+        state_of(hub).cli_missing.add(device)
+        refused = tool.run("subscriptions", "mailbox", "--id", record_id, "--check", "--wait", "5")[1]
+        assert (refused["error"], refused["reason"]) == ("no_device", "login_cli_missing")
+        assert "mailbox check" in refused["next"]
+        state_of(hub).cli_missing.clear()
     code, ported = tool.run(*argv, "--mailbox-port", "143", stdin=PASSWORD)
     assert code == 0, ported
     assert stored(hub, account, record_id)["mailbox"] == {**BOX, "imap_port": 143}
@@ -544,30 +606,43 @@ def test_mailbox_sets_clears_and_checks_the_own_mailbox(tool: Tool, hub: HubFake
         assert found["error"] == "invalid_argument", options
 
 
-def test_the_new_responses_are_parsed() -> None:
-    parse = devicereq.response_body
-    assert parse("claude.login", VERIFY_BODY) == VERIFY_BODY
-    assert parse("claude.login", {**AUTHORIZE, "automation": "failed", "reason": "consent_missing"}) is not None
+@BOTH
+def test_the_new_responses_are_parsed(program: Program) -> None:
+    def parse(body_: Json) -> Json | None:
+        return devicereq.response_body(program.request, body_)
+
+    link = program.authorize
+    assert parse(VERIFY_BODY) == VERIFY_BODY
+    assert parse({"step": "needs_human", "vnc_available": True}) is not None
+    assert parse({"step": "done", "email": "x@example.com"}) is not None
+    assert parse({**link, "automation": "failed", "reason": "consent_missing"}) is not None
+    off = parse({**link, "automation": "failed", "reason": "device_code_off"})
+    assert (off is not None) == (program is not FIRST)  # only the second program's page has that setting
     for stage in ("mail_code_received", "registered", "verified"):
-        assert parse("claude.login", {"step": "progress", "stage": stage}) is not None
+        assert parse({"step": "progress", "stage": stage}) is not None
     for broken in (
-        {**AUTHORIZE, "automation": "failed", "reason": "solved"},
+        {**link, "automation": "failed", "reason": "solved"},
+        {**link, "automation": "done"},
         {**VERIFY_BODY, "frame": 0},
         {**VERIFY_BODY, "frame": True},
         {**VERIFY_BODY, "frame": 101},
         {**VERIFY_BODY, "image": IMAGE},  # a stored response never carries the picture (ADR-100, 2026-12-12)
     ):
-        assert parse("claude.login", broken) is None, broken
+        assert parse(broken) is None, broken
 
 
-def test_the_relayed_picture_is_shown_only_when_it_verifies(tool: Tool, hub: HubFake, account: User) -> None:
+@BOTH
+def test_the_relayed_picture_is_shown_only_when_it_verifies(
+    tool: Tool, hub: HubFake, account: User, program: Program
+) -> None:
     """`devicereq.picture`: the view's relayed picture is checked like a response with `seq` = its frame, not final,
     and opened; anything else is no picture (ADR-100 amendment of 2026-12-12: the hub stores no pictures)."""
     parallel_device(tool, hub, account)
-    relay(hub).script["claude.login"] = [[(VERIFY, False)]]
-    root = tool.run("subscriptions", "add", "--name", "P", "--automatic", "--wait", "5")[1]["request_id"]
+    relay(hub).script[program.request] = [[(VERIFY, False)]]
+    argv = ("subscriptions", "add", *program.flag, "--name", "P", "--automatic", "--wait", "5")
+    root = tool.run(*argv)[1]["request_id"]
     account_ = Account.open(Home.from_env(tool.env))
-    prepared = devicereq.resume(account_, root, ("claude.login",))
+    prepared = devicereq.resume(account_, root, devicereq.LOGIN_KINDS)
     assert devicereq.read(account_, prepared)["picture"] == {"frame": 1, "image": IMAGE}
     for body_, options in (
         ({"frame": 1, "image": IMAGE}, {"seq": 2}),  # listed under another frame

@@ -8,23 +8,33 @@ the switch on and off: each row of a page takes both lookups of `agent_hub.pulls
 
 Measured, `ROUNDS` times each: every page of the feature list in each of the four orders (the "Load all" of the page),
 the release list, the short pages of 10 rows of a preview, each state, each age of the page's age filter (`24h`, `3d`,
-`7d`) alone and with each person and `none`, each person and `none`, and each repository - every single request through
-the hub app as a member's signed request, from the client's call to its answer. Every request and every statement of the
-route the hub records (`agent_hub.http.timing`) must hold the bound - no percentile and no second round (ADR-1191
-section 2). The test prints the figures a pull request names: the requests, the slowest request at the client and at the
-hub, and the slowest statement with its text. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests
-marked `timing`")."""
+`7d`) alone and with each person and `none`, each person and `none`, and each repository - every single request
+through the hub app as a member's signed request, from the client's call to its answer. Every request and every
+statement of the route the hub records (`agent_hub.http.timing`) must hold the bound, and so must every statement of a
+pass of the job that stores the field `work` (`agent_hub.coordinator.nextstore`), every answer of which changed; the
+feature list is read once more while each page of that pass is written and not committed (`beside_the_job`) - no
+percentile and no second round (ADR-1191 section 2). The test prints the figures a pull request names: the requests,
+the slowest request at the client and at the hub, and the slowest statement with its text. Marked `timing`: CI runs it
+without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
 import dataclasses
+import functools
+import threading
 import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
 
 from agent_hub import features
+from agent_hub.coordinator import nextstep, nextstore
+from agent_hub.crypto.encoding import format_time
 from agent_hub.http import limits, timing
 from agent_hub.pulls import every
 from tests.platform.hub.conftest import HubDatabase
@@ -37,8 +47,10 @@ BOUND_MS = 100.0
 ROUTE = "GET /v1/orgs/{org}/pulls/open-all"
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 SEED = f"""
-INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, read_at, reconciled_at, reader, reconcile_seconds)
-SELECT {V7}, %(org)s, 'example-org/repo-' || r, %(now)s, %(now)s, %(now)s, 'ok', 60 FROM generate_series(1, {REPOS}) r;
+INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, read_at, reconciled_at, reader, reconcile_seconds,
+  coordinated)
+SELECT {V7}, %(org)s, 'example-org/repo-' || r, %(now)s, %(now)s, %(now)s, 'ok', 60, true
+FROM generate_series(1, {REPOS}) r;
 INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base, head, head_sha,
   created_at, updated_at, changed_at, ci, mergeable, mergeable_current, review1_result, review1_head_sha,
   review1_on_head, review2_result, review2_head_sha, review2_on_head, class, counted, merge_ready, release, read_at,
@@ -68,6 +80,65 @@ SELECT {V7}, %(org)s, p.repo_id, p.number,
   %(now)s
 FROM hub.core_pull p WHERE p.org_id = %(org)s AND p.number %% 5 <> 0 AND p.number %% 4 <> 3;
 """
+SUBAGENTS, OPERATIONS, LINKS, CHECKS = 10, 200, 40, 60
+
+
+def _own(value: str, salt: str) -> str:
+    """A UUIDv7 made from the SQL text `value`, the same one in every statement of the seed."""
+    return f"overlay(overlay(md5({value} || '{salt}')::uuid::text placing '7' from 15 for 1) placing 'a' from 20 for 1)"
+
+
+TASK = _own("p.id::text", "task") + "::uuid"
+MAIN_TEXT = _own("p.id::text", "main")
+OWNED = "hub.core_pull p WHERE p.org_id = %(org)s AND p.state = 'open' AND p.number %% 8 <> 7"
+LED = f"""
+INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)
+SELECT {TASK}, %(org)s, %(wg)s, (ARRAY[%(reader)s, %(writer)s, %(admin)s]::uuid[])[1 + p.number %% 3], 'working',
+  %(now)s, %(now)s, %(now)s FROM {OWNED};
+INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source, at)
+SELECT {V7}, %(org)s, p.repo_id, p.number, {TASK}, {MAIN_TEXT}::uuid, {V7}, 'created', 'operation', %(now)s
+FROM {OWNED};
+INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source, at)
+SELECT {V7}, %(org)s, p.repo_id, n, {TASK}, {MAIN_TEXT}::uuid, {V7}, CASE WHEN n %% 2 = 0 THEN 'pushed' ELSE 'read' END,
+  'operation', %(now)s - interval '1 day' FROM generate_series(1, {LINKS}) n CROSS JOIN {OWNED};
+INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state, created_at)
+SELECT CASE WHEN s = 0 THEN {MAIN_TEXT}::uuid ELSE {V7} END, {TASK}, %(org)s, %(wg)s, %(writer)s,
+  CASE WHEN s > 0 THEN {MAIN_TEXT}::uuid END, least(s, 1),
+  CASE WHEN s = 0 AND p.number %% 2 = 0 OR s = 1 AND p.number %% 4 <> 1 THEN 'working' ELSE 'idle' END, %(now)s
+FROM generate_series(0, {SUBAGENTS}) s CROSS JOIN {OWNED};
+INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)
+SELECT s.id, n, CASE WHEN n %% 2 = 1 THEN 'working' ELSE 'idle' END, %(now)s, %(now)s
+FROM hub.session s CROSS JOIN generate_series(1, 20) n WHERE s.org_id = %(org)s
+  AND s.task_id IN (SELECT {TASK} FROM {OWNED});
+INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, created_at,
+  finished_at)
+SELECT {V7}, %(org)s, %(wg)s, {TASK}, {MAIN_TEXT}::uuid, {V7}, %(writer)s, 'test.run',
+  CASE WHEN n = 1 AND p.number %% 3 = 0 THEN 'executing' ELSE 'succeeded' END, %(now)s - make_interval(mins => n),
+  CASE WHEN n = 1 AND p.number %% 3 = 0 THEN NULL ELSE %(now)s - make_interval(mins => n - 1) END
+FROM generate_series(1, {OPERATIONS}) n CROSS JOIN {OWNED};
+INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, driver_state)
+SELECT {TASK}, 'coordinator', 1, 'on', %(writer)s, 'web', %(now)s, jsonb_build_object('step',
+  CASE WHEN p.number %% 2 = 1 THEN 'fixing' ELSE 'review_1' END, 'repo',
+  (SELECT r.full_name FROM hub.core_repo r WHERE r.id = p.repo_id), 'number', p.number, 'head', p.head_sha, 'since',
+  %(at)s::text, 'carry', repeat('c', 2000), 'order', jsonb_build_object('kind',
+  CASE WHEN p.number %% 2 = 1 THEN 'fix_review' ELSE 'review_1' END, 'at', %(at)s::text, 'delivered_at',
+  %(at)s::text, 'session_id', {MAIN_TEXT}), 'others', (SELECT jsonb_object_agg('example-org/old#' || n,
+  jsonb_build_object('step', 'closed', 'repo', 'example-org/old', 'number', n, 'carry', repeat(md5(n::text), 60)))
+  FROM generate_series(1, 20) n)) FROM {OWNED};
+INSERT INTO hub.wg_hub_leads (wg_id, org_id, enabled, set_by, set_at)
+VALUES (%(wg)s, %(org)s, true, %(admin)s, %(now)s);
+INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion, github_id,
+  completed_at, read_at)
+SELECT {V7}, %(org)s, r.id, repeat('b', 40), 'check_run', 'CI', 'check-' || n, 'completed', 'success', n, %(now)s,
+  %(now)s
+FROM hub.core_repo r CROSS JOIN generate_series(1, {CHECKS}) n WHERE r.org_id = %(org)s;
+"""
+"""The work the job of the field `work` reads (ADR-3368): seven in eight open pull requests have a task of their own
+that leads them, with a kept state of 20 further pull requests, links to 40 ended ones, a main session, 10 subagents
+with 20 state changes each and 200 operations, one of which ended in each of the last minutes, so nearly each row of a
+page is another task. Every second main session and one subagent of most tasks run. Every second task has a delivered
+fix job, which the machine orders again when nobody works on it, so its ended work and the 60 check runs of its head
+are read too."""
 RESULTS = (
     "CROSS JOIN LATERAL (VALUES (1, p.review1_result), (2, p.review2_result)) v(run, result) WHERE p.org_id = %(org)s"
 )
@@ -100,9 +171,22 @@ SOURCES = {True: COMMENTS, False: RECORDS}
 """The review rows of the source the switch `records_decide` does not count, by its state: every run of the review
 columns is held by them only, so each row of a page takes both lookups of `review_source.hidden` per run, the most a
 page reads for its reviews."""
-ANALYZE = "ANALYZE hub.core_repo, hub.core_pull, hub.task, hub.core_pull_task, hub.core_review, hub.pull_record"
-SEEDED = ("hub.core_repo", "hub.core_pull", "hub.task", "hub.core_pull_task", "hub.core_review", "hub.pull_record")
-"""The tables `SEED` and `SOURCES` fill, quieted before the first timed call (`tests/platform/hub/quiet.py`,
+SEEDED = (
+    "hub.core_repo",
+    "hub.core_pull",
+    "hub.task",
+    "hub.core_pull_task",
+    "hub.core_check",
+    "hub.core_review",
+    "hub.pull_record",
+    "hub.session",
+    "hub.session_transition",
+    "hub.operation",
+    "hub.task_mode",
+    "hub.wg_hub_leads",
+)
+ANALYZE = "ANALYZE " + ", ".join(SEEDED)
+"""The tables `SEED`, `LED` and `SOURCES` fill, quieted before the first timed call (`tests/platform/hub/quiet.py`,
 CONTRIBUTING)."""
 SETTING = [f"example-org/repo-{r}" for r in range(1, REPOS + 1)]
 
@@ -123,12 +207,85 @@ def seed(desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, r
         "admin_task": "abcdef03-0000-7000-8000-000000000003",
         **people,
     }
-    for statement in (SEED + SOURCES[records] + ";" + ANALYZE).split(";"):
+    params["at"] = format_time(desk.hub.clock() - timedelta(minutes=5))
+    for statement in (SEED + LED + SOURCES[records] + ";" + ANALYZE).split(";"):
         if statement.strip():
             owner.execute(statement, params)
-    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+    assert stored(desk) == REPOS * OPEN
+    owner.execute("ANALYZE hub.core_pull_next")
+    # the seed's checkpoints and autovacuum before the first timed call
+    quiet(migrated_db, *SEEDED, "hub.core_pull_next")
     assert scene.admin.browser.put(f"/v1/orgs/{scene.org}/pull-overview", json={"repos": SETTING}).status_code == 200
     return people
+
+
+def stored(desk: Desk) -> int:
+    """One pass of the job that stores the field `work`, its statements under its own name as in the hub."""
+    pass_ = timing.owned("job", nextstore.JOB.name, nextstore.run_job)
+    return pass_(desk.hub.app.state.hub)
+
+
+Pages = tuple[list[dict[str, Any]], int, list[float]]
+"""One list read to its end: its rows, its total and the time of each request in ms."""
+
+
+def pages_of(desk: Desk, query: dict[str, str]) -> Pages:
+    """Every page of one list."""
+    scene = desk.scene
+    path = f"/v1/orgs/{scene.org}/pulls/open-all"
+    rows: list[dict[str, Any]] = []
+    took: list[float] = []
+    after: str | None = None
+    while True:
+        start = time.perf_counter()
+        response = scene.reader.browser.get(path, params={**query, **({"after": after} if after else {})})
+        took.append((time.perf_counter() - start) * 1000)
+        assert response.status_code == 200, response.text
+        answer = response.json()
+        rows += answer["pulls"]
+        after = answer["next"]
+        if after is None:
+            return rows, answer["total"], took
+
+
+def beside_the_job(desk: Desk, monkeypatch: pytest.MonkeyPatch, whole: Callable[[], Pages]) -> list[float]:
+    """A pass of the job in a thread of its own, as in the hub, and the times of the requests of `whole` while each
+    page of it is written and not committed yet: the job holds its transaction until the list was read once. Every row
+    of the list has a whole answer then, the old one or a new one."""
+    keep = nextstore.keep
+    written, answered, failed = threading.Event(), threading.Event(), threading.Event()
+
+    def held(*args: Any, **named: Any) -> list[UUID]:
+        found = keep(*args, **named)
+        if not failed.is_set():  # after a failed read nobody answers any more: the pass ends at once
+            written.set()
+            assert answered.wait(30), "the list was not read"
+            answered.clear()
+        return found
+
+    monkeypatch.setattr(nextstore, "keep", held)
+    took: list[float] = []
+    reads = 0
+    with ThreadPoolExecutor(1) as pool:
+        passed = pool.submit(stored, desk)
+        while not passed.done():
+            if not written.wait(0.05):
+                continue
+            written.clear()
+            try:
+                rows, total, times = whole()
+                assert len(rows) == total
+                assert {row["work"]["kind"] for row in rows} <= set(nextstep.KINDS)
+            except BaseException:
+                failed.set()
+                raise
+            finally:
+                answered.set()
+            took += times
+            reads += 1
+        assert passed.result() == REPOS * OPEN
+    assert reads == REPOS * OPEN // nextstore.PAGE
+    return took
 
 
 def by_age(measured: list[tuple[dict[str, str], list[float]]]) -> str:
@@ -139,6 +296,30 @@ def by_age(measured: list[tuple[dict[str, str], list[float]]]) -> str:
         if "age" in query:
             found.setdefault(query["age"] + (" with a person" if "person" in query else " alone"), []).extend(times)
     return "; ".join(f"age {label}: slowest {max(times):.1f} ms" for label, times in sorted(found.items()))
+
+
+def figures_of(
+    took: list[float], hub: float, statements: list[Any], passed: list[Any], *, lists_asked: int, ages: str
+) -> None:
+    """Print the figures of the pull request's text and the hub call inventory: the requests' times at the client and
+    at the hub, the statements of the route and those of the pass of the job."""
+    longest = max(statements, key=lambda kept: kept.largest)
+    slowest = max(passed, key=lambda kept: kept.largest)
+    print(
+        f"{ROUTE}: {len(took)} requests of {lists_asked} lists over {REPOS * OPEN} open and {REPOS * ENDED} ended pull"
+        f" requests; slowest {max(took):.1f} ms at the client, {hub * 1000:.1f} ms at the hub;"
+        f" {sum(kept.count for kept in statements)} statements, the longest {longest.largest * 1000:.1f} ms"
+        f" ({longest.shape.text!r})"
+    )
+    print(ages)
+    print(f"median {sorted(took)[len(took) // 2]:.1f} ms at the client; the slowest of each statement:")
+    for kept in sorted(statements, key=lambda kept: kept.largest, reverse=True)[:12]:
+        print(f"  {kept.largest * 1000:5.1f} ms of {kept.count}: {kept.shape.text!r}")
+    print(
+        f"job {nextstore.JOB.name}: {sum(kept.count for kept in passed)} statements of a pass over {REPOS * OPEN} pull"
+        f" requests, {sum(kept.seconds for kept in passed) * 1000:.1f} ms in the database, the longest"
+        f" {slowest.largest * 1000:.1f} ms ({slowest.shape.text!r})"
+    )
 
 
 def switch(desk: Desk, monkeypatch: pytest.MonkeyPatch, records: bool) -> None:
@@ -177,36 +358,20 @@ def test_every_request_of_every_open_pull_request_stays_below_100_ms(
     switch(desk, monkeypatch, records)
     scene = desk.scene
     people = seed(desk, owner, migrated_db, records)
-    path = f"/v1/orgs/{scene.org}/pulls/open-all"
-
-    def pages(query: dict[str, str]) -> tuple[list[dict[str, Any]], int, list[float]]:
-        """Every page of one list: its rows, its total and the time of each request in ms."""
-        rows: list[dict[str, Any]] = []
-        took: list[float] = []
-        after: str | None = None
-        total = -1
-        while True:
-            start = time.perf_counter()
-            response = scene.reader.browser.get(path, params={**query, **({"after": after} if after else {})})
-            took.append((time.perf_counter() - start) * 1000)
-            assert response.status_code == 200, response.text
-            answer = response.json()
-            rows += answer["pulls"]
-            total = answer["total"]
-            after = answer["next"]
-            if after is None:
-                return rows, total, took
-
+    pages = functools.partial(pages_of, desk)
     queries = lists(people)
     # the warm-up, not measured: the lists agree with their totals and with the counts of the overview
     whole, total, _took = pages({})
     release, release_total, _took = pages({"kind": "release"})
     assert (len(whole), total, len(release), release_total) == (total, REPOS * (OPEN - 2), release_total, REPOS * 2)
-    counts = scene.reader.browser.get(f"/v1/orgs/{scene.org}/pulls/open-counts").json()
-    assert counts["total"] == total + release_total
+    assert scene.reader.browser.get(f"/v1/orgs/{scene.org}/pulls/open-counts").json()["total"] == total + release_total
     # the rows of the source that does not count authorize nothing: every run shows as no review, so no pull request
     # waits with both reviews or is ready to merge
     assert {row["state"] for row in whole} == set(every.STATES) - {"waiting", "ready"}
+    # the field `work` is read for real: tasks that run a test or a session, that rest, and none at all
+    assert {row["work"]["kind"] for row in whole} >= {"running", "waiting", "idle"}
+    assert {row["work"]["step"] for row in whole if row["work"]["kind"] == "idle"} >= {"fix_review"}
+    assert {(row["work"]["by"] or {}).get("kind") for row in whole} >= {"test_run", "session", None}
     for query in queries:
         rows, found, _took = pages(query)
         assert len(rows) == found, query
@@ -214,18 +379,22 @@ def test_every_request_of_every_open_pull_request_stays_below_100_ms(
     monkeypatch.setattr(timing, "TIMINGS", figures)
     measured = [(query, pages(query)[2]) for _ in range(ROUNDS) for query in queries]
     took = [ms for _query, times in measured for ms in times]
+    # an older answer of every row, as valid as the new one
+    owner.execute(
+        "UPDATE hub.core_pull_next SET work = work || jsonb_build_object('since', %s::text)",
+        (format_time(desk.hub.clock() - timedelta(days=1)),),
+    )
+    beside = beside_the_job(desk, monkeypatch, lambda: pages({}))
+    took += beside
+    print(f"{len(beside)} of the requests while a page of the job was written: slowest {max(beside):.1f} ms")
     snapshot = figures.snapshot()
     statements = [kept for kept in snapshot.statements if kept.owner == ROUTE]
     longest = max(statements, key=lambda kept: kept.largest)
+    passed = [kept for kept in snapshot.statements if kept.owner == f"job {nextstore.JOB.name}"]
     hub = max(route.largest for route in snapshot.routes if f"{route.method} {route.route}" == ROUTE)
-    # the figures of the pull request's text and the hub call inventory
-    print(
-        f"{ROUTE}: {len(took)} requests of {len(queries)} lists over {REPOS * OPEN} open and {REPOS * ENDED} ended pull"
-        f" requests; slowest {max(took):.1f} ms at the client, {hub * 1000:.1f} ms at the hub;"
-        f" {sum(kept.count for kept in statements)} statements, the longest {longest.largest * 1000:.1f} ms"
-        f" ({longest.shape.text!r})"
-    )
-    print(by_age(measured))
+    slowest = max(passed, key=lambda kept: kept.largest)
+    figures_of(took, hub, statements, passed, lists_asked=len(queries), ages=by_age(measured))
+    assert slowest.largest * 1000 <= BOUND_MS, f"a statement over {BOUND_MS} ms: {slowest}"
     assert snapshot.failures == 0
     assert max(took) <= BOUND_MS, f"a request took {max(took):.1f} ms ({sorted(took)[-10:]})"
     assert hub * 1000 <= BOUND_MS, f"a request took {hub * 1000:.1f} ms at the hub"

@@ -31,6 +31,9 @@ another, and a caller that names a record ID gets exactly that record:
   (`holding`) and does not renew its records (`quota.program_renewal`): it heals a change whose notice was cleared
   before the device read it. The list clears the notice, and only up to its own time.
 - `store_login(...)`: the login of one record - by its ID, without one the unnamed one.
+  Without a request it is the platform's own login on the device that renews the owner's records (`login.unattended`),
+  written as that device writes a renewal.
+  Both writers behind it store no login without its account's address (`addresses`, ADR-1892 section 6e).
   An organization's and a person's record keep their owner's words alike (`kept.kept_fields`), also when the
   request names neither the record nor its words, as an older client's.
 """
@@ -209,20 +212,30 @@ async def _store_unnamed(
     record_id: str | None,
     fields: Mapping[str, object],
     *,
-    request_id: str,
+    request_id: str | None,
+    same_account: bool,
     delays: Sequence[float],
     sleep: Sleep | None,
 ) -> int:
     """The login of the record the form without an ID means for the owner (`subscriptions.login_slot`); with
-    `record_id` only while it is that one."""
+    `record_id` only while it is that one, and with `same_account` only over one of the same account
+    (`subscriptions.check_account`)."""
 
     async def slot() -> tuple[int, str, Mapping[str, object]]:
-        version, current, body = await subscriptions.login_slot(context, owner, KIND, fields)
+        version, current, body = await subscriptions.login_slot(context, owner, KIND, fields, same_account=same_account)
         if record_id is not None and current != record_id:
             raise CredentialUnavailable("refused", "not_found")
         return version, current, body
 
-    return await cache.put(context, owner, KIND, fields, request_id, delays=delays, sleep=sleep, slot=slot)
+    if request_id is not None:
+        return await cache.put(context, owner, KIND, fields, request_id, delays=delays, sleep=sleep, slot=slot)
+    for _attempt in range(cache.PUT_ATTEMPTS):
+        version, current, body = await slot()
+        sealed = await cache.seal(context, owner, KIND, current, version=version, body=body)
+        stored = await cache.put_renewal(context, owner, KIND, sealed, version)
+        if stored is not None:
+            return stored
+    raise CredentialUnavailable("refused", "version_conflict")
 
 
 async def store_login(
@@ -230,20 +243,22 @@ async def store_login(
     owner: str,
     record_id: str | None,
     fields: Mapping[str, object],
-    request_id: str,
+    request_id: str | None,
     *,
+    same_account: bool = False,
     delays: Sequence[float] = (),
     sleep: Sleep | None = None,
 ) -> int:
     """Store a login as the owner's record `record_id`; without an ID as the unnamed one (module docstring). The stored
-    version. `name`, `note`, `use` and - for the same account - `email` of the record stay unless `fields` names
-    them; a current record that does not open here is not replaced (`CredentialUnavailable`)."""
+    version. `name`, `note`, `use`, `mailbox` and - for the same account - the address of the record stay unless
+    `fields` names them; a current record that does not open here is not replaced (`CredentialUnavailable`). With
+    `same_account` a login of another account than the record's former one is refused
+    (`subscriptions.OTHER_ACCOUNT`)."""
+    how: dict[str, Any] = {"same_account": same_account, "delays": delays, "sleep": sleep}
     if record_id is not None:
         try:
-            return await subscriptions.store_login(
-                context, owner, record_id, fields, request_id, kind=KIND, delays=delays, sleep=sleep
-            )
+            return await subscriptions.store_login(context, owner, record_id, fields, request_id, kind=KIND, **how)
         except CredentialUnavailable as unavailable:
             if unavailable.code != subscriptions.UNNAMED:
                 raise
-    return await _store_unnamed(context, owner, record_id, fields, request_id=request_id, delays=delays, sleep=sleep)
+    return await _store_unnamed(context, owner, record_id, fields, request_id=request_id, **how)

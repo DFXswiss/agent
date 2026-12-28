@@ -67,6 +67,7 @@ from tests.platform.hub.models.test_review_child_org import (
     _pinned_main,
 )
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.usage.support import window
 
 
@@ -755,6 +756,7 @@ def test_a_persons_released_login_is_listed_and_opened_by_a_device_that_checks_i
         "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, false, %s, %s)",
         record, writer, json.dumps([org if named else new_id()]), T0,
     )  # fmt: skip
+    seen(keys.hub)
 
     def listed(user: str) -> dict[str, tuple[str | None, bool]]:
         with keys.hub.pool.connection() as connection:

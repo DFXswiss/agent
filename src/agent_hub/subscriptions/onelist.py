@@ -2,17 +2,19 @@
 /v1/orgs/{org}/subscriptions?list=one` and `GET /v1/me/subscriptions/summary?list=one`.
 
 `subscriptions` holds every subscription record of the owner, a person or an organization, newest change first (then ID
-descending), and every row has the same fields (`row_of`): what `store.rows_for` names - ID, provider, owner, version,
-epoch, times, `primary`, `own_use`, reading, state, `fable_state`, `duplicate`, need - and `kind`, `use` and `limits`.
-A value the provider cannot have, or the hub cannot judge for it, is null in the same field, never a missing field:
-`fable_state` (only the first provider has a week of its own per model). `duplicate` is judged for both (the hub keeps
-the account of the logins of either provider, `agent_hub.subscriptions.accounts`).
+descending), whose first measurement has an outcome and whose address is stored (ADR-1892 sections 6d and 6e), and every
+row has the same fields (`row_of`): what `store.rows_for` names - ID, provider, owner, version, epoch, times, `primary`,
+`own_use`, reading, `failure`, state, `fable_state`, `duplicate`, need - and `kind`, `use` and `limits`. A value the
+provider cannot have, or the hub cannot judge for it, is null in the same field, never a missing field: `fable_state`
+(only the first provider has a week of its own per model). `duplicate` is judged for both (the hub keeps the account of
+the logins of either provider, `agent_hub.subscriptions.accounts`).
 
 The form is asked for with `list=one`; without it both routes answer as before, field by field, so an older client reads
 what it knows. Both forms are built from the same reads (`read`): the records, the limits that hold for their keys and
 the rows are read once; the one list adds the mirror of the uses (`_USES`), one statement by the owner.
 
-An organization's sealed records come in one array for both kinds (`sealed`), made of the records read already.
+An organization's sealed records come in one array for both kinds (`sealed`), made of the records read already,
+also of those that have no row yet: a rotation seals every record again.
 """
 
 from __future__ import annotations

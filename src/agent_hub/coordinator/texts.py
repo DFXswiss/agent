@@ -473,11 +473,11 @@ FINDINGS_STEP = (
 """The step of a fix job for a light check that went red after Review 1 found defects (ADR-1478): one push fixes
 both."""
 LIGHT_STEP = (
-    "0a. Start the light checks of this head now, in parallel with the review (ADR-1478): request"
-    " github.workflow_dispatch once with each of {calls}. A refused or failed dispatch does not stop the review: go on"
-    " with step 1."
+    "5. Only once Review 1 of this head reported no defect (ADR-3478), start its light checks: request"
+    " github.workflow_dispatch once with each of {calls}. After a review with a defect start none: the new head gets"
+    " its own. A refused or failed dispatch changes nothing of the review."
 )
-"""The step of the first Review 1 job of a head that starts its light checks on push (ADR-1478)."""
+"""The last step of the first Review 1 job of a head that names the start of its light checks (ADR-1478)."""
 RERUN_STEPS = (
     "2. Change nothing, push nothing and read no logs: the hub reads the result of the re-run and gives a fix job only"
     " when a check of this head fails again.",
@@ -859,8 +859,6 @@ def _review(order: Order, repo: str, number: int, classes: bool = False) -> list
     steps = []
     if run == 1:
         steps.append(_first_step(order, number, classes))
-    if run == 1 and order.light:  # ADR-1478: also in a scoped job (ADR-1476), the head's only one naming them
-        steps.append(LIGHT_STEP.format(calls=_dispatches(order, repo, number)))
     if run != 1:
         named = "its review record" if order.records or order.comments[0] is None else f"comment {order.comments[0]}"
         if order.carried_records[0] is not None:  # a carried review record names the record (`records_decide`)
@@ -905,6 +903,8 @@ def _review(order: Order, repo: str, number: int, classes: bool = False) -> list
             *_loop(order, repo),
         )
     )
+    if run == 1 and order.light:  # ADR-1478: also in a scoped job (ADR-1476), the head's only one naming them
+        steps.append(LIGHT_STEP.format(calls=_dispatches(order, repo, number)))
     return steps
 
 

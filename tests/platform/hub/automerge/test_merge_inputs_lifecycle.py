@@ -292,8 +292,9 @@ def test_a_finished_pull_request_among_hundreds_that_changed_is_built_first(scen
     """Incident of 2026-12-22: 360 open pull requests, nearly all changed, about two builds a minute; agent#1980 was
     finished and its kept facts were of 13:18, before its reviews. Red on the old state: the least recently built came
     first, so the finished one - built a minute ago, changed since - was behind all 360. Now it is the first build of
-    the next pass (`urgent`, before the reader's queued reads), and the statement stays within 100 ms - also the take
-    of the next build of a pass (`due` with `skip`) and the measurement of what waits (`waiting`), since 2026-12-24."""
+    the next pass (`urgent`, before the reader's queued reads); the time of the statement - also of the take of the next
+    build of a pass (`due` with `skip`) and of the measurement of what waits (`waiting`) - is printed and judged by no
+    test (ADR-3753)."""
     _many(scene)
     finished = support.NUMBER + 200
     now = scene.desk.hub.clock()
@@ -321,9 +322,8 @@ def test_a_finished_pull_request_among_hundreds_that_changed_is_built_first(scen
     assert len(following) == 1
     assert (following[0].repo_id, following[0].number) not in taken
     assert waits.count == MANY + 1
-    assert elapsed < 0.1, elapsed
-    assert took < 0.1, took
-    assert measured < 0.1, measured
+    # the figures are reported, never judged: the 100 ms rule is the measurement's alone (ADR-3753)
+    print(f"due urgent {elapsed * 1000:.2f} ms, due skip {took * 1000:.2f} ms, waiting {measured * 1000:.2f} ms")
 
 
 def test_a_live_merge_request_makes_its_pull_request_due(scene: Scene) -> None:

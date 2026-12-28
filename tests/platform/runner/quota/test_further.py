@@ -150,19 +150,32 @@ def test_the_logs_are_read_once_before_the_first_record_of_an_owner_is_judged(
     run(store_dsn, body)
 
 
-def test_a_refused_token_is_reported_unavailable_until_a_new_login(store_dsn: str) -> None:
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_refused_token_is_read_again_in_the_normal_rhythm(store_dsn: str, status: int) -> None:
+    """Production 2026-12-27: one refusal stopped the reading of a record for a day."""
+
     async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
         record = hub.add(further(), owner=ALICE)
         polls = poller(env, double)
-        double.queue(USAGE_PATH, 403, {"error": {"type": "permission_error"}})
-        await polls.tick(DESIRED, NOW)
-        [item] = await quota_items(env)
-        assert (item["subscription_id"], item["unavailable"]) == (record, True)
-        await polls.tick(DESIRED, NOW + 1000)  # listed again, same version: not polled
-        assert len(double.requests) == 1
-        hub.add(further(), owner=ALICE, version=2, record_id=record)
-        await polls.tick(DESIRED, NOW + 2000)
+        for at in (NOW, NOW + 900):
+            double.queue(USAGE_PATH, status, {"error": {"type": "permission_error"}})
+            await polls.tick(DESIRED, at)
+            await polls.tick(DESIRED, at + 899)  # not before its round
         assert len(double.requests) == 2
+        await polls.tick(DESIRED, NOW + 1800)  # the refusal has passed: it ends with the next reading
+        items = await quota_items(env)
+        assert [(item["subscription_id"], "windows" in item) for item in items] == [
+            (record, False),
+            (record, False),
+            (record, True),
+        ]
+        # refused again, then a new login: read at once
+        double.queue(USAGE_PATH, status, {})
+        await polls.tick(DESIRED, NOW + 2700)
+        hub.add(further(), owner=ALICE, version=2, record_id=record)
+        polls.listed.clear()
+        await polls.tick(DESIRED, NOW + 2730)
+        assert len(double.requests) == 5
 
     run(store_dsn, body)
 

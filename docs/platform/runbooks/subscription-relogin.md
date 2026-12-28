@@ -1,4 +1,4 @@
-# Logging a Claude subscription in again
+# Logging a subscription in again
 
 For the operator when a subscription of "My subscriptions" shows **Check needed** (`check_needed`), **Login needed**
 (`login_needed`) or **no data** ("keine Daten") instead of its quota.
@@ -10,6 +10,7 @@ Every own subscription that needs a login gets that command, whichever uses it h
 A need the measuring device reported wins over it, and it wins over the need of an unreadable reading.
 While such a subscription counts in the figure of its category (read, readable and verified by the hub), `subscriptions summary` names it among those "refused by the provider (a new login: …)".
 A refusal may also end by itself, without a login, when a reading or an answered request shows its current version works after the block, unless the block is confirmed (ADR-818 §6); a refusal that still holds after the next reading needs the login.
+The commands and the options are the same for the subscriptions of both providers; only section 2 differs, because the pages of the providers do (section 2a for ChatGPT).
 Placeholders: `<subscription_id>`,
 `<request_id>`, `<address>` (the address the subscription signs in with).
 
@@ -45,7 +46,8 @@ While the device's browser gets through, it needs no mailbox access and no passw
    the progress and then "logged in".
 3. **When the provider still refuses the device's browser** (the same check after the click, or no picture within a
    minute): **Sign in myself in my own browser**.
-   The row shows the authorization link; continue as in steps 1-7 of section 2 (sign out of claude.ai first, the
+   For a ChatGPT subscription the row shows the address and a one-time code; continue as in section 2a.
+   For a Claude subscription the row shows the authorization link; continue as in steps 1-7 of section 2 (sign out of claude.ai first, the
    address of the subscription, the sign-in mail from the subscription's own mailbox, Authorize, the code into the
    row).
    This needs someone who can read that mailbox: the device does not hand its sign-in mail to a person (the owner's
@@ -77,7 +79,9 @@ A check for humans on the way is answered with `subscriptions check --request <r
 (an agent's click is refused); one click on the box is enough.
 Otherwise take section 0 or the manual path (section 2).
 
-## 2. Manual login (works today)
+For a ChatGPT subscription the account must allow a login with a one-time code (section 2a, step 1); else the login ends its automatic part with the `reason` `device_code_off`.
+
+## 2. Manual login of a Claude subscription
 
 One subscription at a time: finish steps 1–8 for it before you start the next.
 A second login in the same browser
@@ -119,7 +123,7 @@ signs in with the account of the first.
    Authorize, copy the shown code and send it on stdin:
 
    ```sh
-   printf '%s' "$CODE" | agent-platform claude login --request <request_id> --code
+   printf '%s' "$CODE" | agent-platform subscriptions login --request <request_id> --code
    ```
 
 8. **Verify.**
@@ -134,6 +138,32 @@ signs in with the account of the first.
    (`subscriptions logout --id <subscription_id>`) and start again at step 1.
    Then sign out of claude.ai before the
    next subscription.
+
+## 2a. Manual login of a ChatGPT subscription
+
+The page works the other way round: the tool shows an address and a one-time code, the person enters the code there, and nothing comes back.
+
+1. **Allow the login with a code, once per account.**
+   The account's holder switches it on in the security settings of ChatGPT; for the account of a workspace its administrator allows it in the workspace's permissions.
+   Nobody else can do this step, the platform included.
+2. **Sign out of ChatGPT first**, or use a private window, so that the page does not take another account that is signed in.
+3. **Start the login.**
+
+   ```sh
+   agent-platform subscriptions login --id <subscription_id>
+   ```
+
+   Note `<request_id>`, the address and the code.
+4. **Confirm.**
+   Open the address, sign in with `<address>`, enter the code and approve.
+   Enter only a code you started yourself.
+5. **Follow it to the end.**
+
+   ```sh
+   agent-platform subscriptions login --request <request_id> --wait 120
+   ```
+
+6. **Verify** as in step 8 of section 2.
 
 ## 3. Read-only subscriptions (measure only)
 

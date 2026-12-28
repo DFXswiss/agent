@@ -455,7 +455,9 @@ class Step:
     why: str | None = None
     """Why a `refused` own subscription is no access, as the decision log names it (`Reader.logged`): `blocked` (its
     provider refused its current version, `limits.BLOCKED`) or `token` (its current version needs a login,
-    `NEEDS_LOGIN`); None for every other state."""
+    `NEEDS_LOGIN`); and why a `used_up` own subscription is: `refuses_model` (`REFUSES_MODEL`) when only its refusal
+    of the session's model uses it up (`own_step`), so the session's wait names the reason `model` as a subscription of
+    the organization's does (`Reader.former`); None for every other state."""
     shut: datetime | None = None
     """A `refused` own subscription the session's device could not use besides - it cannot open the record, or its
     runner refused it - is tried again there at this time: with nothing else free the session waits for it (`walk`) and
@@ -562,7 +564,7 @@ def walk(
 
 
 def outranks(rank: float | None, than: float | None) -> bool:
-    """A selection figure beats another (`product`): a measured one beats an unmeasured one, a higher one a lower
+    """A selection figure beats another (`product`): a measured one beats one without a figure, a higher one a lower
     one; an equal one does not - the tie goes by the order of the choice (`order_key`, the walk's order)."""
     return rank is not None and (than is None or rank > than)
 
@@ -847,7 +849,7 @@ def product(windows: Iterable[dict[str, Any]] | None, now: datetime, *, fable: b
     subscription as well - its 5-hour window and week whole, capped by the week of Fable -, as the Fable variant of
     "My subscriptions" counts it (`summary.for_fable`, `summary.window_product`); for any other session a week of
     Fable is no window of the figure. None without a reading and for one that reports none of these windows: such a
-    subscription is not measured and ranks after every measured one (`order_key`); among the unmeasured ones, and as
+    subscription is not measured and ranks after every measured one (`order_key`); among those without a figure, and as
     the fallback when nothing is measured, it stays eligible.
 
     A readable reading that reports one of the two windows and not the other is measured, the missing window whole
@@ -894,7 +896,10 @@ def _read_at(reading: Mapping[str, Any] | None) -> tuple[Sequence[dict[str, Any]
     return reading["windows"], parse_time(reading["fetched_at"])
 
 
-LOGIN_CAUSES = "n.cause IN ('token_expired', 'token_refused', 'renewal_failed') AND n.fetched_at >= c.updated_at"
+LOGIN_CAUSES = (
+    "n.cause IN ('token_expired', 'token_refused', 'renewal_failed', 'login_incomplete')"
+    " AND n.fetched_at >= c.updated_at"
+)
 """SQL over a need `n` and its record `c`: the record's current version needs a login (`NEEDS_LOGIN`)."""
 NEEDS_LOGIN = (
     "SELECT n.credential_id::text FROM hub.subscription_need n JOIN hub.credential c ON c.id = n.credential_id"
@@ -1711,7 +1716,11 @@ def facts_of(
         preference=row[4] if pinned is None else pinned.kind,
         # a further program's session runs what the device state names, never the owner's default model: a limit of a
         # refused model is kept under that name
-        model=row[5] if pinned is None or not pinned.further else programs.session_model(pinned.family, *row[26]),
+        model=(
+            row[5]
+            if pinned is None or not pinned.further
+            else programs.session_model(pinned.family, *row[26], kind=pinned.kind)
+        ),
         required=bool(row[6]),
         settings=Settings(own_to_dfx=row[7], operator_to_platform=row[8], consent=row[9]),
         platform_device=bool(row[10]),
@@ -1940,7 +1949,9 @@ def _own_state(facts: Facts, known: quotas.Known, model: str | None, *, opened: 
         # up besides for a time nobody knows
         return Step(REFUSED, until=retry, lasting=probe, probe=probe, why=why, shut=shut)
     if latest is not None:
-        return Step(USED_UP, until=retry, probe=probe)
+        # used up only because it refused the session's model: the wait names that reason, as a subscription of the
+        # organization that refuses the model does (`Reader.former`, `REASON_WHY`) - for both agent programs alike
+        return Step(USED_UP, until=retry, probe=probe, why=REFUSES_MODEL if release is None else None)
     # its selection figure, as the organization's subscriptions are ranked by it (`walk`, `_higher_pool`)
     fable = model is not None and quotas.model_family(model) == quotas.FABLE
     figures, read_at = _read_at(known.reading)
@@ -2204,6 +2215,9 @@ class Reader:
                 step = self.own_of(key, self.seen.get(kind)) or step
             # the time of the next try of an access used up for an unknown time is no release (`Step.probe`)
             why, until = STEP_WHY.get(step.state, moves.UNUSABLE), None if step.probe else step.until
+            if step.state == USED_UP and step.why == REFUSES_MODEL:
+                # an own subscription that refuses the session's model: the same reason as the organization's
+                why = moves.MODEL
         else:
             found = next((item for item in self.candidates if item.key == key), None)
             kind, until = OPERATOR, None if found is None else found.until
@@ -2240,9 +2254,9 @@ LOGGED = (
 
 
 def _text(candidate: Candidate) -> str:
-    """A candidate in the log line: `<key>=<rank>`, `<key>=unmeasured` or `<key>=<reason>`."""
+    """A candidate in the log line: `<key>=<rank>`, `<key>=unread` (no figure) or `<key>=<reason>`."""
     rank = candidate.rank
-    return f"{candidate.key}={candidate.reason or ('unmeasured' if rank is None else format(rank, '.1f'))}"
+    return f"{candidate.key}={candidate.reason or ('unread' if rank is None else format(rank, '.1f'))}"
 
 
 def applies(facts: Facts, order: Order) -> bool:
@@ -3052,7 +3066,8 @@ def _written(
     - A session that ran on an access before (`former`): another access label is a switch (`moves.switched`); a
       subscription of the organization that does not cover the session's model is `model_unavailable` while the
       session has to wait for one that does, and `renewed` when another subscription of the organization takes it
-      (`moves.stayed`, HOT-26)."""
+      (`moves.stayed`, HOT-26); so is the owner's own subscription that refuses the session's model, of either agent
+      program (`Step.why`, amendment of 2026-12-28)."""
     if not facts.obeys:
         return []
     until = None if order.kind is None else order.wait_until

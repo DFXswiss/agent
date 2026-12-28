@@ -45,6 +45,8 @@ from tests.platform.hub.credentials.test_device import (
 )
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.seeding import storing
+from tests.platform.hub.subscription_addresses import SEALED
+from tests.platform.hub.subscriptions.outcome_support import all_measured, seen
 from tests.platform.hub.subscriptions.test_org_owned import (
     _first_key,
     _key_epoch,
@@ -121,6 +123,7 @@ def test_an_admin_logs_the_organizations_subscription_in_on_any_device_of_its_ke
     refused = scene.admin.browser.post("/v1/device-requests", json={"envelope": envelope, "org_id": studio.org})
     assert (refused.status_code, refused.json()["error"]) == (403, "device_not_assigned")
     # every admin's list carries it, the sealed record itself
+    seen(studio.hub)
     listed = scene.admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()
     assert [(row["kind"], row["record"]) for row in listed["program_records"]] == [(KIND, renewed)]
     # the same request never writes another kind of the organization
@@ -295,6 +298,7 @@ def _own(studio: Studio, person: Any, body: Json | None = None) -> str:
     record = studio.desk.record(person, KIND, body=body or PROGRAM_LOGIN)
     stored = person.browser.put(f"/v1/me/credentials/{KIND}", json={"record": record, "expected_version": 0})
     assert stored.status_code == 200, stored.text
+    seen(studio.hub)
     return str(record["header"]["id"])
 
 
@@ -348,6 +352,7 @@ def test_the_person_moves_the_own_login_to_the_organization_without_a_new_login_
         (studio.org,)
     ]
     assert admin.browser.get(f"/v1/me/credentials/{KIND}").status_code == 404
+    seen(studio.hub)
     listed = admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()
     assert [(row["kind"], row["record"]) for row in listed["program_records"]] == [(KIND, moved)]
     # every holder of the organization's key reads it now
@@ -463,6 +468,7 @@ def test_the_moved_login_is_shown_as_a_subscription_of_the_organization(desk: An
         assert "program" not in shown
         assert not [item for item in _summary(person).values() if item["source"] == "program"]
         # the list of the page (`GET /v1/me/subscriptions`, `shared`) names it like the organization's other ones
+        seen(studio.hub)
         listed = person.browser.get("/v1/me/subscriptions").json()["shared"]
         [entry] = [item for item in listed if item["id"] == record_id]
         assert (entry["via"], entry["owner_id"]) == ({"pool": False, "orgs": [studio.org]}, studio.org)
@@ -569,6 +575,7 @@ def test_a_pending_move_of_the_login_takes_no_place_of_the_other_program(desk: A
                 " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, 'org', %s, false)",
                 (uuid7(), studio.org, "claude_subscription", b"x" * 28, b"s" * 64, now, now),
             )
+    seen(studio.hub)
     further = []
     for _ in range(2):
         record_id = uuid7()
@@ -1090,7 +1097,11 @@ def _author(connection: Any, person: Any) -> Any:
 
 def _put_item(studio: Studio, person: Any, job: str, record: Json, expected: int) -> Any:
     """`orgowned.put_item` of one record, as the route calls it."""
+    from agent_hub.credentials.given import Given  # noqa: PLC0415
     from agent_hub.subscriptions import orgowned  # noqa: PLC0415
+
+    epoch = record["header"]["epoch"]
+    given = Given((epoch, SEALED), ((studio.org, 1, SEALED),), needed=True)
 
     def put(connection: Any) -> Any:
         return orgowned.put_item(
@@ -1104,6 +1115,7 @@ def _put_item(studio: Studio, person: Any, job: str, record: Json, expected: int
             author=_author(connection, person),
             now=studio.hub.clock(),
             root_key=studio.hub.config.platform_root_key,
+            given=given,
         )
 
     return put
@@ -1855,6 +1867,7 @@ def _previous_hub_write(connection: Any, request_id: UUID, stored: tuple[Any, ..
     fresh = uuid7()
     marks = ", ".join(["%s"] * (len(stored) + 1))
     connection.execute(f"INSERT INTO hub.credential (id, {RECORD_COLUMNS}) VALUES ({marks})", (UUID(fresh), *stored))
+    all_measured(connection.execute)
     _previous_bind_record(connection, request_id, fresh)
 
 
@@ -2148,6 +2161,7 @@ def _further_program(studio: Studio) -> str:
             " updated_at, created_at, is_primary) VALUES (%s, %s, 'org', %s, 1, 1, 'h', %s, %s, now(), now(), false)",
             (UUID(header["id"]), UUID(studio.org), KIND, b"ct", bytes(64)),
         )
+    seen(studio.hub)
     return str(header["id"])
 
 

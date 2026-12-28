@@ -12,10 +12,11 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   `PUT /v1/device/contexts/{object}/chunks/{index}` (sealed chunks of a context checkpoint, 128 for one of 32 MiB; the
   commit writes `session.context_saved`, a quota refusal `session.context_refused`, ADR-072; the accepted
   chunks of a window are one generic row that names them all, `agent_hub.audit.pieces`),
-  `PUT /v1/subscriptions/{id}/addresses` (the sealed address of a subscription for the members of its organizations,
-  ADR-1892 section 6c: each write appends its rows to `hub.subscription_address` - its own record, append-only for the
-  writer, with the record, the organization, the epoch, the author and the time -, and every client that opens the
-  record writes it again where it is due),
+  `PUT /v1/subscriptions/{id}/addresses` and `PUT /v1/device/subscriptions/{id}/addresses` (the sealed address of
+  a subscription for the members of its organizations, ADR-1892 section 6c: each write
+  appends its rows to `hub.subscription_address` - its own record, append-only for the writer, with the record, the
+  organization, the epoch, the author and the time -, and the measuring device or a client that opens the record writes
+  it again where it is due),
   `POST /v1/orgs/{org}/credentials/rotations/{id}/records` (one part of the records of a rotation of an organization's
   key, sealed again and kept beside the stored ones; the end of the rotation writes `credential.rotate`, ADR-1882),
   `PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` (sealed chunks of a file attached to a prompt, up to
@@ -27,13 +28,17 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   trace, ADR-100 amendment of 2026-12-12), and
   `POST /v1/device/requests/{id}/release-review` (the central executor's question whether it may write the GitHub
   approval of a release, asked every few seconds while it waits; a permission is kept in `hub.release_review`, its
-  own record with every change in `hub.row_history`, and its outcome comes with the response, ADR-1821 section 7);
+  own record with every change in `hub.row_history`, and its outcome comes with the response, ADR-1821 section 7),
+  and `POST /v1/device/requests/{id}/person-act` (the same question before an act of a person on GitHub; the permission
+  is kept in `hub.person_act`, and the order and the outcome write `pr.person_act`, ADR-3726);
 * it only marks the caller: joining the community and its read position (`POST /v1/community/join`,
   `PUT /v1/community/read`, KOR-26), and the read time of direct messages (`PUT /v1/direct-messages/read`, ADR-1050;
   a send writes its own `direct_message.send` row); the posts, deletions, keys and moderation write their own
   `community.*` rows; the
   laptop bridge's long poll (`POST /v1/me/host/poll`, ADR-904 stage S4a), which marks the bridge seen about every 20
-  seconds while it runs - a request it takes writes its own `host.use` row;
+  seconds while it runs - a request it takes writes its own `host.use` row; and the number of the caller's own GitHub
+  account (`PUT /v1/me/github-account`, ADR-3726), kept in `hub.github_account` with every change in
+  `hub.row_history`;
 * it is anonymous UI health telemetry: `POST /v1/telemetry/ui` adds to daily counters that name nobody (ADR-086
   section 5); a row of its own would add nothing but a trace of the sender;
 * it is a GitHub webhook delivery: `POST /v1/github/webhooks` stores the verified delivery's routed fields in
@@ -124,10 +129,13 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("PUT", "/v1/device/contexts/{object}/chunks/{index}"),
         ("PUT", "/v1/workgroups/{wg}/attachments/{object}/chunks/{index}"),
         ("PUT", "/v1/subscriptions/{id}/addresses"),
+        ("PUT", "/v1/device/subscriptions/{id}/addresses"),
         ("POST", "/v1/orgs/{org}/credentials/rotations/{id}/records"),
         ("POST", "/v1/device/sessions/{session}/browser/live"),
         ("POST", "/v1/device/requests/{id}/picture"),
         ("POST", "/v1/device/requests/{id}/release-review"),
+        ("POST", "/v1/device/requests/{id}/person-act"),
+        ("PUT", "/v1/me/github-account"),
         ("POST", "/v1/telemetry/ui"),
         ("POST", "/v1/github/webhooks"),
         ("POST", "/v1/device/github-budgets"),

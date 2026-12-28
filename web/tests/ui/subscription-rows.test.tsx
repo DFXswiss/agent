@@ -34,7 +34,7 @@ const row = {
   changedAt: null,
   need: null,
   mailbox: false,
-  shared: { address: { status: 'found', email: 'shared@example.com' } },
+  shared: { address: 'shared@example.com' },
 } as unknown as SubscriptionRow;
 
 it('copies the ID of a shared one from its menu, also in a browser that refuses the clipboard', async () => {
@@ -92,16 +92,18 @@ async function olderHub(answer: () => unknown, shared: (org: string) => readonly
 
 it.each(STATES)('lists shared ones alone while the figures of an older hub are $state', async ({ answer }) => {
   const id = (n: number) => `0190f000-0000-7000-8000-00000000091${n}`;
-  const item = (n: number, orgs: readonly string[], extra: Record<string, unknown> = {}) => ({
+  const item = (org: string, n: number, orgs: readonly string[], extra: Record<string, unknown> = {}) => ({
     id: id(n),
     via: { pool: orgs.length === 0, orgs },
+    // a row without an address is no row (ADR-1892 section 6e); this one does not open here and names the reason
+    address: { sealed: { org_id: org, epoch: 1, sealed: 'not-opening-here' } },
     reading: null,
     ...extra,
   });
   const { show } = await olderHub(answer, (org) => [
-    item(1, []),
-    item(3, [org]),
-    item(2, [org], { provider: 'openai' }),
+    item(org, 1, []),
+    item(org, 3, [org]),
+    item(org, 2, [org], { provider: 'openai' }),
   ]);
   show();
   const rows = () => screen.queryAllByTestId('subscriptions.unfigured');

@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from agent_platform import cli, creds, devicereq
-from agent_platform.devicereq import PROGRAM_LOGIN, PROGRAM_LOGIN_PURPOSE
+from agent_platform.devicereq import PROGRAM_LOGIN, PROGRAM_LOGIN_PURPOSE, PROGRAM_PARALLEL
 from agent_platform.errors import PlatformError
 
 ORG = "0193002d-0000-7000-8000-000000000042"
@@ -34,10 +34,8 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any, Any]]:
         assert (device, purpose, assign, feature) == (None, PROGRAM_LOGIN_PURPOSE, True, None)
         return DEVICE, ("kem", "sig"), [purpose]
 
-    def submit(
-        _account: Any, target: Any, kind: str, body: Any, *, org: Any = None, slot: Any = None
-    ) -> dict[str, Any]:
-        assert slot is None  # `program login` names no subscription: every device takes it
+    def submit(_account: Any, target: Any, kind: str, body: Any, *, org: Any = None) -> dict[str, Any]:
+        # no `slot`: `program login` names no subscription, so every device takes it
         found.append((kind, body, org))
         return {"id": "r1", "kind": kind, "device": target[0], "keys": target[1]}
 
@@ -129,6 +127,47 @@ def test_an_admin_logs_the_organizations_subscription_in(sent: list[tuple[str, A
     assert _run("--org", ORG, "--wait", "5", account=SimpleNamespace(call=call))["step"] == "done"
     assert sent == [(PROGRAM_LOGIN, {"kind": creds.PROGRAM_KIND, "owner": ORG}, ORG)]
     assert read == [("GET", listed), ("GET", "/v1/device-requests/r1")]
+
+
+@pytest.mark.parametrize("org", [ORG, None])
+def test_the_automatic_login_of_the_primary_record_goes_to_a_device_that_takes_options(
+    sent: list[tuple[str, Any, Any]], monkeypatch: pytest.MonkeyPatch, org: str | None
+) -> None:
+    """`program login --mode automatic`, as `claude login --mode automatic` (the owner's order of 2026-12-27)."""
+    asked: list[str] = []
+
+    def chosen(*args: Any, **_options: Any) -> tuple[str, Any, list[str]]:
+        asked.append(args[-1])
+        return DEVICE, ("kem", "sig"), [args[-1]]
+
+    monkeypatch.setattr(creds, "org_serving_device", chosen)
+    monkeypatch.setattr(creds, "serving_device", chosen)
+    older = SimpleNamespace(call=lambda _method, _path: {})
+    argv = () if org is None else ("--org", org)
+    assert _run("--mode", "automatic", *argv, account=older)["step"] == "done"
+    owner = {} if org is None else {"owner": org}
+    root = {"kind": creds.PROGRAM_KIND, "mode": "automatic", "extended": True, **owner}
+    assert sent == [(PROGRAM_LOGIN, root, org)]
+    assert asked == [PROGRAM_PARALLEL]
+
+
+def test_a_check_for_humans_of_the_automatic_login_is_named_without_its_picture(
+    sent: list[tuple[str, Any, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The device waits for the person (`extended`), so the call ends at the check and names its command."""
+    waited: list[frozenset[str]] = []
+
+    def wait(_account: Any, _prepared: Any, _wait: Any, steps: frozenset[str]) -> dict[str, Any]:
+        waited.append(steps)
+        return {"step": "verify", "frame": 3, "image": {"data": "picture"}}
+
+    monkeypatch.setattr(creds, "wait", wait)
+    monkeypatch.setattr(creds, "serving_device", lambda *_args, **_options: (DEVICE, ("kem", "sig"), []))
+    found = _run("--mode", "automatic")
+    assert "verify" in waited[0]
+    assert (found["step"], found["frame"], "image" in found) == ("verify", 3, False)
+    assert "subscriptions check --request r1 --out frame.jpg" in found["next"]
+    assert len(sent) == 1
 
 
 def test_without_the_organization_the_login_stays_the_owners_own(sent: list[tuple[str, Any, Any]]) -> None:

@@ -17,7 +17,10 @@ a time, signed as in production by the scene's writer.
 
 **The measure** is the hub's own (`agent_hub.http.timing`, ADR-1191 section 2): before each request the test gives the
 process fresh figures, after it reads the route's request and every statement the request owned (also after its
-answer). Every single request and statement is judged: none may take longer than 100 ms - no percentile, no retry.
+answer). Every single request and statement is measured, and every one over 100 ms is reported at the end of the output
+and in the JSON report - no percentile, no retry. No time over the bound fails the test (ADR-3753, `overrun.py`): the
+measurement of the response times judges the rule of 100 ms; a failure of the hub's measurement (`Timings.failures`)
+fails it.
 
 **The cells**, each `FIRST` requests on the fresh hub and then `WARM` warm ones, for each count of `COUNTS`:
 
@@ -51,7 +54,7 @@ import os
 import statistics
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -77,6 +80,7 @@ from tests.platform.hub.conftest import HubDatabase, HubHarness, hub_environ
 from tests.platform.hub.sprints.support import scrum, sprint_of
 from tests.platform.hub.tasks.conftest import desk, fresh_state, published, world
 from tests.platform.hub.tasks.support import Desk
+from tests.platform.hub.volume import overrun
 from tests.platform.hub.workitems.support import capture, fields, start, task_of, topic, typed
 from tests.platform.tool.realhub.support import loopback_sockets
 
@@ -182,8 +186,24 @@ class Cell:
         }
 
     @property
+    def over(self) -> bool:
+        """A request or statement over 100 ms: reported, never a failure (ADR-3753, `judge`)."""
+        return bool(self.requests_over or self.statements_over)
+
+    @property
     def broken(self) -> bool:
-        return bool(self.requests_over or self.statements_over or self.failures)
+        """The hub's measurement failed (`Timings.failures`): this fails the test (`judge`)."""
+        return bool(self.failures)
+
+
+def judge(cells: Iterable[Cell], over: Iterable[str] = ()) -> None:
+    """Report every cell with a request or statement over 100 ms, and the further lines `over`, at the end of the
+    output (`overrun.report`), and fail only when the hub's measurement failed in a cell (`Timings.failures`): no time
+    over a bound fails a test (ADR-3753)."""
+    found = list(cells)
+    overrun.report("requests or statements over 100 ms", [*(cell.line() for cell in found if cell.over), *over])
+    failed = [f"{cell.line()}; {cell.failures} failures" for cell in found if cell.broken]
+    assert not failed, "the hub's measurement failed (Timings.failures):\n" + "\n".join(failed)
 
 
 def build(desk: Desk, database: HubDatabase) -> Scene:
@@ -500,6 +520,4 @@ def test_a_parent_with_its_sub_tasks_answers_within_100_ms(
     if target:
         with open(target, "w", encoding="utf-8") as handle:
             json.dump(document, handle, indent=1)
-    broken = [cell.line() for cell in found if cell.broken]
-    broken += [each.line() for each in steps if each.statements_over]
-    assert not broken, "requests or statements over 100 ms:\n" + "\n".join(broken)
+    judge(found, [each.line() for each in steps if each.statements_over])

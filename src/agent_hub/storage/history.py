@@ -138,7 +138,7 @@ _OWN_TEXT_KINDS = (
 )
 """The credential kinds that are the user's own text, no secret: their history keeps the sealed text
 (`credential`)."""
-CREDENTIAL_UPDATES = ("ct,record_digest", _OWN_TEXT_KINDS.replace("'", "").replace(" ", ""))
+CREDENTIAL_UPDATES = ("address,ct,record_digest", _OWN_TEXT_KINDS.replace("'", "").replace(" ", ""))
 """The arguments of `hub.keep_credential_updates()`, the history of every updated credential record of another kind: the
 excluded columns, and the kinds it leaves to `credential_history_rules`. It runs once per statement, since the end of a
 rotation updates up to 422 records in one (ADR-1191, migration `20261227125214_credential_update_history`)."""
@@ -253,6 +253,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "subscription_use": (Kept(OWNER, ("credential_id",)),),
         "subscription_account": (Kept(OWNER, ("credential_id",), watched=("account_ref", "source")),),
         "subscription_need": (Kept(OWNER, ("credential_id",), watched=("cause", "blocker", "device_id")),),
+        "subscription_failure": (Kept(OWNER, ("credential_id",), watched=("cause", "device_id")),),
         # tokens per person and slot: an update only adds to the counters, so it keeps only a changed attribution
         "subscription_usage": (
             Kept(OWNER, ("credential_id", "slot", "user_id", "session_id"), watched=("owner_id", "org_id")),
@@ -354,7 +355,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             Kept(
                 (("owner", "owner_id"),),
                 ("id",),
-                excluded=("ct", "record_digest"),
+                excluded=("address", "ct", "record_digest"),
                 events="DELETE",
                 when=f"OLD.kind NOT IN ({_OWN_TEXT_KINDS})",
                 timing="BEFORE",
@@ -822,6 +823,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the GitHub approval a release approval ordered (20261224102037_release_review): its outcome is set once,
         # `written_at` with every write the hub lets the central executor make
         "release_review": (Kept(WG, ("release_id",)),),
+        # the acts of a person on GitHub (20261228123000_person_acts): the write and the outcome are set once each; the
+        # account when the person names another or an executor confirms it; the read time of a right alone keeps nothing
+        "person_act": (Kept(ORG, ("id",)),),
+        "github_account": (Kept(_user(), ("user_id",)),),
+        "github_right": (Kept(ORG, ("repo_id", "account_id"), bumped=("read_at",)),),
         # the canary task of a release request (ADR-1821 section 13, 20261224114757_release_canary): bound once and
         # ended once, never deleted; the job `release.facts` overwrites the branch head it read, whose read time alone
         # keeps nothing
@@ -1296,6 +1302,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the changes of the operations' numbers the triggers of hub.operation insert, deleted when the job"
             " analysis.operation_counts folds them into operation_count; every operation is in hub.operation",
+        ),
+        "core_pull_next": (
+            "3c",
+            "what happens next on an open pull request, replaced when the job coordinator.next_steps works out another"
+            " answer (coordinator.nextstore, 20261228113748_core_pull_next); derived from tables that keep their"
+            " own history",
         ),
         "fleet_answer": (
             "3c",

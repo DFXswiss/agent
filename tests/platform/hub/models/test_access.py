@@ -36,6 +36,7 @@ from tests.platform.hub.models.support import Keys, own_limit, own_order, own_re
 from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions, _subscription
 from tests.platform.hub.orgs.support import REGISTERED, Actor, OrgDraft, new_id
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.usage.support import window
 
 CATALOG = json.loads(TEST_MODEL_CATALOG.read_text(encoding="utf-8"))
@@ -488,6 +489,7 @@ def _further(
         keys.hub.clock(),
         keys.hub.clock(),
     )
+    seen(keys.hub)
     orgs = [keys.org] if orgs is None else orgs
     if pool or orgs:  # a record released to nobody has no row, as `store.set_use` keeps it
         keys.execute(
@@ -594,6 +596,7 @@ def org_credential(
         at,
         at,
     )
+    seen(keys.hub)
     return record
 
 
@@ -753,7 +756,7 @@ def test_the_subscription_with_the_most_free_quota_wins(keys: Keys, caplog: pyte
     assert (found[never]["free"], found[never]["measured_at"], found[never]["rank"]) == (None, None, None)
     # the log line of the decision, next to `scheduler.placed`
     [line] = [record.getMessage() for record in caplog.records if "access.chosen" in record.getMessage()]
-    texts = {low: "40.0", high: "90.0", tie: "90.0", never: "unmeasured"}
+    texts = {low: "40.0", high: "90.0", tie: "90.0", never: "unread"}
     assert line == (
         f"access.chosen session={session} device={keys.device.id} trigger=start seq=1 kind=subscription source=shared"
         f" key={best} wait=- reason=- applied=no candidates=" + ",".join(f"{key}={texts[key]}" for key in sorted(texts))

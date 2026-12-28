@@ -1,19 +1,28 @@
-"""The platform's own login of a subscription with a mailbox (05-runner.md section 11.7; 2026-12-01:
+"""The platform's own login of a subscription with a mailbox, alike for both agent programs (05-runner.md section
+11.7; 2026-12-01:
 "Abos mit hinterlegtem Postfach erneuert sie automatisch").
 
-The device that measures the owner (`quota.further.FurtherPoller`) logs a subscription in again by itself,
+The device that measures the owner (`quota.further.FurtherPoller`; `quota.program_renewal.ProgramRenewer` for the
+second program's records) logs a subscription in again by itself,
 without a request and without a person, when it is not measurable or will not be soon (`quota.need`) and the platform
 can sign in: the record holds its own mailbox (KOR-73, ADR-100 section 1), else the owner holds the single mailbox of
-section 11.3. That one signs in to a subscription that serves the owner's own sessions only when the record names its
-address: such a login often names none, and the single mailbox may be of another account. `login(context, item)` runs
-the full login of section 11.6 (`SUBSCRIPTION_LOGIN_ARGV`, `--email` with the address the record or the mailbox names)
-and drives the provider's pages with the mailbox automation (`login.automation`) in the login's own sandbox, as an
-`automatic` `claude.login` would:
+section 11.3. `login(context, item)` runs the full login of section 11.6 (`SUBSCRIPTION_LOGIN_ARGV`, `--email` with
+the address the record or the mailbox names) and drives the provider's pages with the mailbox automation
+(`login.automation`) in the login's own sandbox, as an `automatic` `claude.login` would. A record of the second program
+runs that program's login (`program_login.ProgramLogin`) and has it confirmed (`automation.confirm`), as an `automatic`
+`program.login` would:
 
 - the code goes to the program at once; the login it stored is written as the record's next version
   (`credentials.subscriptions.store_login` without a request: the measuring device may write the record, ADR-092
-  section 2) - name, note, use and mailbox stay, `relogin` goes; a login for which the program reports no address
-  or another address than the one the login signed in with is not written (`token_invalid`, `full_login.read_login`);
+  section 2; `program_records.store_login` for the second program) - name, note, use and mailbox stay, `relogin` goes;
+  a login for which the program reports no address
+  or another address than the one the login signed in with is not written (`token_invalid`, `full_login.read_login`,
+  `ProgramLogin.finish`), and neither is one of another account than the record's former login
+  (`program_account.other_account`, compared with the record as it stands when the login is stored); the address is
+  sealed beside the record in the same request (`credentials.addresses`, ADR-1892 section 6e);
+- the address is the one the record or its token names (`program_account.address_of`). Where neither does and the
+  record had a login, only the record's own mailbox may sign it in: the owner's single one could be another account's,
+  so nothing starts (`mailbox_missing`) and a person logs it in;
 - a check for humans is never answered here: the login gives up at once (`human_check`) and the owner is asked
   (`quota.need`); the owner's own next login (`claude.login`, `extended`) starts a new check and shows it;
 - any other failure (`LOGIN_AUTOMATION` off, no sandbox, a page that is not as expected, no mail in time, the program
@@ -26,19 +35,25 @@ token, code, URL, address or password. The temporary directory and the sandbox a
 from __future__ import annotations
 
 import time
+from collections.abc import Awaitable, Callable
+from functools import partial
+from pathlib import Path
 from typing import Any
 
-from agent_runner.credentials import cache, subscriptions
+from agent_runner import config as runner_config
+from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.crypto.ids import uuid7
 from agent_runner.login import automation
-from agent_runner.login.automation import AutomationFailed, Plan, mailbox_fields
+from agent_runner.login.automation import AutomationFailed, DeviceCode, Plan, mailbox_fields
 from agent_runner.login.pages import Page
+from agent_runner.login.program_login import ProgramLogin
 from agent_runner.login.relay import LoginFailed, LoginSession, options
 from agent_runner.login.requests import _sandbox
 from agent_runner.login.sandbox import Sandbox, SandboxError
-from agent_runner.model import provision
+from agent_runner.quota import program_account
+from agent_runner.subscription_kinds import BY_KIND
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 RENEWED, HUMAN_CHECK, LOGIN_FAILED, MAILBOX_MISSING = "renewed", "human_check", "login_failed", "mailbox_missing"
@@ -60,16 +75,17 @@ def _line(context: Any, text: str) -> None:
 
 async def mailbox_of(context: Any, item: Subscription) -> Plan | None:
     """The mailbox the login signs in with and the address (the record's own, else the mailbox's); None without a
-    mailbox. `CredentialUnavailable` when the record does not open."""
+    mailbox, also when the owner's single one is the only one and nobody knows which account the record's former login
+    was of (module docstring). `CredentialUnavailable` when the record does not open."""
     async with subscriptions.opened(context, item) as body:
         box = body.get("mailbox")
         own = mailbox_fields(box) if isinstance(box, dict) else None
-        email = body.get("email")
-        serves_own = not provision.further(item.kind, body)
-    hint = email if isinstance(email, str) and automation.EMAIL_RE.fullmatch(email) else None
-    if own is None and hint is None and serves_own:
-        return None  # nothing says that the owner's mailbox is of this account (module docstring)
+        email = program_account.address_of(body)
+        login = program_account.was_logged_in(body)
+    hint = email if email is not None and automation.EMAIL_RE.fullmatch(email) else None
     if own is None:
+        if hint is None and login:
+            return None
         try:
             async with cache.opened(context, item.owner, "mailbox") as single:
                 own = mailbox_fields(single)
@@ -108,50 +124,94 @@ async def login(context: Any, item: Subscription) -> str:
     return RENEWED if outcome == RENEWED else HUMAN_CHECK if outcome == HUMAN_CHECK else LOGIN_FAILED
 
 
-async def _run(context: Any, item: Subscription, plan: Plan) -> str:
-    """The login itself; `renewed` or the short reason of its failure."""
-    job, opts, config = Job(context, item.owner), options(context), context.config
+async def _drive(
+    context: Any,
+    item: Subscription,
+    job: Job,
+    drive: Callable[..., Awaitable[str]],
+    *,
+    url: str,
+    plan: Plan,
+    workdir: Path,
+) -> str:
+    """Run `drive` (`automation.authorize` or `automation.confirm`) in the login's own sandbox."""
+    opts = options(context)
+    try:
+        sandbox = await _sandbox(job, url, workdir, opts)
+    except SandboxError as error:
+        raise AutomationFailed(error.reason) from None
+    try:
+        return await drive(
+            url,
+            plan,
+            sandbox=sandbox,
+            opts=opts,
+            progress=_quiet,
+            human=_refuse,
+            budget=opts.mail_wait,
+            clock=time.time,
+        )
+    finally:
+        try:
+            await sandbox.close()
+        except Exception as error:  # a failed teardown is logged and swept (VMs), never the end of the login
+            _line(context, f"sandbox_close_failed id={item.id} error={type(error).__name__}")
+
+
+async def _first(context: Any, item: Subscription, job: Job, plan: Plan) -> None:
+    """The login of a record of the first program, stored as its next version."""
+    opts, config = options(context), context.config
     argv = (*config.subscription_login_argv, "--email", plan.email)
     session = LoginSession(config.tmp_dir, job.id, argv, context.host.env.get("PATH", ""), full=True)
-    _line(context, f"started id={item.id}")
     try:
         url = await session.start(opts)
-        try:
-            sandbox = await _sandbox(job, url, session.workdir, opts)
-        except SandboxError as error:
-            return error.reason
-        try:
-            code = await automation.authorize(
-                url,
-                plan,
-                sandbox=sandbox,
-                opts=opts,
-                progress=_quiet,
-                human=_refuse,
-                budget=opts.mail_wait,
-                clock=time.time,
-            )
-        finally:
-            try:
-                await sandbox.close()
-            except Exception as error:  # a failed teardown is logged and swept (VMs), never the end of the login
-                _line(context, f"sandbox_close_failed id={item.id} error={type(error).__name__}")
+        code = await _drive(context, item, job, automation.authorize, url=url, plan=plan, workdir=session.workdir)
         done = await session.finish_full(code, opts, plan.email)
         fields = done.body()
         try:
-            await subscriptions.store_login(context, item.owner, item.id, fields, None)
+            await subscriptions.store_login(context, item.owner, item.id, fields, None, same_account=True)
         finally:
             fields.clear()
+    finally:
+        session.close()
+
+
+async def _second(context: Any, item: Subscription, job: Job, plan: Plan) -> None:
+    """The login of a record of the second program, stored as its next version."""
+    opts = options(context)
+    argv = runner_config.PROGRAM_LOGIN_ARGV  # fixed in the code, no device setting
+    login = ProgramLogin(context.config.tmp_dir, job.id, argv, context.host.env.get("PATH", ""))
+    try:
+        url, code = await login.start(opts.url_wait)
+        confirm = partial(automation.confirm, device=DeviceCode(code, login.ended))
+        await _drive(context, item, job, confirm, url=url, plan=plan, workdir=login.workdir)
+        fields = await login.finish(opts.token_wait, time.time(), plan.email)
+        try:
+            await program_records.store_login(context, item.owner, item.id, fields, None, same_account=True)
+        finally:
+            fields.clear()
+    finally:
+        login.close()
+
+
+LOGINS = {"claude": _first, "openai": _second}
+"""The login of a record per provider family (`agent_runner.subscription_kinds`)."""
+
+
+async def _run(context: Any, item: Subscription, plan: Plan) -> str:
+    """The login itself; `renewed` or the short reason of its failure."""
+    job = Job(context, item.owner)
+    _line(context, f"started id={item.id}")
+    try:
+        await LOGINS[BY_KIND[item.kind].family](context, item, job, plan)
     except AutomationFailed as failed:
         return failed.answer
     except LoginFailed as failed:
         return failed.code
     except CredentialUnavailable as exc:
-        return f"store_{exc.reason}"
+        return "token_invalid" if exc.code == subscriptions.OTHER_ACCOUNT else f"store_{exc.reason}"
     except (HubRefusal, HubTransportError) as exc:
         return f"store_{type(exc).__name__}"
-    finally:
-        session.close()
     from agent_runner.quota import after_login  # noqa: PLC0415 - the quota task imports this area
 
     after_login.soon(context, item.owner)

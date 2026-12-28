@@ -29,13 +29,20 @@ from agent_runner.sessions.records import time_text
 
 from ..held import no_frame_kept
 from .identity_kit import ORG_A
-from .kit import ALICE, BOB, WALL, Env, Stored, kit_env, make_record
+from .kit import ALICE, BOB, WALL, Env, Stored, kit_env, make_record, opened_addresses
 from .subscription_kit import PROGRAM_KIND, SubscriptionHub, subscription_body
 
 Body = Callable[[Env, SubscriptionHub], Awaitable[None]]
 DESIRED = {"subscriptions": {"api": program_records.API}}
 PERSONAL = {"subscriptions": {"api": program_records.PERSONAL_API}}
 """The desired state of a hub that lists a person's further records of the second program."""
+MAILBOX = {
+    "imap_host": "imap.example.test",
+    "imap_port": 993,
+    "imap_user": "team@example.test",
+    "imap_password": "mailbox-password",
+    "email": "team@example.test",
+}
 
 
 def login(token: str, **extra: Any) -> dict[str, Any]:
@@ -45,6 +52,7 @@ def login(token: str, **extra: Any) -> dict[str, Any]:
         "account_id": f"account-{token}",
         "expires_at": time_text(WALL + 86_400),
         "kind": "oauth_login",
+        "email": f"{token}@example.com",
         **extra,
     }
 
@@ -457,17 +465,28 @@ def test_the_list_is_read_only_from_a_hub_that_knows_it_for_the_owner(store_dsn:
 def test_a_login_by_id_writes_exactly_that_record(store_dsn: str) -> None:
     async def body(env: Env, hub: SubscriptionHub) -> None:
         first, second, _third = three(hub)
-        before = login("two", name="Team two", note="Kept", email="a@example.com")
+        before = login("two", name="Team two", note="Kept", email="a@example.com", mailbox=MAILBOX)
         hub.add(before, owner=ORG_A, kind=PROGRAM_KIND, version=2, record_id=second)
         request = org_request(env)
         fresh = login("fresh", account_id="account-two")
+        del fresh["email"]  # the token names no address: the record's stays, as the account is the same one
         assert await program_records.store_login(env.context, ORG_A, second, fresh, request) == 3
-        assert hub.opened(second) == {**fresh, "name": "Team two", "note": "Kept", "email": "a@example.com"}
+        assert hub.opened(second) == {
+            **fresh,
+            "name": "Team two",
+            "note": "Kept",
+            "email": "a@example.com",
+            "mailbox": MAILBOX,
+        }
         assert hub.served[first].record["header"]["version"] == 1
-        # another account: its address goes; a named field wins
+        assert opened_addresses(hub.puts[-1]) == ("a@example.com", {ORG_A: "a@example.com"})
+        # another account: the former address is not its own, and without one nothing is stored; a named field wins
         other = login("other", name="Renamed")
+        with pytest.raises(CredentialUnavailable, match="no_address"):
+            await program_records.store_login(env.context, ORG_A, second, {**other, "email": None}, request)
+        assert (len(hub.puts), hub.served[second].record["header"]["version"]) == (1, 3)
         assert await program_records.store_login(env.context, ORG_A, second, other, request) == 4
-        assert hub.opened(second) == {**other, "note": "Kept"}
+        assert hub.opened(second) == {**other, "note": "Kept", "mailbox": MAILBOX}
         # a record that does not exist yet
         created = uuid7()
         new = login("new", name="New")
@@ -498,6 +517,64 @@ def test_a_login_of_the_unnamed_record_goes_through_the_form_every_hub_takes(sto
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("owner", [ALICE, ORG_A])
+@pytest.mark.parametrize("primary", [True, False])
+def test_the_platforms_own_login_is_written_without_a_request(store_dsn: str, owner: str, primary: bool) -> None:
+    """`login.unattended`: only the device that renews the owner's records writes one without a request; name, note, use
+    and mailbox stay, the mark `relogin` goes."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        use = {"pool": False, "orgs": [ORG_A]}
+        refused = {"account_id": "account-one", "kind": "oauth_login", "relogin": "renewal_refused"}
+        kept = {"name": "Seat", "note": "Kept", "use": use, "mailbox": MAILBOX}
+        record = hub.add({**refused, **kept}, owner=owner, kind=PROGRAM_KIND, primary=primary)
+        fresh = login("fresh", email="team@example.test")
+        env.hub.renewers.discard(owner)
+        with pytest.raises(CredentialUnavailable):
+            await program_records.store_login(env.context, owner, record, fresh, None)
+        assert hub.served[record].record["header"]["version"] == 1
+        env.hub.renewers.add(owner)
+        assert await program_records.store_login(env.context, owner, record, fresh, None) == 2
+        assert hub.opened(record) == {**fresh, **kept}
+        assert hub.served[record].primary is primary
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("owner", [ALICE, ORG_A])
+@pytest.mark.parametrize("primary", [True, False])
+def test_the_platforms_own_login_never_replaces_another_account(store_dsn: str, owner: str, primary: bool) -> None:
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        env.hub.renewers.add(owner)
+        record = hub.add(login("one"), owner=owner, kind=PROGRAM_KIND, primary=primary)
+        other = login("other", email="one@example.com")
+        with pytest.raises(CredentialUnavailable) as caught:
+            await program_records.store_login(env.context, owner, record, other, None, same_account=True)
+        assert (caught.value.reason, caught.value.code) == ("refused", subscriptions.OTHER_ACCOUNT)
+        assert hub.served[record].record["header"]["version"] == 1
+        same = login("fresh", account_id="account-one", email="one@example.com")
+        assert await program_records.store_login(env.context, owner, record, same, None, same_account=True) == 2
+
+    run(store_dsn, body)
+
+
+def test_an_unreadable_primary_record_is_replaced_only_by_a_person(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        own = hub.add(login("one"), owner=ALICE, kind=PROGRAM_KIND, primary=True)
+        stored = env.hub.records[(ALICE, PROGRAM_KIND)]
+        stored["ct"] = "A" * len(stored["ct"])
+        request = uuid7()
+        env.hub.stored_requests[request] = Stored({"header": {"id": request, "user": ALICE, "follows": ""}})
+        fresh = login("fresh")
+        with pytest.raises(CredentialUnavailable) as caught:
+            await program_records.store_login(env.context, ALICE, None, fresh, request, same_account=True)
+        assert caught.value.reason == "invalid"
+        assert await program_records.store_login(env.context, ALICE, None, fresh, request) == 2
+        assert hub.opened(own) == fresh
+
+    run(store_dsn, body)
+
+
 def test_the_first_login_of_an_organization_and_a_persons_login_are_as_before(store_dsn: str) -> None:
     async def body(env: Env, hub: SubscriptionHub) -> None:
         assert await program_records.store_login(env.context, ORG_A, None, login("one"), org_request(env)) == 1
@@ -507,6 +584,11 @@ def test_the_first_login_of_an_organization_and_a_persons_login_are_as_before(st
         env.hub.stored_requests[own] = Stored({"header": {"id": own, "user": ALICE, "follows": ""}})
         assert await program_records.store_login(env.context, ALICE, None, login("own"), own) == 1
         assert await by_id(env, ALICE) == []
+        # each write carries its address: for its owner, and for the members of the organization that owns it
+        assert [opened_addresses(body) for body in env.hub.writes] == [
+            ("one@example.com", {ORG_A: "one@example.com"}),
+            ("own@example.com", {}),
+        ]
         async with cache.opened(env.context, ALICE, PROGRAM_KIND) as opened:
             assert opened["token"] == "own"
 

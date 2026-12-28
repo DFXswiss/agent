@@ -1,9 +1,9 @@
 // The execution device of a device request of the credentials section (06-web.md section 8.2): the same choice as the
 // GitHub connect (`connectDevices`: automatic assignment of a fresh org first, devices the verified logs confirm, the
 // online one of the default workgroup preselected, offline ones disabled), then `onPick` with the chosen device.
-// `children` adds controls to the choice (the login mode). `load` replaces that choice (the Claude login: only devices
-// that can run it, `plainLoginDevices`); its `cause` names why there is none (`login_cli_missing`, `device_outdated`; none:
-// no device is online).
+// `children` adds controls to the choice (the login mode); `ready` false keeps the start off until they are filled.
+// `load` replaces that choice (the Claude login: only devices that can run it, `plainLoginDevices`); its
+// `cause` names why there is none (`login_cli_missing`, `device_outdated`; none: no device is online).
 import { type ReactNode, useEffect, useState } from 'react';
 import { connectDevices, type DeviceChoice } from '../../../../core/github/connection';
 import { requestErrorCode } from '../../../../core/requests/client';
@@ -36,12 +36,14 @@ export function DevicePicker({
   startLabel,
   onPick,
   children,
+  ready = true,
   load = connectDevices,
 }: {
   readonly testId: string;
   readonly startLabel: string;
   readonly onPick: (device: string) => void;
   readonly children?: ReactNode;
+  readonly ready?: boolean;
   readonly load?: (context: TasksContext) => Promise<DeviceOffer>;
 }) {
   const { app } = useAppEnv();
@@ -110,7 +112,13 @@ export function DevicePicker({
         testId={`${testId}.devices.select`}
       />
       {children}
-      <button type="button" className={PRIMARY} onClick={() => onPick(phase.selected)} data-testid={`${testId}.start`}>
+      <button
+        type="button"
+        className={PRIMARY}
+        disabled={!ready}
+        onClick={() => onPick(phase.selected)}
+        data-testid={`${testId}.start`}
+      >
         {startLabel}
       </button>
     </div>

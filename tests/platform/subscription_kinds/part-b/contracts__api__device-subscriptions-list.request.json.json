@@ -1,0 +1,7 @@
+{
+  "source": "contracts/api/device-subscriptions-list.request.json",
+  "why": "The list without a kind means the records of one kind.",
+  "found": {
+    "kind": 1
+  }
+}

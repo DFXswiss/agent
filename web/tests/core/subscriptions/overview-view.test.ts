@@ -8,6 +8,7 @@ import {
   inOrder,
   leastFreeFirst,
   LIST_ORDERS,
+  measurementFailed,
   movedToList,
   rowAction,
   rowState,
@@ -90,7 +91,7 @@ function page() {
     usable('checked', 30),
     // as the hub sends one the provider refused before any reading: no reading (so no used-up window), not usable
     // without a release, the figure 0 % (`account_free` of an exhausted one), but no part of the headline
-    // ("unmeasured") and never held
+    // ("failed") and never held
     account('refused', { state: 'exhausted', release: null, figure: figure(0, false, null) }),
     // the platform renews a login that ends soon; its reading is usable
     usable('renewed', 50),
@@ -105,7 +106,7 @@ function page() {
     keys.map((key) => {
       const found = subs.find((sub) => sub.key === key)!;
       if (found.verdict !== 'verified') return part(key, null, 'unverifiable');
-      if (found.measured_at === null) return part(key, null, 'unmeasured');
+      if (found.measured_at === null) return part(key, null, 'failed');
       const share = (found.figure as { free_percent: number } | null)?.free_percent ?? null;
       return share === null ? part(key, null, 'no-figure') : part(key, share);
     });
@@ -185,11 +186,44 @@ describe('the rows of the overview', () => {
     // the platform at work with a figure: what is left is what it says
     expect(state('renewed')).toBe('usable');
     expect(state('windows')).toBe('no-data');
-    expect(state('new')).toBe('not-measured');
-    // the status alone asks for a login (no need, no figure): before the branch of `asksOwner` it said "not measured
-    // yet"
+    expect(state('new')).toBe('failed');
+    // the status alone asks for a login (no need, no figure): before the branch of `asksOwner` it said that its
+    // measurement failed
     const unread = { ...found.get('new')!, row: row('new', 'login_needed') };
     expect(rowState(unread)).toBe('needs');
+  });
+
+  it('say that a measurement failed on every row without a reading, never on one that does not verify', () => {
+    const { found } = page();
+    const failed = [...found.values()].filter(measurementFailed).map((entry) => entry.row.key);
+    // also beside a login it asks for and beside 0 % of one the provider refused before any reading
+    expect(failed.sort()).toEqual(['asking', 'new', 'refused', 'renewing']);
+    // an older hub names no failure: only the row that has nothing else to say keeps the general one
+    const older = [...found.values()]
+      .map((entry) => ({ ...entry, account: { ...entry.account, failure: null } }))
+      .filter(measurementFailed);
+    expect(older.map((entry) => entry.row.key)).toEqual(['new']);
+  });
+
+  it('say beside a reading that a later measurement failed, and keep the state of the reading', () => {
+    const { found } = page();
+    const later = (key: string) => {
+      const entry = found.get(key)!;
+      return { ...entry, account: { ...entry.account, failure: { cause: 'unreachable', at: NOW } } };
+    };
+    for (const key of ['usable', 'unusable', 'view', 'checked', 'renewed', 'windows']) {
+      expect([key, measurementFailed(found.get(key)!), measurementFailed(later(key))]).toEqual([key, false, true]);
+      expect([key, rowState(later(key))]).toEqual([key, rowState(found.get(key)!)]);
+      expect(rowState(later(key))).not.toBe('failed');
+    }
+    expect(measurementFailed(later('broken'))).toBe(false);
+  });
+
+  it('says "no data" for a reading without a window, not that it failed', () => {
+    const { found } = page();
+    const read = found.get('windows')!;
+    const empty = { ...read, account: { ...read.account, factors: [] } };
+    expect([rowState(empty), measurementFailed(empty)]).toEqual(['no-data', false]);
   });
 
   it('offer the login a subscription asks for: of a record only, a check where the provider asks for one', () => {
@@ -203,6 +237,7 @@ describe('the rows of the overview', () => {
     expect(rowAction(row('a', 'measured'))).toBeNull();
     // another owner's subscription offers no change
     expect(rowAction(row('a', 'not_logged_in', { source: 'shared' }))).toBeNull();
+    expect(rowAction(row('a', 'login_needed', { source: 'shared', need: NEED }))).toBeNull();
   });
 });
 
@@ -233,7 +268,7 @@ describe('the figures of the overview', () => {
       usable: 3,
       asking: 3,
       headline: { freePercent: 35, accounts: 4 },
-      leftOut: { unverifiable: 1, unmeasured: 4, unreadable: 0, 'no-figure': 1 },
+      leftOut: { unverifiable: 1, failed: 4, unreadable: 0, 'no-figure': 1 },
     });
     expect(general.total).toBe(12);
     expect(found.size).toBe(11);
