@@ -14,8 +14,8 @@
 //   "One account, one record"); it names the records it was not compared with (`NotCompared`).
 // - A subscription whose first measurement has no outcome yet (ADR-1892 section 6d) and one without an address (section
 //   6e, `entryFrom`) is in no list.
-// - `renameManaged`, `noteManaged`, `mailboxManaged` and `logoutManaged` change an own subscription and an organization's
-//   of either provider alike (`changeSubscription` of `credentials/subscriptions.ts`).
+// - `labelManaged`, `mailboxManaged` and `logoutManaged` change an own subscription and an organization's of either
+//   provider alike (`changeSubscription` of `credentials/subscriptions.ts`).
 import { orgKeys } from '../credentials/orgkeys';
 import {
   beyondList,
@@ -24,19 +24,19 @@ import {
   entryFrom,
   type FirstNumbers,
   holdsWaiting,
+  type Labels,
+  labelSubscription,
   listedProvider,
   loggedOut,
   logoutSubscription,
   type Mailbox,
   type Meta,
   NO_FORMS,
-  noteSubscription,
   type OpenForms,
   openSubscription,
   type Program,
   readBeyond,
   removeSubscription,
-  renameSubscription,
   REVOKE_URL,
   setSubscriptionMailbox,
   type Subscription,
@@ -127,12 +127,13 @@ export function orgRows(body: Record<string, unknown>): OrgRow[] {
 }
 
 /** The organization's subscriptions of both providers as its admin manages them (module comment), or with `first` the
- *  first ones and those of `shown` with an open form (`open`). */
+ *  first ones and those of `shown` with an open form (`open`); `readAt`: when this read was started
+ *  (`Subscription.readAt`). */
 export async function loadOrgManaged(
   context: RequestsContext,
   org: string,
   first = false,
-  { shown, live }: Pick<Reading<OrgManaged>, 'shown' | 'live'> = { shown: null, live: () => true },
+  { shown, live, readAt }: Omit<Reading<OrgManaged>, 'onPart'> = { shown: null, live: () => true },
   open: OpenForms = NO_FORMS,
 ): Promise<OrgManaged> {
   const page = first ? await orgFirst(context, org) : null;
@@ -162,7 +163,7 @@ export async function loadOrgManaged(
       const own = emailOf(provider, opened);
       if (own !== null) accounts.push({ provider, title: accountTitle(own, item.name), account });
     }
-    items.push({ ...item, owned: { org, sameAs } });
+    items.push({ ...item, owned: { org, sameAs }, ...(readAt !== undefined && { readAt }) });
   };
   for (const row of rows)
     add(await entryFrom(context, row, { owner_id: org, record: row.record }, keys, incomplete, body.addresses, org));
@@ -184,12 +185,9 @@ export async function loadOrgManaged(
 /** A subscription of the page: an own one, or one of an organization (`owned`), of either provider. */
 export type Managed = Pick<Subscription, 'id' | 'owned'>;
 
-export const renameManaged = (context: RequestsContext, item: Managed, name: string): Promise<void> =>
-  renameSubscription(context, item.id, name, item.owned?.org);
-
-/** Sets the note, or removes it for an empty text. */
-export const noteManaged = (context: RequestsContext, item: Managed, note: string): Promise<void> =>
-  noteSubscription(context, item.id, note, item.owned?.org);
+/** Writes the name, the note (removed for an empty text) or both at once. */
+export const labelManaged = (context: RequestsContext, item: Managed, labels: Partial<Labels>): Promise<void> =>
+  labelSubscription(context, item.id, labels, item.owned?.org);
 
 /** Sets the own mailbox, or removes it (`null`). */
 export function mailboxManaged(context: RequestsContext, item: Managed, mailbox: Mailbox | null): Promise<void> {

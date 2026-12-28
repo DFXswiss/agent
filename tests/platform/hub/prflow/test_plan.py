@@ -254,6 +254,17 @@ def test_the_heavy_runs_come_after_green_light_checks_and_before_review_2() -> N
     assert kinds(view(), assessment(heavy_rows_open=True, light="failed")) == ["ci_rerun", "status"]
 
 
+def test_a_refused_row_is_fixed_and_its_reasons_are_the_explanation() -> None:
+    """ADR-3374: no re-run, no Review 2 and no Ready; before the light checks passed, they say what the head waits for,
+    and their start goes out."""
+    refused: dict[str, Any] = {"heavy_rows_open": True, "ignores_refused": ("ignore_own_task", "ignore_task_closed")}
+    rows = assessment(review2="missing", **refused)
+    [fix, status] = plan(view(), rows, FULL, Done(), now=NOW, budget=10).intents
+    assert (fix.kind, fix.key) == ("fix_checks", intent_key(REPO, 7, HEAD, "fix_checks", planner.HEAVY_ROWS))
+    assert status.detail["description"] == "heavy_test_rows:ignore_own_task,ignore_task_closed"
+    assert kinds(view(), assessment(light="missing", **refused)) == ["ci_dispatch", "status"]
+
+
 def test_a_red_light_check_is_rerun_once_then_fixed() -> None:
     """ADR-1467 section 2: the fix comes only for a newer red attempt or after the wait, never on the old red run."""
     verdict = assessment(light="failed", review2="missing")

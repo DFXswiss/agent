@@ -15,10 +15,9 @@ import {
   accountOf,
   loadOrgManaged,
   logoutManaged,
-  noteManaged,
   PROGRAM_REVOKE_URL,
   refuseSameAccount,
-  renameManaged,
+  labelManaged,
   revokeUrl,
   sameAccount,
 } from '../../../src/core/subscriptions/orgmanage';
@@ -88,6 +87,13 @@ describe("the organization's subscriptions of both providers", () => {
     for (const secret of [PROGRAM_TOKEN, TOKEN]) expect(JSON.stringify(found)).not.toContain(secret);
   });
 
+  it('says of each row when the read that brought it was started', async () => {
+    const w = await manageWorld();
+    await fill(w);
+    const { items } = await loadOrgManaged(w.t.context, w.t.org, false, { shown: null, live: () => true, readAt: 3 });
+    expect(items.map((item) => item.readAt)).toEqual([3, 3, 3, 3]);
+  });
+
   it('lists the same from a hub before the one list, which is asked once more without it', async () => {
     const [now, older] = [await manageWorld(), await manageWorld({ older: true })];
     const listed = [];
@@ -131,8 +137,10 @@ describe("the organization's subscriptions of both providers", () => {
     await w.put(seat(11), body());
     await w.put(seat(1), body({ name: 'Anew', email: 'anew@example.com' }));
     const read = (open: readonly string[]) =>
-      loadOrgManaged(w.t.context, w.t.org, true, { shown, live: () => true }, () => new Set(open));
+      loadOrgManaged(w.t.context, w.t.org, true, { shown, live: () => true, readAt: 2 }, () => new Set(open));
     const found = await read([seat(1), seat(5)]);
+    // also that one says when its read was started, else no write of it would ever be proved
+    expect(found.items.map((item) => item.readAt)).toEqual(Array(11).fill(2));
     expect(found.items.map((item) => item.id)).toEqual([11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(seat));
     expect(found.items.at(-1)).toMatchObject({
       name: 'Anew',
@@ -293,12 +301,11 @@ describe('changing a managed subscription', () => {
     await fill(w);
     const owned = { org: w.t.org, sameAs: null };
     const second = { id: P2, owned };
-    await renameManaged(w.t.context, second, ' Renamed ');
-    await noteManaged(w.t.context, second, '');
+    // both in one write
+    await labelManaged(w.t.context, second, { name: ' Renamed ', note: '' });
     expect(await w.opened(P2)).toEqual(programBody({ name: 'Renamed', email: 'second@example.com' }));
     // a record that names no use leaves the hub's mirror, and stays the organization's under the same ID
     expect(w.hub.puts.map((put) => [put.id, Object.keys(put.body).sort()])).toEqual([
-      [P2, ['expected_version', 'record']],
       [P2, ['expected_version', 'record']],
     ]);
     expect(w.owner(P2)).toBe('org');
@@ -311,7 +318,7 @@ describe('changing a managed subscription', () => {
     await logoutManaged(w.t.context, { id: P3, owned });
     expect(await w.opened(P3)).toEqual({ relogin: 'logged_out', use, email: 'third@example.com' });
     await w.put(B, body({ use }));
-    await renameManaged(w.t.context, { id: B, owned }, 'Used');
+    await labelManaged(w.t.context, { id: B, owned }, { name: 'Used' });
     expect(w.hub.puts.slice(-2).map((put) => [put.id, put.body.use])).toEqual([
       [P3, use],
       [B, use],
@@ -324,8 +331,8 @@ describe('changing a managed subscription', () => {
     expect(await w.opened(P1)).toEqual({ relogin: 'logged_out', email: 'stored@example.com' });
     expect(w.hub.rows.get(P1)!.primary).toBe(true);
     // the first provider's
-    await renameManaged(w.t.context, { id: A, owned }, 'Tess');
-    await noteManaged(w.t.context, { id: A, owned }, 'docs');
+    await labelManaged(w.t.context, { id: A, owned }, { name: 'Tess' });
+    await labelManaged(w.t.context, { id: A, owned }, { note: 'docs' });
     expect(await w.opened(A)).toMatchObject({ name: 'Tess', note: 'docs', token: TOKEN });
     await logoutManaged(w.t.context, { id: A, owned });
     expect(await w.opened(A)).not.toHaveProperty('token');
@@ -339,10 +346,10 @@ describe('changing a managed subscription', () => {
   ])('changes the own subscription %s and removes it, at an older hub too (%s)', async (id, older, path) => {
     const w = await manageWorld({ older });
     await fill(w);
-    await renameManaged(w.t.context, { id }, 'Mine');
-    await noteManaged(w.t.context, { id }, 'by hand');
+    await labelManaged(w.t.context, { id }, { name: 'Mine' });
+    await labelManaged(w.t.context, { id }, { note: 'by hand' });
     expect(await w.opened(id)).toMatchObject({ name: 'Mine', note: 'by hand' });
-    await noteManaged(w.t.context, { id }, '');
+    await labelManaged(w.t.context, { id }, { note: '' });
     await logoutManaged(w.t.context, { id });
     const writes = w.t.client.calls
       .filter((call) => call.method === 'PUT')
@@ -434,8 +441,8 @@ describe('changing a managed subscription', () => {
     await w.put(A, { ...body(), email: null });
     w.stored.org = [await ownedEntry(w.t.org, w.key, P1, null), await ownedEntry(w.t.org, w.key, A, null)];
     const required = { code: 'address_required' };
-    await expect(renameManaged(w.t.context, { id: P1, owned }, 'x')).rejects.toMatchObject(required);
-    await expect(renameManaged(w.t.context, { id: A, owned }, 'x')).rejects.toMatchObject(required);
+    for (const id of [P1, A])
+      await expect(labelManaged(w.t.context, { id, owned }, { name: 'x' })).rejects.toMatchObject(required);
     expect(w.hub.puts).toEqual([]);
   });
 

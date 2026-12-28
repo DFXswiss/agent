@@ -7,8 +7,9 @@
 // the full list. Shown only to an active admin of an organization while the hub has `org_subscriptions` on
 // (`useAdminOrgs`); with several organizations one is chosen first, in a line that opens on request, and only that one
 // is read.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { OpenForms } from '../../core/credentials/subscriptions';
+import { nextInOrder } from '../../core/subscriptions/order';
 import { loadOrgManaged, type OrgManaged } from '../../core/subscriptions/orgmanage';
 import type { Reading } from '../../core/subscriptions/ownmanage';
 import { CopyButton } from '../calm/CopyButton';
@@ -35,11 +36,12 @@ import {
 import { useAdminOrgs } from './orgNames';
 import { OrgPicker } from './OrgPicker';
 import { OrgName } from './UseEditor';
+import { useListReload } from './writes';
 import '../../core/i18n/lazy/calm';
 import '../../core/i18n/lazy/subscription-login';
 
 /** The organization's subscriptions, or with `first` the first ones and those with an open form (`open`), read when
- *  shown, on `reload` and after every move (`round`). */
+ *  shown, on `reload`, after a write (`useListReload`) and after every move (`round`). */
 export function useOrgManaged(
   org: string,
   first: boolean,
@@ -48,10 +50,13 @@ export function useOrgManaged(
 ): { readonly state: Loaded<OrgManaged>; readonly reload: () => void } {
   const { app } = useAppEnv();
   const load = useCallback(
-    (reading: Reading<OrgManaged>) => loadOrgManaged(app.tasks, org, first, reading, open),
+    (reading: Reading<OrgManaged>) =>
+      loadOrgManaged(app.tasks, org, first, { ...reading, readAt: nextInOrder() }, open),
     [app, org, first, open],
   );
   const { state, reload } = useLoaded(load);
+  const owners = useMemo(() => [org], [org]);
+  useListReload(owners, reload);
   const read = useRef(round);
   useEffect(() => {
     if (read.current === round) return;

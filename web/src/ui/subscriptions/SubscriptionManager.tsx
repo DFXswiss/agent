@@ -20,6 +20,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { type OpenForms, PROGRAMS } from '../../core/credentials/subscriptions';
 import { formatNumber } from '../../core/i18n';
 import { attention, MANAGE_STATUSES, USE_KINDS, kindOfUse } from '../../core/subscriptions/manage-view';
+import { nextInOrder } from '../../core/subscriptions/order';
 import { loadOwnManaged, type OwnManaged, type Reading, unreadCode } from '../../core/subscriptions/ownmanage';
 import { byTitle, providerName } from '../../core/subscriptions/subscriptions';
 import type { FilterDef } from '../calm/FilterBar';
@@ -52,11 +53,14 @@ import {
 import { useAdminOrgs } from './orgNames';
 import { OrgManager, useOrgManaged } from './OrgManager';
 import { OrgName } from './UseEditor';
+import { OWN, useListReload } from './writes';
 import '../../core/i18n/lazy/subscription-login';
 
-/** The user's own subscriptions, or with `first` the first ones, each as soon as it is read. `ended`: a read has ended
- *  before or a part of one held every row (`useLoaded`), so what is shown is no longer the first read's
- *  beginning. `open`: the cards with an open form, which the first ones hold as well. */
+const OWNERS = [OWN];
+
+/** The user's own subscriptions, or with `first` the first ones, each as soon as it is read, read again after a write
+ *  (`useListReload`). `ended`: a read has ended before or a part of one held every row (`useLoaded`), so what is shown
+ *  is no longer the first read's beginning. `open`: the cards with an open form, which the first ones hold as well. */
 function useManaged(
   first: boolean,
   open?: OpenForms,
@@ -67,10 +71,12 @@ function useManaged(
 } {
   const { app } = useAppEnv();
   const load = useCallback(
-    (reading: Reading<OwnManaged>) => loadOwnManaged(app.tasks, reading, first, open),
+    (reading: Reading<OwnManaged>) => loadOwnManaged(app.tasks, { ...reading, readAt: nextInOrder() }, first, open),
     [app, first, open],
   );
-  return useLoaded<OwnManaged>(load);
+  const loaded = useLoaded<OwnManaged>(load);
+  useListReload(OWNERS, loaded.reload);
+  return loaded;
 }
 
 /** The full list of an organization's subscriptions: the page of the own ones with the organization in its address. */

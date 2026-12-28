@@ -30,7 +30,7 @@
 //   (`mirrorOfUse`); one retry after a concurrent write. The user's primary record of the second provider is written by
 //   its kind (`PUT /v1/me/credentials/{kind}`), the one route the hub takes it on, which knows no use, and says there
 //   when the edit left the login alone (`same_login`), so a new name or note never counts as a new login.
-//   `renameSubscription`, `noteSubscription`, `logoutSubscription` (drops the token) and `setSubscriptionUse` (only
+//   `labelSubscription`, `logoutSubscription` (drops the token) and `setSubscriptionUse` (only
 //   what the person changed, onto the use the record holds then) build on it. The primary record of the first provider
 //   is never changed here (`invalid_argument`), and no primary one of a person is released to others.
 // - No record is stored without its account's address (ADR-1892 section 6e, `address.ts`) and none is created here: a
@@ -197,6 +197,9 @@ export interface Subscription {
   readonly mailbox: string | null;
   /** What only a subscription of an organization carries (`core/subscriptions/orgmanage.ts`); absent for an own one. */
   readonly owned?: OrgOwned;
+  /** When the read of the list that brought this record was started (`subscriptions/order.ts`); a copy of the row keeps
+   *  it. Absent where nobody asks for it, which then proves nothing about a write. */
+  readonly readAt?: number;
 }
 
 /** The provider of a subscription (`providerName`): one of the two whose logins the platform keeps. */
@@ -507,14 +510,16 @@ function keptNeed(item: Subscription, before: Subscription | undefined): Subscri
   return before.needVersion === item.needVersion ? { ...item, status: before.status } : item;
 }
 
-/** Every own subscription (module comment), most room first (`openListed`). */
+/** Every own subscription (module comment), most room first (`openListed`); `readAt`: when this read was started
+ *  (`Subscription.readAt`). */
 export async function loadSubscriptions(
   context: RequestsContext,
   onPart: (rows: readonly Subscription[], all: boolean) => void = () => undefined,
   shown: readonly Subscription[] = [],
   live: () => boolean = () => true,
+  readAt?: number,
 ): Promise<Subscription[]> {
-  return openListed(context, readList(await ownList(context)), onPart, shown, byRoom, live);
+  return openListed(context, readList(await ownList(context)), onPart, shown, byRoom, live, { readAt });
 }
 
 /** What the hub says of the whole list beside its first rows. */
@@ -556,7 +561,7 @@ export async function readBeyond(
 
 /** The first own subscriptions in the hub's order, what waits for a person first (`ownFirst`); `onNumbers` gets the
  *  hub's numbers of all of them before a record is read. One of `shown` with an open form (`open`) that they no longer
- *  name stands behind them (`readBeyond`). */
+ *  name stands behind them (`readBeyond`). `readAt`: as for `loadSubscriptions`. */
 export async function loadFirstSubscriptions(
   context: RequestsContext,
   onNumbers: (numbers: FirstNumbers) => void,
@@ -564,11 +569,13 @@ export async function loadFirstSubscriptions(
   shown: readonly Subscription[],
   live: () => boolean,
   open: OpenForms = NO_FORMS,
+  readAt?: number,
 ): Promise<Subscription[]> {
   const { body, total, waiting, unlisted } = await ownFirst(context);
   const listed = readList(body);
   onNumbers({ total, waiting, unlisted });
-  return openListed(context, listed, onPart, shown, () => 0, live, open, holdsWaiting(waiting, listed.metas.length));
+  const settled = holdsWaiting(waiting, listed.metas.length);
+  return openListed(context, listed, onPart, shown, () => 0, live, { open, settled, readAt });
 }
 
 /** The rows of `shown` with an open form that the list just read does not name (`listed`). */
@@ -589,7 +596,8 @@ export const beyondList = (
  *  until it is there that login is opened and has the verdict of `shown` (`keptNeed`) or none (`needCode`), and `all`
  *  says that every record is read and only such a need was still to come. The figures are asked for only while `live`.
  *  A row of `shown` with an open form (`open`) that `metas` does not name stands last, as shown until it is read again
- *  by its ID. */
+ *  by its ID (`settled`: `readBeyond`). Every record this read opens says when it was started (`readAt`), also such a
+ *  row: only then does it prove what became of a write (`subscriptions/order.ts`). */
 async function openListed(
   context: RequestsContext,
   { metas, held }: Listed,
@@ -597,8 +605,11 @@ async function openListed(
   shown: readonly Subscription[],
   compare: (a: Subscription, b: Subscription) => number,
   live: () => boolean,
-  open: OpenForms = NO_FORMS,
-  settled = false,
+  {
+    open = NO_FORMS,
+    settled = false,
+    readAt,
+  }: { readonly open?: OpenForms; readonly settled?: boolean; readonly readAt: number | undefined },
 ): Promise<Subscription[]> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
@@ -617,6 +628,8 @@ async function openListed(
       .map(({ id }) => known.get(id) ?? null)
       .filter((item) => item !== null)
       .sort(compare);
+  const opened = (found: Awaited<ReturnType<typeof entryFrom>>): Subscription | null =>
+    found === null || readAt === undefined ? (found?.item ?? null) : { ...found.item, readAt };
   const read = async (meta: Meta): Promise<Subscription | null> => {
     let answer: unknown;
     try {
@@ -626,7 +639,7 @@ async function openListed(
       return { ...baseOf(meta), ...BLANK, status: 'unchecked', code: requestErrorCode(error) };
     }
     if (answer === null) return null;
-    return (await entryFrom(context, meta, answer, keys, incomplete, held))?.item ?? null;
+    return opened(await entryFrom(context, meta, answer, keys, incomplete, held));
   };
   const waiting = metas.filter((meta) => meta.need_code === NEED_LOADING);
   const needs = new Map<string, NeedFound>();
@@ -655,7 +668,7 @@ async function openListed(
   const next = () => (live() ? beyond().find(({ id }) => !again.has(id)) : undefined);
   for (let item = next(); item !== undefined; item = next()) {
     again.add(item.id);
-    known.set(item.id, (await readBeyond(context, item, keys, incomplete, settled))?.item ?? null);
+    known.set(item.id, opened(await readBeyond(context, item, keys, incomplete, settled)));
   }
   return rows();
 }
@@ -1146,19 +1159,21 @@ export async function changeSubscription(
 /** A change of the sealed body of a provider's subscription; `primary`: it is its owner's primary one. */
 export type Edit = (body: Record<string, unknown>, provider: Program, primary: boolean) => void;
 
-/** The edit of a new name (both providers' records hold it alike); `invalid_argument` for one the contract refuses. */
-export function nameEdit(name: string): Edit {
-  if (!isLabel(name.trim(), 64)) refuse('invalid_argument');
-  return (body) => {
-    body.name = name.trim();
-  };
+/** What its owner calls a subscription and notes of it, '' for no note. */
+export interface Labels {
+  readonly name: string;
+  readonly note: string;
 }
 
-/** The edit of the note: sets it, or removes it for an empty text. */
-export function noteEdit(note: string): Edit {
-  const text = note.trim();
-  if (text !== '' && !isLabel(text, 500)) refuse('invalid_argument');
+/** The edit of the name and the note, or of the one of them that is given (both providers' records hold them alike); an
+ *  empty note removes it. `invalid_argument` for one the contract refuses. */
+export function labelEdit({ name, note }: Partial<Labels>): Edit {
+  const [label, text] = [name?.trim(), note?.trim()];
+  if (label !== undefined && !isLabel(label, 64)) refuse('invalid_argument');
+  if (text !== undefined && text !== '' && !isLabel(text, 500)) refuse('invalid_argument');
   return (body) => {
+    if (label !== undefined) body.name = label;
+    if (text === undefined) return;
     delete body.note;
     if (text !== '') body.note = text;
   };
@@ -1173,13 +1188,14 @@ export function mailboxEdit(mailbox: Mailbox | null): Edit {
   };
 }
 
-export function renameSubscription(context: RequestsContext, id: string, name: string, org?: string): Promise<void> {
-  return changeSubscription(context, id, nameEdit(name), org);
-}
-
-/** Sets the note, or removes it for an empty text. */
-export function noteSubscription(context: RequestsContext, id: string, note: string, org?: string): Promise<void> {
-  return changeSubscription(context, id, noteEdit(note), org);
+/** Writes the name, the note or both at once. */
+export function labelSubscription(
+  context: RequestsContext,
+  id: string,
+  labels: Partial<Labels>,
+  org?: string,
+): Promise<void> {
+  return changeSubscription(context, id, labelEdit(labels), org);
 }
 
 /** The body of a logged-out login: nothing is left that a device could renew (ADR-092). Of the second provider's only

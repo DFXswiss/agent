@@ -219,7 +219,7 @@ describe('the order of the figures (SUB-SUMMARY-ORDER)', () => {
     const refused = expect(loadSummary(context(client), null, NOW)).rejects.toMatchObject({ code: 'unavailable' });
     await vi.advanceTimersByTimeAsync(61_000);
     await refused;
-    expect(client.calls).toHaveLength(121);
+    expect(client.calls).toHaveLength(61); // the first request and the 60 more of `ordered`
     for (const bad of ['x', null, { state: 'waiting' }, { id: 5, state: 'waiting' }]) {
       const read = loadSummary(context(serve([placed(bad)])), null, NOW);
       await expect(read).rejects.toMatchObject({ code: 'unavailable' });

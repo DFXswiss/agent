@@ -33,6 +33,8 @@ export interface Reading<T> {
   readonly onPart: (part: T, whole?: boolean) => void;
   /** Whether the page still waits for this read: false once it is left or reads again. */
   readonly live: () => boolean;
+  /** When this read was started (`Subscription.readAt`). */
+  readonly readAt?: number;
 }
 
 export interface OwnManaged {
@@ -61,7 +63,7 @@ const ONCE: Reading<OwnManaged> = { shown: null, onPart: () => undefined, live: 
  *  with an open form (`open`); `unauthorized` without an identity. */
 export async function loadOwnManaged(
   context: RequestsContext,
-  { shown, onPart, live }: Reading<OwnManaged> = ONCE,
+  { shown, onPart, live, readAt }: Reading<OwnManaged> = ONCE,
   first = false,
   open: OpenForms = NO_FORMS,
 ): Promise<OwnManaged> {
@@ -87,8 +89,8 @@ export async function loadOwnManaged(
   if (shown !== null) part();
   try {
     items = first
-      ? await loadFirstSubscriptions(context, (found) => void (numbers = found), onRows, items, live, open)
-      : await loadSubscriptions(context, onRows, items, live);
+      ? await loadFirstSubscriptions(context, (found) => void (numbers = found), onRows, items, live, open, readAt)
+      : await loadSubscriptions(context, onRows, items, live, readAt);
     return now(true, null);
   } catch (error) {
     return now(false, requestErrorCode(error));

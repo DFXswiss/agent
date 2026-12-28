@@ -21,7 +21,7 @@ import pytest
 
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
-from agent_hub.http import timing
+from agent_hub.http import readlog, timing
 from agent_hub.subscriptions import orders, summary
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_subscription_summary import _record
@@ -211,6 +211,163 @@ def test_an_answer_is_kept_for_a_while_and_only_so_many(hub_context: _Hub, monke
     assert [orders.find(hub_context, USER, order.id) is order for order in kept] == [False, False, True, True, True]
 
 
+def test_only_the_answers_of_a_page_of_the_hours_are_kept_longer(
+    hub_context: _Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR-3672: an answer a client that names no order repeats its request for (`repeated`, SUB-USAGE-ORDER) is kept
+    `KEPT_SECONDS` and counts among the `KEPT`, as every other one; only those of a page of the hours (`PAGE`) are kept
+    `PAGE_KEPT_SECONDS`, at most `PAGE_KEPT` of them beside the others."""
+    clock = [1000.0]
+    monkeypatch.setattr(orders, "monotonic", lambda: clock[0])
+
+    def left(asked: str) -> orders.Order:
+        assert orders.repeated(hub_context, USER, asked, lambda: asked.encode, scope=orders.USAGE) is None
+        [order] = [order for order in orders._ORDERS.values() if order.asked == (orders.UNNAMED, asked)]
+        order.answer.result(WAIT)
+        _ended(order)
+        return order
+
+    page = orders.place(hub_context, USER, (orders.PAGE, "since", None, "until"), lambda: b"page")
+    page.answer.result(WAIT)
+    _ended(page)
+    old = left("old")
+    clock[0] += orders.KEPT_SECONDS + 0.1
+    # no longer kept: the repetition leaves a new order
+    assert orders.repeated(hub_context, USER, "old", lambda: "again".encode, scope=orders.USAGE) is None
+    assert old.id not in orders._ORDERS
+    assert page.id in orders._ORDERS
+    clock[0] += orders.PAGE_KEPT_SECONDS
+    assert orders.find(hub_context, USER, page.id) is None
+    monkeypatch.setattr(orders, "KEPT", 3)
+    kept = [left(str(n)) for n in range(5)]
+    assert [order.id in orders._ORDERS for order in kept] == [False, False, True, True, True]
+
+
+def test_the_flushing_thread_tries_again_and_is_never_left_marked_as_running(
+    hub_context: _Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR-3672: a failed transaction of the flushing thread is tried again after a pause; a failure of any other kind
+    ends the run, and the next row starts a new one."""
+    paused: list[float] = []
+    calls: list[int] = []
+    monkeypatch.setattr(orders, "sleep", paused.append)
+
+    def confirm(_context: Any, rows: Any) -> set[Any]:
+        calls.append(len(rows))
+        if len(calls) == 1:
+            raise RuntimeError("the database is away")
+        return set(rows)
+
+    monkeypatch.setattr(orders, "_confirm", confirm)
+    order = orders.place(hub_context, USER, "a", lambda: b"a", leaving=True)
+    order.answer.result(WAIT)
+    orders.recording(order, frozenset({200})).recorded(readlog.Stored(seq=1, hash="a"))
+    _settled_flush()
+    assert (orders.durable(order), calls, paused) == (True, [1, 1], [orders.RETRY_SECONDS])
+
+    real = orders._confirmed
+
+    def broken(*_args: Any) -> None:
+        raise RuntimeError("a defect")
+
+    monkeypatch.setattr(orders, "_confirmed", broken)
+    again = orders.place(hub_context, USER, "b", lambda: b"b", leaving=True)
+    again.answer.result(WAIT)
+    orders.recording(again, frozenset({200})).recorded(readlog.Stored(seq=2, hash="b"))
+    _settled_flush()
+    assert not orders.durable(again)
+    monkeypatch.setattr(orders, "_confirmed", real)
+    later = orders.place(hub_context, USER, "c", lambda: b"c", leaving=True)
+    orders.recording(later, frozenset({200})).recorded(readlog.Stored(seq=3, hash="c"))
+    _settled_flush()
+    assert orders.durable(later)
+
+
+def test_rows_without_a_kept_order_are_confirmed_and_tried_again_for_a_bounded_time(
+    hub_context: _Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR-3672, Review 1 run 2: the row of a read that leaves no order (`unordered`) goes to the flushing thread too,
+    and so does the row of an order no longer kept; a failed transaction is tried again for each of them while it was
+    recorded less than `PENDING_SECONDS` ago, and a lost one is forgotten by the read log."""
+    clock = [1000.0]
+    monkeypatch.setattr(orders, "monotonic", lambda: clock[0])
+    paused: list[float] = []
+
+    def pause(seconds: float) -> None:
+        paused.append(seconds)
+        clock[0] += 100.0
+
+    monkeypatch.setattr(orders, "sleep", pause)
+    tried: list[list[Any]] = []
+
+    def failing(_context: Any, rows: Any) -> set[Any]:
+        tried.append(list(rows))
+        raise RuntimeError("the database is away")
+
+    monkeypatch.setattr(orders, "_confirm", failing)
+    row = readlog.Stored(seq=1, hash="a")
+    orders.unordered(hub_context, frozenset({200})).recorded(row)
+    _settled_flush()
+    # tried at 0, 100, 200 and 300 s after it was recorded; not again after the last failure
+    assert (tried, paused) == ([[row]] * 4, [orders.RETRY_SECONDS] * 4)
+    assert orders.PENDING_SECONDS == readlog.READ_WINDOW_SECONDS == 300.0
+
+    forgotten: list[list[Any]] = []
+
+    class _Log:
+        def forget(self, lost: Any) -> None:
+            forgotten.append(list(lost))
+
+    hub_context.read_log = _Log()  # type: ignore[attr-defined]
+    monkeypatch.setattr(orders, "_confirm", lambda _context, _rows: set())
+    dropped = orders.place(hub_context, USER, "a", lambda: b"a", leaving=True)
+    dropped.answer.result(WAIT)
+    orders.forget(dropped)
+    lost = readlog.Stored(seq=2, hash="b")
+    orders.recording(dropped, frozenset({200})).recorded(lost)
+    orders.unordered(hub_context, frozenset({200})).recorded(row)
+    _settled_flush()
+    assert [found for batch in forgotten for found in batch] == [lost, row]
+    assert dropped.dropped
+
+
+def _settled_flush() -> None:
+    """Wait until the flushing thread has no run (`orders._flushing`)."""
+    until = time.monotonic() + WAIT
+    while orders._flushing[0] is not None:
+        assert time.monotonic() < until, "the flushing thread stays marked as running"
+        time.sleep(0.001)
+
+
+def test_an_order_whose_reads_were_not_recorded_is_dropped(hub_context: _Hub, held: _Held) -> None:
+    """PR-3672: a request that left an order and whose read is not recorded drops it, unless another request is about to
+    record a read for it or has; the next request leaves a new one."""
+    alone = orders.place(hub_context, USER, "a", lambda: b"a", leaving=True)
+    orders.recording(alone, frozenset({200})).settle()
+    assert (alone.dropped, orders.find(hub_context, USER, alone.id)) == (True, None)
+    shared = orders.place(hub_context, USER, "b", lambda: b"b", leaving=True)
+    assert orders.place(hub_context, USER, "b", lambda: b"b", leaving=True) is shared
+    orders.recording(shared, frozenset({200})).settle()
+    assert orders.find(hub_context, USER, shared.id) is shared
+    orders.recording(shared, frozenset({200})).recorded(None)
+    assert orders.find(hub_context, USER, shared.id) is shared
+    held.free()
+    assert orders.durable(shared)
+    assert shared.answer.result(WAIT) == b"b"
+
+
+def test_a_failed_answer_is_handed_out_once(hub_context: _Hub) -> None:
+    def failed() -> bytes:
+        raise HubError("unavailable")
+
+    order = _place(hub_context, "a", work=failed)
+    with pytest.raises(HubError):
+        order.answer.result(WAIT)
+    with pytest.raises(HubError):
+        orders.handed(order)
+    assert orders.find(hub_context, USER, order.id) is None
+
+
 def _ended(order: orders.Order) -> None:
     """Wait for the time of the end, which the thread notes right after the answer is there."""
     until = time.monotonic() + WAIT
@@ -398,13 +555,13 @@ def test_the_request_that_leaves_an_order_names_it_also_when_its_answer_is_there
     writer = keys.bill.meter.scene.writer
     place = orders.place
 
-    def at_once(context: Any, user: UUID, asked: Any, work: Callable[[], bytes]) -> orders.Order:
+    def at_once(context: Any, user: UUID, asked: Any, work: Callable[[], bytes], **named: Any) -> orders.Order:
         def run() -> bytes:
             if fails:
                 raise HubError("unavailable")
             return work()
 
-        order = place(context, user, asked, run)
+        order = place(context, user, asked, run, **named)
         wait([order.answer], WAIT)
         return order
 
@@ -413,10 +570,12 @@ def test_the_request_that_leaves_an_order_names_it_also_when_its_answer_is_there
     assert placed.status_code == 200, placed.text
     order = placed.json()["order"]
     assert (placed.json()["general"], order["state"]) == (None, "working")
-    fetched = _first(writer, order=order["id"])
-    assert fetched.status_code == (503 if fails else 200)
-    if not fails:
-        assert fetched.json()["general"]["subscriptions"] == []
+    if fails:
+        # a failure holds no figure, so it leaves at once (PR-3672)
+        assert _first(writer, order=order["id"]).status_code == 503
+    else:
+        # the figures leave once the read of the request that left the order is on the disk (ADR-063 section 3)
+        assert _fetched(writer, order["id"])["general"]["subscriptions"] == []
 
 
 def test_the_figures_are_never_older_than_the_request(keys: Keys, held: _Held) -> None:
@@ -489,6 +648,10 @@ def test_a_failure_of_the_work_is_the_answer_of_the_request_that_fetches_it(
         assert time.monotonic() < until
         time.sleep(0.005)
     assert answer.json()["error"] == "unavailable"
+    # handed out once: the next request that names the order leaves a new one (PR-3672)
+    again = _first(writer, order=order)
+    assert again.status_code == 200, again.text
+    assert again.json()["order"]["id"] != order
     monkeypatch.undo()
     assert writer.browser.get(SUMMARY).json()["general"]["subscriptions"] == []
 

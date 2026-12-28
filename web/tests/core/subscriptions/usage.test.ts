@@ -470,7 +470,8 @@ describe('loadUsage: a chosen span is ordered (SUB-USAGE-ORDER)', () => {
   it('passes a refused value and every other failure on at once', async () => {
     for (const failure of [
       new HubError('request_invalid', 400, { pointers: ['/since'] }),
-      new HubError('unavailable', 503),
+      // a refusal; a passing failure (a 503) is asked again by the read itself (`ordered`)
+      new HubError('forbidden', 403),
     ]) {
       const { calls, context } = hub(() => failure);
       await expect(loadUsage(context, 'range', span, 'sub')).rejects.toBe(failure);
