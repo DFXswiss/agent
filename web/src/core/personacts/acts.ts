@@ -13,7 +13,7 @@
 // - `nameAccount`: tells the hub which GitHub account is the person's, from their own sealed record, so it can read the
 //   account's rights. The name proves nothing: the executor confirms it from the record before every write.
 import type { Envelope } from '../crypto/request';
-import { openGithubBody } from '../github/connection';
+import { KIND, openGithubBody } from '../github/connection';
 import { isBranch, isSha } from '../merges/model';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -313,7 +313,7 @@ export function openConditions(error: unknown): readonly string[] | null {
 export async function nameAccount(context: RequestsContext): Promise<boolean> {
   let record: unknown;
   try {
-    const answer = await context.client.request('GET', '/v1/me/credentials/github');
+    const answer = await context.client.request('GET', `/v1/me/credentials/${KIND}`);
     record = isRecord(answer) ? answer.record : null;
   } catch (error) {
     if (error instanceof HubError && error.code === 'not_found') return false;

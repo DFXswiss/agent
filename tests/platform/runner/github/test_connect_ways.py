@@ -71,6 +71,7 @@ ANNOUNCED = (
     "log.capacity",
     "child.program",
     "work.placed",
+    "login.program_options",
 )
 """What every device announces before its GitHub ways, in the order of `agent_runner.sync.ws.FEATURES` (`run.placed`,
 `ready.hub`, `review.ended`, `wait.self_pull`, `mac.refusal`, `loki.pending`, `log.capacity` and `child.program` as that
