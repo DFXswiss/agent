@@ -5,7 +5,7 @@
 import { onDatabase, psql } from './release-gate.ts';
 
 /** The lane's database: of the test hubs' throwaway databases, the one that holds the organization `org`. */
-function orgDatabase(org: string): string {
+export function orgDatabase(org: string): string {
   const admin = process.env.AGENT_HUB_TEST_POSTGRES!;
   const names = psql(admin, "SELECT datname FROM pg_database WHERE datname LIKE 't\\_web\\_%'").split('\n');
   for (const name of names) {

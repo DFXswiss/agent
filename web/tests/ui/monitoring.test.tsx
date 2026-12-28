@@ -863,7 +863,7 @@ describe('chart panel', () => {
     // what the hub read for the range, once its first chart is loaded
     expect(await panel.findByTestId('monitoring.range.source')).toHaveTextContent('Raw samples, one point per 15 s');
     const cpu = await waitFor(() => panel.getAllByTestId('monitoring.chart').find((n) => n.dataset.chart === 'cpu')!);
-    expect(within(cpu).getByTestId('monitoring.chart.sparkline')).toHaveTextContent('CPU: 1.50 cores');
+    expect(within(cpu).getByTestId('monitoring.chart.names')).toHaveTextContent('CPU: 1.50 cores');
     fireEvent.click(within(cpu).getByTestId('monitoring.chart.table-toggle'));
     const rows = within(cpu).getAllByTestId('monitoring.chart.table.row');
     expect(rows[0]).toHaveTextContent('–');
@@ -935,7 +935,7 @@ describe('chart panel', () => {
       return found!;
     });
     expect(within(disk).getByRole('heading')).toHaveTextContent('Workspace');
-    expect(within(disk).getByTestId('monitoring.chart.sparkline')).toHaveTextContent('Used: 3.0 GiB');
+    expect(within(disk).getByTestId('monitoring.chart.names')).toHaveTextContent('Used: 3.0 GiB');
   });
 });
 
@@ -1188,12 +1188,12 @@ describe('CPU health of VMs and work VMs', () => {
     // the memory inside the VM over time (available against total), beside the host's footprint in "memory"
     expect(within(chart('inside')!).getByRole('heading')).toHaveTextContent('Memory in the VM');
     // MemAvailable in #385's words, as on the row and in a job's timeline
-    expect(await within(chart('inside')!).findByTestId('monitoring.chart.sparkline')).toHaveTextContent(
-      'Available in the VM: 2.0 GiB · Total: no data',
+    expect(await within(chart('inside')!).findByTestId('monitoring.chart.names')).toHaveTextContent(
+      /^Available in the VM: 2\.0 GiB · Total: no data$/,
     );
     expect(metrics).toEqual(expect.arrayContaining(['guest_mem_available_bytes', 'guest_mem_total_bytes']));
     expect(within(chart('wait')!).getByRole('heading')).toHaveTextContent('CPU pressure');
-    expect(within(chart('wait')!).getByTestId('monitoring.chart.sparkline')).toHaveTextContent('Waiting (10 s): 25 %');
+    expect(within(chart('wait')!).getByTestId('monitoring.chart.names')).toHaveTextContent('Waiting (10 s): 25 %');
     expect(metrics).toEqual(expect.arrayContaining(['cpu_ratio', 'cpu_psi_some_avg10', 'load1']));
     expect(metrics).not.toContain('cpu_busy_ratio');
     expect(metrics).not.toContain('cpu_job_busy_ratio');

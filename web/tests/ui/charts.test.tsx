@@ -31,6 +31,9 @@ const props = {
 
 const wrap = (node: React.ReactNode) => <I18nProvider value={createI18n('en')}>{node}</I18nProvider>;
 
+/** The row of the narrow drawing that names every line with its value (not the scale rows beside it). */
+const names = () => screen.getByTestId('monitoring.chart.names').textContent;
+
 describe('chart frame', () => {
   it('loads the uPlot chart on wide screens and without matchMedia', async () => {
     render(wrap(<Chart id="cpu" {...props} />));
@@ -49,7 +52,7 @@ describe('chart frame', () => {
     expect(await screen.findByTestId('uplot')).toBeInTheDocument();
     list.matches = false;
     act(() => listener());
-    expect(screen.getByTestId('monitoring.chart.sparkline')).toHaveTextContent('CPU: 2 c');
+    expect(names()).toBe('CPU: 2 c');
     view.unmount();
     expect(list.removeEventListener).toHaveBeenCalledWith('change', listener);
   });
@@ -76,7 +79,7 @@ describe('the narrow drawing', () => {
         />,
       ),
     );
-    expect(screen.getByTestId('monitoring.chart.sparkline')).toHaveTextContent('CPU: no data');
+    expect(names()).toBe('CPU: no data');
   });
 
   it('draws every series on one scale (or up to a fixed top) and labels the newest of each', () => {
@@ -108,7 +111,7 @@ describe('the narrow drawing', () => {
     plain.unmount();
     const none = { x: [1], series: [{ metric: 'claude', values: [null] }] };
     const empty = render(wrap(<Sparkline {...props} data={none} labels={['Claude']} emptyLabel="none" />));
-    expect(screen.getByTestId('monitoring.chart.sparkline')).toHaveTextContent('Claude: none');
+    expect(names()).toBe('Claude: none');
     empty.unmount();
     const view = render(wrap(<Sparkline {...props} data={two} labels={['Claude', 'ChatGPT']} emptyLabel="none" />));
     const paths = view.container.querySelectorAll('path');
@@ -117,7 +120,7 @@ describe('the narrow drawing', () => {
       seriesColor(LIGHT, 0),
       seriesColor(LIGHT, 1),
     ]);
-    expect(screen.getByTestId('monitoring.chart.sparkline')).toHaveTextContent('Claude: 25 c · ChatGPT: 100 c');
+    expect(names()).toBe('Claude: 25 c · ChatGPT: 100 c');
     view.unmount();
     render(wrap(<Sparkline {...props} data={two} labels={['Claude', 'ChatGPT']} emptyLabel="none" yMax={200} />));
     expect(document.querySelector('path')!.getAttribute('d')).toBe('M0.0 240.0 L1200.0 280.0');
@@ -217,7 +220,7 @@ describe('a chart with a preview', () => {
     // named with the value of each line at now (never an older or a foreseen one) and the preview's caption; a screen
     // reader hears them once, with the value range and the time range
     const spark = screen.getByTestId('monitoring.chart.sparkline');
-    expect(spark).toHaveTextContent('A: 50 c · B: 20 c (now) · Preview · long');
+    expect(names()).toBe('A: 50 c · B: 20 c (now) · Preview · long');
     expect(spark.querySelector('svg')).toHaveAttribute(
       'aria-label',
       'A: 50 c · B: 20 c (now) · Preview · long · 0–100 c · k1 – k9',
