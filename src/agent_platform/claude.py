@@ -11,13 +11,17 @@ Storing: a `claude_subscription` record (04-crypto.md section 4.4) with the body
 `{"token", "email", "kind": "login_token"|"setup_token", "expires_at"?}`, encrypted under the user's newest
 verified `CK` and signed by the identity as author, `PUT /v1/me/credentials/claude_subscription` with
 `expected_version`. A `login_token` never replaces a `setup_token` record (nor a record the tool cannot read) unless
-`replace`; a `409 version_conflict` is retried once on the re-read record.
+`replace`; a `409 version_conflict` is retried once on the re-read record. Every write keeps the name, the note, the
+uses and the own mailbox of the record it replaces (`credentials.put_record`); a record that does not open is never
+written over, also not with `replace` (`hub_refused` with its reason; `subscriptions remove --id` ends it).
 
 The address (`email`) is the account's the token belongs to: the address the profile endpoint names for the token
 (`account.email`, below); without one, for a login token, the address of the local Claude Code login
 (`oauthAccount.emailAddress` of `$CLAUDE_CONFIG_DIR/.claude.json`, else `~/.claude.json`; only `emailAddress` and
 `accountUuid` are taken, read-only) when the endpoint refused the token or names the same account
-(`accountUuid`); null when neither knows it - a setup token, whose account the endpoint never names. `sync` writes an
+(`accountUuid`); for a setup token, whose account the endpoint never names, the one the user gives (`--email`, required
+before the program starts). Nothing is stored without an address (`login_unnamed`; ADR-1892 section 6e), and it goes
+with the record sealed for the user and the user's organizations (`credentials.put_record`). `sync` writes an
 unchanged token again once while the stored record has no address and the local login knows one - and only when that
 write gets an address and the profile endpoint names the account (a refused profile would drop the hub's
 `account_ref`), else it is `unchanged` (no write in every round) -, so a record stored without it gets it on the next
@@ -273,9 +277,11 @@ def store(
     only_changed: bool = False,
     refused: Refusal | None = None,
     local: LocalAccount | None = None,
+    given: str | None = None,
 ) -> dict[str, Any]:
     """Write the record with the account behind its token and that account's address (module docstring; `local`: the
-    local login a login token was read from); `subscription_duplicate_account` when the hub refuses the account, or
+    local login a login token was read from, `given`: the address the caller named for a setup token); nothing is
+    stored without an address (`login_unnamed`); `subscription_duplicate_account` when the hub refuses the account, or
     when it is the account of `refused` (then the hub is not asked)."""
     token = str(body["token"])
     named: list[str | None] = []
@@ -294,11 +300,13 @@ def store(
         named.append(ref)
         if refused is not None and ref is not None and ref == refused.account_ref:
             raise _duplicate(token, ref)
-        email = email_of(found, local)
+        email = email_of(found, local) or given
         # a refill writes only with an address and only while the profile names the account: a refused profile would
         # write the version without `account_ref` and drop the hub's naming of the account (HOT-39)
         if refill[0] and (email is None or found is None):
             raise _Unchanged
+        if email is None:  # no subscription is stored without its address (ADR-1892 section 6e)
+            raise PlatformError("invalid_argument", reason="login_unnamed")
         # asked for right before the body is sealed (`credentials.put_record`): the address goes into this version
         body["email"] = email
         return {} if ref is None else {"account_ref": ref}
@@ -502,10 +510,15 @@ async def _run_setup_token(program: str, environ: Mapping[str, str], cwd: Path, 
         process.kill()
 
 
-def setup_token(account: Account, environ: Mapping[str, str], home: Home) -> dict[str, Any]:
+def setup_token(account: Account, environ: Mapping[str, str], home: Home, email: str | None) -> dict[str, Any]:
+    """`claude setup-token --email <address>`: nothing names the account of such a token (module docstring), so the
+    address is asked for before the program starts."""
+    if email is None or not is_email(email):
+        raise PlatformError("invalid_argument", reason="email_required" if email is None else "email")
     program = claude_program(environ)
     print("agent-platform: `claude setup-token` opens a page; the user clicks Authorize there", file=sys.stderr)
     home.ensure_dir()
     token = asyncio.run(_run_setup_token(program, environ, home.path, SETUP_TIMEOUT_S))
-    result = store(account, {"token": token, "email": None, "kind": SETUP_TOKEN}, environ, replace=True)
+    body = {"token": token, "email": email, "kind": SETUP_TOKEN}
+    result = store(account, body, environ, replace=True, given=email)
     return {**result, "kind": SETUP_TOKEN}

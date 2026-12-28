@@ -59,13 +59,12 @@ PROGRAM = "openai_subscription"
 
 
 def programs(keys: Keys, count: int, *, forged: bool = False) -> list[UUID]:
-    """`count` subscriptions of the second agent program the organization holds, the first one its primary record,
+    """`count` subscriptions of the second agent program the organization holds, the first one the one a
+    form without an ID means,
     sealed and signed by its admin (`forged`: by a member who is none), each with a reading of its own; their IDs."""
     scene = keys.bill.scene
     author = scene.reader if forged else scene.admin
-    return [
-        UUID(org_further(keys, author, float(number % 90), PROGRAM, primary=number == 0)) for number in range(count)
-    ]
+    return [UUID(org_further(keys, author, float(number % 90), PROGRAM)) for number in range(count)]
 
 
 def seeded(keys: Keys, kind: str, count: int, *, forged: bool = False) -> list[UUID]:

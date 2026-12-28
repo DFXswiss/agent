@@ -16,17 +16,20 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.costs import kept, periods, value
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from tests.platform.contracts.harness import CONTRACTS
+from tests.platform.hub import subscription_addresses as scenes
 from tests.platform.hub.billing.support import Bill
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.costs.support import OPUS, SONNET, Costs
 from tests.platform.hub.costs.value_support import Value, even, month_cost
 from tests.platform.hub.orgs.support import PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.seeding import seeding
+from tests.platform.hub.subscription_addresses import SEALED
 
 H = timedelta(hours=1)
 EITHER_KIND = pytest.mark.parametrize("kind", value.PLANS)
@@ -216,10 +219,51 @@ def test_the_admin_tells_the_subscriptions_apart(ai: Value) -> None:
     ai.use(pooled, pool=True)
     ai.served(pooled, session, top - H)
     ai.subscription(top - 30 * H, ai.scene.reader)  # view only: never named, never serving
+    ai.use(ai.subscription(top - 30 * H, measured=False), ai.org)  # no outcome of its measurement yet: in no figure
     body = ai.read(period="range", **{"from": format_time(top - 2 * H), "to": format_time(top)})
     rows = {row["subscription_id"]: (row["owner_id"], row["pool"], row["counted_by"]) for row in body["subscriptions"]}
     assert rows == {own: (ai.scene.writer.id, False, "use"), pooled: (None, False, "served")}
+    told = {row["subscription_id"]: row["address"]["sealed"]["sealed"] for row in body["subscriptions"]}
+    assert told == {own: SEALED, pooled: SEALED}  # also the one whose owner is no member of the organization
+    sealed = ai.address(pooled)
+    page = ai.read(part="subscriptions", period="range", **{"from": format_time(top - 2 * H), "to": format_time(top)})
+    told = {row["subscription_id"]: row["address"] for row in page["subscriptions"]}
+    assert told[pooled] == {"sealed": {"org_id": ai.org, "epoch": 1, "sealed": sealed}}
     assert "view_only_not_counted" in body["assumptions"]
+    # a record without an address in the organization is no row; its use and its price stay in the sums
+    ai.hidden(pooled)
+    span = {"from": format_time(top - 2 * H), "to": format_time(top)}
+    left = ai.read(period="range", **span)
+    assert [row["subscription_id"] for row in left["subscriptions"]] == [own]
+    assert left["subscription"] == body["subscription"]
+    page = ai.read(part="subscriptions", period="range", **span)
+    assert ([row["subscription_id"] for row in page["subscriptions"]], page["total"]) == ([own], 1)
+
+
+def test_a_record_from_before_that_needs_a_person_is_no_row_and_keeps_its_cost(
+    ai: Value, owner: psycopg.Connection[Any]
+) -> None:
+    """Its use stays in the sums, so its cost stays beside it."""
+    top = ai.hour()
+    _task, session = ai.costs.session()
+    ai.tokens(session, top - H, 10, 10)
+    record = ai.subscription(top - 30 * H)
+    ai.use(record, ai.org)
+    ai.served(record, session, top - H)
+    span = {"from": format_time(top - 2 * H), "to": format_time(top)}
+    before = ai.read(period="range", **span)
+    assert [row["subscription_id"] for row in before["subscriptions"]] == [record]
+    scenes.legacy(owner, record)
+    ai.costs.execute(
+        "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at,"
+        " device_id) SELECT id, owner_id, 'token_expired', 'manual', updated_at, updated_at, id"
+        " FROM hub.credential WHERE id = %s",
+        record,
+    )
+    left = ai.read(period="range", **span)
+    assert (left["subscriptions"], left["subscription"]) == ([], before["subscription"])
+    page = ai.read(part="subscriptions", period="range", **span)
+    assert (page["subscriptions"], page["total"]) == ([], 0)
 
 
 def _counted(ai: Value, params: dict[str, str]) -> dict[str, tuple[str, str | None, bool]]:
@@ -253,10 +297,10 @@ def test_a_use_mirror_counts_only_while_its_owner_is_an_active_member(ai: Value)
     # an active member's mirror: counted by its use, with its owner
     member = ai.subscription(top - 30 * H)
     ai.use(member, ai.org)
-    # a member's primary record is no further record of the rule: its mirror adds nothing either
-    primary = ai.subscription(top - 30 * H)
-    ai.use(primary, ai.org)
-    ai.costs.execute("UPDATE hub.credential SET is_primary = true WHERE id = %s", primary)
+    # a record that serves its owner's own sessions as well: no use bars another, so its mirror counts the same
+    both = ai.subscription(top - 30 * H)
+    ai.use(both, ai.org)
+    ai.own(both)
     # two records of a member who leaves: one served a session in the span, one never did
     serving = ai.subscription(top - 30 * H, ai.scene.reader)
     ai.use(serving, ai.org)
@@ -266,10 +310,11 @@ def test_a_use_mirror_counts_only_while_its_owner_is_an_active_member(ai: Value)
     reader = ai.scene.reader.id
     assert _counted(ai, params) == {
         member: ("use", ai.scene.writer.id, False),
+        both: ("use", ai.scene.writer.id, False),
         serving: ("both", reader, False),
         quiet: ("use", reader, False),
     }
-    assert [_assignable(ai, record) for record in (member, primary, quiet)] == [True, False, True]
+    assert [_assignable(ai, record) for record in (member, both, quiet)] == [True, True, True]
     ai.costs.execute(
         "UPDATE hub.org_member SET removed_seq = joined_seq + 100 WHERE org_id = %s AND principal_id = %s",
         ai.org,
@@ -277,11 +322,15 @@ def test_a_use_mirror_counts_only_while_its_owner_is_an_active_member(ai: Value)
     )
     # left: its mirror adds nothing any more; the record that served still counts for the span it served, without
     # owner, and stays assignable; the other one is neither counted nor assignable
-    assert _counted(ai, params) == {member: ("use", ai.scene.writer.id, False), serving: ("served", None, False)}
+    assert _counted(ai, params) == {
+        member: ("use", ai.scene.writer.id, False),
+        both: ("use", ai.scene.writer.id, False),
+        serving: ("served", None, False),
+    }
     assert [_assignable(ai, record) for record in (serving, quiet)] == [True, False]
     # a span the record did not serve in: not counted at all
     earlier = {"period": "range", "from": format_time(top - 30 * H), "to": format_time(top - 20 * H)}
-    assert _counted(ai, earlier) == {member: ("use", ai.scene.writer.id, False)}
+    assert _counted(ai, earlier) == dict.fromkeys((member, both), ("use", ai.scene.writer.id, False))
 
 
 def _rows(plan: Any) -> list[float]:
@@ -321,30 +370,30 @@ def test_the_prices_are_summed_per_tier_not_per_subscription(ai: Value) -> None:
 
 @EITHER_KIND
 def test_a_subscription_counted_only_because_it_served(ai: Value, kind: str) -> None:
-    """A record the rule does not release - a member's own primary record, one of a former member - counts for a span in
-    which it served one of the organization's sessions (`served`), not for a span it did not serve in, and stays
-    assignable; a record that served only another organization never counts."""
+    """A record the rule does not release - a member's record for the member's own sessions, one of a former member -
+    counts for a span in which it served one of the organization's sessions (`served`), not for a span it did not serve
+    in, and stays assignable; a record that served only another organization never counts."""
     top = ai.hour()
     _task, session = ai.costs.session()
     ai.tokens(session, top - H, 1000, 500)
-    primary = ai.record(kind, top - 100 * H, ai.scene.writer)
-    ai.served(primary, session, top - 2 * H)
-    ai.served(primary, session, top - 80 * H)
+    own = ai.record(kind, top - 100 * H, ai.scene.writer)
+    ai.served(own, session, top - 2 * H)
+    ai.served(own, session, top - 80 * H)
     former = ai.record(kind, top - 100 * H, ai.scene.stranger)
     ai.served(former, session, top - 3 * H)
     foreign = ai.record(kind, top - 100 * H, ai.scene.reader)
     ai.served(foreign, session, top - 2 * H, org=new_id())
     assert _counted(ai, _span(ai, 24)) == {
-        primary: ("served", ai.scene.writer.id, False),
+        own: ("served", ai.scene.writer.id, False),
         former: ("served", None, False),
     }
-    # a span only the primary record served in; a span neither served in
+    # a span only the own record served in; a span neither served in
     middle = {"period": "range", "from": format_time(top - 90 * H), "to": format_time(top - 70 * H)}
-    assert _counted(ai, middle) == {primary: ("served", ai.scene.writer.id, False)}
+    assert _counted(ai, middle) == {own: ("served", ai.scene.writer.id, False)}
     quiet = {"period": "range", "from": format_time(top - 60 * H), "to": format_time(top - 30 * H)}
     assert _counted(ai, quiet) == {}
     plan = value.PLANS[kind][0]
-    assert [_assignable(ai, record, plan) for record in (primary, former, foreign)] == [True, True, False]
+    assert [_assignable(ai, record, plan) for record in (own, former, foreign)] == [True, True, False]
 
 
 def test_the_operators_pool_counts_as_the_rule_releases_it(ai: Value) -> None:
@@ -624,8 +673,8 @@ def test_the_caps_of_the_lists(ai: Value, monkeypatch: pytest.MonkeyPatch, kind:
         _task, session = costs.session()
         ai.tokens(session, top - H, 10, 10, model)
     costs.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", ai.scene.reader.id, _task)
-    for _ in range(2):
-        ai.record(kind, top - 30 * H)
+    # the first one, never measured, is not listed and takes no place of a listed one
+    records = [ai.record(kind, top - 30 * H, measured=index > 0) for index in range(3)]
     params = {"period": "range", "from": format_time(top - 2 * H), "to": format_time(top)}
     monkeypatch.setattr(value, "PEOPLE_OVERVIEW", 1)
     short = ai.read(**params)
@@ -636,6 +685,7 @@ def test_the_caps_of_the_lists(ai: Value, monkeypatch: pytest.MonkeyPatch, kind:
     cut = ai.read(people="all", **params)
     assert (cut["people_truncated"], cut["models_truncated"], cut["subscriptions_truncated"]) == (True, True, True)
     assert (cut["models_count"], len(cut["models"]), len(cut["subscriptions"])) == (2, 1, 1)
+    assert cut["subscriptions"][0]["subscription_id"] == records[1]
     assert cut["limits"] == {"tasks": 10, "people": 1, "models": 1, "subscriptions": 1}
 
 
@@ -714,8 +764,8 @@ def test_the_served_subscriptions_are_found_by_probes(ai: Value) -> None:
     top = ai.hour()
     _task, session = ai.costs.session()
     ai.tokens(session, top - H, 1, 1)
-    primary = ai.subscription(top - 200 * H)
-    ai.costs.execute("UPDATE hub.credential SET is_primary = true WHERE id = %s", primary)
+    own = ai.subscription(top - 200 * H)
+    ai.own(own)
     serving = ai.subscription(top - 200 * H, ai.scene.reader)
     before = ai.subscription(top - 200 * H, ai.scene.reader)  # served only before the span
     foreign = ai.subscription(top - 200 * H, ai.scene.stranger)  # served another organization only
@@ -723,11 +773,11 @@ def test_the_served_subscriptions_are_found_by_probes(ai: Value) -> None:
     other = new_id()
     start = ai.costs.now() - 7 * 24 * H
     for record, org, slot, count in (
-        (primary, ai.org, top - H, 3_000),
+        (own, ai.org, top - H, 3_000),
         (serving, ai.org, top - H, 3_000),
         (before, ai.org, top - 200 * H, 3_000),
         (foreign, other, top - H, 3_000),
-        (primary, other, top - H, 3_000),
+        (own, other, top - H, 3_000),
         (rare, other, top - H, 1_900),
         (rare, ai.org, start + H, 1),
     ):
@@ -738,12 +788,12 @@ def test_the_served_subscriptions_are_found_by_probes(ai: Value) -> None:
         connection.execute("VACUUM ANALYZE hub.subscription_usage")
     span = periods.span(period="7d", start=None, end=None, bucket=None, tz=None, now=ai.costs.now())
     params = value._params(UUID(ai.org), span, ai.costs.now(), {"released": [], "pooled": []})
-    named = (primary, serving, before, foreign, rare)
+    named = (own, serving, before, foreign, rare)
     check = {"org": UUID(ai.org), "ids": [UUID(r) for r in named], "released": []}
     with ai.costs.hub.pool.connection() as connection, connection.transaction():
         for statement, args, found in (
-            (value._SUBSCRIPTIONS, params, {primary, serving, rare}),
-            (value._COUNTED_EVER, check, {primary, serving, before, rare}),
+            (value._SUBSCRIPTIONS, params, {own, serving, rare}),
+            (value._COUNTED_EVER, check, {own, serving, before, rare}),
         ):
             assert {str(row[0]) for row in connection.execute(statement, args).fetchall()} == found
             plan = connection.execute("EXPLAIN (ANALYZE, FORMAT JSON) " + statement, args).fetchone()

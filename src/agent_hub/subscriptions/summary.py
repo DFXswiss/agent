@@ -27,9 +27,9 @@ organization's share; `agent_hub.subscriptions.shared.usable_by`, the scope of `
 every one, ADR-788): source `shared`, by its ID, category `workspace`, its newest reading and the hub's states by the
 rule of a further subscription - figures only, never its owner, its name or the measuring device.
 
-A record's category is that of its use (`workspace`: the primary record, a record whose mirrored use -
-`subscription_use`, ADR-090 section 3 - names the pool or an organization, a record that does not verify; `view`:
-measure only); a token file is `workspace` (the pool uses it). Every subscription is one of Claude (`PROVIDER`),
+A record's category is that of its use (`workspace`: a record that serves the caller's own sessions, a record whose
+mirrored use - `subscription_use`, ADR-090 section 3 - names the pool or an organization, a record that does not verify;
+`view`: measure only); a token file is `workspace` (the pool uses it). Every subscription is one of Claude (`PROVIDER`),
 except the one below.
 
 While the switch `multi_agent` is on (`agent_hub.features`, the route decides) the caller's own subscription login of
@@ -97,6 +97,7 @@ releases for the organization (`agent_hub.subscriptions.shared.released_in`: nam
 pool while the verified platform log grants it), built by `shared_rows`, and, while the log grants it the operator's
 subscriptions, the token files of `operator_subscriptions` (`file_row`, once per label by `newest_files`), and the
 subscriptions of a further program's family the organization holds (`shared.org_programs`, their family as provider).
+A stored subscription no list shows yet is in no figure (`shared.listed`, ADR-1892 sections 6d and 6e).
 The headline is one per program (`provider`): a session draws only on its own program's subscriptions, so the mean over
 both would judge it by a quota it cannot use (`agent_hub.urgency.rule.VARIANTS`). No own
 subscription of a member counts: it serves only its owner's sessions. No other module computes this figure.
@@ -124,12 +125,13 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.models.quotas import further_state, is_fable, operator_subscriptions, unopened
 from agent_hub.orgs.logs import member_orgs
-from agent_hub.subscriptions import coursepages, history, onelist, orgowned
+from agent_hub.subscriptions import coursepages, history, onelist, orgowned, outcomes
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import (
     Shared,
     admin_orgs_of,
     admin_within_bound,
+    listed,
     org_programs,
     records_devices,
     released_in,
@@ -333,6 +335,8 @@ class Row:
     """The second agent program's own subscription login (`program_rows`): what the client shows of it besides the
     figures - its `need` (`store.need_of`), as `GET /v1/me/subscriptions` names it for a record of the first
     program; None for every other row."""
+    failure: dict[str, Any] | None = None
+    """Why its measurement gave no reading (`{cause, at}`, `agent_hub.subscriptions.outcomes`); None with a reading."""
 
 
 @lru_cache(maxsize=4096)
@@ -390,6 +394,15 @@ def usage_of(value: dict[str, Any] | None, *, fable: bool = False) -> Usage | No
     return None if value is None else _usage(value, fable=fable)
 
 
+def unread_usage(value: Usage | None, reading: dict[str, Any] | None, *, blocked: bool) -> Usage | None:
+    """The state of a record with its newest `reading`: `other` for one whose reading the provider refused - never
+    usable, in no figure and without a release (`quotas.unread`) -, unless the hub keeps a limit of it: a block
+    (`blocked`) or one with an end stays `exhausted`."""
+    if value is None or reading is None or not reading["unreadable"] or blocked or value.release is not None:
+        return value
+    return Usage("other", None, None)
+
+
 def file_row(entry: dict[str, Any]) -> Row:
     """The row of a token file (KOR-50) by its entry of `GET /v1/orgs/{org}/quotas`: its fullest window, its state
     (`usable` and `exhausted` count, the others are `other`) with the release `until` of an exhausted one, and for Fable
@@ -400,6 +413,9 @@ def file_row(entry: dict[str, Any]) -> Row:
     counted = state in ("usable", "exhausted")
     fetched = ms(entry["fetched_at"])
     windows = () if used is None else (Window(FULLEST, float(used), ms(entry["resets_at"])),)
+    # a token file has no report of its own about a failed read: only a file the device ignores names why
+    cause = "unopened" if state == "ignored" else outcomes.UNNAMED
+    failure = None if fetched is not None else {"cause": cause, "at": None}
     return Row(
         key=f"operator:{entry['label']}",
         source="operator",
@@ -418,6 +434,7 @@ def file_row(entry: dict[str, Any]) -> Row:
         blocked=state == limits.BLOCKED,
         deferred_until=until if state == limits.DEFERRED else None,
         asks=not entry["readable"],
+        failure=failure,
     )
 
 
@@ -608,7 +625,7 @@ def _part(row: Row, now: int) -> tuple[str | None, float | None, int | None]:
     if unverifiable(row):
         return "unverifiable", None, None
     if row.reading is None:
-        return "unmeasured", None, None
+        return "failed", None, None
     if row.reading.unreadable:
         return "unreadable", None, None
     figure = account_free(row, now)
@@ -660,7 +677,7 @@ def reading_free(
     return product if state == "usable" else 0.0
 
 
-LEFT_OUT = ("unverifiable", "unmeasured", "unreadable", "no-figure")
+LEFT_OUT = ("unverifiable", "failed", "unreadable", "no-figure")
 """Why a headline leaves a subscription out (`_part`)."""
 
 
@@ -791,7 +808,7 @@ def _due(at: int, now: int) -> int:
 
 
 def outlook(row: Row, now: int) -> Outlook | None:
-    """The outlook of a subscription (`Outlook`); None for one its line leaves out now (`_part`: unmeasured,
+    """The outlook of a subscription (`Outlook`); None for one its line leaves out now (`_part`: failed,
     unreadable, not verifiable, no figure).
 
     - refused by the provider (`blocked`): held (`HELD_BLOCKED`), whatever its state and windows say - also a record
@@ -1121,13 +1138,16 @@ def _records(
     keys = {str(identity.id): access_keys(identity) for identity in stored}
     if active is None:
         active = limits.active(connection, (key for found in keys.values() for key in found), now)
+    serving = {str(identity.id) for identity in stored if identity.own_use}
     rows = []
     for item in rows_for(connection, user, now, stored, held=active) if listed is None else listed:
         record = item["id"]
         held = limits.state([limit for key in keys[record] for limit in active.get(key, [])])
         verdict = verdicts.get(record, UNVERIFIABLE)
         known = verdict == VERIFIED
-        workspace = item["primary"] or record in shared or not known
+        workspace = record in serving or record in shared or not known
+        blocked = _blocked(held)
+        usage, fable = usage_of(item["state"]), usage_of(item["fable_state"], fable=True)
         rows.append(
             Row(
                 key=record,
@@ -1135,14 +1155,15 @@ def _records(
                 category=WORKSPACE if workspace else VIEW,
                 verdict=verdict,
                 reading=reading_of(item["reading"]),
-                usage=usage_of(item["state"]) if known else None,
-                fable_usage=usage_of(item["fable_state"], fable=True) if known else None,
+                usage=unread_usage(usage, item["reading"], blocked=blocked) if known else None,
+                fable_usage=unread_usage(fable, item["reading"], blocked=blocked) if known else None,
                 fable_windows=None,
                 # only an opened record has a name the client could send, and a token file is one of the first provider
                 name=query.names.get(record) if known and item["provider"] == PROVIDER else None,
                 entry=None,
-                blocked=_blocked(held),
+                blocked=blocked,
                 asks=known and item["need"] is not None and item["need"]["blocker"] is not None,
+                failure=item["failure"],
                 provider=item["provider"],
             )
         )
@@ -1169,10 +1190,9 @@ def program_rows(
     """The rows of the caller's own subscription logins of the second agent program, while the switch `multi_agent`
     is on (the caller of `read` decides; module docstring): one per family (`store.family_records`, its record and
     the newest reading the hub keeps of it in `subscription_quota`), by the record's ID, provider its family, category
-    `workspace` (it serves only its owner's sessions, as the first program's primary record). Its state is the rule of
-    a further subscription over that reading with the limit the hub keeps under the family's own key
-    (`limits.own_key(user, family)`, `own:<family>:<owner>`; `quotas.further_state`, the state the family's own step of
-    the decision reads, `agent_hub.models.access.program_step`), so a block of it is the block of that key; its need is
+    `workspace` (it serves only its owner's sessions). Its state is the rule of `quotas.further_state` over that reading
+    with the limit the hub keeps of the record, the state the family's own step of the decision reads
+    (`agent_hub.models.access.program_step`), so a block of it is the block of that record; its need is
     `store.need_of` of its stored need (the measuring device's), that block and reading, and it asks the caller to act
     as an own record does. Its verdict is the
     one rule of the first program's own record (`verdict_rule.verdicts`, `platform` the verified platform state): the
@@ -1185,16 +1205,18 @@ def program_rows(
     if not found:
         return []
     verdicts = verdict_rule.verdicts(connection, user, [item.identity for item in found], platform)
-    keys = {item.family: limits.own_key(user, item.family) for item in found}
-    active = limits.active(connection, list(keys.values()), now) if active is None else active
+    if active is None:
+        active = limits.active(connection, [str(item.identity.id) for item in found], now)
     rows = []
     for item in found:
         verdict = verdicts.get(item.identity.id, UNVERIFIABLE)
         known = verdict == VERIFIED
-        held = active.get(keys[item.family], [])
+        held = active.get(str(item.identity.id), [])
         limit = limits.state(held)
         windows = None if item.reading is None else item.reading["windows"]
         wanted = need_of(item.need, item.reading, blocked_since(held)) if known else None
+        state = usage_of(further_state(windows, now, limit))
+        fable_state = usage_of(further_state(windows, now, limit, fable=True), fable=True)
         rows.append(
             Row(
                 key=str(item.identity.id),
@@ -1202,8 +1224,8 @@ def program_rows(
                 category=WORKSPACE,
                 verdict=verdict,
                 reading=reading_of(item.reading),
-                usage=usage_of(further_state(windows, now, limit)) if known else None,
-                fable_usage=usage_of(further_state(windows, now, limit, fable=True), fable=True) if known else None,
+                usage=unread_usage(state, item.reading, blocked=_blocked(limit)) if known else None,
+                fable_usage=unread_usage(fable_state, item.reading, blocked=_blocked(limit)) if known else None,
                 fable_windows=None,
                 name=None,
                 entry=None,
@@ -1211,6 +1233,7 @@ def program_rows(
                 asks=wanted is not None and wanted["blocker"] is not None,
                 provider=item.family,
                 program={"need": wanted},
+                failure=item.failure,
             )
         )
     return rows
@@ -1248,8 +1271,12 @@ def shared_rows(
     if readings is None:
         # every reading in one read (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them)
         readings = readings_of(connection, [shared.id for shared in usable])
+    failed = outcomes.failures(connection, [shared.id for shared in usable])
     return [
-        shared_row(shared, verdicts[shared.id], readings.get(shared.id), held.get(str(shared.id)), now)
+        replace(
+            shared_row(shared, verdicts[shared.id], readings.get(shared.id), held.get(str(shared.id)), now),
+            failure=outcomes.beside(failed.get(shared.id), readings.get(shared.id)),
+        )
         for shared in usable
     ]
 
@@ -1272,8 +1299,10 @@ def shared_row(
         category=WORKSPACE,
         verdict=verdict,
         reading=reading_of(reading),
-        usage=usage_of(state) if known else None,
-        fable_usage=usage_of(fable_state, fable=True) if known else None,
+        usage=unread_usage(usage_of(state), reading, blocked=_blocked(limit)) if known else None,
+        fable_usage=unread_usage(usage_of(fable_state, fable=True), reading, blocked=_blocked(limit))
+        if known
+        else None,
         fable_windows=None,
         name=None,
         entry=None,
@@ -1326,6 +1355,7 @@ def subscription_rows(
                 by_file=True,
                 blocked=records[index].blocked or file.blocked,
                 deferred_until=file.deferred_until,
+                failure=file.failure,
             )
     return [*records, *programs, *listed, *shared]
 
@@ -1347,6 +1377,7 @@ def subscription(row: Row, now: int) -> dict[str, Any]:
         "measured_at": None if row.reading is None else when(row.reading.at),
         "by_file": row.by_file,
         "unreadable": row.reading is not None and row.reading.unreadable,
+        "failure": row.failure,
         "state": None if row.usage is None else row.usage.state,
         "release": None if row.usage is None else when(row.usage.release),
         "figure": None
@@ -1469,7 +1500,7 @@ def read(
         [
             *(key for identity in stored for key in access_keys(identity)),
             *(str(shared.id) for shared in usable),
-            *(limits.own_key(user, login.family) for login in logins),
+            *(str(login.identity.id) for login in logins),
         ],
         now,
     )
@@ -1596,8 +1627,8 @@ def org_rows(
     """The rows of the subscriptions the sessions of `org` may use (module docstring): the token files while the
     verified platform log grants it the operator's subscriptions, then the further subscriptions the one rule releases
     for it - the order of the rows of a viewer without own records (`subscription_rows`), so both sum alike -, then the
-    subscriptions of a further program's family it holds (`_org_programs`), each with the limits of every key it is
-    kept under (`limits.states_of`). `devices`: only the subscriptions whose owner's records one of these devices opens
+    subscriptions of a further program's family it holds (`_org_programs`). Of the stored subscriptions only those a
+    list shows (`shared.listed`). `devices`: only the subscriptions whose owner's records one of these devices opens
     (`agent_hub.credentials.eligibility.eligible_owners_of`: the rule of `eligible_owners`, which the decision of a
     session's access applies, `agent_hub.models.access._shared`, in one statement for every device) - the
     subscriptions the sessions on these devices may actually run on; None: all of them. For an admin's private
@@ -1615,18 +1646,14 @@ def org_rows(
         owners = {str(release.owner) for release in releases} | {str(item.owner) for item in programs}
         opened = eligible_owners_of(connection, devices, owners)
         releases = [release for release in releases if UUID(str(release.owner)) in opened]
-        # a further record needs a device that keeps those records by ID as well (ADR-1882)
-        further = {str(item.owner) for item in programs if not item.primary}
+        # one a form without an ID does not mean needs a device that keeps those records by ID as well (ADR-1882)
+        further = {str(item.owner) for item in programs if not item.unnamed}
         by_id = eligible_owners_of(connection, records_devices(connection, devices), further) if further else set()
-        programs = [item for item in programs if item.owner in (opened if item.primary else by_id)]
-    usable = [*(Shared.of(release) for release in releases), *programs]
-    keys = {str(item.id): [str(item.id)] for item in usable}
-    for item in programs:
-        if item.primary:
-            keys[str(item.id)].append(limits.own_key(item.owner, provider_of(item.kind)))
+        programs = [item for item in programs if item.owner in (opened if item.unnamed else by_id)]
+    usable = listed(connection, [*(Shared.of(release) for release in releases), *programs])
     granted = [found for found in served if platform is not None and platform.operator_subscribed(str(found))]
     files = [file_row(entry) for entry in _files(connection, granted, now)]
-    return [*files, *shared_rows(connection, usable, now, platform, held=limits.states_of(connection, keys, now))]
+    return [*files, *shared_rows(connection, usable, now, platform)]
 
 
 def _org_programs(connection: Connection, org: UUID, served: Sequence[UUID]) -> list[Shared]:

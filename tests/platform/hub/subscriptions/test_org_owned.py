@@ -37,6 +37,7 @@ from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.seeding import storing
+from tests.platform.hub.subscriptions.outcome_support import all_measured, seen
 
 KIND = "claude_subscription"
 MAILBOX = {
@@ -126,8 +127,9 @@ def test_a_second_admin_reads_the_mailbox_and_logs_the_subscription_in_again(des
     second = studio.promote(studio.scene.writer)  # an admin added later: the key reaches it by catch-up
     record_id = _created(studio)
     assert studio.rows(
-        "SELECT owner_id::text, owner_kind, is_primary FROM hub.credential WHERE id = %s", record_id
-    ) == [(studio.org, "org", False)]
+        "SELECT owner_id::text, owner_kind, hub.subscription_unnamed(owner_id, kind) FROM hub.credential WHERE id = %s",
+        record_id,
+    ) == [(studio.org, "org", None)]
     # the admin hands the organization's key to the second admin (catch-up): stored while the switch is on
     response = admin.browser.post("/v1/wraps", json={"wraps": [studio.wrap(admin, 1, second)]})
     assert response.status_code == 200, response.text
@@ -136,6 +138,7 @@ def test_a_second_admin_reads_the_mailbox_and_logs_the_subscription_in_again(des
         answer = reader.browser.get(f"/v1/subscriptions/{record_id}").json()
         assert (answer["owner_id"], answer["primary"]) == (studio.org, False)
         assert _opened(studio, reader, answer, admin)["mailbox"] == MAILBOX
+        seen(studio.hub)
         listed = reader.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()
         assert [row["id"] for row in listed["subscriptions"]] == [record_id]
         assert listed["rotation_due"] is False
@@ -312,6 +315,53 @@ def test_the_owner_moves_a_subscription_to_the_organization_and_back(desk: Any) 
     assert second.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=refused).status_code == 400
 
 
+def _with_use(caller: Actor, record: Json, expected: int, **use: Any) -> httpx.Response:
+    body = {"record": record, "expected_version": expected, "use": {"pool": False, "orgs": [], **use}}
+    return caller.browser.put(f"/v1/subscriptions/{record['header']['id']}", json=body)
+
+
+def test_a_move_ends_the_use_for_the_persons_own_sessions(desk: Any) -> None:
+    """A record that serves the person's own sessions moves like every other one: the use ends with the move, at the
+    organization nobody's own sessions run on it, and the way back does not give the use again. The forms without an ID
+    mean the person's next record with the use."""
+    studio = _studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    first, second = uuid7(), uuid7()
+    for record_id in (first, second):
+        assert _with_use(admin, desk.record(admin, KIND, record_id=record_id, body=_body()), 0, own=True).json() == {
+            "version": 1
+        }
+        studio.hub.clock.advance(1)
+    used = "SELECT credential_id::text, owner_id::text FROM hub.subscription_own_use ORDER BY since"
+    assert studio.rows(used) == [(first, admin.id), (second, admin.id)]
+    unnamed = f"/v1/me/credentials/{KIND}"
+    assert admin.browser.get(unnamed).json()["record"]["header"]["id"] == first
+    jobs_url = f"/v1/orgs/{studio.org}/subscription-transfers"
+    job = uuid7()
+    start = {"id": job, "direction": "to_org", "filter": "", "subscriptions": [first]}
+    assert admin.browser.post(jobs_url, json=start).status_code == 200
+    moved = {"record": _org_record(studio, first, 2, admin), "expected_version": 1}
+    assert admin.browser.put(f"{jobs_url}/{job}/items/{first}", json=moved).json() == {"state": "done", "version": 2}
+    assert studio.rows(used) == [(second, admin.id)]
+    assert admin.browser.get(unnamed).json()["record"]["header"]["id"] == second
+    [row] = admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()["subscriptions"]
+    assert (row["id"], row["primary"], row["own_use"]) == (first, False, False)
+    # an organization's subscription of the first program never serves somebody's own sessions
+    refused = _with_use(admin, _org_record(studio, first, 3, admin), 2, own=True)
+    assert (refused.status_code, refused.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/use/own"]}},
+    )
+    assert studio.rows("SELECT version FROM hub.credential WHERE id = %s", first) == [(2,)]
+    back = uuid7()
+    body = {"id": back, "direction": "to_user", "filter": "", "subscriptions": [first]}
+    assert admin.browser.post(jobs_url, json=body).status_code == 200
+    returned = {"record": desk.record(admin, KIND, record_id=first, version=3, body=_body()), "expected_version": 2}
+    assert admin.browser.put(f"{jobs_url}/{back}/items/{first}", json=returned).json()["state"] == "done"
+    assert studio.rows(used) == [(second, admin.id)]
+
+
 def test_the_organizations_sessions_keep_using_its_subscription(desk: Any) -> None:
     """A subscription released for the organization's sessions stays released once the organization owns it: its
     devices that hold the organization's key are told about it (`shared_for`), a device that does not is not."""
@@ -466,6 +516,7 @@ def test_switched_off_the_elected_device_still_writes_its_renewal(desk: Any) -> 
         b64u_decode(record["ct"]),
         b64u_decode(record["sig"]),
     )
+    all_measured(studio.execute)
     _online(studio, device)
     key = studio.org_key(1)
     renewed = studio.desk.record(
@@ -609,7 +660,7 @@ def test_an_admins_request_stays_with_a_device_of_the_organizations_key(desk: An
         assert requests_store.active_for_device(connection, UUID(device.id), studio.hub.clock(), root) == []
 
 
-LOGIN_FEATURES = ["github.ways", "subscriptions", "subscriptions.parallel"]
+LOGIN_FEATURES = ["github.ways", "subscriptions", "subscriptions.addresses", "subscriptions.parallel"]
 
 
 def _login_devices(caller: Actor, org: str, purpose: str = "subscription_login") -> Json:
@@ -696,6 +747,7 @@ def _quota(studio: Studio, device: Actor, record_id: str, need: Json | None, seq
 def _waiting(studio: Studio, admin: Actor) -> tuple[list[str], int, int]:
     """What waits for an admin: the organization's list (`owner_requests`), the tile's count of the admin and the
     count of the subscription health check of the organization (`scope_waiting`)."""
+    seen(studio.hub)
     listed = admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()
     counted = admin.browser.get("/v1/me/attention/summary").json()
     tile = counted["subscription_requests"]
@@ -737,6 +789,7 @@ def test_the_health_check_counts_the_organizations_own_waiting_subscription(
             since,
             studio.scene.device.id,
         )
+    seen(studio.hub)
     listed = studio.scene.admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()
     assert listed["owner_requests"]["subscriptions"] == [record_id]
     with studio.hub.pool.connection() as connection:
@@ -820,6 +873,7 @@ def test_an_admitted_admin_takes_an_organizations_subscription_from_waiting_to_m
     asking, tile, health = _waiting(studio, admitted)
     assert sorted(asking) == sorted([record_id, without])
     assert (tile, health) == (2, 2)
+    seen(studio.hub)
     rows = {
         row["id"]: row for row in admitted.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()["subscriptions"]
     }
@@ -1103,6 +1157,7 @@ def test_a_holder_that_reads_no_more_makes_the_rotation_due(desk: Any) -> None:
         studio.org,
         scene.admin.id,
     )
+    seen(studio.hub)
     listed = scene.admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()
     assert listed["rotation_due"] is True
     record = studio.desk.record(
@@ -1139,6 +1194,7 @@ def test_a_transfer_never_takes_the_new_owner_beyond_its_bound(desk: Any) -> Non
                 " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, 'org', %s, false)",
                 (uuid7(), studio.org, KIND, b"x" * 28, b"s" * 64, now, now),
             )
+        all_measured(connection.execute)
     url = f"/v1/orgs/{studio.org}/subscription-transfers/{job}/items/{record_id}"
     refused = admin.browser.put(url, json={"record": _org_record(studio, record_id, 2, admin), "expected_version": 1})
     assert refused.json() == {"error": "size_exceeded", "detail": {"reason": "first_program_full"}}

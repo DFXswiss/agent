@@ -1,5 +1,5 @@
 {
-  "ceiling": 16,
+  "ceiling": 15,
   "names": {
     "agent_runner.credentials.cache": {
       "PUT_ATTEMPTS": "CR-06"
@@ -29,8 +29,7 @@
     },
     "agent_runner.quota.subscription": {
       "POLL_S": "MQ-47",
-      "SubscriptionPoller.eligible": "MQ-47",
-      "UNAVAILABLE_S": "MQ-47"
+      "SubscriptionPoller.eligible": "MQ-47"
     },
     "agent_runner.quota.tasks": {
       "TICK_S": "MQ-47"

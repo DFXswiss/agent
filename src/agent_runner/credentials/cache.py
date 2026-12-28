@@ -1,5 +1,6 @@
 """Credential cache of the runner (05-runner.md section 2.6, 03-api.md section 6.1, 04-crypto.md section 4.4,
-02-data-model.md section 4 `credential_cache`).
+02-data-model.md section 4 `credential_cache`). The subscription kinds of both agent programs are cached by record ID
+like every subscription (`runner.subscription_cache`); `own_order` keeps which one an owner and a kind mean here.
 
 Records are end-to-end encrypted under the owner's credential key `CK` (scope `cred`, scope ID = owner, one key per
 epoch, held sealed with the storage key in `runner.scope_key`). The cache keeps the record exactly as the hub stores it
@@ -20,15 +21,19 @@ duration of one use (`opened`) and is never written, logged or put into an answe
 - `opened(context, owner, kind)`: the decrypted body for one use; a missing record is fetched first ("on demand").
 - `put(context, owner, kind, body, request_id)`: a record authored by this device while answering a device request
   of the owner (`PUT /v1/device/credentials/{owner}/{kind}`): encrypted under the newest `CK` epoch the device holds,
-  version = current + 1 (`409 version_conflict` re-reads and retries, at most `PUT_ATTEMPTS` times). The current
-  record is only read for its version and ID (`current_slot`), so a record whose author no longer verifies (a removed
-  device) can be replaced by a new connection. With `delays` (KOR-18; the request flows pass `RESPOND_DELAYS`) a read
-  or write that failed with `hub_unreachable` is sent again after each delay: the write with the **same** record bytes,
-  which the hub answers with the stored version when the lost attempt had arrived, so a lost answer never stores a
-  second version. Answers that do not verify and refusals are not repeated. With `slot` the caller reads the current
-  record itself on every attempt and builds the body from it (`slot() -> (version, record ID, body)`): the write is
-  pinned to the version that body was built from, so a field it carries over (the GitHub release `use`, ADR-636)
-  never overwrites a version another device wrote meanwhile - that version conflicts and is read again.
+  version = current + 1 (`409 version_conflict` re-reads and retries, at most `PUT_ATTEMPTS` times). Without `slot` the
+  current record is only read for its version and ID (`current_slot`), so a record whose author no longer verifies (a
+  removed device) can be replaced by a new connection; no login of a subscription is written so
+  (`subscriptions.login_slot`: what the person set on the record stays, and one that does not open is not replaced).
+  With `delays` (KOR-18; the request flows pass `RESPOND_DELAYS`) a read or write that failed with `hub_unreachable` is
+  sent again after each delay: the write with the **same** record bytes, which the hub answers with the stored version
+  when the lost attempt had arrived, so a lost answer never stores a second version. Answers that do not verify and
+  refusals are not repeated. With `slot` the caller reads the current record itself on every attempt and builds the
+  body from it (`slot() -> (version, record ID, body)`): the write is pinned to the version that body was built from,
+  so a field it carries over (the GitHub release `use`, ADR-636) never overwrites a version another device wrote
+  meanwhile - that version conflicts and is read again.
+  A login of either agent program is only written with its account's address (ADR-1892 section 6e, `addresses`): in the
+  record's `email`, and in `address` and `addresses` of the same request; without one nothing is written.
 - `replace(context, owner, kind, record, cached_id)`: a record the caller verified (`verify_record`) under another ID
   than the cached one takes its place in one transaction, only while the cached row, read `FOR UPDATE`, still holds the
   record `cached_id` (compare-and-swap on the cached ID); False and nothing changed otherwise (the Telegram bridge's
@@ -36,21 +41,19 @@ duration of one use (`opened`) and is never written, logged or put into an answe
 
 The cache never goes back to an older version of a record (the upsert keeps a newer row); the exceptions are
 `replace`, where another record - another ID, also at a lower version - takes the place of the cached one, and only
-under the compare-and-swap on the cached ID, so a newer version stored meanwhile is never rolled back; and, for a kind a
-transfer moves between owners (`ORG_KINDS`), a fetched or written record of another ID than the cached one, which takes
-its place under the cached row's lock (`fetch`, `_written`; ADR-1882 amendment): another record of the owner's kind, not
-an older version of the same one.
+under the compare-and-swap on the cached ID, so a newer version stored meanwhile is never rolled back; and, for a
+subscription of either program (`own_order.KINDS`), a fetched or written record of another ID than the one the owner and
+the kind meant here (`fetch`, `_written`; ADR-1882 amendment): another record, not an older version of the same one.
 
 Purges call the listeners registered with `subscribe(context, listener)` (`listener(owner, kind, record_id)`, the ID of
 the purged record, None when its header names none), so the model gateways (RUN-12) can withdraw a deleted credential
-from the sessions that hold exactly it (05 section 2.6); a purged further record of the second program calls them too
-(`subscriptions.purge`). Before the cached record
-is deleted, the listeners of `subscribe_before_purge(context, listener)` get its decrypted body for one use
-(`listener(owner, kind, body)`), so the GitHub area can revoke a token the platform minted (`github.revoke`, KOR-40);
-a record that does not open is skipped with a fact line, and a failing listener changes nothing. Every record cached
-by `fetch` or `put` calls the listeners of `subscribe_stored(context, listener)`, so operations held for the owner's
-GitHub connection are checked again at once (KOR-25, 05-runner.md section 12 step 3).
-"""
+from the sessions that hold exactly it (05 section 2.6); a purged record by its ID calls them too
+(`subscriptions.purge`). Before the cached record is deleted, the listeners of `subscribe_before_purge(context,
+listener)` get its decrypted body for one use (`listener(owner, kind, body)`), so the GitHub area can revoke a token the
+platform minted (`github.revoke`, KOR-40); a record that does not open is skipped with a fact line, and a failing
+listener changes nothing. Every record cached by `fetch` or `put` calls the listeners of `subscribe_stored(context,
+listener)`, so operations held for the owner's GitHub connection are checked again at once (KOR-25, 05-runner.md section
+12 step 3)."""
 
 from __future__ import annotations
 
@@ -64,6 +67,7 @@ from typing import Any, cast
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
+from agent_runner.credentials import own_order
 from agent_runner.crypto import credential as credential_format
 from agent_runner.crypto.encoding import b64u_decode, body_json, parse_json
 from agent_runner.crypto.errors import CryptoError
@@ -94,8 +98,10 @@ Slot = Callable[[], Awaitable[tuple[int, str, Mapping[str, object]]]]
 class CredentialUnavailable(Exception):
     """A credential cannot be used: `missing` (no record), `key_missing` (no `CK` of the record's epoch on this
     device), `invalid` (the record does not open or its body is not an object), `refused` (the hub refused a write:
-    `code`), `unenrolled`, or from `acting.opened`: `no_owner` (an operation whose task owner is unknown), `not_owner`
-    (another person's record) and `not_released` (the owner's record is not released to the workgroup, ADR-636)."""
+    `code`), `unenrolled`, `no_address` and `address_unread` (a login of an agent program whose account names no
+    address, or whose provider gave no answer: `addresses.named`), or from `acting.opened`: `no_owner` (an operation
+    whose task owner is unknown), `not_owner` (another person's record) and `not_released` (the owner's record is not
+    released to the workgroup, ADR-636)."""
 
     def __init__(self, reason: str, code: str | None = None) -> None:
         super().__init__(reason)
@@ -171,6 +177,8 @@ def _target(owner: str, kind: str) -> str:
 
 async def cached(conn: AsyncConnection[Any], owner: str, kind: str) -> tuple[int, dict[str, Any]] | None:
     """`(version, record)` of the cached record."""
+    if kind in own_order.KINDS:
+        return await own_order.cached(conn, owner, kind)
     cur = await conn.execute(
         "SELECT version, record FROM runner.credential_cache WHERE owner_id = %s AND kind = %s", (owner, kind)
     )
@@ -179,6 +187,9 @@ async def cached(conn: AsyncConnection[Any], owner: str, kind: str) -> tuple[int
 
 
 async def _store(conn: AsyncConnection[Any], owner: str, kind: str, version: int, record: Mapping[str, Any]) -> None:
+    if kind in own_order.KINDS:
+        await own_order.store(conn, owner, kind, version, record)
+        return
     await conn.execute(
         "INSERT INTO runner.credential_cache (owner_id, kind, version, record) VALUES (%s, %s, %s, %s) "
         "ON CONFLICT (owner_id, kind) DO UPDATE SET version = EXCLUDED.version, record = EXCLUDED.record "
@@ -230,6 +241,9 @@ async def _delete(context: Any, owner: str, kind: str) -> Gone | None:
     if before:
         await _before_purge(context, owner, kind, before)
     async with session(context.pool) as conn:
+        if kind in own_order.KINDS:
+            record_id = await own_order.delete(conn, owner, kind)
+            return None if record_id is None else Gone(record_id)
         cur = await conn.execute(
             "DELETE FROM runner.credential_cache WHERE owner_id = %s AND kind = %s RETURNING record->'header'->>'id'",
             (owner, kind),
@@ -266,24 +280,39 @@ def _fetch_lock(context: Any, owner: str, kind: str) -> asyncio.Lock:
     return cast(dict[tuple[str, str], asyncio.Lock], found).setdefault((owner, kind), asyncio.Lock())
 
 
-async def _written(context: Any, owner: str, kind: str, version: int, record: Mapping[str, Any]) -> None:
+async def _written(context: Any, owner: str, kind: str, version: int, record: Mapping[str, Any]) -> str | None:
     """Cache a record this device wrote and the hub stored (`put`, `put_renewal`): for a kind of `ORG_KINDS` a cached
     record under another ID (one this device missed the move or deletion of) gives way to it in the same transaction,
-    as a fetched one does (`fetch`); else the upsert's guard by version."""
+    as a fetched one does (`fetch`); else the upsert's guard by version. The owner this device cached the record for
+    until now, when it was another one (`_moved`)."""
     async with session(context.pool) as conn, conn.transaction():
         if kind in ORG_KINDS:
-            await conn.execute(
-                "DELETE FROM runner.credential_cache WHERE owner_id = %s AND kind = %s"
-                " AND record->'header'->>'id' IS DISTINCT FROM %s",
-                (owner, kind, str(record["header"]["id"])),
-            )
+            await own_order.delete(conn, owner, kind, but=str(record["header"]["id"]))
+        former = await _former(conn, owner, kind, record)
         await _store(conn, owner, kind, version, record)
+    return former
+
+
+async def _former(conn: AsyncConnection[Any], owner: str, kind: str, record: Mapping[str, Any]) -> str | None:
+    """The other owner this device caches the subscription record for: it moved, and storing it here ends that copy."""
+    return await own_order.former_owner(conn, owner, str(record["header"]["id"])) if kind in own_order.KINDS else None
+
+
+async def _moved(context: Any, former: str | None, kind: str, record: Mapping[str, Any]) -> None:
+    """A record that moved here from the owner `former` is gone for that one: the listeners of `subscribe`, outside the
+    fetch lock."""
+    if former is not None:
+        await _purged(context, former, kind, str(record["header"]["id"]))
 
 
 async def _take(conn: AsyncConnection[Any], owner: str, kind: str, record: Mapping[str, Any]) -> None:
-    """`record` in place of the cached record of the owner's `kind`, whatever its version (the caller holds the cached
-    row `FOR UPDATE` and compared its record ID): the step of `replace` and of a fetched record of another ID."""
-    await conn.execute("DELETE FROM runner.credential_cache WHERE owner_id = %s AND kind = %s", (owner, kind))
+    """`record` in place of the cached record of the owner's `kind`, whatever its version (the caller compared the
+    record IDs, under the cached row's lock or the fetch lock of the owner's kind): the step of `replace` and of a
+    fetched record of another ID."""
+    if kind in own_order.KINDS:
+        await own_order.delete(conn, owner, kind)
+    else:
+        await conn.execute("DELETE FROM runner.credential_cache WHERE owner_id = %s AND kind = %s", (owner, kind))
     await _store(conn, owner, kind, int(record["header"]["version"]), record)
 
 
@@ -368,24 +397,26 @@ async def verify_record(context: Any, owner: str, kind: str, record: object) -> 
     return header, key
 
 
-async def fetch(context: Any, owner: str, kind: str, *, gone: str | None = None) -> dict[str, Any] | None:
+async def fetch(context: Any, owner: str, kind: str) -> dict[str, Any] | None:
     """Fetch, verify and cache one record; None after a `404` (purged). Hub refusals other than `404` and transport
     errors propagate; a refused record raises `RecordRefused` (logged and counted).
 
-    The version guard holds for one record: a fetched record of the cached record's ID that is older is refused
-    (`version_conflict`, no rollback). For a kind a transfer moves between owners (`ORG_KINDS`, the subscription login
-    of the second program), a verified record under **another ID** is another record of the owner's kind - the cached
-    one was moved away or deleted and this device missed its `404` (a move of the organization's login back and another
-    login moved to it, ADR-1882 amendment) - and takes the cached one's place whatever its version, in one transaction
-    under the cached row's lock (`_take`, the step of `replace`); every other kind keeps the guard by version alone (the
-    Telegram bridge replaces its record itself, `replace`), unless the caller names the cached record as `gone`: the
-    owner's list proved that the hub holds that record no more (`quota.renewal`, step 7). The fetches of one record
-    run one after the other on this device (`_fetch_lock`: the read of the hub and the change of the cache under one
-    lock), so the answer of an earlier read never replaces that of a later one; the purge of a `404` is decided under
-    it as well, its listeners run after it."""
+    The version guard holds for one record: a fetched record that is older than the copy this device caches under the
+    same ID is refused (`version_conflict`, no rollback). A verified subscription (`own_order.KINDS`) under **another
+    ID** than the one the owner and the kind meant here until now is another record, whatever its version, and the owner
+    and the kind mean it from now on. A record of the first program meant before stays cached under its ID: it may
+    still exist (its owner took the own use from it), and the owner's list purges it once it is gone. One of the second
+    program (`ORG_KINDS`) gives way in the same transaction (`_take`, the step of `replace`): it was moved away or
+    deleted and this device missed its `404` (a move of the organization's login back and another login moved to it,
+    ADR-1882 amendment). Every other kind keeps the guard by version alone (the Telegram bridge replaces its record
+    itself, `replace`). The fetches of one record run one after
+    the other on this device (`_fetch_lock`: the read of the hub and the change of the cache under one lock), so the
+    answer of an earlier read never replaces that of a later one; the purge of a `404` is decided under it as well, its
+    listeners run after it."""
     sync = _sync(context)
     purged: Gone | None = None
     record: dict[str, Any] | None = None
+    former: str | None = None
     async with _fetch_lock(context, owner, kind):
         try:
             answer = await sync.client.request("GET", _target(owner, kind))
@@ -395,36 +426,49 @@ async def fetch(context: Any, owner: str, kind: str, *, gone: str | None = None)
             purged = await _delete(context, owner, kind)
         else:
             record = cast(dict[str, Any], answer.get("record"))
-            await _fetched(context, sync, owner, kind, record, gone=gone)
+            former = await _fetched(context, sync, owner, kind, record)
     if record is None:
         if purged is not None:
             await _purged(context, owner, kind, purged.record_id)
         return None
+    await _moved(context, former, kind, record)
     await _stored(context, owner, kind)
     return record
 
 
-async def _fetched(
-    context: Any, sync: SyncRuntime, owner: str, kind: str, record: dict[str, Any], *, gone: str | None
-) -> None:
-    """Verify and cache a fetched record (`fetch`); `RecordRefused` (logged, counted and audited) when it is refused."""
+async def _held(conn: AsyncConnection[Any], owner: str, kind: str, record_id: str) -> tuple[int | None, str | None]:
+    """What this device caches before a fetched record `record_id` is stored: the version the guard of `fetch` compares
+    (of a subscription only that of the same record; of any other kind that of the owner's one record), and the ID of
+    the record the owner and the kind mean here. The rows read are held `FOR UPDATE`."""
+    if kind in own_order.KINDS:
+        return await own_order.version_of(conn, record_id), await own_order.named(conn, owner, kind)
+    cur = await conn.execute(
+        "SELECT version, record->'header'->>'id' FROM runner.credential_cache WHERE owner_id = %s AND kind = %s"
+        " FOR UPDATE",
+        (owner, kind),
+    )
+    row = await cur.fetchone()
+    return (None, None) if row is None else (int(row[0]), row[1])
+
+
+async def _fetched(context: Any, sync: SyncRuntime, owner: str, kind: str, record: dict[str, Any]) -> str | None:
+    """Verify and cache a fetched record (`fetch`); `RecordRefused` (logged, counted and audited) when it is refused.
+    The owner this device cached it for until now, when it was another one (`_moved`)."""
     try:
         header, _key = await verify_record(context, owner, kind, record)
         version = cast(int, header["version"])
         async with session(context.pool) as conn, conn.transaction():
-            cur = await conn.execute(
-                "SELECT version, record->'header'->>'id' FROM runner.credential_cache WHERE owner_id = %s AND kind = %s"
-                " FOR UPDATE",
-                (owner, kind),
-            )
-            current = await cur.fetchone()
-            if current is not None and current[1] != header["id"] and (kind in ORG_KINDS or current[1] == gone):
-                await _take(conn, owner, kind, record)  # another record of the kind: a change of identity
-                _line(context, f"record_changed owner={owner} kind={kind} version={version}")
-            elif current is not None and int(current[0]) > version:
+            held, named = await _held(conn, owner, kind, str(header["id"]))
+            if held is not None and held > version:
                 raise RecordRefused("version_conflict")
+            former = await _former(conn, owner, kind, record)
+            changed = kind in own_order.KINDS and named not in (None, header["id"])
+            if changed and kind in ORG_KINDS:
+                await _take(conn, owner, kind, record)  # another record of the kind: a change of identity
             else:
                 await _store(conn, owner, kind, version, record)
+            if changed:
+                _line(context, f"record_changed owner={owner} kind={kind} version={version}")
     except RecordRefused as refused:
         _line(context, f"record_refused owner={owner} kind={kind} code={refused.code}")
         async with session(context.pool) as conn, conn.transaction():
@@ -438,12 +482,13 @@ async def _fetched(
                 target_id=f"{owner}:{kind}",
             )
         raise
+    return former
 
 
 ORG_KINDS = ("openai_subscription",)
-"""The kinds an organization holds one primary record of (ADR-1882 as amended on 2026-12-21, the hub's
-`records.ORG_PRIMARY_KINDS`): the organization's subscription of the second agent program, read like an owner's record
-under the organization's credential key. Its further records of the kind are kept by record ID
+"""The kinds a form without an ID reads for an organization too (ADR-1882 as amended on 2026-12-21, the hub's
+`records.ORG_PROGRAM_KINDS`): the organization's subscription of the second agent program, read like an owner's record
+under the organization's credential key. Its other records of the kind are read by record ID
 (`subscriptions.PROGRAM_KIND`, `program_records`)."""
 
 
@@ -560,7 +605,8 @@ async def put_renewal(
         stored = answer.get("version")
         if not isinstance(stored, int) or isinstance(stored, bool) or stored < 1:
             raise CredentialUnavailable("refused", "response_invalid")
-        await _written(context, owner, kind, stored, record)
+        former = await _written(context, owner, kind, stored, record)
+    await _moved(context, former, kind, record)
     _line(context, f"stored owner={owner} kind={kind} version={stored} renewal=true")
     await _stored(context, owner, kind)
     return stored
@@ -640,6 +686,23 @@ async def _transient[T](
             attempt += 1
 
 
+async def _request(
+    context: Any, owner: str, kind: str, record_id: str, *, version: int, body: Mapping[str, object], request_id: str
+) -> dict[str, Any]:
+    """The request of `put` that writes `body` as version `version + 1`: a login of an agent program carries its
+    account's address in the record and sealed beside it (`addresses.named`, `addresses.sealed`)."""
+    from agent_runner.credentials import addresses  # noqa: PLC0415 - it imports this module
+
+    login = kind in addresses.KINDS
+    if login:
+        body = await addresses.named(context, kind, body)
+    record = await seal(context, owner, kind, record_id, version=version, body=body)
+    out: dict[str, Any] = {"record": record, "expected_version": version, "request_id": request_id}
+    if login:
+        out |= await addresses.sealed(context, record, str(body["email"]), body)
+    return out
+
+
 async def put(
     context: Any,
     owner: str,
@@ -654,32 +717,20 @@ async def put(
     """Write the owner's credential as this device (answering request `request_id`); the stored version. `delays` and
     `sleep` repeat a read or write lost in transport; `slot` reads the current record and builds the body on every
     attempt instead of `body` (module docstring)."""
-    sync, identity = _sync(context), context.identity
-    epoch = await newest_epoch(context, owner)
-    if epoch is None:
+    from agent_runner.credentials import addresses  # noqa: PLC0415 - it imports this module
+
+    send = functools.partial(_sync(context).client.request, "PUT", _target(owner, kind))
+    if await newest_epoch(context, owner) is None:
         raise CredentialUnavailable("key_missing")
-    key = await _key(context, owner, epoch)
-    target = _target(owner, kind)
     for _attempt in range(PUT_ATTEMPTS):
+        built = body
         if slot is None:
             version, record_id = await _transient(
                 context, lambda: current_slot(context, owner, kind), delays, sleep, "read"
             )
-            plaintext = body_json(dict(body))
         else:
             version, record_id, built = await _transient(context, slot, delays, sleep, "read")
-            plaintext = body_json(dict(built))
-        header = credential_format.new_header(
-            id=record_id,
-            owner=owner,
-            kind=kind,
-            version=version + 1,
-            epoch=epoch,
-            author=identity.device.device_id,
-            ts=time_text(sync.wall()),
-        )
-        record = credential_format.seal_credential(key, header, plaintext, identity.keys.signing_key())
-        body_out = {"record": record, "expected_version": version, "request_id": request_id}
+        body_out = await _request(context, owner, kind, record_id, version=version, body=built, request_id=request_id)
         # the write and its caching under the record's fetch lock (`_fetch_lock`), as a fetch: a fetch that read the
         # hub before this write never caches its answer after it; the slot's read stays outside (the lock is no
         # re-entrant one, and `slot` may fetch)
@@ -687,10 +738,11 @@ async def put(
         # the version the hub stored, an `int` once checked; None after a `version_conflict` (set inside the lock, read
         # after it: an `async with` may in principle swallow an exception, so a narrowing inside does not hold outside)
         stored: int | None = None
+        former: str | None = None
         async with _fetch_lock(context, owner, kind):
             try:
                 answer = await _transient(
-                    context, functools.partial(sync.client.request, "PUT", target, body_out), delays, sleep, "write"
+                    context, functools.partial(addresses.write, send, body_out, owner), delays, sleep, "write"
                 )
             except HubRefusal as refusal:
                 if refusal.code != "version_conflict":
@@ -701,9 +753,10 @@ async def put(
                 if not isinstance(found, int) or isinstance(found, bool) or found < 1:
                     raise CredentialUnavailable("refused", "response_invalid")
                 stored = found
-                await _written(context, owner, kind, stored, record)
+                former = await _written(context, owner, kind, stored, body_out["record"])
         if stored is None:
             continue  # `version_conflict`: the slot is read again, outside the lock
+        await _moved(context, former, kind, record)
         _line(context, f"stored owner={owner} kind={kind} version={stored}")
         await _stored(context, owner, kind)
         return stored

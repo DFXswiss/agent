@@ -64,6 +64,10 @@ BOUNDS: dict[str, str] = {
     # `credentials.records.MAX_SUBSCRIPTIONS` and an organization's primary one of the second program (ADR-1882)
     "/v1/device/subscriptions": "capped:201",
     "/v1/device/subscriptions/{id}": ONE,
+    "/v1/device/subscription-addresses": (
+        "structural: one entry per subscription of one owner (at most 200,"
+        " agent_hub.credentials.records.MAX_SUBSCRIPTIONS)"
+    ),
     # ADR-849 sections 3.5 and 4: the deploy targets of a workgroup and the mailbox of one, `limit` at most 50
     "/v1/workgroups/{wg}/deploy-targets": "paged",
     "/v1/deploy-targets/{id}": ONE,

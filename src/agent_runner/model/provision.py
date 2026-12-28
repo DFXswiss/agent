@@ -202,19 +202,28 @@ def _models(catalog: Catalog, kind: str) -> list[dict[str, Any]]:
 
 
 FURTHER_FIELDS = frozenset({"name", "note", "use"})
-"""Fields only a further subscription carries (ADR-090 section 1): such a body served as the owner's primary record is
-not used for the owner's own sessions (a hub cannot make a measure-only subscription serve them)."""
+"""Fields an owner's client seals into a subscription it manages by its ID (ADR-090 section 1): such a body serves the
+owner's own sessions only when it says so itself (`OWN_SESSIONS`)."""
+OWN_SESSIONS = "own_sessions"
+"""The sealed consent of a `claude_subscription` body to serve its owner's own sessions (ADR-1882, owner decision of
+2026-12-27): the hub names the record of an order, and only this field makes it one the owner released for that."""
 
 
 def further(credential_kind: str, body: Mapping[str, Any]) -> bool:
-    """The body of the owner's `claude_subscription` is that of a further subscription (`FURTHER_FIELDS`): measured
-    only or shared with organizations, never the owner's own access."""
-    return credential_kind == "claude_subscription" and bool(FURTHER_FIELDS & set(body))
+    """The body of the owner's `claude_subscription` does not serve the owner's own sessions: it is measured only or
+    shared with organizations. The field `OWN_SESSIONS` decides; a body without it serves them only when it carries
+    none of `FURTHER_FIELDS` (a login stored through a form without a record ID). So a hub cannot make a subscription
+    serve sessions its owner did not release it for."""
+    if credential_kind != "claude_subscription":
+        return False
+    if OWN_SESSIONS in body:
+        return body[OWN_SESSIONS] is not True
+    return bool(FURTHER_FIELDS & set(body))
 
 
 def owner_secret(credential_kind: str, body: Mapping[str, Any]) -> str | None:
-    """The secret of a decrypted owner credential, or None when the body does not carry a usable one (or is the body
-    of a further subscription)."""
+    """The secret of a decrypted owner credential, or None when the body does not carry a usable one (or does not
+    serve the owner's own sessions, `further`)."""
     if further(credential_kind, body):
         return None
     value = body.get(SECRET_FIELDS[credential_kind])

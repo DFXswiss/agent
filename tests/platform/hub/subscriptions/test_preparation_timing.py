@@ -22,7 +22,7 @@ from tests.platform.hub.subscriptions.test_access_occasion import _mark
 from tests.platform.hub.subscriptions.test_org_owned import _first_key
 from tests.platform.hub.subscriptions.test_org_owned_timing import _mirrors
 from tests.platform.hub.subscriptions.test_org_program_manage import _fill
-from tests.platform.hub.subscriptions.test_org_program_manage_timing import _addresses, _further
+from tests.platform.hub.subscriptions.test_org_program_manage_timing import _addresses, _records
 from tests.platform.hub.subscriptions.test_org_program_subscription import KIND
 from tests.platform.hub.subscriptions.test_records import _bulk
 from tests.platform.hub.subscriptions.test_verdict import _sealed, _store
@@ -48,7 +48,7 @@ def test_the_preparation_of_the_subscription_tests_waits_for_the_disk_in_no_stat
         stored_org(world, private=True)
         assert slow.desk.ck(writer, 2)
         slow.execute("UPDATE hub.device SET features = features WHERE id = %s", desk.scene.device.id)
-        [further] = _further(slow, KIND, 1)
+        [further] = _records(slow, KIND, 1)
         _addresses(slow)
         _fill(slow, KIND, 1)
         _bulk(slow.desk, writer, 1)

@@ -8,17 +8,66 @@ the job `models.dfx_keys`.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.models import jobs
+from agent_hub.models.access import Order
 from tests.platform.hub.billing.support import Bill
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import Actor
 
 ENVELOPE = b64u_encode(b'{"v":1,"header":{},"ct":"sealed","sig":"signed"}')
+
+
+def own_record(scene: Any, owner: str, program: str = "claude") -> str:
+    """The record of `owner` a form without an ID means (`agent_hub.subscriptions.ownuse.unnamed`), of the first agent
+    program or of the family `program`: the access key of its limits and of an own order. `scene` runs `rows`."""
+    [(record,)] = scene.rows("SELECT hub.subscription_unnamed(%s, %s)::text", owner, f"{program}_subscription")
+    assert record is not None, f"no {program} record of {owner} serves its owner's own sessions"
+    return str(record)
+
+
+def own_order(
+    keys: Any, until: datetime | None = None, choice: bool = False, *, owner: str | None = None, program: str = "claude"
+) -> Order:
+    """The access order on the own subscription of `owner` (the scene's writer), which names its record; with `until`
+    the session waits on it."""
+    record = own_record(keys, keys.bill.scene.writer.id if owner is None else owner, program)
+    return Order("subscription", "own", record, until, choice)
+
+
+def own_reading(keys: Any, owner: str, windows: list[Json], fetched: datetime, program: str = "claude") -> None:
+    """The newest reading of the owner's own record: `windows`, fetched by the scene's device."""
+    keys.execute(
+        "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)"
+        " VALUES (%s, %s, %s, false, %s, %s) ON CONFLICT (credential_id) DO UPDATE SET windows = EXCLUDED.windows,"
+        " unreadable = false, fetched_at = EXCLUDED.fetched_at",
+        own_record(keys, owner, program),
+        owner,
+        json.dumps(windows),
+        fetched,
+        keys.device.id,
+    )
+
+
+def own_limit(keys: Any, owner: str, at: datetime, until: datetime | None = None, *, readable: bool = True) -> None:
+    """The newest limit the scene's device observed of the owner's own first-program record at `at`."""
+    keys.execute(
+        "INSERT INTO hub.subscription_limit (credential_id, owner_id, at, until, readable, device_id, fetched_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (credential_id) DO UPDATE SET at = EXCLUDED.at,"
+        " until = EXCLUDED.until, readable = EXCLUDED.readable, fetched_at = EXCLUDED.fetched_at",
+        own_record(keys, owner),
+        owner,
+        at,
+        until,
+        readable,
+        keys.device.id,
+        at,
+    )
 
 
 class Keys:

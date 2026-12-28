@@ -1,7 +1,7 @@
 """Pending renewals a runner device hands to the central executor (rule E-62, ADR-538 section 6, step P2; 03-api.md
 section 4.16a, 04-crypto.md section 4.15c).
 
-A renewal of a further subscription holds the provider's new refresh token until the hub confirmed the record's next
+A renewal of a subscription holds the provider's new refresh token until the hub confirmed the record's next
 version (ADR-092 section 2); the device that asked the provider keeps it in `runner.subscription_renewal` until then.
 Once the measurement of the owner is central (`agent_hub.usage.polling.central_for`), the hub accepts that write only
 from the measuring device (`agent_hub.subscriptions.routes`), which is a central executor. So the runner device hands
@@ -13,7 +13,7 @@ holds a key; it checks the signature with the sender's public key.
   owner's records): `{subscription_id, owner_id, base_version, items: [{device, seq, sealed, sig}]}` -> `{handed,
   confirmed, outcome}`, `seq` the certification of the executor (its `device_certify` in the platform log) whose keys
   the sender sealed to. `handed` false: the measurement of this owner is not central (no central executor that takes
-  the measurement is eligible for the owner), or the record is gone, primary or another owner's - nothing is stored and
+  the measurement is eligible for the owner), or the record is gone or another owner's - nothing is stored and
   the device writes the renewal itself, as before. Otherwise every item for a central executor of the owner whose
   `seq` is that executor's valid certification and whose signature verifies is stored once per sender, record,
   replaced version, executor and certification (`executor_seq`; the same again changes nothing; an item for any other
@@ -98,7 +98,7 @@ def hand_over(
         raise HubError("forbidden")
     found = records.load_identity(connection, subscription, KIND)
     recipients = _recipients(connection, device, owner, root_key)
-    if found is None or found.owner.id != owner or found.primary or not recipients:
+    if found is None or found.owner.id != owner or not recipients:
         recorder.unchanged()
         return dict(NOT_CENTRAL)
     sender_key = records.device_key(connection, device)

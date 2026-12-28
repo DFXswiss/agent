@@ -23,7 +23,7 @@ from agent_hub.models.access import SHARED, Order
 from agent_hub.models.limits import Observed, Refused
 from agent_hub.subscriptions import refusals
 from tests.platform.hub.events.support import Json
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_record
 from tests.platform.hub.models.test_access import _current, _further, _session
 from tests.platform.hub.models.test_limits import _now, _placed, _wait
 from tests.platform.hub.tasks.support import audit_rows
@@ -280,23 +280,23 @@ def test_what_ended_each_limit(keys: Keys) -> None:
     assert wait_at + limits.DEFER < third
 
 
-def test_a_block_of_the_primary_record_ends_with_its_new_version(keys: Keys) -> None:
-    """The limits of the primary record are kept under its owner's key (`limits.own_key`) and name no record version;
-    the block ends when the owner stores the record again (`limits.renewed`)."""
+def test_a_block_of_an_own_record_ends_with_its_new_version(keys: Keys) -> None:
+    """The limits of a record that serves its owner's own sessions are kept by its ID, as those of every record; the
+    block ends when the owner stores the record again (`limits.renewed`)."""
     meter, writer = keys.bill.meter, keys.bill.scene.writer
     meter.subscribe(writer)
-    [(primary,)] = keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND is_primary", writer.id)
+    own = own_record(keys, writer.id)
     session = _session(keys)
     _wait(keys, 120)
-    assert _observe(keys, session, limits.own_key(writer.id), "401") == ["blocked"]
+    assert _observe(keys, session, own, "401") == ["blocked"]
     blocked_at = _now(keys)
-    answer = _history(keys, primary)
+    answer = _history(keys, own)
     assert answer["primary"] is True
     [item] = answer["limits"]
     assert (item["kind"], item["status"], item["identity"], item["at"], item["end"]) == (
         "blocked",
         "401",
-        None,
+        "1",
         format_time(blocked_at),
         None,
     )
@@ -309,23 +309,21 @@ def test_a_block_of_the_primary_record_ends_with_its_new_version(keys: Keys) -> 
         session,
         keys.org,
         keys.device.id,
-        limits.own_key(writer.id),
+        own,
         blocked_at,
         blocked_at + timedelta(seconds=5),
     )
-    assert _history(keys, primary)["limits"][0]["status"] == "401"
+    assert _history(keys, own)["limits"][0]["status"] == "401"
     renewed = _wait(keys, 30)
     with keys.hub.pool.connection() as connection, connection.transaction():
-        assert limits.renewed(connection, writer.id, renewed) == [UUID(session)]
-    # `limits.renewed` keeps no cause: the stored column is NULL and the hub derives `version`
-    assert keys.rows("SELECT ended_by FROM hub.access_limit WHERE access_key = %s", limits.own_key(writer.id)) == [
-        (None,)
-    ]
-    assert _history(keys, primary)["limits"][0]["end"] == {"cause": "version", "at": format_time(renewed)}
+        assert limits.renewed(connection, own, renewed) == [UUID(session)]
+    # `limits.renewed` keeps the cause
+    assert keys.rows("SELECT ended_by FROM hub.access_limit WHERE access_key = %s", own) == [("version",)]
+    assert _history(keys, own)["limits"][0]["end"] == {"cause": "version", "at": format_time(renewed)}
     # once the owner no longer reads the session's workgroup, the limit keeps its session and task and names neither
     # the workgroup, the organization nor the device
     keys.execute("UPDATE hub.wg_access SET revoked_seq = granted_seq + 1 WHERE user_id = %s", writer.id)
-    [item] = _history(keys, primary)["limits"]
+    [item] = _history(keys, own)["limits"]
     assert (item["session_id"], item["readable"], item["wg_id"], item["org_id"], item["device_id"]) == (
         session,
         False,
@@ -612,7 +610,7 @@ def test_only_the_owner_reads_the_history(keys: Keys) -> None:
     [
         # a hub that keeps the cause of an end (`hub.access_limit.ended_by`) names it
         (("blocked", None, "success", "1"), "success"),
-        # without it: a reading of a further record, the new version of the primary record's block
+        # without it: a reading; the new version for a block kept under its owner until 2026-12-27
         (("blocked", None, None, "1"), "reading"),
     ],
 )
@@ -624,9 +622,9 @@ def test_the_stored_cause_of_an_end_wins(row: tuple[Any, ...], cause: str) -> No
     ended = NOON - timedelta(minutes=5)
     full = (_id(), kind, NOON - timedelta(hours=1), until, ended, ended_by, None, None, made_for)
     assert refusals.end_of(record, str(record.id), full, NOON) == {"cause": cause, "at": format_time(ended)}
-    own = limits.own_key(record.owner.id)
+    own = limits.former_own_key(record.owner.id)
     assert _cause(record, own, (*full[:5], None, *full[6:])) == "version"
-    # an exhausted mark of the primary record was ended by a reading
+    # an exhausted mark kept under its owner was ended by a reading
     exhausted = (full[0], limits.EXHAUSTED, *full[2:5], None, *full[6:])
     assert _cause(record, own, exhausted) == "reading"
 

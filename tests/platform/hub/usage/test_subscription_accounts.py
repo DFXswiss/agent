@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from agent_hub.outbox.bodies import QuotaBody
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.subscriptions.outcome_support import all_measured
 from tests.platform.hub.usage.support import Meter, window
 
 REF, OTHER = "c" * 64, "d" * 64
@@ -33,6 +34,7 @@ def _further(meter: Meter, owner: Actor, orgs: list[str]) -> str:
         meter.hub.clock(),
         meter.hub.clock(),
     )
+    all_measured(meter.execute)
     if orgs:
         meter.execute(
             "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
@@ -58,25 +60,24 @@ def _rows(owner: Actor) -> dict[str, tuple[bool, bool]]:
     return {item["id"]: (item["primary"], item["duplicate"]) for item in response.json()["subscriptions"]}
 
 
-def _primary(meter: Meter, owner: Actor) -> str:
-    rows = meter.rows("SELECT id FROM hub.credential WHERE owner_id = %s AND is_primary", owner.id)
-    return str(rows[0][0])
+def _unnamed(meter: Meter, owner: Actor) -> str:
+    return meter.record(owner)
 
 
 def test_a_duplicate_is_recognised_at_the_next_measurement(meter: Meter) -> None:
     admin, writer = meter.scene.reader, meter.scene.writer
     meter.subscribe(writer)
     shared = _further(meter, admin, [meter.desk.org])
-    own = _primary(meter, writer)
+    own = _unnamed(meter, writer)
     found = meter.state(meter.low)["subscriptions"]
-    assert (found["api"], found["duplicates"]) == (10, [])  # 10: the test hub has the switch multi_agent on
+    assert (found["api"], found["duplicates"]) == (11, [])  # 11: the test hub has the switch multi_agent on
     # the copy is measured first: nothing to compare yet
     assert _measure(meter, writer, REF) == ("ok", None)
     assert _rows(writer) == {own: (True, False)}
     # the organization's subscription of the same account is measured: the copy is a duplicate
     assert _measure(meter, admin, REF, shared) == ("ok", None)
     assert _rows(writer) == {own: (True, True)}
-    assert all(not duplicate for _primary_flag, duplicate in _rows(admin).values())
+    assert all(not duplicate for _unnamed_one, duplicate in _rows(admin).values())
     assert meter.state(meter.low)["subscriptions"]["duplicates"] == [writer.id]
     # an older reading of another account changes nothing; a newer one (another login) ends the duplicate
     assert _measure(meter, writer, OTHER, seconds=-30) == ("ok", None)

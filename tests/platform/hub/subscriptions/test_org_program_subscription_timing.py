@@ -5,8 +5,8 @@ to the organization and back (`POST /v1/orgs/{org}/subscription-transfers` and i
 
 The volume: the organization holds 200 subscriptions of the first program (`test_org_owned_timing._seed`) and its
 record of the second program; `RECORDS` records of other owners (`hub.credential`, half of them other organizations'
-records of the same kind, so the probes `ORG_RECORD` and `records._PRIMARY` read the unique index among many rows of
-the kind); `HOLDERS` more devices of the organization assigned to its workgroup, online and holding its key, and
+records of the same kind, so the reads of one owner's records run among many rows of the kind);
+`HOLDERS` more devices of the organization assigned to its workgroup, online and holding its key, and
 `OTHER_WRAPS` key wraps of other owners (`hub.key_wrap`, the read of `ORG_KEY_HOLDER` in `eligible_owners_of` and
 `org_key_holders`); `LIMITS` limits of other accesses (`hub.access_limit`). No production row was read: the figures of
 devices and wraps are those of `test_org_owned_timing.py` (V43), the rest an estimate above production's.
@@ -55,6 +55,7 @@ from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.scheduler.test_runner_version_timing import _DEVICES, _PRESENCE
 from tests.platform.hub.seeding import storing
 from tests.platform.hub.subscriptions import test_org_owned as first_program
+from tests.platform.hub.subscriptions.outcome_support import all_measured
 from tests.platform.hub.subscriptions.test_org_owned import _key_epoch, _online
 from tests.platform.hub.subscriptions.test_org_owned_timing import (
     _HOLDER_WRAPS,
@@ -135,6 +136,7 @@ def _volume(studio: Studio, owner: Any, record_id: str) -> None:
     values = {"device": scene.device.id, "org": studio.org, "now": studio.hub.clock(), "record": record_id}
     with owner.transaction():
         owner.execute(_OTHER_RECORDS, {**values, "count": RECORDS})
+        all_measured(owner.execute)  # listed only with an outcome (ADR-1892 section 6d)
         owner.execute(_OTHER_LIMITS, {**values, "count": LIMITS})
         owner.execute(_DEVICES, {**values, "count": HOLDERS})
         owner.execute(_PRESENCE, values)
@@ -143,7 +145,7 @@ def _volume(studio: Studio, owner: Any, record_id: str) -> None:
         owner.execute("UPDATE hub.device SET features = array_append(features, 'login.program')")
     owner.execute(
         "ANALYZE hub.credential, hub.access_limit, hub.device, hub.org_member, hub.wg_device, hub.device_presence,"
-        " hub.key_wrap"
+        " hub.key_wrap, hub.subscription_failure"
     )
 
 
@@ -158,22 +160,22 @@ def _slowest_run(call: Callable[[], object]) -> float:
 
 
 def _statements(studio: Studio, executor: Actor, monkeypatch: pytest.MonkeyPatch) -> dict[str, float]:
-    """The statements the access decision of a session pinned to the second program adds (`access.org_record` over
-    `ORG_RECORD`, the release by the one rule `access.org_released`, module docstring) and the whole decision of check
-    H4b for a reviewer of the preferred model (`review_child.decide` with the task's organization: the organization's
-    record first, then the owner's own)."""
+    """The statements the access decision of a session pinned to the second program adds (`access.own_records`, the
+    release by the one rule `access.org_released`, module docstring) and the whole decision of check H4b for a reviewer
+    of the preferred model (`review_child.decide` with the task's organization: the organization's record first, then
+    the owner's own)."""
     _accepted(monkeypatch, accepted=True)
     org, device, owner = UUID(studio.org), UUID(executor.id), UUID(studio.scene.writer.id)
     features = studio.hub.config.features
     root = studio.hub.config.platform_root_key
     found: dict[str, float] = {}
     with studio.hub.pool.connection() as connection:
-        assert access.org_record(connection, org, KIND) is not None
+        assert access.own_records(connection, org, KIND)
         found["GET /v1/orgs/{org}/subscriptions: orgowned.org_records"] = _slowest_run(
             lambda: orgowned.org_records(connection, org)
         )
-        found["access decision: ORG_RECORD (access.org_record)"] = _slowest_run(
-            lambda: access.org_record(connection, org, KIND)
+        found["access decision: the organization's records (access.own_records)"] = _slowest_run(
+            lambda: access.own_records(connection, org, KIND)
         )
         holder = UUID(studio.scene.device.id)
         assert access.released_owners(connection, holder, [org]) == {org}
@@ -321,7 +323,7 @@ def _while_held(studio: Studio, person: str, call: Callable[[], Any]) -> tuple[f
 def _transfer(studio: Studio, owner: Any, record_id: str, epoch: int) -> dict[str, float]:
     """The move of the admin's own login of the second program (`agent-platform subscriptions transfer --program`) at
     the volume: first refused while the organization holds its record and the switch `org_program_subscriptions` is off
-    (`409 conflict` `exists`, the probe `orgowned._PRIMARY_HELD`), then - the organization's record removed by the owner
+    (`409 conflict` `exists`, the probe `orgowned._HELD`), then - the organization's record removed by the owner
     connection, outside the measure - the job, its item, the job back and its item, each a single request (a move is no
     repeat)."""
     admin = studio.scene.admin

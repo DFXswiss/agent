@@ -18,9 +18,11 @@ import pytest
 from agent_doubles.login_cli import codes
 from agent_doubles.login_cli.authpage import AuthPageDouble, Scenario
 from agent_runner.credentials import subscriptions
+from agent_runner.model import gateways
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import renewal
+from agent_runner.quota import need, renewal
 from agent_runner.quota.further import FurtherPoller
+from agent_runner.quota.subscription import POLL_S
 from agent_runner.sessions.records import time_text
 
 from ..credentials.kit import BOB
@@ -69,6 +71,22 @@ def login(token: str = TOKEN, refresh: str | None = REFRESH, **extra: Any) -> di
     return body
 
 
+SET_BY_THE_OWNER: dict[str, Any] = {
+    "name": "Mine",
+    "note": "Kept",
+    "use": {"pool": False, "orgs": ["0190f0f0-0000-7000-8000-0000000000a1"]},
+    "own_sessions": True,
+    "mailbox": {
+        "imap_host": "imap.example.com",
+        "imap_port": 993,
+        "imap_user": "own@example.com",
+        "imap_password": "double-mailbox-password",
+        "email": "own@example.com",
+    },
+}
+"""Every field of a subscription its owner sets: a renewal writes the record again with all of them."""
+
+
 def poller(env: Env, double: UsageDouble) -> FurtherPoller:
     return FurtherPoller(context=env.context, url=double.url + USAGE_PATH)
 
@@ -97,7 +115,7 @@ async def pending_rows(env: Env) -> list[tuple[Any, ...]]:
 def test_the_measuring_device_renews_before_the_expiry_and_measures_with_the_new_token(store_dsn: str) -> None:
     async def body(env: Env, hub: SubscriptionHub, double: UsageDouble, auth: AuthPageDouble) -> None:
         grant(auth)
-        record = hub.add(login(), owner=ALICE)
+        record = hub.add(login(**SET_BY_THE_OWNER), owner=ALICE)
         polls = poller(env, double)
         await polls.tick(DESIRED, NOW)
         [item] = await quota_items(env)
@@ -109,7 +127,7 @@ def test_the_measuring_device_renews_before_the_expiry_and_measures_with_the_new
         access, refresh = renewed(1)
         stored = hub.opened(record)
         assert stored == {
-            **login(access, refresh),
+            **login(access, refresh, **SET_BY_THE_OWNER),
             "expires_at": time_text(DUE + LIFETIME),
             "scopes": ["user:inference", "user:profile"],
         }
@@ -147,6 +165,66 @@ def test_a_refused_usage_read_renews_at_once(store_dsn: str) -> None:
         await polls.tick(DESIRED, NOW + 30)
         [item] = await quota_items(env)
         assert "windows" in item
+
+    run(store_dsn, body)
+
+
+NEEDS = {**DESIRED, "subscriptions": {"api": need.API}}
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_repeated_refusals_use_up_one_refresh_token_at_most(store_dsn: str, status: int) -> None:
+    """A `401` renews the login once, a `403` never and names no need; the record is read and told in every round."""
+
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble, auth: AuthPageDouble) -> None:
+        grant(auth)
+        record = hub.add(login(), owner=ALICE)
+        polls = poller(env, double)
+        spent = 1 if status == 401 else 0
+        if spent:  # the first refusal renews the login; the renewed token is refused as well
+            double.queue(USAGE_PATH, status, {})
+            await polls.tick(NEEDS, NOW)
+            assert await quota_items(env) == []
+            double.token = renewed(1)[0]  # the double takes a scripted answer only for its own token
+        first = NOW + 30 * spent
+        for turn in range(4):
+            double.queue(USAGE_PATH, status, {})
+            await polls.tick(NEEDS, first + turn * POLL_S)
+            await polls.tick(NEEDS, first + turn * POLL_S + 30)
+        items = await quota_items(env)
+        wanted = {"cause": "renewal_failed", "blocker": "mailbox_missing"} if spent else None
+        assert [(item.get("unavailable"), item.get("need")) for item in items] == 4 * [(True, wanted)]
+        assert auth.run.counters.get("refresh", 0) == spent
+        assert hub.served[record].record["header"]["version"] == 1 + spent
+        assert len(double.requests) == 4 + spent
+        assert [entry[:2] for entry in need.unmeasurable(env.context)] == [(record, first)]
+        # the refusal passes: the next reading ends it, and a later refusal may renew again
+        await polls.tick(NEEDS, first + 4 * POLL_S)
+        last = (await quota_items(env))[-1]
+        assert ("windows" in last, "need" in last) == (True, False)
+        assert need.unmeasurable(env.context) == []
+        double.queue(USAGE_PATH, 401, {})
+        await polls.tick(NEEDS, first + 5 * POLL_S)
+        assert auth.run.counters["refresh"] == spent + 1
+
+    run(store_dsn, body)
+
+
+def test_a_forced_renewal_that_failed_is_tried_with_the_next_refusal(store_dsn: str) -> None:
+    """No refresh token was used up, so the login is not left refused until its end."""
+
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble, auth: AuthPageDouble) -> None:
+        grant(auth)
+        record = hub.add(login("refused-access-token"), owner=ALICE)  # the usage double refuses it: 401
+        polls = poller(env, double)
+        token_url = env.context.config.claude_token_url
+        env.context.config.claude_token_url = "http://127.0.0.1:9" + codes.TOKEN_PATH
+        await polls.tick(NEEDS, NOW)
+        assert await quota_items(env) == []  # nothing is known of the login yet
+        env.context.config.claude_token_url = token_url
+        await polls.tick(NEEDS, NOW + POLL_S)
+        assert hub.opened(record)["token"] == renewed(1)[0]
+        assert auth.run.counters["refresh"] == 1
 
     run(store_dsn, body)
 
@@ -465,9 +543,11 @@ def test_a_renewal_needs_a_readable_due_record(store_dsn: str) -> None:
         del hub.refusals[record]
         del hub.served[record]
         assert await renewer.renew(item, DUE + renewal.RETRY_S) is False  # gone at the hub
-        primary = hub.add(login(), owner=ALICE, primary=True, record_id=record)
-        assert primary == record
-        assert await renewer.renew(item, DUE + renewal.RETRY_S) is False  # never the primary record
+        # an older hub refuses the renewal by ID of the record its forms without an ID mean: never asked for
+        renewer.every = False
+        assert hub.add(login(), owner=ALICE, primary=True, record_id=record) == record
+        assert await renewer.renew(item, DUE + renewal.RETRY_S) is False
+        renewer.every = True
         assert auth.run.counters.get("refresh", 0) == 0
         # a record that does not open has no known expiry: measured, never renewed
         del hub.served[record]
@@ -481,6 +561,47 @@ def test_a_renewal_needs_a_readable_due_record(store_dsn: str) -> None:
         polls.expiry.clear()
         await polls.tick(DESIRED, DUE + LIFETIME)
         assert other not in polls.expiry  # read again at the next tick
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("api", [subscriptions.BY_ID_API - 1, subscriptions.BY_ID_API])
+def test_the_record_of_the_forms_without_an_id_is_renewed_by_its_id_like_every_other(store_dsn: str, api: int) -> None:
+    """Towards a hub that takes every record by its ID; an older one gets neither its renewal nor its reading here."""
+
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble, auth: AuthPageDouble) -> None:
+        grant(auth)
+        grant(auth, "refresh-of-the-second-login-0123456789")
+        unnamed = hub.add(login(), owner=ALICE, primary=True)
+        other = hub.add(login(refresh="refresh-of-the-second-login-0123456789"), owner=ALICE)
+        await poller(env, double).tick({"quota_poll_owners": [ALICE], "subscriptions": {"api": api}}, DUE)
+        versions = {name: hub.served[name].record["header"]["version"] for name in (unnamed, other)}
+        assert versions == {unnamed: 2 if api == subscriptions.BY_ID_API else 1, other: 2}
+        assert await pending_rows(env) == []
+
+    run(store_dsn, body)
+
+
+def test_the_sessions_of_the_owners_own_order_follow_a_renewal_whatever_it_costs(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After the write the sessions on the record are provisioned again; a failure there never undoes the renewal."""
+    told: list[str] = []
+
+    async def broken(_context: Any, record_id: str) -> None:
+        told.append(record_id)
+        raise RuntimeError("guest")
+
+    monkeypatch.setattr(gateways, "renewed_own", broken)
+
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble, auth: AuthPageDouble) -> None:
+        grant(auth)
+        record = hub.add(login(), owner=ALICE)
+        await poller(env, double).tick(DESIRED, DUE)
+        assert told == [record]
+        assert hub.opened(record)["token"] == renewed(1)[0]
+        assert f"hand_over_failed id={record} error=RuntimeError" in env.log()
+        assert await pending_rows(env) == []
 
     run(store_dsn, body)
 

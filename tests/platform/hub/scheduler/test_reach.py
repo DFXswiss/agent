@@ -14,7 +14,7 @@ import json
 import logging
 from collections.abc import Iterator
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -25,12 +25,13 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.credentials import eligibility
 from agent_hub.credentials.eligibility import owners_by_device
 from agent_hub.crypto.ids import uuid7
-from agent_hub.device.features import PROGRAM_RECORDS
+from agent_hub.device.features import OWN_RECORDS, PROGRAM_RECORDS
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, FEATURES, Switches
 from agent_hub.models import limits
 from agent_hub.scheduler import health, load, reach, settings
 from agent_hub.scheduler.core import NO_SUBSCRIPTION, Capacity, NoPlacement, Placement, choose
 from agent_hub.sessions import child_retry, recovery
+from agent_hub.subscriptions import ownuse
 from agent_hub.workgroups.read import device_window, org_devices
 from agent_runner.model import orders
 from tests.platform.hub.device.support import org_device_scene
@@ -111,21 +112,6 @@ def lacking(desk: Desk, found: reach.Subscriptions) -> set[str]:
         return reach.lacking(connection, devices, found, desk.hub.clock())
 
 
-def family(walk: reach.Walk) -> str | None:
-    return None if walk.program is None else walk.program.family
-
-
-def own_key(walk: reach.Walk, owner: str) -> str:
-    """The key the limits of the owner's own subscription of the walk's program are kept under."""
-    return limits.own_key(owner, family(walk))
-
-
-def own_of(walk: reach.Walk, owner: str) -> reach.Subscriptions:
-    """Only the owner's own subscription of the walk's program."""
-    files = walk.program is None
-    return reach.Subscriptions((), owner, family=family(walk), own_kind=walk.own_kind, files=files)
-
-
 def holds_key(desk: Desk, org: str, *devices: str) -> None:
     """Each of `devices` holds the current epoch of `org`'s credential key (`eligibility.ORG_KEY_HOLDER`)."""
     now = desk.hub.clock()
@@ -143,14 +129,14 @@ def holds_key(desk: Desk, org: str, *devices: str) -> None:
         )  # fmt: skip
 
 
-def program_record(desk: Desk, owner: str, owner_kind: str, *, primary: bool = True) -> str:
-    """A record of the second program's subscription of `owner` (an organization or a person): its primary one, or a
-    further one (ADR-1882) without `primary`."""
+def program_record(desk: Desk, owner: str, owner_kind: str) -> str:
+    """A record of the second program's subscription of `owner` (an organization or a person). Of the several ones of an
+    organization (ADR-1882) the first one stored is the one a form without an ID means."""
     record, now = str(new_id()), desk.hub.clock()
     desk.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-        " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, %s, %s)",
-        record, owner, PROGRAM.credential_kind, b"ct", bytes(64), now, owner_kind, now, primary,
+        " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, %s, false)",
+        record, owner, PROGRAM.credential_kind, b"ct", bytes(64), now, owner_kind, now,
     )  # fmt: skip
     return record
 
@@ -168,17 +154,16 @@ def released(desk: Desk, org: str) -> str:
     return record
 
 
-def of_organization(desk: Desk, walk: reach.Walk, *, primary: bool = False) -> tuple[str, reach.Subscriptions]:
+def of_organization(desk: Desk, walk: reach.Walk) -> tuple[str, reach.Subscriptions]:
     """A subscription of the walk's program that the scene's organization offers and both devices open, and what the
-    placement reads of it (`reach.subscriptions`): for the first program a released one, for the second one the
-    organization holds, a further one - both runners open further records - or, with `primary`, its primary one."""
+    placement reads of it (`reach.subscriptions`): for the first program a released one, for the second the only one the
+    organization holds."""
     devices = [desk.scene.device.id, desk.scene.other_device.id]
     if walk.program is None:
         record = released(desk, desk.org)
     else:
         holds_key(desk, desk.org, *devices)
-        features(desk, PROGRAM_RECORDS, *devices)
-        record = program_record(desk, desk.org, "org", primary=primary)
+        record = program_record(desk, desk.org, "org")
     with desk.hub.pool.connection() as connection:
         found = reach.subscriptions(connection, desk.org, desk.scene.writer.id, walk, devices)
     assert [item for item, _owner in found.released] == [record]
@@ -197,16 +182,16 @@ def test_a_device_whose_runner_refused_the_only_subscription_lacks_one(two: Desk
     lacks it after the limit's time as well (Review 1 of #1992 at b07cbe5d: a device taken out gets no order again),
     until the owner stores a new version of the record or the device connects anew."""
     writer, device = two.scene.writer.id, two.scene.device.id
-    own_record(two, writer, walk.own_kind)
-    own, key = own_of(walk, writer), own_key(walk, writer)
+    record = own_record(two, writer, walk.own_kind)
+    own = only_own(two, walk, writer)
     assert lacking(two, own) == set()
-    refuse(two, key, device)
+    refuse(two, record, device)
     assert lacking(two, own) == {device}
     two.hub.clock.advance(int(limits.RUNNER_REFUSED_TIME.total_seconds()) + 3600)
     assert lacking(two, own) == {device}
-    two.execute("UPDATE hub.credential SET updated_at = %s WHERE owner_id = %s AND is_primary", two.hub.clock(), writer)
+    two.execute("UPDATE hub.credential SET updated_at = %s WHERE id = %s", two.hub.clock(), record)
     assert lacking(two, own) == set()
-    refuse(two, key, device)
+    refuse(two, record, device)
     assert lacking(two, own) == {device}
     reconnected(two, device)
     assert lacking(two, own) == set()
@@ -218,7 +203,7 @@ def test_a_device_whose_runner_rejects_the_owners_own_record_lacks_it(two: Desk,
     `<owner>:<kind>`): the device lacks it within the window, since the record's version and the connection."""
     writer, device = two.scene.writer.id, two.scene.device.id
     own_record(two, writer, walk.own_kind)
-    own = own_of(walk, writer)
+    own = only_own(two, walk, writer)
     rejected(two, device, f"{writer}:{walk.own_kind}")
     assert lacking(two, own) == {device}
     two.hub.clock.advance(reach.REJECTED_SECONDS + 1)
@@ -232,10 +217,10 @@ def test_a_device_whose_runner_rejects_the_owners_own_record_lacks_it(two: Desk,
 def test_a_device_without_the_key_of_the_records_owner_lacks_one(two: Desk, walk: reach.Walk) -> None:
     """A released record of an owner neither device holds the key of: no device opens it. A second record a device
     opens is enough, and a refusal of one record leaves the other."""
-    stranger = reach.Subscriptions(released=((str(uuid7()), new_id()),), own=None)
+    stranger = reach.Subscriptions(released=((str(uuid7()), new_id()),))
     assert lacking(two, stranger) == {two.scene.device.id, two.scene.other_device.id}
     record, found = of_organization(two, walk)
-    both = reach.Subscriptions(released=(*stranger.released, *found.released), own=None)
+    both = reach.Subscriptions(released=(*stranger.released, *found.released))
     assert lacking(two, both) == set()
     refuse(two, record, two.scene.other_device.id, version=1)
     assert lacking(two, both) == {two.scene.other_device.id}
@@ -289,16 +274,16 @@ def test_a_refusal_any_device_would_make_takes_no_device_out(two: Desk, reason: 
     one, leaves the device a candidate; a refusal for a reason of the device takes it out."""
     writer, device = two.scene.writer.id, two.scene.device.id
     record, offered = of_organization(two, walk)
-    own_record(two, writer, walk.own_kind)
-    own, key = own_of(walk, writer), own_key(walk, writer)
+    mine = own_record(two, writer, walk.own_kind)
+    own = only_own(two, walk, writer)
     refuse(two, record, device, version=1, reason=reason)
-    refuse(two, key, device, reason=reason)
+    refuse(two, mine, device, reason=reason)
     assert lacking(two, offered) == set()
     assert lacking(two, own) == set()
     for found in health.DEVICE_REFUSALS:
         assert found not in NOT_THE_DEVICE
     refuse(two, record, device, version=1, reason="missing")
-    refuse(two, key, device, reason="unreadable")
+    refuse(two, mine, device, reason="unreadable")
     assert lacking(two, offered) == {device}
     assert lacking(two, own) == {device}
 
@@ -340,21 +325,19 @@ def rejected(desk: Desk, device: str, record: str, code: str = "wrap_unauthorize
 
 
 @pytest.mark.parametrize(
-    ("walk", "primary", "by_kind"),
-    [(FIRST, False, False), (SECOND, False, False), (SECOND, True, False), (SECOND, True, True)],
-    ids=["first-program", "second-program", "second-program-primary", "second-program-primary-by-kind"],
+    ("walk", "by_kind"),
+    [(FIRST, False), (SECOND, False), (SECOND, True)],
+    ids=["first-program", "second-program", "second-program-by-kind"],
 )
-def test_a_device_whose_runner_rejects_the_record_lacks_it(
-    two: Desk, walk: reach.Walk, primary: bool, by_kind: bool
-) -> None:
+def test_a_device_whose_runner_rejects_the_record_lacks_it(two: Desk, walk: reach.Walk, by_kind: bool) -> None:
     """The incident's case: the device holds the key, but its runner refuses the record itself (`wrap_unauthorized`
     of an author its reader rule does not accept) whenever it fetches it - before any order, and again and again. It
     lacks the record while it said so within the window, since the record's current version and since its current
     connection; the end of the window without a new refusal, a new version or a new connection gives it back. The
-    runner names a record it fetched by its ID so, and an organization's primary record, which it fetches by its owner
-    and kind (`agent_runner.credentials.cache.fetch`), `<organization>:<kind>`: both count."""
+    runner names a record it fetched by its ID so, and the first of an organization's records, which it may fetch by its
+    owner and kind (`agent_runner.credentials.cache.fetch`), `<organization>:<kind>`: both count."""
     device = two.scene.device.id
-    record, found = of_organization(two, walk, primary=primary)
+    record, found = of_organization(two, walk)
     target = f"{two.org}:{walk.own_kind}" if by_kind else record
     assert lacking(two, found) == set()
     rejected(two, device, target)
@@ -373,13 +356,13 @@ def test_a_device_whose_runner_rejects_the_record_lacks_it(
 
 
 def test_nothing_lacks_without_a_subscription_to_open(two: Desk) -> None:
-    assert lacking(two, reach.Subscriptions(released=(), own=None)) == set()
+    assert lacking(two, reach.Subscriptions(released=())) == set()
 
 
 def test_a_device_that_reports_token_files_opens_one(two: Desk) -> None:
     """The access decision may serve a session on such a device from the operator's token files, which this check
     does not judge: it never lacks a subscription. An empty snapshot is no file."""
-    stranger = reach.Subscriptions(released=((str(uuid7()), new_id()),), own=None)
+    stranger = reach.Subscriptions(released=((str(uuid7()), new_id()),))
     device = two.scene.device.id
     for snapshot in ([], [{"name": "max-01"}]):
         two.execute(
@@ -395,7 +378,8 @@ def test_a_device_that_reports_token_files_opens_one(two: Desk) -> None:
 
 
 def test_no_device_lacks_when_none_is_asked(two: Desk) -> None:
-    own = reach.Subscriptions(released=(), own=two.scene.writer.id)
+    own_record(two, two.scene.writer.id, reach.OWN_SUBSCRIPTION)
+    own = only_own(two, FIRST, two.scene.writer.id)
     with two.hub.pool.connection() as connection:
         assert reach.lacking(connection, [], own, two.hub.clock()) == set()
         # the owners per device read nothing without devices or owners
@@ -587,12 +571,14 @@ def test_the_walks_of_the_placement() -> None:
     assert not any(walk.reaches() for walk in others)
 
 
-def own_record(desk: Desk, owner: str, kind: str) -> None:
-    """The owner's own primary record of `kind` (its contents do not matter here)."""
+def own_record(desk: Desk, owner: str, kind: str) -> str:
+    """The owner's own record of `kind`, which serves the owner's own sessions (its contents do not matter here); its
+    ID, the key the limits of a subscription are kept under."""
+    record = str(uuid7())
     desk.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
         " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, %s, true)",
-        str(uuid7()),
+        record,
         owner,
         kind,
         b"ct",
@@ -600,6 +586,16 @@ def own_record(desk: Desk, owner: str, kind: str) -> None:
         desk.hub.clock(),
         desk.hub.clock(),
     )
+    return record
+
+
+def only_own(
+    desk: Desk, walk: reach.Walk, owner: str, released: tuple[tuple[str, str], ...] = ()
+) -> reach.Subscriptions:
+    """The own accesses the hub holds of `owner` for a session that walks `walk`, beside the records `released`."""
+    with desk.hub.pool.connection() as connection:
+        own = reach._own_accesses(connection, owner, walk)
+    return reach.Subscriptions(released, own, owner, files=walk.program is None)
 
 
 @pytest.mark.parametrize("walk", [reach.Walk(reach.AUTO), FIRST, SECOND], ids=["auto", "first", "second"])
@@ -607,16 +603,44 @@ def test_the_subscriptions_name_the_owners_own_records(two: Desk, walk: reach.Wa
     """The owner's own subscription of the walk's program always, never the other program's; the own API key only for
     `auto` (its walk takes it before the organization's subscriptions); none of them without a record."""
     writer = two.scene.writer.id
+    files = walk.program is None
     other = reach.OWN_SUBSCRIPTION if walk.program is not None else PROGRAM.credential_kind
     own_record(two, writer, other)
     with two.hub.pool.connection() as connection:
         found = reach.subscriptions(connection, two.org, writer, walk)
-    assert found == replace(own_of(walk, writer), own=None)
-    own_record(two, writer, reach.OWN_API_KEY)
-    own_record(two, writer, walk.own_kind)
+    assert found == reach.Subscriptions((), files=files)
+    api_key, record = own_record(two, writer, reach.OWN_API_KEY), own_record(two, writer, walk.own_kind)
+    own = [reach.Own(record, record, f"{writer}:{walk.own_kind}")]
+    if walk.kind == reach.AUTO:
+        own.append(reach.Own(limits.own_api_key(writer), api_key, f"{writer}:{reach.OWN_API_KEY}"))
     with two.hub.pool.connection() as connection:
         found = reach.subscriptions(connection, two.org, writer, walk)
-    assert found == replace(own_of(walk, writer), api_key=writer if walk.kind == reach.AUTO else None)
+    assert found == reach.Subscriptions((), tuple(own), writer, files=files)
+
+
+@WALKS
+def test_a_device_opens_every_own_subscription_only_with_a_runner_that_opens_the_named_record(
+    two: Desk, walk: reach.Walk
+) -> None:
+    """An owner with two subscriptions for the own sessions: a runner that does not open the record an order names
+    opens the one a form without an ID means alone, so its refusal takes the device out; with `model.own_records` the
+    other one serves there until the runner refuses it as well, also when it only fetches it by its ID."""
+    writer, device = two.scene.writer.id, two.scene.device.id
+    first = own_record(two, writer, walk.own_kind)
+    second = stored(two, writer) if walk.program is None else program_record(two, writer, "user")
+    with two.hub.pool.connection() as connection:
+        ownuse.give(connection, second, datetime(2100, 1, 1, tzinfo=UTC))
+    own = only_own(two, walk, writer)
+    assert [(access.record, access.target, access.first) for access in own.own] == [
+        (first, f"{writer}:{walk.own_kind}", True),
+        (second, second, False),
+    ]
+    refuse(two, first, device)
+    assert lacking(two, own) == {device}
+    features(two, OWN_RECORDS, device)
+    assert lacking(two, own) == set()
+    rejected(two, device, second)
+    assert lacking(two, own) == {device}
 
 
 def test_an_auto_session_on_its_owners_api_key_is_served_by_a_device_without_the_organizations_records(
@@ -629,7 +653,7 @@ def test_an_auto_session_on_its_owners_api_key_is_served_by_a_device_without_the
     record = stored(two, writer)
     own_record(two, writer, reach.OWN_API_KEY)
     refuse(two, record, device, version=1)
-    key = reach.Subscriptions(released=((record, writer),), own=None, api_key=writer)
+    key = only_own(two, reach.Walk(reach.AUTO), writer, ((record, writer),))
     assert lacking(two, key) == set()
     refuse(two, limits.own_api_key(writer), device)
     assert lacking(two, key) == {device}
@@ -650,8 +674,7 @@ def test_the_owners_access_setting_decides_whether_a_subscription_is_needed(
         two.hub.clock(),
     )
     task, _session = two.started()
-    own_record(two, writer, reach.OWN_SUBSCRIPTION)
-    refuse(two, limits.own_key(writer), two.scene.device.id)
+    refuse(two, own_record(two, writer, reach.OWN_SUBSCRIPTION), two.scene.device.id)
     found = both_devices(two)
     with two.hub.pool.connection() as connection:
         assert reach.walked(connection, task, writer).reaches() is needed
@@ -703,8 +726,7 @@ def test_a_new_session_is_not_placed_on_the_device_whose_runner_refused_every_su
     writer = bound.scene.writer.id
     refused = bound.scene.device.id
     by_default(bound, walk)
-    own_record(bound, writer, walk.own_kind)
-    refuse(bound, own_key(walk, writer), refused)
+    refuse(bound, own_record(bound, writer, walk.own_kind), refused)
     caplog.set_level(logging.INFO)
     for _ in range(3):
         _task, session = bound.started()
@@ -726,14 +748,8 @@ ORGANIZATIONS = pytest.mark.parametrize(
 @ORGANIZATIONS
 @pytest.mark.parametrize(
     ("walk", "source"),
-    [
-        (FIRST, "own"),
-        (FIRST, "organization"),
-        (SECOND, "own"),
-        (SECOND, "organization"),
-        (SECOND, "organization-primary"),
-    ],
-    ids=["first-own", "first-organization", "second-own", "second-organization", "second-organization-primary"],
+    [(FIRST, "own"), (FIRST, "organization"), (SECOND, "own"), (SECOND, "organization")],
+    ids=["first-own", "first-organization", "second-own", "second-organization"],
 )
 def test_the_reach_is_judged_alike_for_both_programs_in_every_organization(
     bound: Desk, walk: reach.Walk, source: str, private: bool, switch: bool
@@ -745,10 +761,9 @@ def test_the_reach_is_judged_alike_for_both_programs_in_every_organization(
     by_default(bound, walk)
     task, _session = bound.started()
     if source == "own":
-        own_record(bound, writer, walk.own_kind)
-        key, version = own_key(walk, writer), None
+        key, version = own_record(bound, writer, walk.own_kind), None
     else:
-        key, version = of_organization(bound, walk, primary=source == "organization-primary")[0], 1
+        key, version = of_organization(bound, walk)[0], 1
     bound.execute("UPDATE hub.org SET private = %s WHERE id = %s", private, bound.org)
     enabled = frozenset(FEATURES) - (frozenset() if switch else {ADMIN_PRIVATE_ACCESSES})
     settings.bind(replace(bound.hub.config, features=Switches("local", enabled)))
@@ -768,23 +783,26 @@ def test_the_reach_is_judged_alike_for_both_programs_in_every_organization(
 
 
 def test_a_further_record_of_the_second_program_counts_only_where_the_runner_opens_it(two: Desk) -> None:
-    """The decision walks an organization's further records of the second program only on a device whose runner
-    announced `model.program_records` (`Facts.takes_further`), its primary one on every device: so does the
-    placement."""
+    """The decision walks the first of an organization's records of the second program on every device, each other one
+    only on a device whose runner announced `model.program_records` (`Facts.takes_further`): so does the placement. The
+    refusal of the first one takes only the device out that opens no other."""
     writer, device, other_device = two.scene.writer.id, two.scene.device.id, two.scene.other_device.id
     holds_key(two, two.org, device, other_device)
     features(two, PROGRAM_RECORDS, other_device)
-    further = program_record(two, two.org, "org", primary=False)
+    first, further = program_record(two, two.org, "org"), program_record(two, two.org, "org")
 
     def found() -> reach.Subscriptions:
         with two.hub.pool.connection() as connection:
             return reach.subscriptions(connection, two.org, writer, SECOND, [device, other_device])
 
-    assert found().served == {device: frozenset(), other_device: frozenset({further})}
-    assert lacking(two, found()) == {device}
-    primary = program_record(two, two.org, "org")
-    assert found().served == {device: frozenset({primary}), other_device: frozenset({primary, further})}
+    assert found().served == {device: frozenset({first}), other_device: frozenset({first, further})}
+    assert found().fetched == {first: f"{two.org}:{SECOND.own_kind}"}
     assert lacking(two, found()) == set()
+    for one in (device, other_device):
+        rejected(two, one, f"{two.org}:{SECOND.own_kind}")
+    assert lacking(two, found()) == {device}
+    rejected(two, other_device, further)
+    assert lacking(two, found()) == {device, other_device}
 
 
 @pytest.mark.parametrize("child", [False, True], ids=["main", "child"])
@@ -796,8 +814,8 @@ def test_a_session_with_its_own_combination_is_judged_by_it(
     the task's subscription opens on, so the scheduler's round places the session on the other device, as its access
     decision reads its own combination first."""
     writer, device, other_device = bound.scene.writer.id, bound.scene.device.id, bound.scene.other_device.id
-    for item in (FIRST, SECOND):
-        own_record(bound, writer, item.own_kind)
+    own_record(bound, writer, FIRST.own_kind)
+    second = own_record(bound, writer, SECOND.own_kind)
     bound.offline(bound.scene.device)
     bound.offline(bound.scene.other_device)
     task, session = bound.started()
@@ -810,7 +828,7 @@ def test_a_session_with_its_own_combination_is_judged_by_it(
         PROGRAM.family,
         PROGRAM.kind,
     )
-    refuse(bound, own_key(SECOND, writer), device)
+    refuse(bound, second, device)
     with bound.hub.pool.connection() as connection:
         assert reach.walked(connection, task, writer).own_kind == FIRST.own_kind
         assert reach.walked(connection, task, writer, session) == SECOND
@@ -834,7 +852,7 @@ def test_the_placement_asks_only_the_chosen_device_while_it_opens_one(
     without an owner, or for a session that needs no subscription."""
     writer = two.scene.writer.id
     device, other_device = two.scene.device.id, two.scene.other_device.id
-    own_record(two, writer, reach.OWN_SUBSCRIPTION)
+    record = own_record(two, writer, reach.OWN_SUBSCRIPTION)
     asked: list[list[str]] = []
     original = reach.lacking
 
@@ -852,7 +870,7 @@ def test_the_placement_asks_only_the_chosen_device_while_it_opens_one(
         assert isinstance(decision, Placement)
         assert decision.device_id == device
         assert asked == [[device]]
-        refuse(two, limits.own_key(writer), device)
+        refuse(two, record, device)
         asked.clear()
         decision = load.choose_reaching(connection, found, two.wg, writer, task=task, now=NOW)
         assert isinstance(decision, Placement)

@@ -98,7 +98,7 @@ def _low(keys: Keys, used: float = 95.0, program: str = GENERAL) -> str:
     the threshold of `normal` (6 %). `program`: of the first agent program, released by a member, or of the second one
     (`OPENAI`), which the organization holds."""
     if program == OPENAI:
-        record = org_further(keys, keys.bill.scene.admin, None, PROGRAM, primary=True)
+        record = org_further(keys, keys.bill.scene.admin, None, PROGRAM)
     else:
         record = _further(keys, keys.bill.scene.writer.id)
     _used(keys, record, used)

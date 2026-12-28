@@ -320,9 +320,9 @@ def test_the_measuring_device_renews_no_second_programs_login_the_owner_does_not
 def test_a_device_that_wrote_the_stored_login_but_no_longer_measures_is_refused(
     desk: Desk, pair: tuple[Actor, Actor]
 ) -> None:
-    """Unlike the first program's further subscriptions, the second program's renewal without a request has no
-    exception for the author of the stored version: once the measurement moved to the central executor, the device
-    that renewed the login before is refused, and the executor the real election names renews it."""
+    """The one rule of every subscription (`agent_hub.credentials.renewal.may_renew`): once the measurement moved to the
+    central executor, the device that renewed the login before is refused, and the executor the real election names
+    renews it."""
     lower, executor = pair  # sorted by ID, both online: the lower one measures until the executor is named
     writer = desk.scene.writer
     stored = program_login(desk, writer)
@@ -662,20 +662,22 @@ def test_a_hand_over_is_refused(desk: Desk, pair: tuple[Actor, Actor]) -> None:
 
 
 def test_a_record_that_cannot_be_renewed_is_not_handed_over(desk: Desk, pair: tuple[Actor, Actor]) -> None:
-    """A gone record, the primary record and another owner's record: the device's own write ends the row."""
+    """A gone record and another owner's record: the device's own write ends the row. The record a form without an ID
+    means is handed over like every other one."""
     runner, executor = pair
     writer, reader = desk.scene.writer, desk.scene.reader
     name(desk, executor)
     record = further(desk, writer)
-    primary = desk.record(writer, KIND)
-    assert desk.put(writer, primary, 0).status_code == 200
+    unnamed = desk.record(writer, KIND)
+    assert desk.put(writer, unnamed, 0).status_code == 200
     gone = desk.record(writer, KIND, record_id=uuid7())
     not_central = {"handed": False, "confirmed": False, "outcome": None}
-    assert hand(desk, runner, primary, [sealed(desk, runner, executor, primary)]).json() == not_central
     assert hand(desk, runner, gone, [sealed(desk, runner, executor, gone)]).json() == not_central
     foreign = {**record, "header": {**record["header"], "owner": reader.id}}
     assert hand(desk, runner, foreign, [sealed(desk, runner, executor, foreign)]).json() == not_central
     assert stored(desk) == []
+    assert hand(desk, runner, unnamed, [sealed(desk, runner, executor, unnamed)]).json()["handed"] is True
+    assert len(stored(desk)) == 1
 
 
 def test_the_executor_reads_at_most_a_page_oldest_first(desk: Desk, pair: tuple[Actor, Actor]) -> None:

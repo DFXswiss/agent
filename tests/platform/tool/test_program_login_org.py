@@ -28,8 +28,10 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any, Any]]:
         assert (org, device, purpose) == (ORG, None, PROGRAM_LOGIN_PURPOSE)
         return DEVICE, ("kem", "sig"), [purpose]
 
-    def own_device(_account: Any, device: Any, purpose: str, *, assign: bool) -> tuple[str, Any, list[str]]:
-        assert (device, purpose, assign) == (None, PROGRAM_LOGIN_PURPOSE, True)
+    def own_device(
+        _account: Any, device: Any, purpose: str, *, assign: bool, feature: str | None
+    ) -> tuple[str, Any, list[str]]:
+        assert (device, purpose, assign, feature) == (None, PROGRAM_LOGIN_PURPOSE, True, None)
         return DEVICE, ("kem", "sig"), [purpose]
 
     def submit(
@@ -42,6 +44,7 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any, Any]]:
     monkeypatch.setattr(creds, "multi_agent_on", lambda _account: True)
     monkeypatch.setattr(creds, "org_serving_device", org_device)
     monkeypatch.setattr(creds, "serving_device", own_device)
+    monkeypatch.setattr(creds, "loses_unnamed", lambda _account, _kind: False)  # tested in `test_subscriptions`
     monkeypatch.setattr(creds, "submit", submit)
     monkeypatch.setattr(creds, "wait", lambda _account, _prepared, _wait, _steps: {"step": "done"})
     monkeypatch.setattr(creds, "finish", lambda prepared, found: {**found, "request_id": prepared["id"]})

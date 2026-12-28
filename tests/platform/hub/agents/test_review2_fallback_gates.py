@@ -223,13 +223,12 @@ def test_a_subscription_used_up_by_its_newest_reading_is_too_little_quota(monkey
     from agent_hub.models import limits  # noqa: PLC0415
     from agent_hub.subscriptions import store as subscriptions  # noqa: PLC0415
 
-    owner = UUID(int=12)
+    record = UUID(int=13)
     monkeypatch.setattr(limits, "active", lambda *_: {})
-    monkeypatch.setattr(subscriptions, "family_reading", lambda *_: {"windows": [WINDOW]})
-    named: dict[str, Any] = {"owner_ref": owner, "keys": [], "family": "openai", "model": ASTRA, "now": NOW}
-    assert review2_fallback.quota_used_up(object(), **named)  # type: ignore[arg-type]
-    monkeypatch.setattr(subscriptions, "family_reading", lambda *_: None)
-    assert not review2_fallback.quota_used_up(object(), **named)  # type: ignore[arg-type]
+    monkeypatch.setattr(subscriptions, "reading_of", lambda *_: {"windows": [WINDOW]})
+    assert review2_fallback.quota_used_up(object(), record, model=ASTRA, now=NOW)  # type: ignore[arg-type]
+    monkeypatch.setattr(subscriptions, "reading_of", lambda *_: None)
+    assert not review2_fallback.quota_used_up(object(), record, model=ASTRA, now=NOW)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
@@ -257,32 +256,29 @@ def test_the_reviewers_access_follows_the_access_walk(  # noqa: PLR0917 - the pa
     """Review 2 of #2218: `review_child._access` falls back for `quota` only when no subscription of the family the
     access walk would take (`access._program_order`: the organization's, then the owner's own) is free and the owner
     holds no API key of it; a free own subscription keeps the preferred model."""
-    from agent_hub.models import access, limits  # noqa: PLC0415
-    from agent_hub.subscriptions import shared  # noqa: PLC0415
+    from agent_hub.models import access  # noqa: PLC0415
 
-    monkeypatch.setattr(shared, "org_further", lambda *_: ())
-    org, owner, record = UUID(int=11), UUID(int=12), UUID(int=13)
-    seen: list[Any] = []
+    org, owner = UUID(int=11), UUID(int=12)
+    records = {org: UUID(int=13), owner: UUID(int=14)}
+    seen: list[UUID] = []
 
-    def quota_used_up(connection: Any, **named: Any) -> bool:
-        seen.append((named["owner_ref"], named["keys"]))
-        return ("org" if named["owner_ref"] == org else "owner") in used_up
+    def quota_used_up(connection: Any, record: UUID, **_named: Any) -> bool:
+        seen.append(record)
+        return ("org" if record == records[org] else "owner") in used_up
 
-    def has_record(connection: Any, holder: UUID, kind: str) -> bool:
-        return (kind == "openai_subscription" and own) or (kind == "openai_api_key" and key)
+    def own_records(connection: Any, holder: UUID, kind: str) -> list[UUID]:
+        assert kind == "openai_subscription"
+        return [records[holder]] if (org_record if holder == org else own) else []
 
     monkeypatch.setattr(review2_fallback, "quota_used_up", quota_used_up)
-    monkeypatch.setattr(access, "org_record", lambda *_: record if org_record else None)
-    monkeypatch.setattr(access, "has_record", has_record)
+    monkeypatch.setattr(access, "own_records", own_records)
+    monkeypatch.setattr(access, "has_record", lambda _connection, _holder, kind: key and kind == "openai_api_key")
     found, reason = review_child._access(object(), CODEX, owner=owner, org=org, model=ASTRA, now=NOW)  # type: ignore[arg-type]
     assert (None if found is None else found.kind, reason) == expected
     if org_record:
-        assert seen[0] == (org, [str(record), limits.own_key(org, "openai")])
+        assert seen[0] == records[org]
     without_now, _reason = review_child._access(object(), CODEX, owner=owner, org=org, model=ASTRA, now=None)  # type: ignore[arg-type]
     assert without_now is None or without_now.kind in ("subscription", "api_key")
-
-
-ORG, OTHER_ORG = str(UUID(int=8)), str(UUID(int=9))
 
 
 class _Rows:
@@ -355,36 +351,13 @@ def test_no_task_no_pull_request_and_no_preferred_model_in_effect_read_nothing(m
 
 def test_the_live_read_names_the_base_model_for_a_task_and_a_pull_request_without_access() -> None:
     task = UUID(int=5)
-    kinds = {"org_kind": "openai_subscription", "owner_kinds": ["openai_subscription", "openai_api_key"]}
-    rows = _Rows((str(task), ORG, False))
+    kinds = {"org_kind": "openai_subscription", "key_kinds": ["openai_api_key"]}
+    rows = _Rows((str(task),))
     assert review2_fallback.task_models(rows, [task, task]) == {str(task): {ASTRA: FABLE}}  # type: ignore[arg-type]
     assert rows.asked == [(review2_fallback.NO_ACCESS_OF_TASKS, {"tasks": [str(task)], **kinds})]
-    pulls = _Rows((str(REPO_ID), 7, ORG, False))
+    pulls = _Rows((str(REPO_ID), 7))
     assert review2_fallback.unstartable_pulls(pulls, [(REPO_ID, 7)]) == {(REPO_ID, 7): FABLE}  # type: ignore[arg-type]
     assert pulls.asked == [(review2_fallback.NO_ACCESS_OF_PULLS, {"repos": [REPO_ID], "numbers": [7], **kinds})]
-
-
-def test_a_further_record_alone_serves_only_while_a_device_of_the_organization_opens_it(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """ADR-1882, several subscriptions per organization: a task whose organization holds further records alone cannot
-    start the preferred model while none of its devices opens one, as `review_child._access` decides; the devices are
-    asked once for all such organizations, and never without one."""
-    from agent_hub.subscriptions import shared  # noqa: PLC0415
-
-    asked: list[set[str]] = []
-    opening: set[str] = set()
-
-    def taking(_connection: Any, orgs: Any) -> set[str]:
-        asked.append(set(orgs))
-        return opening & set(orgs)
-
-    monkeypatch.setattr(shared, "taking_further", taking)
-    rows: Any = [("a", ORG, True), ("b", ORG, True), ("c", OTHER_ORG, True), ("d", OTHER_ORG, False)]
-    assert review2_fallback._unstartable(None, rows) == ["a", "b", "c", "d"]  # type: ignore[arg-type]
-    opening.add(ORG)
-    assert review2_fallback._unstartable(None, rows) == ["c", "d"]  # type: ignore[arg-type]
-    assert asked == [{ORG, OTHER_ORG}] * 2
 
 
 def test_the_device_state_reads_the_fallbacks_and_the_live_read_in_one_statement(
@@ -394,13 +367,13 @@ def test_the_device_state_reads_the_fallbacks_and_the_live_read_in_one_statement
     a column per preferred model in effect; without one in effect, the statement of the fallbacks alone."""
     task, other = UUID(int=5), UUID(int=6)
     at = datetime(2026, 12, 23, tzinfo=UTC)
-    kinds = {"org_kind_0": "openai_subscription", "owner_kinds_0": ["openai_subscription", "openai_api_key"]}
+    kinds = {"org_kind_0": "openai_subscription", "key_kinds_0": ["openai_api_key"]}
 
     class _Both(_Rows):
         def fetchall(self) -> list[Any]:
             return [
-                (str(task), None, None, None, None, ORG, False),
-                (str(other), "quota", FABLE, ASTRA, at, ORG, None),
+                (str(task), None, None, None, None, True),
+                (str(other), "quota", FABLE, ASTRA, at, False),
             ]
 
     rows = _Both(None)
@@ -409,10 +382,10 @@ def test_the_device_state_reads_the_fallbacks_and_the_live_read_in_one_statement
     assert found == ({str(other): fallback}, {str(task): {ASTRA: FABLE}})
     [(statement, params)] = rows.asked
     assert statement.startswith(
-        "SELECT t.id::text, f.reason, f.model, f.preferred, f.created_at, t.org_id::text, CASE WHEN co0.found IS NULL"
+        "SELECT t.id::text, f.reason, f.model, f.preferred, f.created_at, cs0.found IS NULL AND ck0.found IS NULL FROM"
     )
     assert "%(org_kind_0)s" in statement
-    assert "%(owner_kinds_0)s" in statement
+    assert "%(key_kinds_0)s" in statement
     assert params == {"tasks": sorted([str(task), str(other)]), **kinds}
     assert review2_fallback.of_tasks_and_models(rows, []) == ({}, {})  # type: ignore[arg-type]
     assert len(rows.asked) == 1

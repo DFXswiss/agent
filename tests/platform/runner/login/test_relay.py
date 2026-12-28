@@ -21,10 +21,10 @@ from agent_runner.login import requests as login_requests
 from agent_runner.login.relay import LoginSession
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
-from ..credentials.kit import ALICE, WALL, seal_request
+from ..credentials.kit import ALICE, WALL, Env, make_record, opened_addresses, seal_request
 from .conftest import FAST, Login, Run, cli_argv, code_for, run_request, script_argv
 
-MANUAL = {"mode": "manual"}
+MANUAL = {"mode": "manual", "email": "owner@example.com"}
 
 
 def test_relay_stores_the_subscription_and_removes_the_temporary_directory(
@@ -50,9 +50,11 @@ def test_relay_stores_the_subscription_and_removes_the_temporary_directory(
         async with cache.opened(run.env.context, ALICE, "claude_subscription") as body:
             stored = dict(body)
         token = codes.access_token(codes.DEFAULT_SEED, 1)
-        assert stored == {"token": token, "email": None, "kind": "setup_token"}
+        assert stored == {"token": token, "email": "owner@example.com", "kind": "setup_token"}
+        # the address went with the record in the one write, sealed for its owner (ADR-1892 section 6e)
+        assert [opened_addresses(body) for body in run.env.hub.writes] == [("owner@example.com", {})]
         assert not workdir.exists()
-        run.secrets_absent(token, pasted, pasted.split("#")[0])
+        run.secrets_absent(token, pasted, pasted.split("#")[0], "owner@example.com")
         assert f"runner.login done request_id={run.root}" in run.env.log()
         assert login.auth.state()["failures"] == []
 
@@ -218,6 +220,21 @@ def test_a_malformed_root_is_answered_upstream_error_without_starting_the_cli(
         assert not run.tmp_dir.exists()
 
     run_request(store_dsn, tmp_path, "claude.login", body, check)
+
+
+def test_a_setup_token_without_its_accounts_address_is_refused_before_the_cli_starts(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """The provider names a setup token's account to nobody, so the login would end without an address: refused up
+    front, with the reason in the log (ADR-1892 section 6e)."""
+
+    async def check(run: Run) -> None:
+        await run.settle()
+        assert run.bodies() == [{"step": "failed", "code": "upstream_error"}]
+        assert f"runner.login refused reason=no_address request_id={run.root}" in run.env.log()
+        assert (run.tmp_dir.exists(), run.env.hub.writes) == (False, [])
+
+    run_request(store_dsn, tmp_path, "claude.login", {"mode": "manual"}, check)
 
 
 def test_no_authorize_url_in_time_ends_timeout(store_dsn: str, tmp_path: Path, doubles: Callable[..., Login]) -> None:
@@ -424,6 +441,8 @@ def test_without_the_owners_credential_key_the_login_ends_credential_missing(sto
     ("error", "code"),
     [
         (cache.CredentialUnavailable("refused", "forbidden"), "upstream_error"),
+        (cache.CredentialUnavailable("no_address"), "token_invalid"),
+        (cache.CredentialUnavailable("address_unread"), "upstream_unreachable"),
         (HubRefusal(500, "internal"), "upstream_error"),
         (HubTransportError("hub_unreachable"), "upstream_unreachable"),
     ],
@@ -443,6 +462,63 @@ def test_a_failed_credential_write_is_answered(
         assert run.bodies(follow) == [{"step": "failed", "code": code}]
 
     run_request(store_dsn, tmp_path, "claude.login", MANUAL, check, argv=script_argv(TOKEN_CLI))
+
+
+SET_BY_THE_OWNER = {
+    "name": "Mine",
+    "note": "Kept",
+    "use": {"pool": False, "orgs": ["0190f0f0-0000-7000-8000-0000000000a1"]},
+    "own_sessions": True,
+    "mailbox": {
+        "imap_host": "imap.example.com",
+        "imap_port": 993,
+        "imap_user": "own@example.com",
+        "imap_password": "double-mailbox-password",
+        "email": "own@example.com",
+    },
+}
+"""Every field of a subscription its owner sets and no login names."""
+
+
+def test_a_login_without_a_record_id_keeps_what_its_owner_set(store_dsn: str, tmp_path: Path) -> None:
+    """Name, note, uses, own sessions and the own mailbox with its password survive the login; only the login is new."""
+
+    async def check(run: Run) -> None:
+        await run.wait_bodies(1)
+        follow = await run.follow({"code": "some#code"})
+        await run.settle()
+        assert run.bodies(follow) == [{"step": "done"}]
+        assert run.env.hub.records[(ALICE, "claude_subscription")]["header"]["version"] == 2
+        async with cache.opened(run.env.context, ALICE, "claude_subscription") as body:
+            stored = dict(body)
+        assert {name: stored.get(name) for name in SET_BY_THE_OWNER} == SET_BY_THE_OWNER
+        assert (stored["token"], stored["kind"]) == ("sk-" + "ant-oat01-" + "A" * 40, "setup_token")
+        assert set(stored) == {*SET_BY_THE_OWNER, "token", "email", "kind"}  # nothing else of the former login
+
+    former = {"token": "double-former", "email": "own@example.com", "kind": "login_token", **SET_BY_THE_OWNER}
+    former["expires_at"] = "2020-01-01T00:00:00.000Z"
+    records = {"claude_subscription": former}
+    run_request(store_dsn, tmp_path, "claude.login", MANUAL, check, argv=script_argv(TOKEN_CLI), records=records)
+
+
+def test_a_login_without_a_record_id_never_replaces_a_record_that_does_not_open(store_dsn: str, tmp_path: Path) -> None:
+    body = {"token": "double-former", "email": None, "kind": "setup_token", **SET_BY_THE_OWNER}
+    record = make_record(body, kind="claude_subscription", key=b"\x01" * 32)
+
+    def sealed_under_another_key(env: Env) -> None:
+        env.hub.records[(ALICE, "claude_subscription")] = record
+
+    async def check(run: Run) -> None:
+        await run.wait_bodies(1)
+        follow = await run.follow({"code": "some#code"})
+        await run.settle()
+        assert run.bodies(follow) == [{"step": "failed", "code": "upstream_error"}]
+        assert run.env.hub.records[(ALICE, "claude_subscription")] == record
+        assert "runner.login store_failed reason=" in run.env.log()
+
+    argv = script_argv(TOKEN_CLI)
+    before = sealed_under_another_key
+    run_request(store_dsn, tmp_path, "claude.login", MANUAL, check, argv=argv, before=before)
 
 
 @pytest.mark.parametrize("lost", [["before"], ["after"]])

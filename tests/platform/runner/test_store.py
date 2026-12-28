@@ -712,15 +712,13 @@ TABLES = {
     ],
     "child_params": ["event_id", "operation_id", "org_id", "wg_id", "session_id", "author_sig", "sealed", "kept_at"],
     # 0032 (KOR-69, ADR-090): subscription records fetched by ID
-    "subscription_cache": ["id", "owner_id", "is_primary", "version", "record"],
+    "subscription_cache": ["id", "owner_id", "version", "record"],
+    # 20261227183500_subscription_records: which of them a form without an ID means for an owner (ADR-1882)
+    "own_order": ["owner_id", "kind", "id"],
     # 0033 (KOR-71, ADR-092): renewals not yet confirmed by the hub (ciphertext only)
-    "subscription_renewal": ["id", "owner_id", "base_version", "base_record", "record", "created_at"],
-    # 20261214101500_credential_renewal: renewals of an owner's own subscription login not yet confirmed by the hub
-    "credential_renewal": ["owner_id", "kind", "base_version", "base_record", "record", "created_at"],
+    "subscription_renewal": ["id", "owner_id", "base_version", "base_record", "record", "created_at", "kind"],
     # 20261224130100_test_run_files: the named result files of a test run kept for later runs of its task
     "test_run_files": ["run_id", "task_id", "bytes", "kept_at", "kept_until"],
-    # 20261224224035_program_renewal: the same for an organization's further records, one row per record (ADR-1882)
-    "program_renewal": ["id", "owner_id", "base_version", "base_record", "record", "created_at"],
     # 20261227214605_login_refusal: what a 401 of the usage endpoint already led to, per version of a login
     "login_refusal": ["id", "renewed_version", "refused_version", "refused_at"],
     # 20261216230556_central_kept (ADR-538 section 4b point 3): a central executor's sealed copies and pre-check items

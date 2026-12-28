@@ -21,6 +21,7 @@ from agent_hub.subscriptions import usage
 from agent_hub.subscriptions.outbox import slot_of
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import usage_body
+from tests.platform.hub.subscriptions.outcome_support import all_measured
 from tests.platform.hub.usage.support import Meter, window
 
 COUNTS = {"input_tokens": 100, "output_tokens": 20, "cache_read_tokens": 1000, "cache_write_tokens": 30}
@@ -49,6 +50,7 @@ def _second(meter: Meter, owner: str, *, primary: bool = True, organization: boo
         meter.hub.clock(),
         primary,
     )
+    all_measured(meter.execute)
     return record
 
 
@@ -66,6 +68,7 @@ def _record(meter: Meter, owner: Actor, *, primary: bool, kind: str = "claude_su
         meter.hub.clock(),
         primary,
     )
+    all_measured(meter.execute)
     return record
 
 
@@ -255,8 +258,8 @@ def test_a_subscription_the_caller_used_before_leaving_its_organization_is_no_pe
     meter: Meter, kind: str, primary: bool
 ) -> None:
     """The subscription is outside the caller's workspace now: the caller's own row alone, and no `primary`, which the
-    clients read as a person's own subscription - for either program, also for the primary record an organization holds
-    of the second one."""
+    clients read as a person's own subscription - for either program, also for the record of the second one an
+    organization holds that a form without an ID means."""
     writer, org = meter.scene.writer, meter.desk.org
     record = _second(meter, org, primary=primary, organization=True, kind=kind)
     meter.execute(
@@ -648,37 +651,25 @@ def test_the_use_of_another_organization_and_outside_the_workspace_stays_hidden(
 def test_a_record_the_caller_cannot_open_is_read_the_same_way_for_both_programs(meter: Meter) -> None:
     """ADR-1882 as amended on 2026-12-27: `provider` is the family of the record's kind, also of another owner's record
     outside the workspace (`FOREIGN`), which `GET /v1/subscriptions/{id}` answers the caller with `404`. The hub keeps
-    no use of a record that may not serve the session (`outbox._UPSERT`), so the rows are written here. A person's own
-    subscription of either program is named `primary`, one the owner released no more is not, and each has its own
-    measured window: the first program's primary record the one kept with its owner, every other the one kept with the
-    record."""
+    no use of a record that may not serve the session (`outbox._UPSERT`), so the rows are written here. The record
+    of a person a form without an ID means is named `primary` for either program, another one is not, and each has its
+    own measured window, kept with the record."""
     writer, reader = meter.scene.writer, meter.scene.reader
-    # the database holds one record of the second program per person, the primary one (`credential_primary_check`)
+    # the database holds one record of the second program per person (`credential_primary_check`)
     kept = [(FIRST, True), (FIRST, False), (SECOND, True)]
     records = {_record(meter, reader, primary=primary, kind=kind): (kind, primary) for kind, primary in kept}
     used = {record: 10.0 * (index + 1) for index, record in enumerate(records)}
     resets, now = meter.time(3 * 86400), meter.hub.clock()
-    for record, (kind, primary) in records.items():
-        if (kind, primary) == (FIRST, True):
-            meter.execute(
-                'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, fetched_at, device_id)'
-                " VALUES (%s, 'seven_day', %s, %s, %s, %s)",
-                reader.id,
-                used[record],
-                resets,
-                now,
-                meter.low.id,
-            )
-        else:
-            meter.execute(
-                "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at,"
-                " device_id) VALUES (%s, %s, %s, false, %s, %s)",
-                record,
-                reader.id,
-                Jsonb([window("seven_day", used[record], resets)]),
-                now,
-                meter.low.id,
-            )
+    for record in records:
+        meter.execute(
+            "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at,"
+            " device_id) VALUES (%s, %s, %s, false, %s, %s)",
+            record,
+            reader.id,
+            Jsonb([window("seven_day", used[record], resets)]),
+            now,
+            meter.low.id,
+        )
         meter.execute(
             "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
             " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)"

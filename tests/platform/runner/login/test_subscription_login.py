@@ -21,13 +21,20 @@ from agent_doubles.login_cli.authpage import CHALLENGE_BOX, Scenario
 from agent_runner import config as runner_config
 from agent_runner.quota import after_login
 
-from ..credentials.kit import ALICE, Env
+from ..credentials.kit import ALICE, Env, opened_addresses
 from ..credentials.subscription_kit import PROGRAM_KIND, SubscriptionHub, subscription_body
 from ..sync.fakehub import SCHEMAS
 from .conftest import FAST, USER, Login, Run, code_for, full_argv, mailbox_body, run_request, script_argv
 from .test_program_login import ACCOUNT, TOKEN, program, tokens
 
 RECORD = "01930099-0000-7000-8000-0000000000b1"
+BOX: dict[str, object] = {
+    "imap_host": "imap.example.com",
+    "imap_port": 993,
+    "imap_user": "sub@example.com",
+    "imap_password": "mailbox-password",
+    "email": "sub@example.com",
+}
 
 
 @pytest.fixture(autouse=True)
@@ -67,6 +74,7 @@ def test_a_login_fills_the_named_subscription(
         }
         assert expires > "2026"
         assert SCHEMAS.errors("credentials/claude_subscription.json", {**stored, "expires_at": expires}) == []
+        assert [opened_addresses(body) for body in hub.puts] == [(USER, {})]  # the address goes with the record
         assert (ALICE, "claude_subscription") not in run.env.hub.records  # the primary record is untouched
         assert "login_hint" not in first[0]["url"]  # no address known yet
         run.secrets_absent(token, refresh, pasted)
@@ -271,19 +279,23 @@ def test_a_new_login_signs_in_with_the_address_the_record_holds_and_needs_the_pr
     run_request(store_dsn, tmp_path, "claude.login", body, check, config={"subscription_login_argv": argv})
 
 
-def test_a_login_of_the_primary_record_through_its_id_is_refused(
+def test_a_login_by_id_of_the_record_the_forms_without_an_id_mean_is_stored_like_every_other(
     store_dsn: str, tmp_path: Path, doubles: Callable[..., Login]
 ) -> None:
     login = doubles()
 
     async def check(run: Run) -> None:
         hub = SubscriptionHub(run.env.hub).install()
-        hub.add(subscription_body(), owner=ALICE, primary=True, record_id=RECORD)
+        hub.add(
+            subscription_body(email=None, name="Mine", own_sessions=True), owner=ALICE, primary=True, record_id=RECORD
+        )
         first = await run.wait_bodies(1)
         follow = await run.follow({"code": await asyncio.to_thread(code_for, login, first[0]["url"])})
         await run.settle()
-        assert run.bodies(follow) == [{"step": "failed", "code": "upstream_error"}]
-        assert "store_failed reason=refused code=primary" in run.env.log()
+        assert run.bodies(follow) == [{"step": "done"}]
+        stored = hub.opened(RECORD)
+        assert (stored["kind"], stored["own_sessions"], stored["name"]) == ("oauth_login", True, "Mine")
+        assert (hub.served[RECORD].primary, hub.served[RECORD].record["header"]["version"]) == (True, 2)
 
     run_request(
         store_dsn,
@@ -303,7 +315,8 @@ def test_a_login_of_the_primary_record_through_its_id_is_refused(
         {"mode": "manual", "name": ""},
         {"mode": "manual", "name": "a\nb"},
         {"mode": "manual", "note": "n" * 501},
-        {"mode": "manual", "email": "x@example.com"},
+        {"mode": "manual", "email": "no-at-sign"},
+        {"mode": "manual", "email": 5},
         {"mode": "automatic", "email": "no-at-sign"},
         {"mode": "automatic", "email": 5},
         {"mode": "manual", "account": {"name": "Ada"}},
@@ -316,6 +329,16 @@ def test_a_login_of_the_primary_record_through_its_id_is_refused(
         {"mode": "automatic", "account": {"name": "Ada", "birth_date": "1990-13-01"}},
         {"mode": "automatic", "account": {"name": "Ada", "birth_date": 1990}},
         {"mode": "automatic", "extended": False},
+        {"mode": "manual", "subscription_id": RECORD, "mailbox": BOX},
+        {"mode": "automatic", "mailbox": BOX},  # only a further subscription has a mailbox of its own
+        {"mode": "automatic", "subscription_id": RECORD, "mailbox": "sub@example.com"},
+        {"mode": "automatic", "subscription_id": RECORD, "mailbox": {**BOX, "folder": "INBOX"}},
+        {"mode": "automatic", "subscription_id": RECORD, "mailbox": {**BOX, "imap_port": "993"}},
+        {
+            "mode": "automatic",
+            "subscription_id": RECORD,
+            "mailbox": {name: value for name, value in BOX.items() if name != "email"},
+        },
     ],
 )
 def test_malformed_subscription_fields_end_upstream_error(
@@ -356,6 +379,43 @@ def test_an_automatic_login_signs_in_with_the_given_address(
         automation=True,
         records={"mailbox": mailbox_body(login)},
         opts=opts,
+    )
+
+
+@pytest.mark.parametrize("variant", [(), ("--variant", "other-account")])
+def test_a_new_subscription_brings_its_mailbox_and_exists_only_once_its_login_completed(
+    store_dsn: str, tmp_path: Path, doubles: Callable[..., Login], variant: tuple[str, ...]
+) -> None:
+    """ADR-1892 section 6e: no client writes the record before the login. The mailbox comes with the request, signs in
+    and is stored with the login and the address the program reports; a login that fails leaves nothing behind."""
+    login = doubles()
+    hubs: list[SubscriptionHub] = []
+    mailbox = mailbox_body(login)
+
+    async def check(run: Run) -> None:
+        await run.settle()
+        run.secrets_absent(str(mailbox["imap_password"]))
+        if variant:
+            assert run.bodies()[-1] == {"step": "failed", "code": "token_invalid"}
+            assert (hubs[0].puts, hubs[0].served) == ([], {})
+            return
+        assert run.bodies()[-1] == {"step": "done", "email": USER}
+        stored = hubs[0].opened(RECORD)
+        assert (stored["name"], stored["note"], stored["mailbox"]) == ("Ada", "team", mailbox)
+        assert (stored["email"], stored["token"]) == (USER, codes.access_token(codes.DEFAULT_SEED, 1))
+        assert SCHEMAS.errors("credentials/claude_subscription.json", stored) == []
+        assert [opened_addresses(body) for body in hubs[0].puts] == [(USER, {})]
+
+    body = {"mode": "automatic", "subscription_id": RECORD, "name": "Ada", "note": "team", "mailbox": mailbox}
+    run_request(
+        store_dsn,
+        tmp_path,
+        "claude.login",
+        body,
+        check,
+        config={"subscription_login_argv": full_argv(login, *variant)},
+        automation=True,
+        before=lambda env: hubs.append(SubscriptionHub(env.hub).install()),
     )
 
 

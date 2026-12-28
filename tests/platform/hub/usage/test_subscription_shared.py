@@ -18,9 +18,9 @@ from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.db.pool import transaction
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
-from agent_hub.subscriptions import history, stepcourse, store, usage
+from agent_hub.subscriptions import addresses, history, stepcourse, store, usage
 from agent_hub.subscriptions.hours import Shown, still_shown
-from agent_hub.subscriptions.shared import usable_by
+from agent_hub.subscriptions.shared import Shared, usable_by
 from tests.platform.hub.models.test_subscription_summary import _record as sealed_record
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.usage.support import Meter, window
@@ -67,6 +67,7 @@ def test_the_check_of_single_pairs_is_the_rule_of_the_list(meter: Meter) -> None
     stranger, elsewhere = meter.scene.stranger, new_id()
     log = _platform(meter, operator=admin)
     records = [_record(meter, reader, primary=True), _record(meter, reader, primary=False)]
+    _use(meter, records[0], reader, orgs=[org])  # it serves the reader's own sessions and is released as well
     uses: tuple[tuple[Actor, bool, list[str]], ...] = (
         (writer, True, [org]),
         (reader, False, [org]),
@@ -85,6 +86,15 @@ def test_the_check_of_single_pairs_is_the_rule_of_the_list(meter: Meter) -> None
         "UPDATE hub.credential SET owner_id = %s, owner_kind = 'org', kind = 'openai_subscription' WHERE id = %s",
         org,
         records[-1],
+    )
+    # the list shows a record of the organization with the address the organization holds (ADR-1892 section 6e)
+    meter.execute(
+        "INSERT INTO hub.subscription_address (record_id, org_id, epoch, sealed, reason, author_id, written_at)"
+        " VALUES (%s, %s, 1, repeat('A', 496), 'written', %s, %s)",
+        records[-1],
+        org,
+        admin.id,
+        meter.hub.clock(),
     )
     pairs = [(UUID(record), place) for record in records for place in (org, elsewhere)]
 
@@ -107,12 +117,12 @@ def test_the_check_of_single_pairs_is_the_rule_of_the_list(meter: Meter) -> None
                     found = len(listed)
         return found
 
-    assert usable() == 5  # two of the reader's, two of the admin's, the organization's
+    assert usable() == 6  # three of the reader's, two of the admin's, the organization's
     log.add("org_operator_subscriptions", org=org, granted=False)
     insert_platform_entries(meter.hub.pool, log.entries[-1:], meter.hub.clock(), first=len(log.entries) - 1)
-    assert usable() == 4
+    assert usable() == 5
     meter.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", records[3])
-    assert usable() == 3
+    assert usable() == 4
     left = "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s"
     meter.execute(left, org, reader.id)
     assert usable() == 2
@@ -427,7 +437,7 @@ def test_many_shared_subscriptions_are_read_at_once_each_with_its_own_reading_us
     def one_by_one(*_args: object, **_kwargs: object) -> None:
         raise AssertionError("read per subscription")
 
-    monkeypatch.setattr(usage, "readings_for", one_by_one)
+    monkeypatch.setattr(store, "reading_of", one_by_one)
     monkeypatch.setattr(usage, "subscription_usage", one_by_one)
     rows = {row["id"]: row for row in _shared(writer)}
     assert next(iter(rows)) == busy  # the newest change first
@@ -465,6 +475,51 @@ def test_shared_brief_leaves_out_the_use_and_the_tasks_and_reads_neither(
     assert response.status_code == 200, response.text
     [brief] = response.json()["shared"]
     assert brief == {key: value for key, value in full.items() if key not in {"mine", "tasks", "tasks_truncated"}}
+
+
+@pytest.mark.parametrize("query", [{}, {"shared": "brief"}])
+def test_an_address_that_ends_while_the_list_is_read_takes_out_its_row_alone(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch, query: dict[str, str]
+) -> None:
+    """A login can end the address of a subscription between the read of the usable ones and the read of their addresses
+    (ADR-1892 section 6e): its row is left out, and every other row keeps its own reading, use and tasks - also when
+    the row left out stood before it, and when no row is left."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    meter.subscribe(reader)
+    kept, ended = (_record(meter, reader, primary=False) for _ in range(2))
+    for record in (kept, ended):
+        _use(meter, record, reader, orgs=[meter.desk.org])
+    _later(meter, ended)
+    assert _reading(meter, reader, kept, window("five_hour", 40, meter.time(3 * 3600))) == ("ok", None)
+    assert _reading(meter, reader, ended, window("five_hour", 90, meter.time(2 * 3600))) == ("ok", None)
+    task, session = meter.session("subscription")
+    assert _push(meter, session, kept) == ("ok", None)
+
+    def listed() -> list[dict[str, Any]]:
+        response = writer.browser.get("/v1/me/subscriptions", params=query)
+        assert response.status_code == 200, response.text
+        return list(response.json()["shared"])
+
+    first, row = listed()
+    assert (first["id"], row["id"]) == (ended, kept)
+    if not query:
+        assert row["mine"]["five_hour"]["measured"]["used_percent"] == 40
+        assert row["mine"]["week"]["tokens"] == TOKENS
+        assert [(item["task_id"], item["sessions"]) for item in row["tasks"]] == [(task, [session])]
+    ending = [ended]
+
+    def then_ended(*args: Any, **kwargs: Any) -> list[Shared]:
+        found = usable_by(*args, **kwargs)
+        assert set(ending) <= {str(item.id) for item in found}
+        with transaction(meter.hub.pool) as connection:
+            for record in ending:
+                addresses.clear(connection, UUID(record), meter.hub.clock())
+        return found
+
+    monkeypatch.setattr(usage, "usable_by", then_ended)
+    assert listed() == [row]
+    ending[:] = [kept]
+    assert listed() == []
 
 
 def test_another_value_of_shared_is_refused(meter: Meter) -> None:
@@ -539,7 +594,7 @@ def test_a_refused_shared_subscription_is_named_apart_in_the_preview(meter: Mete
     assert line["values"][1:] == [70.0, 100.0, 100.0]
     assert [mark["at"] is not None for mark in line["milestones"]] == [True, True, True]
     # only its owner can log it in: the owner's own list asks for that login, and the owner's tile counts it; the
-    # caller, who may only use it, is asked nothing (the rows of `shared` carry no need)
+    # caller, who may only use it, sees the same need in `shared` and is asked nothing (ADR-1892 section 6f)
     for actor, requests in ((reader, 1), (writer, 0)):
         listed = actor.browser.get("/v1/me/subscriptions")
         assert listed.status_code == 200, listed.text
@@ -549,11 +604,27 @@ def test_a_refused_shared_subscription_is_named_apart_in_the_preview(meter: Mete
         assert attention.json()["subscription_requests"] == requests
         if actor is writer:
             assert refused not in needs
-            assert all("need" not in item for item in listed.json()["shared"])
-            continue
+            needs = {item["id"]: item["need"] for item in listed.json()["shared"]}
         since = format_time(clock - timedelta(minutes=5))
         assert needs[refused] == {"cause": "provider_refused", "blocker": "manual", "since": since}
         assert needs[usable] is None
+
+
+def _listed_by_its_outcome(meter: Meter, writer: Actor, reader: Actor) -> None:
+    """One whose measurement has no outcome is in no answer; one whose measurement failed is listed without a
+    figure, beside the one that was read (ADR-1892 section 6d)."""
+    unread = _signed(meter, reader)
+    _use(meter, unread, reader, orgs=[meter.desk.org])
+    meter.execute("DELETE FROM hub.subscription_failure WHERE credential_id = %s", unread)
+    listed = writer.browser.get("/v1/me/subscriptions/summary").json()["general"]
+    assert [row for row in listed["subscriptions"] if row["key"] == unread] == []
+    failed = {"owner_id": reader.id, "subscription_id": unread, "failure": "unreachable", "fetched_at": meter.time(-1)}
+    assert meter.status("quota", failed, meter.low) == ("ok", None)
+    listed = writer.browser.get("/v1/me/subscriptions/summary").json()["general"]
+    [bare] = [row for row in listed["subscriptions"] if row["key"] == unread]
+    assert (bare["source"], bare["figure"], bare["state"], bare["measured_at"]) == ("shared", None, None, None)
+    assert bare["failure"]["cause"] == "unreachable"
+    assert listed["sections"][0]["counted"] == 2
 
 
 def test_the_summary_counts_the_shared_subscriptions(meter: Meter) -> None:
@@ -600,13 +671,7 @@ def test_the_summary_counts_the_shared_subscriptions(meter: Meter) -> None:
     # the owner reads the same record among the own ones
     owned = reader.browser.get("/v1/me/subscriptions/summary").json()["general"]["subscriptions"]
     assert [row["source"] for row in owned if row["key"] == shared] == ["record"]
-    # without a reading it is listed without a figure and counts as not measured
-    unread = _signed(meter, reader)
-    _use(meter, unread, reader, orgs=[meter.desk.org])
-    listed = writer.browser.get("/v1/me/subscriptions/summary").json()["general"]
-    [bare] = [row for row in listed["subscriptions"] if row["key"] == unread]
-    assert (bare["source"], bare["figure"], bare["state"], bare["measured_at"]) == ("shared", None, None, None)
-    assert listed["sections"][0]["counted"] == 2
+    _listed_by_its_outcome(meter, writer, reader)
     # a record the hub does not verify: the verdict its owner reads, and no figure, however its reading stands
     forged = _signed(meter, reader, forged=True)
     _use(meter, forged, reader, orgs=[meter.desk.org])
@@ -665,7 +730,7 @@ def test_the_hub_names_every_subscription_that_asks_its_owner_and_counts_exactly
     for owner, record in ((writer, refused), (writer, fine), (writer, forged), (reader, shared)):
         assert _reading(meter, owner, record, window("five_hour", 30, meter.time(3600))) == ("ok", None)
     assert _asking(writer)[0] == {"count": 0, "subscriptions": []}
-    for key in (refused, forged, shared, f"own:{writer.id}"):
+    for key in (refused, forged, shared, primary):
         _blocked(meter, key, clock - timedelta(minutes=5))
     # the measuring device's needs: one that waits for the owner's check, one the platform renews itself
     for record, need in (

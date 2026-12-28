@@ -46,9 +46,12 @@ NEXT: dict[str, str] = {
         "for a new connection; on an account of an agent alone its agent confirms again with "
         "`agent-platform agents confirm`."
     ),
-    "claude_login_missing": "Claude Code is not logged in on this computer; run `agent-platform claude setup-token`.",
+    "claude_login_missing": (
+        "Claude Code is not logged in on this computer; run `agent-platform claude setup-token --email <address>`."
+    ),
     "claude_login_expired": (
-        "Use Claude Code once, then run `agent-platform claude sync`, or run `agent-platform claude setup-token`."
+        "Use Claude Code once, then run `agent-platform claude sync`, or run "
+        "`agent-platform claude setup-token --email <address>`."
     ),
     "claude_cli_missing": "Install Claude Code (the `claude` program) or set AGENT_PLATFORM_CLAUDE.",
     "claude_account_unreadable": (
@@ -68,9 +71,9 @@ NEXT: dict[str, str] = {
         "`printf '%s' \"$TOKEN\" | agent-platform github connect --token -`."
     ),
     "setup_token_failed": (
-        "Run `agent-platform claude setup-token` again and ask the user to authorize in the browser. Without a person: "
-        "`agent-platform claude connect` takes this computer's Claude Code login, or store an API key "
-        "(`agent-platform credentials set-api-key`)."
+        "Run `agent-platform claude setup-token --email <address>` again and ask the user to authorize in the browser. "
+        "Without a person: `agent-platform claude connect` takes this computer's Claude Code login, or store an API "
+        "key (`agent-platform credentials set-api-key`)."
     ),
     "no_org": "Create an organization (`agent-platform org create`) or name an existing one.",
     "no_device": (
@@ -365,9 +368,39 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "login do not go with it (`--automatic`, `--email`, `--vnc`, `--org`, a mailbox, a registration): leave them "
         "out. `--name`, `--note`, `--device` and `--wait` do."
     ),
+    ("invalid_argument", "own_use"): (
+        "Only your own subscription of the first agent program is switched to your own sessions; one of an "
+        "organization serves the organizations of its use (`agent-platform subscriptions use --id <id> --org <org>`)."
+    ),
     ("invalid_argument", "first_program_only"): (
         "Only a subscription of the first agent program has a use and an own mailbox; this one is of the second "
-        "program and serves its organization. `rename`, `note`, `login`, `logout` and `remove` take it by its ID."
+        "program and serves its owner's sessions. `rename`, `note`, `login`, `logout` and `remove` take it by its ID."
+    ),
+    ("invalid_argument", "email_required"): (
+        "No subscription is stored without its account's e-mail address, and nothing names it here: run the command "
+        "again with `--email <address>`, the address the account signs in with. Nothing was sent."
+    ),
+    ("invalid_argument", "login_unnamed"): (
+        "Neither the provider nor this computer's Claude Code names the e-mail address of its login, and no "
+        "subscription is stored without it: sign Claude Code in again (`claude`, then `/login`), then run the command "
+        "again. Nothing was stored."
+    ),
+    ("invalid_argument", "address_unknown"): (
+        "Nobody names the account of this subscription from before, and the members it is released to see it by its "
+        "e-mail address: log it in once, which stores the address (`agent-platform subscriptions login --id "
+        "<subscription_id>`), then run the command again. Nothing was changed."
+    ),
+    ("hub_refused", "address_required"): (
+        "The hub stores no subscription without its account's e-mail address, and this request brought none for its "
+        "owner or an organization whose members see it. Run the command again with `--email "
+        "<address>` where it has the option, or log the subscription in again; if it stays, update this tool. Nothing "
+        "was stored."
+    ),
+    ("hub_refused", "address_key_missing"): (
+        "The current member key of the organization `org_id` is not here, or its log does not verify, so the "
+        "subscription's e-mail address cannot be sealed for its members, and no subscription is stored without it. "
+        "Another member's client hands the key on: run the command again later. If it stays, an admin rotates the key. "
+        "Nothing was stored."
     ),
     ("hub_refused", "claim_held"): (
         "Another orchestrator of your user (`holder`) runs the passes until `until`: run none now. Take them once the "
@@ -399,11 +432,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "never `hosted`, the hosted orchestrator's."
     ),
     ("hub_refused", "first_program_full"): (
-        "The new owner already holds the most further subscriptions of the first agent program; nothing was stored. "
+        "The new owner already holds the most subscriptions of the first agent program; nothing was stored. "
         "Remove one (`agent-platform subscriptions remove --id <subscription_id>`), then run the command again."
     ),
     ("hub_refused", "second_program_full"): (
-        "The organization already holds the most further subscriptions of the second agent program; nothing was "
+        "The organization already holds the most subscriptions of the second agent program; nothing was "
         "stored. Remove one (`agent-platform subscriptions org --org <org_id>` lists them, `agent-platform "
         "subscriptions remove --id <subscription_id>`), then run the command again."
     ),
@@ -419,7 +452,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "`agent-platform subscriptions org --org <org_id>` lists what the organization holds."
     ),
     ("hub_refused", "program_further_off"): (
-        "The hub does not take a login for this subscription: it was removed, or a further subscription of the second "
+        "The hub does not take a login for this subscription: it was removed, or another subscription of the second "
         "agent program is not possible here yet (`org_program_subscriptions` is off, which the platform switches per "
         "environment). Nothing was sent; `agent-platform subscriptions org --org <org_id>` lists the ones there are."
     ),

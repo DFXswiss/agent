@@ -28,16 +28,17 @@ from tests.platform.hub.subscriptions import test_org_kas as kas
 from tests.platform.hub.subscriptions import test_org_owned as first_program
 from tests.platform.hub.subscriptions import test_records as own_records
 from tests.platform.hub.subscriptions import test_use as uses
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.subscriptions.test_org_program_manage import (
     UNCHECKED,
     _created,
     _limit,
     _list,
     _need,
-    _primary,
     _reading,
     _refused,
     _studio,
+    _unnamed,
     _without,
 )
 from tests.platform.hub.subscriptions.test_org_program_subscription import KIND, _own
@@ -45,8 +46,8 @@ from tests.platform.hub.usage.support import window
 
 FIRST = SUBSCRIPTION
 FIELDS = {
-    "id", "kind", "provider", "owner_id", "primary", "version", "epoch", "created_at", "updated_at", "use", "reading",
-    "state", "fable_state", "duplicate", "need", "limits",
+    "id", "kind", "provider", "owner_id", "primary", "own_use", "version", "epoch", "created_at", "updated_at", "use",
+    "reading", "failure", "state", "fable_state", "duplicate", "need", "limits",
 }  # fmt: skip
 """The fields of every row, whatever its provider."""
 NOBODY = {"pool": False, "orgs": []}
@@ -143,7 +144,7 @@ def test_a_row_names_at_most_the_newest_limits() -> None:
 
 
 def test_a_record_without_a_row_is_left_out() -> None:
-    """A record the rows do not name - none today, `rows_for` names each one - is no half row."""
+    """A record the rows do not name - one no list shows yet (`outcomes.pending`) - is no half row."""
     connection: Any = SimpleNamespace(execute=lambda *_: SimpleNamespace(fetchall=list))
     identity: Any = SimpleNamespace(id=uuid4(), updated_at=AT)
     assert onelist.rows(connection, uuid4(), onelist.Read([identity], {}, [])) == []
@@ -153,22 +154,23 @@ def test_a_record_without_a_row_is_left_out() -> None:
 
 
 def test_a_person_reads_the_subscriptions_of_both_providers_in_one_shape(desk: Any) -> None:
-    """The primary record of each provider and a further one of the first, each a row of the same fields; without
-    `list` the first provider's alone, field by field as in the one list."""
+    """The record of each provider a form without an ID means and another one of the first, each a row of the same
+    fields; without `list` the first provider's alone, field by field as in the one list."""
     studio = _studio(desk)
     writer = studio.scene.writer
     legacy = studio.desk.record(writer, FIRST)
     assert studio.desk.put(writer, legacy, 0).status_code == 200
-    primary, second = str(legacy["header"]["id"]), _own(studio, writer)
-    further = uses._put(studio.desk, writer, pool=False, orgs=[studio.org])
-    _aged(studio, second, further, primary)
+    unnamed, second = str(legacy["header"]["id"]), _own(studio, writer)
+    other = uses._put(studio.desk, writer, pool=False, orgs=[studio.org])
+    _aged(studio, second, other, unnamed)
+    seen(studio.hub)  # a record is listed once its measurement has an outcome (ADR-1892 section 6d)
     answer = _mine(writer)
     rows = answer["subscriptions"]
     assert [set(row) for row in rows] == [FIELDS] * 3
     assert [(row["id"], row["kind"], row["provider"], row["primary"]) for row in rows] == [
         (second, KIND, "openai", True),
-        (further, FIRST, "claude", False),
-        (primary, FIRST, "claude", True),
+        (other, FIRST, "claude", False),
+        (unnamed, FIRST, "claude", True),
     ]
     assert [row["owner_id"] for row in rows] == [writer.id] * 3
     assert [row["use"] for row in rows] == [NOBODY, {"pool": False, "orgs": [studio.org]}, NOBODY]
@@ -176,7 +178,7 @@ def test_a_person_reads_the_subscriptions_of_both_providers_in_one_shape(desk: A
     assert [row["duplicate"] for row in rows] == [None, False, False]
     assert [row["limits"] for row in rows] == [[], [], []]
     old = _mine(writer, "")
-    assert [row["id"] for row in old["subscriptions"]] == [further, primary]
+    assert [row["id"] for row in old["subscriptions"]] == [other, unnamed]
     _before(rows, old["subscriptions"])
     assert {name: value for name, value in answer.items() if name != "subscriptions"} == {
         name: value for name, value in old.items() if name != "subscriptions"
@@ -203,7 +205,7 @@ def test_a_persons_subscription_shows_its_reading_need_and_limits(desk: Any, kin
     assert (row["id"], row["kind"], set(row)) == (record_id, kind, FIELDS)
     assert (row["reading"]["windows"], row["state"]["usable"], row["need"]) == (windows, True, None)
     assert row["fable_state"] == (None if kind == KIND else row["state"])
-    _limit(studio, limits.own_key(writer.id, "openai") if kind == KIND else record_id, limits.BLOCKED, minutes=3)
+    _limit(studio, record_id, limits.BLOCKED, minutes=3)
     [row] = _mine(writer)["subscriptions"]
     since = format_time(now - timedelta(minutes=3))
     assert row["state"]["usable"] is False
@@ -234,30 +236,22 @@ def test_without_the_second_program_the_list_names_the_first_ones_alone(desk: An
 
 
 @pytest.mark.parametrize("kind", [FIRST, KIND])
-@pytest.mark.parametrize("primary", [True, False])
-def test_the_routes_by_id_serve_a_persons_record_of_either_provider(
-    desk: Any, owner: Any, kind: str, primary: bool
-) -> None:
-    """Read, history of its limits and removal by ID, for the primary record of both providers and for a further one;
-    unknown to everybody else. A person cannot store a further one of the second provider yet (the check
-    `credential_primary_check` of the table), so the test's own database drops that check for it."""
+def test_the_routes_by_id_serve_a_persons_record_of_either_provider(desk: Any, kind: str) -> None:
+    """Read, history of its limits and removal by ID, for a record of either provider; unknown to everybody else."""
     studio = _studio(desk)
     writer, reader = studio.scene.writer, studio.scene.reader
     record = studio.desk.record(writer, kind, body=PROGRAM_LOGIN if kind == KIND else None)
     record_id = str(record["header"]["id"])
     stored = writer.browser.put(f"/v1/me/credentials/{kind}", json={"record": record, "expected_version": 0})
     assert stored.status_code == 200, stored.text
-    if not primary:
-        owner.execute("ALTER TABLE hub.credential DROP CONSTRAINT credential_primary_check")
-        studio.execute("UPDATE hub.credential SET is_primary = false WHERE id = %s", record_id)
     path = f"/v1/subscriptions/{record_id}"
     assert reader.browser.get(path).status_code == 404
     assert reader.browser.get(f"{path}/limits").status_code == 404
     assert reader.browser.delete(path).status_code == 404
-    assert writer.browser.get(path).json() == {"owner_id": writer.id, "primary": primary, "record": record}
-    family = limits.own_key(writer.id, "openai") if kind == KIND else limits.own_key(writer.id)
-    made = _limit(studio, family if primary else record_id, limits.EXHAUSTED, minutes=2, until=timedelta(hours=1))
+    assert writer.browser.get(path).json() == {"owner_id": writer.id, "primary": True, "record": record}
+    made = _limit(studio, record_id, limits.EXHAUSTED, minutes=2, until=timedelta(hours=1))
     assert [item["id"] for item in writer.browser.get(f"{path}/limits").json()["limits"]] == [made]
+    seen(studio.hub)
     [row] = _mine(writer)["subscriptions"]
     assert [item["kind"] for item in row["limits"]] == [limits.EXHAUSTED]
     assert writer.browser.delete(path).json() == {"kind": kind}
@@ -274,22 +268,22 @@ def test_an_organization_reads_the_subscriptions_of_both_providers_in_one_shape(
     array, by ID. Without `list` the two lists of before, field by field with the same values."""
     studio = _studio(desk)
     first = first_program._created(studio)
-    further, primary = _created(studio), _primary(studio)
+    unnamed, other = _unnamed(studio), _created(studio)
     login = kas._stored(studio)
-    _aged(studio, further, first, primary)
-    _reading(studio, primary, 40)
-    _reading(studio, further, 100)
+    _aged(studio, other, first, unnamed)
+    _reading(studio, unnamed, 40)
+    _reading(studio, other, 100)
     _need(studio, first, "manual")
-    _limit(studio, further, limits.EXHAUSTED, minutes=2, until=timedelta(hours=1))
-    _limit(studio, limits.own_key(studio.org, "openai"), limits.BLOCKED, minutes=3)
+    _limit(studio, other, limits.EXHAUSTED, minutes=2, until=timedelta(hours=1))
+    _limit(studio, unnamed, limits.BLOCKED, minutes=3)
     found = _list(studio, query="?list=one")
     rows = found["subscriptions"]
     assert set(found) == {"subscriptions", "kas", "rotation_due", "owner_requests", "unchecked"}
     assert [set(row) for row in rows] == [FIELDS] * 3
     assert [(row["id"], row["kind"], row["provider"], row["primary"]) for row in rows] == [
-        (further, KIND, "openai", False),
+        (other, KIND, "openai", False),
         (first, FIRST, "claude", False),
-        (primary, KIND, "openai", True),
+        (unnamed, KIND, "openai", True),
     ]
     assert [row["owner_id"] for row in rows] == [studio.org] * 3
     assert [row["use"] for row in rows] == [NOBODY] * 3
@@ -299,20 +293,20 @@ def test_an_organization_reads_the_subscriptions_of_both_providers_in_one_shape(
     assert [row["need"] and row["need"]["cause"] for row in rows] == [None, "token_refused", "provider_refused"]
     assert (found["kas"]["kind"], found["kas"]["record"]["header"]["id"]) == (kas.KAS, login)
     sealed = _list(studio, query="?records=sealed&list=one")
-    assert [item["id"] for item in sealed["records"]] == sorted([first, further, primary])
+    assert [item["id"] for item in sealed["records"]] == sorted([first, unnamed, other])
     assert all(item["record"]["header"]["id"] == item["id"] for item in sealed["records"])
-    assert {item["id"] for item in sealed["addresses"]} == {first, further, primary}
+    assert {item["id"] for item in sealed["addresses"]} == {first, unnamed, other}
     # the form of before
     old = _list(studio, query="?records=sealed")
     assert [row["id"] for row in old["subscriptions"]] == [first]
-    assert [row.get("id") for row in old["program_records"]] == [primary, further, None]
+    assert [row.get("id") for row in old["program_records"]] == [unnamed, other, None]
     assert not any(name in row for row in old["program_records"] for name in ("fable_state", "duplicate", "limits"))
     assert [item["id"] for item in old["records"]] == [first]
     _before(rows, [*old["subscriptions"], *old["program_records"][:-1]])
     records = {item["id"]: item["record"] for item in sealed["records"]}
     assert {row["id"]: row["record"] for row in old["program_records"][:-1]} == {
-        primary: records[primary],
-        further: records[further],
+        unnamed: records[unnamed],
+        other: records[other],
     }
     for name in ("rotation_due", "owner_requests", "addresses", "unchecked"):
         assert sealed[name] == old[name]
@@ -332,7 +326,7 @@ def test_an_organization_without_a_subscription_reads_an_empty_list(desk: Any) -
 def test_the_switches_leave_the_list_of_the_organization_whole(desk: Any) -> None:
     """`org_program_subscriptions` guards a creation alone and `multi_agent` a login: the stored records stay listed."""
     studio = _studio(desk)
-    held = {_primary(studio), _created(studio), first_program._created(studio)}
+    held = {_unnamed(studio), _created(studio), first_program._created(studio)}
     with _without(desk, MULTI_AGENT, ORG_PROGRAM_SUBSCRIPTIONS):
         assert {row["id"] for row in _list(studio, query="?list=one")["subscriptions"]} == held
 

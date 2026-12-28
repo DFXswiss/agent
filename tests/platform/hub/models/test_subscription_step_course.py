@@ -144,7 +144,7 @@ def test_an_answer_reads_the_limits_of_its_rows_once(keys: Keys, monkeypatch: py
         assert answer.status_code == 200, answer.text
         of_records = [found for found in asked if not all(key.startswith(limits.OPERATOR) for key in found)]
         assert len(of_records) == 1
-        assert {limits.own_key(UUID(scene.writer.id)), *scene.own, scene.shared} <= set(of_records[0])
+        assert {*scene.own, scene.shared} <= set(of_records[0])
 
 
 class _Scene:
@@ -195,7 +195,6 @@ class _Scene:
                     UUID(record),
                     UUID(owner),
                     kind="claude_subscription",
-                    primary=False,
                     at=moment,
                     reading=values[0],
                     state=values[1],

@@ -147,8 +147,13 @@ it; a device without it gets the orders it got before.
 
 `model.program_records` (ADR-1882): the runner keeps an organization's subscriptions of the second agent program by
 their record ID and opens each of them (`PROGRAM_RECORDS`). The hub orders a further one only on such a device, and
-stores a `program.login` that names one of them only for such a device; every other device gets the organization's
-primary record and logs that one in, as before.
+stores a `program.login` that names one of them only for such a device; every other device gets the organization's one
+record its requests without an ID mean and logs that one in, as before.
+
+`model.own_records` (ADR-1882, owner decision of 2026-12-27): the runner opens exactly the owner's own subscription an
+order names, and logs in the own one of the second program a `program.login` names (`OWN_RECORDS`). The hub orders any
+of an owner's own subscriptions, and stores such a login, only for such a device; every other device gets the one its
+requests without an ID mean.
 
 `wait.self_pull` (ADR-1191): the runner asks for its own pull wherever it waits for one, so the hub leaves out the
 `events` hint of a kind no device consumes for a connection that announced it (`SELF_PULL`); a device without it gets
@@ -252,6 +257,10 @@ setting), announced only together with `subscriptions` (the login takes the firs
 program's twin of `subscriptions` without `login.cli_missing`. The hub offers the purpose `program_login` only to
 such a device (`agent_hub.requests.purposes`) and stores a `program.login` only for it (`409 peer_outdated` otherwise,
 `agent_hub.requests.store`): every login on another device would end at once."""
+SUBSCRIPTION_ADDRESSES = "subscriptions.addresses"
+"""The runner stores a subscription login together with the sealed address of its account (ADR-1892 section 6e). The hub
+refuses such a write without it, so it offers a login only to a device that announced this
+(`agent_hub.requests.purposes.can`)."""
 RELEASE_REVIEW = "github.release_review"
 """The runner carries out `github.release_review` (ADR-1821 section 7): it checks a release approval itself and submits
 the approving person's GitHub review of exactly the released commit through that person's own connected account, as a
@@ -288,15 +297,23 @@ older runner or executor would refuse the order, and its refusal would bar the r
 PROGRAM_RECORDS = "model.program_records"
 """The runner keeps the subscriptions of the second agent program an organization holds by their record ID, renews and
 opens each of them (ADR-1882, "Amendment of 2026-12-24: several subscriptions of the second program per organization").
-An older runner keeps one per organization, the primary one, so the hub judges and orders a further record only for a
-session on a device that announced this (`agent_hub.models.access.org_program_steps`). While no device of the
+An older runner keeps one per organization, the one a request that names only the owner means
+(`hub.subscription_unnamed`), so the hub judges and orders another record only for a session on a device that announced
+this (`agent_hub.models.access.org_program_steps`). While no device of the
 organization did (`agent_hub.subscriptions.shared.taking_further`), it counts none for a reviewer, for the question
 whether a task can start the preferred Review 2 model or for the model picker, and the lists of subscriptions show it as
 not usable. A reviewer that needs one, and its next attempt after a refusal, goes only to such a device
 (`agent_hub.operations.placement.device_for`, `agent_hub.sessions.child_retry`). It stores a `program.login` that names
 a subscription only for such a device (`agent_hub.requests.store._program_slot`, `409 peer_outdated` otherwise). The
-runner renews and reports a further record only towards a hub of `subscriptions.api` 9
+runner renews and reports a record by its ID only towards a hub of `subscriptions.api` 9
 (`agent_hub.subscriptions.device_state.API`), which is raised in the same release."""
+OWN_RECORDS = "model.own_records"
+"""The runner opens the record an access order of the source `own` names (`subscription_id`, ADR-1882): several
+subscriptions of one owner may serve the owner's own sessions, none of them a primary one. A runner without it opens the
+one record a request that names only the owner means (`hub.subscription_unnamed`), so the hub decides a session's own
+access on its device for that record alone (`agent_hub.models.access.Facts.opens_own`), and refuses a `program.login`
+that names a person's record, so the hub stores one only for a runner with it (`agent_hub.requests.store.
+_program_slot`)."""
 WORK_PLACED = "work.placed"
 """The runner holds a work VM the hub placed on another device and serves one placed on itself (ML-18 of
 docs/platform/runner-host-inventory.md, second part; `agent_runner.workvm.remote`): as the source it takes the answer
@@ -432,12 +449,14 @@ stay in a hub of 56, which cuts the last four sorted tokens of a fully configure
 `vm.cpus`, `vnc` and `wait.self_pull`); a hub of 52 cuts eight and one of 48 twelve, of which `subagent.beside` is the
 first (`tests/platform/hub/device/test_features.py` names them).
 
-64 since `log.capacity` (contracts/changes/VM-SLOTS.md): `agent_runner.sync.ws.FEATURES` holds 44, so the largest
-valid announcement is 61 tokens; 64 leaves room for three, at most 2,111 bytes of header value, and
-`devices[].features` of `GET /v1/me/devices` takes as many (`maxItems` 64). The token sorts early and stays; a hub of 60
-cuts only `wait.self_pull`, which it reads: until that hub is updated it sends a fully configured central executor every
-hint. A hub of 56, 52 or 48 cuts one more token each, `terminal.files`, `subscriptions.parallel` and `start.confirmed`,
-only of a fully configured central executor."""
+64 since `log.capacity` (contracts/changes/VM-SLOTS.md) and `subscriptions.addresses` (ADR-1892 section 6e,
+contracts/changes/SUBSCRIPTION-ADDRESS-REQUIRED.md): with `model.own_records` (ADR-1882) `agent_runner.sync.ws.FEATURES`
+holds 46, so the largest valid announcement is 63 tokens; 64 leaves room for one, at most 2,111 bytes of header value,
+and `devices[].features` of `GET /v1/me/devices` takes as many (`maxItems` 64). `log.capacity` and `model.own_records`
+sort early and stay in every older hub; `subscriptions.addresses` stays in a hub of 60 or 56, and no hub of 52 or 48
+reads it. A hub of 60 cuts `vm.cpus`, `vnc` and `wait.self_pull`: until that hub is updated it offers no size of a VM
+and no screen of a login on a fully configured central executor and sends it every hint. A hub of 56, 52 or 48 cuts
+three more tokens each than before, only of such an executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

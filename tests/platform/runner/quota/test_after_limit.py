@@ -25,7 +25,7 @@ from agent_runner.sync.outbox import open_item
 from ..model.fallback_kit import T0, FKit, fallback_kit, listed, on_file, order, state, usage_document
 from ..model.kit import ALICE, TOKEN, model_env
 from ..model.test_operator import pool_dir, token
-from ..model.test_orders import started
+from ..model.test_orders import own_record, started
 from ..quota.double import USAGE_PATH, Answer
 
 Body = Callable[[FKit], Awaitable[None]]
@@ -170,7 +170,7 @@ def test_a_429_on_the_own_subscription_is_read_by_the_device_that_polls_the_owne
         await made.run()
         await limited(found, sid)
         assert reads(found, TOKEN) == 0
-        assert key in after_limit.watch_for(found.context).pending
+        assert f"{key}/{await own_record(found)}" in after_limit.watch_for(found.context).pending
         # the hub names this device for the owner
         found.set_desired({**state(listed(1, order(1, "subscription", "own"))), "quota_poll_owners": [ALICE]})
         found.wall.now = T0 + 100
@@ -205,7 +205,7 @@ class Fake:
     """A poller that takes every access named in `known`."""
 
     def __init__(self, *known: str, settled: float = float("-inf")) -> None:
-        self.known = set(known)
+        self.known = self.records = set(known)
         self.asked: list[tuple[str, float]] = []
         self.at = settled
 
@@ -252,6 +252,21 @@ def test_each_access_is_read_by_the_poller_that_measures_it() -> None:
         await after_limit.settle(context)
         assert (own.asked, shared.asked, files.asked) == ([(ALICE, 1000.0)], [(RECORD, 1000.0)], [("a", 1000.0)])
         assert made.ran == [1000.0, 1000.0, 1000.0]
+        # an own subscription this device measures by its ID is read by it, any other by its owner
+        after_limit.observe(env, 429, limits.own_key(ALICE), RECORD)
+        after_limit.observe(env, 429, limits.own_key(ALICE), "another")
+        await after_limit.settle(context)
+        assert (own.asked[1:], shared.asked[1:]) == ([(ALICE, 1000.0)], [(RECORD, 1000.0)])
+        assert set(after_limit.watch_for(context).pending) == {
+            limits.own_key(ALICE),
+            f"{limits.own_key(ALICE)}/{RECORD}",
+            f"{limits.own_key(ALICE)}/another",
+            limits.operator_key("sub-" + RECORD),
+            KEY_A,
+        }
+        after_limit.observe(env, 200, limits.own_key(ALICE), RECORD)  # a success ends the repeats of its record alone
+        assert f"{limits.own_key(ALICE)}/{RECORD}" not in after_limit.watch_for(context).pending
+        assert f"{limits.own_key(ALICE)}/another" in after_limit.watch_for(context).pending
         # no fact about a subscription access: nothing is asked
         other_facts: tuple[tuple[object, str | None], ...] = (
             (429, None),
@@ -264,7 +279,7 @@ def test_each_access_is_read_by_the_poller_that_measures_it() -> None:
             after_limit.observe(env, status, named)
         after_limit.observe(SimpleNamespace(context=None), 429, KEY_A)
         await after_limit.settle(context)
-        assert len(made.ran) == 3
+        assert len(made.ran) == 5
         # a poller that does not exist yet, or does not measure the access: no round
         other = bare()
         fake_round(other, own=Fake())
@@ -319,8 +334,8 @@ def test_a_poller_hastens_only_what_it_measures_and_never_into_a_wait() -> None:
     state.limited_until = 400.0
     assert not state.hasten(399.0)
     assert state.hasten(400.0)
-    state.unavailable_version = 3
-    assert not state.hasten(500.0)
+    state.refused_version = 3  # a refused token holds no read back
+    assert state.hasten(500.0)
     context = bare()
     own = SubscriptionPoller(context=context, url="")
     shared = FurtherPoller(context=context, url="")

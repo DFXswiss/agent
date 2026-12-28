@@ -9,9 +9,11 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
 - `subscriptions org --org <org>`: `GET /v1/orgs/{org}/subscriptions?records=sealed` (one request: every record sealed
   as stored comes with the rows, `agent_platform.sublist`), `providers` (how many subscriptions each provider has),
   `subscriptions` with every one of both providers, each with the same fields: its `provider` (`claude` or `openai`),
-  `primary`, version, state and need as the hub names them, its name, note, address and status opened with the
-  organization's key and its one name `title` (`subaddresses.own_title`: its address, else why there is none with its
-  ID); a second login of one account of the second provider names the other one (`same_account_as`), `rotation_due`,
+  version, state and need as the hub names them, its name, note, address and status opened with the
+  organization's key and its one name `title` (`subaddresses.own_title`: its address, else its ID - of
+  one that does not open, or of one from before whose account nobody names, which is `login_needed` with its login as
+  `next`) and, where its newest measurement gave no reading, `failure` with why; a second login of one account of the
+  second provider names the other one (`same_account_as`), `rotation_due`,
   `unchecked` (only while the hub has not checked the signature of some of them yet: their IDs; it makes the checks
   right after the answer, ADR-1882 "Built: a limit per program" point 7), and - only while the
   organization holds a KAS login (ADR-418 as amended on 2026-12-23) - that login apart (`kas`: ID and version only,
@@ -20,15 +22,17 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
 - `subscriptions addresses [--org <org>]` (ADR-1892 section 6c as amended): stores the addresses that are due for the
   members - of the caller's own records, or with `--org` of the organization's records for an admin
   (`subaddresses.store`).
-- `subscriptions transfer --org <org> --domain <domain> [--dry-run]`: the caller's own further subscriptions whose
+- `subscriptions transfer --org <org> --domain <domain> [--dry-run]`: the caller's own subscriptions whose
   address ends in `@<domain>` (ignoring case) move to the organization without a new login. The tool opens each with
   the caller's `CK`, records the job (`POST /v1/orgs/{org}/subscription-transfers`) and seals each record again under
-  the organization's newest epoch with the same ID and the next version (`PUT .../items/{id}`), one short request per
-  record; a record that does not open ends `failed` with its reason. `--job <id>` goes on with the pending items of an
+  the organization's newest epoch with the same ID and the next version (`PUT .../items/{id}`), with its address for the
+  new owner and its members (ADR-1892 section 6e), one short request per
+  record; a record that does not open, or whose account nobody names (`address_unknown`), ends `failed` with its
+  reason. `--job <id>` goes on with the pending items of an
   earlier job (after an interruption). The hub shows the job to every admin.
 - `subscriptions transfer --org <org> --program [--dry-run]` (ADR-1882 amendment of 2026-12-23): the caller's own
-  subscription login of the second agent program (`openai_subscription`, its one primary record) moves to the
-  organization without a new login - as its primary record, or as a further one beside it (amendment of 2026-12-25) -,
+  subscription login of the second agent program (`openai_subscription`) moves to the
+  organization without a new login, beside the ones it holds (amendment of 2026-12-25),
   by the same job; a login of an account the organization already holds is refused (`same_account`), and the
   organization's records that do not open here, so were not compared, are named (`not_compared`). It is opened
   with the caller's `CK` (a device entitled to it logged it in), sealed again under the organization's newest epoch
@@ -38,7 +42,7 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
   renewal stored before the item's write is opened and sealed again (`version_conflict`, `_move`). `--job <id>` goes
   on with it, `--back --job <id>` moves it back to the caller.
 - `subscriptions transfer --org <org> --id <subscription> [--dry-run]` (ADR-1882 amendment of 2026-12-25): exactly this
-  one of the caller's own subscriptions moves, of either program - a further one of the first program by the job above,
+  one of the caller's own subscriptions moves, of either program - one of the first program by the job above,
   the own login of the second one as `--program` moves it. `--back --id <subscription>` moves one of the organization's
   back that the caller moved there, whatever job or client moved it (`not_moved_by_you` for any other).
 - `subscriptions transfer --org <org> --back --job <id>`: the rollback - the records the caller moved with that job go
@@ -100,7 +104,7 @@ from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from typing import Any
 
-from agent_platform import relay, subaddresses, sublist, subscriptions
+from agent_platform import relay, subaddresses, sublist, subscriptions, subsummary
 from agent_platform.account import Account, unverified
 from agent_platform.batch import make_wrap
 from agent_platform.commands import Context, Tree
@@ -154,8 +158,8 @@ def _sealed(
 # --- the subscription login of the second agent program (ADR-1882 amendment of 2026-12-23) ------------------------
 
 PROGRAM_KIND = subscriptions.PROGRAM_KIND
-"""The kind of the second agent program's subscription login: a person's one primary record of it moves to the
-organization - its primary record, or a further one beside it - and back (`agent_hub.subscriptions.orgowned.
+"""The kind of the second agent program's subscription login: a person's record of it moves to the
+organization, beside the ones it holds, and back (`agent_hub.subscriptions.orgowned.
 PROGRAM_KINDS`)."""
 RENEW_BEFORE_S = 1800.0
 """How long before its access token expires the elected device renews the login (`agent_runner.quota.renewal.
@@ -187,18 +191,28 @@ def _renewal_due(body: dict[str, Any], now: float) -> float | None:
     return expiry
 
 
-def _primary_program(account: Account) -> str | None:
-    """The ID of the caller's own subscription of the second provider that `--program` names: its primary one, else the
-    first of the list; None without one."""
+def _own_program(account: Account) -> str | None:
+    """The ID of the caller's own subscription of the second provider that `--program` names: the one a form without an
+    ID means, else the first of the list; None without one."""
     own = [row for row in subscriptions.listed(account) if row["kind"] == PROGRAM_KIND]
     return next((str(row["id"]) for row in sorted(own, key=lambda row: not row["primary"])), None)
 
 
 def _rows(account: Account, org: str) -> list[dict[str, Any]]:
     """The organization's subscriptions of both providers, each with its sealed record as `record` (None for one removed
-    since the list was read): one request (`sublist.of_org`)."""
-    answer = sublist.of_org(account, org, sealed=True)
-    return _with_records(answer)
+    since the list was read): one request (`sublist.of_org`). After them comes, with ID, kind and record alone, every
+    sealed record the list does not name yet - before the outcome of its first measurement, or without a stored address
+    (ADR-1892 sections 6d and 6e)."""
+    return _every(sublist.of_org(account, org, sealed=True))
+
+
+def _every(answer: dict[str, Any]) -> list[dict[str, Any]]:
+    """The rows and the sealed records without one of an answer of `sublist.of_org` (`_rows`)."""
+    rows = _with_records(answer)
+    named = {row.get("id") for row in rows}
+    others = [item for item in sublist.records_by_id(answer).items() if item[0] not in named]
+    waiting = [{"id": key, "kind": sublist.kind_of({"record": record}), "record": record} for key, record in others]
+    return [*rows, *waiting]
 
 
 def _with_records(answer: dict[str, Any]) -> list[dict[str, Any]]:
@@ -224,10 +238,9 @@ def _header(item: dict[str, Any]) -> dict[str, Any]:
     return header if isinstance(header, dict) else {}
 
 
-def has_primary_program(account: Account, org: str) -> bool:
-    """Whether the organization holds its primary subscription of the second provider."""
-    rows = rows_of(sublist.of_org(account, org), "subscriptions")
-    return any(row.get("kind") == PROGRAM_KIND and row.get("primary") is True for row in rows)
+def holds_program(account: Account, org: str) -> bool:
+    """Whether the organization holds a subscription of the second provider."""
+    return any(row.get("kind") == PROGRAM_KIND for row in rows_of(sublist.of_org(account, org), "subscriptions"))
 
 
 def _org_programs(
@@ -248,6 +261,20 @@ def _org_programs(
             yield record_id, 0, error.code
         else:
             yield record_id, version, body
+
+
+def losing_record(account: Account, org: str) -> str | None:
+    """The organization's subscription of the second provider a login without an ID means, when such a login would lose
+    something of it on an older device (`subscriptions.loses`) or it does not open here; None otherwise. The login then
+    names it, which only a device that keeps the records by their ID takes."""
+    rows = [row for row in _rows(account, org) if row.get("primary") is True]
+    for record_id, _version, body in _org_programs(account, org, rows):
+        if isinstance(body, str):
+            return record_id if is_uuid7(record_id) else None
+        lost = subscriptions.loses(PROGRAM_KIND, body)
+        body.clear()
+        return record_id if lost else None
+    return None
 
 
 Login = tuple[str | None, object, str | None]
@@ -387,8 +414,7 @@ def _program_entry(record_id: str, version: int, body: dict[str, Any], now: floa
 
 def _program_transfer(account: Account, org: str, record_id: str, *, dry_run: bool) -> dict[str, Any]:
     """`subscriptions transfer --program` and `--id` of a subscription of the second provider (module docstring): the
-    caller's own `record_id` moves to the organization without a new login: its primary record of the kind, or a further
-    one beside it.
+    caller's own `record_id` moves to the organization without a new login: beside the ones it holds.
     A login that does not open is `unverifiable` with its code, before any job (as `org-rotate` answers it); nothing of
     it is printed. One whose account the organization already holds is not moved (`same_account`; the dry run names the
     organization's as `same_account_as`), with `address_fallback` when a stored address decided it (`_decided_by`). The
@@ -480,7 +506,9 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     open_checks = _open_checks(answer)
     keys = account.org_cred_keys(org)
     accounts: list[tuple[str, Login]] = []
-    shown = [_shown(account, org, row, keys, accounts) for row in _with_records(answer)]
+    stored = subaddresses.stored_entries(answer, "addresses")
+    reader = (subaddresses.Opener(account), subaddresses.Owner(org, keys), stored)
+    shown = [_shown(account, row, reader, accounts) for row in _with_records(answer)]
     listed: dict[str, Any] = {
         "org_id": org,
         "providers": subscriptions.provider_counts(shown),
@@ -499,30 +527,34 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     return listed
 
 
-def _shown(
-    account: Account, org: str, row: dict[str, Any], keys: dict[int, bytes], accounts: list[tuple[str, Login]]
-) -> dict[str, Any]:
+Reader = tuple[subaddresses.Opener, subaddresses.Owner, dict[str, dict[str, Any]]]
+"""What names a record whose body holds no address: the member keys, the organization with its keys and the address
+entries of the list (`subaddresses.stored_address`)."""
+
+
+def _shown(account: Account, row: dict[str, Any], reader: Reader, accounts: list[tuple[str, Login]]) -> dict[str, Any]:
     """One subscription of `subscriptions org`, of either provider with the same fields: what the hub names of it, its
-    name, note and address from the opened record, never a secret, and its one name `title`, as the page's list of the
-    organization names it (`recordTitle` of the web). One that does not verify or open names why (`unverifiable`) and no
-    status; one removed since the list was read is no longer there. A login of the second provider of the account of an
-    earlier row of `accounts` names that row (`same_account_as`: both share one quota, `_same_account`), with
-    `address_fallback` when the stored address of either login decided it (`_decided_by`)."""
+    name, note and address from the opened record (the address else as stored), never a secret, and its one name
+    `title`, as the page's list of the organization names it (`titleById` of the web). One that does not verify or open
+    names why (`unverifiable`) and no status; one without an address needs a login (`subaddresses.needs_login`). A login
+    of the second provider of the account of an earlier row of `accounts` names that row (`same_account_as`: both share
+    one quota, `_same_account`), with `address_fallback` when the stored address of either login decided it
+    (`_decided_by`)."""
+    opener, owner, stored = reader
     record_id, second = str(row.get("id")), row.get("kind") == PROGRAM_KIND
     entry: dict[str, Any] = {
         "id": record_id,
         "provider": row.get("provider"),
-        "primary": row.get("primary"),
         "version": row.get("version"),
         "state": row.get("state"),
         "need": row.get("need"),
+        "failure": subsummary.failure_of(row.get("failure")),
     }
     try:
-        _version, body = _opened(account, org, row, keys)
+        version, body = _opened(account, owner.id, row, owner.keys)
     except subscriptions.Unverifiable as error:
         entry["unverifiable"] = error.code
-        gone = error.code == "not_found"
-        return {**entry, **(subaddresses.missing("gone", record_id) if gone else subaddresses.own_title(entry))}
+        return {**entry, **subaddresses.own_title(entry)}
     entry.update(name=body.get("name"), note=body.get("note"), email=_address(str(row["kind"]), body))
     entry.update(own_mailbox="mailbox" in body, status="logged_in" if "token" in body else "not_logged_in")
     if second:
@@ -534,6 +566,9 @@ def _shown(
         accounts.append((record_id, ours))
     body.pop("mailbox", {}).clear()
     body.clear()
+    if entry["email"] is None:
+        entry["email"] = subaddresses.stored_address(opener, owner, stored.get(record_id), version)
+    subaddresses.needs_login(entry, subsummary.login_command(record_id))
     return {**entry, **subaddresses.own_title(entry)}
 
 
@@ -561,12 +596,10 @@ def _domain(value: str) -> str:
 
 
 def _matching(account: Account, domain: str) -> list[dict[str, Any]]:
-    """The caller's own further subscriptions, of either provider, whose address ends in `@domain`, opened with its `CK`
+    """The caller's own subscriptions, of either provider, whose address ends in `@domain`, opened with its `CK`
     (provider, label and address only are kept)."""
     found = []
     for meta in subscriptions.listed(account):
-        if meta["primary"]:
-            continue
         shown = {"id": meta["id"], "provider": meta.get("provider", subscriptions.FIRST_PROVIDER)}
         try:
             kind, _version, body = _open(account, meta["id"], None)
@@ -609,7 +642,9 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
     """Seal one record for its new owner (`target` None: the organization) and store it as the job's item, opened where
     it lies now (`_open`). When the hub refuses the write of a login of the second provider with `version_conflict` - a
     renewal stored a newer version meanwhile - the newer version is opened and sealed again once, so the moved record
-    holds the newest tokens (`MOVE_MARGIN_S`)."""
+    holds the newest tokens (`MOVE_MARGIN_S`). A move ends the use for the former owner's own sessions (`_ended_own`).
+    The write brings the account's address for the new owner and the organizations whose members see the record
+    (`subaddresses.address_fields`); a record whose account nobody names fails with `address_unknown`."""
     url = f"{_base(org)}/subscription-transfers/{segment(job)}/items/{segment(record_id)}"
     retried = False
     while True:
@@ -630,14 +665,29 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
             retry = format_time(datetime.fromtimestamp(due, UTC))
             raise PlatformError("invalid_argument", reason="renewal_due_job", retry_after=retry, transfer_id=job)
         try:
+            held = {"id": record_id, "kind": kind, "version": version}
+            email = subaddresses.record_address(account, held, body, None if target is None else org)
+            if email is None:
+                # a record from before whose account nobody names: a login stores its address, then it can move
+                account.call("PUT", url, {"failed": subaddresses.UNKNOWN})
+                return {"id": record_id, "state": "failed", "reason": subaddresses.UNKNOWN}
             owner = org if target is None else target
             epoch, key = account.org_cred_key(org) if target is None else account.cred_key()
+            if not program:
+                _ended_own(body)
             record = _sealed(account, record_id, owner, version=version + 1, epoch=epoch, key=key, body=body, kind=kind)
         finally:
             body.pop("mailbox", {}).clear()
             body.clear()
+        named = subaddresses.address_fields(
+            account,
+            subaddresses.SealedFor(record_id, owner, epoch, key),
+            email,
+            required=[org] if target is None else [],
+            further=[] if target is None else subaddresses.own_orgs(account),
+        )
         try:
-            answer = account.call("PUT", url, {"record": record, "expected_version": version})
+            answer = account.call("PUT", url, {"record": record, "expected_version": version, **named})
         except PlatformError as error:
             if program and not retried and error.fields.get("hub_error") == "version_conflict":
                 retried = True  # a renewal stored a newer version: open it and seal it again, once
@@ -645,6 +695,15 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
             subscriptions.explain(error)
             raise
         return {"id": record_id, "state": answer.get("state"), "version": answer.get("version")}
+
+
+def _ended_own(body: dict[str, Any]) -> None:
+    """Take the owner's consent to the own sessions off a first-program body that changes its owner: an organization has
+    none, and one that comes back serves them once its owner says so again (`subscriptions use --own`). A body without
+    a name, a note and a use would consent by holding none of them (`subscriptions._keep_own`), so it says no."""
+    body.pop("own_sessions", None)
+    if not any(name in body for name in subscriptions.OWNER_WORDS):
+        body["own_sessions"] = False
 
 
 def _job(account: Account, org: str, job: str) -> dict[str, Any]:
@@ -673,7 +732,7 @@ def transfer(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     if program:
         if args.domain is not None:
             raise PlatformError("invalid_argument", reason="transfer")
-        own = _primary_program(account)
+        own = _own_program(account)
         if own is None:
             raise PlatformError("invalid_argument", reason="program_missing")
         return _program_transfer(account, org, own, dry_run=bool(args.dry_run))
@@ -715,10 +774,8 @@ def _by_id(account: Account, org: str, record_id: str, args: Any) -> dict[str, A
 def _transfer_one(
     account: Account, org: str, record_id: str, answer: dict[str, Any], *, dry_run: bool
 ) -> dict[str, Any]:
-    """`subscriptions transfer --id` of the own further subscription `answer` of the first provider (module docstring).
-    The primary one is `primary`, one that does not open names its code; each before any job."""
-    if answer.get("primary") is True:
-        raise PlatformError("invalid_argument", reason="primary")
+    """`subscriptions transfer --id` of the own subscription `answer` of the first provider (module docstring). One that
+    does not open names its code, before any job."""
     try:
         _header_of, body = subscriptions.open_own(account, record_id, answer, account.cred_keys())
     except subscriptions.Unverifiable as error:
@@ -805,15 +862,15 @@ def _back(account: Account, org: str, job: str) -> dict[str, Any]:
 def _org_records(account: Account, org: str, keys: dict[int, bytes]) -> list[tuple[str, int, dict[str, Any]]]:
     """Every record of the organization opened with its key: its subscriptions of both providers, its KAS login (kind
     `kas`, ADR-418 as amended on 2026-12-23) and its company GitHub records, as `(kind, version, body)` with the record
-    ID in `body["__id"]`. The sealed records come with the list, in one request; one the list names without its record
-    is `not_found`, and nothing is rotated without it."""
+    ID in `body["__id"]`. The sealed records come with the list, in one request, also those it does not name yet
+    (`_every`); one the list names without its record is `not_found`, and nothing is rotated without it."""
     found: list[tuple[str, int, dict[str, Any]]] = []
     answer = sublist.of_org(account, org, sealed=True)
     log = account.org_log(org)
     skip = excluded(account, log)
     readers = cred_readers([log.state], org, skip)
     kas = answer.get(KAS)
-    for item in [*_with_records(answer), *([kas] if isinstance(kas, dict) else [])]:
+    for item in [*_every(answer), *([kas] if isinstance(kas, dict) else [])]:
         record, header = item.get("record"), _header(item)
         if record is None:
             raise subscriptions.Unverifiable("not_found")

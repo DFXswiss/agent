@@ -75,9 +75,9 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.credentials.records import (
-    IDENTITY_COLUMNS,
     ORG,
     SUBSCRIPTION,
+    SUBSCRIPTION_COLUMNS,
     Identity,
     Owner,
     identity_key,
@@ -148,7 +148,7 @@ def _identities(
     if not records:
         return {}
     rows = connection.execute(
-        f"SELECT {IDENTITY_COLUMNS} FROM hub.credential WHERE id = ANY(%s::uuid[]) AND kind = ANY(%s)",
+        f"SELECT {SUBSCRIPTION_COLUMNS} FROM hub.credential WHERE id = ANY(%s::uuid[]) AND kind = ANY(%s)",
         (records, sorted(kinds)),
     ).fetchall()
     return {identity.id: identity for identity in map(identity_of, rows)}

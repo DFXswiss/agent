@@ -55,7 +55,7 @@ def _upload(desk: Desk, owner: Actor, ref: str | None, *, version: int = 1, kind
 def _named(desk: Desk, owner: Actor) -> list[tuple[Any, ...]]:
     return desk.world.rows(
         "SELECT a.account_ref, a.source FROM hub.subscription_account a JOIN hub.credential c ON c.id = a.credential_id"
-        " WHERE c.owner_id = %s AND c.is_primary",
+        " WHERE c.id = hub.subscription_unnamed(%s, 'claude_subscription')",
         owner.id,
     )
 
@@ -89,7 +89,7 @@ def test_only_a_subscription_of_one_of_the_owners_organizations_counts(desk: Des
     _org_subscription(desk, scene.admin, OTHER, orgs=[])
     _org_subscription(desk, scene.reader, OTHER, orgs=[], pool=True)
     assert _upload(desk, scene.writer, OTHER).status_code == 200
-    # the owner's own primary record never counts against itself
+    # the owner's own record never counts against itself
     assert _upload(desk, scene.writer, OTHER, version=2).status_code == 200
 
 

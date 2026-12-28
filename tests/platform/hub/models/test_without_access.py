@@ -21,7 +21,7 @@ from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.pending_support import left
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_record
 from tests.platform.hub.models.test_access import (
     LATER,
     OPUS,
@@ -34,6 +34,7 @@ from tests.platform.hub.models.test_access import (
     _session,
     _settings,
 )
+from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_occasions import _stored
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.models.test_reported import _report
@@ -167,8 +168,25 @@ def test_a_reading_that_ends_a_block_serves_the_sessions_without_an_access(keys:
     assert [len(_log(keys, found)) for found in (holder, session)] == before
 
 
+def test_a_reading_of_an_own_subscription_asks_for_its_owners_sessions_alone(keys: Keys) -> None:
+    """A subscription that serves its owner's own sessions, of either agent program, may serve the owner's sessions
+    without an access; one of another member, or one that serves no own sessions, does not."""
+    writer, reader = keys.bill.scene.writer.id, keys.bill.scene.reader.id
+    session = _session(keys, model_id=OPUS)
+    assert _decide(keys, session, _now(keys), applied=True) == Order(reason=access.UNAVAILABLE)
+    for owner in (writer, reader):
+        for kind in ("claude_subscription", "openai_subscription"):
+            _record(keys, owner, kind)
+    for program in ("claude", "openai"):
+        mine = own_record(keys, writer, program)
+        assert _unserved(keys, mine) == [session]
+        assert _unserved(keys, own_record(keys, reader, program)) == []
+        keys.execute("DELETE FROM hub.subscription_own_use WHERE credential_id = %s", mine)
+        assert _unserved(keys, mine) == []
+
+
 def test_a_reading_of_a_subscription_asks_for_the_sessions_it_may_serve(keys: Keys) -> None:
-    meter, writer, reader = keys.bill.meter, keys.bill.scene.writer.id, keys.bill.scene.reader.id
+    meter, reader = keys.bill.meter, keys.bill.scene.reader.id
     meter.desk.online(meter.low)
     _settings(keys, "subscription")
     # the only further subscription, refused by the runner of the session's device for a second: nothing to start
@@ -181,13 +199,9 @@ def test_a_reading_of_a_subscription_asks_for_the_sessions_it_may_serve(keys: Ke
     assert _decide(keys, session, _now(keys), applied=True) == Order(wait_until=retry, reason=access.UNAVAILABLE)
     # no session is without an access for these keys' owners and organizations
     assert _unserved(keys) == []
-    assert _unserved(keys, limits.own_key(reader), new_id(), limits.operator_key("max-01")) == []
-    # the owner's own subscription serves the owner's sessions; a further one the organizations it is released for
-    assert _unserved(keys, limits.own_key(writer)) == [session]
-    assert _unserved(keys, first, limits.own_key(reader)) == [session]
-    # the own subscription of a further program's family (`own:<family>:<owner>`) names its owner the same way
-    assert _unserved(keys, limits.own_key(writer, "openai")) == [session]
-    assert _unserved(keys, limits.own_key(reader, "openai")) == []
+    assert _unserved(keys, new_id(), limits.operator_key("max-01")) == []
+    # a subscription serves the organizations it is released for
+    assert _unserved(keys, first) == [session]
     # token files serve the organizations the verified platform log grants the operator's subscriptions
     _grant_operator_subscriptions(keys)
     assert _unserved(keys, limits.operator_key("max-01")) == [session]
@@ -199,7 +213,7 @@ def test_a_reading_of_a_subscription_asks_for_the_sessions_it_may_serve(keys: Ke
     assert _current(keys, session)[:5] == (2, "subscription", SHARED, first, None)
     assert _log(keys, session)[-1][1] == "reading"
     # without a session without an access nothing is asked, whatever the keys
-    assert _unserved(keys, first, limits.own_key(writer), limits.operator_key("max-01")) == []
+    assert _unserved(keys, first, limits.operator_key("max-01")) == []
     now = _now(keys)
     assert (
         left(keys, lambda connection, effects: pending.accesses(connection, effects, [first], access.READING, now))

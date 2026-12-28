@@ -36,9 +36,9 @@ authorization code typed during `claude.login`). Rules:
   minutes (`TTL_BY_KIND`) and lets the device write the user's `telegram_bot` record (`CREDENTIAL_KINDS`);
 - a `program.login` (the second agent program's subscription login) goes only to a device that announced
   `login.program` - its runner handles the kind and the program's login command is there (`409 peer_outdated` with
-  that device otherwise, a central executor included); with a `slot` it logs in the subscription of that ID, one of the
-  organization's of the second program or a new further one (`_program_slot`, ADR-1882 amendment of 2026-12-24), without
-  one the owner's primary one;
+  that device otherwise, a central executor included); with a `slot` it logs in the subscription of that ID, one of
+  the owner's of the second program or a new one of an organization (`_program_slot`, ADR-1882 amendment of 2026-12-24),
+  without one the record a form without an ID means (`agent_hub.subscriptions.ownuse.unnamed`);
 - a `github.release_review` (the GitHub approval of a release, ADR-1821 section 7) comes only with the release
   approval that orders the merge (`APPROVAL_ONLY`, `agent_hub.release.review`), never through
   `POST /v1/device-requests`, and goes only to a valid central executor (`CENTRAL_ONLY`: `403 device_not_assigned` for
@@ -99,7 +99,7 @@ from agent_hub.config import LIMITS
 from agent_hub.credentials.eligibility import eligible_device_ids, eligible_users, holds, is_eligible, org_owners_held
 from agent_hub.credentials.records import (
     MAX_SUBSCRIPTIONS,
-    ORG_PRIMARY_KINDS,
+    ORG_PROGRAM_KINDS,
     PROGRAM_SUBSCRIPTION,
     device_key,
     held_subscriptions,
@@ -114,8 +114,14 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.db import kept
 from agent_hub.db.kept import Read
 from agent_hub.device import runner_version
+from agent_hub.device.features import (
+    OWN_RECORDS,
+    PROGRAM_RECORDS,
+    SUBSCRIPTION_ADDRESSES,
+    TELEGRAM,
+    outdated_devices,
+)
 from agent_hub.device.features import PROGRAM_LOGIN as PROGRAM_LOGIN_FEATURE
-from agent_hub.device.features import PROGRAM_RECORDS, TELEGRAM, outdated_devices
 from agent_hub.device.features import RELEASE_REVIEW as RELEASE_REVIEW_FEATURE
 from agent_hub.errors import ERROR_STATUSES, HubError
 from agent_hub.features import MULTI_AGENT, Switches
@@ -137,6 +143,8 @@ that serves it where one exists, else a runner device that serves it), stored on
 owner's `openai_subscription` record under `CK` (`PUT /v1/device/credentials/{owner}/openai_subscription` with the
 request, `CREDENTIAL_KINDS`) - or, for an admin's request naming the organization (`ORG_SUBSCRIPTION_KINDS`, ADR-1882
 as amended on 2026-12-21), as the organization's record under its credential key."""
+SUBSCRIPTION_LOGINS = frozenset({"claude.login", PROGRAM_LOGIN})
+"""The logins whose device stores a subscription record (`_device_rule`)."""
 RELEASE_REVIEW = "github.release_review"
 """The GitHub approval of a release of DFXswiss/agent through the approving person's own connected account (ADR-1821
 section 7). Stored only for a valid central executor (`CENTRAL_ONLY`) that announced `github.release_review` (`409
@@ -564,7 +572,8 @@ def bound_record(connection: Connection, request_id: UUID) -> UUID | None:
 
 
 def login_record(connection: Connection, request_id: UUID) -> UUID | None:
-    """The subscription a `program.login` names (`slot`, `_program_slot`), None for the owner's primary one; read
+    """The subscription a `program.login` names (`slot`, `_program_slot`), None for the one a form without an ID means
+    (`agent_hub.subscriptions.ownuse.unnamed`, or a new one while the owner has none); read
     without a lock by the request's primary key, as `authorizes_write` reads it."""
     row = connection.execute(
         "SELECT slot FROM hub.device_request WHERE id = %s AND kind = %s", (request_id, PROGRAM_LOGIN)
@@ -639,18 +648,19 @@ def _program_login_device(connection: Connection, device_id: UUID) -> None:
 
 
 def _program_slot(connection: Connection, device_id: UUID, owner: UUID, slot: UUID, *, org: bool, create: bool) -> None:
-    """The subscription a `program.login` names (`slot`, ADR-1882 amendment of 2026-12-24): a stored one of `owner` - of
-    the organization the request names, else the sender's own primary one - or, for an organization, a new further one
+    """The subscription a `program.login` names (`slot`, ADR-1882 amendment of 2026-12-24): a stored one of `owner` -
+    the organization the request names, else the sender - or, for an organization, a new one
     while `create`, the switch `org_program_subscriptions`, is on. Any other ID is `request_invalid` (pointer `/slot`),
-    also the one of a further one an admin removed (`records.removed`): a login never brings it back;
+    also the one of a record an admin removed (`records.removed`): a login never brings it back;
     a new one beyond the program's `MAX_SUBSCRIPTIONS` is `size_exceeded` (`program_full`) before anybody signs in. The
-    device must keep the program's subscriptions by their ID (`model.program_records`): an older runner would write the
-    login into the primary record, so it is `409 peer_outdated` with that device."""
-    outdated = outdated_devices(connection, [str(device_id)], PROGRAM_RECORDS)
+    device must take the ID: one of an organization with `model.program_records` (an older runner would write the login
+    into the record a form without an ID means), a person's own one with `model.own_records` (an older runner refuses
+    it); otherwise it is `409 peer_outdated` with that device."""
+    outdated = outdated_devices(connection, [str(device_id)], PROGRAM_RECORDS if org else OWN_RECORDS)
     if outdated:
         raise HubError("peer_outdated", detail={"devices": outdated})
     found = load_subscription(connection, slot)
-    named = found is not None and found.kind in ORG_PRIMARY_KINDS and found.owner.id == owner
+    named = found is not None and found.kind in ORG_PROGRAM_KINDS and found.owner.id == owner
     if not named and (found is not None or not org or not create):
         raise HubError("request_invalid", detail={"pointers": ["/slot"]})
     if found is None and removed(connection, owner, slot):
@@ -663,7 +673,8 @@ def _device_rule(connection: Connection, kind: str, user_id: UUID, device_id: UU
     """The rule of a kind bound to what its device runs, and the slot the request keeps: a `telegram.link` takes the
     user (`_telegram_slot`), a `program.login` needs `login.program` (`_program_login_device`); every other kind keeps
     `slot`. A `github.release_review` needs `github.release_review` announced, also by a central executor (ADR-1821
-    section 7)."""
+    section 7). A login of a subscription needs `subscriptions.addresses`: its record is stored only with the address of
+    its account (ADR-1892 section 6e), so on an older runner a finished login would be lost."""
     if kind == TELEGRAM_LINK:
         return _telegram_slot(connection, user_id, device_id)
     if kind == RELEASE_REVIEW:
@@ -672,6 +683,10 @@ def _device_rule(connection: Connection, kind: str, user_id: UUID, device_id: UU
             raise HubError("peer_outdated", detail={"devices": outdated})
     if kind == PROGRAM_LOGIN:
         _program_login_device(connection, device_id)
+    if kind in SUBSCRIPTION_LOGINS:
+        outdated = outdated_devices(connection, [str(device_id)], SUBSCRIPTION_ADDRESSES)
+        if outdated:
+            raise HubError("peer_outdated", detail={"devices": outdated})
     return slot
 
 

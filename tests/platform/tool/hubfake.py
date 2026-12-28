@@ -196,6 +196,8 @@ class HubFake:
         """`account_ref`s that are subscriptions of an organization of every user (HOT-39)."""
         self.account_refs: dict[tuple[str, str], str | None] = {}
         """The `account_ref` the last write of a record named (HOT-39)."""
+        self.addresses: dict[tuple[str, str], Json] = {}
+        """The sealed addresses the last write of a subscription's record brought (`address`, `addresses`)."""
         self.invites: dict[str, Json] = {}
         self.devices: dict[str, list[Any]] = {}
         self.candidates: dict[str, list[Any]] = {}
@@ -818,10 +820,15 @@ class HubFake:
         header = verify_credential(record, user.identity.sig_public())
         stored = self.credentials.get((user.id, kind))
         current = 0 if stored is None else stored["version"]
-        if header["owner"] != user.id or header["kind"] != kind or header["epoch"] != user.cred_epoch:
+        named = (header["owner"], header["kind"], header["epoch"], header["version"])
+        if named != (user.id, kind, user.cred_epoch, body["expected_version"] + 1):
             return 400, {"error": "request_invalid"}
-        if header["version"] != body["expected_version"] + 1:
-            return 400, {"error": "request_invalid"}
+        if kind in ("claude_subscription", "openai_subscription"):
+            # no subscription is stored without its address (ADR-1892 section 6e), under the epoch of the record
+            if (body.get("address") or {}).get("epoch") != header["epoch"]:
+                detail = {"pointers": ["/address"], "reason": "address_required"}
+                return 400, {"error": "request_invalid", "detail": detail}
+            self.addresses[(user.id, kind)] = {"address": body["address"], "addresses": body.get("addresses", [])}
         if body["expected_version"] != current:
             return 409, {"error": "version_conflict", "detail": {"expected": current}}
         if stored is not None and stored["record"]["header"]["id"] != header["id"]:

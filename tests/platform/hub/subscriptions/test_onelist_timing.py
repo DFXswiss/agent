@@ -1,19 +1,20 @@
 """U-HUB-subscriptions (timing, rule E-87, ADR-1191 sections 2 and 6; PR-3381): what a person reads of the own
 subscriptions of both providers answers within 100 ms for every single call, and so does every statement, while the
-person holds as many as the contract takes: `MAX_SUBSCRIPTIONS` of the first provider, as many further ones of the
-second and its primary one, 401 records. An organization's one list is measured at the same number by
-`test_org_program_manage_timing.py`.
+person holds as many as the contract takes: `MAX_SUBSCRIPTIONS` of the first provider, as many of the second and the
+one more an owner may hold since before 2026-12-27, 401 records. An organization's one list is measured at the same
+number by `test_org_program_manage_timing.py`.
 
 Every subscription has a reading, a need of a login, a use, `HELD` limits that hold and `ENDED` ended ones; behind them
-lie the records and limits of other owners of `test_org_program_subscription_timing`. A person cannot store a further
-record of the second provider yet (the check `credential_primary_check` of the table), so the test's own database drops
-that check for the seed. The form of before is measured beside the one list: it is made of the same reads and must not
-get slower. Marked `timing`: CI runs it without coverage tracing."""
+lie the records and limits of other owners of `test_org_program_subscription_timing`. A person cannot store several
+records of the second provider through the hub yet, so the seed inserts them. The form of before is measured beside the
+one list: it is made of the same reads and must not get slower. Marked `timing`: CI runs it without coverage
+tracing."""
 
 from __future__ import annotations
 
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 from psycopg.types.json import Jsonb
@@ -30,7 +31,7 @@ from tests.platform.hub.github.support import Studio
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.subscriptions import test_org_owned as first_program
 from tests.platform.hub.subscriptions.test_org_owned_timing import _header_text, _raw
-from tests.platform.hub.subscriptions.test_org_program_manage import _primary, _studio
+from tests.platform.hub.subscriptions.test_org_program_manage import _studio, _unnamed
 from tests.platform.hub.subscriptions.test_org_program_manage_timing import (
     _HISTORY,
     _NEEDS,
@@ -67,8 +68,8 @@ WHERE owner_id = %(org)s AND kind = ANY(%(kinds)s)
 """
 
 
-def _further(studio: Studio, owner: Any, kind: str) -> list[str]:
-    """`MAX_SUBSCRIPTIONS` further records of the person, sealed as a client does, inserted as the hub stores them."""
+def _records(studio: Studio, owner: Any, kind: str) -> list[str]:
+    """`MAX_SUBSCRIPTIONS` records of the person, sealed as a client does, inserted as the hub stores them."""
     now, ids = studio.hub.clock(), []
     body = PROGRAM_LOGIN if kind == KIND else first_program._body()
     for _ in range(MAX_SUBSCRIPTIONS):
@@ -83,12 +84,12 @@ def _further(studio: Studio, owner: Any, kind: str) -> list[str]:
     return ids
 
 
-def _volume(studio: Studio, owner: Any, migrated_db: Any, primary: str) -> None:
+def _volume(studio: Studio, owner: Any, migrated_db: Any, copied: str) -> None:
     now = studio.hub.clock()
     windows = [window("five_hour", 20, format_time(now + timedelta(hours=2)))]
     values = {
-        "now": now, "org": studio.scene.writer.id, "kind": KIND, "kinds": [KIND, FIRST], "record": primary,
-        "device": studio.scene.device.id, "own": limits.own_key(studio.scene.writer.id, "openai"),
+        "now": now, "org": studio.scene.writer.id, "kind": KIND, "kinds": [KIND, FIRST], "record": copied,
+        "device": studio.scene.device.id, "own": limits.former_own_key(UUID(studio.scene.writer.id), "openai"),
         "windows": Jsonb(windows), "held": HELD, "shared": studio.org,
     }  # fmt: skip
     with owner.transaction():
@@ -106,14 +107,13 @@ def test_a_persons_subscriptions_of_both_providers_answer_within_100_ms(
 ) -> None:
     studio = _studio(desk)
     writer = studio.scene.writer
-    # the organization's own primary record is the one the records of other owners are copied from
-    pattern = _primary(studio)
-    primary = _own(studio, writer)
+    # the organization's own record is the one the records of other owners are copied from
+    pattern = _unnamed(studio)
+    own = _own(studio, writer)
     with statement_budget.fixture_setup("401 records of a person"):
-        owner.execute("ALTER TABLE hub.credential DROP CONSTRAINT credential_primary_check")
-        first, second = _further(studio, owner, FIRST), _further(studio, owner, KIND)
+        first, second = _records(studio, owner, FIRST), _records(studio, owner, KIND)
         _volume(studio, owner, migrated_db, pattern)
-    held = {primary, *first, *second}
+    held = {own, *first, *second}
     routes = Routes(desk, monkeypatch)
     start = bucket_start(studio.hub.clock())
     course = {
@@ -145,10 +145,10 @@ def test_a_persons_subscriptions_of_both_providers_answer_within_100_ms(
     rows = writer.browser.get(listing, params={"list": "one"}).json()["subscriptions"]
     assert {row["id"] for row in rows} == held
     assert all(row["reading"] is not None and row["need"] is not None for row in rows)
-    assert all(len(row["limits"]) == 1 for row in rows if row["id"] != primary)
+    assert all(len(row["limits"]) == 1 for row in rows if row["id"] != own)
     counted = writer.browser.get(summary, params={"list": "one"}).json()["general"]["subscriptions"]
     assert {row["key"] for row in counted if row["source"] == "record"} == held
-    for name, record_id in (("primary", primary), ("second provider", second[0]), ("first provider", first[0])):
+    for name, record_id in (("stored by the hub", own), ("second provider", second[0]), ("first provider", first[0])):
         path = f"/v1/subscriptions/{record_id}"
         routes.tries(f"GET /v1/subscriptions/{{id}} ({name})", lambda p=path: status(writer.browser.get(p), 200))
         routes.tries(
@@ -162,7 +162,7 @@ def test_a_persons_subscriptions_of_both_providers_answer_within_100_ms(
                 lambda i=record_id: status(writer.browser.delete(f"/v1/subscriptions/{i}"), 200),
             )
     routes.once(
-        "DELETE /v1/subscriptions/{id} (primary)",
-        lambda: status(writer.browser.delete(f"/v1/subscriptions/{primary}"), 200),
+        "DELETE /v1/subscriptions/{id} (stored by the hub)",
+        lambda: status(writer.browser.delete(f"/v1/subscriptions/{own}"), 200),
     )
     routes.check()

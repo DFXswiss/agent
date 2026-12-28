@@ -1,5 +1,5 @@
 """U-HUB-subscriptions (history, SUB-HISTORY, ADR-091 section 3c): the samples of the course of "net free" - kept from
-the `quota` items of a further subscription and of the owner's primary record and from the `operator_quota` snapshots
+the `quota` items of a further subscription and of the owner's unnamed record and from the `operator_quota` snapshots
 of a platform device, one per subscription and 5-minute bucket (the newest measurement wins) -, their retention of 90
 days (job `subscriptions.prune_history`) and which of them the course of `GET /v1/me/subscriptions/summary` counts
 through the rows prepared with them (`agent_hub.subscriptions.stepcourse`): the caller's own records and the token files
@@ -24,9 +24,10 @@ from agent_hub.subscriptions import history, jobs, stepcourse, summary
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.kept import history as kept_history
 from tests.platform.hub.models.steps_support import drained
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_limit
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions, _subscription
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.subscriptions.outcome_support import all_measured
 from tests.platform.hub.usage.support import Meter, window
 
 
@@ -42,12 +43,13 @@ def _further(meter: Meter, owner: Actor) -> str:
         meter.hub.clock(),
         meter.hub.clock(),
     )
+    all_measured(meter.execute)
     return record
 
 
-def _primary(meter: Meter, owner: Actor) -> str:
+def _unnamed(meter: Meter, owner: Actor) -> str:
     meter.subscribe(owner)
-    return str(meter.rows("SELECT id FROM hub.credential WHERE owner_id = %s AND is_primary", owner.id)[0][0])
+    return meter.record(owner)
 
 
 def _reading(meter: Meter, owner: Actor, subscription: str, fetched: str, *windows: Json) -> None:
@@ -161,38 +163,31 @@ def test_no_sample_without_a_record_of_the_owner_or_a_reading(keys: Keys) -> Non
     )
     with meter.hub.pool.connection() as connection:
         history.record_reading(connection, UUID(writer.id), UUID(theirs))
-        # an owner without a primary record: nothing for the primary form
+        # an owner without a record for the form without an ID: nothing for it
         history.record_reading(connection, UUID(writer.id), None)
-    # a record that does not exist (the writer is measured for a further one): no reading, no sample
+    # a record that does not exist (the writer is measured for another one): no reading, no sample
     _further(meter, writer)
     _reading(meter, writer, new_id(), fetched, window("seven_day", 1))
-    # the primary record named as a further one: dropped like its reading
-    primary = _primary(meter, writer)
-    _reading(meter, writer, primary, fetched, window("seven_day", 1))
     assert meter.rows("SELECT count(*) FROM hub.subscription_sample") == [(0,)]
+    # the record a form without an ID means, named by its ID: its reading is kept like that of every other record
+    unnamed = _unnamed(meter, writer)
+    _reading(meter, writer, unnamed, fetched, window("seven_day", 1))
+    assert meter.rows("SELECT credential_id::text, at FROM hub.subscription_sample") == [(unnamed, parse_time(fetched))]
 
 
-def test_the_primary_record_keeps_its_samples_with_its_limit(keys: Keys) -> None:
+def test_a_reading_without_an_id_keeps_the_samples_of_its_record_with_its_limit(keys: Keys) -> None:
     meter = keys.bill.meter
     writer = meter.scene.writer
-    primary = _primary(meter, writer)
+    unnamed = _unnamed(meter, writer)
     clock = meter.hub.clock()
     soon = clock + timedelta(hours=2)
-    meter.execute(
-        "INSERT INTO hub.quota_limit (owner_id, at, until, readable, device_id, fetched_at)"
-        " VALUES (%s, %s, %s, true, %s, %s)",
-        writer.id,
-        clock - timedelta(hours=1),
-        soon,
-        meter.low.id,
-        clock - timedelta(hours=1),
-    )
+    own_limit(keys, writer.id, clock - timedelta(hours=1), soon)
     first = meter.time(-600)
     windows = (window("five_hour", 40, format_time(soon)), window("weekly:Fable", 60, format_time(soon)))
     body = meter.quota_body(writer.id, *windows, fetched=first)
     body["limited"] = {"at": format_time(clock - timedelta(hours=1)), "until": format_time(soon), "readable": True}
     assert meter.status("quota", body, meter.low) == ("ok", None)
-    [(_bucket, at, reading, state, fable)] = _samples(meter, primary)
+    [(_bucket, at, reading, state, fable)] = _samples(meter, unnamed)
     assert at == parse_time(first)
     assert [item["window"] for item in reading["windows"]] == ["five_hour", "weekly:Fable"]
     # the latest limit counts, as on `GET /v1/me/subscriptions`
@@ -203,7 +198,7 @@ def test_the_primary_record_keeps_its_samples_with_its_limit(keys: Keys) -> None
         "ok",
         None,
     )
-    assert _samples(meter, primary)[-1][2] == {
+    assert _samples(meter, unnamed)[-1][2] == {
         "fetched_at": gone,
         "device_id": meter.low.id,
         "unreadable": True,
@@ -294,26 +289,19 @@ def test_a_token_file_sample_names_its_entry_after_each_later_reset() -> None:
 
 
 def test_a_primary_record_limited_without_an_end_names_no_release(keys: Keys) -> None:
-    """A latest limit without `until` keeps the primary record used up for an unknown time: its sample names no
+    """A latest limit without `until` keeps the unnamed record used up for an unknown time: its sample names no
     release, so the chart keeps it used up after a window's reset, as the list does."""
     meter = keys.bill.meter
     writer = meter.scene.writer
-    primary = _primary(meter, writer)
+    unnamed = _unnamed(meter, writer)
     clock = meter.hub.clock()
-    meter.execute(
-        "INSERT INTO hub.quota_limit (owner_id, at, until, readable, device_id, fetched_at)"
-        " VALUES (%s, %s, NULL, true, %s, %s)",
-        writer.id,
-        clock - timedelta(hours=1),
-        meter.low.id,
-        clock - timedelta(hours=1),
-    )
+    own_limit(keys, writer.id, clock - timedelta(hours=1))
     first = meter.time(-600)
     resets = format_time(clock + timedelta(hours=1))
     body = meter.quota_body(writer.id, window("five_hour", 100, resets), fetched=first)
     body["limited"] = {"at": format_time(clock - timedelta(hours=1)), "until": None, "readable": True}
     assert meter.status("quota", body, meter.low) == ("ok", None)
-    [(_bucket, _at, _reading, state, fable)] = _samples(meter, primary)
+    [(_bucket, _at, _reading, state, fable)] = _samples(meter, unnamed)
     assert state == {"usable": False, "binding": "five_hour", "release": None}
     assert fable == {"usable": False, "binding": "five_hour", "release": None}
 
@@ -464,7 +452,7 @@ def test_a_stored_token_file_sample_reads_with_the_fable_value_of_todays_rule() 
 def test_the_course_counts_the_own_records_and_the_listed_token_files(keys: Keys) -> None:
     meter = keys.bill.meter
     writer, reader = meter.scene.writer, meter.scene.reader
-    primary, further = _primary(meter, writer), _further(meter, writer)
+    unnamed, further = _unnamed(meter, writer), _further(meter, writer)
     theirs = _further(meter, reader)
     keys.bill.platform(keys.issuer)
     clock = meter.hub.clock()
@@ -490,8 +478,8 @@ def test_the_course_counts_the_own_records_and_the_listed_token_files(keys: Keys
     entries = (seat("seat-a", second, 77), seat("seat-b", since - timedelta(minutes=30), 33))
     _snapshot(keys, format_time(second), *entries, device=keys.device)
     query = {"since": format_time(since), "until": format_time(since + timedelta(hours=1)), "step": "1800"}
-    # never another person's record; the primary one keeps its one sample
-    assert _own(keys, writer, query) == {primary: [93.0, 93.0], further: [80.0, 60.0]}
+    # never another person's record; the unnamed one keeps its one sample
+    assert _own(keys, writer, query) == {unnamed: [93.0, 93.0], further: [80.0, 60.0]}
     # seat-a: per step the newest read of both devices; seat-b: the newest sample before the span counts as well
     assert _files(keys, query) == {"seat-a": [80.0, 60.0], "seat-b": [67.0, 67.0]}
     # a device that left the organization is no longer counted

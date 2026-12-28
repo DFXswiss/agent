@@ -275,11 +275,22 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # migration 20261226203500_subscription_course)
             ("course_changes",),
             ("course_merge",),
+            # a subscription record holds its sealed address (ADR-1892 section 6e, migration
+            # 20261227164000_subscription_owner_address)
+            ("credential_address",),
             # the digest of a record's stored bytes (ADR-1963, migration 20261222135549_credential_digest)
             ("credential_digest",),
             # a deleted record ends its pending transfer items (ADR-1882 amendment, migration
             # 20261223172212_subscription_transfer_item_further)
             ("credential_ends_transfer_items",),
+            # a subscription record serves its owner by a use, not by a mark (ADR-1882, migration
+            # 20261227182400_subscription_own_use): the rule for a form without an ID, what was kept by owner, and the
+            # two that serve the previous hub code for one release
+            ("credential_own_use",),
+            ("subscription_meant",),
+            ("subscription_own_use_mark",),
+            ("subscription_records_adopted",),
+            ("subscription_unnamed",),
             # #3290, migration 20261227164500_credit_account_refilled: when a change by hand filled up used up credit
             ("credit_account_refilled",),
             ("device_presence_kept",),
@@ -728,6 +739,11 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "session_parent_device",  # ADR-1191, migration 20261224133000_session_parent_device_kept
         "session_children_device",
         "merge_obligation_open",  # migration 20261226171500_merge_obligation_open
+        "credential_own_use",  # migration 20261227182400_subscription_own_use
+        "subscription_meant",
+        "subscription_own_use_mark",
+        "subscription_records_adopted",
+        "subscription_unnamed",
         "pr_link_auto_merge_pull",  # migration 20261222193551_pr_link_auto_merge_pull
         "topic_type_list_version",  # migration 20261223132236_topic_type_list_version
     )

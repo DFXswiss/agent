@@ -2,17 +2,17 @@
 /v1/me/subscriptions/usage/hours`, from which the bar chart "Token use per hour" of "My subscriptions" is drawn.
 
 The subscriptions are those the page lists (`agent_hub.subscriptions.summary`), each in the line (category and
-provider) of the course "net free" it counts in: every subscription record of the caller - `workspace` when it is the
-primary record, its use names the pool or an organization (`hub.subscription_use`) or it does not verify (the hub's
-own verdict, `verdict_rule`; the rule of `summary._records`), else `view` - and every subscription of the caller's
-workspace (`shared.usable_by`, ADR-703, ADR-896), in `workspace`.
+provider) of the course "net free" it counts in: every subscription record of the caller - `workspace` when it
+serves the caller's own sessions, its use names the pool or an organization (`hub.subscription_use`) or it does not
+verify (the hub's own verdict, `verdict_rule`; the rule of `summary._records`), else `view` - and every subscription of
+the caller's workspace (`shared.usable_by`, ADR-703, ADR-896), in `workspace`.
 Per hour and line the tokens (the sum of the four token counts, the `tokens` of the usage overview) of:
 
 - every row of an own record (everybody's use, ADR-103 section 3);
 - every row of a workspace subscription by the sessions of its workspace organizations (`Shared.workspace`) and every
   row of the caller (ADR-896 section 2) - the rows the usage overview shows of it;
 - beside them, in `other`: the caller's own rows on every other subscription of another owner (ADR-103 section 3:
-  another person's primary record a prompt of the caller ran on, a further record released no more).
+  another person's own subscription a prompt of the caller ran on, a record released no more).
 
 Every one of the three is split by the provider of the record (`store.provider_of` of its kind), so no line mixes two
 providers. A line of `workspace` or `view` is listed when a subscription the page lists is in it, one of `other` when it
@@ -51,10 +51,11 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.analysis.reads import MAX_DAYS, period
+from agent_hub.credentials.records import SUBSCRIPTION
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
-from agent_hub.subscriptions import usagedays
+from agent_hub.subscriptions import outcomes, ownuse, usagedays
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import STILL_USABLE, usable_by, usable_names
 from agent_hub.subscriptions.store import family_records, owner_records, provider_of
@@ -252,11 +253,15 @@ def listed(connection: Connection, caller: UUID, platform: PlatformState | None)
     """The subscriptions the page lists for the caller (module docstring)."""
     released = {row[0] for row in connection.execute(RELEASED, (caller,)).fetchall()}
     stored = owner_records(connection, caller)
+    # in no list before its measurement has an outcome (ADR-1892 section 6d)
+    waiting = outcomes.pending(connection, [identity.id for identity in stored])
+    stored = [identity for identity in stored if identity.id not in waiting]
+    serving = set(ownuse.own_records(connection, caller, SUBSCRIPTION))
     # the hub's own verdict of every record, as `summary._records` judges it (`verdict_rule`)
     verdicts = verdict_rule.verdicts(connection, caller, stored, platform)
     own = {
         identity.id: WORKSPACE
-        if identity.primary or identity.id in released or verdicts.get(identity.id) != verdict_rule.VERIFIED
+        if identity.id in serving or identity.id in released or verdicts.get(identity.id) != verdict_rule.VERIFIED
         else VIEW
         for identity in stored
     }

@@ -210,7 +210,6 @@ def _arrive(keys: Keys, ids: list[str], rng: random.Random) -> None:
                 UUID(record),
                 UUID(reader.id),
                 kind="claude_subscription",
-                primary=False,
                 at=moment,
                 reading=reading,
                 state=state,

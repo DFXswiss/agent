@@ -11,8 +11,8 @@ import pytest
 
 from agent_runner.login import unattended
 from agent_runner.quota import program_renewal
-from agent_runner.quota.renewal import EARLY_RETRY_S, RENEW_BEFORE_S, RETRY_S
-from agent_runner.quota.subscription import UNAVAILABLE_S
+from agent_runner.quota.renewal import EARLY_RETRY_S, REFUSED_AGAIN_S, RENEW_BEFORE_S, RETRY_S
+from agent_runner.quota.subscription import POLL_S
 from agent_runner.sessions.records import time_text
 
 from ..credentials.identity_kit import ORG_A
@@ -117,7 +117,7 @@ def test_a_renewal_the_hub_takes_late_is_the_only_one_after_a_401(
         assert (provider.reads, provider.asked, await scene.items()) == (["access-0"], 1, [])
         if restart:
             scene.start()
-        await ticks(scene, NOW + 1, 1200)
+        await ticks(scene, NOW + 1, int(POLL_S))  # the refused login is read again only with its next round
         assert (provider.reads[-1], provider.reads.count("access-1"), provider.asked) == ("access-1", 1, 1)
         assert await scene.causes() == ["renewal_failed"]
         [(renewed, refused)] = await scene.env.rows("SELECT renewed_version, refused_version FROM runner.login_refusal")
@@ -139,7 +139,7 @@ def test_a_restart_renews_a_login_that_stays_refused_no_second_time_within_a_day
         await scene.tick(NOW + 60)
         assert (provider.reads[-1], provider.asked, await last_need(scene)) == ("access-1", 1, "renewal_failed")
         scene.start()
-        await scene.tick(NOW + 1 + UNAVAILABLE_S)
+        await scene.tick(NOW + 1 + REFUSED_AGAIN_S)
         assert provider.asked == 2
 
     run(store_dsn, kind, owner, body)
@@ -179,13 +179,13 @@ def test_only_a_reading_withdraws_a_need_after_a_restart(store_dsn: str, kind: s
     run(store_dsn, kind, owner, body)
 
 
-def test_a_primary_login_is_measured_from_the_level_its_quota_is_read_from() -> None:
+def test_a_login_without_an_id_is_measured_from_the_level_its_quota_is_read_from() -> None:
     renewer = program_renewal.ProgramRenewer(context=None)
-    renewer.primary[ALICE] = "primary"
+    renewer.unnamed[ALICE] = "unnamed"
     seen = {}
     for level in (0, 7, 8, 9, 10):
         renewer.measures = level
-        seen[level] = (renewer._reads(ALICE, "primary"), renewer._reads(ALICE, "further"))
+        seen[level] = (renewer._reads(ALICE, "unnamed"), renewer._reads(ALICE, "by-id"))
     assert seen == {0: (False, False), 7: (False, False), 8: (True, False), 9: (True, False), 10: (True, True)}
 
 
@@ -207,7 +207,7 @@ def test_a_403_keeps_the_need_of_its_own_version_and_withdraws_the_one_of_anothe
         provider.refused, provider.forbidden = set(), {"access-0", "access-new"}
         read = len(provider.reads)
         await ticks(scene, NOW + 1, 120)
-        await scene.tick(NOW + DAY + 200)  # a running device reads the refused version again after a day only
+        await scene.tick(NOW + POLL_S + 200)  # a running device reads the refused version again with its round
         assert (len(provider.reads) > read, provider.asked) == (True, 1)
         assert await last_need(scene) == ("renewal_failed" if version == "same" else None)
 
@@ -374,7 +374,7 @@ async def recreate(scene: Scene, provider: Provider) -> None:
 
 
 async def waiting_rows(scene: Scene) -> int:
-    return len(await scene.env.rows("SELECT 1 FROM runner.credential_renewal"))
+    return len(await scene.env.rows("SELECT 1 FROM runner.subscription_renewal"))
 
 
 @pytest.mark.parametrize("kind", [PRIMARY, PROGRAM_KIND], ids=["first", "second"])
@@ -400,7 +400,8 @@ def test_a_waiting_renewal_stays_until_the_list_proves_its_record_gone(store_dsn
         scene.hub.list_refusals[ALICE] = (503, {"error": "unavailable"})
         await scene.tick(NOW + RETRY_S)
         assert (await waiting_rows(scene), provider.asked) == (1, 1)
-        kept = f"pending_kept id={old} error=RecordRefused code=version_conflict record=unproven"
+        refused = "error=CredentialUnavailable reason=refused code=request_invalid"
+        kept = f"pending_kept id={old} {refused} record=unproven"
         assert kept in scene.env.log()
         scene.hub.list_refusals.clear()
         await scene.tick(NOW + 2 * RETRY_S)

@@ -14,10 +14,10 @@ from datetime import datetime, timedelta
 import pytest
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.models import access, limits
+from agent_hub.models import access
 from agent_hub.models.access import FILE, SHARED, Order
 from tests.platform.hub.events.support import Json
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_order, own_record
 from tests.platform.hub.models.test_access import (
     DEEPSEEK,
     OPUS,
@@ -52,7 +52,7 @@ def _windows(five: float, week: float, now: datetime) -> list[Json]:
 
 
 def _own(keys: Keys, owner: str, five: float, week: float) -> None:
-    """The owner's own primary subscription with a reading of its 5-hour window and week."""
+    """The owner's own subscription with a reading of its 5-hour window and week."""
     _record(keys, owner, SUBSCRIPTION)
     for name, used in (("five_hour", five), ("seven_day", week)):
         _quota(keys, owner, name, used, _now(keys) + timedelta(hours=3))
@@ -60,7 +60,6 @@ def _own(keys: Keys, owner: str, five: float, week: float) -> None:
 
 def _own_week(keys: Keys, owner: str, used: float) -> None:
     """A new reading of the week of the owner's own subscription."""
-    keys.execute("DELETE FROM hub.quota_snapshot WHERE owner_id = %s AND \"window\" = 'seven_day'", owner)
     _quota(keys, owner, "seven_day", used, _now(keys) + timedelta(hours=3))
 
 
@@ -103,7 +102,7 @@ def test_the_highest_product_wins_across_own_shared_and_operator(keys: Keys) -> 
     # the own subscription is the freest: it wins - no source is preferred or passed over
     _own_week(keys, writer, 0)
     third = _session(keys, device)
-    assert _decide(keys, third, _now(keys), applied=True) == Order("subscription", "own")  # 80 % x 100 %
+    assert _decide(keys, third, _now(keys), applied=True) == own_order(keys)  # 80 % x 100 %
     # the candidates are the other subscriptions: the own one the order names is not among them
     assert access.OWN_CANDIDATE not in _candidates(keys, third)
     own = _candidates(keys, first)[access.OWN_CANDIDATE]  # it competed and lost there
@@ -113,7 +112,7 @@ def test_the_highest_product_wins_across_own_shared_and_operator(keys: Keys) -> 
     _settings(keys, "auto")
     _own_week(keys, writer, 90)  # 80 % x 10 % = 8 %
     barred = _session(keys, device)
-    assert _decide(keys, barred, _now(keys), applied=True) == Order("subscription", "own")
+    assert _decide(keys, barred, _now(keys), applied=True) == own_order(keys)
     assert access.OWN_CANDIDATE not in _candidates(keys, barred)
 
 
@@ -243,7 +242,7 @@ def test_a_refused_own_subscription_opens_the_free_pool_but_no_paid_dfx_access(k
     _settings(keys, "auto")
     _own(keys, writer, 0, 0)
     probe = _session(keys, device)
-    _mark(keys, limits.own_key(writer), "blocked", probe)
+    _mark(keys, own_record(keys, writer), "blocked", probe)
     _wait(keys, 1)
     pooled = _shared(keys, 40, 40)
     assert _decide(keys, _session(keys, device), _now(keys), applied=True) == Order("subscription", SHARED, pooled)
@@ -282,7 +281,7 @@ def test_the_highest_figure_is_skipped_while_expired_refused_or_used_up(keys: Ke
         keys.device.id,
     )
     probe = _session(keys)
-    _mark(keys, limits.own_key(writer), "blocked", probe)
+    _mark(keys, own_record(keys, writer), "blocked", probe)
     _mark(keys, used_up, "exhausted", probe, until=_now(keys) + timedelta(hours=1))
     _wait(keys, 2)
     session = _session(keys)

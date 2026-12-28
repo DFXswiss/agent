@@ -24,6 +24,7 @@ from agent_hub.models.choice import shared_with
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import accounts, shared, store
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
+from tests.platform.hub.subscriptions.outcome_support import all_measured
 from tests.platform.hub.usage.support import Meter
 from tests.platform.hub.usage.test_subscription_usage import _record, _use
 
@@ -92,7 +93,7 @@ def _placed(meter: Meter, orgs: list[str], platform: PlatformState | None, org: 
 
 
 def _other_kind(meter: Meter, owner: Actor, org: str) -> str:
-    """A further record of another kind (a GitHub identity: not primary, as a further subscription) with a use mirror -
+    """A further record of another kind (a GitHub identity) with a use mirror -
     no endpoint writes one; only the rule's kind check leaves it out."""
     record = new_id()
     meter.execute(
@@ -105,6 +106,7 @@ def _other_kind(meter: Meter, owner: Actor, org: str) -> str:
         meter.hub.clock(),
         meter.hub.clock(),
     )
+    all_measured(meter.execute)
     _use(meter, record, owner, orgs=[org])
     return record
 
@@ -128,32 +130,38 @@ def test_the_set_placed_equals_the_set_listed_for_every_difference(meter: Meter)
     # (c) the pool flag of somebody who is no operator
     not_operator = _record(meter, reader, primary=False)
     _use(meter, not_operator, reader, pool=True)
-    # (d) another kind and a primary record with a use mirror; a record "measure only"
+    # (d) another kind with a use mirror; a record "measure only"
     other_kind = _other_kind(meter, reader, org)
-    primary = _record(meter, reader, primary=True)
-    _use(meter, primary, reader, orgs=[org])
+    # released as well: a record that serves its owner's own sessions too (ADR-1882: no subscription is a primary one)
+    both = _record(meter, reader, primary=True)
+    _use(meter, both, reader, orgs=[org])
     _record(meter, reader, primary=False)
     platform = _platform(meter, operator=admin, granted=True)
 
     listed = _listed(writer)
     placed = _placed(meter, [org, second], platform, org)
-    assert listed == placed == {named, pooled}
+    assert listed == placed == {named, both, pooled}
     # the model picker of the organization counts the same ones
     with meter.hub.pool.connection() as connection:
         assert len(shared_with(connection, UUID(org), platform, meter.hub.clock())) == len(placed)
     # (b) the other organization keeps its own release; the device is told for which organization each row counts
-    assert _released(meter, [org, second], platform) == {named: [org], pooled: [org], elsewhere: [second]}
-    for record in (left, not_operator, other_kind, primary):
+    assert _released(meter, [org, second], platform) == {
+        named: [org],
+        both: [org],
+        pooled: [org],
+        elsewhere: [second],
+    }
+    for record in (left, not_operator, other_kind):
         assert record not in _released(meter, [org, second], platform)
     # a device of an organization is never told the operator's pool: where, not whether (ADR-788 section 2 g)
-    assert _placed(meter, [org, second], None, org) == {named}
+    assert _placed(meter, [org, second], None, org) == {named, both}
     # the owner withdraws the release: neither any more; it shares it again: both
     with meter.hub.pool.connection() as connection:
         store.set_use(connection, UUID(named), UUID(reader.id), pool=False, orgs=[], now=meter.hub.clock())
-    assert _listed(writer) == _placed(meter, [org], platform, org) == {pooled}
+    assert _listed(writer) == _placed(meter, [org], platform, org) == {both, pooled}
     with meter.hub.pool.connection() as connection:
         store.set_use(connection, UUID(named), UUID(reader.id), pool=False, orgs=[org], now=meter.hub.clock())
-    assert _listed(writer) == _placed(meter, [org], platform, org) == {named, pooled}
+    assert _listed(writer) == _placed(meter, [org], platform, org) == {named, both, pooled}
     # the owner leaves the organization: neither (ADR-754's known limit, resolved)
     meter.execute(
         "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE principal_id = %s AND org_id = %s", reader.id, org
@@ -237,7 +245,7 @@ def test_a_platform_device_is_told_the_pool_by_the_rule(meter: Meter) -> None:
     _use(meter, pooled, admin, pool=True)
     _platform(meter, operator=admin, granted=True)
     told = meter.state(device)["subscriptions"]
-    assert (told["api"], told["shared"]) == (10, [])  # a device of an organization: no pool (10: multi_agent on)
+    assert (told["api"], told["shared"]) == (11, [])  # a device of an organization: no pool (11: multi_agent on)
     meter.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", device.id)
     told = meter.state(device)["subscriptions"]
     assert told["shared"] == [{"subscription_id": pooled, "owner_id": admin.id, "orgs": [org]}]

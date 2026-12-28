@@ -17,6 +17,7 @@ from agent_runner.crypto.credential import new_header, open_credential, seal_cre
 from agent_runner.crypto.encoding import body_json, parse_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.keys import Identity
+from agent_runner.crypto.subaddress import open_owner_address
 from agent_runner.crypto.wrap import unwrap_key
 
 from .conftest import Tool, pair_user
@@ -34,6 +35,32 @@ SUBSCRIPTION = {"token": "t", "email": None, "kind": "setup_token"}
 STORED_TOKEN = "test-only.stored~subscription:marker-0001"
 REFUSED_TOKEN = "test-only.refused~subscription:marker-0002"
 REFUSED_KEY = "has space"
+FULL_SUBSCRIPTION = {
+    "token": "test-only-access",
+    "email": "a@b.test",
+    "kind": "oauth_login",
+    "expires_at": "2026-01-01T00:00:00.000Z",
+    "refresh_token": "test-only-refresh",
+    "scopes": ["user:inference", "user:profile"],
+    "subscription_type": "max",
+    "rate_limit_tier": "default_max_20x",
+    "name": "Mine",
+    "note": "Kept",
+    "use": {"pool": True, "orgs": ["0190f0f0-0000-7000-8000-0000000000a1"]},
+    "own_sessions": True,
+    "mailbox": MAILBOX,
+}
+FULL_PROGRAM = {
+    "token": STORED_TOKEN,
+    "refresh_token": "test-only-refresh",
+    "account_id": "acc-1",
+    "expires_at": "2026-01-01T00:00:00.000Z",
+    "kind": "oauth_login",
+    "name": "Second",
+    "note": "Kept",
+    "email": "two@b.test",
+}
+"""A subscription of each program with every field its contract names but `relogin`."""
 
 
 def seal(
@@ -107,6 +134,12 @@ def holders(hub: HubFake, epoch: int, devices: list[str]) -> None:
         ("claude_subscription", {**SUBSCRIPTION, "kind": "other"}, False),
         ("claude_subscription", {**SUBSCRIPTION, "email": "x"}, False),
         ("claude_subscription", {"token": "t", "kind": "setup_token"}, False),
+        # everything the contract names (`subscriptions.contract_body`), and nothing else
+        ("claude_subscription", FULL_SUBSCRIPTION, True),
+        ("claude_subscription", {"email": None, "kind": "oauth_login", "relogin": "renewal_refused"}, True),
+        ("claude_subscription", {**FULL_SUBSCRIPTION, "extra": 1}, False),
+        ("claude_subscription", {**FULL_SUBSCRIPTION, "own_sessions": "yes"}, False),
+        ("openai_subscription", FULL_PROGRAM, True),
         # the second agent program's records under `CK` (the owner decision of 2026-12-14)
         ("openai_api_key", API_KEY, True),
         ("openai_api_key", {"key": "has space"}, False),
@@ -156,10 +189,18 @@ def test_the_second_programs_credentials_are_records_under_ck(tool: Tool, hub: H
         "openai",
         "--expires-at",
         "2026-12-31T12:00:00.000Z",
+        "--email",
+        "gpt@example.com",
         stdin=STORED_TOKEN,
     )
     assert (code, answer["kind"]) == (0, "openai_subscription")
-    login_body = {"token": STORED_TOKEN, "expires_at": "2026-12-31T12:00:00.000Z"}
+    login_body = {"token": STORED_TOKEN, "expires_at": "2026-12-31T12:00:00.000Z", "email": "gpt@example.com"}
+    sent = hub.addresses[(account.id, "openai_subscription")]["address"]
+    record_id = hub.credentials[(account.id, "openai_subscription")]["record"]["header"]["id"]
+    address = open_owner_address(
+        account.cred_keys[1], owner_id=account.id, epoch=1, record_id=record_id, sealed=sent["sealed"]
+    )
+    assert address == "gpt@example.com"
     row = hub.credentials[(account.id, "openai_subscription")]
     assert parse_json(open_credential(account.cred_keys[1], row["record"], account.identity.sig_public())) == login_body
     # `credentials list` shows of the subscription login only its expiry (`creds.summary`), never the token
@@ -172,17 +213,31 @@ def test_the_second_programs_credentials_are_records_under_ck(tool: Tool, hub: H
     assert set(login) - {"kind", "version", "epoch", "updated_at", "status", "author"} == {"expires_at"}
     assert login["expires_at"] == "2026-12-31T12:00:00.000Z"
     assert STORED_TOKEN not in json.dumps(listing)
+    # the next login keeps the name and the note its owner set on the record
+    kept = {"name": "Mine", "note": "Kept"}
+    seal(hub, account, "openai_subscription", {**login_body, **kept})
+    again, named = STORED_TOKEN + "b", ("--email", "gpt@example.com")
+    assert tool.run("credentials", "set-subscription", "--family", "openai", *named, stdin=again)[0] == 0
+    row = hub.credentials[(account.id, "openai_subscription")]
+    login_body = {"token": again, "email": "gpt@example.com", **kept}
+    assert parse_json(open_credential(account.cred_keys[1], row["record"], account.identity.sig_public())) == login_body
+    listing = tool.run("credentials", "list")[1]
+    assert again not in json.dumps(listing)
 
     def stored() -> dict[str, str]:
         return {kind: json.dumps(hub.credentials[(account.id, kind)], sort_keys=True) for kind in listed}
 
     before = stored()
     # a login with an expiry out of form and a key out of form are refused and store nothing: both rows stay byte for
-    # byte as they were, the login still opens to its first body, and no refused plaintext is in a row or the listing
+    # byte as they were, the login still opens to its last body, and no refused plaintext is in a row or the listing
     code, _ = tool.run(
         "credentials", "set-subscription", "--family", "openai", "--expires-at", "x", stdin=REFUSED_TOKEN
     )
     assert code != 0
+    # a token that names no address needs `--email`, else nothing is sent (ADR-1892 section 6e)
+    for argv, reason in (((), "email_required"), (("--email", "nobody"), "email")):
+        code, answer = tool.run("credentials", "set-subscription", "--family", "openai", *argv, stdin=REFUSED_TOKEN)
+        assert (code, answer["error"], answer["reason"]) == (1, "invalid_argument", reason)
     code, _ = tool.run("credentials", "set-api-key", "--family", "openai", stdin=REFUSED_KEY)
     assert code != 0
     assert stored() == before
@@ -223,16 +278,25 @@ def test_every_replaced_agent_handled_is_kept() -> None:
 
 
 def test_force_rotates_and_reencrypts(tool: Tool, hub: HubFake, account: User) -> None:
-    seal(hub, account, "anthropic_api_key", API_KEY)
-    seal(hub, account, "mailbox", MAILBOX)
+    # the subscriptions of both programs keep every field of their contracts
+    records = {
+        "anthropic_api_key": API_KEY,
+        "mailbox": MAILBOX,
+        "claude_subscription": FULL_SUBSCRIPTION,
+        "openai_subscription": FULL_PROGRAM,
+    }
+    for kind, body in records.items():
+        seal(hub, account, kind, body)
+    listing = tool.run("credentials", "list")[1]["credentials"]
+    assert {row["kind"]: row["status"] for row in listing} == dict.fromkeys(records, "verified")
     not_owed = {"ok": True, "status": "not_owed", "lost_devices": [], "vault_resealed": 0}
     assert tool.run("credentials", "rotate")[1] == not_owed
     code, rotated = tool.run("credentials", "rotate", "--force")
     assert code == 0, rotated
-    assert (rotated["status"], rotated["epoch"], rotated["records"], rotated["recipients"]) == ("rotated", 2, 2, 1)
+    assert (rotated["status"], rotated["epoch"], rotated["records"], rotated["recipients"]) == ("rotated", 2, 4, 1)
     assert account.cred_epoch == 2
     key = key_of(hub, account, 2)
-    for kind, body in (("anthropic_api_key", API_KEY), ("mailbox", MAILBOX)):
+    for kind, body in records.items():
         row = hub.credentials[(account.id, kind)]
         assert (row["version"], row["record"]["header"]["epoch"]) == (2, 2)
         assert parse_json(open_credential(key, row["record"], account.identity.sig_public())) == body

@@ -86,6 +86,7 @@ from agent_hub.scheduler import occupancy as scheduler_occupancy
 from agent_hub.sessions import rows as session_rows
 from agent_hub.stream.service import StreamService
 from agent_hub.subscriptions import orders as summary_orders
+from agent_hub.subscriptions import ownuse
 from agent_hub.subscriptions.rehearsal import Rehearsal
 from agent_hub.tasks import completion
 from agent_hub.tasks import days as task_days
@@ -277,6 +278,19 @@ async def _logs_verified(pool: Pool, config: HubConfig) -> None:
         org_logs.LATER.begin(pool, config.platform_root_key)
 
 
+def _subscriptions_adopted(pool: Pool) -> None:
+    """What the previous hub code kept by owner since the last start, by record: each row once, before the hub serves
+    (`agent_hub.subscriptions.ownuse.adopt`)."""
+    with pool.connection() as connection, connection.transaction():
+        ownuse.adopt(connection)
+
+
+async def _stored_state_ready(pool: Pool, config: HubConfig) -> None:
+    """What is stored is ready before the hub serves: the subscriptions' readings by record, then the verified logs."""
+    await asyncio.to_thread(_subscriptions_adopted, pool)
+    await _logs_verified(pool, config)
+
+
 async def _start_failed(own_pool: HubPool | None) -> None:
     """A start that failed or was cancelled leaves no log to verify and no open pool."""
     org_logs.LATER.stop()
@@ -336,7 +350,7 @@ def create_app(
         _context_started(app, context)
         runner = JobRunner(job_list, context)
         try:
-            await _logs_verified(active, config)
+            await _stored_state_ready(active, config)
             await runner.prepare()
             await _first_requests_prepared(own_pool, config, clock)
         except BaseException:  # also a cancelled start closes the own pool

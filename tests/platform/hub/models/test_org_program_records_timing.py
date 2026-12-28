@@ -31,10 +31,10 @@ import pytest
 from agent_hub.credentials.records import MAX_SUBSCRIPTIONS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import PROGRAM_RECORDS
-from agent_hub.models import access, limits
+from agent_hub.models import access
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_record
 from tests.platform.hub.models.test_access import _current
 from tests.platform.hub.models.test_pinned import CODEX_LOGIN, _desk, _obeying, _put
 from tests.platform.hub.models.test_review_child_org import _holds_key, _org_record
@@ -123,7 +123,8 @@ def _records(keys: Keys) -> str:
     primary = _org_record(keys)
     _load(keys, _FURTHER, count=RECORDS, record=primary)
     [(free,)] = keys.rows(
-        "SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = 'openai_subscription' AND NOT is_primary"
+        "SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = 'openai_subscription'"
+        " AND id <> hub.subscription_unnamed(owner_id, kind)"
         " ORDER BY id DESC LIMIT 1",
         org,
     )
@@ -150,7 +151,8 @@ def alone(keys: Keys, free: str, migrated_db: HubDatabase) -> str:
     but a further record can serve; `free`."""
     with statement_budget.fixture_setup("alone"):
         keys.execute(
-            "DELETE FROM hub.credential WHERE kind = 'openai_subscription' AND is_primary"
+            "DELETE FROM hub.credential WHERE kind = 'openai_subscription'"
+            " AND id = hub.subscription_unnamed(owner_id, kind)"
             " AND owner_id = ANY(%s::uuid[])",
             [_desk(keys).org, keys.bill.scene.writer.id],
         )
@@ -196,7 +198,7 @@ def _own_used_up(keys: Keys) -> None:
     keys.execute(
         "INSERT INTO hub.access_limit (id, access_key, kind, reason, at, until, org_id, session_id, device_id,"
         " created_at) VALUES (%s, %s, 'exhausted', 'retry_after', %s, %s, %s, %s, %s, %s)",
-        new_id(), limits.own_key(keys.bill.scene.writer.id, "openai"), now - timedelta(minutes=1),
+        new_id(), own_record(keys, keys.bill.scene.writer.id, "openai"), now - timedelta(minutes=1),
         now + timedelta(days=4), _desk(keys).org, new_id(), keys.device.id, now,
     )  # fmt: skip
 

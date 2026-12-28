@@ -22,7 +22,6 @@ import psycopg
 import pytest
 
 from agent_hub.credentials import records
-from agent_hub.models import limits
 from agent_hub.subscriptions import accounts
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
@@ -81,9 +80,9 @@ def test_the_route_that_stores_the_own_subscription_answers_within_100_ms_at_pro
     live sessions (`placed`, the fixture `volume`)."""
     writer = desk.scene.writer
     [(record_id, version)] = desk.world.rows(
-        "SELECT id::text, version FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary", writer.id, KIND
+        "SELECT id::text, version FROM hub.credential WHERE id = hub.subscription_unnamed(%s, %s)", writer.id, KIND
     )
-    key = limits.own_key(writer.id)
+    key = record_id
     stored = [int(version)]
     refs = iter(f"{index:064x}" for index in range(1, 10 * TRIES))
 
@@ -137,9 +136,9 @@ def test_the_route_that_stores_the_own_subscription_answers_within_100_ms_at_pro
 @pytest.mark.usefixtures("volume")
 def test_the_rotation_of_the_owners_records_answers_within_100_ms_at_production_volume(desk: Desk) -> None:
     """`POST /v1/me/credentials/rotate` of every record of the writer, over the volume of the route above, with the
-    naming of each record made since its last version: since #1496 the rotation keeps the upload naming of the primary
-    record current and leaves the namings of further records as they are (`records._NAMED_SINCE`), which this case
-    also measures on its own. Each call rotates to the next epoch (the volume: the fixture `volume`)."""
+    naming of each record made since its last version: the rotation keeps the upload naming of every record it writes
+    current (`records._NAMED_SINCE`), which this case also measures on its own. Each call rotates to the next epoch (the
+    volume: the fixture `volume`)."""
     writer = desk.scene.writer
     [(epoch,)] = desk.world.rows(
         "SELECT max(epoch) FROM hub.scope_epoch WHERE scope = 'cred' AND scope_id = %s", writer.id
@@ -164,11 +163,12 @@ def test_the_rotation_of_the_owners_records_answers_within_100_ms_at_production_
     figures = {"POST /v1/me/credentials/rotate (every record of the owner)": slowest_sent(next_rotation, rotation)}
     if not BEFORE:  # the statement is new (module docstring)
         statement = records._NAMED_SINCE
+        held = [row[0] for row in desk.world.rows("SELECT id FROM hub.credential WHERE owner_id = %s", writer.id)]
         with desk.hub.pool.connection() as connection:
 
             def named_since() -> None:
                 with connection.transaction(force_rollback=True):
-                    connection.execute(statement, (desk.hub.clock(), writer.id))
+                    connection.execute(statement, (desk.hub.clock(), held))
 
             figures["_NAMED_SINCE (records.rotate)"] = slowest(named_since)
     report(figures)

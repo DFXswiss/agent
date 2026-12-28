@@ -1,7 +1,7 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 section 6): the statements this change adds for the readings of the second
 agent program's own subscription login answer within 100 ms each at a volume like production's - the write of a
 reading (`agent_hub.subscriptions.store.UPSERT_FAMILY_READING`, through the device's outbox `POST /v1/device/outbox`
-with a `quota` item that names the family), its read (`FAMILY_READING`, `store.family_reading`) and the second
+with a `quota` item that names the family), its read (`store.reading_of`) and the second
 program's own step that now reads it (`access.program_step`), a whole decision of a pinned session, and the push of a
 reading that shows the subscription used up - which ends the streak marks of the family's key (`limits.read` with
 `full`) and decides again for every session on that key and for the sessions without an access (`_again`, `_serve`)
@@ -44,7 +44,7 @@ from agent_hub.subscriptions import store
 from agent_hub.usage import binding
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_record
 from tests.platform.hub.models.test_access import _decide
 from tests.platform.hub.models.test_program_limits import FAMILY, _now, _pinned, _record
 from tests.platform.hub.models.test_program_limits_timing import (
@@ -142,10 +142,9 @@ def test_the_second_programs_quota_statements_answer_within_100_ms_at_production
     figures["POST /v1/device/outbox (quota with family)"] = _slowest_prepared(announced, push)
     with keys.hub.pool.connection() as connection:
         # timed from the first call on, its result checked after
+        record = UUID(own_record(keys, str(writer), FAMILY))
         readings: list[Any] = []
-        figures["FAMILY_READING (store.family_reading)"] = _slowest(
-            lambda: readings.append(store.family_reading(connection, writer, FAMILY))
-        )
+        figures["READING (store.reading_of)"] = _slowest(lambda: readings.append(store.reading_of(connection, record)))
         found = readings[0]
         assert found is not None
         assert not found["unreadable"]
@@ -164,7 +163,7 @@ def test_the_second_programs_quota_statements_answer_within_100_ms_at_production
         assert meter.status("quota", _body(keys, -60 + next(counter) / 1000, 100), meter.low) == ("ok", None)
 
     with keys.hub.pool.connection() as connection:
-        on_key = limits.sessions_on(connection, [limits.own_key(writer, FAMILY)])
+        on_key = limits.sessions_on(connection, [own_record(keys, str(writer), FAMILY)])
     assert UUID(codex) in on_key, on_key
     figures["POST /v1/device/outbox (quota with family, used up)"] = _slowest_prepared(announced, used_up)
     _report(figures)
@@ -262,7 +261,7 @@ def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_withi
         )
         [(further,)] = keys.rows(
             "SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = 'openai_subscription'"
-            " AND NOT is_primary",
+            " AND id <> hub.subscription_unnamed(owner_id, kind)",
             org,
         )
         figures["POST /v1/device/outbox (quota with family and record, windows)"] = _slowest_prepared(

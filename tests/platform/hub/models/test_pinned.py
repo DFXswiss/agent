@@ -33,7 +33,6 @@ from agent_hub.features import MULTI_AGENT, OFF, Switches
 from agent_hub.handling import settings as handling_settings
 from agent_hub.model_credentials import store as credential_store
 from agent_hub.models import access as access_module
-from agent_hub.models import limits
 from agent_hub.models.access import RECHECK, SHARED, UNAVAILABLE, Order, relay_online
 from agent_hub.operations import placement as child_placement
 from agent_hub.scheduler import load, reschedule, settings
@@ -42,7 +41,7 @@ from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import lock_task
 from tests.platform.hub.failover.test_sweep import fail, mains, sweep
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_order, own_record
 from tests.platform.hub.models.test_access import (
     CATALOG,
     DEEPSEEK,
@@ -750,7 +749,8 @@ def test_the_second_program_walks_its_own_record_under_ck_like_the_first(
     assert _order(keys, session) == (None, None, None, failed)
     # the record of the pinned kind under `CK`: the order names it from the own record
     _record(keys, writer, f"openai_{kind}")
-    assert _decide(keys, session, T0, trigger="credential") == Order(kind, "own")
+    named = own_order(keys, program="openai") if kind == "subscription" else Order(kind, "own")
+    assert _decide(keys, session, T0, trigger="credential") == named
     assert _log(keys, session)[-1][8] == []  # no candidate of the organization was read
     assert asked == []
     with keys.hub.pool.connection() as connection:
@@ -795,7 +795,7 @@ def test_the_second_programs_family_keeps_its_access_once_the_task_read_producti
         # a family outside the closed list fails closed exactly as before the amendment
         monkeypatch.setattr(combinations, "LOG_PROVIDERS", frozenset({"claude"}))
         monkeypatch.setattr(access_module, "program_step", never)
-        monkeypatch.setattr(access_module, "org_program_step", never)
+        monkeypatch.setattr(access_module, "org_program_steps", never)
         reader = access_module.Reader(connection, read, hub.config.model_catalog, read.org)
         assert access_module._logs_bar(read)
         assert access_module._program_order(connection, read, reader) == Order(reason=access_module.QUOTA)
@@ -847,7 +847,7 @@ def test_a_refused_claude_subscription_keeps_no_session_of_the_second_program(ke
     _task, session = desk.started()
     assert _order(keys, session)[:2] == ("subscription", "own")
     # the provider refused the owner's Claude subscription, and the second program's record is removed
-    _limit(keys, limits.own_key(writer), "blocked", session, at=T0 - timedelta(seconds=1))
+    _limit(keys, own_record(keys, writer), "blocked", session, at=T0 - timedelta(seconds=1))
     keys.execute("DELETE FROM hub.credential WHERE owner_id = %s AND kind = 'openai_subscription'", writer)
     # decided again against its current order (`decide_again`, the path `_holds` judges)
     with keys.hub.pool.connection() as connection, connection.transaction():

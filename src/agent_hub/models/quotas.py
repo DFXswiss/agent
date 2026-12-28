@@ -3,8 +3,9 @@
 `org_quotas(connection, org, user, now=..., window=..., platform=...)` answers, for a member of the org (the caller
 checks `org:member`):
 
-- `own`: the caller's own subscription - its quota windows (as `GET /v1/me/quotas`), since when it refuses the read
-  (`unreadable`) and the latest observed limit (`limited`, `hub.quota_limit`).
+- `own`: the caller's subscription a form without an ID means (`agent_hub.subscriptions.ownuse.unnamed`) - its quota
+  windows (as `GET /v1/me/quotas`), since when it refuses the read (`unreadable`) and the latest observed limit
+  (`limited`, `hub.subscription_limit`).
 - `operator`: `granted` when the verified platform log grants the organization the operator's subscriptions (the
   latest `org_operator_subscriptions`, ADR-079); only then `subscriptions`: the newest snapshot of every active
   platform device that is an active member of the organization (`hub.operator_quota`), ordered by device and name,
@@ -19,13 +20,13 @@ checks `org:member`):
   organization's devices holds a live per-device DFX key.
 
 There is no count here (ADR-091 section 3b): it listed only the own subscription and the token files, never the
-further subscriptions the pool uses, and so contradicted the one count of the subscriptions - the hub's `GET
+subscriptions the pool uses, and so contradicted the one count of the subscriptions - the hub's `GET
 /v1/me/subscriptions/summary` (`agent_hub.subscriptions.summary`, ADR-091 section 3e), over every own subscription and
 the token files of this answer (`operator_subscriptions`), by the states below.
 
 The rule for one subscription is shared with `GET /v1/me/subscriptions` (ADR-091 section 3), which names it for every
 subscription record of the caller (`subscription_usage`, `own_usage`; there always over the windows the record's
-reading shows, for the own subscription those of the newest measuring device with its latest limit):
+reading shows, of a record with the limit its measuring device observed last with that limit):
 
 - `binding_window(windows, now)`: the window that binds a subscription now - of its whole windows the one with the
   highest use, a window whose reset has passed counting 0 (it is free again), the week on a tie.
@@ -45,7 +46,8 @@ subscription for Fable. A reading without a week of Fable counts its 5 hours and
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import lru_cache
 from typing import Any, cast
@@ -56,8 +58,9 @@ import psycopg
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
+from agent_hub.subscriptions import ownuse
 from agent_hub.subscriptions.shared import ADMIN_PRIVATE_LIMIT, admin_reading
-from agent_hub.usage.routes import quota_rows
+from agent_hub.usage.routes import SUBSCRIPTION, quota_state
 
 Connection = psycopg.Connection[Any]
 WHOLE = ("five_hour", "seven_day")
@@ -179,53 +182,58 @@ def _usage(windows: list[dict[str, Any]], release: datetime | None, now: datetim
 
 
 def subscription_usage(windows: list[dict[str, Any]], now: datetime, *, fable: bool = False) -> dict[str, Any]:
-    """`state` (with `fable` `fable_state`) of a further subscription in `GET /v1/me/subscriptions`: whether it is
+    """`state` (with `fable` `fable_state`) of a subscription in `GET /v1/me/subscriptions`: whether it is
     usable, its binding window and the release of an exhausted one (null when unknown)."""
     return _usage(windows, subscription_state(windows, now, fable=fable), now, fable)
 
 
-def own_usage(
-    connection: Connection,
-    user: UUID,
-    windows: list[dict[str, Any]],
-    now: datetime,
-    *,
-    fable: bool = False,
-    held: Sequence[limits.Limit] | None = None,
-) -> dict[str, Any]:
-    """The same `state` (with `fable` `fable_state`) of the caller's own (primary) subscription, by the same rule
-    (with its latest limit), over `windows`: those its reading in `GET /v1/me/subscriptions`
-    shows (the newest measuring device's, `agent_hub.subscriptions.store`), so that its binding window and release
-    never come from a stale row of another device. `held`: as in `own_release`."""
-    release = own_release(connection, user, windows, now, fable=fable, held=held)
-    return _usage(windows, release, now, fable)
+@dataclass(frozen=True)
+class Known:
+    """What is known of the use of one subscription record: its newest `reading` (`agent_hub.subscriptions.store`, None
+    before the first one), the limits the hub keeps of it that hold (`held`, `agent_hub.models.limits.active`) and those
+    its measuring devices observed (`observed`, `observed_limits`; it may hold other records as well)."""
+
+    record: UUID
+    reading: Mapping[str, Any] | None
+    held: Sequence[limits.Limit]
+    observed: Mapping[UUID, datetime | None]
+
+    @property
+    def windows(self) -> list[dict[str, Any]]:
+        return [] if self.reading is None else list(self.reading["windows"])
+
+
+def observed_limits(connection: Connection, records: Sequence[UUID]) -> dict[UUID, datetime | None]:
+    """The end of the limit a measuring device observed last of each of `records` that has one
+    (`hub.subscription_limit`; None: no known end), in one statement."""
+    if not records:
+        return {}
+    rows = connection.execute(
+        "SELECT credential_id, until FROM hub.subscription_limit WHERE credential_id = ANY(%s::uuid[])",
+        (list(records),),
+    ).fetchall()
+    return {UUID(str(record)): until for record, until in rows}
+
+
+def own_usage(known: Known, now: datetime, *, fable: bool = False) -> dict[str, Any]:
+    """The same `state` (with `fable` `fable_state`) of a subscription that serves its owner's own sessions, by the same
+    rule with the limit its measuring device observed last (`own_release`), over the windows of its newest reading."""
+    return _usage(known.windows, own_release(known, now, fable=fable), now, fable)
 
 
 def own_release(
-    connection: Connection,
-    user: UUID,
-    windows: list[dict[str, Any]],
-    now: datetime,
-    *,
-    fable: bool = False,
-    family: str | None = None,
-    blocked: bool = True,
-    held: Sequence[limits.Limit] | None = None,
+    known: Known, now: datetime, *, fable: bool = False, family: str | None = None, blocked: bool = True
 ) -> datetime | None:
-    """The release of the caller's own subscription by the rule of `subscription_state` with its latest limit (None
-    while it is usable); `family` counts the week of that model family (ADR-641 section 6). The limit the hub keeps
-    centrally for it (`agent_hub.models.limits`, ADR-818 section 6: a streak of `429` answers of its sessions, a
-    `401`/`403` that blocks it) counts like the one its measuring device reported: the later release of both.
-    Without `blocked` a block of the record does not count: the release besides the block, which the decision and the
-    model picker read next to the block itself (`agent_hub.models.access.own_step`, `own_refusal`) - "My
-    subscriptions" shows the block. `held`: the limits that hold for `limits.own_key`, when the caller read them
-    already (`limits.active`)."""
-    limit = connection.execute("SELECT until FROM hub.quota_limit WHERE owner_id = %s", (user,)).fetchone()
-    until = None if limit is None else limit[0]
-    found = [subscription_state(windows, now, limited=limit is not None, until=until, fable=fable, family=family)]
-    key = limits.own_key(user)
-    kept = limits.active(connection, [key], now).get(key, []) if held is None else held
-    central = limits.state([item for item in kept if blocked or item.kind != limits.BLOCKED])
+    """The release of a subscription by the rule of `subscription_state` with the limit its measuring device observed
+    last (None while it is usable); `family` counts the week of that model family (ADR-641 section 6). The limit the hub
+    keeps centrally for it (`agent_hub.models.limits`, ADR-818 section 6: a streak of `429` answers of its sessions, a
+    `401`/`403` that blocks it) counts like the observed one: the later release of both. Without `blocked` a block of
+    the record does not count: the release besides the block, which the decision and the model picker read next to the
+    block itself (`agent_hub.models.access.own_step`, `own_refusal`) - "My subscriptions" shows the block."""
+    windows, limited = known.windows, known.record in known.observed
+    until = known.observed.get(known.record)
+    found = [subscription_state(windows, now, limited=limited, until=until, fable=fable, family=family)]
+    central = limits.state([item for item in known.held if blocked or item.kind != limits.BLOCKED])
     if central is not None:
         found.append(subscription_state(windows, now, limited=True, until=central.until, fable=fable, family=family))
     releases = [release for release in found if release is not None]
@@ -235,7 +243,7 @@ def own_release(
 def further_usage(
     windows: list[dict[str, Any]], now: datetime, limit: limits.Limit | None, *, fable: bool = False
 ) -> dict[str, Any]:
-    """`state` (with `fable` `fable_state`) of a further subscription with the limit the hub keeps centrally for it
+    """`state` (with `fable` `fable_state`) of a subscription with the limit the hub keeps centrally for it
     (`limit`: `agent_hub.models.limits.state` of its record ID, ADR-818 section 6; None: none holds):
     `subscription_usage`, not usable while a limit holds - until its end, for a block without a known release. "My
     subscriptions", the course of its figure and the decision of a session's model access read this one state."""
@@ -247,7 +255,7 @@ def further_usage(
 def further_state(
     windows: list[dict[str, Any]] | None, now: datetime, limit: limits.Limit | None, *, fable: bool = False
 ) -> dict[str, Any] | None:
-    """`further_usage` of a further subscription whose reading may be missing (`windows` None): None while nothing is
+    """`further_usage` of a subscription whose reading may be missing (`windows` None): None while nothing is
     known of it - no reading and no limit -, else its state. A subscription the hub limits before any reading of it
     (a refused login, a streak of `429` answers) is not usable for the decision of a session's model access, so the
     page shows that state as well: the page and the decision read one state (ADR-818 section 6)."""
@@ -263,15 +271,26 @@ def unopened(value: dict[str, Any] | None) -> dict[str, Any]:
     return {"usable": False, "binding": None if value is None else value["binding"], "release": None}
 
 
+def unread(value: dict[str, Any] | None, reading: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """The state a list shows of a subscription with its newest `reading`: one whose reading the provider refused is
+    not usable, with no known release, because nothing says what is left of it (ADR-1892 section 6f). A state that is
+    not usable for another reason stays as it is. The access decision does not read this state: there such a record has
+    no figure and ranks last (ADR-818 section 4), and its need for a login excludes it."""
+    if value is None or reading is None or not reading["unreadable"] or not value["usable"]:
+        return value
+    return {"usable": False, "binding": None, "release": None}
+
+
 def _own(connection: Connection, user: UUID) -> dict[str, Any]:
     """The `own` part: the windows, since when it is not readable and the latest observed limit."""
-    unreadable = connection.execute("SELECT since FROM hub.quota_unreadable WHERE owner_id = %s", (user,)).fetchone()
+    record = ownuse.unnamed(connection, user, SUBSCRIPTION)
+    windows, unreadable = quota_state(connection, record)
     limit = connection.execute(
-        "SELECT at, until, readable FROM hub.quota_limit WHERE owner_id = %s", (user,)
+        "SELECT at, until, readable FROM hub.subscription_limit WHERE credential_id = %s", (record,)
     ).fetchone()
     return {
-        "windows": quota_rows(connection, user),
-        "unreadable": None if unreadable is None else {"since": format_time(unreadable[0])},
+        "windows": windows,
+        "unreadable": None if unreadable is None else {"since": format_time(unreadable)},
         "limited": None
         if limit is None
         else {"at": format_time(limit[0]), "until": _when(limit[1]), "readable": limit[2]},

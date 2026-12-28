@@ -78,6 +78,7 @@ from tests.platform.hub.models.test_access_urgency import (
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.models.test_review_child import ASTRA, _accepted
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.subscriptions.outcome_support import all_measured
 from tests.platform.hub.urgency.support import kept_as_computed
 
 WITHOUT = Switches("local", frozenset(FEATURES) - {ADMIN_PRIVATE_ACCESSES})
@@ -87,12 +88,12 @@ without_the_switch = pytest.mark.parametrize("switches", [WITHOUT], ids=["admin-
 
 
 @pytest.fixture
-def hub_config(migrated_db: HubDatabase, start_credit: str, switches: Switches | None) -> HubConfig:
+def hub_config(scene_db: HubDatabase, start_credit: str, switches: Switches | None) -> HubConfig:
     """The models suites' hub configuration with the feature switches of the test (`without_the_switch`), as
     `tests/platform/hub/urgency/test_jobs.py` builds it."""
     config = load_config(
         hub_environ(
-            migrated_db,
+            scene_db,
             AGENT_HUB_BILLING_START_CREDIT_USD=start_credit,
             AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY="",
         )
@@ -500,7 +501,7 @@ def test_with_the_switch_off_the_routes_and_the_device_state_answer_as_before(ke
     # verified log, which the device state reads)
     subscriptions = keys.bill.meter.state(keys.device)["subscriptions"]
     assert "admin_private" not in subscriptions
-    assert set(subscriptions) == {"api", "shared", "duplicates"}
+    assert set(subscriptions) == {"api", "shared", "duplicates", "outcomes", "addresses", "usage_unknown"}
     private, _record, _session_id = _scene(keys)
     _grant_operator_subscriptions(keys)
     assert not _offered(keys, private)
@@ -1147,6 +1148,7 @@ def _program_record(keys: Keys, org: str, owner_kind: str = "org") -> str:
         " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, %s, true)",
         record, org, PROGRAM_KIND, b"ct", bytes(64), T0, owner_kind, T0,
     )  # fmt: skip
+    all_measured(keys.execute)
     return record
 
 
@@ -1279,19 +1281,19 @@ def test_with_the_switch_off_the_second_programs_decision_reads_nothing_more(
     keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The switched-off path runs exactly the former statements: no organization is served (`admin_served` makes no
-    statement), and the steps of the organizations served for read nothing (`admin_program_steps` with none)."""
+    statement), and the steps of the organizations served for read nothing (`org_program_steps` with none)."""
     _private, record, session = _program_scene(keys)
     asked: list[tuple[UUID, ...]] = []
-    steps = access.admin_program_steps
+    steps = access.org_program_steps
 
-    def spy(connection: Any, facts: Any, admin: Any) -> Any:
+    def spy(connection: Any, facts: Any, admin: Any = (), reader: Any = None) -> Any:
         asked.append(tuple(admin))
-        return steps(connection, facts, admin)
+        return steps(connection, facts, admin, reader)
 
     def never(*_args: Any) -> Any:
         raise AssertionError("no release of an organization served for is read")
 
-    monkeypatch.setattr(access, "admin_program_steps", spy)
+    monkeypatch.setattr(access, "org_program_steps", spy)
     monkeypatch.setattr(access, "_admin_released", never)
     monkeypatch.setattr(shared, "ADMIN_RECORDS", "SELECT 1 / 0")  # no record of an organization served for is read
     settings.bind(replace(keys.hub.config, features=WITHOUT))
@@ -1598,9 +1600,10 @@ class _Reads:
             self.released += 1
             return released(*args)
 
-        def counted_steps(connection: Any, facts: Any, org: Any, record: Any, released: Any) -> Any:
+        def counted_steps(connection: Any, facts: Any, record: Any, released: Any) -> Any:
+            [(org,)] = keys.rows("SELECT owner_id::text FROM hub.credential WHERE id = %s", record)
             self.steps.append(str(org))
-            return steps(connection, facts, org, record, released)
+            return steps(connection, facts, record, released)
 
         monkeypatch.setattr(access, "_admin_records", counted_records)
         monkeypatch.setattr(access, "_read_admin_records", counted_read)
@@ -1685,7 +1688,7 @@ def test_a_pass_without_admin_records_reads_their_statement_once_and_no_release(
 def test_the_steps_after_the_first_free_record_are_not_read(
     keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`admin_program_steps` is lazy: the decision reads no record of an organization it is served for while the
+    """`org_program_steps` is lazy: the decision reads no record of an organization it is served for while the
     private organization's own record is free, only the first one while that is free, and all of them only when none
     is; the selection is the same."""
     private, record, session = _program_scene(keys)
@@ -1783,6 +1786,7 @@ def _fillers(keys: Keys, count: int, org: str | None = None) -> list[str]:
         found,
         model,
     )
+    all_measured(keys.execute)
     keys.execute(
         "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) SELECT x, u.owner_id, u.pool,"
         " u.orgs, u.set_at FROM hub.subscription_use u, unnest(%s::uuid[]) x WHERE u.credential_id = %s",

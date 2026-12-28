@@ -40,9 +40,12 @@ USER_ROWS = (
     "DELETE FROM hub.key_wrap WHERE recipient_id = %(user)s OR (scope = 'cred' AND scope_id = %(user)s)",
     "DELETE FROM hub.scope_epoch WHERE scope = 'cred' AND scope_id = %(user)s",
     "DELETE FROM hub.subscription_quota WHERE owner_id = %(user)s",
+    "DELETE FROM hub.subscription_limit WHERE owner_id = %(user)s",
+    "DELETE FROM hub.subscription_own_use WHERE owner_id = %(user)s",
     "DELETE FROM hub.subscription_use WHERE owner_id = %(user)s",
     "DELETE FROM hub.subscription_account WHERE owner_id = %(user)s",
     "DELETE FROM hub.subscription_need WHERE owner_id = %(user)s",
+    "DELETE FROM hub.subscription_failure WHERE owner_id = %(user)s",
     # the backfill's cursor first (20261224093006_subscription_step_fill): a step of it, or of the check of the newest
     # rows after a start (subscriptions.check_newest), holds the row until it commits
     # and may have read the user's samples, so the deletion waits for that step (one step, a few ms) and then sees

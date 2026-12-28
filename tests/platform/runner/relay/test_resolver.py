@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from agent_runner.credentials import cache, subscriptions
+from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.model import operator, orders
 from agent_runner.relay import book as books
 from agent_runner.relay import families, resolver
@@ -69,14 +69,22 @@ def sealing(monkeypatch: pytest.MonkeyPatch, context: Any, *, granted: bool, ope
     return lambda owner, use, org: operator.sealed_use_allows(context, owner, use, org)
 
 
-def opened(monkeypatch: pytest.MonkeyPatch, body: dict[str, Any] | Exception) -> None:
+def opened(monkeypatch: pytest.MonkeyPatch, body: dict[str, Any] | Exception, record: str | None = None) -> None:
+    """The owner's own record: by its ID `record`, or the one the forms without an ID mean."""
+
     @asynccontextmanager
-    async def fake(_context: Any, _owner: str, _kind: str) -> AsyncIterator[tuple[dict[str, Any], dict[str, Any]]]:
+    async def fake(
+        _context: Any, _owner: str, _kind: str, *named: str
+    ) -> AsyncIterator[tuple[dict[str, Any], dict[str, Any]]]:
+        assert named == (() if record is None else (record,))
         if isinstance(body, Exception):
             raise body
-        yield {"id": RECORD, "version": 1}, body
+        yield {"id": record or RECORD, "version": 1}, body
 
-    monkeypatch.setattr(cache, "opened_header", fake)
+    if record is None:
+        monkeypatch.setattr(cache, "opened_header", fake)
+    else:
+        monkeypatch.setattr(program_records, "opened", fake)
 
 
 def run(found: resolver.ExecutorResolver, item: books.Listed, injection: families.Injection) -> Any:
@@ -108,7 +116,13 @@ def test_the_owners_own_record(context: Any, monkeypatch: pytest.MonkeyPatch) ->
     assert (found.value, found.fields) == ("OWNTOKEN", {"owner_id": OWNER, "record_id": RECORD})
     opened(monkeypatch, {"key": "OWNKEY"})
     assert run(make(context), listed({"seq": 1, "kind": "api_key", "source": "own"}), API_KEY).value == "OWNKEY"
-    # a body of a further subscription is no own access; a body without its secret does not open
+    # an order that names the record opens exactly that one, never the one the forms without an ID mean
+    named = listed({"seq": 1, "kind": "subscription", "source": "own", "subscription_id": RECORD})
+    opened(monkeypatch, {"token": "OTHERTOKEN", "name": "spare", "own_sessions": True}, RECORD)
+    assert run(make(context), named, SUBSCRIPTION).value == "OTHERTOKEN"
+    opened(monkeypatch, {"token": "OTHERTOKEN", "name": "spare"}, RECORD)  # measured only
+    assert run(make(context), named, SUBSCRIPTION) == orders.ABSENT
+    # a body its owner did not release for the own sessions is no own access; a body without its secret does not open
     opened(monkeypatch, {"token": "T", "use": {"pool": True, "orgs": []}})
     assert run(make(context), own, SUBSCRIPTION) == orders.ABSENT
     opened(monkeypatch, {"other": 1})
@@ -124,11 +138,10 @@ def shared_record(
     body: dict[str, Any] | Exception,
     *,
     cached: bool = True,
-    primary: bool = False,
     fetch: Any = None,
 ) -> None:
     found = subscriptions.Subscription(
-        id=RECORD, owner="01a269d0-0000-7000-8000-00000000000b", primary=primary, version=1, record={}
+        id=RECORD, owner="01a269d0-0000-7000-8000-00000000000b", unnamed=False, version=1, record={}
     )
 
     async def cached_of(_conn: Any, _record: str) -> Any:
@@ -217,11 +230,9 @@ def test_a_further_subscription_that_cannot_be_had(context: Any, monkeypatch: py
     assert run(make(context), listed(SHARED), SUBSCRIPTION) == orders.ABSENT
     shared_record(monkeypatch, {}, cached=False, fetch=RuntimeError("hub"))
     assert run(make(context), listed(SHARED), SUBSCRIPTION) == orders.UNREADABLE
-    shared_record(monkeypatch, {}, primary=True)
-    assert run(make(context), listed(SHARED), SUBSCRIPTION) == orders.ABSENT
     shared_record(monkeypatch, cache.CredentialUnavailable("invalid"))
     assert run(make(context), listed(SHARED), SUBSCRIPTION) == orders.RECORD_INVALID
-    fetched = subscriptions.Subscription(id=RECORD, owner="o", primary=False, version=1, record={})
+    fetched = subscriptions.Subscription(id=RECORD, owner="o", unnamed=False, version=1, record={})
     shared_record(monkeypatch, {"token": "T", "use": {"pool": False, "orgs": [ORG]}}, cached=False, fetch=fetched)
     sealed = sealing(monkeypatch, context, granted=False)
     assert run(make(context, sealed=sealed), listed(SHARED), SUBSCRIPTION).value == "T"

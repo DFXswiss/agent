@@ -16,8 +16,9 @@ follows the sandbox rule of `claude.login`: the first program's login command ru
 directory of its own (`login.relay.LoginSession`), and a login VM (`LOGIN_SANDBOX=vm`, `login.requests._sandbox`)
 only drives the browser of its mailbox automation - a device-code login has no browser part, so the program's command
 runs the same way, never with the device's own home or settings. The root body is `{kind:
-"openai_subscription"}`, for an organization optionally with the record it logs in (`subscription_id`) and that record's
-`name` and `note` (ADR-1882 as amended on 2026-12-24, `wanted`); any other body fails `upstream_error` before anything
+"openai_subscription"}`, optionally with the record it logs in (`subscription_id`): a person's own stored one, or one of
+the organization, then also with that record's `name` and `note` (ADR-1882 as amended on 2026-12-24 and 2026-12-27,
+`_asked`); any other body, and a person's ID that names no record of that person, fails `upstream_error` before anything
 starts. `program_login`:
 
 1. **Start.** `config.PROGRAM_LOGIN_ARGV` (fixed in the code, no device setting: `<payload>/host/bin/codex -c
@@ -36,14 +37,16 @@ starts. `program_login`:
    the login (`PROGRAM_REFRESH_AGE`, `codex-rs/login/src/auth/manager.rs` lines 221 and 3349).
 3. **Store.** The body is written as the owner's `openai_subscription` record under the owner's key - the user's
    `CK`, or the organization's credential key for a request naming the organization (`flow.user`) -
-   (`credentials.program_records.store_login` with the request: as the record `subscription_id`, a further one or the
-   primary one, without it as the primary one; lost transports sent again after `RESPOND_DELAYS` like `claude.login`),
-   then `{step: "done"}`.
+   (`credentials.program_records.store_login` with the request: as the record `subscription_id`, without it as
+   the one the form without an ID means; lost transports sent again after `RESPOND_DELAYS` like `claude.login`),
+   then `{step: "done"}`. The account's mail address the access token names is stored in the same step, in the record
+   and sealed beside it (ADR-1892 section 6e, `credentials.addresses`); a login that names none is not stored.
 
 Failures end with `{step: "failed", code}`: `timeout` (no address in time, or no end of the program before the request
-expires), `login_cli_failed` (cannot start, ends early or with a failure), `token_invalid` (no usable tokens),
-`credential_missing` (no `CK` on this device), `upstream_error`, `upstream_unreachable`. The temporary directory is
-removed on every path. The address, the code and the tokens are never logged.
+expires), `login_cli_failed` (cannot start, ends early or with a failure), `token_invalid` (no usable tokens, or an
+account without a mail address), `credential_missing` (no `CK` on this device), `upstream_error`,
+`upstream_unreachable`. The temporary directory is removed on every path. The address, the code and the tokens are
+never logged.
 
 The token never reaches the session's VM: the runner provisions it to the guest gateway, which injects it
 (`model.provision`); the refresh token never leaves the record (`quota.program_renewal`).
@@ -62,8 +65,9 @@ from pathlib import Path
 from typing import Any
 
 from agent_runner import config as runner_config
-from agent_runner.credentials import program_records
-from agent_runner.credentials.cache import CredentialUnavailable
+from agent_runner.credentials import addresses, program_records, subscriptions
+from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
+from agent_runner.crypto.subaddress import token_address
 from agent_runner.identity import ensure_private_dir
 from agent_runner.login.pty import PtyProcess, SpawnFailed
 from agent_runner.login.relay import URL_POLL, LoginFailed, login_env, options, resolve
@@ -166,12 +170,14 @@ def login_body(stored: object, now: float) -> dict[str, Any] | None:
     expiry = claims(token).get("exp")
     if isinstance(expiry, bool) or not isinstance(expiry, (int, float)) or expiry <= now:
         expiry = now + PROGRAM_REFRESH_AGE
+    address = token_address(token)  # the record names its account from its first login on (ADR-1892 section 6c)
     return {
         "token": token,
         "refresh_token": refresh,
         ACCOUNT_FIELD: account,
         "expires_at": time_text(float(expiry)),
         "kind": RECORD_KIND,
+        **({} if address is None else {"email": address}),
     }
 
 
@@ -253,7 +259,7 @@ async def _store(flow: Flow, body: dict[str, Any], record_id: str | None = None)
         )
     except CredentialUnavailable as unavailable:
         _line(flow, f"store_failed reason={unavailable.reason} code={unavailable.code}")
-        raise Failed("credential_missing" if unavailable.reason == "key_missing" else "upstream_error") from None
+        raise Failed(addresses.failure_code(unavailable.reason)) from None
     except HubRefusal as refusal:
         _line(flow, f"store_failed reason=refused code={refusal.code}")
         raise Failed("upstream_error") from None
@@ -272,14 +278,35 @@ async def _fail(flow: Flow, code: str) -> None:
     await flow.respond({"step": "failed", "code": code}, final=True)
 
 
+async def _asked(flow: Flow) -> tuple[str | None, dict[str, object]]:
+    """`wanted` of the root body once its record is the owner's: a person's request names only the person's own stored
+    record and no label; `Failed` for anything else, before the program starts. What an organization's request names
+    the hub checked, and the write checks its owner."""
+    try:
+        record_id, named = wanted(flow.body)
+    except ValueError:
+        raise Failed("upstream_error") from None
+    if (record_id is None and not named) or await program_records.is_org(flow.context, flow.user):
+        return record_id, named
+    if record_id is None or named:
+        raise Failed("upstream_error")
+    try:
+        found = await subscriptions.fetch(flow.context, record_id, KIND)
+    except HubTransportError:
+        raise Failed("upstream_unreachable") from None
+    except (RecordRefused, HubRefusal):
+        raise Failed("upstream_error") from None
+    if found is None or found.owner != flow.user:
+        raise Failed("upstream_error")
+    return record_id, named
+
+
 async def program_login(flow: Flow) -> None:
     """`program.login {kind: "openai_subscription"}` (module docstring)."""
     try:
-        record_id, named = wanted(flow.body)
-        if (record_id is not None or named) and not await program_records.is_org(flow.context, flow.user):
-            raise ValueError("owner")  # only an organization's request names a record: a person holds one
-    except ValueError:
-        await _fail(flow, "upstream_error")
+        record_id, named = await _asked(flow)
+    except Failed as failed:
+        await _fail(flow, failed.code)
         return
     context = flow.context
     config = context.config

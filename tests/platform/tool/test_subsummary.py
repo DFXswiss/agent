@@ -32,7 +32,7 @@ from .summary_stubs import (
     NAMED,
     ORG,
     POOL,
-    PRIMARY,
+    SERVING,
     SKIPPED,
     _settle,
     added,
@@ -52,16 +52,10 @@ ADDRESS = "team@example.com"
 """The address every record of the stubs names (`body`): the one name of each (owner order of 2026-12-23)."""
 
 
-def _file(label: str) -> str:
-    """The one name of the token file `operator:<label>`, as the page titles it (`file`)."""
-    return str(subaddresses.missing("file", f"operator:{label}", label=label)["title"])
-
-
-def _row(key: str, title: str, missing: str | None = None, *, provider: str = "claude", **extra: Any) -> Json:
-    """A subscription of the summary as 11-agent-access.md names it: its `provider` (SUB-PROVIDER), `title`,
-    `address_missing` when it shows no address, and `name`, the same text as `title`, kept for earlier readers."""
-    reason = {} if missing is None else {"address_missing": missing}
-    return {"id": key, "provider": provider, "name": title, "title": title, **reason, **extra}
+def _row(key: str, title: str, *, provider: str | None = "claude", **extra: Any) -> Json:
+    """A subscription of the summary as 11-agent-access.md names it: its `provider` (SUB-PROVIDER), `title` and `name`,
+    the same text as `title`, kept for earlier readers."""
+    return {"id": key, "provider": provider, "name": title, "title": title, **extra}
 
 
 @pytest.fixture(autouse=True)
@@ -109,8 +103,8 @@ def test_the_query_names_only_the_keys_of_the_names_never_a_verdict_of_the_tool(
     # the hub decides itself which records verify (owner rule 2026-12-10): the tool sends no verdict
     assert "skip" not in query
     names = dict(item.split(":") for item in query["names"].split(","))
-    # the primary record by its own sealed name; never the name of one that does not verify
-    assert names[PRIMARY] == subsummary.name_key("main")
+    # every record by its own sealed name; never the name of one that does not verify
+    assert names[SERVING] == subsummary.name_key("main")
     assert names[NAMED] == subsummary.name_key("SEAT-A")
     assert SKIPPED not in names
     assert "unloaded" not in query
@@ -135,11 +129,11 @@ def _order(found: Json) -> list[str]:
     return [item["key"] for item in found["categories"][0]["accounts"]]
 
 
-def test_a_subscription_of_another_owner_is_named_by_its_label_and_counted(
+def test_a_subscription_of_another_owner_is_named_as_in_the_list_and_counted(
     tool: Tool, hub: HubFake, account: User
 ) -> None:
     """ADR-703: the hub's summary counts the subscriptions of other owners the user's sessions may use (source
-    `shared`); the tool names each by its label of `subscriptions list`, never by an owner, marks it `shared`, sorts it
+    `shared`); the tool names each by its title of `subscriptions list`, never by an owner, marks it `shared`, sorts it
     by its key; the hub counts every one (ADR-788 section 2 l), so nothing says a cut."""
     seed(hub, account)
     other = "0193002d-0000-7000-8000-00000000b0b0"
@@ -156,24 +150,21 @@ def test_a_subscription_of_another_owner_is_named_by_its_label_and_counted(
     code, found = tool.run("subscriptions", "summary")
     assert code == 0, found
     accounts = {item["key"]: item for category in found["categories"] for item in category["accounts"]}
-    # owner order of 2026-12-23: by its address (here one the list does not hold: that fact with its ID), never by an
-    # owner; an own record by its address
-    assert (accounts[other]["name"], accounts[other]["shared"]) == (
-        f"Subscription {other} is no longer in your list - it was removed or is no longer shared with you.",
-        True,
-    )
+    # owner order of 2026-12-23: by its address (here one the list does not hold: its ID), never by an owner; an own
+    # record by its address
+    assert (accounts[other]["name"], accounts[other]["shared"]) == (other, True)
     assert (accounts[POOL]["name"], accounts[POOL]["shared"]) == ("team@example.com", False)
     assert accounts[other]["net_free"] == accounts[POOL]["net_free"]
     assert "shared_truncated" not in found
     assert found["categories"][0]["subscriptions"] == len(ANSWER["general"]["sections"][0]["subscriptions"]) + 1
     # as the page lists them: the own ones in the chosen order, then apart the ones of other owners (the orders of
     # `web/tests/ui/subscriptions-parity.test.tsx`); a shared one has no name and sorts by its key among them
-    assert _order(found) == [PRIMARY, SKIPPED, NAMED, "operator:seat-b", POOL, other]
+    assert _order(found) == [SERVING, SKIPPED, NAMED, "operator:seat-b", POOL, other]
     assert subsummary._sort_name(answer["general"]["subscriptions"][-1], {}) == other
     code, found = tool.run("subscriptions", "summary", "--sort", "least-free")
-    assert _order(found) == ["operator:seat-b", POOL, NAMED, PRIMARY, SKIPPED, other]
+    assert _order(found) == ["operator:seat-b", POOL, NAMED, SERVING, SKIPPED, other]
     code, found = tool.run("subscriptions", "summary", "--sort", "usable-again")
-    assert _order(found) == [PRIMARY, NAMED, POOL, "operator:seat-b", SKIPPED, other]
+    assert _order(found) == [SERVING, NAMED, POOL, "operator:seat-b", SKIPPED, other]
     # an older hub's `shared_truncated` is not passed on by `summary` and `history` either
     state_of(hub).raw_list = {"subscriptions": [], "shared": [], "shared_truncated": True}
     code, found = tool.run("subscriptions", "summary")
@@ -205,17 +196,13 @@ def test_the_lines_of_the_page(tool: Tool, hub: HubFake, account: User) -> None:
     # "Look" (33.5 %) and the record the hub verifies whatever a client could open (70 %, owner rule 2026-12-10)
     assert view.startswith("View only: 2 subscriptions, net 51.8% free")
     names = {item["key"]: item["name"] for category in found["categories"] for item in category["accounts"]}
-    # every subscription by its address (owner order of 2026-12-23); one that does not verify says that its address
-    # cannot be read
-    assert names[PRIMARY] == "team@example.com"
-    assert names[SKIPPED].startswith(
-        f"Address cannot be read: the subscription does not verify (subscription {SKIPPED}"
-    )
-    assert names["operator:seat-b"] == _file("seat-b")
+    # every subscription by its address (owner order of 2026-12-23); one that does not verify by its ID, a token file
+    # by its label
+    assert (names[SERVING], names[SKIPPED], names["operator:seat-b"]) == ("team@example.com", SKIPPED, "seat-b")
     first = found["categories"][0]
     assert first["free_again"] == general["preview"]["lines"][0]["milestones"]
-    primary = next(item for item in first["accounts"] if item["key"] == PRIMARY)
-    assert [window["window"] for window in primary["windows"]] == ["five_hour", "seven_day"]
+    serving = next(item for item in first["accounts"] if item["key"] == SERVING)
+    assert [window["window"] for window in serving["windows"]] == ["five_hour", "seven_day"]
 
 
 def test_sorted_by_name_the_own_subscription_first(tool: Tool, hub: HubFake, account: User) -> None:
@@ -224,16 +211,16 @@ def test_sorted_by_name_the_own_subscription_first(tool: Tool, hub: HubFake, acc
     assert code == 0, found
     # own sessions first, then by the name in lower case, as the page: the one that does not verify (a5) by its key,
     # seat-a, the token file seat-b by its label, Zeta
-    assert _order(found) == [PRIMARY, SKIPPED, NAMED, "operator:seat-b", POOL]
+    assert _order(found) == [SERVING, SKIPPED, NAMED, "operator:seat-b", POOL]
 
 
 @pytest.mark.parametrize(
     ("sort", "order"),
     [
         # 0 % (Zeta and seat-b, one rank: by name), 40 % (seat-a), 42 % (own sessions), no figure (by key)
-        ("least-free", ["operator:seat-b", POOL, NAMED, PRIMARY, SKIPPED]),
+        ("least-free", ["operator:seat-b", POOL, NAMED, SERVING, SKIPPED]),
         # usable now (one rank: own sessions first), usable again in 1 h (Zeta), in 2 h (seat-b), no figure
-        ("usable-again", [PRIMARY, NAMED, POOL, "operator:seat-b", SKIPPED]),
+        ("usable-again", [SERVING, NAMED, POOL, "operator:seat-b", SKIPPED]),
     ],
 )
 def test_sorted_by_a_figure_by_the_rank_of_the_hub_and_on_a_tie_by_name(
@@ -379,20 +366,21 @@ def test_the_subscriptions_behind_a_reason_are_named_with_the_login_of_an_own_on
     tool: Tool, hub: HubFake, account: User
 ) -> None:
     """2026-12-14: the hub names the subscriptions behind every reason of `held` by their keys; the tool names each as
-    its list does - a record by its name, a token file by its label, a shared one by its label and never by its owner,
-    the primary one as `own sessions` - in the hub's order, in `not_recovering`, at the end of the line and in
+    its list does - a record by its address, a token file by its label, a shared one whose address does not open here
+    by its ID and never by its owner - every own one alike, in the hub's order, in `not_recovering`, at the end of the
+    line and in
     `history --preview`, and gives the command that logs one in again exactly where `subscriptions list` gives it."""
     seed(hub, account)
     other = "0193002d-0000-7000-8000-00000000b0b0"
     # in the hub's order of the rows: the records (in the fixture a3, a2, a1), the token file, the shared one - neither
     # alphabetical nor by key, so the test proves the tool keeps the hub's order
-    blocked = [NAMED, POOL, PRIMARY, "operator:seat-b", other]
-    # the provider refuses seat-a (the hub's need: a login); the primary one too, which is also a `duplicate` (its
-    # `next` removes it); the device of Zeta stored a need without a blocker, which wins over the block: renewing
+    blocked = [NAMED, POOL, SERVING, "operator:seat-b", other]
+    # the provider refuses seat-a (the hub's need: a login) and the one of the own sessions, which is also a `duplicate`
+    # (its `next` removes it); the device of Zeta stored a need without a blocker, which wins over the block: renewing
     needs, since = state_of(hub).needs, "2026-12-14T08:00:00.000Z"
-    needs[NAMED] = needs[PRIMARY] = {"cause": "provider_refused", "blocker": "manual", "since": since}
+    needs[NAMED] = needs[SERVING] = {"cause": "provider_refused", "blocker": "manual", "since": since}
     needs[POOL] = {"cause": "token_refused", "blocker": None, "since": since}
-    state_of(hub).duplicates.add(PRIMARY)
+    state_of(hub).duplicates.add(SERVING)
     answer = json.loads(json.dumps(ANSWER))
     for key in blocked:
         hold(answer, key, source="shared" if key == other else "record", category="workspace")
@@ -408,20 +396,18 @@ def test_the_subscriptions_behind_a_reason_are_named_with_the_login_of_an_own_on
     assert [row["key"] for row in answer["general"]["subscriptions"]][-3:] == ["operator:seat-b", FILE, other]
     state_of(hub).summary = answer
     beside(hub, account, answer)  # the shared row is under `shared` of the list too, usable through the pool
-    # the hub names seat-a and the primary one as asking their owner - not Zeta (renewing), the token files (readable)
-    # or the shared one
+    # the hub names seat-a and the one of the own sessions as asking their owner - not Zeta (renewing), the token files
+    # (readable) or the shared one
     assert_hub_order(answer, hub, account)
-    assert answer["owner_requests"]["subscriptions"] == [NAMED, PRIMARY]
+    assert answer["owner_requests"]["subscriptions"] == [NAMED, SERVING]
     code, listed = tool.run("subscriptions", "list")
     assert code == 0, listed
     entries = {item["id"]: item for item in listed["subscriptions"]}
     assert (entries[POOL]["status"], "next" in entries[POOL]) == ("renewing", False)
-    assert entries[PRIMARY]["next"] == f"agent-platform subscriptions remove --id {PRIMARY}"
+    assert entries[SERVING]["next"] == f"agent-platform subscriptions remove --id {SERVING}"
     assert [item["id"] for group in listed["shared"] for item in group["subscriptions"]] == [other]
-    # the shared one of the pool without a stored address: the hub's reason with its ID and the step that works
-    shared_entry = listed["shared"][0]["subscriptions"][0]
-    unstored = shared_entry["title"]
-    assert (shared_entry["address_missing"], other in unstored) == ("outside", True)
+    # the shared one of the pool whose address does not open here: its ID
+    assert listed["shared"][0]["subscriptions"][0]["title"] == other
     code, found = tool.run("subscriptions", "summary")
     assert code == 0, found
     shown = [
@@ -430,17 +416,17 @@ def test_the_subscriptions_behind_a_reason_are_named_with_the_login_of_an_own_on
             "count": 5,
             "subscriptions": [
                 # every subscription by its address (owner order of 2026-12-23; the records of this world all name
-                # the same one), another owner's without a stored address by that fact with its ID
+                # the same one), another owner's whose address does not open here by its ID
                 _row(NAMED, ADDRESS, next=f"agent-platform subscriptions login --id {NAMED}"),
                 _row(POOL, ADDRESS),
-                _row(PRIMARY, ADDRESS),
-                # a token file by the sentence of the page that names its label (`file`)
-                _row("operator:seat-b", _file("seat-b"), "file"),
-                _row(other, unstored, "outside"),
+                _row(SERVING, ADDRESS),
+                # a token file by its label
+                _row("operator:seat-b", "seat-b"),
+                _row(other, other),
             ],
         },
         # not usable without a known end: a token file has no entry of `subscriptions list`, so no command
-        {"reason": "unknown_release", "count": 1, "subscriptions": [_row(FILE, _file("seat-c"), "file")]},
+        {"reason": "unknown_release", "count": 1, "subscriptions": [_row(FILE, "seat-c")]},
     ]
     assert [category["not_recovering"] for category in found["categories"]] == [shown, []]
     # Zeta's week is used up and resets at 13:00, after the block's "now": the hub names that its release, the next
@@ -448,8 +434,7 @@ def test_the_subscriptions_behind_a_reason_are_named_with_the_login_of_an_own_on
     assert found["lines"][0] == (
         "DFX Workspace: 7 subscriptions, usable now: 0 of 6, net 0% free, next release 2026-11-21T13:00:00.123Z,"
         " 1 not verifiable, not recovering without an action (left out of the preview): 5 refused by the provider"
-        f" (a new login: {ADDRESS}, {ADDRESS}, {ADDRESS}, {_file('seat-b')}, {unstored}), 1 not usable without a"
-        f" known end ({_file('seat-c')})"
+        f" (a new login: {ADDRESS}, {ADDRESS}, {ADDRESS}, seat-b, {other}), 1 not usable without a known end (seat-c)"
     )
     assert "not recovering" not in found["lines"][1]
     assert found["lines"][-1] == f"Action needed: 2 ({ADDRESS}, {ADDRESS})"
@@ -470,11 +455,11 @@ def test_a_held_subscription_gets_the_login_exactly_where_the_list_asks_for_it(
 ) -> None:
     """The list's rule decides alone: a held record whose entry of `subscriptions list` asks for a login
     (`login_needed`, `check_needed`) gets the same command in `summary`, in both variants; one the platform renews
-    (`renewing`) and the primary one get none.
+    (`renewing`) gets none.
 
     As the hub can send it: a record the provider refuses always has a need (`need_of`: its device's stored one, else
     `provider_refused`), so it is `login_needed`, `check_needed` or `renewing`, and held as `blocked` in both variants.
-    Further records without a use are "View only"; the primary one is in "DFX Workspace"."""
+    Records without a use are "View only"; the one of the own sessions is in "DFX Workspace"."""
     seed(hub, account)
     since = "2026-12-14T08:00:00.000Z"
     records = {
@@ -486,10 +471,10 @@ def test_a_held_subscription_gets_the_login_exactly_where_the_list_asks_for_it(
     needs[records["login_needed"]] = {"cause": "provider_refused", "blocker": "manual", "since": since}
     needs[records["check_needed"]] = {"cause": "token_expired", "blocker": "human_check", "since": since}
     needs[records["renewing"]] = {"cause": "token_refused", "blocker": None, "since": since}
-    # the primary one needs a login as well, but `subscriptions list` gives it no login command: none here either
-    needs[PRIMARY] = {"cause": "provider_refused", "blocker": "manual", "since": since}
+    # the one of the own sessions needs a login as well and gets the command like every other
+    needs[SERVING] = {"cause": "provider_refused", "blocker": "manual", "since": since}
     answer = json.loads(json.dumps(ANSWER))
-    hold(answer, PRIMARY, category="workspace")
+    hold(answer, SERVING, category="workspace")
     for key in records.values():
         hold(answer, key)
     # in the hub's order: the newest change first, so the record added last leads
@@ -497,22 +482,22 @@ def test_a_held_subscription_gets_the_login_exactly_where_the_list_asks_for_it(
     assert refused == list(reversed(records.values()))
     for name in ("general", "fable"):
         lines = answer[name]["preview"]["lines"]
-        lines[0]["held"] = [{"reason": "blocked", "count": 1, "subscriptions": [PRIMARY]}]
+        lines[0]["held"] = [{"reason": "blocked", "count": 1, "subscriptions": [SERVING]}]
         lines[1]["held"] = [{"reason": "blocked", "count": len(refused), "subscriptions": refused}]
     state_of(hub).summary = answer
     beside(hub, account, answer)
     # the hub names the ones whose need names a blocker - never the renewing one
     assert_hub_order(answer, hub, account)
-    asking = [records["check_needed"], records["login_needed"], PRIMARY]
+    asking = [records["check_needed"], records["login_needed"], SERVING]
     assert answer["owner_requests"]["subscriptions"] == asking
     code, listed = tool.run("subscriptions", "list")
     assert code == 0, listed
     statuses = {item["id"]: item["status"] for item in listed["subscriptions"]}
     assert {status: statuses[key] for status, key in records.items()} == {status: status for status in records}
-    assert statuses[PRIMARY] == "login_needed"
+    assert statuses[SERVING] == "login_needed"
     login = {"login_needed", "check_needed"}
     expected = {
-        PRIMARY: None,
+        SERVING: subsummary.login_command(SERVING),
         **{key: subsummary.login_command(key) if status in login else None for status, key in records.items()},
     }
     for argv in ((), ("--fable",)):
@@ -538,8 +523,8 @@ def test_the_subscriptions_that_need_an_action_are_the_hubs_with_the_lists_login
     needed".
 
     As the hub can send it: the keys are the verified own records whose need names a blocker (`owner_keys`, in the order
-    of the rows): the further ones the provider refused (login) or that wait for a check, and the primary one the
-    provider refused - never the renewing one, the shared refused one or the one that does not verify."""
+    of the rows): the further ones the provider refused (login) or that wait for a check, and the one of the own
+    sessions the provider refused - never the renewing one, the shared refused one or the one that does not verify."""
     seed(hub, account)
     since = "2026-12-14T08:00:00.000Z"
     records = {
@@ -551,32 +536,31 @@ def test_the_subscriptions_that_need_an_action_are_the_hubs_with_the_lists_login
     needs[records["L"]] = {"cause": "provider_refused", "blocker": "manual", "since": since}
     needs[records["C"]] = {"cause": "token_expired", "blocker": "human_check", "since": since}
     needs[records["R"]] = {"cause": "token_refused", "blocker": None, "since": since}
-    needs[PRIMARY] = {"cause": "provider_refused", "blocker": "manual", "since": since}
+    needs[SERVING] = {"cause": "provider_refused", "blocker": "manual", "since": since}
     other = "0193002d-0000-7000-8000-00000000b0b0"
     answer = json.loads(json.dumps(ANSWER))
-    hold(answer, PRIMARY, category="workspace")
+    hold(answer, SERVING, category="workspace")
     hold(answer, other, source="shared", category="workspace")
     for key in records.values():
         hold(answer, key)
     rows = [row["key"] for row in answer["general"]["subscriptions"]]
-    asking = [key for key in rows if key in {records["L"], records["C"], PRIMARY}]
+    asking = [key for key in rows if key in {records["L"], records["C"], SERVING}]
     refused = [key for key in rows if key in records.values()]
     for name in ("general", "fable"):
         lines = answer[name]["preview"]["lines"]
-        lines[0]["held"] = [{"reason": "blocked", "count": 2, "subscriptions": [PRIMARY, other]}]
+        lines[0]["held"] = [{"reason": "blocked", "count": 2, "subscriptions": [SERVING, other]}]
         lines[1]["held"] = [{"reason": "blocked", "count": len(refused), "subscriptions": refused}]
     state_of(hub).summary = answer
     beside(hub, account, answer)
     assert_hub_order(answer, hub, account)
     assert answer["owner_requests"] == {"count": len(asking), "subscriptions": asking}
     # every subscription by its address (owner order of 2026-12-23)
-    names = {records["L"]: ADDRESS, records["C"]: ADDRESS, PRIMARY: ADDRESS}
+    names = {records["L"]: ADDRESS, records["C"]: ADDRESS, SERVING: ADDRESS}
     shown = [
         _row(
             key,
             names[key],
-            # the primary one logs in in its credentials: `subscriptions list` gives it no login command
-            **({} if key == PRIMARY else {"next": subsummary.login_command(key)}),
+            next=subsummary.login_command(key),
         )
         for key in asking
     ]
@@ -612,13 +596,13 @@ def test_the_subscriptions_that_need_an_action_are_the_hubs_with_the_lists_login
 
 
 def test_an_unreadable_token_file_that_needs_an_action_is_named_by_its_label() -> None:
-    """A token file that cannot be read asks its operator (`owner_keys`): the tool names it as the page titles it - the
-    sentence that names its label (`file`) - and gives no command, as it has no entry of `subscriptions list`."""
+    """A token file that cannot be read asks its operator (`owner_keys`): the tool names it by its label and gives no
+    command, as it has no entry of `subscriptions list`."""
     key = "operator:seat-b"
     item: dict[str, Any] = {"key": key, "source": "operator", "provider": "claude", "verdict": "verified"}
     found = subsummary._owner_requests({"owner_requests": {"count": 1, "subscriptions": [key]}}, {key: item}, {})
-    assert found == {"count": 1, "subscriptions": [_row(key, _file("seat-b"), "file")]}
-    assert subsummary._asking_line(found) == f"Action needed: 1 ({_file('seat-b')})"
+    assert found == {"count": 1, "subscriptions": [_row(key, "seat-b")]}
+    assert subsummary._asking_line(found) == "Action needed: 1 (seat-b)"
     assert subsummary._owner_requests({}, {}, {}) is None
 
 
@@ -669,15 +653,11 @@ def test_a_held_key_the_hub_would_not_send_is_still_named_safely() -> None:
     key = "0193002d-0000-7000-8000-0000000000c1"
     refused: dict[str, Any] = {"key": key, "source": "record", "verdict": "unverifiable"}
     # its item names no provider: the one of its entry in the list is taken
-    listed: dict[str, Any] = {"id": key, "provider": "claude", "primary": False, "status": "unverifiable"}
-    unreadable = f"Address cannot be read: the subscription does not verify (subscription {key}) - log it in again."
-    assert subsummary._held_one(key, {key: refused}, {key: listed}) == _row(key, unreadable, "unverifiable")
-    # never a placeholder (owner order of 2026-12-23): one without an address says so with its ID
-    unstored = subsummary._held_one(key, {}, {})
-    assert unstored["title"].startswith(f"No address stored (subscription {key})")
-    assert (unstored["name"], unstored["address_missing"]) == (unstored["title"], "none")
+    listed: dict[str, Any] = {"id": key, "provider": "claude", "own_sessions": False, "status": "unverifiable"}
+    # never a placeholder (owner order of 2026-12-23): its ID
+    assert subsummary._held_one(key, {key: refused}, {key: listed}) == _row(key, key)
     # neither an item nor an entry names its provider: none is guessed
-    assert unstored["provider"] is None
+    assert subsummary._held_one(key, {}, {}) == _row(key, key, provider=None)
 
 
 def test_only_the_login_command_of_the_listed_entry_is_taken() -> None:
@@ -690,7 +670,7 @@ def test_only_the_login_command_of_the_listed_entry_is_taken() -> None:
     assert login == f"agent-platform subscriptions login --id {key}"
     listed: dict[str, Any] = {
         "id": key,
-        "primary": False,
+        "own_sessions": False,
         "status": "login_needed",
         "name": "Own",
         "email": "own@example.com",
@@ -701,7 +681,7 @@ def test_only_the_login_command_of_the_listed_entry_is_taken() -> None:
     assert subsummary._held_one(key, {key: item}, {key: removal}) == _row(key, "own@example.com")
     other = {**listed, "next": subsummary.login_command("0193002d-0000-7000-8000-0000000000c2")}
     assert subsummary._held_one(key, {key: item}, {key: other}) == _row(key, "own@example.com")
-    assert subsummary._held_one(key, {key: item}, {})["name"].startswith(f"No address stored (subscription {key})")
+    assert subsummary._held_one(key, {key: item}, {}) == _row(key, key)
 
 
 def test_a_reason_the_tool_does_not_know_is_named_as_the_hub_names_it() -> None:
@@ -928,11 +908,11 @@ def test_a_category_with_a_line_per_provider_shows_every_line_by_its_provider(
     assert code == 0, found
     [workspace] = found["categories"]
     # its address comes from the opened own login (owner order of 2026-12-23), as that of every own subscription; one
-    # the list does not hold (removed in between) says why there is none; the login that ends it is the list's `next`
+    # the list does not hold (removed in between) is named by its ID; the login that ends it is the list's `next`
     named = (
         _row(program, "gpt@example.com", provider="openai", next=subsummary.login_command(program))
         if held
-        else _row(program, subaddresses.missing("none", program)["title"], "none", provider="openai")
+        else _row(program, program, provider="openai")
     )
     # every subscription of the category names its own provider beside the other program's (SUB-PROVIDER)
     shown = {item["key"]: item["provider"] for item in workspace["accounts"]}
@@ -966,32 +946,29 @@ def test_a_category_with_a_line_per_provider_shows_every_line_by_its_provider(
     assert workspace["net_free_percent"] == general["sections"][0]["headline"]["free_percent"]
 
 
-def test_the_entries_by_their_address_or_why_they_show_none() -> None:
+def test_the_entries_by_their_address_or_their_id() -> None:
     item: dict[str, Any] = {"key": POOL, "source": "record", "verdict": "verified"}
     assert subsummary._naming(item, {POOL: {"email": "a@example.com", "name": "A"}}) == {"title": "a@example.com"}
-    # never a placeholder (owner order of 2026-12-23): the reason as a field of its own beside the title
-    assert subsummary._naming(item, {}) == subaddresses.missing("none", POOL)
-    # a row of the summary carries both (11-agent-access.md), and `name` with the title for earlier readers
-    unstored = subaddresses.missing("none", POOL)
-    assert subsummary._named_fields(item, {}) == {"name": unstored["title"], **unstored}
+    # never a placeholder (owner order of 2026-12-23): one whose address is not known here by its ID
+    assert subsummary._naming(item, {}) == {"title": POOL}
+    # a row of the summary carries the title (11-agent-access.md), and `name` with the title for earlier readers
+    assert subsummary._named_fields(item, {}) == {"name": POOL, "title": POOL}
     assert subsummary._named_fields(item, {POOL: {"email": "a@example.com"}}) == {
         "name": "a@example.com",
         "title": "a@example.com",
     }
-    # the hub's reason of another owner's subscription is carried as it is, never folded into the text
     shared = {"key": POOL, "source": "shared", "verdict": "verified"}
-    outside = subaddresses.missing("outside", POOL)
-    assert subsummary._named_fields(shared, {POOL: outside}) == {"name": outside["title"], **outside}
+    assert subsummary._named_fields(shared, {POOL: {"title": "b@example.com"}})["title"] == "b@example.com"
 
 
 def test_the_reason_of_a_title_reaches_the_rows_of_summary_and_history() -> None:
     """The titles handed to `overview` and `history` are namings (`naming_of`): a title with its reason keeps the reason
-    as `address_missing` on the row, a title with an address clears a reason the entry carried before."""
+    as `address_fallback` on the row, a title without one clears a reason the entry carried before."""
     shared = {"key": POOL, "source": "shared", "verdict": "verified"}
-    outside = subaddresses.missing("outside", POOL)
-    by_id = subsummary._titled({}, {POOL: outside})
-    assert subsummary._named_fields(shared, by_id) == {"name": outside["title"], **outside}
-    by_id = subsummary._titled({POOL: {"id": POOL, **outside}}, {POOL: {"title": "b@example.com"}})
+    unopened = {"title": POOL}
+    by_id = subsummary._titled({}, {POOL: unopened})
+    assert subsummary._named_fields(shared, by_id) == {"name": POOL, "title": POOL}
+    by_id = subsummary._titled({POOL: {"id": POOL, **unopened}}, {POOL: {"title": "b@example.com"}})
     assert subsummary._named_fields(shared, by_id) == {"name": "b@example.com", "title": "b@example.com"}
     stored = {"id": POOL, "title": "a@example.com", "address_fallback": subaddresses.TOKEN_UNREADABLE}
     by_id = subsummary._titled({POOL: stored}, {POOL: {"title": "b@example.com"}})
@@ -1011,8 +988,9 @@ def test_the_reason_of_a_title_reaches_the_rows_of_summary_and_history() -> None
 @pytest.mark.parametrize("provider", ["claude", "openai"])
 def test_an_own_subscription_is_named_by_its_opened_record_whatever_its_provider(provider: str) -> None:
     """An own row of the summary (source `record`): by the address of its opened record (owner order of 2026-12-23),
-    else that it names none, with its ID and the repair; one the hub does not verify is never named by its claims."""
+    else by its ID; one the hub does not verify is never named by what it claims."""
     item: dict[str, Any] = {"key": POOL, "source": "record", "provider": provider, "verdict": "verified"}
     assert subsummary._naming(item, {POOL: {"title": "gpt@example.com"}}) == {"title": "gpt@example.com"}
-    assert subsummary._naming(item, {}) == subaddresses.missing("none", POOL)
-    assert subsummary._naming({**item, "verdict": "unverifiable"}, {}) == subaddresses.missing("unverifiable", POOL)
+    assert subsummary._naming(item, {}) == {"title": POOL}
+    claimed = {POOL: {"title": "gpt@example.com"}}
+    assert subsummary._naming({**item, "verdict": "unverifiable"}, claimed) == {"title": POOL}
