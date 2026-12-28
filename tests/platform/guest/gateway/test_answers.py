@@ -65,6 +65,41 @@ def test_an_object_is_a_json_answer_wherever_it_is_split(before: bytes) -> None:
         assert (reader.json, reader.text, reader.marked) == (True, b'{"a": 1}', before.startswith(MARK))
 
 
+@pytest.mark.parametrize("over", [0, 1], ids=["at-the-bound", "above-it"])
+@pytest.mark.parametrize(
+    ("line", "ends"),
+    [
+        pytest.param(b"%s", b"\n", id="white-space"),
+        pytest.param(b"%s", b"\r\n", id="white-space-crlf"),
+        pytest.param(b"%s:", b"\n", id="white-space-before-a-field"),
+        pytest.param(MARK + b"%s", b"\n", id="after-a-mark"),
+        pytest.param(b"\n%s", b"\n", id="second-line"),
+    ],
+)
+def test_the_first_line_of_a_stream_has_the_bound_of_every_line(line: bytes, ends: bytes, over: int) -> None:
+    """Review finding: white space before the first other byte was dropped before it was counted. The event behind the
+    empty line after it is read either way."""
+    limit = 16
+    first = line % (b" " * (limit + over - len(line.strip(b"\n")) + 2))
+    assert len(first.strip(b"\n")) == limit + over
+    for pieces in splits(first + ends + b"event: ping" + ends * 2 + b"data: 1" + ends * 2):
+        reader = AnswerReader(max_json=LIMIT, max_event=limit)
+        found = [event for piece in pieces for event in reader.feed(piece)]
+        assert [*found, *reader.finish()] == [(b"ping", None), (b"", b"1")][over:], pieces
+        assert reader.unread is bool(over), pieces
+
+
+def test_white_space_before_json_counts_only_with_all_bytes() -> None:
+    for more, unread in ((0, False), (1, True)):
+        answer = b" " * (40 - len(b'{"a": 1}') + more) + b'{"a": 1}'
+        for pieces in splits(answer):
+            reader = AnswerReader(max_json=40, max_event=8)
+            assert [event for piece in pieces for event in reader.feed(piece)] == []
+            assert reader.finish() == []
+            assert (reader.json, reader.unread) == (True, unread), pieces
+            assert reader.text == (b"" if unread else b'{"a": 1}')
+
+
 def test_very_many_short_data_lines_take_no_more_than_the_bound() -> None:
     """Joined as they come: one object per line took 58 MB for a bound of 4 MiB."""
     limit = 256 * 1024
@@ -134,6 +169,9 @@ def test_the_first_programs_usage_is_read_from_the_answer_itself(answer: bytes) 
         pytest.param(b"<html>\n<body>no\n</body></html>\n", True, False, id="page-for-a-stream"),
         pytest.param(b"[]\n", True, False, id="list-for-a-stream"),
         pytest.param(b"upstream error\n", True, False, id="text-for-a-stream"),
+        pytest.param(MARK[:1], True, True, id="one-byte-of-a-mark"),
+        pytest.param(MARK[:2], True, True, id="two-bytes-of-a-mark"),
+        pytest.param(MARK, True, False, id="only-a-mark"),
     ],
 )
 def test_a_window_answer_in_no_readable_form_is_refused(answer: bytes, streamed: bool, unread: bool) -> None:
@@ -145,6 +183,17 @@ def test_a_window_answer_in_no_readable_form_is_refused(answer: bytes, streamed:
             meter.feed(piece)
         meter.finish()
         assert meter.unread is unread, pieces
+
+
+@pytest.mark.parametrize(("size", "unread"), [(LIMIT, False), (LIMIT + 1, True)])
+def test_a_window_stream_whose_first_line_is_too_long_is_refused(size: int, unread: bool) -> None:
+    meter = UsageMeter(window=True, streamed=True)
+    white = b" " * size
+    for at in range(0, size, 64 * 1024):
+        meter.feed(white[at : at + 64 * 1024])
+    meter.feed(b'\nevent: ping\ndata: {"type":"ping"}\n\n')
+    meter.finish()
+    assert (meter.unread, meter.events) == (unread, [] if unread else [{"type": "ping"}])
 
 
 # --------------------------------------------------------------------------------- the end of a request, both programs
