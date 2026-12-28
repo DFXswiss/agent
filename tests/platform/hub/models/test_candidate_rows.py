@@ -355,10 +355,38 @@ def test_a_release_that_ends_removes_its_row_and_a_new_one_is_added(
     assert keys.rows("SELECT count(*) FROM hub.subscription_quota WHERE credential_id = %s", records[0]) == [(1,)]
 
 
+@pytest.mark.parametrize("kind", KINDS)
+def test_every_release_of_the_list_names_the_kind_of_its_record(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """For both programs, when the record is judged and when its stored row holds."""
+    records = seeded(keys, kind, 2)
+    judge, hold = candidate_rows._judge, candidate_rows._held_rows
+    judged: dict[UUID, str] = {}
+    held: dict[UUID, str] = {}
+
+    def judging(*args: Any, **kwargs: Any) -> Any:
+        found = judge(*args, **kwargs)
+        judged.update({record: release.kind for record, (release, *_) in found[0].items()})
+        return found
+
+    def holding(*args: Any, **kwargs: Any) -> Any:
+        found = hold(*args, **kwargs)
+        held.update({record: release.kind for record, (release, *_) in found.items()})
+        return found
+
+    monkeypatch.setattr(candidate_rows, "_judge", judging)
+    monkeypatch.setattr(candidate_rows, "_held_rows", holding)
+    _read(keys)
+    assert (judged, held) == (dict.fromkeys(records, kind), {})
+    _read(keys)
+    assert held == dict.fromkeys(records, kind)
+
+
 def test_a_record_the_owner_does_not_hold_is_unverifiable_and_gets_no_row(keys: Keys) -> None:
     holders = owners(keys, 2)
     records = seed(keys, holders, 2)
-    release = shared.Release(records[0], UUID(holders[1]), (keys.org,), ())
+    release = shared.Release(records[0], UUID(holders[1]), shared.FIRST_PROGRAM, (keys.org,), ())
     with transaction(keys.hub.pool) as connection:
         found = candidate_rows._judge(
             connection, UUID(keys.org), [release], platform=None, key=key_of(keys), now=keys.hub.clock()
