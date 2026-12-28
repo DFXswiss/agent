@@ -1795,7 +1795,8 @@ class OwnNames:
         """The title by the address the hub returned with `entry` of a session of the organization `org`, else the
         reason it gives. The hub gives the reason by the present holder and `owner_id` is the owner at the use, so an
         admin's step names `org`: the hub says `admins` only when that organization holds the record now. For an address
-        that does not open the owner at the use is named, and only when it is an organization (`subaddresses.named`)."""
+        that does not open (`unopened`) the hub gives no reason, so the step names the organization that held it at the
+        use, which need not hold it now, and only when the address is sealed for it (`subaddresses.named`)."""
         address, owner = entry["address"], entry.get("owner_id")
         if isinstance(address, dict) and address.get("missing") is not None:
             owner = org

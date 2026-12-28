@@ -218,3 +218,35 @@ def test_a_resume_names_the_pinned_program_and_ends_on_its_refusal(rig: Rig, own
         assert (await pk.session(sid)).state == "failed"
 
     run_prompts(rig, body)
+
+
+def test_a_window_resumes_only_in_a_vm_whose_guest_holds_its_change(rig: Rig, own_access: None) -> None:
+    """A resume that moves places the session anew: it leaves out the VMs without the window's guest change and never
+    wakes it in a new one without its terminal, as a start does."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        senv = pk.kit.session_env
+        there = (await pk.vm()).id  # the workgroup's other VM, whose guest lacks the change
+
+        async def window(n: int, vm_id: str | None) -> str:
+            sid = await pk.add_session(n, state="suspended", vm_id=vm_id)
+            before = dict(senv.desired or {})
+            others = [item for item in before.get("sessions", []) if item.get("session_id") != sid]
+            entry = wire(program_desired(n, state="suspended", guest_change=CHANGE))
+            senv.desired = {**before, "sessions": [*others, entry]}
+            return sid
+
+        moved = await window(1, "vm-0000ffff")  # its own VM is gone
+        assert await Resumer(senv).resume(await pk.session(moved)) == "combination_unavailable"
+        assert pk.kit.vms.calls[-1]["avoid"] == [there]
+        assert "create_session" not in pk.guest.names()
+        assert (await pk.session(moved)).state == "failed"
+        assert (await pk.kit.transitions(moved))[-1] == ("failed", "combination_unavailable")
+        await _golden(env, CHANGE)
+        kept = await window(2, None)
+        await Resumer(senv).resume(await pk.session(kept))
+        assert "avoid" not in pk.kit.vms.calls[-1]
+        assert pk.guest.names().count("create_session") == 1
+
+    run_prompts(rig, body)

@@ -31,6 +31,8 @@ export const REFUSALS = [
   'not_moved_by_you',
   /** A hub before the one list would remove whatever login of the second provider is there (`onelist.ts`). */
   'removal_hub_outdated',
+  /** "Only measure" was chosen while another device released the subscription further (`setSubscriptionUse`). */
+  'use_changed',
 ] as const;
 export type Refusal = (typeof REFUSALS)[number];
 

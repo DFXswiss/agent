@@ -439,7 +439,21 @@ class PromptRegistry:
                 body = prompt_record("prompt_refused", gone, at, held, "unregistered")
                 self.journal.insert(db, "session.state", body, session_id)
             self.state.save_session(replace(session, state="working"), db)
-            speaker = row[1]
-            if speaker is not None and self.journal.sealer is not None:
-                speaker = self.journal.sealer.opened(session_id, journalseal.SPEAKER, speaker)
-            return True, speaker
+            return True, self._opened(session_id, row[1])
+
+    def speaker(self, session_id: str, prompt_id: str) -> str | None:
+        """The sender line of the unused registration ``prompt_id``, as ``decide`` returns it with the acceptance; None
+        without one and for a row that is gone. Decides and journals nothing."""
+        with self.journal.transaction() as db:
+            row = db.execute(
+                "SELECT speaker FROM prompt_registry WHERE session_id = ? AND prompt_id = ? AND used_at IS NULL",
+                (session_id, prompt_id),
+            ).fetchone()
+            return None if row is None else self._opened(session_id, row[0])
+
+    def _opened(self, session_id: str, speaker: str | None) -> str | None:
+        """A stored sender line in clear (``journalseal``)."""
+        sealer = self.journal.sealer
+        if speaker is None or sealer is None:
+            return speaker
+        return sealer.opened(session_id, journalseal.SPEAKER, speaker)

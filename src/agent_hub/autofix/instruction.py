@@ -38,10 +38,11 @@ INSTRUCTION = "\n".join(
         "6. After the push run the targeted tests of the files the merge changed, as far as the repository's rules"
         " allow them before a review, and repair what the merge broke in a further commit; the subagent of step 3 does"
         " this only as the next instruction of the session that started it.",
-        "7. The merge commit is a new head. When nothing conflicted, or only CSV files did, and nothing else was"
-        " changed by hand, order no new review and post none: agent.dfx.swiss compares the two heads itself and keeps"
-        " the reviews, and only the checks of the new head have to be green. Repeat the reviews the repository's rules"
-        " require for a new head only when anything else changed, or when agent.dfx.swiss asks for one.",
+        "7. The merge commit is a new head. When nothing conflicted, or only Markdown and CSV files did, and nothing"
+        " else was changed by hand, order no new review and post none: agent.dfx.swiss compares the two heads itself"
+        " and keeps the reviews, and only the checks of the new head have to be green. Repeat the reviews the"
+        " repository's rules require for a new head only when anything else changed, or when agent.dfx.swiss asks for"
+        " one.",
         "8. Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with"
         " both sides and the repository, record it in the pull request and go on; where the sides exclude each"
         " other, keep what the newest order of a person decided. Ask nothing and leave no conflict to a person.",

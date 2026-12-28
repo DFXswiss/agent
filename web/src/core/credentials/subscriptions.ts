@@ -23,9 +23,9 @@
 //   (`mirrorOfUse`); one retry after a concurrent write. The user's primary record of the second provider is written by
 //   its kind (`PUT /v1/me/credentials/{kind}`), the one route the hub takes it on, which knows no use, and says there
 //   when the edit left the login alone (`same_login`), so a new name or note never counts as a new login.
-//   `renameSubscription`, `noteSubscription`, `logoutSubscription` (drops the token) and `setSubscriptionUse` (`null` =
-//   measure only) build on it. The primary record of the first provider is never changed here (`invalid_argument`), and
-//   no primary one of a person is released to others.
+//   `renameSubscription`, `noteSubscription`, `logoutSubscription` (drops the token) and `setSubscriptionUse` (only
+//   what the person changed, onto the use the record holds then) build on it. The primary record of the first provider
+//   is never changed here (`invalid_argument`), and no primary one of a person is released to others.
 // - `removeSubscription`: `DELETE /v1/subscriptions/{id}` (`404` counts as done; the user's own login of the second
 //   provider is refused at a hub that cannot remove it by its ID, `removeById`).
 // - KOR-73 (ADR-100): a further subscription may hold its own `mailbox` (the body of `credentials/mailbox.json`,
@@ -1039,17 +1039,45 @@ export function setSubscriptionMailbox(
   );
 }
 
-/** The use of a further subscription; `null` or nothing allowed = measure only, sealed as the empty use (as the tool's
- *  `subscriptions use --measure`): a record without any use would serve the organization it moves to. */
-export function setSubscriptionUse(context: RequestsContext, id: string, use: SubscriptionUse | null): Promise<void> {
-  const orgs = [...new Set(use?.orgs ?? [])].sort();
-  const wanted = { pool: use?.pool ?? false, orgs };
-  if (!isUse(wanted)) refuse('invalid_argument');
-  return changeSubscription(context, id, (body, _provider, primary) => {
+/** The use was changed elsewhere so that the person's choice does not hold any more; `use` is the current one. */
+export class UseChanged extends RequestError {
+  constructor(readonly use: SubscriptionUse) {
+    super('use_changed');
+  }
+}
+
+/** Writes what the person changed of the use of a further subscription onto the one its record holds at the write:
+ *  `seen` is the use the person started from, `wanted` the chosen one, `null` "only measure". An organization or the pool
+ *  the person left alone stays as another device set it meanwhile. "Only measure" with a release the person has not seen
+ *  is refused (`UseChanged`): neither withdrawing it unseen nor leaving it would be what was chosen. A choice both sides
+ *  changed is the same one on both, as each is only on or off. Nothing allowed is sealed as the empty use (as the tool's
+ *  `subscriptions use --measure`): a record without any use would serve the organization it moves to. Returns the use the
+ *  record then holds. */
+export async function setSubscriptionUse(
+  context: RequestsContext,
+  id: string,
+  seen: SubscriptionUse,
+  wanted: SubscriptionUse | null,
+): Promise<SubscriptionUse> {
+  const mine: SubscriptionUse = wanted ?? { pool: false, orgs: [] };
+  if (!isUse({ ...mine, orgs: [...new Set(mine.orgs)] })) refuse('invalid_argument');
+  let written = mine;
+  await changeSubscription(context, id, (body, _provider, primary) => {
     // a person's primary one of either provider serves its owner's sessions alone
     if (primary) refuse('invalid_argument');
-    body.use = wanted;
+    const now: SubscriptionUse = isUse(body.use) ? body.use : { pool: false, orgs: [] };
+    const unseen = now.orgs.filter((org) => !seen.orgs.includes(org));
+    if (wanted === null && (unseen.length > 0 || (now.pool && !seen.pool))) throw new UseChanged(now);
+    const kept = now.orgs.filter((org) => seen.orgs.includes(org) && mine.orgs.includes(org));
+    const added = mine.orgs.filter((org) => !seen.orgs.includes(org));
+    written = {
+      pool: mine.pool === seen.pool ? now.pool : mine.pool,
+      orgs: [...new Set([...kept, ...unseen, ...added])].sort(),
+    };
+    if (!isUse(written)) refuse('invalid_argument');
+    body.use = written;
   });
+  return written;
 }
 
 /** Removes a subscription (`404` counts as done); `second` as `fetchSubscription` has it. */

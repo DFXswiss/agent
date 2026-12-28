@@ -336,7 +336,7 @@ For both:
 ### A review carried over to a later head
 
 A review record stays valid at a head that only takes the base branch in and leaves the pull request's own change as it was reviewed ([ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)); that decision says what counts as the same change.
-It also stays valid when the merge conflicted in nothing but Markdown and CSV files, and at a head whose own commits change nothing but CSV files ([ADR-3478](adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
+It also stays valid when the merge conflicted in nothing but Markdown and CSV files, and at a head whose own commits change nothing but CSV files that are plain data files ([ADR-3588](adr/3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
 
 - `agent_hub.pulls.review_carry` compares the heads in the hub's reader, never in a request: every two seconds it takes at most five open pull requests whose newest review record without a merge blocker names another head than theirs, of the listed, coordinated core repositories and as many of the others.
   It runs while `records_decide` is on, for every repository whose reviews are records, only for a pull request that always went into the repository's working branch and never for a release pull request.
@@ -410,13 +410,16 @@ This part is built and active without a switch.
   A planned start still follows for an hour (`store.LIVE_WINDOW`) but its last minute (`live.MARGIN`) as soon as the hub can send it.
   One that never left the hub for a reason that passes by itself is then planned again, and so is, at most six times, one GitHub refused for its rate limit before it accepted any request of it.
   A lasting refusal such as `not_found`, `cross_tenant` or a missing permission uses the start up ([ADR-1661](adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md), "A lost start of the light checks").
-  The recovery follows only a start that was sent, or used up by a lasting refusal or the last of those repetitions, and brought no run; the question `ci_lost` follows when the recovery brought none either, or when every attempt of one of them was lost.
+  The recovery follows only a start that was sent, or used up by a lasting refusal or the last of those repetitions, and brought no run; the question `ci_lost` is recorded when the recovery brought none either, or when every attempt of one of them was lost.
+  DFXswiss/agent has no recovery, so there `ci_lost` also follows a start that was used up in the same way, or that was sent and brought no run.
+  When every attempt of the start was lost, the question needs no fresh facts of the head either.
+  It is a record alone: no code sends it to a person.
   The workflow that listens for the comment ends with the comments, in the one activation.
   The rule itself does not change: no check with a runner before Review 1 of the current head, except where the rule names an exception, such as a pull request no task leads.
 - The stored decision of the pull request is recomputed by the next cycle of the job that recomputes it today, which assesses every open pull request of a coordinated repository in every cycle; nothing is queued, because the job needs no queue, and the transaction of the record assesses nothing.
   Every assessment by the kept facts of a head, the stored decision, the merge executor's assessor, the hub's flow and auto-merge's decision of a task link, takes Review 1 and Review 2 from the review columns, never from the comments the facts were built from.
   The review columns count only a review of exactly the head, so the guard's carry of an earlier review to a head that only changed Markdown does not apply to a head the record decides: it waits for its own reviews.
-  They count a review the hub carried over to a head that only takes the base branch in, whose record is a row at that head (section "A review carried over to a later head").
+  They count a review the hub carried over to a head that only takes the base branch in or changes only CSV files, whose record is a row at that head (section "A review carried over to a later head").
   The one other carry they count is the carry of the visual baselines ([ADR-1525](adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md)), by the visual review records (section "The visual review as a record").
   Nothing stands for a missing Review 2: the authors who need one review waive no Review 2 for a merge ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)), only for Ready.
   Like a parsed review comment, the record's review row makes the kept facts of the head stale until the reader reads the pull request again and builds them after that read; until then the decision names the missing facts.
@@ -1289,7 +1292,7 @@ The comments of every coordinated repository end together with `records_decide` 
   Built: `review.verdict` gives the role `reviewed` (`src/agent_runner/contexts/involvement.py:86`).
 - `.github/workflows/ci-after-review-1.yml:68` and `.github/workflows/ci-after-review-1.yml:92`: the CI gate runs on every new comment and dispatches the light checks for a defect-free Review 1 comment of a trusted poster ([no CI before Review 1](adr/902-no-ci-before-review-1.md)).
   Replaced by: the hub's job `ci_dispatch` on the Review 1 record; the workflow ends.
-  While the switch `hub_leads_pulls` is on, a light run that only its time limit ended is started once more as well (`ci_recover` with the reason `time_limit`, ADR-1661).
+  For a pull request whose responsible task belongs to a workgroup with the setting `hub_leads` on (ADR-1417, addendum of 2026-12-28), a light run that only its time limit ended is started once more as well (`ci_recover` with the reason `time_limit`, ADR-1661).
   Precondition: the switch `records_decide`, in the one activation, which also starts the light checks on the record.
   Built: the hub's job `prflow.dispatch` starts them on the record while the switch is on (pull request #2441).
   Built: nothing of the platform starts the gate while the record decides (pull request #2440, the entry below; the CI controller already starts it no more, `_gate` at `src/agent_runner/ci/controller.py:1588`).

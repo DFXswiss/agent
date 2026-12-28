@@ -82,7 +82,7 @@ describe('a move to an organization', () => {
     const w = await filled();
     const nobody = { pool: false, orgs: [] };
     await w.put(FURTHER, login({ email: 'further@example.com' }), { program: second, own: true });
-    await setSubscriptionUse(w.t.context, FURTHER, null);
+    await setSubscriptionUse(w.t.context, FURTHER, nobody, null);
     expect(w.hub.puts.map((put) => put.body.use)).toEqual([nobody]);
     await moveToOrg(w.t.context, w.t.org, { provider, id: FURTHER });
     expect([w.owner(FURTHER), (await w.opened(FURTHER)).use]).toEqual(['org', nobody]);

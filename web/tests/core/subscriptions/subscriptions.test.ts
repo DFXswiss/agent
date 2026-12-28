@@ -462,12 +462,12 @@ describe('loadSubscriptions', () => {
     // their figures are the hub's (`summary.ts`): the row carries the reading as listed and no state
     expect(unread).toMatchObject({ reading: null, shared: { owner: null } });
     expect(Object.keys(row!)).not.toContain('usage');
-    // the provider family as the hub names it; an older hub names none and lists the first program only
+    // the provider family as the hub names it; from an older hub that names none it is not known
     const families = [
       { ...shared, provider: 'openai' },
       { ...shared, id: id(74) },
     ];
-    expect(sharedRows({ shared: families }).map((found) => found.provider)).toEqual(['openai', 'claude']);
+    expect(sharedRows({ shared: families }).map((found) => found.provider)).toEqual(['openai', null]);
     // an older hub sends none; an item without its use or ID is left out, one without `mine` is read
     expect(sharedRows({ subscriptions: [] })).toEqual([]);
     expect(sharedRows({ subscriptions: [], shared: 'x' })).toEqual([]);

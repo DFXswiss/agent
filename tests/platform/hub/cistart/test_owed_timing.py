@@ -12,6 +12,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from typing import Any
+from uuid import uuid4
 
 import psycopg
 import pytest
@@ -94,7 +95,7 @@ def test_the_job_and_each_start_it_orders_stay_below_100_ms(
     _each_call("the heads owed a start", owed)
     org, wg, repo, number, head = found[0]
     one = {"org": org, "wg": wg, "repo": repo, "number": number, "head": head}
-    planned(jobs.STILL[True], jobs.params(now) | one)
+    planned(jobs.ORDER[True], jobs.params(now) | one | {"ident": uuid4(), "checks": ["checks"], "at": now})
     heads = iter(found)
 
     def ordered() -> None:

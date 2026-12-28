@@ -462,6 +462,7 @@ PARITY = [
     ["org", "create", "--name", "x"],
     ["wg", "create", "--org", "o", "--name", "x"],
     ["wg", "merge-orders", "--wg", "w"],
+    ["wg", "hub-leads", "--wg", "w", "--on"],
     ["device", "list"],
     ["whiteboard", "add", "--org", "o", "--text", "-"],
     ["billing"],
