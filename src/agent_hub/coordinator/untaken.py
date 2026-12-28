@@ -17,8 +17,11 @@ No session is replaced that
   minimum version for less than `outdated.GRACE`, which is listed no job (ADR-1299 section 3), an outage of
   `DELIVERY_BOUND` or longer, work of the task. It also starts again when the newest contact of the device a pass saw
   (`Order.able_seen`) is older than `DELIVERY_BOUND`: no pass ran, or none saw the outage, so the hub cannot tell
-  whether the session could take the job. So a session always gets this time to take the job in place, also when
-  the order is hours old. A resume keeps the time (`resuming`), so one that fails again and again does not restart it;
+  whether the session could take the job. Only a device that came back within `DELIVERY_BOUND` of that contact, and
+  at most `DELIVERY_BOUND` ago, keeps the time, also when it was lost again since: its outage was shorter, whenever
+  the pass runs (`_watched`). So a session always gets this time to take the job in place, also when the order is hours
+  old. A resume alone keeps the time (`resuming`), however long it takes and however often it fails; everything that
+  starts the time again in rest does so during it as well;
 - rests on a device that is offline or connected less than `DELIVERY_BOUND` ago: a runner that restarts fetches the job
   by itself soon after its connection. A connection that keeps breaking while the passes watch it holds the session no
   longer than `outdated.GRACE` and `DELIVERY_BOUND` after `able_since` (`_steady`), so no job rests without an end;
@@ -109,6 +112,31 @@ def _due(connection: Connection, main: tuple[Any, ...], ordered: datetime, bound
     return None if rested is None else max(ordered, rested) + bound
 
 
+def _watched(connection: Connection, order: Order, device: UUID | None, now: datetime, online_seconds: int) -> Order:
+    """The job with this pass's contact of the session's device, in rest and during a resume alike (`able`).
+    `Order.able_seen` is the newest contact a pass saw, at most `SEEN_STEP` behind while the device stays online. More
+    than `DELIVERY_BOUND` after it the time starts again - except when the device's newest return, itself at most
+    `DELIVERY_BOUND` ago, came at most `DELIVERY_BOUND` after that contact: then the outage was short and only this pass
+    came late, also when the device was lost again since. A short outage changes nothing: it starts no time and ends
+    none. One of `DELIVERY_BOUND` or longer ends the time, and it starts again once the device is back."""
+    from agent_hub.coordinator import store  # noqa: PLC0415 - it imports this module
+    from agent_hub.scheduler import load  # noqa: PLC0415 - as in `replaced`
+
+    unable = replace(order, able_since=None, able_seen=None)
+    row = connection.execute(_CONTACT, (load.online_after(now, online_seconds), device)).fetchone()
+    if row is None or (not row[0] and row[1] <= now - DELIVERY_BOUND):
+        return unable
+    online, last, connected = row
+    seen = order.able_seen
+    returned = seen is not None and seen < connected <= seen + DELIVERY_BOUND and connected >= now - DELIVERY_BOUND
+    if seen is None or (now - seen > DELIVERY_BOUND and not returned):
+        return replace(order, able_since=now, able_seen=now) if online else unable
+    # the last contact of a broken connection exactly, so the length of its outage is right
+    contact = now if online else store.in_ms(last)
+    newer = contact >= seen + SEEN_STEP if online else contact > seen
+    return replace(order, able_seen=contact) if newer else order
+
+
 def able(
     connection: Connection,
     task: TaskRow,
@@ -121,19 +149,20 @@ def able(
 ) -> Order:
     """The job after this pass (module docstring), with `Order.able_since`: since when the resting session `main` could
     have taken it without a break, at most `DELIVERY_BOUND` before the end of `bound`; None while something keeps the
-    job from it. `Order.able_seen` is the newest contact of the device a pass saw meanwhile, at most `SEEN_STEP` behind
-    while it stays online: more than `DELIVERY_BOUND` after it the time starts again. A shorter outage changes nothing:
-    it starts no time and ends none; nor does a resume."""
+    job from it. While the session resumes, a time that runs is judged as in rest: what keeps the job from the session
+    ends it, and the device's contact goes on being recorded (`_watched`), so a resume of any length alone keeps it. A
+    time that does not run yet starts only in rest, and only there it is asked whether the session is due (`_due`)."""
     from agent_hub.coordinator import store  # noqa: PLC0415 - it imports this module
-    from agent_hub.scheduler import load  # noqa: PLC0415 - as in `replaced`
 
     session, state, device, _changed = main
-    if state == "resuming":
-        return order
     unable = replace(order, able_since=None, able_seen=None)
-    due = _due(connection, main, order.at, bound)
-    if due is None or now <= due - DELIVERY_BOUND:
-        return unable
+    if state == "resuming":
+        if order.able_since is None:
+            return order
+    else:
+        due = _due(connection, main, order.at, bound)
+        if due is None or now <= due - DELIVERY_BOUND:
+            return unable
     if (
         store.operating(connection, task.id)
         or store.helpers_of(connection, task.id)[0] is not None
@@ -141,21 +170,13 @@ def able(
         or _updating(connection, device, now, online_seconds)
     ):
         return unable
-    row = connection.execute(_CONTACT, (load.online_after(now, online_seconds), device)).fetchone()
-    if row is None or (not row[0] and row[1] <= now - DELIVERY_BOUND):
-        return unable
-    if order.able_seen is None or now - order.able_seen > DELIVERY_BOUND:
-        return replace(order, able_since=now, able_seen=now) if row[0] else unable
-    # the last contact of a broken connection exactly, so the length of its outage is right
-    contact = now if row[0] else store.in_ms(row[1])
-    newer = contact >= order.able_seen + SEEN_STEP if row[0] else contact > order.able_seen
-    return replace(order, able_seen=contact) if newer else order
+    return _watched(connection, order, device, now, online_seconds)
 
 
 def _steady(connection: Connection, device: UUID, since: datetime, now: datetime, online_seconds: int) -> bool:
     """The device has been connected for `DELIVERY_BOUND`, or its connection has kept breaking for so long after
     `since` (`Order.able_since`) that it holds the session no more (module docstring). The passes watched the device
-    all that time: `able` starts `since` again after a gap."""
+    all that time: `_watched` starts `since` again after a gap."""
     from agent_hub.failover import outdated  # noqa: PLC0415 - as in `replaced`
     from agent_hub.scheduler import load  # noqa: PLC0415 - as in `replaced`
 

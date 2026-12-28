@@ -19,7 +19,7 @@ import pytest
 
 from agent_runner import bulkio, sealfile
 from agent_runner.operations.extensions import OperationContext, OperationFailed
-from agent_runner.workvm import lifetime, resultfiles, runkeep, testrun
+from agent_runner.workvm import lifetime, resultfiles, runkeep, sync, testrun
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.testrun import TestRuns as Runs
@@ -1010,6 +1010,67 @@ def test_a_folder_that_cannot_be_used_is_logged_and_never_an_error(world: World)
     world.run(body)
     kinds = [line.split("kind=")[1].split(" ")[0] for line in world.logs if "keep_failed" in line]
     assert kinds == ["result", "result", "workspace", "workspace", "result"]
+
+
+def test_a_disk_that_stays_broken_is_waited_for_once_and_not_for_every_run(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: every file that could not be read had its own two seconds, and so did every run of the device, also
+    when the disk still gave some files in between."""
+    monkeypatch.setattr(runkeep, "AGAIN_SECONDS", (0.0, 0.0, 0.0))
+    read = runkeep._read
+    tries: list[str] = []
+
+    def broken(source: Path, task_id: str) -> bytes | None:
+        tries.append(source.suffix)
+        if source.suffix == f".{runkeep.BEGUN}":
+            raise OSError("broken")
+        return read(source, task_id)
+
+    monkeypatch.setattr(runkeep, "_read", broken)
+
+    async def body(_vms: WorkVms) -> None:
+        folder = runkeep.Folder(directory=world.tmp / "kept-runs", log=world.logs.append)
+        assert await folder.put(runkeep.TAIL, TASK, OP, {"tail": "x"})
+        for operation_id in (OP, OP_B):
+            assert await folder.get(runkeep.BEGUN, TASK, operation_id) is None
+            assert await folder.get(runkeep.TAIL, TASK, OP) == {"tail": "x"}
+
+    world.run(body)
+    assert tries == [".begun"] * 4 + [".tail", ".begun", ".tail"]
+    assert sum("keep_failed kind=begun" in line for line in world.logs) == 2
+
+
+@pytest.mark.parametrize("failing", ["link", "content"])
+@pytest.mark.parametrize("times", [2, 4])
+def test_a_kept_workspace_that_cannot_be_read_for_a_moment_is_used_all_the_same(
+    world: World, monkeypatch: pytest.MonkeyPatch, failing: str, times: int
+) -> None:
+    """Red before: it was linked and read once, so a passing failure exported the workspace of now, and the run that was
+    started again ran on another state. One that stays unreadable is still exported anew."""
+    monkeypatch.setattr(runkeep, "AGAIN_SECONDS", (0.0, 0.0, 0.0))
+    owner, name = (runkeep, "_link_kept") if failing == "link" else (sync, "read_export")
+    real, failures = getattr(owner, name), [OSError("away")] * times
+
+    def fails(*args: Any) -> Any:
+        if failures:
+            raise failures.pop()
+        return real(*args)
+
+    async def body(vms: WorkVms) -> bool:
+        _, runs = runner(world, vms.deps.db)
+
+        async def workspace() -> str:
+            async with bulkio.scratch_dir(world.tmp, TASK) as scratch:
+                return (await runs._workspace(ctx(COMMAND), scratch / "export.tar"))[0]
+
+        first = await workspace()
+        world.workspace["repos/o/r/later.py"] = b"changed since\n"
+        monkeypatch.setattr(owner, name, fails)
+        return await workspace() == first
+
+    assert world.run(body) == (times == 2)
+    assert (len(world.exports), failures) == (1 if times == 2 else 2, [])
 
 
 def test_a_run_on_a_disk_that_keeps_nothing_runs_and_ends_with_a_restart(

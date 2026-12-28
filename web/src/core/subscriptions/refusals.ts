@@ -26,6 +26,8 @@ export const REFUSALS = [
   'in_use',
   /** Only the person whose move brought it to the organization moves it back. */
   'not_moved_by_you',
+  /** A hub before the one list would remove whatever login of the second provider is there (`onelist.ts`). */
+  'removal_hub_outdated',
 ] as const;
 export type Refusal = (typeof REFUSALS)[number];
 

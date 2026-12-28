@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/org.task_handling.json",
   "title": "audit detail org.task_handling",
-  "description": "detail of audit rows with action org.task_handling: the organization's role models or preselected handling were changed (target the organization; ADR-1012 section 4); the changed values only, at least one. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action org.task_handling: the organization's role models, preselected handling or preselected working modes were changed (target the organization; ADR-1012 section 4); the changed values only, at least one. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "orchestrator_model": {
@@ -16,6 +16,14 @@
     },
     "default_handling": {
       "$ref": "../common.json#/$defs/task_handling"
+    },
+    "default_modes": {
+      "type": "string",
+      "enum": [
+        "none",
+        "coordinator"
+      ],
+      "description": "the working modes preselected for a new task (ADR-1417 addendum The default is a setting); none for an empty list"
     }
   },
   "required": [],

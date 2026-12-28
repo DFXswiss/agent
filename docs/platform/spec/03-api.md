@@ -3645,7 +3645,8 @@ Malformed query: `400 request_invalid` with the pointer |
 `{period,since?,until?,order?,subscriptions:[{subscription_id,owner_id,primary,provider,own,workspace,since,until,measured:{used_percent,resets_at,fetched_at}\|null,total\|null,people:[{user_id,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,tokens,sessions,token_share,estimated_percent,by_session?:[{session_id,task_id\|null,readable,wg_id\|null,org_id\|null,first_at,last_at,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,tokens}],by_session_truncated?}]}]}`:
 who used how much of which subscription, of every agent program (KOR-75, ADR-103, ADR-1882 amendment of 2026-12-27).
 Each entry names its `provider` like every list of subscriptions (SUB-PROVIDER).
-Each subscription is listed once, one of another owner under its owner at the use, or under the one that holds it now when that one held it at a use as well.
+Each subscription is listed once; who holds, may use and used it is read in one snapshot, so a transfer meanwhile changes nothing.
+One of another owner, also one of the workspace, is listed under the owner of the use the caller sees in that entry's own span: the present holder when it held the subscription at such a use, else the first of the earlier ones by ID.
 `primary` is true for a person's own subscription of either provider, also another person's, while that person still holds it, and false for every one an organization holds or held at the use.
 `by_session` (ADR-103 §5): the person's sessions on the subscription in the span, the latest use first, at most 500 (`by_session_truncated: true` when cut); `readable` with `wg_id` and `org_id` (else null) when the caller reads the session's workgroup, so the client may open the task's title; times exact to five minutes.
 It is listed only for a request with `subscription`, `session` or `task` (ADR-103 §8, SUB-USAGE-SESSIONS): the sessions of every subscription together do not fit into 100 ms (ADR-1191).
@@ -3658,6 +3659,7 @@ Without `order` a running window comes in the first answer, and a `range` is `42
 `five_hour`/`week`: the running window of each subscription by its newest reading (`measured`), else the last 5 h / 7 d (`measured` null); `range`: `since` required, `until` default now, at most 92 days, `measured` null.
 Every own subscription with every person and the `total`; every subscription of the caller's workspace (ADR-896: another owner's that the caller's sessions may use through one of the caller's organizations, the scope of `shared`) when anybody used it in the span, with `workspace: true`, every person of its use by the sessions of those organizations and the caller's own use, and their `total`;
 any other subscription of another owner only when the caller used it in the span, with the caller's row only and `total` null.
+One the caller held at the use and gave away since is such a subscription: its `own` is false, also when `owner_id`, the owner at the use, is the caller.
 `token_share` is over the tokens of everybody on the subscription.
 `estimated_percent` = `token_share` × `measured.used_percent` (an estimate; null without `measured`).
 `people` and `people_total` (ADR-103 §7, the owner's decision of 2026-12-11; contract change USAGE-PER-PERSON): every person listed in any entry once, the most consumed first – the sums of the counts, `sessions` (distinct), `quota_percent` (the sum of the person's `estimated_percent` over the subscriptions with a measured window:
@@ -4670,15 +4672,20 @@ Its three routes exist only while the hub has the feature `ai_value` on; off, th
   `no_subscriptions` (no subscription counted in the span), `no_priced_subscription` (none of them has a tier with a price in force in its active time), `subscription_cost_zero` (the priced ones cost 0: a price of 0, or an active time too short for one micro-USD), `no_tokens` (the span has no tokens).
   `api.per_million_micro_usd` and `subscription.per_million_micro_usd` are null only when the span has no tokens.
   It goes on with `series` (tokens and both values per bucket), `tasks`, `people` and `models` with both values, the caps (`limits`, `*_more`, `models_count`, `*_truncated`) and `assumptions` (codes the clients translate).
-  Each entry of `subscriptions` names its `provider` like every list of subscriptions (SUB-PROVIDER), and also `owner_id` (the record's owner while an active member of the organization, else null) and `pool` (the operator's pool reaches the organization through the record under the rule below).
-  A subscription counts when the one rule of the shared subscriptions (ADR-788 section 1) releases it for the organization, or when it served one of the organization's sessions in the span (ADR-1164 section 3).
+  Each entry of `subscriptions` names its `provider` like every list of subscriptions (SUB-PROVIDER).
+  It also names `owner_id`: the organization's ID when the organization itself holds the record, the record's owner while an active member of the organization, else null, for either kind of record.
+  It names `pool` too (the operator's pool reaches the organization through the record under the rule below).
+  Each entry also names `offered_tiers`, the plans of the record's provider, the only tiers an assignment of it takes.
+  The subscriptions are the `claude_subscription` and `openai_subscription` records alike.
+  A subscription counts when the organization owns it, when the one rule of the shared subscriptions (ADR-788 section 1) releases it for the organization, or when it served one of the organization's sessions in the span (ADR-1164 section 3).
   The rule releases a further record whose use mirror names the organization while its owner is an active member of it, or one the operator's pool reaches it through.
   A use mirror that names the organization while its owner is no active member of it adds nothing.
 - `GET /v1/orgs/{org}/costs/value/settings` (`org:admin`, read log `read.org.costs.value.settings`): the stored settings, `{org_id, at, prices, assignments}` - the newest price of every tier with a price row and the newest tier of every subscription with an assignment row.
   Each assignment comes with `provider` (null when the record no longer exists) and `owner_id` as above (`contracts/api/org-costs-value-settings.response.json`).
 - `PUT /v1/orgs/{org}/costs/value/settings` (`org:admin`, audit `org.ai_value_settings`): the monthly price per subscription tier and the tier of each subscription the organization counts, appended with their history; the answer is the settings after the write and `written`, the rows it added.
   One write takes at most every tier once and 500 assignments (`400 request_invalid` above), so the largest body stays within the 100 ms of ADR-1191.
-  An assignment of a subscription the rule does not release for the organization now and that never served one of its sessions is `400 request_invalid` with the entry's pointer.
+  An assignment of a subscription the organization does not own, the rule does not release for it now and that never served one of its sessions is `400 request_invalid` with the entry's pointer.
+  A tier that is no plan of the subscription's provider is `400 request_invalid` with the pointer `/assignments/<i>/tier`, for either kind of record.
 - Errors as above.
   The settings read follows the read rule of §1: anyone but an active member of the organization, an unknown or a malformed organization `404 not_found` alike, an active member who is no admin `403 forbidden`.
   The settings write follows the write rule of §1: after the form of the body (`400 request_invalid`), a caller who is no admin of a known organization (a member or not) `403 forbidden`, an unknown or malformed organization `404 not_found`.
@@ -4869,10 +4876,12 @@ The task row always carries it (`task_row.handling`).
     Since the ADR-1012 amendment of 2026-12-23 these `defaults` are `claude-fable-5-2`, `claude-opus-5-6`, `claude-opus-5-6`, `session`.
     The release that brings that amendment ships with the former `defaults` `claude-fable-5-2`, `claude-opus-5-5`, `claude-opus-5-5`, `session`; the 5.6 values follow with a later change, once every runner device is updated (ADR-1012, rollout amendment of 2026-12-23).
     Since the rollout was carried out on 2026-12-24 (#2367) these `defaults` are `claude-fable-5-2`, `claude-opus-5-6`, `claude-opus-5-6`, `session`.
+    Since the ADR-1012 amendment of 2026-12-27 `settings` and `defaults` also carry `default_modes`, the working modes the clients preselect for a new task: `[]` (DFX's default) or `["coordinator"]`.
     Feature route
 - Method and path: `PUT /v1/orgs/{org}/task-handling`
   - Auth, right: browser, `org:admin`
   - Answer: body with all four values → the answer of `GET`; a model the catalog allows for no access kind `400 params_invalid` at the field (the rule of ADR-641 §1); an unknown handling `400 request_invalid`; an unchanged setting writes nothing; audit `org.task_handling` with the changed values.
+    Optional `default_modes` (at most `coordinator`, else `400 request_invalid`); without it the stored one stays.
     Feature route
 
 The first prompt (or `start_agent`) of a `todo` task makes it `session` in the same transaction (audit
@@ -5498,7 +5507,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - While `pull_records_all_repositories` is on as well, a pull request of a repository the organization does not list at all is read through its row of `hub.pull_record_pull`: one row by key (`pull_record_pull_key`), then one range of `pull_record_outside_by_pull` for the page and one for the total.
     A repository listed for the overview only, also one whose row from before is kept, and one without a row stay `404 not_found`.
     The first page of such a pull request adds `pull` (`api/objects.json#/$defs/pull_record_pull`): `owner/name` in lower case, number, `head_sha`, `task_id`, `counts` (`open_blockers`, `todos_left`) and its times.
-    Its `hold` `{reason, merged_by, at}` names why the hub does not merge the head and who can (`person`, or `hub` once what the reason names no longer holds) at the time of the hub's build that says so.
+    Its `hold` `{reason, merged_by, at}` names why the hub does not merge the head and who can (`person`, or `hub` once nothing is open any more) at the time of the hub's build that says so.
     It is null while nothing holds the head, the pull request is not open, its base moved since the build, or the hub merges nothing outside the core repositories; each new hold is audited `pr.merge_held {number, reason, merged_by}`.
     It adds `head_records` as well: the review record of each run and the newest record of every other kind at that head, at most 8, whatever page of the history holds them (one bounded range of `pull_record_outside_head` each).
     A later page and a core repository's answer carry neither `pull` nor `head_records`.
@@ -5619,9 +5628,10 @@ A `target` is `{id, wg, device_sig, device_kem, reader_kem, ask, version, record
 - Endpoint: `POST /v1/deploy-targets/{id}/retire`
   - Auth, right: browser, `wg:write`
   - Request → Response: `{}` → `{}`; sets `retired_at`, changes nothing else and deletes nothing; a retired target accepts no entry and no change (`404 not_found`), its entries stay readable for members
-- Endpoint: `GET /v1/deploy-targets/{id}/entries?after&limit`
+- Endpoint: `GET /v1/deploy-targets/{id}/entries?after&before&limit`
   - Auth, right: `anon_or_browser`: the device (an unsigned request with the device headers below) or a member who reads the workgroup (read resource `deploy_target.entries`)
   - Request → Response: → `{entries:[{entry, received, seq}], more, next}`, the entries with `seq > after` in ascending order, `after` from 0 (default 0), `limit` 1 to 50 (default 20); `next` the highest `seq` returned or `after`
+  - With `before` instead of `after`: the entries with `seq < before`, the newest first, `next` the lowest `seq` returned or `before`; a value above every `seq` starts at the newest entry, and both parameters together are `400 request_invalid`
 - Endpoint: `POST /v1/deploy-targets/{id}/proposals` and `PUT /v1/deploy-targets/{id}/status`
   - Auth, right: `anon`, the device alone (no session of the hub; a signed request is `401 signature_missing`)
   - Request → Response: one entry of the kind `proposal` or `status` → `201 {seq}`, the repeat of a stored entry (same `id`, same canonical bytes) `200 {seq}`, the same `id` with other bytes `409 event_conflict`
@@ -6216,6 +6226,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `grant_yield` is a grant whose disk fits only with the device's ready agent pool VMs, which the runner then gives back.
     **ML-16** (contracts/changes/ML-16-WORK-START-HELD-BACK.md): the answer `waiting` of a judgement of the kinds `work` and `ci` adds `held_back` `{reason, short, disk: {need_mib, free_mib}, memory: {need_mib, free_mib}, cores: {need, device}, message}`.
     It names the ticket's reason, the figures of the caller's device the judgement read, the resources below the need and one sentence for the session; a poll before the retry time answers `waiting` without it, and an older runner ignores it.
+    A placed start (ML-18) carries it too: the reason judged over every eligible device of the workgroup, with the caller's figures, each null where the judgement read none of them.
     **PR 3021** (contracts/changes/PR-3021-WORK-START-ROLLOUT.md): the answers `waiting`, `unplaced` and `moving` of a judgement add `rollout: true` while a release request holds the caller's device closed; that time counts toward no bound (13 §2).
     A signed device polls a session-owned ticket, refuses its grant or closes it.
     The hub weighs the disk of the size with the device's disk figures (contracts/changes/WORK-DISK.md): no grant while it does not fit the caller's device now, no move to a target where it does not fit now.

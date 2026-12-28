@@ -74,8 +74,11 @@ describe("the organization's subscriptions of both providers", () => {
     for (const w of [now, older]) {
       await fill(w);
       const found = await loadOrgManaged(w.t.context, w.t.org);
-      const items = found.items.map(({ owned: _owned, ...item }) => item).sort((a, b) => a.id.localeCompare(b.id));
-      listed.push({ items, primaryHeld: found.primaryHeld });
+      // in the same order, so the same row is marked as the later login of one account
+      listed.push({
+        items: found.items.map(({ owned, ...item }) => ({ ...item, sameAs: owned!.sameAs })),
+        primaryHeld: found.primaryHeld,
+      });
     }
     expect(listed[1]).toEqual(listed[0]);
     const path = `/v1/orgs/${older.t.org}/subscriptions?records=sealed`;
@@ -260,7 +263,13 @@ describe('changing a managed subscription', () => {
         : { email: 'mine@example.com', relogin: 'logged_out', name: 'Mine' },
     );
     expect(w.owner(id)).toBe('me');
-    await removeSubscription(w.t.context, id, id === MINE);
+    const removal = removeSubscription(w.t.context, id, id === MINE);
+    if (older) {
+      // it could remove another login than this one: refused, and nothing is removed
+      await expect(removal).rejects.toMatchObject({ code: 'removal_hub_outdated' });
+      expect(w.hub.rows.has(id)).toBe(true);
+      w.hub.rows.delete(id);
+    } else await removal;
     expect(w.hub.rows.has(id)).toBe(false);
     // one that is gone counts as removed, and no other login goes with it
     const others = w.hub.rows.size;

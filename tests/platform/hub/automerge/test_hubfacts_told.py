@@ -357,6 +357,28 @@ def test_a_check_that_fails_on_a_reviewed_head_is_built_at_once_and_only_once(
     assert TOLD.known() == {}
 
 
+def test_a_red_reviewed_head_whose_build_brought_nothing_is_built_once_more(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3568: red on the old state, the failed build of a head with a failed check waited for the reader,
+    although every other reviewed head is built again at once (ADR-2939, point 7). The retries stay bounded."""
+    scene = told_scene(checkpoints, monkeypatch)
+    monkeypatch.setattr("agent_hub.pulls.told.AGAIN_S", (0.0, 0.0))
+    key = (scene.repo.id, support.NUMBER)
+    _row(scene, support.NUMBER, **FINISHED)
+    assert lane(scene, built({**built().facts, "checks": "success"})) == 1
+    changed(scene, ci="failure")
+    TOLD.tell([key])
+    assert lane(scene, GitHubAppError("unreachable"), built({**built().facts, "checks": "failure"})) == 2
+    assert scene.desk.rows("SELECT facts ->> 'checks' FROM hub.core_pull_facts") == [("failure",)]
+    assert (TOLD.known(), lane(scene)) == ({}, 0)
+    changed(scene, title="Another title")
+    TOLD.tell([key])
+    assert TOLD.again(key)
+    assert lane(scene, *[GitHubAppError("unreachable") for _ in range(9)]) == 2
+    assert (TOLD.known(), lane(scene)) == ({}, 0)
+
+
 def draft_built(hold: str = "none", **changes: Any) -> hubfacts.Built:
     """A build of a head with a clean Review 1 and green checks whose Review 2 follows the merge."""
     kept_hold = {"state": hold, "holder": None, "else": hold, "ready": None}
@@ -831,15 +853,36 @@ def test_a_wake_on_a_closed_loop_answers_that_none_runs(monkeypatch: pytest.Monk
     assert not job_runner.wake("test.woken", after=after)
 
 
-def delivered(scene: Scene, status: str, conclusion: str | None, seq: int) -> list[handoff.Read]:
-    """GitHub's delivery `seq` of the check run of the scene's head, written as the webhook's request writes it; what
+def delivered(
+    scene: Scene, status: str, conclusion: str | None, seq: int, check: tuple[int, str] = (50, "test")
+) -> list[handoff.Read]:
+    """GitHub's delivery `seq` of a check run of the scene's head, written as the webhook's request writes it; what
     it hands off after its commit."""
     repo = Repo("Invented-Org", "Invented-Core", 7, 70, "Organization", False, "develop", None, 0)
     now = scene.desk.hub.clock.advance(5)
-    run = CheckRun(50, "test", HEAD, status, conclusion)
+    run = CheckRun(*check, HEAD, status, conclusion)
     payload = gh.check_run(repo, run, "completed" if conclusion else "created", 1500 + seq, [support.NUMBER])
     with scene.desk.hub.pool.connection() as connection, connection.transaction():
         return handoff.hand_off_safely(connection, "check_run", payload, seq, now)
+
+
+def test_a_further_failed_check_is_built_at_once_while_the_facts_do_not_say_it(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GitHub's deliveries: the overall state of the checks says `failure` already and stays so, the kept facts still
+    say `success`; the second failed check hands the head to the job, which builds it exactly once."""
+    scene = told_scene(checkpoints, monkeypatch)
+    clock = scene.desk.hub.clock
+    clock.advance((datetime.now(UTC) - clock()).total_seconds())  # the scene's row was read at the database's time
+    _row(scene, support.NUMBER, **FINISHED, review1_head_sha=HEAD, review2_head_sha=HEAD)
+    delivered(scene, "completed", "failure", 1)
+    states = "SELECT p.ci, f.facts ->> 'checks' FROM hub.core_pull p JOIN hub.core_pull_facts f USING (repo_id, number)"
+    _kept(scene, support.NUMBER, built=clock(), changed=False, facts='{"checks": "success"}')
+    assert (scene.desk.rows(states), lane(scene)) == ([("failure", "success")], 0)
+    handoff.enqueue(delivered(scene, "completed", "failure", 2, (51, "lint")), DirtyQueue())
+    assert lane(scene, built({**built().facts, "checks": "failure"})) == 1
+    assert scene.desk.rows(states) == [("failure", "failure")]
+    assert (TOLD.known(), lane(scene)) == ({}, 0)
 
 
 def test_the_last_check_reaches_the_executor_through_the_jobs_in_time(

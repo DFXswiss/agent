@@ -439,11 +439,17 @@ def _shared_meta(item: object) -> dict[str, Any]:
     return item
 
 
-def listing(account: Account) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def _older_figures(account: Account) -> dict[str, Any]:
+    """The figures in the form of a hub before the one list, for what the own login of the second provider needs."""
+    return subsummary.ordered(account, subsummary.ROUTE, {}, waiting="summary_waiting")
+
+
+def listing(account: Account, *, needs: bool = False) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """`GET /v1/me/subscriptions`: the own records of both providers (`sublist.mine`) and `shared` - every subscription
     of other owners the user's sessions may use (ADR-703, ADR-788; none from an older hub, whose `shared_truncated` is
-    not read); `response_invalid` when malformed."""
-    answer = sublist.mine(account)
+    not read); `response_invalid` when malformed. `needs`: the caller shows what each record needs, which an older hub
+    names of the second provider's in its figures alone (`sublist.mine`)."""
+    answer = sublist.mine(account, (lambda: _older_figures(account)) if needs else None)
     shared = answer.get("shared", [])
     if not isinstance(shared, list):
         raise unverified("response_invalid")
@@ -601,6 +607,24 @@ def _plan(body: dict[str, Any]) -> dict[str, Any] | None:
     return {"type": body.get("subscription_type"), "tier": body.get("rate_limit_tier")}
 
 
+UNCHECKED = "unchecked"
+"""The status of a login whose need an older hub's figures did not say (`sublist.UNREAD`)."""
+
+
+def _status(meta: dict[str, Any], body: dict[str, Any], unreadable: bool) -> str:
+    """The status of an opened own record of `list`."""
+    need = meta.get("need")
+    if isinstance(need, dict):
+        # what is to be done (SUB-NEED), never "not readable"
+        blocker = need.get("blocker")
+        return "renewing" if blocker is None else "check_needed" if blocker == "human_check" else "login_needed"
+    if "token" not in body:
+        return "relogin" if body.get("relogin") == RELOGIN else "not_logged_in"
+    if sublist.UNREAD in meta:
+        return UNCHECKED  # no verdict, never "logged in"
+    return "login_needed" if unreadable else "logged_in"
+
+
 def _entry(
     account: Account,
     meta: dict[str, Any],
@@ -633,14 +657,9 @@ def _entry(
         versions[str(meta["id"])] = (int(str(header["version"])), str(answer["record"]["sig"]))
     reading, need = meta.get("reading"), meta.get("need")
     unreadable = isinstance(reading, dict) and reading.get("unreadable") is True
-    if isinstance(need, dict):
-        # what is to be done (SUB-NEED), never "not readable"
-        blocker = need.get("blocker")
-        status = "renewing" if blocker is None else "check_needed" if blocker == "human_check" else "login_needed"
-    elif "token" not in body:
-        status = "relogin" if body.get("relogin") == RELOGIN else "not_logged_in"
-    else:
-        status = "login_needed" if unreadable else "logged_in"
+    status = _status(meta, body, unreadable)
+    if status == UNCHECKED:
+        entry["code"] = meta[sublist.UNREAD]
     entry.update(
         name=PRIMARY_NAME if meta["primary"] else body.get("name"),
         note=body.get("note"),
@@ -659,7 +678,7 @@ def _entry(
         # the address is the stored one because the login's token cannot be decoded: said beside it, never silent
         entry.update(subaddresses.fallback_field(subaddresses.address_fallback(body)))
     # the first provider's primary login is `claude login`; every other one is logged in by its ID
-    if status not in ("logged_in", "renewing") and (second or not meta["primary"]):
+    if status not in ("logged_in", "renewing", UNCHECKED) and (second or not meta["primary"]):
         entry["next"] = subsummary.login_command(meta["id"])
     if meta.get("duplicate") is True:
         # HOT-39: the account is already a subscription of one of the user's organizations; the selection skips it
@@ -780,7 +799,7 @@ def overview(
     `subsummary` for `summary` and `history`, `OwnNames`, `kas_mailbox`); `addresses` receives the hub's `address` of
     each shared row (`_shared_groups`); `versions` the version of the verified header and the signature of every
     own record that opened with a body `contract_body` admits (`subaddresses.store` names both in each write)."""
-    found, shared = listing(account)
+    found, shared = listing(account, needs=True)
     keys = account.cred_keys() if found else {}
     resigner = Resigner(account)  # reads the logs only for a record a former author wrote
     entries = [entry for meta in found if (entry := _entry(account, meta, keys, resigner, versions)) is not None]
@@ -1649,7 +1668,8 @@ def discard(account: Account, record_id: str) -> object:
 def remove(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     record_id = uuid_argument(args.id)
     # which provider's site ends the login: the hub names the kind it removed (also of a record it does not show while
-    # `multi_agent` is off); an older hub names none, so the record is asked before
+    # `multi_agent` is off); an older hub names none, so the record is asked before; the own login of
+    # the second provider is not removed at such a hub (`sublist.discard`)
     answer = fetch(account, record_id)
     asked = None if answer is None else sublist.kind_of(answer)
     by_kind = answer is not None and sublist.BY_KIND in answer
@@ -1727,8 +1747,12 @@ class OwnNames:
         its `title` (owner order of 2026-12-23: its address, else why there is none with its ID and repair,
         `agent_platform.subaddresses`): an own record's name as `list` shows it (one that does not verify with its
         `status` and `code`), another owner's record by the address the hub returns with the entry (else with its row of
-        the list; `foreign_label`), never by its owner's name."""
-        own = entry["owner_id"] == self.account.user_id
+        the list; `foreign_label`), never by its owner's name. Whether it is the user's own is what the hub says (`own`
+        of `subscriptions usage`): `owner_id` is the owner at the use, also after the user gave the subscription away.
+        An entry without `own` (a session's) goes by `owner_id`, and one the user holds no longer by the address it
+        carries."""
+        said = entry.get("own")
+        own = said if isinstance(said, bool) else entry["owner_id"] == self.account.user_id
         found = self.get(entry["subscription_id"]) if own else {}
         # the sealed address is opened below, never shown
         shown = {
@@ -1744,15 +1768,19 @@ class OwnNames:
         if own:
             if found:
                 return {**shown, **subaddresses.own_title({"id": entry["subscription_id"], **found})}
-            return {**shown, **subaddresses.missing("gone", str(entry["subscription_id"]))}
+            title = self.carried(entry) if "address" in entry else self.title(str(entry["subscription_id"]))
+            return {**shown, **title}
         if "address" not in entry:
             # an answer without the address of its rows (`subscriptions usage`): the row of the list names it
             return {**foreign_label(shown), **self.title(str(entry["subscription_id"]))}
+        return {**foreign_label(shown), **self.carried(entry)}
+
+    def carried(self, entry: dict[str, Any]) -> dict[str, Any]:
+        """The title by the address the hub returned with `entry`, else the reason it gives."""
         owner = entry.get("owner_id")
-        title = subaddresses.named(
+        return subaddresses.named(
             self.opener, str(entry["subscription_id"]), entry["address"], owner if isinstance(owner, str) else None
         )
-        return {**foreign_label(shown), **title}
 
 
 TITLE_DETAIL = "{title} ({detail})"
@@ -1816,6 +1844,10 @@ def _served_valid(block: dict[str, Any]) -> bool:
     )
 
 
+def _record_and_owner(entry: dict[str, Any]) -> tuple[str, str]:
+    return str(entry["subscription_id"]), str(entry["owner_id"])
+
+
 def session_served(block: object, names: OwnNames) -> dict[str, Any] | None:
     """The hub's `subscriptions` of a session (ADR-103 section 5) as the tool shows it: every subscription that served
     it named (`OwnNames.named`), `now` the one in use now or `none` beside the session's `access` (an API key, the
@@ -1826,10 +1858,11 @@ def session_served(block: object, names: OwnNames) -> dict[str, Any] | None:
     if not isinstance(block, dict) or not _served_valid(block):
         raise unverified("response_invalid")
     current = block.get("current")
-    # the one in use now is among the served ones, which carry its address (ADR-1892 section 6c)
-    carried = {str(item["subscription_id"]): item["address"] for item in block["served"] if "address" in item}
-    if current is not None and "address" not in current and str(current["subscription_id"]) in carried:
-        current = {**current, "address": carried[str(current["subscription_id"])]}
+    # the one in use now is among the served ones, which carry its address (ADR-1892 section 6c); found by its owner as
+    # well, since a record that was transferred during the session has one entry per owner
+    carried = {_record_and_owner(item): item["address"] for item in block["served"] if "address" in item}
+    if current is not None and "address" not in current and _record_and_owner(current) in carried:
+        current = {**current, "address": carried[_record_and_owner(current)]}
     shown = {
         "access": block.get("access"),
         "now": "none" if current is None else names.named({"provider": None, **current}),

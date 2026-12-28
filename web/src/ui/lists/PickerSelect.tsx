@@ -7,11 +7,13 @@
 // never moves the mark to another one: when the marked option is gone, none is marked. The choices stand in the flow
 // of the page, so no card or dialog cuts them off; in a row of filters they lie over what follows (`overlay`), so the
 // fields beside it stay where they are. The label of the field leads to it by `htmlFor` and stands beside it, never
-// around it: a label around it would take in the choices.
+// around it: a label around it would take in the choices. Options of one name carry a number in either form
+// ("Team 1 – no. 2", `choices.ts`), so each of them can be told apart, searched and chosen.
 import '../../core/i18n/lazy/lists';
-import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
-import { matching, PICKER_LIMIT, useChosenText, useMatches, useMatchNote } from './Picker';
+import { type Choices, useChoices } from './choices';
+import { PICKER_LIMIT, useChosenText, useMatchNote } from './Picker';
 
 type Attributes = Readonly<Record<`data-${string}`, string>>;
 
@@ -51,11 +53,12 @@ export interface PickerSelectProps {
   readonly attributes?: Attributes;
 }
 
+const optionKey = (option: PickerOption): string => option.value;
 const optionText = (option: PickerOption): string =>
   option.group === undefined ? option.label : `${option.group} – ${option.label}`;
 
 /** The options of the native select, neighbours of one group together. */
-function nativeOptions(options: readonly PickerOption[]): readonly ReactNode[] {
+function nativeOptions(options: readonly PickerOption[], choices: Choices<PickerOption>): readonly ReactNode[] {
   const parts: { readonly first: PickerOption; readonly items: ReactNode[] }[] = [];
   for (const option of options) {
     if (parts.length === 0 || parts.at(-1)!.first.group !== option.group) parts.push({ first: option, items: [] });
@@ -67,7 +70,7 @@ function nativeOptions(options: readonly PickerOption[]): readonly ReactNode[] {
         title={option.title}
         {...option.attributes}
       >
-        {option.label}
+        {choices.named(option, option.label)}
       </option>,
     );
   }
@@ -83,7 +86,8 @@ function nativeOptions(options: readonly PickerOption[]): readonly ReactNode[] {
 }
 
 export function PickerSelect(props: PickerSelectProps) {
-  if (props.options.length > PICKER_LIMIT) return <SearchedSelect {...props} />;
+  const choices = useChoices(props.options, optionKey, optionText);
+  if (props.options.length > PICKER_LIMIT) return <SearchedSelect {...props} choices={choices} />;
   return (
     <select
       id={props.id}
@@ -98,7 +102,7 @@ export function PickerSelect(props: PickerSelectProps) {
       data-testid={props.testId}
       {...props.attributes}
     >
-      {nativeOptions(props.options)}
+      {nativeOptions(props.options, choices)}
     </select>
   );
 }
@@ -117,8 +121,9 @@ function SearchedSelect({
   autoFocus,
   overlay = false,
   attributes,
-}: PickerSelectProps) {
-  const { t, locale } = useI18n();
+  choices,
+}: PickerSelectProps & { readonly choices: Choices<PickerOption> }) {
+  const { t } = useI18n();
   const base = useId();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -130,20 +135,21 @@ function SearchedSelect({
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const pressed = useRef(false);
-  const matches = useMatches(options, optionText, query);
+  const matches = useMemo(() => choices.find(query), [choices, query]);
   const shown = matches.slice(0, PICKER_LIMIT);
   const note = useMatchNote()(shown.length, matches.length);
   const chosenText = useChosenText();
   const chosen = options.find((option) => option.value === value);
-  const name = chosen === undefined ? '' : optionText(chosen);
+  const nameOf = (option: PickerOption): string => choices.named(option, optionText(option));
+  const name = chosen === undefined ? '' : nameOf(chosen);
   // as wide as its longest option within a bound, like a native select, where the layout leaves the width to it
-  const size = Math.min(40, Math.max(20, ...options.map((option) => optionText(option).length)));
+  const size = Math.min(40, Math.max(20, ...options.map((option) => nameOf(option).length)));
   const marked = shown.findIndex((option) => option.value === active);
   const optionId = (index: number) => `${base}-option-${index}`;
   const show = (text: string) => {
     setQuery(text);
     // a search marks its first match, the open list its chosen option or none (module comment)
-    setActive(text.trim() === '' ? value : (matching(options, optionText, text, locale)[0]?.value ?? null));
+    setActive(text.trim() === '' ? value : (choices.find(text)[0]?.value ?? null));
     setOpen(true);
   };
   const close = () => setOpen(false);
@@ -283,7 +289,7 @@ function SearchedSelect({
                 data-testid={`${testId}.option`}
                 {...option.attributes}
               >
-                {optionText(option)}
+                {nameOf(option)}
               </li>
             ))}
           </ul>
