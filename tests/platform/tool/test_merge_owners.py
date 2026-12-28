@@ -1,7 +1,7 @@
-"""The merge owners in the agent tool (ADR-695, addendum of 2026-12-28): `repo merge-owner list` prints the persons whose
-finished pull requests the hub merges at once, `repo merge-owner set` names one or ends it; the hub's refusals pass
-through, a person that is no UUIDv7 is refused before anything is sent; against the hub double. An answer outside the
-API shape is refused."""
+"""The merge owners in the agent tool (ADR-695, addendum of 2026-12-28): `repo merge-owner list` prints the persons
+whose finished pull requests the hub merges at once, `repo merge-owner set` names one or ends it; the hub's refusals
+pass through, a person that is no UUIDv7 is refused before anything is sent; against the hub double. An answer outside
+the API shape is refused."""
 
 from __future__ import annotations
 

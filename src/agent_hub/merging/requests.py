@@ -79,8 +79,8 @@ COORDINATOR = "coordinator"
 """The origin of a merge the hub's pull request orchestration hands over (ADR-1661 step 4, `agent_hub.prflow.handoff`):
 its assessor reads no link, so the executor checks what a link asks for (`coordinator_hold`)."""
 OWNER = "owner"
-"""The origin of the hub's merge of a finished pull request of a person whose pull requests it merges at once and that no
-task links (`agent_hub.automerge.unlinked`, the owner's decision of 2026-12-28): pinned to the organization's default
+"""The origin of the hub's merge of a finished pull request of a person whose pull requests it merges at once and that
+no task links (`agent_hub.automerge.unlinked`, the owner's decision of 2026-12-28): pinned to the organization's default
 workgroup, which stands for the link (`OWNER_PULL`), at most once per head (`merge_request_owner_head`)."""
 AUTOMATIC = frozenset({"auto_merge", "merge_order", COORDINATOR, OUTSIDE, OWNER})
 LIVE_SHOWN = 500

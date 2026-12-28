@@ -1654,8 +1654,8 @@ SETTLED: dict[Key, tuple[Any, ...]] = {}
 """The links of this process whose last decision was a wait of `HAND_OVER` (`_settle`), with what that decision rested
 on: the state row's `updated_at` and reason, the build time of the kept facts, the head, the person's merge order,
 whether the link is decided by its class, the two holds of `agent_hub.automerge.holds`, whether the pull request comes
-from an admin or an owner (`agent_hub.automerge.owners`) and the setting of the merge (`agent_hub.automerge.mergerules`). Memory only, no statement (ADR-1191); a
-miss decides the link in full."""
+from an admin or an owner (`agent_hub.automerge.owners`) and the setting of the merge
+(`agent_hub.automerge.mergerules`). Memory only, no statement (ADR-1191); a miss decides the link in full."""
 SETTLED_MAX = 20_000
 """The memory bound of the hub process for the remembered waits of `_settled` (`tests/platform/fixed_limits.json`:
 `rate`, the protection of one process): at the bound the memory is emptied, and its links are decided in full again at

@@ -209,8 +209,8 @@ def _feature_cases(repo: Repo) -> Iterator[Case]:
         "feature_of_a_member_light_missing",
         _inputs(repo, branch, base, replace(member, review2="missing", checks="none", light_missing=True)),
     )
-    # the owner's decision of 2026-12-28 (`agent_hub.automerge.owners`): no class, no admin and no protected path hold an
-    # owner's pull request; everything else does
+    # the owner's decision of 2026-12-28 (`agent_hub.automerge.owners`): no class, no admin and no protected path hold
+    # an owner's pull request; everything else does
     owner = feature(repo, change_class="none", protected=True, from_owner=True)
     yield Case("feature_of_an_owner_protected_path", _inputs(repo, branch, base, owner))
     yield Case("feature_of_an_owner_account", _inputs(repo, branch, base, replace(owner, from_admin=False)))

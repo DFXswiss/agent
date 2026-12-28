@@ -32,7 +32,8 @@ TASK: LiteralString = (
     " WHERE tk.id = by.task_id AND om.org_id = p.org_id AND om.kind = 'user' AND om.role = 'admin'"
     " AND om.removed_seq IS NULL)"
 )
-"""The task of the row `by` belongs to an admin of the organization of `p` (`agent_hub.automerge.owners` reads it too)."""
+"""The task of the row `by` belongs to an admin of the organization of `p` (`agent_hub.automerge.owners` reads it
+too)."""
 CORE: LiteralString = (
     "(SELECT COALESCE(bool_and(" + TASK + "), false) FROM hub.core_pull_task by"
     " WHERE by.repo_id = p.repo_id AND by.number = p.number AND by.role = 'created')"

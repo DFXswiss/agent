@@ -1,7 +1,7 @@
-"""Whose finished pull requests the hub merges at once (the owner's decision of 2026-12-28, ADR-695, addendum of the same
-day, which quotes it): the hub merges at once whatever meets the conditions of a merge, and the pull requests the owner
-opened, or a task they started opened, without any further hold unless they said otherwise; workflows, CI rules and
-the guard's configuration make no difference for what comes from them.
+"""Whose finished pull requests the hub merges at once (the owner's decision of 2026-12-28, ADR-695, addendum of the
+same day, which quotes it): the hub merges at once whatever meets the conditions of a merge, and the pull requests the
+owner opened, or a task they started opened, without any further hold unless they said otherwise; workflows, CI rules
+and the guard's configuration make no difference for what comes from them.
 
 **Who** is a setting of the organization, never a constant (CONTRIBUTING.md, "A rule about a repository, branch or
 person is a setting"): `hub.org_merge_owner`, one row per person, ended but never deleted (E-66). A row counts only
@@ -126,9 +126,7 @@ _ADMIN: LiteralString = (
     "SELECT EXISTS (SELECT 1 FROM hub.org_member WHERE org_id = %s AND principal_id = %s AND kind = 'user'"
     " AND role = 'admin' AND removed_seq IS NULL)"
 )
-_FIRST: LiteralString = (
-    "INSERT INTO hub.org_merge_owner (org_id, person_id, set_by, set_at) VALUES (%s, %s, %s, %s)"
-)
+_FIRST: LiteralString = "INSERT INTO hub.org_merge_owner (org_id, person_id, set_by, set_at) VALUES (%s, %s, %s, %s)"
 _START: LiteralString = (
     "UPDATE hub.org_merge_owner SET set_by = %s, set_at = %s, ended_at = NULL WHERE org_id = %s AND person_id = %s"
 )

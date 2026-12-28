@@ -202,7 +202,8 @@ def test_a_named_member_merges_nothing(checkpoints: Checkpoints) -> None:
 
 
 @pytest.mark.parametrize(
-    "held", ["off", "frozen", "conflict", "review2", "review2_missing", "checks", "changes_requested", "fork", "release"]
+    "held",
+    ["off", "frozen", "conflict", "review2", "review2_missing", "checks", "changes_requested", "fork", "release"],
 )
 def test_everything_else_still_holds_the_merge(checkpoints: Checkpoints, held: str) -> None:
     changes: dict[str, dict[str, Any]] = {
@@ -285,16 +286,15 @@ def authored(checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], case
     )
     if case == "shared":
         desk.execute(
-            "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at) VALUES (%s, %s, now(), now())",
+            "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at)"
+            " VALUES (%s, %s, now(), now())",
             checkpoints.scene.writer.id,
             ACCOUNT,
         )
     named(checkpoints, admin)
 
 
-@pytest.mark.parametrize(
-    ("case", "merged"), [("confirmed", 1), ("unconfirmed", 0), ("shared", 0), ("members task", 0)]
-)
+@pytest.mark.parametrize(("case", "merged"), [("confirmed", 1), ("unconfirmed", 0), ("shared", 0), ("members task", 0)])
 def test_an_owners_own_account_counts_only_confirmed_alone_and_without_a_task(
     checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], case: str, merged: int
 ) -> None:
@@ -404,7 +404,8 @@ def test_the_setting_is_read_by_a_member_and_changed_by_an_admin(checkpoints: Ch
     )
     assert put(checkpoints, scene_.admin.id, True)[0] == 200  # unchanged: nothing written
     status, ended = put(checkpoints, scene_.admin.id, False)
-    assert (status, ended["owners"][0]["merges"], ended["owners"][0]["counts"], ended["total"]) == (200, False, False, 1)
+    [row] = ended["owners"]
+    assert (status, row["merges"], row["counts"], ended["total"]) == (200, False, False, 1)
     rows = desk.rows(
         "SELECT detail ->> 'before_merges', detail ->> 'merges' FROM hub.audit WHERE action = %s ORDER BY seq",
         owners.AUDIT,

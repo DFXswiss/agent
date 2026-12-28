@@ -68,7 +68,9 @@ _TOLD_LOCK = threading.Lock()
 WHOSE: LiteralString = (
     "NOT EXISTS (SELECT 1 FROM hub.merge_request m WHERE m.org_id = p.org_id AND m.repo = lower(p.full_name)"
     " AND m.number = p.number AND m.head_sha = p.head_sha)"
-    " AND " + owners.CORE + " AND NOT EXISTS (SELECT 1 FROM "
+    " AND "
+    + owners.CORE
+    + " AND NOT EXISTS (SELECT 1 FROM "
     + merge_requests.OPEN_LINK.format(repo="p.repo_id", number="p.number")
     + ")"
 )
@@ -195,17 +197,15 @@ def _decide_one(connection: Connection, repo_id: UUID, number: int, now: datetim
     row = tuple(found)
     (_org, _wg, repo, base, head, _pull, built_head, facts, checks_read, failure, built_at, source_at, changed_at,
      reader, read_error, read_failure, checks, enabled, account, off, linked, asked, owned) = row[:23]  # fmt: skip
-    if owned is not True or linked or asked:
-        return False  # a link decides it, or the head was asked for already, or it is no owner's (any more)
     records = review_columns.records()
     read = (head, built_head, facts, failure, built_at, source_at, changed_at, reader, read_error, read_failure)
-    if not hubfacts.decidable(read, now, records=records):
-        return False  # the reader builds fresh facts of the head first
-    if off:
-        _told(connection, row, number, "off", now)
+    if owned is not True or linked or asked or not hubfacts.decidable(read, now, records=records):
+        # a link decides it, the head was asked for already, it is no owner's (any more), or the reader builds fresh
+        # facts of the head first
         return False
-    if released(str(base)):
-        _told(connection, row, number, "release_base", now)
+    held = "off" if off else "release_base" if released(str(base)) else None
+    if held is not None:
+        _told(connection, row, number, held, now)
         return False
     kept = hubfacts.Kept(
         repo_id,

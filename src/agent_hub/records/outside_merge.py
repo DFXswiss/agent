@@ -243,6 +243,8 @@ def _owned(row: Any) -> bool:
     """The row of `ROW` names a pull request of a person whose pull requests the hub merges at once; a shorter row (of
     a caller that reads no such column) names none."""
     return len(row) > OWNED and row[OWNED] is True
+
+
 CANDIDATES: LiteralString = (
     "SELECT id FROM hub.pull_record_pull WHERE merge_head IS NOT NULL AND merge_failure IS NULL AND state = 'open'"
     " AND merge_built_at >= %(fresh)s AND merge_head = head_sha AND merge_asked IS DISTINCT FROM head_sha"
