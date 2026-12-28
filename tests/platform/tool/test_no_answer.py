@@ -131,6 +131,19 @@ def test_each_failure_of_the_transport_has_its_code(
     assert anonymous("http://hub.example", method, body) == code
 
 
+@pytest.mark.parametrize("status", [200, 502])
+def test_an_answer_that_is_no_json_is_an_answer(monkeypatch: pytest.MonkeyPatch, status: int) -> None:
+    """An answer in time is refused for its form, never named late or unreachable."""
+    monkeypatch.setattr(httpx.Client, "request", lambda *_args, **_kwargs: httpx.Response(status, content=b"<html>"))
+    with pytest.raises(PlatformError) as failed:
+        anon_request("http://hub.example", "GET", "/v1/x")
+    assert (failed.value.code, failed.value.fields) == (
+        "hub_refused",
+        {"reason": "response_invalid", "status": status},
+    )
+    assert not unanswered(failed.value)
+
+
 def test_a_deadline_before_the_request_went_out_is_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(relay, "transport", lambda: Failing(None))
     impatient(monkeypatch, deadlines={"control": 0.05})
