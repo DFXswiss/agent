@@ -47,7 +47,7 @@ The order of the steps is today's process of the harness rules, moved unchanged 
    job `rerun`, waits as long for that re-run and then orders the fix (`_hub_retries`).
 
 With the light checks on push of ADR-1478 (`Facts.light`, the switch `coordinator_light_on_push`): the first job
-`review_1` of a head names the dispatch of its light checks, so they run in parallel with Review 1; a red check of the
+`review_1` of a head names the dispatch of its light checks, after a Review 1 without a defect; a red check of the
 head before Review 2 ends the wait for the reviews (`_red`) - while Review 1 has no record yet, its fix job names run 1,
 and the session ends its review subagent, which the hub cannot stop. Only the head's first `review_1` job names the
 light checks (`State.lit`), and a review whose subagent a `rerun` or `fix_checks` job left running is waited for again
