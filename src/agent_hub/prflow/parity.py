@@ -986,8 +986,8 @@ def _undecided(history: History, intent: Intent, free: Sequence[Fact], end: date
     state = _begun(history, intent)
     if state.unknown is not None and any(at < intent.at for at, _ in free):
         return state.unknown
-    # given before the planner had a pass to order it in an earlier stay, or while it had no assessment of the head until
-    # that stay ended: it saw the state only in this one, and orders once a head
+    # given before the planner had a pass to order it in an earlier stay, or while it had no assessment of the head
+    # until that stay ended: it saw the state only in this one, and orders once a head
     name = _attempt(history, intent.kind, intent.head, intent.at)
     retried = intent.kind == "fix_checks" and name != HEAVY_ROWS
     due = max(_waited(_retries(history, intent.head, intent.at)), default=EVER) if retried else EVER
@@ -1401,7 +1401,7 @@ def _rerun(
     history: History, intent: Intent, runs: Sequence[Run], free: Sequence[Run]
 ) -> tuple[tuple[str, str], list[Run]]:
     """The result of a re-run and the attempts among `free` that stand for it. It asks for a further attempt of every
-    run of the pull request's own then (`Run.rerunnable_by`) whose first one was red when it was recorded, or still went then
+    run of the pull request's own then (`Run.rerunnable_by`) whose first one was red when it was recorded, or still went
     and ended red (`runs.rerun`, `runs.going`). The mirror keeps the end of an attempt, never its beginning, so one that
     ended after the pull request had left the head proves nothing; a run without a further attempt was surely missed,
     whatever the others show."""

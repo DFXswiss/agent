@@ -318,6 +318,7 @@ def _runs(
     pull: tuple[int, Sequence[Any] | None],
     heads: Sequence[str],
     files: list[str],
+    *,
     intents: Iterable[parity.Intent],
 ) -> tuple[parity.Run, ...]:
     """The light runs of the heads but those that name other pull requests alone, each with what the hub's writes may do
@@ -439,7 +440,7 @@ def read(
         events = _all(connection, MIRRORED, (mirror[0], number, mirror[1]))
         actors = tuple((row[1] == "converted_to_draft", row[2], row[3]) for row in events if row[1] is not None)
         branch = events[0][4:6] if events else None
-        runs = _runs(connection, mirror, (number, branch), sorted(heads), files, intents) if files else ()
+        runs = _runs(connection, mirror, (number, branch), sorted(heads), files, intents=intents) if files else ()
     merged = _all(connection, MERGED, (repo.org_id, repo.full_name.lower(), number))
     history = parity.History(
         head=str(head),
