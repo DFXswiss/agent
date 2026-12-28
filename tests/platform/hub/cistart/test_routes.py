@@ -360,8 +360,8 @@ def test_the_hub_s_own_starts_take_only_the_places_the_members_leave(checkpoints
 
 def test_the_hub_s_own_starts_beyond_the_page_take_turns(checkpoints: Checkpoints) -> None:
     """One more of the hub's own starts waits than the page holds and no controller takes any. The page keeps its starts
-    for `TURN_S`, and the next turns show the one it left out. Red on the old state: the ten oldest stayed on the page
-    until they expired."""
+    for `TURN_S`, and the next turns show the one it left out. Every page is oldest first, also one that goes around
+    the end. Red on the old states: the ten oldest stayed on the page until they expired; the newest came first."""
     writer, desk, clock = checkpoints.scene.writer, checkpoints.outbox.desk, checkpoints.outbox.hub.clock
     made = []
     for number in range(60, 60 + store.DEVICE_SHOWN // 2 + 1):
@@ -369,6 +369,7 @@ def test_the_hub_s_own_starts_beyond_the_page_take_turns(checkpoints: Checkpoint
         status, body = ask(checkpoints, writer, number)
         assert status == 200, body
         made.append(body["id"])
+        clock.advance(1)
     desk.execute("UPDATE hub.ci_start SET actor_id = NULL WHERE id = ANY(%s::uuid[])", made)
 
     def shown() -> list[str]:
@@ -379,8 +380,13 @@ def test_the_hub_s_own_starts_beyond_the_page_take_turns(checkpoints: Checkpoint
     clock.advance(store.TURN_S - clock().timestamp() % store.TURN_S)  # the start of a turn
     first = shown()
     assert (len(first), shown()) == (store.DEVICE_SHOWN // 2, first)
-    clock.advance(store.TURN_S)
-    assert set(first) | set(shown()) == set(made)
+    seen = set(first)
+    for _turn in range(3):  # only two of the places a page can begin at do not go around the end
+        clock.advance(store.TURN_S)
+        page = shown()
+        assert page == [start for start in made if start in page]
+        seen.update(page)
+    assert seen == set(made)
 
 
 def test_the_starts_of_a_pull_request_are_paged_newest_first(checkpoints: Checkpoints) -> None:
