@@ -1434,6 +1434,34 @@ def _stands_in(notice: database_notice.Judged, workflows: tuple[str, ...], runs:
     return all(run["path"] != notice.check.path for run in runs)
 
 
+def _lifecycle_judged(
+    notice: database_notice.Judged | None,
+    config: Mapping[str, Any],
+    base_ref: str,
+    pull: Mapping[str, Any],
+    lifecycle: tuple[tuple[str, ...], tuple[str, ...]],
+    runs: list[dict[str, Any]] | None,
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The required workflows and checks of the lifecycle (`lifecycle`), without the workflow of a control check the
+    hub judged while its judgement stands in for the missing run (`_stands_in`), passed or failed."""
+    if notice is None or not _stands_in(notice, lifecycle[0], runs):
+        return lifecycle
+    return checks.required_lifecycle(database_notice.lifted(config, notice.check.path), base_ref, _labels(pull))
+
+
+def _with_platform(
+    facts: dict[str, Any], repo: str, statuses: list[dict[str, Any]] | None, notice: database_notice.Judged | None
+) -> dict[str, Any]:
+    """The facts with what the hub says of a repository whose light checks the platform runs or whose control check it
+    judges (module docstring): the missing aggregate (`_aggregate_missing`, from the head's own `statuses` when the
+    lists read) and a failed judgement (`_notice_failed`)."""
+    if _without_aggregate(repo, statuses):
+        _aggregate_missing(facts)
+    if notice is not None and not notice.ok:
+        _notice_failed(facts, notice)
+    return facts
+
+
 def _without_aggregate(repo: str, statuses: list[dict[str, Any]] | None) -> bool:
     """A head of a repository whose light checks the platform runs itself (`light.PLATFORM`) without the aggregate
     status of the CI controller (`light.STATUS`): its light checks have not begun, or posted only a part (module
@@ -1531,10 +1559,7 @@ async def _check_facts(
                 runs = [run for sha in shas for run in await workflow_runs(read, repo, sha, number)]
             except GitHubAppError as error:
                 _swallow(error)
-        if notice is not None and _stands_in(notice, workflows, runs):
-            # the judgement counts as the run of its workflow and of its checks, passed or failed
-            lifted = database_notice.lifted(config, notice.check.path)
-            workflows, names = checks.required_lifecycle(lifted, base_ref, _labels(pull))
+        workflows, names = _lifecycle_judged(notice, config, base_ref, pull, (workflows, names), runs)
         judged = await heavyrows.state(
             read, repo, pull, head, head_runs=head_lists[0] if head_lists else None, runs=runs
         )
@@ -1580,9 +1605,8 @@ async def _check_facts(
             if both is not None and _github_merge(repo, base_ref, pull)
             else {}
         ),
+        **({LIGHT_UNREAD: True} if unread else {}),
     }
-    if unread:
-        facts[LIGHT_UNREAD] = True
     if triage and head_lists is not None and merge_lists is not None:
         facts["triage"] = await coordinator_checks.triage(
             read, repo, head, head_runs=head_lists[0], merge_runs=merge_lists[0],
@@ -1590,12 +1614,11 @@ async def _check_facts(
             verdicts=verdicts, ran=verdicts | {MIGRATIONS},
             ignored=ignored, lifecycle=required_workflows, names=names,
         )  # fmt: skip
-    if both is not None and head_lists is not None and _without_aggregate(repo, head_lists[1]):
-        _aggregate_missing(facts)
-    if notice is not None and not notice.ok:
-        _notice_failed(facts, notice)
-    merged = None if other == head or merge_lists is None else (other.lower(), merge_lists[0], merge_lists[1])
-    return facts, Checked(both is not None, merged)
+    statuses = None if both is None or head_lists is None else head_lists[1]  # the head's own, as `both` read them
+    return _with_platform(facts, repo, statuses, notice), Checked(
+        both is not None,
+        None if other == head or merge_lists is None else (other.lower(), merge_lists[0], merge_lists[1]),
+    )
 
 
 def _changes_by(raws: Iterable[Any]) -> dict[str, Any]:
@@ -1777,15 +1800,14 @@ def _head_release(pull: Mapping[str, Any], repo: str) -> bool:
 
 
 async def _gate_holds(
-    rules: Mapping[str, Any], read: Any, repo: str, number: int, head: str, *, facts: dict[str, Any],
-    notice: database_notice.Judged | None = None,
+    rules: Mapping[str, Any], read: Any, repo: str, number: int, head: str, *, facts: dict[str, Any]
 ) -> None:  # fmt: skip
     """`checks` - and `checks` of the fact `triage` where the build wrote it - are `failure` where auto-merge's gate
     rules hold the head (`build`), also while a check of it runs: `checks.RUNNING` tells such a head from one nothing
     turns green. While the rows of the heavy runs are not green (`checks.LIGHT_ALONE`), the gate is red for them
     already, so that fact and `triage`, which both leave them out, follow the light-check rule alone. The light-check
-    rule gets the workflow of a control check the hub judged (`notice`) only where there is one (`_named`), so a rule
-    of another form (a test's) is asked as before."""
+    rule gets the workflow of the control check the hub judges in the repository (`database_notice.CHECKS`) only where
+    there is one, so a rule of another form (a test's) is asked as before."""
     login = MERGE_GATE.get(repo.lower())
     if login is None:
         # a repository the hub does not gate (`MERGE_GATE`): the gate holds nothing, as on a device without `merge_gate`
@@ -1794,7 +1816,8 @@ async def _gate_holds(
         # a gated repository: the merge executor assesses these facts, so a head the gate holds is never merged (WP-29a)
         passes = await rules["gate"].gate_passes(read, repo, number, head, gated=True, login=login)
     # the light-check rule holds the merge as `github.merge` would
-    judged: dict[str, str] = {} if notice is None else {"judged": notice.check.path}
+    check = database_notice.CHECKS.get(repo.lower())
+    judged: dict[str, str] = {} if check is None else {"judged": check.path}
     light = await rules["gate"].light_passes(read, repo, number, head, named=repo.lower() in NAMED_LIGHT, **judged)
     alone = facts.get(checks.LIGHT_ALONE)
     if not (passes and light):
@@ -1994,15 +2017,15 @@ async def build(
     facts[REVIEW2_MODEL_READ] = model_read
     facts["guard"], guard_source = await rules["policy"].guard_of(read, repo, head, base_ref)
     verdicts = rules["policy"].own_verdicts(base_ref)
-    # the control check the hub judges itself, from the text and the files of this very build (ADR-3826)
-    notice = database_notice.judge(repo, base_ref=base_ref, body=pull.get("body"), files=files)
     found, checked = await _check_facts(
         read, rules, repo, number, pull=pull, config=config, head=head, base_ref=base_ref, verdicts=verdicts,
-        triage=triage, files=files, notice=notice,
+        triage=triage, files=files,
+        # the control check the hub judges itself, from the text and the files of this very build (ADR-3826)
+        notice=database_notice.judge(repo, base_ref=base_ref, body=pull.get("body"), files=files),
     )  # fmt: skip
     light_missing, red = found.pop("light_missing"), found.pop("red_checks")
     facts.update(found)
-    await _gate_holds(rules, read, repo, number, head, facts=facts, notice=notice)
+    await _gate_holds(rules, read, repo, number, head, facts=facts)
     # only named for a fallback, `finding_classes` or `records_decide`, so a guard of another form (a test's) is asked
     # as before
     guarded = await rules["guard"].guarded(

@@ -765,7 +765,7 @@ def test_another_repository_has_no_judgement() -> None:
 
 def test_the_lifecycle_without_the_judged_workflow() -> None:
     path = database_notice.CHECKS["dfxswiss/backend"].path
-    config = {
+    config: dict[str, Any] = {
         "repo": "DFXswiss/backend",
         "lifecycle": {
             "required_workflows": [".github/workflows/api-pr.yaml", path],

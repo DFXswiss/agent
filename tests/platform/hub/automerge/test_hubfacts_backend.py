@@ -179,7 +179,7 @@ def test_a_migration_without_the_line_is_a_failed_check(rules: BackendRules, lif
     ids=["migration with the line", "cut list", "cut list with the line", "no migration", "base staging"],
 )
 def test_the_judgement_follows_the_text_and_the_files(
-    rules: BackendRules, body: str, files: list[str], changed: int | None, base: str, state: str
+    rules: BackendRules, *, body: str, files: list[str], changed: int | None, base: str, state: str
 ) -> None:
     read = backend(body=body, files=files)
     found = read.pulls[0]
@@ -298,5 +298,4 @@ def test_the_light_check_rule_lets_the_judgement_stand_in_for_a_missing_run(
     status = runs[0]["status"] if runs else "completed"
     check_runs = [{"id": 31, "name": NOTICE.name, "status": status, "conclusion": conclusion}] if runs else []
     read: Any = gate_world(runs, check_runs)
-    named = {} if judged is None else {"judged": judged}
-    assert asyncio.run(gate.light_passes(read, REPO, NUMBER, HEAD, **named)) is passes
+    assert asyncio.run(gate.light_passes(read, REPO, NUMBER, HEAD, judged=judged)) is passes

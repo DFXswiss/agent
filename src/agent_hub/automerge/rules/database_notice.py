@@ -126,39 +126,46 @@ _MARKS = frozenset("-*+>")
 _DIGITS = frozenset("0123456789")
 
 
+_AFTER = ("t", 0)
+"""The state after a mark of a unit: its `\\s*`, from which the next unit or the final spaces may begin."""
+
+
+def _prefix_step(state: tuple[str, int], char: str) -> tuple[str, int] | None:
+    """The state of `_container_prefix` after one more character, None where the prefix cannot go on: ("u", k) k
+    leading whitespace of a unit, ("d", j) j digits of a number, `_AFTER`, ("f", k) k final spaces."""
+    kind, count = state
+    found: tuple[str, int] | None = None
+    if kind == "t":
+        found = _AFTER if char in WS else None
+    elif kind == "u":
+        if char in WS and count < 3:
+            found = ("u", count + 1)
+        elif char in _MARKS:
+            found = _AFTER
+        elif char in _DIGITS:
+            found = ("d", 1)
+    elif kind == "d":
+        if char in _DIGITS and count < 9:
+            found = ("d", count + 1)
+        elif char in ".)":
+            found = _AFTER
+    elif char == " " and count < 3:
+        found = ("f", count + 1)
+    return found
+
+
 def _container_prefix(text: str) -> bool:
     """Whether all of `text` matches `(?:\\s{0,3}(?:[-*+]|\\d{1,9}[.)]|>)\\s*)*?( {0,3})` of `fenceMarker`, as a set of
     states read once per character (the regular expression may backtrack exponentially in Python)."""
-    # states: ("u", k) k leading spaces of a unit, ("d", j) j digits, "t" after a mark, ("f", k) k final spaces
-    states: set[Any] = {("u", 0), ("f", 0)}
+    states: set[tuple[str, int]] = {("u", 0), ("f", 0)}
     for char in text:
-        found: set[Any] = set()
-        for state in states:
-            if state == "t":
-                if char in WS:
-                    found.add("t")
-                continue
-            kind, count = state
-            if kind == "u":
-                if char in WS and count < 3:
-                    found.add(("u", count + 1))
-                elif char in _MARKS:
-                    found.add("t")
-                elif char in _DIGITS:
-                    found.add(("d", 1))
-            elif kind == "d":
-                if char in _DIGITS and count < 9:
-                    found.add(("d", count + 1))
-                elif char in ".)":
-                    found.add("t")
-            elif char == " " and count < 3:
-                found.add(("f", count + 1))
-        if "t" in found:  # a finished unit may start the next one or the final spaces
+        found = {step for state in states if (step := _prefix_step(state, char)) is not None}
+        if _AFTER in found:  # a finished unit may start the next one or the final spaces
             found |= {("u", 0), ("f", 0)}
         if not found:
             return False
         states = found
-    return any(state != "t" and state[0] == "f" for state in states)
+    return any(kind == "f" for kind, _count in states)
 
 
 @dataclass(frozen=True)
