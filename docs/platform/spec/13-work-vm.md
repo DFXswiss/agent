@@ -1441,7 +1441,8 @@ machine-id at first boot (cloud-init new instance-id).
   `workvm_status` answers `unavailable` when the job list could not be read from the device, never an empty list.
   `workvm_output` and `workvm_kill` of a job whose VM ended there answer `not_found` and say that its end is not known.
   So do they for a command whose start got no answer: the runner follows it from before the start is sent, until the VM names the job, does not know it when asked 180 s after the start or later, or ends.
-  Its device refuses a start whose VM was not ready within 60 s after the call reached it.
+  Its device refuses a start that did not reach its ready VM within 60 s after the call came, counted from before the call's files were opened there.
+  From then on the start has 60 s at most, with its wait for a process of the device, so no command starts after its session's device has forgotten it.
   The live picture of a browser, the SSH agent connection of a job and the connection of a person to the browser's screen reach a placed VM over the same stream as the calls (`PlacedShell.spawn`), and so do the files of `browser_upload`.
   While one of them runs or starts, the target counts the VM as in use, looked up again under the VM's lock before an idle stop, and the idle time counts from its end; it ends with its stream or its placement and is not started again by itself.
   One that does not start is answered like one that does not start on one device.

@@ -285,12 +285,13 @@ LIMA_REASON_LIMIT = 200
 START_TIMEOUT = 30.0
 START_WITHIN = START_TIMEOUT + remote.MARGIN
 """How long a start sent to another device is waited for, in seconds: its own time and the margin of its stream. The
-device refuses one whose VM was not ready within as long after it arrived (`placed_target.PlacedTarget._shell`)."""
+device refuses one that did not reach its ready VM within as long after it arrived
+(`placed_target.PlacedTarget._shell`)."""
 START_SETTLED = timedelta(seconds=3 * START_WITHIN)
 """After this time a start sent to another device counts as one that takes effect no more (`Run.unsure_until`). It
-arrives there within `START_WITHIN` or never, its VM is ready within as long again or it is refused, and its command
-ends within `START_TIMEOUT`. The rest is a margin, no proof: a `limactl` that was cut off does not say when the helper
-in the VM ended."""
+arrives there within `START_WITHIN` or never, it reaches its ready VM within as long again or it is refused, and its
+command ends within as long once more, `START_TIMEOUT` after its process started. The rest is a margin, no proof: a
+`limactl` that was cut off does not say when the helper in the VM ended."""
 SILENT_HUB_S = 4.0
 """How long a start this device cannot take waits for a hub that does not answer (`WorkVms._hub_time`), in seconds: a
 poll without an answer ends then, and none begins that would have no time left. Then the device names its own reason."""

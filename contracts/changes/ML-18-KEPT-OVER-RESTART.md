@@ -14,6 +14,9 @@ Spec: `docs/platform/spec/13-work-vm.md` section 12.2d, `docs/platform/spec/03-a
   Listed `stopped` the disk stays, listed `running` a VM that ran at the restart ends with `restart` as before, and not listed it goes.
 - A refusal of a report ends a placement only as `not_found`.
   Until now every refusal but 429 did, so one 401 or 403 during a resume deleted the kept disk.
+- A placement that was stopped before the hub confirmed `started` keeps the time of its VM's own stop, so a resume that fails never renews the keep time of the disk; a later `kept_until` of the hub's list still moves it on.
+- The 60 s after which the target refuses a start of a job count from the arrival of the call, before its files are opened, and the start itself then has 60 s at most.
+  The limits are those of before.
 - **Deploy order: the hub first, then the runners.**
   A hub of before refuses `stopped` with 400: the disk stays on the target until the lease ran out and the placement is listed no more.
   The switch `work_vm_anywhere` goes on only after both run everywhere.

@@ -446,6 +446,47 @@ def test_a_resume_that_fails_leaves_the_keep_time_as_it_was(
     world.run(body)
 
 
+@pytest.mark.parametrize("resumed", [True, False], ids=["resume", "first-start"])
+def test_a_vm_that_stopped_before_the_hub_refused_its_start_keeps_the_time_of_its_stop(
+    world: World, resumed: bool
+) -> None:
+    """The VM stops here while its report `started` is on the way, and the hub answers `stopped`: it never confirmed
+    that the VM ran. Without the hub the disk goes at the end of its last stop, for a resume of the one before it."""
+
+    async def body(vms: WorkVms) -> None:
+        reports = Reports()
+        keep = timedelta(seconds=vms.deps.settings.keep_stopped_seconds)
+        if resumed:
+            target, _vm = await stopped(vms, reports)
+            end = world.now + keep
+            world.now = end - timedelta(seconds=60)
+            listed = {**kept("placed", FIRST), "kept_until": format_time(end)}
+        else:
+            vms.reconciled = True
+            target, end, listed = carrier(vms, reports), world.now + keep, order()
+        reports.script["started"] = ["stopped"]
+        post = reports.post
+
+        async def stops_first(path: str, body: Any) -> Any:
+            if body["event"] == "started":
+                (vm,) = await records.live(vms.deps.db)
+                assert await vms.stop(vm, reason="failed")
+                world.now += timedelta(seconds=10)
+            return await post(path, body)
+
+        target.post = stops_first
+        await told(target, listed)
+        (vm,) = await records.live(vms.deps.db)
+        assert (vm.state, vm.stopped_at, target.kept) == ("stopped", end - keep, {PLACEMENT})
+        world.now = end - timedelta(seconds=1)
+        assert await vms.idle_pass() == []
+        world.now = end
+        assert await vms.idle_pass() == [vm.id]
+        assert world.instances == {}
+
+    world.run(body)
+
+
 def test_a_start_whose_end_was_not_confirmed_renews_no_keep_time(world: World) -> None:
     """The start failed and Lima could not end the VM; the slot pass finds it ended later."""
 
