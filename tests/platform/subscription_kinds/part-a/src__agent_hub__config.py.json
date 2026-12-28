@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_hub/config.py",
+  "why": "The model catalog has its own defaults for the first program.",
+  "found": {
+    "term": 6
+  }
+}

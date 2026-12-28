@@ -130,6 +130,7 @@ async function world(on: boolean, options: { member?: boolean; unnamed?: boolean
   if (!options.unnamed)
     putEvents(t.store, t.org, [event(1, { kind: 'wg.profile', wg: t.wg, author: t.me.id }, { name: 'Default' })]);
   t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [], next_before: null }));
+  t.client.on(`GET /v1/orgs/${t.org}/tasks`, () => ({ tasks: [], next_before: null, total: 0 }));
   t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [{}] }));
   // the reader's waiting tasks (Home's card "Waiting for you" and the badge of Home) are 4; every other list is empty
   t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, (_body, target) => {
@@ -716,32 +717,16 @@ describe('the numbers of a situation on its sub-page', () => {
     expect(link).not.toHaveAttribute('data-total');
   };
 
-  it('lead an operator to the list as well while the list the figures wait for cannot be read', async () => {
+  it("lead an operator to the list with the hub's number although the list itself cannot be read", async () => {
     const t = await world(true);
     await operatorOf(t);
+    own(t, 2);
     t.client.on(LIST, unavailable);
     mount(t, `/o/${t.org}/situation?show=decision`);
-    await screen.findByTestId('home.situation.subscriptions');
-    plain();
-    // the figures were never asked for: only the failed list says that their number is not known
-    expect(t.client.of(FIGURES)).toHaveLength(0);
-    // the list is there again: the way stays until the figures answer, and also when they fail
-    let fail: () => void = () => undefined;
-    t.client.on(LIST, () => ({ subscriptions: [] }));
-    t.client.on(FIGURES, () => new Promise((_, reject) => (fail = () => reject(new HubError('unavailable', 503)))));
-    signal(t, 1);
-    // asked for with the rows the list names and again with its opened records: only the newest answer counts
-    await waitFor(() => expect(t.client.of(FIGURES)).toHaveLength(2));
-    plain();
-    await act(async () => fail());
-    plain();
-    own(t, 2);
-    signal(t, 2);
+    // the figures wait for no list and send no name
     await waitFor(() => expect(screen.getByTestId('home.situation.subscriptions')).toHaveAttribute('data-total', '2'));
-    // a later list fails: the number of before counts nothing any more
-    t.client.on(LIST, unavailable);
-    signal(t, 3);
-    await waitFor(plain);
+    for (const { target } of t.client.of(FIGURES))
+      expect(new URLSearchParams(target.split('?')[1]).has('names')).toBe(false);
   });
 
   it('lead to the list after a failed refresh, whatever number an earlier read named', async () => {

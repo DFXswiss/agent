@@ -200,7 +200,7 @@ Section 6c replaces the event `subscription.address` of this section and everyth
   A row of the reason `outside` says "Address not stored (pool subscription {id}) – the operator is no member of this organization, so its address cannot be stored here."
   The second program's login says "Address not stored (subscription {id}, {label} login)."
   The steps this section names for these reasons hold again only once addresses are stored again.
-  The reasons `none`, `unverifiable`, `unloaded` and `file` keep their step.
+  The reasons `none`, `unverifiable` and `unloaded` keep their step (the reason `file` ended with the token files on 2026-12-27, ADR-538 section 5a).
 - The hub checks the writer when it receives the event (Review 1 of the pull request, decision of 2026-12-23; `agent_hub.events.addresses`, check 6b of `agent_hub.events.store`, for every way into `hub.event`).
   The kind matrix says `org_member`, so a person who shares a record needs no admin; the hub narrows that to an author who may open the record its `ref` names in `hub.credential`:
   an active admin of the event's organization for a record that organization owns;
@@ -282,11 +282,15 @@ The design of this amendment (the task's decision of 2026-12-23 for #2312, settl
 - Existing records get their addresses once: an admin runs `agent-platform subscriptions addresses --org <org_id>` for the organization's records (or opens "My subscriptions"); a person's own records are filled by the person's client on the next visit or by `agent-platform subscriptions addresses`.
   The central executor is no writer in this change: renewals keep the addresses, and an organization's records are written by its admins' clients.
 - The reasons a row names, each with the subscription's ID and a repair that works, in German, English and the agent tool (`subscriptions.address.missing.*`, `agent_platform/subaddresses.MISSING`): the hub's `admins`, `owner`, `admins_login`, `owner_login`, `outside`.
-  The reader adds `unopened` (a sealed address that does not open with the key), `unloaded` (an answer without the address, or a key of the organization the reader does not hold), `none`, `unverifiable`, `program`, `file` (a token file) and `gone` (no longer in the reader's list).
+  The reader adds `unopened` (a sealed address that does not open with the key), `unloaded` (an answer without the address, or a key of the organization the reader does not hold), `none`, `unverifiable`, `program` and `gone` (no longer in the reader's list); until 2026-12-27 also `file` (a token file).
   The agent tool names its own command where the page names a visit or a reload.
   The hub also names `absent`: the record's verified login names no address, for example a setup token, and the owner's next login with the account's login stores one.
   The hub decides the reason over the organizations the record's owner may write for: an address stored while a pool's owner was a member of an organization the owner left is never shown there, and the row says `outside`, also while another operator is a member.
   Such a row's step is a support request naming the ID, so that the owning operator becomes a member, because only that operator opens the record.
+  A served subscription of a session keeps the owner at the use after a transfer, but its reason goes by the present holder, who is the one to store an address (decision of 2026-12-28, Review 1 of #3606): `admins` when the session's organization holds it now, `owner` when an active member of it does, each with its form after a login.
+  Any other holder - another organization, a person outside - gives `outside`, whose sentence says only that the subscription belongs to nobody in this organization; the answer never names the present holder, and no new reason is added, because an older client reads an unknown one as `unloaded`.
+  An address stored for the session's organization before the transfer stays readable there until a login with a new account clears it: its readers saw it before.
+  The agent tool names an organization in an admin's step only when it holds the subscription: the session's organization for `admins` and `admins_login`, and for `unopened` the owner only when the address is sealed for that very organization; else the placeholder `<org_id>` stands there, never a person's ID.
   A row never names both an address and a reason: `subscription_address` holds exactly one of `sealed` and `missing`.
   The summary rows of the agent tool and of its history carry the reason as `address_missing` beside `title`.
   Where the token of a second-program login cannot be decoded and the agent tool takes the `email` the record keeps, its answers name that as `address_fallback` with the reason `token_unreadable` (`subaddresses.address_fallback`); a logged-out login has no token and names none.

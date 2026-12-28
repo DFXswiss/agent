@@ -529,10 +529,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   **Geschärft durch [E-62](#e-62)** (2026-12-03): Die Abos des Betreibers meldet der zentrale Ausführungsdienst der
   Plattform an und nutzt sie über das zentrale Modell-Relay, nie ein Runner-Gerät
   ([ADR-538](adr/538-a-runner-is-only-hardware.md)).
+  **Geschärft am 2026-12-27:** Ein Eintrag, der als Abo zählt, hat immer eine E-Mail-Adresse, bei jeder Art und jeder Quelle.
+  Eine Token-Datei auf einem Gerät kann keine haben, also ist sie kein Abo und kein Zugang mehr; die weiteren Abos des Betreibers mit der Verwendung `pool` ersetzen sie ([ADR-538](adr/538-a-runner-is-only-hardware.md) Abschnitt 5a).
 - **Wortlaut:** „auch die abos verbinden ich will nicht selber machen, du hast doch alle abos, warum hast du sie
   nicht hinzugefügt?“
 - **Bezug:** ergänzt [§4 Punkt 2](#k-4-b2) und [§4 Punkt 4](#k-4-b4); zur Abrechnung [Idee 46](#k-idee-46).
-- **Umsetzung:** gebaut – [ADR-052](adr/052-operator-subscriptions.md) (KOR-23); ihr Verbrauch wird berechnet –
+- **Umsetzung:** gebaut – [ADR-090](adr/090-every-subscription-logged-in-centrally.md) und [ADR-538](adr/538-a-runner-is-only-hardware.md) (bis 2026-12-27 auch Token-Dateien, [ADR-052](adr/052-operator-subscriptions.md), KOR-23); ihr Verbrauch wird berechnet –
   [ADR-062](adr/062-prepaid-credit-and-usage-billing.md) (KOR-31).
 
 <a id="e-08"></a>
@@ -1974,6 +1976,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die VMs sind nicht direkt erreichbar; der Hub und das Gerät leiten nur die verschlüsselten Bytes der
   SSH-Verbindung weiter (SSH ist die Ende-zu-Ende-Verschlüsselung), speichern nichts davon und sehen weder Bildschirm
   noch Tasten.
+  Dasselbe gilt für eine Session des zweiten Agentenprogramms ([E-81](#e-81)): ihre Pane zeigt dessen eigenen Terminal-Client, verbunden mit derselben Session ([ADR-544](adr/544-window-ssh-tmux-attach.md), Abschnitt „Both agent programs“, Pull Request #3390).
 - **Wortlaut:** Hintergrund: Der Auftraggeber arbeitete mit Claude Code auf einem entfernten Mac über ein Skript von
   rund 97 Zeilen (Doppelklick, SSH, `tmux new -A`, das echte Claude-Code-TUI lokal, alles läuft entfernt); es
   funktionierte sofort.
@@ -3352,7 +3355,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   `agent-platform subscriptions usage` und `hours`).
   Die Token-Dateien des Operators haben keine Zeilen des Verbrauchs
   und zählen nicht mit (geändert durch ADR-896 §8, 2026-12-12: mit `workspace_usage` zählt das Diagramm jede Session
-  des aktiven Workspace auf jedem Zugang, Token-Dateien als Pool; `agent_hub.subscriptions.tokens`, `WorkspaceHoursChart`,
+  des aktiven Workspace auf jedem Zugang, bis 2026-12-27 auch Token-Dateien als Pool, seither kein Abo mehr; `agent_hub.subscriptions.tokens`, `WorkspaceHoursChart`,
   `agent-platform subscriptions workspace-hours`).
   **Geschärft durch die Entscheidung des Owners vom 2026-12-11** zur Seite „Wer hat wie viel
   genutzt“, Wortlaut: „diese darstellung macht überhaupt keinen sinn, ich will wissen welcher mitarbeiter wieviel
@@ -3900,8 +3903,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [ADR-641](adr/641-choose-the-model-of-every-task.md) (Modell der Aufgabe) auf.
 - **Umsetzung:** hinter dem Feature-Schalter `task_handling` ([ADR-906](adr/906-work-management.md) §11, `src/agent_hub/features.json`).
   Mit den Agentenprogrammen von [E-81](#e-81) (Entscheide des Auftraggebers vom 2026-12-13, ADR-1012 §7): die
-  Standardkombination der Arbeitsgruppe mit Modell geht dem Modell der Rolle vor; die Orchestrator-Session läuft immer
-  mit dem ersten Programm (Claude Code); ein Modell der Rolle gilt nur, wenn die Kombination des Tasks es zulässt.
+  Standardkombination der Arbeitsgruppe mit Modell geht dem Modell der Rolle vor; die Orchestrator-Session läuft
+  mit dem ersten und dem zweiten Programm (Pull Request #3390); ein Modell der Rolle gilt nur, wenn die Kombination des Tasks es zulässt.
 
 <a id="e-83"></a>
 
@@ -4602,6 +4605,26 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Implementation:** built – pull request #2229 (the amendment to decision 9 in decisions/CLI-355.md and to [ADR-1012](adr/1012-task-handling-to-do-session-or-orchestrator.md)); the release order and the way back are in the amendment to decision 9.
   Point 4: pull request #2346 (the former values, the rollout amendment to decision 9); the change that sets `claude-opus-5-6` is pull request #2367.
 
+<a id="e-100"></a>
+
+### E-100 – The subscriptions of all agent programs are treated the same in every part of the platform
+
+- **Datum:** 2026-12-27
+- **Rule:**
+  1. **No difference.**
+     A subscription of one agent program and a subscription of another are treated the same in the data model, the hub, the runner, the agent tool, the API and the web.
+     No path, right, limit, state, text or figure exists for one program only.
+  2. **What the providers do differently stays hidden.**
+     A technical difference between providers, for example in the way a login runs, stands behind the same commands, routes, states and screens.
+  3. **Older sentences.**
+     A sentence of an older decision record that states a difference is superseded; the change that removes the difference amends it.
+- **Wortlaut:** Anweisung des Auftraggebers vom 2026-12-27: „gpt abos müssen mit claude abos gleichberechtigt sein“ und „stell sicher dass es keinen unterschied gibt!“
+- **Bezug:** Extends the amendment of 2026-12-14 to [E-81](#e-81) from the agent program to its subscriptions.
+  Keeps [E-31](#e-31) and [E-95](#e-95) (every subscription signs in centrally, and only the central executor measures and renews it), for all of them alike.
+- **Umsetzung:** offen – [ADR-3383](adr/3383-one-registry-names-the-subscription-kinds.md), pull request #3383: one registry names the kinds of subscriptions, and a check finds every place that treats one apart.
+  The check fails only on a place the branch itself added against its merge base with develop; one that develop already has is a hint, so two pull requests that pass one by one never turn develop red together.
+  What is still to be repaired stands in `tests/platform/subscription_kinds/`; the rule is built when that list is empty and the check on develop prints no hint, because a place that reached develop without an entry is only a hint.
+
 <a id="regel-pull-request-records"></a>
 
 ### Alles zu einem Pull Request liegt in der Agent-Datenbank, und ein Review trennt Merge-Blocker von To-dos des Tasks
@@ -5185,10 +5208,10 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Das wirkt, sobald ein Plattform-Gerät den `CK` der Person hält; sonst erst mit ADR-470 Schritt b (Browser bzw. Agent-Werkzeug der Person)
   - Schließt: ADR-470 Schritt b
 - Regel / Stelle: [E-50](#e-50) Geheimnisse des Betreibers auf der Platte eines Geräts
-  - Gebauter Stand heute: Die Betreiber-Abos sind Token-Dateien (`OPERATOR_SUBSCRIPTION_DIR`, [ADR-052](adr/052-operator-subscriptions.md);
-    der Umzug auf zentrale Anmeldungen, [ADR-090](adr/090-every-subscription-logged-in-centrally.md) §5, ist nicht abgeschlossen), das Betreiber-GitHub-Token ist eine Datei (`OPERATOR_GITHUB_TOKEN_FILE`, [ADR-053](adr/053-operator-github-account.md), [ADR-078](adr/078-github-identities.md) §7), die Schlüssel des Modell-Zugangs sind Dateien (`OPENROUTER_KEY_FILE`,
+  - Gebauter Stand heute: Die Betreiber-Abos liegen zentral: Eine Token-Datei ist seit 2026-12-27 kein Abo und kein Zugang mehr ([ADR-538](adr/538-a-runner-is-only-hardware.md) Abschnitt 5a); alte Dateien löscht der Betreiber.
+    Das Betreiber-GitHub-Token ist eine Datei (`OPERATOR_GITHUB_TOKEN_FILE`, [ADR-053](adr/053-operator-github-account.md), [ADR-078](adr/078-github-identities.md) §7), die Schlüssel des Modell-Zugangs sind Dateien (`OPENROUTER_KEY_FILE`,
     `AGENT_RUNNER_OPENROUTER_MANAGEMENT_KEY_FILE`, [ADR-081](adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md); [spec/05-runner.md](spec/05-runner.md) §2).
-    Jedes Plattform-Gerät braucht sie von Hand kopiert, und ein Prozess auf einem Rechner des Betreibers erneuert und kopiert die Abo-Dateien.
+    Jedes Plattform-Gerät braucht sie von Hand kopiert.
     Der Plattform-Schlüssel, unter dem sie zentral liegen werden, steht ([ADR-470](adr/470-platform-key.md))
   - Schließt: ADR-470 Schritt c
 - Regel / Stelle: [E-50](#e-50) Kopplung und Schlüssel eines lokalen Agenten
@@ -5219,7 +5242,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Schließt: Die Pull Requests je Bereich in frontend-logic-inventory.md
 - Regel / Stelle: [E-62](#e-62) Ein Runner ist nur Hardware
   - Gebauter Stand heute: Der Runner-Dienst auf jedem Plattform-Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-,
-    Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf;
+    Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf;
     der CI-Controller `agent-ci` eines Pool-Geräts hält den privaten Schlüssel der GitHub App „agent CI“ und ruft GitHub damit auf; er hält die Schlüssel der Organisationen und öffnet damit Prompts und Sitzungsdaten, die er nur weiterleiten soll;
     auch ohne diese Schlüssel liest er in seinem Prozess, was seine Sitzungen durch ihn schicken: die Antworten der Lese-Werkzeuge der Plattform, Parameter und Ergebnisse der Operationen, die er auf seinen VMs ausführt (`workvm.*`, `test.run`, `browser.*` mit dem dort getippten Text, auch Passwörtern, und den Aufzeichnungen `browser.action` und `browser.state`,
     dem Live-Bild des Browsers und dem Bildschirm von `vnc.open` der Art `session`, `subagent.*`), den Text der Aufgaben-Operationen sowie von `review.verdict` und `security.report`, die Protokolle der Testläufe und Work-VM-Jobs, den gespiegelten Workspace und, auf einem dedizierten Mac, Befehle, Ausgabe und Workspace von `mac.*` und dessen Bildschirm.

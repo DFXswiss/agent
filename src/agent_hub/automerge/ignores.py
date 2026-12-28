@@ -18,7 +18,10 @@ check `heavy test rows` of the repository judges the time and the form of the re
   that one may be for an overrun of the older run, which the rows of the base do not say (`unrepaired` does).
   So is a task named for the run of the base with a time at most `AHEAD` ahead, because it may take the place of an
   overrun; further ahead it takes the place of none (`list_entries.later`), and `heavy test rows` judges the time.
-  The reason is the one of the run that counts (`list_entries.reason_of`), never one an entry gives another run.
+  Where the run and the time that count come from the base alone, no entry of the pull request having both, the row is
+  none of the pull request, whatever its entries name for an older run.
+  The reason is the one of the run that counts, and only where that one names none the task of another run, never the
+  overrun of another one (`list_entries.reason_of`).
 - Its task exists in the organization and is not closed. It is no task of this pull request, except one that
   `task.capture` assigned to repair exactly this row (`hub.entry_repair`).
 - What does not hold is kept under `KEY` of the check details as `[row, reason]` (`REASONS`), and the facts `checks`,
@@ -180,8 +183,13 @@ def _longer(
         held = before.get(name, form.never)
         old = list_entries.moment(held[-1])
         why = list_entries.reason_of(form, lines[name], values)
-        near = until <= now + AHEAD and not list_entries.overrun(why)  # it may take the place of an overrun
-        if old is None or until > old or (why and (near or values[form.time] != held[form.time])):
+        ran = form.time
+        counts = (list_entries.moment(values[ran]), until)  # as moments: a line may write one time in another form
+        own = any(
+            counts == (list_entries.moment(line[ran]), list_entries.moment(line[-1])) for _, line, _ in lines[name]
+        )
+        near = own and until <= now + AHEAD and not list_entries.overrun(why)  # it may take the place of an overrun
+        if old is None or until > old or (why and (near or counts[0] != list_entries.moment(held[ran]))):
             found[name] = values, why
     return found
 
@@ -197,7 +205,8 @@ def judge(
     now: datetime,
 ) -> list[list[str]] | None:
     """What does not hold of the rows the pull request ignores, as `[row, reason]` (module docstring); None when it
-    ignores none longer than its `base` does. At most four statements, each by a key."""
+    has none to judge: none longer than its `base`, for a newer run or for a task (`_longer`). At most four statements,
+    each by a key."""
     longer = _longer(connection, repo_id, base, texts, now=now)
     if not longer:
         return None

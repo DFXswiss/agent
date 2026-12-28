@@ -367,7 +367,7 @@ These names and that command are the tool's own: the page's sentence below the c
 every figure stays the page's.
 Never add up, average or multiply the windows of `subscriptions list`, the
 shares of `subscriptions usage` or anything else into a figure of your own: the hub counts what you cannot see (which
-subscriptions count, the token files of the platform, the rule of the windows), so a figure of your own is wrong.
+subscriptions count, the rule of the windows), so a figure of your own is wrong.
 
 ## 3. Set up the rest
 
@@ -599,9 +599,9 @@ subagent of a task handled by an orchestrator session prefers when its request n
 subagent below one that named its own model follows that one, unless a person chose the task's model, which it then
 runs on; each only where the task's agent combination runs that model; `default_handling`: the preselection; `default_modes`: the working modes a new task starts with).
 An
-orchestrator session always runs the first agent program, Claude Code: `task create --handling orchestrator` with
-another agent program is refused (`/agent_program`), and `task handling --handling orchestrator` for a task pinned to
-another program ends with `hub_error: combination_unavailable` (`reason: profile`); `session` and `todo` work with any
+orchestrator session runs on the first and on the second agent program alike; only the third runs none: `task create
+--handling orchestrator` with it is refused (`/agent_program`), and `task handling --handling orchestrator` for a task
+pinned to it ends with `hub_error: combination_unavailable` (`reason: profile`); `session` and `todo` work with any
 program.
 `--set NAME=VALUE` is repeatable and changes only the named values; a model the
 platform does not offer is `model_unknown` naming the `field` (look it up with `agent-platform models`), and only an
@@ -2754,7 +2754,7 @@ member name in that organization).
 You cannot change them.
 Every entry names its `provider`: `claude` (Claude) or `openai` (ChatGPT).
 So do the plans of `subscriptions transfer --dry-run` and `subscriptions mailbox --from-kas`.
-So do the subscriptions of `subscriptions usage` (also those of each person in `people`), of `quotas --org`, of `decision` in `session show` and of `moved` and `items` in `subscriptions transfer`; null there means that the hub names none (an older hub, or a record that is gone).
+So do the subscriptions of `subscriptions usage` (also those of each person in `people`), of `decision` in `session show` and of `moved` and `items` in `subscriptions transfer`; null there means that the hub names none (an older hub, or a record that is gone).
 So do the subscriptions of `subscriptions summary` (`accounts`, `not_recovering`, `owner_requests`), of `held` in `subscriptions history --preview`, and the results of `subscriptions addresses` and `subscriptions add-many`; null there means that neither the hub nor the kind of the record names one.
 `providers` counts the entries per provider, at the top for your user's own `subscriptions` and in each group of `shared` for that organization, so "how many ChatGPT subscriptions does the organization hold" is `providers.openai` of its group.
 The counts in `summary` are per category of the page and hold more than one list of the answer; `summary_counts` says what they count.

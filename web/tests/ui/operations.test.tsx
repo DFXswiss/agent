@@ -12,13 +12,13 @@ import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { SessionScreen } from '../../src/ui/screens/session/SessionScreen';
 import { originOf } from '../../src/ui/screens/session/children/ChildrenTab';
 import { tab } from '../../src/ui/task-tabs/operations';
-import { MAX_ROWS, PAGE, selectTaskOperations, WINDOW } from '../../src/ui/task-tabs/operations/OperationsTab';
+import { LIVE_LIST_DEBOUNCE_MS } from '../../src/ui/hooks/useLiveList';
+import { selectTaskOperations } from '../../src/ui/task-tabs/operations/OperationsTab';
 import { CLIP_CHARS } from '../../src/ui/lists/Clipped';
 import { actor } from '../core/log/world';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK } from './chat-world';
 import { labelDevice } from './device-labels';
-import { readOn } from './reach';
 
 /** The chat reads newest first (the DFX Work design's conversation card): its rows in the order they happened. */
 const oldestFirst = <T,>(nodes: readonly T[]): T[] => [...nodes].reverse();
@@ -381,6 +381,57 @@ describe('issue and pull request operations', () => {
     expect(within(by('op-3')).getByTestId('operation.listing.empty')).toHaveTextContent('No issues.');
   });
 
+  it('shows ten entries, labels and comments and leads to the list page of the result', async () => {
+    const { t } = await page();
+    const labels = Array.from({ length: 11 }, (_, n) => `label-${n}`);
+    act(() => {
+      putOperations(t.store, [
+        row(t, { operation_id: 'op-1', type: 'github.list_issues', state: 'succeeded' }),
+        row(t, { operation_id: 'op-2', type: 'github.get_issue', state: 'succeeded' }),
+      ]);
+      putEvents(t.store, t.wg, [
+        ...op(
+          t,
+          'op-1',
+          'github.list_issues',
+          { repo: 'dfx/agent' },
+          {
+            issues: Array.from({ length: 11 }, (_, n) => issue(20 - n, `Issue ${n}`, n === 0 ? { labels } : {})),
+            next_page: null,
+            truncated: false,
+          },
+        ),
+        ...op(
+          t,
+          'op-2',
+          'github.get_issue',
+          { repo: 'dfx/agent', number: 4 },
+          {
+            ...issue(4, 'Login fails'),
+            body: null,
+            pull_request: false,
+            comments_total: 11,
+            comments: Array.from({ length: 11 }, (_, n) => ({ id: n + 1, author: 'alice', body: `Comment ${n}` })),
+            comments_next_page: null,
+            truncated: false,
+          },
+        ),
+      ]);
+    });
+    const cards = await screen.findAllByTestId('operation.card');
+    const by = (id: string) => within(cards.find((card) => card.getAttribute('data-operation') === id)!);
+    expect(by('op-1').getAllByTestId('operation.entry')).toHaveLength(10);
+    expect(by('op-1').getAllByTestId('operation.entry.label')).toHaveLength(10);
+    const more = by('op-1').getByRole('link', { name: 'All labels of #20' });
+    // not every reader of the task may read the issue at GitHub: the labels stand on the list page of the result
+    expect(more.getAttribute('href')).toMatch(/^\/o\/.+\/operations\/op-1\/result\?labels=20$/);
+    const list = by('op-1').getByTestId('operation.listing.show-all');
+    expect(list.getAttribute('href')).toMatch(/\/operations\/op-1\/result$/);
+    expect(by('op-2').getAllByTestId('operation.issue.comment')).toHaveLength(10);
+    const comments = by('op-2').getByTestId('operation.issue.show-all');
+    expect(comments.getAttribute('href')).toMatch(/\/operations\/op-2\/result$/);
+  });
+
   it('shows a read issue with its text and comments, a created and an updated issue and the connection', async () => {
     const { t } = await page();
     act(() => {
@@ -551,32 +602,26 @@ describe('Operations tab', () => {
     expect(tab).toMatchObject({ id: 'operations', order: 30, labelKey: 'operations.tab' });
   });
 
-  it('lists operations newest first, pages, opens the detail and closes it', async () => {
-    let pages = 0;
+  it('reads and shows the ten newest operations, opens the detail and closes it', async () => {
     const { t, router } = await page('?tab=operations', (w) =>
-      w.client.on(`GET /v1/tasks/${TASK}/operations`, () => {
-        pages += 1;
-        return pages === 1
-          ? {
-              operations: [
-                row(w),
-                row(w, { operation_id: OP2, created_at: '2026-11-21T12:00:09.000Z', type: 'github.push' }),
-              ],
-              next_before: 'c1',
-            }
-          : {
-              operations: [row(w, { operation_id: 'op-old', created_at: '2026-11-21T11:00:00.000Z' })],
-              next_before: null,
-            };
-      }),
+      w.client.on(`GET /v1/tasks/${TASK}/operations`, () => ({
+        operations: [
+          row(w, { operation_id: OP2, created_at: '2026-11-21T12:00:09.000Z', type: 'github.push' }),
+          row(w),
+        ],
+        next_before: null,
+        total: 2,
+      })),
     );
     const items = await screen.findAllByTestId('operations.item');
     expect(items.map((item) => item.getAttribute('data-operation'))).toEqual([OP2, OP]);
+    expect(t.client.of(`GET /v1/tasks/${TASK}/operations`).map((call) => call.target.split('?')[1])).toEqual([
+      'limit=10',
+    ]);
+    // the whole list is shown: no way on
+    expect(screen.queryByTestId('operations.overview.show-all')).toBeNull();
     act(() => putOperations(t.store, [row(t, { operation_id: 'op-odd-time', created_at: 'not a time' })]));
     expect(await screen.findByText('not a time')).toBeVisible();
-    readOn('operations.list');
-    await waitFor(() => expect(screen.getAllByTestId('operations.item')).toHaveLength(4));
-    expect(screen.queryByTestId('operations.list.older')).toBeNull();
     const step = (n: number, state: string, by: string | null, code: string | null = null) => ({
       seq: n,
       state,
@@ -666,24 +711,6 @@ describe('Operations tab', () => {
     await waitFor(() => expect(screen.queryByTestId('task.screen')).toBeNull());
   });
 
-  it('reports failed loads', async () => {
-    const t = await taskWorld();
-    const task = taskRow(t) as TaskRow;
-    putTasks(t.store, [task]);
-    t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task, sessions: [] }));
-    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null }));
-    let call = 0;
-    t.client.on(`GET /v1/tasks/${TASK}/operations`, () => {
-      call += 1;
-      if (call === 1) return { operations: [row(t)], next_before: 'more' };
-      throw new HubError('rate_limited', 429);
-    });
-    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=operations`);
-    await screen.findByTestId('operations.list.older');
-    readOn('operations.list');
-    expect(await screen.findByTestId('operations.failed')).toHaveTextContent('Too many attempts');
-  });
-
   it('reports a failed first page', async () => {
     const t = await taskWorld();
     const task = taskRow(t) as TaskRow;
@@ -700,42 +727,47 @@ describe('Operations tab', () => {
 const at = (n: number) => new Date(Date.UTC(2026, 10, 20) + n * 1000).toISOString();
 
 describe('Operations tab under volume', () => {
-  it('renders a window of the newest rows, moves it and loads the next page at the end', async () => {
-    const COUNT = 500;
-    let pages = 0;
-    let arrive: () => void = () => undefined;
+  it('shows ten of many, links to all with the number of the hub and reads both again for a new one', async () => {
+    let total = 500;
     const { t } = await page('?tab=operations', (w) => {
+      // the store holds more than the tab reads: an older operation of a card and one of another task
       putOperations(w.store, [
-        ...Array.from({ length: COUNT }, (_, n) => row(w, { operation_id: `op-${n}`, created_at: at(n + 10) })),
-        row(w, { operation_id: 'op-foreign', task_id: '0190f000-0000-7000-8000-000000000002' }),
+        row(w, { operation_id: 'op-card', created_at: at(1) }),
+        row(w, { operation_id: 'op-foreign', task_id: '0190f000-0000-7000-8000-000000000002', created_at: at(900) }),
       ]);
-      w.client.on(`GET /v1/tasks/${TASK}/operations`, () => {
-        pages += 1;
-        if (pages === 1) return { operations: [], next_before: 'c1' };
-        return new Promise((resolve) => {
-          arrive = () =>
-            resolve({ operations: [row(w, { operation_id: 'op-old', created_at: at(0) })], next_before: null });
-        });
-      });
+      w.client.on(`GET /v1/tasks/${TASK}/operations`, () => ({
+        operations: Array.from({ length: 10 }, (_, n) =>
+          row(w, { operation_id: `op-${total - n}`, created_at: at(total - n) }),
+        ),
+        next_before: 'c1',
+        total,
+      }));
     });
-    const list = await screen.findByTestId('operations.list');
-    expect(within(list).getAllByTestId('operations.item')).toHaveLength(WINDOW);
-    expect(within(list).getAllByTestId('operations.item')[0]).toHaveAttribute('data-operation', `op-${COUNT - 1}`);
-    expect(list).toHaveAttribute('data-total', String(COUNT));
-    await waitFor(() => expect(t.store.getState().operations.tasks[TASK]?.nextBefore).toBe('c1'));
-    readOn('operations.list');
-    expect(within(list).getAllByTestId('operations.item')).toHaveLength(WINDOW + PAGE);
-    for (let row = WINDOW + PAGE; row < COUNT; row += PAGE) readOn('operations.list');
-    expect(list.querySelector('[data-operation="op-0"]')).not.toBeNull();
-    expect(within(list).getAllByTestId('operations.item')).toHaveLength(MAX_ROWS);
-    expect(pages).toBe(1);
-    // the window reached the loaded end: the next page from the hub
-    readOn('operations.list');
-    await waitFor(() => expect(screen.getByTestId('operations.list.older')).toHaveTextContent('Loading…'));
-    act(() => arrive());
-    await waitFor(() => expect(list.querySelector('[data-operation="op-old"]')).not.toBeNull());
-    expect(screen.queryByTestId('operations.list.older')).toBeNull();
-    expect(list.querySelector('[data-operation="op-foreign"]')).toBeNull();
+    const shown = () => screen.getAllByTestId('operations.item').map((item) => item.dataset.operation);
+    const link = await screen.findByTestId('operations.overview.show-all');
+    expect(link).toHaveTextContent('Show all 500');
+    expect(link).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/operations`);
+    expect(shown()).toEqual(Array.from({ length: 10 }, (_, n) => `op-${500 - n}`));
+    // a live one stands at once; the number is the hub's, read again a moment later
+    total = 501;
+    act(() => putOperations(t.store, [row(t, { operation_id: 'op-501', created_at: at(501) })]));
+    expect(shown()).toEqual(Array.from({ length: 10 }, (_, n) => `op-${501 - n}`));
+    expect(link).toHaveTextContent('Show all 500');
+    await waitFor(() => expect(screen.getByTestId('operations.overview.show-all')).toHaveTextContent('Show all 501'), {
+      timeout: 3 * LIVE_LIST_DEBOUNCE_MS,
+    });
+    expect(t.client.of(`GET /v1/tasks/${TASK}/operations`)).toHaveLength(2);
+  });
+
+  it('says "more than" the number the hub counts to', async () => {
+    await page('?tab=operations', (w) =>
+      w.client.on(`GET /v1/tasks/${TASK}/operations`, () => ({
+        operations: [row(w)],
+        next_before: 'c1',
+        total: 10_001,
+      })),
+    );
+    expect((await screen.findByTestId('operations.overview.show-all')).textContent).toBe('Show all, more than 10,000');
   });
 
   it('clips a large result in the detail and offers "Show more" and "Download"', async () => {
@@ -936,7 +968,7 @@ describe('Children tab', () => {
     expect(t.client.calls.some((call) => call.target.includes('kinds=operation.params%2Coperation.result'))).toBe(true);
   });
 
-  it('shows subagents at any depth, indented up to the last indentation level (ADR-088)', async () => {
+  it('shows the ten newest of many and links to all of its own with the number of the hub', async () => {
     const t = await taskWorld();
     putTasks(t.store, [taskRow(t) as TaskRow]);
     putSession(t.store, sessionRow(t, { state: 'working' }) as never, [], 0);

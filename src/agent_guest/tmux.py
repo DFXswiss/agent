@@ -16,6 +16,18 @@ its environment (the session token: ``systemd-run --setenv=NAME`` takes the valu
 a command line), waits for it and writes its exit status to the ``status`` path named in the file (``<code>\\n``,
 atomically), so the control process can tell a sandbox failure (126) from an agent exit.
 
+``attend`` runs the terminal client of a session of the second agent program, whose pane exists from the start like the
+first one's (``agent_guest.codex_terminal``)::
+
+    python3 -I /opt/agent-guest/agent_guest/tmux.py attend s-<id> /run/agent-guest/launch/<id>.json
+
+It waits until a person attaches to the pane and the launch file is there, so a session nobody looks at runs no client,
+and then runs the file's command like ``exec``, without deleting the file (it holds no secret). A client that ended by
+itself with an error starts again, after a pause that doubles with each failure in a row and is told on the pane, so one
+that can never start does not run all the time; status 0 is written to ``status`` and closes the pane. ``systemd-run``
+answers 0 also for a client systemd stopped with the session's unit, so the control process takes it for a person who
+left only while that unit and its program still run (``sessions.SessionManager``).
+
 The first ``new-session`` starts the server; it runs inside its own transient scope (``systemd-run --scope``) so a
 restart of ``agent-guest-control`` does not kill the terminals of running sessions.
 
@@ -27,7 +39,7 @@ Interface:
   ``capture(name)``, ``command(*args)``
 * ``write_launch(path, command, status, env=None)`` - the launch file (0600)
 * ``read_status(path) -> int | None`` - the exit status written by ``exec``
-* ``main(argv=None, *, call=...) -> int`` - the ``exec`` entry point
+* ``main(argv=None, *, call=...) -> int`` - the ``exec`` and ``attend`` entry point
 """
 
 from __future__ import annotations
@@ -39,6 +51,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
@@ -48,6 +61,14 @@ ROWS = 48
 HELPER = os.path.abspath(__file__)
 TIMEOUT = 10.0
 EXIT_UNREADABLE = 125
+ATTEND_SECONDS = 0.2
+"""How often ``attend`` looks for the launch file of a session that is still starting."""
+RESTART_SECONDS = 2.0
+"""The pause before a client that failed starts again; each further failure in a row doubles it."""
+RESTART_PAUSES = 16
+"""The longest pause before the next start, in ``RESTART_SECONDS``: 32 seconds."""
+STEADY_SECONDS = 60.0
+"""A client that ran this long counts as started: its failure is the first in a row."""
 # The tmux client gets a fixed, minimal environment; nothing of the control process leaks into the pane.
 CLIENT_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
 _NAME_RE = re.compile(r"s-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -134,6 +155,11 @@ class Tmux:
         terminal, `agent_guest.attach`)."""
         return self._call(self.argv(*args), check=False)
 
+    def wait_for(self, channel: str) -> bool:
+        """Wait, however long it takes, until ``channel`` is signalled (``wait-for -S``); False when tmux ended it."""
+        argv = self.argv("wait-for", channel)
+        return self._run(argv, check=False, env=CLIENT_ENV, stdin=subprocess.DEVNULL).returncode == 0
+
 
 def write_launch(path: str, command: Sequence[str], status: str, env: Mapping[str, str] | None = None) -> None:
     """The launch file of ``exec`` (root 0600, atomic); ``status`` receives the exit code; ``env`` is added to the
@@ -167,10 +193,11 @@ def _write_status(path: str, code: int) -> None:
     os.replace(temporary, path)
 
 
-def _load(path: str) -> tuple[list[str], str, dict[str, str]]:
+def _load(path: str, *, keep: bool = False) -> tuple[list[str], str, dict[str, str]]:
     with open(path, encoding="utf-8") as handle:
         data: Any = json.load(handle)
-    os.unlink(path)
+    if not keep:
+        os.unlink(path)
     command, status, env = data["argv"], data["status"], data["env"]
     if not isinstance(command, list) or not command or not all(isinstance(arg, str) for arg in command):
         raise ValueError("argv")
@@ -189,10 +216,86 @@ def _hangup(signum: int, frame: object) -> None:
     """The pane was closed: the command gets the hangup from its terminal, ``exec`` keeps waiting for its status."""
 
 
+class _Hangup:
+    """Whether the pane was closed (SIGHUP), for the loop of ``attend``."""
+
+    def __init__(self) -> None:
+        self._seen = False
+
+    def __call__(self, signum: int, frame: object) -> None:
+        self._seen = True
+
+    def closed(self) -> bool:
+        return self._seen
+
+
+def attached(name: str, server: Tmux) -> bool:
+    """Wait until a client is attached to the pane of ``name``; False when tmux did not wait for one. The hook is set
+    before the look, so a client that comes between both is not missed. tmux keeps a signal nobody waited for, so a
+    signal is only the reason to look again: it can be of a client that has gone since."""
+    channel = f"attend-{name}"
+    server.command("set-hook", "-t", f"={name}:", "client-attached", f"wait-for -S {channel}")
+    while True:
+        found = server.command("display-message", "-p", "-t", f"={name}:", "#{session_attached}")
+        if found.returncode == 0 and found.stdout.strip() not in ("", "0"):
+            return True
+        if not server.wait_for(channel):
+            return False
+
+
+def attend(
+    name: str,
+    path: str,
+    *,
+    server: Tmux,
+    call: Callable[[list[str], dict[str, str]], int],
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+    hangup: _Hangup | None = None,
+) -> int:
+    """The client of the pane ``name`` whenever a person looks at it (module docstring)."""
+    hangup = _Hangup() if hangup is None else hangup
+    signal.signal(signal.SIGHUP, hangup)
+    pauses = 1
+    while attached(name, server) and not hangup.closed():
+        if not os.path.exists(path):
+            sys.stdout.write("The session is starting.\r\n")
+            sys.stdout.flush()
+        while not os.path.exists(path):
+            sleep(ATTEND_SECONDS)
+            if hangup.closed():
+                return EXIT_UNREADABLE
+        try:
+            command, status, env = _load(path, keep=True)
+        except (OSError, ValueError, KeyError, TypeError):
+            sys.stderr.write("tmux.py: launch file unreadable\n")
+            return EXIT_UNREADABLE
+        began = clock()
+        code = call(command, {**os.environ, **env})
+        if hangup.closed():
+            break
+        if code == 0:
+            _write_status(status, code)
+            return code
+        if clock() - began >= STEADY_SECONDS:
+            pauses = 1
+        seconds = int(pauses * RESTART_SECONDS)
+        sys.stdout.write(f"The terminal ended with an error and starts again in {seconds} s. The session goes on.\r\n")
+        sys.stdout.flush()
+        for _ in range(pauses):  # in short steps: a closed pane ends the wait
+            sleep(RESTART_SECONDS)
+            if hangup.closed():
+                return EXIT_UNREADABLE
+        pauses = min(pauses * 2, RESTART_PAUSES)
+    return EXIT_UNREADABLE
+
+
 def main(argv: Sequence[str] | None = None, *, call: Callable[[list[str], dict[str, str]], int] = _call) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    if len(args) == 3 and args[0] == "attend" and _NAME_RE.fullmatch(args[1]):
+        return attend(args[1], args[2], server=Tmux(), call=call)
     if len(args) != 2 or args[0] != "exec":
-        sys.stderr.write("usage: tmux.py exec <launch file>\n")
+        sys.stderr.write("usage: tmux.py exec <launch file> | attend <tmux session> <launch file>\n")
         return 2
     try:
         command, status, env = _load(args[1])

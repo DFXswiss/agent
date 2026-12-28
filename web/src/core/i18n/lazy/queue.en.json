@@ -20,5 +20,12 @@
   "error.peer_outdated": "The instruction could not be withdrawn yet: the device of the session must be updated first.",
   "prompt.withdrawn": "Withdrawn",
   "prompt.withdrawing": "Being withdrawn",
-  "prompt.too_late": "Could not be withdrawn: it had already reached the AI"
+  "prompt.too_late": "Could not be withdrawn: it had already reached the AI",
+  "page.title": "Waiting instructions of {task}",
+  "page.search": "Search the waiting instructions",
+  "page.sort.next": "Next to be delivered first",
+  "page.sort.last": "Last to be delivered first",
+  "page.loading": "Loading the waiting instructions …",
+  "page.empty": "No instruction waits.",
+  "page.failed": "The waiting instructions could not be read: {reason}"
 }

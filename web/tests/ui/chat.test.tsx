@@ -306,11 +306,11 @@ describe('chat timeline and items', () => {
     expect(screen.queryByTestId('chat.file')).toBeNull();
     fireEvent.click(screen.getByTestId('chat.files.toggle'));
     expect(screen.getAllByTestId('chat.file').map((item) => item.getAttribute('data-op'))).toEqual([
+      'edit',
+      'edit',
       'delete',
-      'edit',
-      'edit',
     ]);
-    expect(screen.getAllByTestId('chat.file')[0]).toHaveTextContent('Deleted');
+    expect(screen.getAllByTestId('chat.file')[2]).toHaveTextContent('Deleted');
     expect(screen.queryByTestId('chat.file.patch')).toBeNull();
     expect(screen.getByTestId('chat.hook')).toHaveTextContent('Blocked: action');
     const statuses = oldestFirst(screen.getAllByTestId('chat.status'));

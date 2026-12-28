@@ -71,8 +71,7 @@ test('shows the browser card and the record newest first without pictures', asyn
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/s/${main.session_id}\\?tab=browser$`));
   await expect(page.getByTestId('session.tabs.browser')).toHaveAttribute('aria-current', 'page');
   const rows = page.getByTestId('browser.record.row');
-  await expect(rows).toHaveCount(20);
-  await expect(page.getByTestId('browser.record.range')).toContainText('older ones are loaded as you page on');
+  await expect(rows).toHaveCount(10);
   await expect(rows.first()).toHaveAttribute('data-tool', 'browser_click');
   await expect(rows.nth(1).getByTestId('browser.record.text')).toHaveText('••••');
   await expect(rows.nth(2).getByTestId('browser.record.action')).toHaveText('browser_navigate · navigate');
@@ -82,11 +81,11 @@ test('shows the browser card and the record newest first without pictures', asyn
   await expect(page.getByTestId('browser.live')).toHaveCount(0);
   await expect(page.getByTestId('browser.picture.none')).toContainText('No live picture.');
   await expect(page.getByTestId('browser.note.workvm')).toBeVisible();
-  // the older entries are read when the window reaches them
-  await page.getByTestId('browser.record.older').click();
-  await expect(rows).toHaveCount(3);
-  await expect(page.getByTestId('browser.record.range')).toHaveText('Entries 21–23 of 23, newest first');
-  await page.getByTestId('browser.record.newest').click();
+  // every entry stands on the list page of the record
+  await page.getByTestId('browser.record.show-all').click();
+  await expect(rows).toHaveCount(23);
+  await page.getByTestId('browser.record.page.back').click();
+  await expect(rows).toHaveCount(10);
   // a new entry arrives while the tab watches the session's browser
   await sessionEvents(main.session_id, [action(23, 'browser_press', 'press')]);
   await expect(rows.first()).toHaveAttribute('data-tool', 'browser_press');

@@ -167,19 +167,19 @@ def rows_at(root: Path, commit: str) -> Mapping[str, Any]:
 
 def reasons(texts: Mapping[str, str], rows: Mapping[str, Any]) -> dict[str, str]:
     """Why the entries `texts` ignore each of `rows` until its time, empty where none says it."""
-    form = results.entries.TESTS
-    named = results.entries.lines(form, texts)
-    return {name: results.entries.reason_of(form, named.get(name, ()), row) for name, row in rows.items()}
+    found: dict[str, str] = results.entries.reasons(results.entries.TESTS, texts, rows)
+    return found
 
 
 def covers(old: Any, before: str, new: Any, why: str) -> bool:
     """Whether a commit with the row `old`, ignored for the reason `before`, already has the time of the row `new`,
     which is ignored for `why`. A time for an overrun holds that run alone, and only while the row still says so: with
     another reason in its place it would hold every later failure as well."""
-    if new.ignored_until > old.ignored_until:
+    moment, over = results.entries.moment, results.entries.overrun  # one time may be written in two forms
+    until, held = moment(new.ignored_until), moment(old.ignored_until)
+    if until is None or held is None or until > held:
         return False
-    over = results.entries.overrun
-    return bool(not over(before) or (new.last_run == old.last_run and over(why)))
+    return bool(not over(before) or (moment(new.last_run) == moment(old.last_run) and over(why)))
 
 
 def unrepaired(root: Path, start: str, base: str, held: Mapping[str, Any], now: datetime) -> dict[str, str]:

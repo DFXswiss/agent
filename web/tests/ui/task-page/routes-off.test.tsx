@@ -14,7 +14,27 @@ const taskScreen = import.meta.glob('../../../src/ui/screens/task/routes.tsx', {
 const notFound = import.meta.glob('../../../src/ui/screens/notfound/routes.tsx', { eager: true });
 
 /** The routes of the task screen on develop before WM-08, in their order. */
-const BEFORE = ['/o/:org/t/:task', '/o/:org/t/:task/pulls', '/o/:org/t/:task/sessions'];
+const BEFORE = [
+  '/o/:org/t/:task',
+  '/o/:org/t/:task/pulls',
+  '/o/:org/t/:task/links',
+  '/o/:org/t/:task/fields',
+  '/o/:org/t/:task/labels',
+  '/o/:org/t/:task/queue',
+  '/o/:org/t/:task/operations',
+  '/o/:org/t/:task/operations/:operation/result',
+  '/o/:org/t/:task/sessions',
+  '/o/:org/t/:task/charges',
+  '/o/:org/t/:task/charges/people',
+  '/o/:org/t/:task/consumption/sessions',
+  '/o/:org/t/:task/consumption/machines',
+  '/o/:org/t/:task/sessions/:session/record',
+  '/o/:org/t/:task/sessions/:session/files',
+  '/o/:org/t/:task/people',
+  '/o/:org/t/:task/history',
+  '/o/:org/t/:task/whiteboard',
+  '/o/:org/t/:task/whiteboard/:entry/history',
+];
 
 describe('the route of the children while work management is off (WM-08)', () => {
   it.each([

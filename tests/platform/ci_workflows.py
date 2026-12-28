@@ -317,11 +317,12 @@ DYNAMIC: dict[str, dict[str, str]] = {}
 
 # Dispatches of one workflow file by another (dispatcher, target, branch): the release automation starts
 # the release source check on the head branch of each release pull request it opens, develop for the one into staging
-# and staging for the one into main (ADR-943, addendum). The release gate starts no workflow (default CI budget,
-# ADR-1065 section 11).
+# and staging for the one into main (ADR-943, addendum), and for the latter the release gate (ADR-1821, amendment of
+# 2026-12-28). The release gate starts no workflow (default CI budget, ADR-1065 section 11).
 DISPATCHES = (
     ("auto-release-pr.yaml", "platform-release-source.yml", "develop"),
     ("auto-release-pr.yaml", "platform-release-source.yml", "staging"),
+    ("auto-release-pr.yaml", "platform-release-gate.yml", "staging"),
 )
 
 
@@ -359,8 +360,8 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     "platform-hub-volume.yml": {**OFF, "digest": "ecba9412e5040103"},
     "platform-pr-check.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "2824c69bfa3a2391"},
     "platform-release-gate.yml": {
-        **_cells("release PR", NONE, NONE),
-        "digest": "4ac646c6dec42ad6",
+        **_cells("release PR", "CI dispatch", NONE),
+        "digest": "1cb0e25a439f9a91",
     },
     "platform-release-source.yml": {**_cells("PR", "PR + CI dispatch", "CI dispatch"), "digest": "059e5365e0e3d83f"},
     "platform-runner.yml": {**SUITE, "digest": "af6478fba7e7c8f4"},

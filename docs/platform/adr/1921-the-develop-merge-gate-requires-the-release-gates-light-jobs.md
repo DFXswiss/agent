@@ -82,6 +82,7 @@ Decision:
    - The hub starts them on every new head while Review 1 of that head is missing, and starts red ones once more where it does so for every pull request.
    - It never does so for a fork, for a held pull request, for one with a merge conflict, and in a repository whose light checks the platform runs itself, which starts them on the review record.
    - It orders no review for it and neither marks it ready nor merges it on this ground.
+   - When no start helped, it records the question `ci_lost` as for every other pull request (#3643).
    - It holds in every coordinated repository, not in this one alone.
 8. The rule belongs to the standard and holds for every repository that adopts A38 ([docs/a38.md](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#start-and-budget-of-the-checks)).
 

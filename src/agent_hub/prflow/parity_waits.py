@@ -1,0 +1,421 @@
+"""What the coordinator's kept rows say of one pull request at a time (ADR-1417 section 3), for the parity comparison
+(`agent_hub.prflow.parity`; pure: `parity_store` reads the rows).
+
+The coordinator decides every pull request of a task once a pass and writes an audit row `task.mode_driver` only when
+something changed: a new step or job, and in a row of its own after it the reason of a wait. So a row stands until the
+next one of the same pull request, and `Drive.of` puts them in order as what stood since when (`Standing`):
+
+- A row names its pull request by its number, but for the task's newest one: that is the highest number the task was
+  linked to by then and had not handed back (`coordinator.store._PULLS`), or the one whose head such a row names.
+- A reason stands until the next step, job or reason. A job is its own reason until a session gets it, however often it
+  is told (`ABOUT_JOB`), and from then on the reason of its step is (`DELIVERED`). An error beside a wait (`BESIDE`)
+  ends nothing.
+- In the step `start` the coordinator has no facts of the task's newest pull request and decides none of the task's
+  (`coordinator.store.step`), until that one has a row of another step.
+- A pull request it handed back or saw closed, one before its first row and every one of a task whose mode was switched
+  off or that was closed is not driven (`UNDRIVEN`): nobody orders anything of it until a later row drives it again.
+- A hand-back ends once the coordinator can drive the pull request (ADR-3398), and no row says so. The pull request
+  counts as the task's again from the first row that can only come from that: one without a number that names its head,
+  or while the task has no other open one, or one that names the pull request in its place by its number. A hand-back
+  without a number is of a place that names no pull request, so never of one the coordinator drove.
+- One task alone drives a pull request at a time (`coordinator.store.SOLE`), and the one that no longer does writes no
+  row of that: of several that seem to, the one with the newest row does (`together`).
+
+`FORBIDS` says of every reason which orders the coordinator does not give while it stands, by the coordinator's own
+decision (`coordinator.machine`), never by what the rows of a day happened to show: a test asks the machine itself, and
+a reason this table does not know fails one. Where the same reason stands in two cases of which one lets the order pass
+and no row says which it was, the order is `unsure`: such a case is not judged. A reason that forbids nothing is no
+cause of a missing order. What a running fix holds beside its own kind depends on the state of the head
+(`BESIDE_FIX`), which the comparison reads from its own rows (`Said`).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from functools import partial
+from typing import NamedTuple, Protocol
+
+from agent_hub.coordinator import machine
+
+EVER = datetime.min.replace(tzinfo=UTC)
+"""A time before every kept row."""
+PASS = timedelta(seconds=120)
+"""One pass of the coordinator: twice its interval (`coordinator.jobs.SWEEP_INTERVAL_SECONDS`; a test keeps both equal).
+Every row of a pass has the time the pass began, and with many tasks a pass takes about as long as the interval: so a
+fact may be up to this much younger than the row that answers it, and up to this much older than the next decision."""
+OFF = "off"
+"""The step this module gives the end of the mode: it was switched off, or the task was closed."""
+UNDRIVEN = frozenset({machine.START, machine.HANDED_BACK, machine.CLOSED, OFF})
+"""The steps in which the coordinator orders nothing of the pull request, whatever its state."""
+UNREAD = "unread"
+"""The step this module gives the time before the first row that was read, where that is not every one (`together`)."""
+LET_GO = frozenset({machine.HANDED_BACK, OFF})
+"""Those by which it let go of a pull request that may still be open; the row of the close comes with the end itself."""
+ABOUT_JOB = frozenset({"undelivered", "session_ended"})
+"""The reasons that say something of the job that stands (`coordinator.store._rows`)."""
+BESIDE = frozenset({"review_late", "light_late"})
+"""The errors named beside the reason of a wait, which goes on."""
+
+RETRY = "ci_rerun"
+"""The re-run of a red light check, which a session gets as the coordinator's job `rerun` where the hub does not send
+it itself. That job is no fact and no excuse: the coordinator decided the same, and only a further attempt shows that
+it was done (`Standing.held`)."""
+ALL = frozenset({"review_1", "review_2", "fix_review", "fix_checks", "conflict", RETRY})
+"""The orders of the coordinator (`parity.ORDERS` and the re-run; a test keeps both equal)."""
+BUT_CONFLICT = ALL - {"conflict"}
+
+
+class Held(NamedTuple):
+    """Which orders the coordinator does not give, and which it gives or not by what no row keeps."""
+
+    orders: frozenset[str] = frozenset()
+    unsure: frozenset[str] = frozenset()
+
+
+def _held(*orders: str, unsure: Iterable[str] = ()) -> Held:
+    return Held(frozenset(orders), frozenset(unsure))
+
+
+FREE = _held()
+EVERY = Held(ALL)
+OWN = "own"
+"""The kind of the job given last in the step, in place of an order (`Standing.held`)."""
+FORBIDS: Mapping[str, tuple[Held, Mapping[str, Held]]] = {
+    # nothing at all of a head
+    # only a finished head rests for a person, whose next order comes all the same (ADR-3398); a row of another step is
+    # from before that, when a pull request that waited for a person got no new job
+    machine.PERSON_WAIT: (EVERY, {machine.DONE: FREE}),
+    machine.NO_CHANGE_YET: (EVERY, {}),  # `_head`: before the conflict, the reviews and the checks
+    machine.CHANGE_UNREAD: (EVERY, {}),
+    machine.OTHER_JOB: (EVERY, {}),  # one job of the task at a time, until ADR-3486 for every kind
+    machine.AUTO_FIX: (EVERY, {}),  # `_conflict`: the conflict comes before every other step, and its wait stands
+    machine.CONFLICT_LIST: (EVERY, {}),
+    # a delivered job whose result has not come (`_BY_STEP`): a fix holds the fix of the same kind and what
+    # `BESIDE_FIX` names, the conflict every order until GitHub reports the head clean (`_conflict_stands`,
+    # `Drive.cleared`)
+    machine.FIX_RUNNING: (_held(OWN), {machine.CONFLICT: EVERY}),
+    machine.QUICK_RUNNING: (_held("review_1"), {}),  # the job before Review 1 until ADR-3486
+    # a review's own job, or the first job of a review while a subagent of the task works: in the step of the one run
+    # the reason does not say which of the two it is
+    machine.REVIEW_RUNNING: (
+        _held("review_1", "review_2"),
+        {
+            machine.REVIEW_1: _held("review_1", unsure={"review_2"}),
+            machine.REVIEW_2: _held("review_2", unsure={"review_1"}),
+        },
+    ),
+    # a question to a person ends by its reason, which no row keeps (`_asked_out`, `_cause_over`); without a Review 1
+    # none of them ends it: the questions of a finished head (`machine.SESSION_HOLDS`, `NOT_MERGED`) come after one
+    machine.PERSON_ASKED: (_held("review_1", unsure=ALL - {"review_1"}), {}),
+    # before the first job of a review
+    machine.MERGE_UNKNOWN: (_held("review_1", "review_2"), {}),
+    machine.CARRY_PENDING: (_held("review_1", unsure={"review_2"}), {}),  # of Review 1 or of Review 2
+    machine.REVIEW2_UNREAD: (_held("review_2"), {}),
+    # before the first Review 1 somebody works on the head; after a fix the work may be the fix itself (`_unpushed`)
+    machine.WORK_RUNNING: (
+        _held("review_1"),
+        {machine.FIXING: _held(unsure={"review_1", OWN}), machine.CONFLICT: Held(unsure=ALL)},
+    ),
+    # while the session's turn runs nothing is decided but what `_urgent` names: a conflict without a job, and from the
+    # clean Review 1 on the steps of a head whose merge state is known, where no other job of it is compared
+    machine.TURN_OPEN: (
+        _held("review_1", "fix_review", unsure={"review_2", "fix_checks", RETRY}),
+        {
+            **dict.fromkeys((machine.REVIEW_2, machine.FIXING, machine.RERUN), Held(BUT_CONFLICT)),
+            machine.ASKED: Held(BUT_CONFLICT, frozenset({"conflict"})),
+            machine.CONFLICT: EVERY,
+        },
+    ),
+    # a second start of a light run whose time limit ended it; in the step of the job `rerun` a red run ends the wait
+    machine.RERUN_PENDING: (_held("fix_checks"), {machine.RERUN: _held(unsure={"fix_checks"})}),
+    # in the step `checks`: the checks the coordinator read are not green, or it could not read them; the same while the
+    # fix of a red check stays the head's job and its checks are pending again (`_checking`)
+    **dict.fromkeys(
+        (
+            *(machine.CHECKS_HELD, machine.LIGHT_MISSING, machine.FORK_HEAD),
+            *("read_throttled", "read_failed", "not_tied", "not_core", "not_read_yet"),
+        ),
+        (_held("review_2"), {machine.FIXING: _held("review_2", OWN)}),
+    ),
+    # this one also names a check run that goes hours after any fix was given (`_unpushed`)
+    machine.CHECKS_PENDING: (_held("review_2"), {machine.FIXING: _held("review_2", OWN), machine.CONFLICT: EVERY}),
+    # a finished head, a wait without a named reason, and what is no wait of a pull request the coordinator drives
+    **dict.fromkeys(
+        (
+            *(machine.READY_PENDING, machine.MERGE_PENDING, machine.PERSON_MERGE, machine.EARLIER_OPEN),
+            *(machine.SILENT, "not_named", *ABOUT_JOB, *BESIDE),
+        ),
+        (FREE, dict[str, Held]()),
+    ),
+}
+"""Which orders of a head a kept reason forbids, and which others in a step of its own (module docstring)."""
+REVIEW_2_FLAWED, LIGHT_RED = "review_2_flawed", "light_red"
+"""What the head shows while a fix runs: its newest Review 2 has defects, or a light check is red."""
+BESIDE_FIX: Mapping[tuple[str, str], str | None] = {
+    # a red check goes before the wait for the fix of a Review 1, never before the one of a Review 2 (`_head`)
+    (machine.FIX_REVIEW, "fix_checks"): REVIEW_2_FLAWED,
+    (machine.FIX_REVIEW, RETRY): REVIEW_2_FLAWED,
+    (machine.FIX_CHECKS, RETRY): None,  # the fix comes after the one re-run of the head (`_red`)
+    (machine.FIX_CHECKS, "review_1"): LIGHT_RED,  # a red check ends the wait for the reviews (`_ends_wait`)
+}
+"""The orders of another kind a delivered fix holds as it holds its own one, each only while the head shows that
+(None: always)."""
+UNDELIVERED: Mapping[str, Held] = {
+    machine.CONFLICT: EVERY,  # its merge of the base brings a new head, which no other order would be for
+    machine.ASK: Held(BUT_CONFLICT, frozenset({"conflict"})),
+}
+"""Which orders of its head a job no session got yet forbids: every one but a conflict, which overtakes it
+(`machine._decide`, `_overtakes`), unless the job is named here."""
+DELIVERED: Mapping[str, str] = {
+    machine.QUICK: machine.QUICK_RUNNING,
+    machine.REVIEW_1: machine.REVIEW_RUNNING,
+    machine.REVIEW_2: machine.REVIEW_RUNNING,
+    machine.FIXING: machine.FIX_RUNNING,
+    machine.CONFLICT: machine.FIX_RUNNING,
+    machine.RERUN: machine.RERUN_PENDING,
+    machine.ASKED: machine.PERSON_ASKED,
+    machine.CLOSING: machine.READY_PENDING,
+}
+"""The reason of a step from the delivery of its job on (`machine._BY_STEP`, and the quick checks until
+ADR-3486; a test keeps both equal), which the coordinator writes with its next pass only."""
+NOT_SAID = "reason_not_kept"
+"""Why a case is not judged where only an order `Held.unsure` stood in the way."""
+
+
+class Said(Protocol):
+    """Whether the head showed a fact of `BESIDE_FIX` all of a time (without an end: since then); None where no row
+    says it."""
+
+    def __call__(self, fact: str, *, since: datetime, until: datetime | None) -> bool | None: ...
+
+
+def _unsaid(fact: str, *, since: datetime, until: datetime | None) -> bool | None:
+    return None
+
+
+class Row(NamedTuple):
+    """A row of the coordinator of a task, or the end of its mode (`OFF`)."""
+
+    at: datetime
+    step: str
+    reason: str | None = None
+    job: str | None = None
+    head: str | None = None
+    number: int | None = None
+
+
+class Standing(NamedTuple):
+    """What stood of the pull request since `at`, until the next one."""
+
+    at: datetime
+    step: str
+    reason: str | None = None
+    job: str | None = None
+    """The job no session got yet, for `head`."""
+    head: str | None = None
+    own: str | None = None
+    """The job given last in this step."""
+
+    @property
+    def driven(self) -> bool:
+        return self.step not in UNDRIVEN and self.step != UNREAD
+
+    def held(self, kind: str, head: str, fact: Callable[[str], bool | None] = lambda fact: None) -> bool | None:
+        """The coordinator, while it drives the pull request, gives no order of `kind` for `head` while this stands.
+        `fact`: whether the head showed one of `BESIDE_FIX` all that time. None where no row says it. Once it gave the
+        re-run itself nothing it waits for excuses the missing attempt (`RETRY`)."""
+        if kind == RETRY and machine.RERUN in (self.step, self.job):
+            return False
+        if self.job is not None:
+            found = UNDELIVERED.get(self.job, Held(BUT_CONFLICT)) if self.head == head else FREE
+        else:
+            always, in_step = FORBIDS.get(self.reason or "", (FREE, {}))
+            found = in_step.get(self.step, always)
+        names = {kind, *((OWN,) if kind == self.own else ())}
+        if names & found.orders:
+            return True
+        unsure = bool(names & found.unsure)
+        if OWN in found.orders | found.unsure and (self.own or "", kind) in BESIDE_FIX:
+            wanted = BESIDE_FIX[self.own or "", kind]
+            shown = True if wanted is None else fact(wanted)
+            if shown and OWN in found.orders:
+                return True
+            unsure = unsure or shown is not False
+        return None if unsure else False
+
+
+@dataclass(frozen=True)
+class Drive:
+    """What one task's coordinator did with the pull request."""
+
+    stood: tuple[Standing, ...] = ()
+    whole: bool = True
+    """Whether every row before the first of `stood` was read; if not, nobody knows what stood until then."""
+
+    @staticmethod
+    def of(
+        rows: Sequence[Row],
+        number: int,
+        heads: Iterable[str],
+        links: Iterable[tuple[int, datetime]],
+        *,
+        whole: bool = True,
+    ) -> Drive:
+        """The `rows` of the task in their order, read for the pull request `number` with its `heads`; `links`: the
+        pull requests of the task, each with the time it was linked."""
+        own, linked = set(heads), list(links)
+        beside: set[int] = set()
+        """The pull requests of the task that are not its newest one, whatever their number: named by their number while
+        no other one was higher."""
+        handed: set[int] = set()
+        """Those the task handed back and does not drive again yet."""
+        named: dict[int, bool] = {}
+        found: list[Standing] = []
+        last: Standing | None = None
+        paused, closed = False, 0
+        for row in rows:
+            if row.step == OFF:
+                last, paused = None, False
+                found.append(Standing(row.at, OFF))
+                continue
+            if row.step == machine.HANDED_BACK and row.number is None:
+                continue  # of a place that names no pull request
+            known = {n for n, at in linked if at <= row.at} - beside
+            newest = max(known - handed, default=0)
+            if row.number is not None:
+                mine = row.number == number and (row.head is None or row.head in own)
+                _numbered(row.step, row.number, newest, beside, handed)
+            elif row.step == machine.START:
+                paused = True
+                found.append(Standing(row.at, row.step))
+                continue
+            else:
+                ours = row.head in own and number in handed
+                if ours or (handed and row.step != machine.CLOSED and newest in (0, closed)):
+                    handed.clear()
+                    newest = max(known, default=0)
+                closed = newest if row.step == machine.CLOSED else 0
+                if row.head is not None:
+                    named[newest] = row.head in own
+                mine = named.get(newest, newest == number)
+                if paused and last is not None:
+                    found.append(last._replace(at=row.at))
+                paused = False
+            if mine and row.reason not in BESIDE:
+                last = _next(last, row)
+                if not (paused and last.driven):
+                    found.append(last)
+        return Drive(tuple(_latest(found)), whole)
+
+    def at(self, at: datetime) -> Standing | None:
+        """What stood at `at`; None before the first kept row."""
+        return next((one for one in reversed(self.stood) if one.at <= at), None)
+
+    def driven(self, since: datetime) -> bool | None:
+        """The coordinator drove the pull request for a pass from `since` on, or began to within it; None while the
+        rows before the first kept one are not known."""
+        stood = self.at(since)
+        if (stood is None and not self.whole) or (stood is not None and stood.step == UNREAD):
+            return None
+        return any(began < since + PASS for began, _ in self.periods(since, None))
+
+    def _spans(self) -> list[tuple[Standing, datetime | None]]:
+        ends: list[datetime | None] = [*(one.at for one in self.stood[1:]), None]
+        return list(zip(self.stood, ends, strict=False))
+
+    def periods(
+        self, since: datetime, until: datetime | None, *, unread: bool = False
+    ) -> list[tuple[datetime, datetime | None]]:
+        """Each time from `since` to `until` (None: until today) in which the coordinator drove the pull request
+        without a break, for at least a pass, or for all of a time that is shorter than one; `unread`: in which nobody
+        knows whether it did."""
+        spans = [
+            (max(one.at, since), min((at for at in (end, until) if at is not None), default=None))
+            for one, end in self._spans()
+            if (one.step == UNREAD if unread else one.driven)
+            and (end is None or end > since)
+            and (until is None or one.at < until)
+        ]
+        least = PASS if until is None else min(PASS, until - since)
+        return [(began, end) for began, end in _joined(spans) if end is None or end - began >= least]
+
+    def waited(
+        self, kind: str, head: str, since: datetime, until: datetime | None, fact: Said = _unsaid
+    ) -> bool | None:
+        """The kept rows forbid an order of `kind` for `head` in each of the `periods` from `since` to `until`, without
+        a gap from at most a pass after its begin to its end: who starts to drive the pull request again decides anew,
+        and while nobody does nobody owes the order. None where no row says it at some time. `fact`: what the head
+        showed meanwhile (`BESIDE_FIX`)."""
+        said: set[bool | None] = set()
+        for first, last in self.periods(since, until):
+            for one, end in self._spans():
+                began, over = max(one.at, first), min((at for at in (end, last) if at is not None), default=None)
+                if over is not None and (over <= began or (over <= first + PASS and over != last)):
+                    continue  # of another time, or over before the pass that decides
+                said.add(one.held(kind, head, partial(fact, since=began, until=over)))
+        return False if False in said else None if None in said else True
+
+    def cleared(self, times: Iterable[datetime]) -> Drive:
+        """The drive with the end of each conflict job GitHub ended by reporting the head clean at one of `times`: the
+        coordinator goes on with the head within a pass, so what stood in the step `conflict` holds nothing then."""
+        found = list(self.stood)
+        for at in times:
+            last = self.at(at)
+            if last is not None and last.step == machine.CONFLICT and self.at(at + PASS) == last:
+                found.append(Standing(at + PASS, last.step))
+        return Drive(tuple(_latest(found)), self.whole)
+
+
+def together(drives: Iterable[Drive]) -> Drive:
+    """What the coordinators of all tasks did with the pull request, as the `drives` tell it: at any time what the one
+    says that drives it then, the one with the newest row (module docstring). Without one nobody knows it (`UNREAD`)
+    while the rows of a task from before its first one were not read."""
+    every = [drive if drive.whole else Drive((Standing(EVER, UNREAD), *drive.stood)) for drive in drives]
+    found: list[Standing] = []
+    last: Standing | None = None
+    for at in sorted({one.at for drive in every for one in drive.stood}):
+        now = [one for drive in every if (one := drive.at(at)) is not None]
+        newest = max(now, key=lambda one: (one.driven, one.step == UNREAD, one.at))
+        if newest is not last:
+            found.append(newest._replace(at=at))
+        last = newest
+    return Drive(tuple(found))
+
+
+def _numbered(step: str, number: int, newest: int, beside: set[int], handed: set[int]) -> None:
+    """What a row of `step` that names its pull request by `number` says of the task's others (`Drive.of`)."""
+    if step == machine.HANDED_BACK:
+        handed.add(number)
+    elif number == newest and max(handed, default=0) > newest:
+        handed.difference_update([n for n in handed if n > newest])  # a higher one is the newest again
+    elif number == newest or number in handed:
+        beside.add(number)
+        handed.discard(number)
+
+
+def _next(last: Standing | None, row: Row) -> Standing:
+    """What stands after `row` of the pull request."""
+    own = last.own if last is not None and last.step == row.step else None
+    if row.reason in ABOUT_JOB or row.job is not None:
+        return Standing(row.at, row.step, None, row.job, row.head, row.job)
+    reason = row.reason
+    if reason is None and own is not None:  # the job was delivered
+        reason = DELIVERED.get(row.step)
+    return Standing(row.at, row.step, reason, own=own)
+
+
+def _latest(found: Iterable[Standing]) -> Iterable[Standing]:
+    """Of what a pass wrote at one time, the last word."""
+    kept = {one.at: one for one in found}
+    return sorted(kept.values(), key=lambda one: one.at)
+
+
+def _joined(spans: Iterable[tuple[datetime, datetime | None]]) -> list[tuple[datetime, datetime | None]]:
+    """The `spans` in their order, those without a gap between them as one."""
+    found: list[tuple[datetime, datetime | None]] = []
+    for began, end in spans:
+        joins = bool(found) and found[-1][1] == began
+        found.append((found.pop()[0] if joins else began, end))
+    return found

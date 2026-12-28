@@ -149,8 +149,8 @@ describe('the need of a subscription', () => {
     expect(loginPath({ key: 'own', source: 'record', provider: 'claude', primary: true })).toBe(
       '/subscriptions/access#settings-credentials',
     );
-    expect(loginPath({ key: 'operator:x', source: 'operator', provider: 'claude', primary: false })).toBe(
-      '/subscriptions/all',
+    expect(loginPath({ key: 'p', source: 'record', provider: 'openai', primary: false })).toBe(
+      '/subscriptions/access#settings-credentials',
     );
     // a click that starts a login opens the own subscription's login at once ("Log in again"); every other way is
     // `loginPath`

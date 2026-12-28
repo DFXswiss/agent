@@ -134,6 +134,12 @@ def moment(text: str) -> datetime | None:
         return None
 
 
+def _when(text: str) -> datetime | str:
+    """What a time is compared by: its moment, because two lines may write one time in two forms (`Z`, `+00:00`); a text
+    that is no time stands for itself."""
+    return moment(text) or text
+
+
 def overrun(why: str) -> bool:
     """Whether the reason of an ignored row is a measured value over `BOUND_MS` with its statement or call."""
     found = OVERRUN.fullmatch(why)
@@ -182,15 +188,17 @@ def later(file: str, until: str, old: str, why: str) -> str:
 def repairs(form: Form, files: Mapping[str, str]) -> dict[tuple[str, str], str]:
     """The task that repairs a row, or its overrun, by the row's name and the `ignored_until` whose line names it, for
     every line of the entries `files` that sets a time; empty when none does. Of several the latest one decides
-    (`later`)."""
-    found: dict[tuple[str, str], str] = {}
+    (`later`), also when they write the time in two forms: each form then has the same reason."""
+    found: dict[tuple[str, datetime], str] = {}
+    forms: dict[tuple[str, str], datetime] = {}
     for file in sorted(files):
         rows = read(form, file, files[file])
         for first, *_values, name in filter(None, csv.reader(io.StringIO(files[file]), strict=True)):
             until, why = rows[name][-1], first.partition(" ")[2]
-            if moment(until) is not None:
-                found[name, until] = later(file, until, found.get((name, until), ""), why)
-    return found
+            if (at := moment(until)) is not None:
+                forms[name, until] = at
+                found[name, at] = later(file, until, found.get((name, at), ""), why)
+    return {(name, until): found[name, at] for (name, until), at in forms.items()}
 
 
 def lines(form: Form, files: Mapping[str, str]) -> dict[str, list[tuple[str, Values, str]]]:
@@ -209,14 +217,21 @@ def reason_of(form: Form, named: Iterable[tuple[str, Values, str]], values: Valu
     it. Of several of its own run the latest one decides (`later`), whatever a line of another run says. Where none of
     its own run names a reason, the latest task of another one does; an overrun counts for its own run alone."""
     own = other = ""
+    ran, until = _when(values[form.time]), _when(values[-1])
     for file, line, why in named:
-        if line[-1] != values[-1]:
+        if _when(line[-1]) != until:
             continue
-        if line[form.time] == values[form.time]:
+        if _when(line[form.time]) == ran:
             own = later(file, values[-1], own, why)
         elif not overrun(why):
             other = later(file, values[-1], other, why)
     return own or other
+
+
+def reasons(form: Form, files: Mapping[str, str], rows: Mapping[str, Values]) -> dict[str, str]:
+    """Why the entries `files` ignore each of `rows` until its time (`reason_of`), empty where none says it."""
+    named = lines(form, files)
+    return {name: reason_of(form, named.get(name, ()), values) for name, values in rows.items()}
 
 
 def _entered(file: str) -> datetime:
@@ -235,11 +250,14 @@ def _stays(form: Form, held: Values, file: str, gone: Values) -> bool:
 
 
 def _one(
-    form: Form, held: Values | None, entries: list[tuple[str, Values]], overruns: Collection[tuple[str, str]] = ()
+    form: Form,
+    held: Values | None,
+    entries: list[tuple[str, Values]],
+    overruns: Collection[tuple[datetime | str, datetime | str]] = (),
 ) -> tuple[Values | None, set[str]]:
     """The row of one name from the list file (`held`) and its `entries` in the order of their files, None when it is
     gone, and the files that decide it (module docstring). `overruns` are the runs, by their time, with the
-    `ignored_until` an entry gives them for an overrun."""
+    `ignored_until` an entry gives them for an overrun, both as `_when` compares them."""
     gone, line = max(((file, values) for file, values in entries if values[-1] == GONE), default=("", form.never))
     live = [(file, values) for file, values in entries if file > gone]
     anew = max((file for file, values in live if values[-1] == NEW), default="")
@@ -267,12 +285,17 @@ def _one(
         until = "" if values[-1] == TAKEN_BACK else values[-1]
         # one that takes nothing back decides nothing, and neither does one that repeats the list file, unless another
         # entry of the same run says something else and would decide without it
+        # (compared as text: the row takes its text from here, and a check reads one form of it alone)
         of_run = {one[1]: "" if one[2][-1] == TAKEN_BACK else one[2][-1] for one in says if one[0] == at}
         same = "" in of_run and set(of_run.values()) == {until}
         if any(one[2][-1] not in ("", TAKEN_BACK) for one in says) and (values[-1] == TAKEN_BACK or not same):
             used.add(file)
-        if (values[form.time], until) in overruns and values[form.time] != run[form.time]:
-            until = ""  # given for another run than the newest one
+        given, ends = _when(values[form.time]), _when(until)
+        if (given, ends) in overruns:
+            # the list file says no reason, so without its entry the overrun would hold every later failure
+            used |= {one[1] for one in says if one[0] == at and _when(one[2][-1]) == ends}
+            if given != _when(run[form.time]):
+                until = ""  # given for another run than the newest one
     return (*run[:-1], until), used - {""}
 
 
@@ -280,7 +303,7 @@ def merged(form: Form, base: Mapping[str, Values], files: Mapping[str, str]) -> 
     """The list of the rows `base` of its CSV file and the texts of its entries by their file name; ValueError for an
     entry of another form or name."""
     entries: dict[str, list[tuple[str, Values]]] = {}
-    reasons: dict[tuple[str, str, str], str] = {}
+    reasons: dict[tuple[str, datetime | str, datetime | str], str] = {}
     for file in sorted(files):
         _entered(file)
         rows_of = read(form, file, files[file])
@@ -288,12 +311,12 @@ def merged(form: Form, base: Mapping[str, Values], files: Mapping[str, str]) -> 
             entries.setdefault(name, []).append((file, values))
         if reasons or " ms: " in files[file]:
             for (name, until), why in repairs(form, {file: files[file]}).items():
-                given = (name, rows_of[name][form.time], until)
+                given = (name, _when(rows_of[name][form.time]), _when(until))
                 reasons[given] = later(file, until, reasons.get(given, ""), why)
-    overruns: dict[str, set[tuple[str, str]]] = {}
-    for (name, ran, until), why in reasons.items():
+    overruns: dict[str, set[tuple[datetime | str, datetime | str]]] = {}
+    for (name, ran, ends), why in reasons.items():
         if overrun(why):
-            overruns.setdefault(name, set()).add((ran, until))
+            overruns.setdefault(name, set()).add((ran, ends))
     rows = dict(base)
     used: set[str] = set()
     for name, found in entries.items():
@@ -394,9 +417,12 @@ def write(
     lines = changes(form, rows, new)
     if not lines:
         return
-    known = repairs(form, files)
+    known = {(name, _when(until)): why for (name, until), why in repairs(form, files).items()}
     ahead = {name: values[-1] for name, values in lines.items() if (moment(values[-1]) or FIRST) > now}
-    named = {name: known.get((name, until), "") for name, until in ahead.items()} | dict(tasks or {})
+    # a line that keeps the time of its row keeps the reason of the run that counts, whatever another run names
+    same = {name: rows[name] for name, until in ahead.items() if name in rows and _when(rows[name][-1]) == _when(until)}
+    named = {name: known.get((name, _when(until)), "") for name, until in ahead.items()}
+    named |= reasons(form, files, same) | dict(tasks or {})
     lines |= {name: _gone(form, base.get(name)) for name, values in lines.items() if values[-1] == GONE}
     went = {name for one, text in files.items() for name, values in read(form, one, text).items() if values[-1] == GONE}
     back = _anew(form, lines, went - rows.keys())

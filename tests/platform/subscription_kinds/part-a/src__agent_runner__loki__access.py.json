@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_runner/loki/access.py",
+  "why": "The refusal names the second program instead of what the session lacks.",
+  "found": {
+    "text": 2
+  }
+}

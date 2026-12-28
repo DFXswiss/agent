@@ -1,5 +1,6 @@
 // Tab "Claude Code" of a task (06-web.md section 5.2a, KONZEPT E-43 and E-46, ADR-105 and its addendum of 2026-12-02):
-// in the browser the task looks like Claude Code started locally. What it shows is the task's text protocol (E-46: the
+// in the browser the task looks like Claude Code started locally; a task of the second agent program has the same tab
+// under that program's name. What it shows is the task's text protocol (E-46: the
 // platform stores and transmits text only, there is no terminal recording) – the timeline of the chat
 // (`core/chat/timeline.ts`) – drawn the way Claude Code 2.1.330 draws a conversation (`look="claude"`, the renderers of
 // `ui/claude-items/`): each session's header, `❯` prompts on the prompt bar, `●` answers, runs of tool calls folded into
@@ -29,6 +30,7 @@ import { promptCount } from '../../../core/chat/queue';
 import { selectTimeline, type TimelineItem } from '../../../core/chat/timeline';
 import { isRecord } from '../../../core/registry';
 import type { TaskRow } from '../../../core/store/slices/tasks';
+import { CLAUDE_CODE, programOf } from '../../../core/tasks/combination';
 import { settled } from '../../../core/tasks/countdown';
 import { retryPrompt } from '../../../core/tasks/send';
 import { useNow } from '../../countdown/useNow';
@@ -36,7 +38,9 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import type { TaskTabProps } from '../../registries/task-tabs';
 import { useOrgView } from '../../screens/tasks/hooks';
+import { useCombinationText } from '../../composer/AgentChoice';
 import { useAppEnv } from '../../shell/context';
+import { taskPages } from '../../task-pages';
 import { ComposerMentions, useComposer } from '../chat/ChatComposer';
 import { ModelAccessCard } from '../chat/ModelAccessCard';
 import { PromptQueue } from '../chat/PromptQueue';
@@ -44,7 +48,7 @@ import { Timeline } from '../chat/Timeline';
 import { useChatPaging } from '../chat/useChatPaging';
 import { ClaudeInput } from './ClaudeInput';
 import { FullScreen, useFollowEnd } from './follow';
-import { Branch, ClaudeLine, DetailedContext, LINE_BUTTON } from './look';
+import { AgentContext, Branch, ClaudeLine, DetailedContext, LINE_BUTTON } from './look';
 import { TerminalStart } from './TerminalStart';
 import { ACCENT, CLAUDE, FONT_FAMILY, RULE_COLOR, THEME } from './theme';
 import '../../../core/i18n/lazy/claude';
@@ -173,11 +177,23 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
   // a waiting prompt is drawn as Claude Code's queued message, not in the conversation
+  // (only the first ones are read: a prompt behind them waits as well, unless it was withdrawn)
   const waiting = useMemo(() => new Set(queue?.prompts.map((prompt) => prompt.eventId) ?? []), [queue]);
+  const behind = queue?.next ?? null;
+  const left = useMemo(() => new Set(queue?.withdrawals.map((item) => item.eventId) ?? []), [queue]);
   const shown = useMemo(
     () =>
-      waiting.size === 0 ? items : items.filter((item) => item.eventId === undefined || !waiting.has(item.eventId)),
-    [items, waiting],
+      waiting.size === 0
+        ? items
+        : items.filter(
+            (item) =>
+              item.eventId === undefined ||
+              !(
+                waiting.has(item.eventId) ||
+                (behind !== null && item.kind === 'prompt' && item.seq > behind && !left.has(item.eventId))
+              ),
+          ),
+    [items, waiting, behind, left],
   );
   const texts = useMemo(() => promptTexts(items), [items]);
   // a withdrawn prompt starts no turn; the spinner counts from the start of the running turn
@@ -190,12 +206,14 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
   const failed = main === null ? task.state === 'failed' : main.row.state === 'failed';
   const starting = !settled(task, main) || failed;
   const working = composer.working;
-  return (
+  const code = programOf(task);
+  const program = useCombinationText().program(code);
+  const view = (
     <DetailedContext.Provider value={detailed}>
       <section
         className="claude-protocol flex min-h-0 flex-1 flex-col overflow-hidden leading-5"
         style={{ background: THEME.background, color: THEME.foreground, fontFamily: FONT_FAMILY }}
-        aria-label={t('task.terminal.label')}
+        aria-label={t('task.terminal.label', { program })}
         data-testid="task.terminal"
         data-detailed={detailed}
       >
@@ -224,6 +242,7 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
               )}
               <Timeline
                 listId="task.chat"
+                pages={taskPages(task.org_id, task.task_id)}
                 look="claude"
                 working={working}
                 withdrawn={withdrawn}
@@ -297,6 +316,7 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
       </section>
     </DetailedContext.Provider>
   );
+  return code === CLAUDE_CODE ? view : <AgentContext.Provider value={program}>{view}</AgentContext.Provider>;
 }
 
 export function TerminalTab({ taskId }: TaskTabProps) {

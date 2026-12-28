@@ -1905,10 +1905,6 @@
    "MAX_LIMIT": "page",
    "TITLE_MAX": "size"
   },
-  "src/agent_runner/quota/operator.py": {
-   "MAX_FILES": "answer",
-   "MAX_WINDOWS": "page"
-  },
   "src/agent_runner/quota/parsers.py": {
    "MAX_EPOCH_S": "time",
    "MAX_PERCENT": "integer",
@@ -2701,6 +2697,14 @@
    "MAX_MESSAGES": "open",
    "MAX_PROMPT": "size",
    "MAX_REQUEST_ID": "integer"
+  },
+  "src/agent_guest/codex_terminal.py": {
+   "MAX_CLIENTS": "rate",
+   "MAX_CLIENT_LINE": "size",
+   "MAX_GUEST_PENDING": "size",
+   "MAX_HANDSHAKE": "size",
+   "MAX_PENDING": "size",
+   "MAX_TYPED": "size"
   },
   "src/agent_hub/agents/combinations.py": {
    "LIMITED": "integer"

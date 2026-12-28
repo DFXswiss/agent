@@ -60,10 +60,11 @@ CALLED = ("agent_hub/platform", "agent_hub/device")
 DATA_SUFFIXES = (".py", ".json")
 """The files of a hashed package directory (`agent_hub/x`): its source and the data files its code reads (for example
 `agent_hub/pulls/core_repos.json`, the flow of the core repositories the seed's pull requests follow)."""
-DATA_FILES = ("agent_hub/vm_packages.json",)
+DATA_FILES = ("agent_hub/vm_packages.json", "agent_hub/subscription_kinds.json")
 """The data files below `src` that a hashed top-level module (`agent_hub/x.py`, no package directory) reads and the
 seed depends on: `agent_hub/vm_size.py` loads the sold work VM size from `vm_packages.json`, which the seed writes for
-its devices. `agent_hub/features.json` is not named: the seed does not depend on it."""
+its devices, and `agent_hub/subscription_kinds.py` the kinds of the credential records it stores.
+`agent_hub/features.json` is not named: the seed does not depend on it."""
 FILES = ("data.dump", "state.json", "signing.key")
 LOCK_STALE = 2400
 """Seconds after which a seeding lock counts as left behind even if its process still lives."""

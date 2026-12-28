@@ -16,7 +16,7 @@ Every subscription is named by its e-mail address, never by its owner's member n
 
 Where no address can be shown the entry says exactly that with the subscription's ID and the step that repairs it
 (`missing`: the reason of the hub - `admins`, `owner`, `admins_login`, `owner_login`, `outside`, `absent` - or of the
-reader - `unopened`, `unloaded`, `none`, `unverifiable`, `file`, `gone`) and carries `address_missing` with
+reader - `unopened`, `unloaded`, `none`, `unverifiable`, `gone`) and carries `address_missing` with
 the reason. The steps name the tool's own command where the page names a visit of “All subscriptions” or, for an
 organization's subscription, of “Organization subscriptions that need action”.
 
@@ -89,9 +89,9 @@ MISSING = {
         " `" + COMMAND + "` or opens “All subscriptions”, which stores the new one for the members."
     ),
     "outside": (
-        "Address not stored (pool subscription {id}) - only the platform operator who owns this subscription can store"
-        " it, and that operator is no member of this organization; an admin of this organization asks the platform's"
-        " support, naming the subscription's ID, to add that operator as a member, whose next `"
+        "Address not stored (subscription {id}) - it belongs to nobody in this organization, and only its owner can"
+        " store it; for a subscription of the DFX pool, an admin of this organization asks the platform's support,"
+        " naming the subscription's ID, to add the platform operator who owns it as a member, whose next `"
         + COMMAND
         + "` or visit to “All subscriptions” stores it."
     ),
@@ -110,20 +110,16 @@ MISSING = {
         "No address stored (subscription {id}) - log the subscription in again, which stores its account's address."
     ),
     "unverifiable": "Address cannot be read: the subscription does not verify (subscription {id}) - log it in again.",
-    "file": (
-        "Token file {label} (subscription {id}) - it has no address; add the subscription under “Add subscription” to"
-        " show its address."
-    ),
     "gone": "Subscription {id} is no longer in your list - it was removed or is no longer shared with you.",
 }
 """The sentence of each reason no address can be shown (the web's `subscriptions.address.missing.*`, English), with
 the tool's command beside the page's step."""
 
 
-def missing(reason: str, record_id: str, *, org: str | None = None, label: str | None = None) -> dict[str, Any]:
+def missing(reason: str, record_id: str, *, org: str | None = None) -> dict[str, Any]:
     """The title of a subscription without an address to show: the sentence with its ID and repair, and the reason;
-    `org` names the organization in the step of an admin (`<org_id>` without one), `label` a token file."""
-    text = MISSING[reason].format(id=record_id, org=org or "<org_id>", label=label or record_id)
+    `org` names the organization in the step of an admin (`<org_id>` without one)."""
+    text = MISSING[reason].format(id=record_id, org=org or "<org_id>")
     return {"title": text, "address_missing": reason}
 
 
@@ -245,8 +241,9 @@ class Opener:
 def named(opener: Opener, record_id: str, address: object, owner: str | None = None) -> dict[str, Any]:
     """The title of a subscription of another owner by the hub's `address` of its row (module docstring): `{title,
     email}` with its address, else `missing` with the reason - the hub's, `unloaded` for an answer without one or a key
-    the reader does not hold, `unopened` for one that does not open; `owner` names the organization in an admin's
-    step."""
+    the reader does not hold, `unopened` for one that does not open. `owner` names the organization in an admin's step:
+    the hub's reasons `admins` and `admins_login` say that an organization holds the record; for `unopened` it is one
+    only when the address is sealed for that very owner, and a person's ID is never named."""
     parsed = hub_address(address)
     if parsed is None:
         return missing("unloaded", record_id)
@@ -257,7 +254,7 @@ def named(opener: Opener, record_id: str, address: object, owner: str | None = N
     if email is None:
         return missing("unloaded", record_id)
     if email is False or not is_address(email):
-        return missing("unopened", record_id, org=owner)
+        return missing("unopened", record_id, org=owner if owner == sealed["org_id"] else None)
     return {"title": email, "email": email}
 
 

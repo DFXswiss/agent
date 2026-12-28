@@ -175,6 +175,23 @@ describe('queue of the task', () => {
     expect(screen.queryByTestId('chat.queue.withdraw')).toBeNull();
   });
 
+  it('shows ten of many with the number of the hub and leads to every one', async () => {
+    const { t } = await page('?tab=chat', () => ({
+      task_id: TASK,
+      prompts: Array.from({ length: 10 }, (_, n) => queued(`e${n}`, 'reader', { scope_seq: n + 1 })),
+      next_after: 10,
+      total: 1200,
+      withdrawals: [],
+    }));
+    const queue = await screen.findByTestId('chat.queue');
+    expect(within(queue).getByTestId('chat.queue.heading')).toHaveTextContent('1,200 instructions waiting');
+    expect(within(queue).getAllByTestId('chat.queue.item')).toHaveLength(10);
+    expect(t.client.of(QUEUE)[0]!.target).toContain('limit=10');
+    const all = within(queue).getByTestId('chat.queue.show-all');
+    expect(all).toHaveTextContent('Show all 1,200');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/queue`);
+  });
+
   it('offers no withdrawal to readers', async () => {
     const { t } = await page('?tab=chat', () => ({
       task_id: TASK,

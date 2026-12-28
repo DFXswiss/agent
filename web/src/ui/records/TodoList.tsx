@@ -8,8 +8,8 @@
 //   text: it names its finding - the review run the hub names (`review_runs`), the finding's position and its class -
 //   with the link to the page of its pull request, the row's one link there: its origin names the pull request without
 //   a link (#2413). Only a review's to-do names a pull request (`task_todo_item_review`), and it has no text.
-// - The list here is the compact overview (calm pages C3): the first page of the hub, at most ten rows of it, then
-//   "Show all {n}" - or "Show all to-dos" while the hub has a further page - to the task's full list, the sub-page
+// - The list here is the compact overview (calm pages C3): the first ten read from the hub, then "Show all {n}" with
+//   the hub's number of all of them (`total`) to the task's full list, the sub-page
 //   `/o/:org/t/:task/todos` (`TodosScreen`, calm pages C4: the shared `FullListPage` with search, orders, the windowed
 //   list and the hub's cursor). The task's list is the canonical view; on the page of a pull request
 //   the same list is presented with the to-dos that pull request left marked, and it stands folded there below its
@@ -31,6 +31,7 @@ import { type FormEvent, useCallback, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../core/i18n';
 import { HubError } from '../../core/net/signedFetch';
+import { COUNTED_MAX } from '../../core/org/pages';
 import { parsePullAddress, pullLabel, type PullRef } from '../../core/pulls/address';
 import { deepLinkPath } from '../../core/pulls/deeplink';
 import {
@@ -568,7 +569,7 @@ export function TodoList({
 }) {
   const { t } = useI18n();
   const columns = useColumns();
-  const { load, retry, replace, added } = useTodoPages(org, wg, task);
+  const { load, retry, replace, added } = useTodoPages(org, wg, task, OVERVIEW_LIMIT);
   const adding = useAdding(org, wg, task, added);
   const [acting, setActing] = useState<Acting>(null);
   const act = useCallback((kind: TodoAction, row: TodoRow) => setActing({ kind, row }), []);
@@ -583,13 +584,14 @@ export function TodoList({
         }))
       : [];
   const first = items.slice(0, OVERVIEW_LIMIT);
-  const all = todosPath(org, task);
   const list = load.kind === 'ready' && (
     <>
       {/* the compact overview: ten rows at most, the whole list on the sub-page (calm pages C3, C4) */}
       <Overview
-        total={items.length}
-        {...(load.next === null ? { allTo: all } : { remainder: { label: t('records.todos.show_all'), to: all } })}
+        total={load.total}
+        bound={COUNTED_MAX}
+        more={load.next !== null || items.length > OVERVIEW_LIMIT}
+        allTo={todosPath(org, task)}
         testId="todos.overview"
       >
         {first.length > 0 && (
