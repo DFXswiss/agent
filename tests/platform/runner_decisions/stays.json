@@ -324,6 +324,9 @@
       "READY_POLL_S": "MI-43",
       "READY_TIMEOUT_S": "MI-43"
     },
+    "agent_runner.login.requests": {
+      "own_choice": "CR-60"
+    },
     "agent_runner.relay.loop": {
       "PASS_S": "MQ-54",
       "WINDOW_S": "MQ-54",

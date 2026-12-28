@@ -10,7 +10,7 @@
 `src/agent_runner/credentials/reconcile.py` | none - carries `credentials_changed`
 `src/agent_runner/credentials/released.py` | CR-13
 `src/agent_runner/credentials/session_state.py` | CR-01
-`src/agent_runner/credentials/subscriptions.py` | CR-09, CR-11, CR-12
+`src/agent_runner/credentials/subscriptions.py` | CR-09, CR-11, CR-12, CR-60
 `src/agent_runner/login/__init__.py` | none - empty package marker
 `src/agent_runner/login/automation.py` | CR-20
 `src/agent_runner/login/capture.py` | none - helper script only
@@ -20,11 +20,11 @@
 `src/agent_runner/login/profile.py` | CR-26
 `src/agent_runner/login/pty.py` | none - PTY process mechanics
 `src/agent_runner/login/relay.py` | CR-21
-`src/agent_runner/login/requests.py` | CR-14, CR-15, CR-16, CR-17, CR-18, CR-19
+`src/agent_runner/login/requests.py` | CR-14, CR-15, CR-16, CR-17, CR-18, CR-19, CR-60
 `src/agent_runner/login/sandbox.py` | CR-17
 `src/agent_runner/login/screen.py` | none - terminal emulation only
 `src/agent_runner/login/setup_token.py` | none - screen parsing only
-`src/agent_runner/login/unattended.py` | CR-23
+`src/agent_runner/login/unattended.py` | CR-23, CR-60
 `src/agent_runner/dfxkeys/__init__.py` | none - docstring only
 `src/agent_runner/dfxkeys/issuer.py` | CR-27, CR-28, CR-29, CR-30, CR-31
 `src/agent_runner/dfxkeys/openrouter.py` | CR-31
@@ -898,6 +898,19 @@
 - two devices differ: no effect today - nothing in `src/agent_runner` outside `crypto/` imports `batch` (a search found no caller); `rotation.self_owed` and `rotation.lost` are used by `verify` for the state only.
 - verdict: removed
 - why: a hub rule carried on the device without use; keeping it invites a second, diverging decision.
+- adr538: none
+- risk: low
+
+### CR-60  An automatic login replaces only a login of the same account
+- where: `src/agent_runner/login/requests.py` `own_choice`, `_store`; `src/agent_runner/login/program_login.py` `_login`; `src/agent_runner/login/unattended.py`; `src/agent_runner/credentials/subscriptions.py` `check_account`; `src/agent_runner/credentials/program_records.py` `_store_primary`; `src/agent_runner/quota/program_account.py` `other_account`
+- names: `agent_runner.login.requests:own_choice`
+- kind: policy-check
+- decides: that a login the automation finished, for which no person named the address, replaces a stored login only of the same account; any other is refused (`token_invalid`) and nothing is stored.
+- inputs: who finished the login, the address in the sealed request, the account and address in the stored login and in the new one.
+- hub knows today: none of these inputs at the time of the write; request, record and login are sealed for it.
+- two devices differ: no - the check reads only the request, the record and the login it is about.
+- verdict: stays
+- why: a last-line interlock on sealed content that refuses loudly; the hub cannot compare what it must not read; the choice of the address is CR-14, and when that login moves to the central executor, this check goes with it unchanged.
 - adr538: none
 - risk: low
 
