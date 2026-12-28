@@ -61,6 +61,7 @@ const BOTH = [
     shown: 'ChatGPT',
   },
 ];
+const FURTHER = '0190f000-0000-7000-8000-0000000000fb';
 const PAGES = [
   { path: '/subscriptions/manage', element: <SubscriptionManager /> },
   { path: '/subscriptions/manage/all', element: <SubscriptionManagerAll /> },
@@ -1080,10 +1081,13 @@ describe("the actions of the organization's subscriptions", () => {
     { what: 'mailbox', id: SEAT },
     { what: 'mailbox', id: A },
     { what: 'use', id: SEAT },
+    // an own further subscription of the second provider
+    { what: 'use', id: FURTHER },
   ])('writes the $what of a subscription after the name that was sent before ($id)', async ({ what, id }) => {
     const w = await page({}, undefined, async (world) => {
       await fill(world);
-      await world.put(id, body({ name: 'Boxed', mailbox: MAILBOX }), id === SEAT ? { own: true } : {});
+      if (id === FURTHER) await world.put(id, programBody({ name: 'Further' }), { program: true, own: true });
+      else await world.put(id, body({ name: 'Boxed', mailbox: MAILBOX }), id === SEAT ? { own: true } : {});
     });
     const held = await holdRead(w, id);
     const found = await act(id, 'edit');
@@ -1374,6 +1378,22 @@ describe("the actions of the organization's subscriptions", () => {
     await act(id, 'edit');
     expect(found.getByTestId('subcard.name')).toHaveValue('Other');
     expect(found.getByTestId('subcard.note')).toHaveValue('of another writer');
+  });
+
+  it.each(LABELLED)('keeps what was written while a search takes the card away ($provider)', async ({ id, own }) => {
+    const w = await page({}, fullList(own));
+    const found = await act(id, 'edit');
+    // the list is not read again before the end
+    w.t.client.on(own ? 'GET /v1/me/subscriptions' : `GET /v1/orgs/${w.t.org}/subscriptions`, () => {
+      return new Promise(() => undefined);
+    });
+    fireEvent.change(found.getByTestId('subcard.name'), { target: { value: 'New' } });
+    fireEvent.click(found.getByTestId('subcard.save'));
+    await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
+    search('no such subscription');
+    await waitFor(() => expect(screen.queryByTestId(`subcard.${id}`)).toBeNull());
+    search('');
+    expect((await act(id, 'edit')).getByTestId('subcard.name')).toHaveValue('New');
   });
 
   it.each([A, P1])('sets the own mailbox of either provider, and its login runs by itself from it (%s)', async (id) => {

@@ -234,6 +234,31 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     expect(hub.puts.filter((put) => put.id === A)).toHaveLength(2);
   });
 
+  it('says each of two mailbox writes that failed after their forms were closed', async () => {
+    const { t, hub } = await orgWorld();
+    open(t);
+    await screen.findAllByTestId('orgsubs.row');
+    let release: () => void = () => undefined;
+    hub.heldGet.set(A, new Promise<void>((resolve) => (release = resolve)));
+    hub.failPut = [new HubError('forbidden', 403), new HubError('rate_limited', 429)];
+    fireEvent.click(within(row(A)).getByTestId('orgsubs.row.mailbox'));
+    fireEvent.click(await screen.findByTestId('submailbox.remove'));
+    fireEvent.click(screen.getByTestId('submailbox.close'));
+    fireEvent.click(within(row(A)).getByTestId('orgsubs.row.mailbox'));
+    for (const [name, value] of Object.entries({ host: 'imap.example.org', user: 'box', password: 'not-real' }))
+      fireEvent.change(await screen.findByTestId(`submailbox.fields.${name}`), { target: { value } });
+    fireEvent.change(screen.getByTestId('submailbox.fields.email'), { target: { value: 'box@example.org' } });
+    fireEvent.click(screen.getByTestId('submailbox.save'));
+    fireEvent.click(screen.getByTestId('submailbox.close'));
+    release();
+    await waitFor(() => expect(within(row(A)).getAllByTestId('orgsubs.row.mailbox.failed')).toHaveLength(2));
+    const [first, second] = within(row(A)).getAllByTestId('orgsubs.row.mailbox.failed');
+    expect(first).toHaveAttribute('data-code', 'forbidden');
+    expect(first).toHaveTextContent(/^The mailbox was not removed: /);
+    expect(second).toHaveAttribute('data-code', 'rate_limited');
+    expect(second).toHaveTextContent(/^The mailbox was not saved: /);
+  });
+
   it('says when the list cannot be read, and that nothing waits only then', async () => {
     const failing = await orgWorld();
     failing.t.client.on(list(failing.t), () => {

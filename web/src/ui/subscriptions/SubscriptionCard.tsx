@@ -21,6 +21,7 @@ import {
   type SubscriptionStatus,
 } from '../../core/credentials/subscriptions';
 import { isLabel } from '../../core/requests/bodies';
+import type { RequestsContext } from '../../core/requests/client';
 import { needsLogin, kindOfUse } from '../../core/subscriptions/manage-view';
 import { logoutManaged, noteManaged, renameManaged, revokeUrl } from '../../core/subscriptions/orgmanage';
 import { loginPath, providerName, startLoginPath, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
@@ -32,6 +33,7 @@ import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
+import { useFocusReturn } from './focusReturn';
 import { MoveBack, MoveToOrg } from './MoveSubscription';
 import { useAdminOrgs } from './orgNames';
 import { useRefusal } from './refusal';
@@ -51,7 +53,7 @@ const edited = (value: string, seen: string): boolean => value !== seen && value
 /** What failed and why, so a late failure below a form opened after it says which write it was. */
 function CardFailure({ code, what }: Failure) {
   const { t } = useI18n();
-  const reason = useRefusal()(code);
+  const reason = useRefusal()(code, what);
   const text = () => {
     if (typeof what === 'string') return t(`subscription-login.${what}-failed`, { reason });
     const labels = [
@@ -184,7 +186,7 @@ export function SubscriptionCard({
   const adminOf = useAdminOrgs();
   const { id, owned } = item;
   // the writes go on and are told when a search or another page has taken this card away
-  const { writes, failures, written, changed } = useWrites(id, owned?.org, onChanged);
+  const { writes, failures, changed } = useWrites(id, owned?.org, onChanged);
   useEffect(() => writes.show(item), [writes, item]);
   const [open, setOpen] = useState<Open>('none');
   const busy = open !== 'none';
@@ -214,7 +216,7 @@ export function SubscriptionCard({
   if (item.use !== null && item.use !== lastUse) setLastUse(item.use);
   const edit = () => {
     setForm(form + 1);
-    const labels = { name: item.name ?? '', note: item.note ?? '', ...(written?.over === item && written.labels) };
+    const labels = { name: item.name ?? '', note: item.note ?? '', ...writes.labels(item) };
     setSeen(labels);
     setName(labels.name);
     setNote(labels.note);
@@ -238,23 +240,25 @@ export function SubscriptionCard({
   // the form whose save runs or waits for its turn: it closes with that save, so nothing is typed there meanwhile, and
   // it sends no second one
   const [saving, setSaving] = useState<number | null>(null);
+  const holdFocus = useFocusReturn();
   const saveLabels = (event: FormEvent) => {
     event.preventDefault();
+    const returnFocus = holdFocus();
     const shown = () => lastForm.current === form;
     let unsaved: Partial<Labels> = {
       ...(edited(name, seen.name) && { name: name.trim() }),
       ...(edited(note, seen.note) && { note: note.trim() }),
     };
-    const save = async () => {
+    const save = async (context: RequestsContext) => {
       const { name: newName, note: newNote } = unsaved;
       if (newName !== undefined) {
-        await renameManaged(app.tasks, item, newName);
+        await renameManaged(context, item, newName);
         wrote({ name: newName }, shown());
         unsaved = newNote === undefined ? {} : { note: newNote };
       }
       if (newNote === undefined) return;
       try {
-        await noteManaged(app.tasks, item, newNote);
+        await noteManaged(context, item, newNote);
       } catch (error) {
         // the new name is written all the same, so the list is read again below the open form
         if (newName !== undefined) changed();
@@ -265,7 +269,16 @@ export function SubscriptionCard({
     setSaving(form);
     void run(
       () => unsaved,
-      () => writes.inTurn(save).finally(() => setSaving((now) => (now === form ? null : now))),
+      async () => {
+        try {
+          await writes.inTurn(app.tasks, save);
+        } catch (error) {
+          returnFocus();
+          throw error;
+        } finally {
+          setSaving((now) => (now === form ? null : now));
+        }
+      },
       () => {
         // closes its own form alone, neither a later one nor another form opened meanwhile
         if (shown()) setOpen((now) => (now === 'edit' ? 'none' : now));
@@ -303,7 +316,7 @@ export function SubscriptionCard({
     () =>
       void run(
         () => 'logout',
-        () => logoutManaged(app.tasks, item),
+        () => writes.atOnce(app.tasks, (context) => logoutManaged(context, item)),
         () => setRevoke(true),
       ),
   );
@@ -500,7 +513,10 @@ export function SubscriptionCard({
             onClick={() =>
               void run(
                 () => 'remove',
-                () => removeSubscription(app.tasks, item.id, owned === undefined && item.provider === 'openai'),
+                () =>
+                  writes.atOnce(app.tasks, (context) =>
+                    removeSubscription(context, item.id, owned === undefined && item.provider === 'openai'),
+                  ),
               )
             }
             data-testid="subcard.remove.yes"

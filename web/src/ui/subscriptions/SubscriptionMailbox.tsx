@@ -20,6 +20,7 @@ import { useRequestView } from '../settings/sections/credentials/useRequestView'
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
 import { EMPTY_MAILBOX, MailboxFields, type MailboxDraft, mailboxOf } from './fields';
+import { useFocusReturn } from './focusReturn';
 import type { Writes } from './writes';
 import '../../core/i18n/lazy/subscription-login';
 
@@ -88,19 +89,22 @@ export function SubscriptionMailbox({
       shown.current = false;
     };
   }, []);
+  const holdFocus = useFocusReturn();
   const write = async (value: Mailbox | null) => {
+    const returnFocus = holdFocus();
     setFailure(null);
     setSaving(true);
     writes.start();
     try {
       const owned = org === undefined ? undefined : { org, program, sameAs: null };
       const named = { id, ...(owned !== undefined && { owned }) };
-      await writes.inTurn(() => mailboxManaged(app.tasks, named, value));
+      await writes.inTurn(app.tasks, (context) => mailboxManaged(context, named, value));
       onChanged();
       if (shown.current) onClose();
     } catch (error) {
       if (shown.current) setFailure(requestErrorCode(error));
       else writes.failed(value === null ? 'mailbox-remove' : 'mailbox', error);
+      returnFocus();
     }
     setSaving(false);
   };

@@ -16,6 +16,7 @@ import {
   listedProvider,
   loadSubscriptions,
   logoutSubscription,
+  MAX_ORGS,
   mirrorOfUse,
   newSubscriptionId,
   noteSubscription,
@@ -423,6 +424,41 @@ describe('changes', () => {
     };
     expect(await setSubscriptionUse(t.context, A, orgs(ORG), orgs(ORG, OTHER))).toEqual(orgs(OTHER, THIRD));
     expect((await hub.opened(A)).use).toEqual(orgs(OTHER, THIRD));
+  });
+
+  it.each(
+    KINDS.flatMap(({ kind, login }) => [
+      { kind, login, when: 'at the first read', conflict: false },
+      { kind, login, when: 'in the second try after a conflict', conflict: true },
+    ]),
+  )('refuses a use that another device filled up meanwhile, $when ($kind)', async ({ kind, login, conflict }) => {
+    const { t, hub } = await world();
+    const id = (n: number) => `0190f000-0000-7000-8000-${n.toString(16).padStart(12, '0')}`;
+    const seen = Array.from({ length: MAX_ORGS - 1 }, (_, n) => id(n + 1));
+    // each of the two devices adds the last organization there is room for, another one each
+    const theirs = [...seen, id(MAX_ORGS)];
+    const mine = [...seen, id(MAX_ORGS + 1)];
+    await hub.add(A, login({ use: orgs(...seen) }), { kind });
+    const before = hub.rows.get(A)!;
+    await hub.add(A, login({ use: orgs(...theirs) }), { kind });
+    const fresh = hub.rows.get(A)!;
+    let refused = 0;
+    if (conflict) {
+      hub.rows.set(A, before);
+      const handle = hub.handle.bind(hub);
+      hub.handle = (method, record, sent) => {
+        if (method !== 'PUT' || refused > 0) return handle(method, record, sent);
+        refused += 1;
+        hub.rows.set(A, fresh);
+        throw new HubError('version_conflict', 409);
+      };
+    }
+    const save = setSubscriptionUse(t.context, A, orgs(...seen), orgs(...mine));
+    await expect(save).rejects.toMatchObject({ code: 'invalid_argument' });
+    expect(refused).toBe(conflict ? 1 : 0);
+    expect(hub.puts).toEqual([]);
+    expect(hub.rows.get(A)).toBe(fresh);
+    expect((await hub.opened(A)).use).toEqual(orgs(...theirs));
   });
 
   it.each(KINDS)('of a $kind are sealed again under its kind with the mirror of its use', async (one) => {

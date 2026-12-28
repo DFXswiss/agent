@@ -61,6 +61,7 @@
   "use.pool": "The shared pool of DFX",
   "use.save": "Save the use",
   "use.unfinished": "The login is stored, but who may use the subscription could not be saved: {reason}",
+  "use.too-many": "At most {max} organizations can use a subscription, counting the ones another device added meanwhile. Nothing was saved. Close the use, open it again and choose fewer.",
   "title": "Claude and ChatGPT subscriptions",
   "automatic": "Sign in through my mailbox (no code to paste)",
   "email": "Address to sign in with (empty: the mailbox's own)",
