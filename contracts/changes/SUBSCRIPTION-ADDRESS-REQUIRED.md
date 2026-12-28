@@ -44,7 +44,7 @@ No client writes a record before its login completed: `claude.login` takes the s
 
 - The hub announces the change with `subscriptions.addresses: true` in the device state.
 - A device announces the feature `subscriptions.addresses`; the hub offers a login (`subscription_login`, `subscription_parallel`, `subscription_screen`, `program_login`) only to a device that did, so no login ends in a refused write.
-- The hub keeps up to 64 announced tokens (`agent_hub.device.features.MAX_FEATURES`, before 60), because the largest announcement holds 63 together with `log.capacity` ([VM-SLOTS](VM-SLOTS.md)) and `work.placed` ([ML-18-ANNOUNCED](ML-18-ANNOUNCED.md)); `devices[].features` of `GET /v1/me/devices` and `extra` of `device_feature_difference` take as many.
+- The largest announcement holds 64 tokens together with `log.capacity` ([VM-SLOTS](VM-SLOTS.md)), `work.placed` ([ML-18-ANNOUNCED](ML-18-ANNOUNCED.md)) and `program.sessions` ([SECOND-PROGRAM-TERMINAL](SECOND-PROGRAM-TERMINAL.md)); the hub keeps up to 72 ([AGENT-FEATURES-BOUND](AGENT-FEATURES-BOUND.md)), so the bound needs no change here.
 - Until a device runs the new runner it is offered no login, and a login ordered on it is `409 peer_outdated`.
 - A page of before that is still open does not know the new form of `address` and is loaded again.
 - The previous hub code runs on the new schema, except that it cannot create a subscription record.

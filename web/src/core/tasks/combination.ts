@@ -34,8 +34,12 @@ import type { OrgModels } from './models';
 
 export const MULTI_AGENT = 'multi_agent';
 
-/** The program a task of a hub without ADR-1027 runs (and the only one with a terminal of its own). */
+/** The program a task of a hub without ADR-1027 runs. */
 export const CLAUDE_CODE = 'claude-code';
+
+/** Whether the agent program runs every session type (the hub's `combinations.FULL_PROGRAMS`, ADR-1027 section 13): an
+ *  orchestrator session runs only such a program, and the hub refuses another one. */
+export const fullProgram = (program: string): boolean => program === CLAUDE_CODE || program === 'codex-app-server';
 
 /** The failure reason of a session whose combination cannot run (ADR-1027 section 6). */
 export const COMBINATION_UNAVAILABLE = 'combination_unavailable';
@@ -190,6 +194,13 @@ export function combinationBody(combination: Combination): Combination {
 /** The pinned combination of a task row (null from a hub without ADR-1027 or a malformed value). */
 export const taskCombination = (row: TaskRow): Combination | null => combinationOf(row.combination);
 
+/** The agent program a task runs: the pinned one, else the first. */
+export const programOf = (row: TaskRow): string => taskCombination(row)?.agent_program ?? CLAUDE_CODE;
+
+/** Whether the task's page has the tab that shows its text protocol as the agent's terminal does (`?tab=terminal`):
+ *  for every program that runs in a terminal, so not for the third (ADR-544); its sessions are followed in the chat. */
+export const terminalTab = (row: TaskRow): boolean => fullProgram(programOf(row));
+
 /** The pinned accesses a login of the task's owner gives, of either agent program (`agent_hub.sessions.model_kinds`). */
 const LOGIN_FAMILIES: readonly string[] = ['claude', 'openai'];
 const LOGIN_KINDS: readonly string[] = ['subscription', 'api_key'];
@@ -224,12 +235,6 @@ export const CONNECT_KEY: Readonly<Record<AskedAccess, string>> = {
   api_key: 'task.chat.model-access.connect.key',
   platform: 'task.chat.model-access.connect.platform',
 };
-
-/** The task runs another program than Claude Code (only with a pinned combination that says so). */
-export function otherProgram(row: TaskRow): boolean {
-  const pinned = taskCombination(row);
-  return pinned !== null && pinned.agent_program !== CLAUDE_CODE;
-}
 
 /** The provider families of the model list of a hub that names no family per model (before ADR-1027). */
 export const LEGACY_FAMILIES: readonly string[] = ['claude', 'openrouter'];

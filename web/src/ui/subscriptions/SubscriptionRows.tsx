@@ -45,7 +45,7 @@ export function useStateText(): (entry: Entry) => string {
 }
 
 /** The row menu (module comment); nothing for a row without an action. */
-function RowActions({ row, onLogin }: { readonly row: SubscriptionRow; readonly onLogin: OnLogin }) {
+export function RowActions({ row, onLogin }: { readonly row: SubscriptionRow; readonly onLogin: OnLogin }) {
   const { t, title } = useTexts();
   const action = rowAction(row);
   const items: RowMenuItem[] = [];

@@ -108,7 +108,7 @@ def test_another_record_of_the_same_version_is_read_at_once(store_dsn: str, refu
         if refused:
             double.queue(USAGE_PATH, 401, {"error": "x"})
         await polls.tick(DESIRED, NOW)
-        former = polls.ids[ALICE]
+        former = polls.owners[ALICE].record_id
         await polls.tick(DESIRED, NOW + 60)
         assert len(double.requests) == 1
         del env.hub.records[(ALICE, "claude_subscription")]
@@ -116,7 +116,7 @@ def test_another_record_of_the_same_version_is_read_at_once(store_dsn: str, refu
         store_record(env, "claude_subscription", subscription_body())  # another ID, version 1 again
         await cache.fetch(env.context, ALICE, "claude_subscription")
         await polls.tick(DESIRED, NOW + 120)
-        assert polls.ids[ALICE] != former
+        assert polls.owners[ALICE].record_id != former
         assert len(double.requests) == 2
         await polls.tick(DESIRED, NOW + 180)
         assert len(double.requests) == 2

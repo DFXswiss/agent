@@ -186,7 +186,7 @@ NEXT: dict[str, str] = {
         "reads it instead. `--anyway` sends the instruction without this check."
     ),
     "ssh_missing": (
-        "This computer has no `ssh`, which the window of a cloud task needs to reach Claude Code: macOS has it at "
+        "This computer has no `ssh`, which the window of a cloud task needs to reach its session: macOS has it at "
         "/usr/bin/ssh; elsewhere install the OpenSSH client and run the command again. The task on agent.dfx.swiss is "
         "not affected."
     ),

@@ -23,8 +23,9 @@
 // - `putCredential`: `PUT /v1/me/credentials/{kind}` with `expected_version` (0 = create; an update keeps the stored
 //   record ID, HUB-13); a `409 version_conflict` (another browser or device wrote in between) is retried once with
 //   the stored version. A subscription's record is stored only with its account's address in the same request
-//   (`address.ts`, ADR-1892 section 6e): `address_required` without one, and nothing is sent.
-//   replaces (`withKept`, PR-3381), as every login on a device does.
+//   (`address.ts`, ADR-1892 section 6e): `address_required` without one, and nothing is sent. A new token of the
+//   second agent program's subscription keeps the owner's words of the record it replaces (`withKept`, PR-3381), as
+//   every login on a device does.
 // - `deleteCredential`: `DELETE /v1/me/credentials/{kind}`; `404` counts as done.
 // - `loadCredentials`: the list (`GET /v1/me/credentials`) with every record opened and summarized, into the
 //   `credentials` slice.

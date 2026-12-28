@@ -63,6 +63,7 @@ ANNOUNCED = (
     "mac.refusal",
     "loki.pending",
     "subscriptions.addresses",
+    "program.sessions",
     "start.confirmed",
     "subagent.beside",
     "log.capacity",
@@ -78,8 +79,8 @@ ANNOUNCED = (
 `model.admin_private`: ADR-1907; `model.program_records`: ADR-1882; `mac.refusal`: ADR-1106;
 `model.relay`: ADR-538 section 3a; `profile.tools`: ADR-1012; `mac.booking`:
 ADR-1106; `vm.cpus`: ADR-1085; `capacity.move`: ADR-1284; `review.once`: ADR-1145; `subagent.retry`: the owner's
-order of 2026-12-15, SUBAGENT-RETRY; `start.confirmed`, `subagent.beside`: ADR-2928; `log.capacity`: VM-SLOTS;
-`work.placed`: ML-18)."""
+order of 2026-12-15, SUBAGENT-RETRY; `program.sessions`: ADR-544; `start.confirmed`, `subagent.beside`: ADR-2928;
+`log.capacity`: VM-SLOTS; `work.placed`: ML-18)."""
 
 
 def authorize(github: GitHub) -> Callable[[int], None]:

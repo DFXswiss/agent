@@ -40,6 +40,9 @@ SET_OFF, NO_ACCOUNT = "set_off", "no_merge_account"
 FROZEN, UNJUDGED, NO_EXECUTOR = "frozen", "constraints_unjudged", "executor_unavailable"
 _BY_GITHUB = ("guard", "not_mergeable")
 """What GitHub also reports while only an approval is missing: the hold behind them is looked for as well."""
+CHANGES_BY, CHANGES_UNREAD = "changes_by", "changes_unread"
+"""The kept facts of a build that say which reviews request changes, by GitHub's ID, and that it could not read them
+(ADR-3371, amended); a build without either names neither."""
 _KEYS = frozenset({"head_key", "facts_key", "named_checks", "criteria"})
 """The facts `hubfacts.facts_of` adds itself."""
 _NEEDED = frozenset(item.name for item in fields(conditions.Facts) if item.default is MISSING) - _KEYS
@@ -82,10 +85,20 @@ _CHECKS = (
 
 def _judged(found: conditions.Facts, kept: Mapping[str, Any]) -> conditions.Facts:
     """The facts a hold is named by. Migrations nobody judged yet - no status, a pending one, or one the build could not
-    read - are no defect of the branch, so they are no hold: the hub waits for them itself."""
+    read - are no defect of the branch, and reviews the build could not read are no request for changes, so neither is a
+    hold: the hub waits for them itself. The merge still waits for both (`conditions.CHECKS`)."""
     if found.migrations != "failure" or kept.get(hubfacts.MIGRATIONS_UNREAD) is True:
-        return replace(found, migrations="success")
-    return found
+        found = replace(found, migrations="success")
+    return replace(found, changes_requested=False) if kept.get(CHANGES_UNREAD) is True else found
+
+
+def requests_of(kept: Mapping[str, Any]) -> tuple[int, ...] | None:
+    """The requests for changes that stand (`machine.Facts.requests`), None when the build could not read them."""
+    if kept.get(CHANGES_UNREAD) is True:
+        return None
+    if kept.get("changes_requested") is not True:
+        return ()
+    return tuple(int(one) for one in kept.get(CHANGES_BY) or (machine.UNNAMED,))
 
 
 def _named(connection: psycopg.Connection[Any], repo_id: UUID, number: int, names: tuple[str, ...]) -> str:

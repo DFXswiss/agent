@@ -7,15 +7,18 @@ last live-channel connection (`agent_hub.device.features`):
 - `github_sign_in`: it runs a GitHub sign-in (`github.device_flow` or `github.operator`), or it is an older runner that
   announces no GitHub ways at all (no `github.ways`; KOR-65);
 - `github_oauth_app`: it runs the OAuth App's sign-in (`github.oauth_app`, KOR-65);
-- `subscription_login`: it runs the login of a subscription (`subscriptions`), unless it announced that its login
-  program is missing (`login.cli_missing`: every login there would end at once with `login_cli_failed`; it serves none
-  of the three subscription purposes then);
+- `subscription_login`: it runs the login of a subscription (`subscriptions`) and stores it with the sealed address of
+  its account (`subscriptions.addresses`, ADR-1892 section 6e; every purpose of a subscription login needs it, because
+  the hub refuses the write of an older runner, which sends none), unless it announced that its login program is
+  missing (`login.cli_missing`: every login there would end at once with `login_cli_failed`; it serves none of the
+  three subscription purposes then);
 - `subscription_parallel`: it runs those logins side by side (`subscriptions` and `subscriptions.parallel`, KOR-73);
 - `subscription_screen`: it shows such a login on a screen (`subscriptions`, `subscriptions.parallel` and `vnc`,
   ADR-106);
 - `program_login`: it runs the second agent program's subscription login (`login.program`: its runner handles
-  `program.login` and the program's login command is there, `agent_hub.device.features.PROGRAM_LOGIN`) - announced
-  by the runner itself, so an older runner without that login is never chosen for it;
+  `program.login` and the program's login command is there, `agent_hub.device.features.PROGRAM_LOGIN`; and
+  `subscriptions.addresses`) - announced by the runner itself, so an older runner without that login is never chosen
+  for it;
 - `release_review`: it submits the GitHub approval of a release through the person's own account
   (`github.release_review`, ADR-1821 section 7) - every runner of the release announces it, but only a central executor
   is chosen for it (`choose`, below).

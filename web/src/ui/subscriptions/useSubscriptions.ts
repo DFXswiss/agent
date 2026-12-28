@@ -12,6 +12,7 @@ import { requestErrorCode } from '../../core/requests/client';
 import { selectSubscriptionSignal } from '../../core/store/slices/notifications';
 import {
   listedRows,
+  figuresLate,
   listSubscriptions,
   keptNeeds,
   openSubscriptions,
@@ -47,10 +48,11 @@ interface LoadedList {
   readonly rows: readonly SubscriptionRow[];
 }
 
-/** `hold`: the records of a list are opened only once it is false - a page whose figures come first (`useSummary`)
- *  holds them until the figures are there, so the hub answers the figures first; the list itself is read at once.
+/** `holds`: the records of a list are opened only once it is false - a page whose figures come first (`useSummary`)
+ *  holds them until the figures are there, so the hub answers the figures first; the list itself is read at once. The
+ *  list of an older hub, whose figures may take up to a minute (`figuresLate`), is never held.
  *  A late answer never replaces a newer one (`useRead`). */
-export function useSubscriptions(hold = false): SubscriptionsState {
+export function useSubscriptions(holds = false): SubscriptionsState {
   const { app } = useAppEnv();
   // the newest list read (a new object with every read) and the rows shown
   const { read: held, at, begin } = useRead<LoadedList>(true);
@@ -80,6 +82,7 @@ export function useSubscriptions(hold = false): SubscriptionsState {
   // the records of the newest list are opened while `hold` is off, as a part of the read that brought it
   const list = held.value?.list ?? null;
   const { valued } = held;
+  const hold = holds && (list === null || !figuresLate(list));
   useEffect(() => {
     if (list === null || hold) return;
     let live = true;

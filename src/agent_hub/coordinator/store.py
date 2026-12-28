@@ -1200,7 +1200,7 @@ def _held(
     from . import finish  # noqa: PLC0415 - the merge area reads the coordinator
 
     hold_read, hold = finish.hold_of(connection, task_id, pull[10], int(pull[2]), str(pull[23]), kept=kept)
-    return replace(found, hold_read=hold_read, hold=hold)
+    return replace(found, hold_read=hold_read, hold=hold, requests=finish.requests_of(kept) if hold_read else None)
 
 
 def _hub_reruns(
@@ -1474,7 +1474,7 @@ def _offered_back(
         recent = any(at is not None and now - at <= waits for at in ends)
         if recent or busy is not None or operating(connection, task_id):
             return state
-    again = replace(order, reoffered=order.reoffered + 1)
+    again = replace(order, reoffered=order.reoffered + 1, leads=True)  # also one ordered before the hub led
     return replace(state, order=machine.repeated(again, now, lambda: UUID(uuid7())), since=now)
 
 

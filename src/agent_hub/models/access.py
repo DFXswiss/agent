@@ -86,7 +86,8 @@ free access:
   its next decision and keeps its order only while nothing is allowed and free (`_holds`). The decision log
   names it as the excluded candidate `own` (`Reader.logged`);
 - the hosted orchestrator (ADR-320) walks only the subscriptions of an organization of its owner (`pool_org`,
-  `pooled`): never an own access and never DFX access;
+  `pooled`; pinned to the second program's family `_program_order` with `hosted`): never an own access and never DFX
+  access;
 - a session of an admin's private organization (ADR-1907, while the switch `admin_private_accesses` is on) finds
   among the organization's subscriptions also those of every organization its owner is an active admin of in which
   its device acts with an assigned workgroup while its runner (and, for a device of the central relay, every executor
@@ -2147,7 +2148,15 @@ OWNER_ORGS = (
 
 def _served(connection: Connection, facts: Facts, org: UUID) -> bool:
     """The organization has subscriptions for a session on the device: a further subscription released for it that
-    the device may open."""
+    the device may open; for a session pinned to the second program's subscription a record of that program the
+    organization holds and the device may open (`org_program_steps`)."""
+    if _further(facts):
+        assert facts.pinned is not None  # `_further` reads the pin
+        kind = facts.pinned.credential_kind
+        held = org_record(connection, org, kind) is not None or (
+            facts.takes_further and bool(shared_rule.org_further(connection, org, kind))
+        )
+        return held and org_released(connection, replace(facts, org=org))
     releases = released_in(connection, [str(org)], facts.platform)
     return bool(released_owners(connection, facts.device, [release.owner for release in releases]))
 
@@ -2868,7 +2877,8 @@ def _judge(
         admin=() if hosted is not None else admin_served(connection, facts),
     )
     fixed = _fixed(facts)
-    walked = fixed or _program_order(connection, facts, reader) or _walked(connection, facts, reader, hosted, runs)
+    walked = fixed or _program_order(connection, facts, reader, hosted)
+    walked = walked or _walked(connection, facts, reader, hosted, runs)
     # the hold by urgency over the walk's order, judged on the true times (`Facts.waiting` is without the offset)
     subject = _subject(connection, facts, reader, hosted, walked, raised_from)
     held_now = current is not None and current[REASON_AT] == urgency.REASON
@@ -2938,7 +2948,7 @@ def _fixed(facts: Facts) -> Order | None:
     return _pinned_order(facts, Order(reason=UNAVAILABLE))
 
 
-def _program_order(connection: Connection, facts: Facts, reader: Reader) -> Order | None:
+def _program_order(connection: Connection, facts: Facts, reader: Reader, hosted: UUID | None = None) -> Order | None:
     """The order of a session pinned to the second agent program's family (module docstring): the records of the
     pinned subscription kind that organizations hold first, in their order (`org_program_steps`) - the session's own
     organization's (`org_program_step`, ADR-1882 as amended on 2026-12-21), then, for a session of an admin's private
@@ -2954,6 +2964,9 @@ def _program_order(connection: Connection, facts: Facts, reader: Reader) -> Orde
     session, as `walk` (the decision keeps the order of a session that runs on it, `_holds`); no record, or nothing to
     wait for: `combination_unavailable` with the detail `credential` (`_pinned_order`). No other kind or family is a
     fallback. None for every other session.
+
+    `hosted`: the organization whose subscriptions serve the hosted orchestrator (`pool_org`, ADR-320): its records of
+    the pinned kind are the whole walk, as `pooled` for the first program - never the owner's own record.
 
     **Production logs stay with the permitted provider families** (ADR-775 section 3 as amended on 2026-12-23, the rule
     `walk` applies to the first program's steps): the second program's family `openai` is one of them
@@ -2980,7 +2993,8 @@ def _program_order(connection: Connection, facts: Facts, reader: Reader) -> Orde
     # of an admin's private organization takes, after its own organization's record, those of the organizations it is
     # served for (ADR-1907, `Reader.admin`), in their order, the first free one - no record after it is read; without a
     # free one the waits of all of them count as their releases
-    steps = org_program_steps(connection, facts, reader.admin, reader)
+    serving = facts if hosted is None else replace(facts, org=hosted)
+    steps = org_program_steps(connection, serving, reader.admin, reader)
     read: list[Step] = []
     free = None
     for item in steps:
@@ -2998,7 +3012,7 @@ def _program_order(connection: Connection, facts: Facts, reader: Reader) -> Orde
     if out.found is None and not out.releases and any(step.why in HELD for step in read):
         # blocked or refused by the runner, and none to wait for: only a time to look again, as in `pool`
         _take(out, OPERATOR, Step(UNUSABLE, until=recheck(facts.now, limits.PROBE, facts.waiting)))
-    if out.found is None:
+    if out.found is None and hosted is None:
         found = program_step(connection, facts)
         reader.program[OWN_PROGRAM] = found
         # a subscription its provider refused is no access for any session and names no release, as the first
