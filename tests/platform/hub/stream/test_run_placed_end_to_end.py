@@ -19,7 +19,8 @@ applies the mirror and runs the scripted command). Everything above them is the 
 The scene of #4234, controlled: `A` reports a work VM disk quota of 100 GiB taken by two VMs of 50 GiB (no room for a
 new work VM now). Fresh runs of 1 and 2 cores go to `B`; `A` and its session stay. The same run on `A` (one device:
 `B` busier, `A` with room) gives the same result and the same workspace in the VM. A handoff: `B`, the least occupied,
-refuses the VM physically, and the hub gives the run to `C`, which runs it. Every hub request of these runs is
+refuses the VM physically, and the hub gives the run to `C`, which runs it. The switch goes off while `B` holds a run,
+before and after its command started: the command never runs twice. Every hub request of these runs is
 recorded by the hub's own timing: each single one within 100 ms; no call carries the stream, which passes on the
 devices' sockets.
 """
@@ -31,7 +32,8 @@ import multiprocessing
 import os
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -42,10 +44,13 @@ from agent_cli.pg import create_database, drop_database
 from agent_hub.capacity import disk
 from agent_hub.features import WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.http import timing
+from agent_hub.runplace import jobs
+from agent_runner.runplace.source import MAY_HAVE_RUN
 from agent_runner.store.migrate import migrate
 from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_moves import Moves
 from tests.platform.hub.capacity.test_run_placement import ROOMY, busy, operation, placed
+from tests.platform.hub.capacity.test_run_placement_switched_off import OFF, _context
 from tests.platform.hub.conftest import TEST_HUB_SEED, TEST_POSTGRES, TEST_PUBLIC_URL
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World
@@ -182,9 +187,12 @@ def _play(
     cpus: int,
     refusing: frozenset[str] = frozenset(),
     quota_vms: int = 0,
+    changes: Mapping[str, Mapping[str, Any]] | None = None,
+    meanwhile: Callable[[Path], None] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Every device a process of its own (module docstring); the first one is the session's and runs the `test.run`.
-    The outputs of every device, by device ID, the source's result under `result`."""
+    The outputs of every device, by device ID, the source's result under `result`. `changes` adds to the
+    specifications by device ID; `meanwhile` is called with the run's directory while the devices work."""
     ((task, org, wg),) = scene.desk.rows(
         "SELECT task_id::text, org_id::text, wg_id::text FROM hub.session WHERE id = %s", session
     )
@@ -209,11 +217,19 @@ def _play(
                 workspace={name: data.hex() for name, data in WORKSPACE.items()},
                 executable=sorted(EXECUTABLE),
             )
-        specs.append(spec)
+        specs.append({**spec, **(changes or {}).get(actor.id, {})})
     context = multiprocessing.get_context("spawn")
     processes = [context.Process(target=run_device, args=(spec,)) for spec in specs]
     for process in processes:
         process.start()
+    try:
+        if meanwhile is not None:
+            meanwhile(run)
+    except BaseException:  # no device outlives the test
+        for process in processes:
+            process.kill()
+            process.join(30)
+        raise
     result = Path(specs[0]["result"])
     deadline = time.monotonic() + 150
     while not result.exists() and time.monotonic() < deadline and processes[0].is_alive():
@@ -378,5 +394,88 @@ def test_a_refusing_target_hands_the_run_to_the_next_eligible_device(  # noqa: P
     assert outs[c.id]["members"] == EXPECTED
     assert outs[b.id]["workvms"] == []
     assert scene.desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", session) == [(a.id,)]
+    timed = _timed(recorded)
+    assert all(max(values) < BOUND for values in timed.values()), timed
+
+
+def _until(what: str, true: Callable[[], object]) -> None:
+    deadline = time.monotonic() + 60
+    while not true():
+        assert time.monotonic() < deadline, what
+        time.sleep(0.02)
+
+
+@pytest.mark.parametrize("started", [False, True])
+def test_switching_off_with_a_live_run_never_runs_its_command_twice(  # noqa: PLR0917 - the scene's fixtures
+    hub: Any,
+    live: LiveHub,
+    scene: Moves,
+    databases: list[str],
+    recorded: list[tuple[str, str, str, float]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    started: bool,
+) -> None:
+    """The switch goes off while B holds the run of A's session: with its command running (`started`), or while B still
+    waits for the workspace, which A cannot send because it does not know B's keys. The hub ends the attempt, B deletes
+    its VM, in the second case once its wait for the workspace is over (`PAIR_SECONDS`, shortened here). A command that
+    started is not run again (red before: A ran it a second time), one that did not runs on A; the session's next run
+    is A's own."""
+    a, b = scene.short, scene.room
+    _, session = scene.task(state="working")
+    scene.desk.online(a, QUOTA_TAKEN)
+    op = operation(scene, session)
+
+    def attempts() -> list[tuple[Any, ...]]:
+        return scene.desk.rows("SELECT target::text, state, reason FROM hub.run_placement WHERE operation_id = %s", op)
+
+    def asks() -> int:
+        return sum(route == "/v1/device/work-start" for _method, route, _kind, _seconds in recorded)
+
+    def switch_off(run: Path) -> None:
+        state = "running" if started else "accepted"
+        _until(f"the attempt is {state}", lambda: [found[1] for found in attempts()] == [state])
+        if started:
+            _until("B runs the command", (run / b.id / "started").exists)
+        before = asks()
+        _until("A asked right now", lambda: asks() > before)  # its next ask comes a second later, after the job
+        served = live.app.state.hub
+        monkeypatch.setattr(live.app.state, "hub", replace(served, config=replace(served.config, features=OFF)))
+        # a report of B may hold the ticket's row for a moment: the job leaves it to its next pass
+        _until("the hub ends the attempt", lambda: jobs.switched_off(_context(scene, OFF)) > 0)
+
+    source: dict[str, Any] = {"poll": 1.0, "next_operation": str(uuid.uuid4())}
+    target: dict[str, Any] = {"never_ends": True}
+    if not started:
+        source["peers"] = {}
+        target["pair_seconds"] = 5
+    outs = _play(
+        scene,
+        live,
+        tmp_path,
+        databases,
+        [a, b],
+        session=session,
+        op=op,
+        cpus=1,
+        changes={a.id: source, b.id: target},
+        meanwhile=switch_off,
+    )
+    assert attempts() == [(b.id, "cancelled", jobs.REASON)]
+    assert scene.desk.rows(
+        "SELECT closed_at IS NOT NULL, target FROM hub.work_start WHERE session_id = %s AND kind = 'run'", session
+    ) == [(True, None)]
+    result = outs[a.id]["result"]
+    if started:
+        assert (result["state"], result["reason"], result["tail"]) == ("error", "vm_lost", MAY_HAVE_RUN)
+        assert outs[a.id]["retried"] == []
+    else:
+        assert (result["state"], result["reason"]) == ("passed", None)
+        assert outs[a.id]["retried"] == ["workvm_unavailable"]
+    assert outs[a.id]["next"]["state"] == "passed"
+    # one start of the run's command, on B or on A, and one of the next run's, on A
+    assert (outs[a.id]["started"], outs[b.id]["started"]) == ((1, 1) if started else (2, 0))
+    assert [vm[3] for vm in outs[b.id]["workvms"]] == ["deleted"]
+    assert [vm[3] for vm in outs[a.id]["workvms"]] == ["deleted"] * outs[a.id]["started"]
     timed = _timed(recorded)
     assert all(max(values) < BOUND for values in timed.values()), timed

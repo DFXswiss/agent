@@ -1,8 +1,9 @@
 """Test kit of the model suites (ADR-081, ADR-818): the model kit (credential hub, fake guest, real store) with the
-operator's pool, a deliverer, one wall clock for the session area, a usage double that answers each subscription
-token with its own quota document, and helpers that feed the gateway's `usage` records through the real journal
-handlers. The device state of the kit is that of a hub that decides the model access (`state`: `subscriptions.api`
-6): a session gets the access its order names (`given`, `order`), and none without one.
+organization's pool of two shared subscriptions `a` and `b` (`SeatPool`), a deliverer, one wall clock for the session
+area, a usage double that answers each subscription token with its own quota document, and helpers that feed the
+gateway's `usage` records through the real journal handlers. The device state of the kit is that of a hub that decides
+the model access (`state`: `subscriptions.api` 6): a session gets the access its order names (`given`, `order`), and
+none without one.
 """
 
 from __future__ import annotations
@@ -12,13 +13,12 @@ import json
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 from agent_runner import registry
 from agent_runner.model import operator, orders, pauses
 from agent_runner.model import session_request as model_request
-from agent_runner.model.operator import Pool
+from agent_runner.model.operator import Entry, Pool, Use
 from agent_runner.prompts.deliver import Deliverer, install
 from agent_runner.sessions import records
 from agent_runner.sessions.consume import VmJournal
@@ -27,17 +27,66 @@ from agent_runner.sessions.start import Starter
 from agent_runner.subagents import guest_features
 from agent_runner.vm import records as vm_records
 
+from ..credentials.kit import BOB
 from ..prompts.kit import PromptGuest
 from ..quota.double import USAGE_PATH, Answer, UsageDouble
-from ..sessions.kit import desired, session_id, wire
+from ..sessions.kit import ORG, desired, session_id, wire
 from .kit import OPUS, TOKEN, Env, Kit, attach, model_kit, store_record, subscription_body
-from .test_operator import Clock, put, token
+from .test_operator import Clock, token
 
 T0 = 1_795_000_000.0
 """The wall time of the suites (the credential kit's hub time)."""
 HOUR = 3600.0
 AT = T0 + 20.0
 """The first whole minute after `T0`: quota release times are whole minutes (`quota.parsers`)."""
+
+
+def entry_id(name: str) -> str:
+    """The record ID of the shared subscription `name` of the kit."""
+    return f"01930070-0000-7000-8000-{name.encode().hex():0>12}"
+
+
+def entry_name(name: str) -> str:
+    """The name of the shared subscription `name` in the pool."""
+    return orders.SHARED_PREFIX + entry_id(name)
+
+
+ENTRY_A = entry_name("a")
+ENTRY_B = entry_name("b")
+BROKEN = "broken"
+"""A shared subscription the hub lists and whose record does not open on this device."""
+LISTED = [{"subscription_id": entry_id(name), "owner_id": BOB, "orgs": [ORG]} for name in ("a", "b", BROKEN)]
+"""`subscriptions.shared` of the device state: the subscriptions of the kit, released for the session's organization."""
+
+
+@dataclass
+class SeatPool(Pool):
+    """The organization's pool whose shared subscriptions the test holds itself instead of sealed records."""
+
+    seats: dict[str, tuple[int, str] | None] = field(default_factory=dict)
+    """Record ID -> version and token of the record, None for one that does not open."""
+    sealed_for: frozenset[str] = frozenset({ORG})
+    """The organizations the sealed use of every record names."""
+
+
+SEAM = "_shared_entry"
+OPENED = operator._shared_entry
+
+
+async def _seated(context: Any, pool: Pool, record_id: str, owner: str) -> bool:
+    """`operator._shared_entry` for a record a `SeatPool` holds, published under the pool's own rule; every other
+    record and pool is read as the runner does."""
+    if not isinstance(pool, SeatPool) or record_id not in pool.seats:
+        return await OPENED(context, pool, record_id, owner)
+    seat = pool.seats[record_id]
+    if seat is None:
+        return False
+    version, value = seat
+    use = Use(owner, False, pool.sealed_for, version)
+    return operator._published(pool, orders.SHARED_PREFIX + record_id, Entry((0, 0, version, 0), value), use, None)
+
+
+setattr(operator, SEAM, _seated)
 
 
 def window(used: float, resets: float | None) -> dict[str, Any]:
@@ -90,7 +139,7 @@ class FKit:
     kit: Kit
     guest: PromptGuest
     deliverer: Deliverer
-    pool: Pool
+    pool: SeatPool
     clock: Clock
     wall: Wall
     quotas: Quotas
@@ -171,6 +220,16 @@ class FKit:
     def set_desired(self, state: dict[str, Any]) -> None:
         self.kit.session_env.desired = state
 
+    def replace(self, name: str, value: str) -> None:
+        """The shared subscription `name` was renewed: the next version of its record holds the token `value`."""
+        seat = self.pool.seats[entry_id(name)]
+        version = 1 if seat is None else seat[0]
+        self.pool.seats[entry_id(name)] = (version + 1, value)
+
+    def close(self, name: str) -> None:
+        """The record of the shared subscription `name` does not open on this device any more."""
+        self.pool.seats[entry_id(name)] = None
+
 
 def entry(n: int = 1, *, own_to_dfx: bool = False, to_platform: bool = True, consent: bool = False, **over: Any) -> Any:
     """The session as the device state lists it, with the owner's fallback settings and the task's consent."""
@@ -184,7 +243,7 @@ def entry(n: int = 1, *, own_to_dfx: bool = False, to_platform: bool = True, con
 def state(*entries: Any, api: bool = True, **extra: Any) -> dict[str, Any]:
     """The device state of a hub that decides the model access (`subscriptions.api` 6) unless `subscriptions` says
     otherwise; `api`: it takes the items of the model fallback."""
-    extra.setdefault("subscriptions", {"api": orders.API, "shared": [], "duplicates": []})
+    extra.setdefault("subscriptions", {"api": orders.API, "shared": LISTED, "duplicates": []})
     found: dict[str, Any] = {"sessions": list(entries), **extra}
     if api:
         found["model_fallback"] = {"api": 1}
@@ -202,8 +261,13 @@ def order(seq: int = 1, kind: str | None = "subscription", source: str | None = 
 
 
 def on_file(name: str, seq: int = 1, **more: Any) -> dict[str, Any]:
-    """An order for the operator's token file `name`."""
+    """An order of an older hub for the token file `name`, which this runner refuses (`missing`, ADR-538)."""
     return order(seq, "subscription", "file", file=name, **more)
+
+
+def on_entry(name: str, seq: int = 1, **more: Any) -> dict[str, Any]:
+    """An order for the organization's shared subscription `name` of the kit."""
+    return order(seq, "subscription", "shared", subscription_id=entry_id(name), **more)
 
 
 def on_platform(seq: int = 1, **more: Any) -> dict[str, Any]:
@@ -219,25 +283,21 @@ def listed(n: int, given: dict[str, Any] | None, **over: Any) -> dict[str, Any]:
 @asynccontextmanager
 async def fallback_kit(
     env: Env,
-    directory: Path | None,
     *,
-    files: tuple[str, ...] = ("a", "b"),
+    pooled: bool = True,
     own: bool = True,
     desired_state: Mapping[str, Any] | None = None,
     **options: Any,
 ) -> AsyncIterator[FKit]:
-    """The kit (module docstring). `directory`: the operator's pool with `files` (None: no pool)."""
+    """The kit (module docstring). `pooled`: the daemon has its pool with the subscriptions `a` and `b`."""
     if own:
         store_record(env, "claude_subscription", subscription_body())
     clock = Clock()
-    pool = Pool(directory=directory or Path("/nonexistent"), orgs=frozenset({desired().org_id}), clock=clock)
+    seats = {entry_id("a"): (1, token(1)), entry_id("b"): (1, token(2)), entry_id(BROKEN): None}
+    pool = SeatPool(clock=clock, seats=dict(seats))
     lines: list[str] = []
-    if directory is not None:
-        for n, name in enumerate(files, 1):
-            put(directory, name, token(n))
+    if pooled:
         pool.log = lines.append
-        env.context.config.operator_subscription_dir = directory
-        env.context.config.operator_subscription_orgs = pool.orgs
         setattr(env.context, operator.ATTRIBUTE, pool)
     guest = PromptGuest()
     found = await model_kit(env, guest=guest, desired_state=dict(desired_state or state()), **options)
@@ -249,19 +309,27 @@ async def fallback_kit(
     with Quotas() as quotas:
         env.context.config.anthropic_usage_url = quotas.url + USAGE_PATH
         quotas.documents[TOKEN] = usage_document()
-        for n in range(1, len(files) + 1):
+        for n in (1, 2):
             quotas.documents[token(n)] = usage_document()
         yield FKit(env, found, guest, deliverer, pool, clock, wall, quotas, lines)
 
 
 __all__ = [
     "AT",
+    "BROKEN",
+    "ENTRY_A",
+    "ENTRY_B",
     "HOUR",
+    "LISTED",
     "T0",
     "FKit",
+    "SeatPool",
     "entry",
+    "entry_id",
+    "entry_name",
     "fallback_kit",
     "listed",
+    "on_entry",
     "on_file",
     "on_platform",
     "order",

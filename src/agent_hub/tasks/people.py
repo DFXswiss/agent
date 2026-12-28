@@ -19,6 +19,11 @@
   add up to `open` at most.
 - Order: the most open tasks first, then the person's ID; at most `PEOPLE_MAX` people, `complete` false when there
   are more.
+- `members` (only on `GET /v1/orgs/{org}/tasks/counts`, `agent_hub.events.chosen`): only the figures of these people,
+  one entry for each, so a table that shows them counts nothing itself. A person without an open task in the counted
+  workgroups has zeros, also an ID the hub does not know or that belongs to no member: the answer never tells which.
+  They are counted from every person, never from the first `PEOPLE_MAX`, so `complete` is always true. Refused with a
+  person, a topic, `mine`, a query or a group: those read every task, not the counts the hub keeps.
 """
 
 from __future__ import annotations
@@ -48,19 +53,23 @@ PERSON_SQL = f"coalesce((SELECT g.user_id FROM hub.agent g WHERE g.id = {_SUBJEC
 """The responsible person of the task `t` (module docstring): its person, else its owner, an agent read as its user."""
 _STATES = [work_state_clause(state, "w") for state in WORK_STATES]
 _PER_STATE = "".join(f", count(*) FILTER (WHERE {condition}) AS c{i}" for i, (condition, _) in enumerate(_STATES))
-_SUMS = "".join(f", sum(s.c{i})::bigint" for i in range(len(_STATES)))
-PEOPLE_SQL = (
+_SUMS = "".join(f", sum(s.c{i})::bigint AS c{i}" for i in range(len(_STATES)))
+_PER_PERSON = (
     "SELECT coalesce((SELECT g.user_id FROM hub.agent g WHERE g.id = s.subject), s.subject) AS person,"
-    f" sum(s.n)::bigint AS n, sum(s.active)::bigint{_SUMS} FROM (SELECT {_SUBJECT} AS subject, count(*) AS n,"
+    f" sum(s.n)::bigint AS n, sum(s.active)::bigint AS active{_SUMS} FROM (SELECT {_SUBJECT} AS subject, count(*) AS n,"
     f" count(*) FILTER (WHERE t.state = ANY(%s)) AS active{_PER_STATE}"
     " FROM hub.task t LEFT JOIN hub.task_attention w ON w.task_id = t.id WHERE {conditions} GROUP BY subject) s"
-    " GROUP BY person ORDER BY n DESC, person ASC LIMIT %s"
+    " GROUP BY person"
 )
+PEOPLE_SQL = f"{_PER_PERSON} ORDER BY n DESC, person ASC LIMIT %s"
 """The statement of `count_people` (`{conditions}`: its conditions over `hub.task t`): the open tasks counted per
 subject - the task's person, else its owner - with their attention record (alias `w`) per task state, then the
 subjects summed per responsible person (`PERSON_SQL`'s rule: an agent read as its user). The agent is looked up once
 per subject, not once per task: a lookup per task made the planner's estimate pass `jit_above_cost`, and the JIT
 compilation and the per-task lookups doubled the statement's time at 100,000 tasks (inventory M56, ADR-1191)."""
+_NAMED = ", ".join(("q.person", "q.n", "q.active", *(f"q.c{i}" for i in range(len(_STATES)))))
+CHOSEN_SQL = f"SELECT {_NAMED} FROM ({_PER_PERSON}) q WHERE q.person = ANY(%s)"
+"""The same counts of the people of `members` alone."""
 
 
 def count_people(
@@ -70,26 +79,42 @@ def count_people(
     state: str | None,
     clauses: Condition,
     where: Condition = ([], []),
+    chosen: Sequence[UUID] | None = None,
 ) -> dict[str, Any]:
     """`people` of the counters over the workgroups `wgs` (the caller checked that it reads each): `clauses` are the
     conditions of the request's ticket filters (`agent_hub.tasks.read.TicketFilter.clauses`), `where` the condition
-    of its query (module docstring)."""
+    of its query, `chosen` the people of `members` (module docstring)."""
     conditions = ["t.wg_id = ANY(%s)", "t.status = ANY(%s)", *where[0], *clauses[0]]
     params: list[Any] = [wgs, list(OPEN_STATUSES), *where[1], *clauses[1]]
     if state is not None:
         conditions.append("t.state = %s")
         params.append(state)
     found = connection.execute(
-        PEOPLE_SQL.replace("{conditions}", " AND ".join(conditions)),
-        [list(ACTIVE_STATES), *(value for _, values in _STATES for value in values), *params, PEOPLE_MAX + 1],
+        (PEOPLE_SQL if chosen is None else CHOSEN_SQL).replace("{conditions}", " AND ".join(conditions)),
+        [
+            list(ACTIVE_STATES),
+            *(value for _, values in _STATES for value in values),
+            *params,
+            PEOPLE_MAX + 1 if chosen is None else list(chosen),
+        ],
     ).fetchall()
-    return answer([(row[0], int(row[1]), int(row[2]), tuple(int(count) for count in row[3:])) for row in found])
+    rows = [(row[0], int(row[1]), int(row[2]), tuple(int(count) for count in row[3:])) for row in found]
+    return answer(rows, chosen)
 
 
-def answer(found: Sequence[tuple[Any, int, int, Sequence[int]]]) -> dict[str, Any]:
+def answer(
+    found: Sequence[tuple[Any, int, int, Sequence[int]]], chosen: Sequence[UUID] | None = None
+) -> dict[str, Any]:
     """`people` of the answer from rows `(person, open, active, per task state)` in their order (module docstring):
     those of `count_people`, or of the counts the hub keeps (`agent_hub.tasks.kept.counted_people`), which hold every
-    person and are cut here."""
+    person and are cut here. With `chosen` (`members`) one entry for each of these people instead, in the same order,
+    with zeros for one `found` does not hold."""
+    if chosen is not None:
+        held = {UUID(str(row[0])): row for row in found}
+        none = (0, 0, (0,) * len(WORK_STATES))
+        named = [(person, *(held[person][1:] if person in held else none)) for person in chosen]
+        found = sorted(named, key=lambda row: (-row[1], str(row[0])))
+    most = PEOPLE_MAX if chosen is None else len(found)
     return {
         "items": [
             {
@@ -98,7 +123,7 @@ def answer(found: Sequence[tuple[Any, int, int, Sequence[int]]]) -> dict[str, An
                 "active": int(row[2]),
                 "by_work_state": {state: int(count) for state, count in zip(WORK_STATES, row[3], strict=True)},
             }
-            for row in found[:PEOPLE_MAX]
+            for row in found[:most]
         ],
-        "complete": len(found) <= PEOPLE_MAX,
+        "complete": len(found) <= most,
     }

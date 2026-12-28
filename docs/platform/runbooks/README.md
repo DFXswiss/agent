@@ -18,7 +18,7 @@ The cutover to production is a separate plan: [CUTOVER.md](../CUTOVER.md).
 - Runbook: [runner-installation.md](runner-installation.md)
   - Covers: Runner installation as LaunchDaemon, configuration, `doctor`, operator markers, failing inbox consumers, uninstall, stripping an existing runner device (rule E-62, ADR-538)
 - Runbook: [operator-subscriptions.md](operator-subscriptions.md)
-  - Covers: The operator's Claude subscriptions for approved organizations: the central procedure (ADR-538), and on a platform device token files, approval, `doctor`, log and metrics as legacy path until the strip (ADR-052)
+  - Covers: The operator's subscriptions for approved organizations: logged in centrally as further subscriptions with the use `pool`, approval, check, and moving a device away from its token files (ADR-538)
 - Runbook: [subscription-relogin.md](subscription-relogin.md)
   - Covers: Logging a Claude subscription in again after "Check needed", "Login needed" or "no data": automatic only with an own mailbox, the manual browser path step by step, keeping a measure-only subscription measure-only, pitfalls
 - Runbook: [model-access.md](model-access.md)

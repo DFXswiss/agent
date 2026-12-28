@@ -29,7 +29,7 @@ One more is named by an attempt instead of an operation, since its operation is 
 Every file is sealed with the task's key and named by the task, so the task's wipe removes it and no copy opens
 afterwards (`taskwipe`, `sealfile`); the hub gets none. A file of an operation goes once that is not `executing` any
 more (`Folder.sweep`). Keeping is help, never a condition: a file that cannot be written, or not be read a few times
-(`_again`), is logged and the run goes on without it."""
+(`Folder.again`), is logged and the run goes on without it."""
 
 from __future__ import annotations
 
@@ -60,8 +60,8 @@ PART = ".part"
 _NAME_RE = re.compile(r"^[0-9a-f-]{36}\.([0-9a-f-]{36})\.(?:workspace|snapshot|begun|tail|result|lost)(?:\.part)?$")
 _PLACED_RE = re.compile(r"^([0-9a-f-]{36})\.([0-9a-f-]{36})\.placed(?:\.part)?$")
 AGAIN_SECONDS = (0.1, 0.4, 1.5)
-"""The pauses before a read that failed is tried again (`_again`): a passing failure, for example `EMFILE` right after a
-start, loses no run, and a disk that stays broken holds the others for no more than their sum."""
+"""The pauses before a read that failed is tried again (`Folder.again`): a passing failure, for example `EMFILE` right
+after a start, loses no run, and a disk that stays broken holds the others for no more than their sum, once."""
 
 
 def _names(root: Path, wanted: re.Pattern[str] = _NAME_RE) -> list[str]:
@@ -90,19 +90,23 @@ def _read(source: Path, task_id: str) -> bytes | None:
         return None
 
 
-async def _again[T](read: Callable[..., T], *args: Any) -> T:
-    """`read(*args)` in the pool, tried again after each pause of `AGAIN_SECONDS`; the last failure is raised."""
-    for pause in AGAIN_SECONDS:
-        with contextlib.suppress(OSError):
-            return await bulkio.run(read, *args)
-        await asyncio.sleep(pause)
-    return await bulkio.run(read, *args)
+def _link_kept(source: Path, target: Path) -> bool:
+    try:
+        os.link(source, target)
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def _remove(root: Path, names: Sequence[str]) -> None:
     for name in names:
         with contextlib.suppress(FileNotFoundError):  # the task's wipe was faster
             os.unlink(root / name)
+
+
+def _unread(error: Exception) -> bool:
+    """The disk failed, not the content: an `OSError`, also one a check of the file made its own code from (`sync`)."""
+    return isinstance(error, OSError) or isinstance(error.__context__, OSError)
 
 
 @dataclass
@@ -116,6 +120,27 @@ class Folder:
     naming: dict[Path, threading.Lock] = field(default_factory=dict)
     """One lock for each `PLACED` record, held while it gets its name and while `forget` removes it: never while it is
     written, and never by the record of another attempt."""
+    broken: bool = False
+    """A read failed until its last try (`again`); it stays so for the life of the process."""
+
+    async def again[T](self, read: Callable[..., T], *args: Any) -> T:
+        """`read(*args)` in the pool, tried again after each pause of `AGAIN_SECONDS`; the last failure is raised. After
+        one read that failed to the end every later one has a single try, so many runs on a broken disk do not add the
+        pauses up; a read that works in between changes nothing, as such a disk may still give some files."""
+        for pause in AGAIN_SECONDS:
+            if self.broken:
+                break
+            try:
+                return await bulkio.run(read, *args)
+            except (OSError, RunnerError) as error:
+                if not _unread(error):
+                    raise
+            await asyncio.sleep(pause)
+        try:
+            return await bulkio.run(read, *args)
+        except (OSError, RunnerError) as error:
+            self.broken = self.broken or _unread(error)
+            raise
 
     def path(self, task_id: str, operation_id: str, kind: str) -> Path:
         return self.directory / f"{task_id}.{operation_id}.{kind}"
@@ -133,13 +158,10 @@ class Folder:
     async def take_workspace(self, task_id: str, operation_id: str, exported: Path) -> bool:
         """Put the kept workspace of the operation to `exported`; False when there is none."""
         try:
-            await bulkio.run(os.link, self.path(task_id, operation_id, WORKSPACE), exported)
-        except FileNotFoundError:
-            return False
+            return await self.again(_link_kept, self.path(task_id, operation_id, WORKSPACE), exported)
         except OSError as error:
             self._failed(WORKSPACE, operation_id, error)
             return False
-        return True
 
     async def put(self, kind: str, task_id: str, operation_id: str, record: Mapping[str, Any]) -> bool:
         """Keep a record of a run (every kind but `WORKSPACE`), in place of an earlier one of the operation (of the
@@ -179,7 +201,7 @@ class Folder:
     async def get(self, kind: str, task_id: str, operation_id: str) -> dict[str, Any] | None:
         """The kept record of the operation, None without one."""
         try:
-            data = await _again(_read, self.path(task_id, operation_id, kind), task_id)
+            data = await self.again(_read, self.path(task_id, operation_id, kind), task_id)
             found = None if data is None else json.loads(data)
         except (OSError, RunnerError, CryptoError, ValueError) as error:
             self._failed(kind, operation_id, error)
@@ -196,7 +218,7 @@ class Folder:
             return []
 
     async def _attempts(self) -> list[tuple[str, str]]:
-        names = await _again(_names, self.directory, _PLACED_RE)
+        names = await self.again(_names, self.directory, _PLACED_RE)
         return sorted({(found.group(1), found.group(2)) for name in names if (found := _PLACED_RE.fullmatch(name))})
 
     async def retire(self, placement_id: str) -> bool:

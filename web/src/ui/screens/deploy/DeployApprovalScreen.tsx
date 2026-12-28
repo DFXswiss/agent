@@ -32,6 +32,7 @@ import {
   loadApproval,
   offered,
   type Place,
+  readOn,
   REQUIRED,
   type Refusal,
   sign,
@@ -39,7 +40,7 @@ import {
   unsignedKeys,
   validAddress,
 } from '../../../core/deploy/approval';
-import { readEntries } from '../../../core/deploy/mailbox';
+import type { Mailbox } from '../../../core/deploy/mailbox';
 import { commitUrl, compareUrl, imageOf } from '../../../core/deploy/request';
 import { formatNumber } from '../../../core/i18n';
 import { HubError } from '../../../core/net/signedFetch';
@@ -55,7 +56,7 @@ import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
 import { Disclosure } from '../../calm/Disclosure';
 import { FullListPage } from '../../calm/FullListPage';
 import { Info, InfoRow } from '../../calm/Info';
-import { OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
+import { Overview, OverviewList } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
 import { ReadState } from '../../calm/ReadState';
 import { StateLabel } from '../../calm/StateLabel';
@@ -85,6 +86,8 @@ type Load =
       readonly kind: 'ready';
       readonly place: Place;
       readonly view: ApprovalView;
+      /** The entries `view` was made of; a recount reads only what came after them. */
+      readonly mailbox: Mailbox;
       /** The first ten keys, or every key on the sub-page. */
       readonly keys: readonly ApprovalKey[];
       /** Whether the hub has further keys behind these. */
@@ -182,7 +185,7 @@ function Approval({
         loadApproval(app.tasks, targetId, requestId, origin),
         loadKeys(progress),
       ]);
-      return { kind: 'ready', place: found.place, view: found.view, keys, more, signInUnusable, rpId };
+      return { kind: 'ready', ...found, keys, more, signInUnusable, rpId };
     };
     read().then(
       (next) => live && setLoad(next),
@@ -193,12 +196,15 @@ function Approval({
     };
   }, [app, targetId, requestId, origin, attempt, loadKeys]);
 
-  /** Reads the mailbox again and recounts, keeping the page (after a signature). */
-  const recount = async (ready: Extract<Load, { kind: 'ready' }>) => {
-    const { entries, cut } = await readEntries(app.tasks, ready.view.target.id);
+  /** Reads what the mailbox took since and recounts, keeping the page (after a signature); answers the page as it is
+   *  then, from which the next step reads on. */
+  const recount = async (ready: ReadyLoad): Promise<ReadyLoad> => {
+    const mailbox = await readOn(app.tasks, ready.view.target.id, ready.mailbox);
+    const { entries, cut } = mailbox;
     const view = await assemble(ready.view.target, entries, requestId, app.tasks.now(), origin, cut);
-    setLoad({ ...ready, view });
-    return view;
+    const next = { ...ready, view, mailbox };
+    setLoad(next);
+    return next;
   };
 
   /** Asks the hub for exactly `key` again (`first`, one key): while it is active the page keeps its list, and a key
@@ -215,6 +221,9 @@ function Approval({
   };
   const listed = (ready: Extract<Load, { kind: 'ready' }>, key: ApprovalKey) =>
     ready.keys.some((item) => item.credentialId === key.credentialId);
+  /** Whether `key` may sign on the page as it is: still listed, signing still offered, and not signed yet. */
+  const open = (ready: ReadyLoad, key: ApprovalKey) =>
+    listed(ready, key) && offered(ready.view) && !ready.view.fingerprints.includes(key.fingerprint);
 
   /** The mailbox holds the signature. A key that signed on the sub-page is the chosen one from now on, so the landing
    *  page, which reads ten keys, has it among them; a step that ended before this leaves the person's choice as it is. */
@@ -239,7 +248,7 @@ function Approval({
       setNotice({ kind: 'unclear' });
       try {
         // the mailbox may hold it already: then nothing is sent again
-        const view = await recount(ready);
+        const { view } = await recount(ready);
         if (view.fingerprints.includes(signature.key.fingerprint)) taken(signature);
       } catch {
         // the mailbox is unreadable as well: the kept signature waits for "Send again"
@@ -252,15 +261,13 @@ function Approval({
     setNotice(null);
     try {
       // the page may be old: the keys and the mailbox are read again and signing goes on only while it is still offered
-      const fresh = await rekey(ready, key);
-      const view = await recount(fresh);
-      if (!listed(fresh, key) || !offered(view) || view.fingerprints.includes(key.fingerprint)) return;
-      const signature = await sign(app.tasks, credentials, view, key, ready.rpId, origin);
+      const fresh = await recount(await rekey(ready, key));
+      if (!open(fresh, key)) return;
+      const signature = await sign(app.tasks, credentials, fresh.view, key, ready.rpId, origin);
       // the ceremony may take minutes: read again and store only while signing is still offered and the key unsigned
-      const later = await rekey(fresh, key);
-      const after = await recount(later);
-      if (!listed(later, key) || !offered(after) || after.fingerprints.includes(key.fingerprint)) return;
-      await deliver({ ...later, view: after }, signature);
+      const later = await recount(await rekey(fresh, key));
+      if (!open(later, key)) return;
+      await deliver(later, signature);
     } catch (caught) {
       const cancelled = caught instanceof CeremonyCancelled;
       setNotice(cancelled ? { kind: 'cancelled' } : { kind: 'error', code: requestErrorCode(caught) });
@@ -274,14 +281,13 @@ function Approval({
     setNotice(null);
     try {
       // sent again only on the condition of `give`; a request no longer offered drops the kept signature
-      const fresh = await rekey(ready, signature.key);
-      const view = await recount(fresh);
-      if (view.fingerprints.includes(signature.key.fingerprint)) {
+      const fresh = await recount(await rekey(ready, signature.key));
+      if (fresh.view.fingerprints.includes(signature.key.fingerprint)) {
         taken(signature);
-      } else if (!listed(fresh, signature.key) || !offered(view)) {
+      } else if (!open(fresh, signature.key)) {
         setKept(null);
       } else {
-        await deliver({ ...fresh, view }, signature);
+        await deliver(fresh, signature);
       }
     } catch {
       // nothing could be read: the kept signature waits for the next "Send again"
@@ -611,9 +617,9 @@ const keyOf = (item: KeyItem): string => item.key.credentialId;
  *  of a landing page also for an image request (06-web.md section 12.3c, C2; C3 allows up to ten). */
 const KEYS_SHOWN = 2;
 
-/** The person's first ten keys in their loaded order, as many as a list of a landing page may hold (06-web.md section
- *  12.3c, C3): `KEYS_SHOWN` at rest in the shared list, the rest of the ten in place behind "{n} more approval keys –
- *  show", and while the hub has more than these (`more`) the link "Show all" to the sub-page of every key. */
+/** The first `KEYS_SHOWN` of the person's keys in their loaded order, and with more of them the link "Show all" to the
+ *  sub-page of every key, which signs from there as well (06-web.md section 12.3c, C3 and C4). `more`: the hub has more
+ *  than `items`. */
 function KeyList({
   items,
   more,
@@ -624,9 +630,8 @@ function KeyList({
   readonly allTo: string;
 }) {
   const { t } = useI18n();
-  const rest = items.slice(KEYS_SHOWN, OVERVIEW_LIMIT);
   return (
-    <>
+    <Overview more={more || items.length > KEYS_SHOWN} allTo={allTo} testId="deploy.keys.all">
       <OverviewList
         items={items}
         getKey={keyOf}
@@ -635,29 +640,7 @@ function KeyList({
         limit={KEYS_SHOWN}
         testId="deploy.keys"
       />
-      {rest.length > 0 && (
-        <Disclosure
-          summary={t('deploy.keys.rest', { n: rest.length })}
-          testId="deploy.keys.rest"
-          // "Show all" beside the toggle: visible at rest, whether the rest is open or closed (C3)
-          {...(more && {
-            aside: (
-              <Link className={LINK} to={allTo} data-testid="deploy.keys.all">
-                {t('calm.overview.show-all.more')}
-              </Link>
-            ),
-          })}
-        >
-          <OverviewList
-            items={rest}
-            getKey={keyOf}
-            Row={KeyRow}
-            label={t('deploy.keys.more.label')}
-            testId="deploy.keys.rest.list"
-          />
-        </Disclosure>
-      )}
-    </>
+    </Overview>
   );
 }
 

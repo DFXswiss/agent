@@ -15,13 +15,9 @@ runner instances with separate `AGENT_RUNNER_HOME`").
   devices, 05-runner.md section 1.3). `session_idle_seconds` / `vm_idle_seconds` (60 s minimum) let an idle session
   be suspended and then its VM stop quickly (E2E-38: the scheduler's stopped-VM path). No fixed number of sessions
   per VM or of VMs exists any more (ADR-075 addendum 2): the former options `sessions_per_vm` and `max_vms` are
-  refused. `operator_subscriptions: true` gives it a pool of the operator's subscriptions
-  (`AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR`, a 0700 directory beside its home with one 0600 token file of the
-  subscription token shape, random per spawn; E2E-61: which organizations use it comes from the platform log, ADR-079).
-  Answers `{name, state, vm_prefix, home}`.
-- `POST /runners/{name}/remove`: stops a spawned runner, deletes its VMs (names with its prefix), its home and its
-  operator-subscription directory and forgets it, so the final checks do not expect it running (a decertified or
-  unpaired device's runner ends itself).
+  refused. Answers `{name, state, vm_prefix, home}`.
+- `POST /runners/{name}/remove`: stops a spawned runner, deletes its VMs (names with its prefix) and its home and
+  forgets it, so the final checks do not expect it running (a decertified or unpaired device's runner ends itself).
   The run's own runners cannot be removed. Answers `{name, deleted}`.
 - `POST /runners/{name}/cli` (`{"args": ["doctor"]}`): `agent-runner doctor` or `agent-runner status [--json]` once
   with the runner's environment (the facts the device prints, 05-runner.md section 1.2). Answers `{rc, stdout, stderr}`.
@@ -30,7 +26,6 @@ runner instances with separate `AGENT_RUNNER_HOME`").
 from __future__ import annotations
 
 import re
-import secrets
 from typing import Any
 
 from orchestrator import vms
@@ -49,13 +44,8 @@ DEVICE_KINDS = ("platform", "org")
 IDLE_FIELDS = {"session_idle_seconds": "idle.session_s", "vm_idle_seconds": "idle.vm_s"}
 """The spawn options that are device overrides at the hub (ADR-820), by their decision."""
 IDLE_RANGE = (60, 604_800)
-OPTIONS = frozenset(
-    {"device", "memory_reserve_mib", "pool_size", "operator_subscriptions", *IDLE_FIELDS},
-)
+OPTIONS = frozenset({"device", "memory_reserve_mib", "pool_size", *IDLE_FIELDS})
 KEY_FILE = "AGENT_RUNNER_OPENROUTER_KEY_FILE"
-OPERATOR_DIR = "AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR"
-OPERATOR_TOKEN_PREFIX = "-".join(("sk", "ant", "oat01", ""))
-"""The shape of a subscription access token (assembled: no source file spells a token-shaped literal)."""
 _NAME_RE = re.compile(r"^runner-([1-9])$")
 
 
@@ -81,30 +71,6 @@ def _golden(ctx: Context) -> str | None:
         if note.startswith(GOLDEN_NOTE):
             return note[len(GOLDEN_NOTE) :]
     return None
-
-
-def _operator_env(ctx: Context, options: dict[str, Any], kind: str, home: str) -> dict[str, str]:
-    """The variable of the spawn option `operator_subscriptions` (platform devices only), else nothing."""
-    operator = options.get("operator_subscriptions", False)
-    if not isinstance(operator, bool):
-        raise RouteError(400, "invalid", "operator_subscriptions must be a boolean")
-    if not operator:
-        return {}
-    if kind == "org":
-        raise RouteError(400, "invalid", "operator subscriptions are for platform devices only")
-    return {OPERATOR_DIR: _operator_pool(ctx, f"{home}-operator-subscriptions")}
-
-
-def _operator_pool(ctx: Context, directory: str) -> str:
-    """The operator-subscription directory (0700) with one token file (0600) on the runner device."""
-    script = 'umask 077 && mkdir -p "$1" && chmod 700 "$1" && printf %s "$E2E_TOKEN" > "$1/e2e.token"'
-    token = OPERATOR_TOKEN_PREFIX + secrets.token_urlsafe(32)
-    done = ctx.runner_node.run(
-        ["/bin/sh", "-c", script, "sh", directory], env={"E2E_TOKEN": token, "PATH": "/usr/bin:/bin"}
-    )
-    if done["rc"] != 0:
-        raise RouteError(500, "failed", f"operator subscriptions not written: {str(done['stderr']).strip()[-300:]}")
-    return directory
 
 
 def post_spawn(ctx: Context, params: dict[str, str], body: Any) -> tuple[int, Any]:
@@ -140,7 +106,6 @@ def post_spawn(ctx: Context, params: dict[str, str], body: Any) -> tuple[int, An
         seconds = _number(options, key, IDLE_RANGE[1], IDLE_RANGE[0])
         if seconds is not None:
             wanted[field] = seconds
-    env.update(_operator_env(ctx, options, kind, home))
     # the device overrides reach the hub at the enrollment (`orchestrator.decisions.enrolled`)
     runner = Runner(ctx.runner_node, name, template.python, env, decisions=wanted)
     golden = _golden(ctx)
@@ -161,8 +126,6 @@ def post_remove(ctx: Context, params: dict[str, str], _body: Any) -> tuple[int, 
     prefix = runner.env["AGENT_RUNNER_VM_PREFIX"]
     deleted = vms.cleanup(ctx.runner_node, prefix)
     ctx.runner_node.run(["rm", "-rf", runner.env["AGENT_RUNNER_HOME"]])
-    if OPERATOR_DIR in runner.env:
-        ctx.runner_node.run(["rm", "-rf", runner.env[OPERATOR_DIR]])
     del ctx.runners[name]
     return 200, {"name": name, "deleted": deleted}
 

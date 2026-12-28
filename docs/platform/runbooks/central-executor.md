@@ -297,9 +297,10 @@ Plan a second executor before the first one is the only way.
 
 ## 8. What P2 does not move yet
 
-- The operator's subscription token files (`OPERATOR_SUBSCRIPTION_DIR`) and their quota, the platform key's spend
+- The platform key's spend
   (`OPENROUTER_KEY_FILE`) and the DFX key issuer stay on the runner devices that hold these files until step P3
-  imports them as records ([operator-subscriptions.md](operator-subscriptions.md), [model-access.md](model-access.md)).
+  imports them as records ([model-access.md](model-access.md)).
+  The operator's subscriptions are further subscriptions like every other one: a token file on a device is none since 2026-12-27 ([operator-subscriptions.md](operator-subscriptions.md)).
 - Model access of sessions (P3), the operations with credentials (P4), the central platform key (P5) and the strip of
   the runner devices (P6, [runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device)).
 - A client may still address a login or a check to a runner device it names itself; the hub only prefers the central
@@ -733,10 +734,11 @@ Measurement and renewal do not wait for this step.
 **This step switches the relay on for every session of the platform, not only for DFX.**
 Once a valid executor announces `central.relay`, the hub names the function `relay` and lists every live session on every platform device to it (`agent_hub.central.relay`).
 Every such session with a boot key then takes the relay form at its next start or renewal of its provisioning, and a start without a grant fails `model_access_unavailable` (ADR-538 section 3a, "Rollout").
-An order of the kind `file` (an operator pool token) is refused `missing` at the relay until the operator's secrets are imported.
+An order of the kind `file` (a token file on a device, which only a hub from before 2026-12-27 gives) is refused `missing` at the relay; the operator's pool serves from further subscriptions ([operator-subscriptions.md](operator-subscriptions.md)).
 With the platform key and the management key imported, the hub also names `secrets`, and from then on the runner devices stop issuing DFX keys and measuring the spend ([model-access.md §1a](model-access.md#1a-the-operators-secrets-at-the-central-executor-adr-538-step-p3)).
 
-1. On the operator's machine with the root key: import the operator's secrets, platform key and management key first, then every pool token ([model-access.md §1a](model-access.md#1a-the-operators-secrets-at-the-central-executor-adr-538-step-p3)).
+1. On the operator's machine with the root key: import the operator's secrets, the platform key and the management key ([model-access.md §1a](model-access.md#1a-the-operators-secrets-at-the-central-executor-adr-538-step-p3)).
+   Shared subscriptions are no secrets to import: they are further subscriptions with the use of the pool ([operator-subscriptions.md §1](operator-subscriptions.md)).
    Each command must print `stored` for the executor.
 2. On the hub host: the TLS front for the relay's address and the settings `AGENT_RUNNER_RELAY_URL=https://<name>/relay/v1` and `AGENT_RUNNER_RELAY_LISTEN=<host:port>` behind it (both or neither, [05-runner.md §10.2a](../spec/05-runner.md), ADR-538 section 3a), in the unit as §12 says for `Environment=`, then `systemctl daemon-reload` and a restart.
 3. Check: `central.functions` of `GET /v1/device/state` names `relay` and `secrets`; the hub holds a grant for new sessions (`SELECT count(*) FROM hub.relay_grant WHERE created_at > now() - interval '10 minutes'`); a new session of any organization answers its first model request; and 13.9's session check for DFX passes.

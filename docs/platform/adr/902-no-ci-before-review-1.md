@@ -157,9 +157,9 @@ and the pull request through the API, check out no code of it and build or test 
    Second, the stale merge commit of an older branch: the `pull_request` runs of a pull request use the workflow files of the merge commit GitHub computed for it, which can still hold the old workflow files for a while after this rule reached `develop`,
    so an event of a pull request from a branch created before this rule can start the old workflows on a runner before any review until GitHub recomputes the merge commit (a new push to the branch, or `develop` taken in); remedy: take `develop` into such a branch once.
 
-   The concurrency group of each light workflow is `<workflow name>-${{ github.ref }}`, and for a push to `develop` that name with the head's commit after it.
+   The concurrency group of each light workflow is `<workflow name>-${{ github.ref }}`, and on `develop` `<workflow name>-head-of-develop-<head>`.
    So no later merge replaces or cancels the run of a head of `develop`.
-   Other events keep `cancel-in-progress: true`, including the feature branch canceller of point 3.
+   Every run on another branch keeps `cancel-in-progress: true`, and so does the feature branch canceller of point 3.
 2. **The gate** `ci-after-review-1.yml` (name `ci after review 1`, job `dispatch light checks`) runs on
    `issue_comment` (`created`) and by hand (`workflow_dispatch` with `pr`).
    Its job condition is true only for a

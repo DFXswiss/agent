@@ -303,10 +303,11 @@ class Filter:
 
 
 IGNORED_ONLY: LiteralString = (
-    " FROM (SELECT ARRAY(SELECT i.core_pull_id FROM hub.core_pull_ignore i WHERE i.user_id = %(user)s"
-    " AND i.removed_at IS NULL) AS ids OFFSET 0) r"
+    " FROM (SELECT ARRAY(SELECT i.core_pull_id FROM hub.core_pull_ignore i WHERE i.org_id = %(org)s"
+    " AND i.user_id = %(user)s AND i.removed_at IS NULL) AS ids OFFSET 0) r"
 )
-"""The source of a filter of only the caller's ignored pull requests: their IDs as one array (`_filtered`)."""
+"""The source of a filter of only the pull requests the caller ignores in this organization: their IDs as one array
+(`_filtered`), at most `ignores.IGNORE_MAX` of them, however many the caller ignores in others."""
 IGNORED_PULL: LiteralString = "(SELECT p.* FROM hub.core_pull p WHERE p.id = ANY(r.ids) OFFSET 0) p"
 """Their rows, found by the IDs alone and read ahead (`READ_AHEAD`): with the state asked for beside the IDs the planner
 may read every open pull request instead (ADR-1191)."""

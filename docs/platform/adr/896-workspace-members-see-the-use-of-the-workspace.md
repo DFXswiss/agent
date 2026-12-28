@@ -92,10 +92,9 @@ Asked which way to go, the owner decided on
    A provider the platform adds later gets its lines without a change here.
    The use of a record goes with the record (`ON DELETE CASCADE`, of either kind), so no line stands for a removed one and none is without a provider.
 7. **Out of scope.**
-   The operator's token files (KOR-50) have no rows in `hub.subscription_usage` (ADR-103 §1: the
-   runner sends `subscription_id: null` for them), so neither the chart nor the overview can count their use; that
-   needs a change of the runner.
-   (Amended by §8: the chart of a workspace counts them, from `hub.token_usage`.)
+   Until 2026-12-27 sessions also ran on the operator's token files (KOR-50), which have no rows in `hub.subscription_usage` (ADR-103 §1: the
+   runner sent `subscription_id: null` for them), so neither the chart nor the overview can count their use of that time.
+   (Amended by §8: the chart of a workspace counts it, from `hub.token_usage`.)
    (Amended by [ADR-2880](2880-the-token-use-per-hour-is-read-from-day-rows.md): this answer and that of §8 are read from stored day rows, with the same figures.)
 8. **The whole workspace in the chart** (amendment of 2026-12-12, WS-HOURS).
    The owner on the page "My subscriptions",
@@ -109,7 +108,7 @@ Asked which way to go, the owner decided on
       it or not - adds its delta to `hub.token_usage` per five-minute slot, session, person, access kind and model
       (hub migration `20261212095519_token_usage`, `agent_hub.subscriptions.tokens`): the slot and the person of
       `subscription_usage` (`triggered_by` when that person wrote a prompt of the task, else the session's owner), the
-      session's organization, and the access kind - `pool` (the operator's pool records and token files),
+       session's organization, and the access kind - `pool` (the operator's pool records; until 2026-12-27 also token files),
       `own_subscription` (the primary record of the session's owner), `shared` (a record released to the session's
       organization), else by the runner's `access_origin` and the session's `model_access`: `platform`, `own_key`,
       `own_subscription`, `unknown` for an older runner that names nothing.
@@ -144,7 +143,7 @@ Asked which way to go, the owner decided on
       a person active in two or more organizations sees more on that page than in the chart of one of them.
       The chart
       adds the use on access that page does not list - a member's own subscription that is not listed for the viewer,
-      an API key, the platform's access, the operator's token files.
+       an API key, the platform's access, and for the time until 2026-12-27 the operator's token files.
       The chart's note says so.
    e. **Feature switch.**
    The route and the chart are behind `workspace_usage` (ADR-906 §11, `src/agent_hub/features.json`); off, the route is no route and the page draws the chart of §6.

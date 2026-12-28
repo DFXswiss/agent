@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -16,6 +17,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.notices import coordinator as notices
 from agent_hub.supervision.rules import DELIVERY_BOUND
 from tests.platform.hub.coordinator.test_coordinator import (
+    HEAD,
     NUMBER,
     REPO,
     _driver,
@@ -29,6 +31,8 @@ from tests.platform.hub.coordinator.test_coordinator import (
     _turn,
 )
 from tests.platform.hub.coordinator.test_leads import _test_run, _two_pulls, _wrote
+from tests.platform.hub.coordinator.test_leads_machine import led
+from tests.platform.hub.coordinator.test_machine import clean
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -180,11 +184,16 @@ def test_a_job_that_writes_the_head_waits_for_the_turn_on_it(ops: Ops) -> None:
     assert "parked" not in _states(ops, task)[NEWEST]["order"]
     [job] = _jobs(ops)
     assert len(job["covers"]) == 2
+    # the report comes after the turn of the prompt began: the job that waited for the end of the turn before began it
+    _began(ops, session, _now(ops) + timedelta(seconds=1), "platform_prompt")
+    _post(ops, job["id"], session, covers=job["covers"])
+    orders = {number: state["order"] for number, state in _states(ops, task).items()}
+    assert (orders[NEWEST]["waited"], orders[NEWEST].get("mid", False), orders[OLDER]["mid"]) == (True, False, True)
 
 
 def test_a_job_that_writes_the_head_waits_for_a_turn_on_several_jobs(ops: Ops) -> None:
     """The turn began with a review job of each of the two pull requests, so the hub cannot tell which one it is on: a
-    conflict of either is handed once it ended (`Facts.mixed`)."""
+    conflict of either is handed once it ended (`Facts.mixed`), however many passes see the turn before."""
     now = _now(ops)
     task, session = _two_pulls(ops, now)
     _sweep(ops, now)
@@ -192,12 +201,39 @@ def test_a_job_that_writes_the_head_waits_for_a_turn_on_several_jobs(ops: Ops) -
     _post(ops, job["id"], session, covers=job["covers"])
     _ended(ops, session, "working", _now(ops) + timedelta(seconds=1))
     _head(ops, OLDER, mergeable="conflict")
-    _sweep(ops, now + MINUTE)
-    order = _states(ops, task)[OLDER]["order"]
-    assert (order["kind"], order["parked"]) == ("conflict", True)
-    assert _jobs(ops) == []
+    for minutes in (1, 2, 3):  # from the second pass on the conflict has taken the place of the job that began the turn
+        _sweep(ops, now + minutes * MINUTE)
+        order = _states(ops, task)[OLDER]["order"]
+        assert (order["kind"], order["parked"]) == ("conflict", True)
+        assert _jobs(ops) == []
     _ended(ops, session, "idle", _now(ops) + timedelta(seconds=2))
-    _sweep(ops, now + 2 * MINUTE)
+    _sweep(ops, now + 4 * MINUTE)
+    [again] = _jobs(ops)
+    assert again["covers"] == [order["id"]]
+    assert "taken" not in _states(ops, task)[OLDER]
+
+
+def test_a_job_that_writes_the_head_waits_for_the_turn_a_replaced_job_began(ops: Ops) -> None:
+    """Only the older pull request had a job, and the session wrote the newest one last: once the conflict took the
+    place of that job, nothing but `State.taken` tells that the turn is on the older one, also for a new head."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    _head(ops, NEWEST, changed_files=0)  # it adds nothing to its base yet, so it gets no job
+    _sweep(ops, now)
+    [job] = _jobs(ops)
+    _post(ops, job["id"], session)
+    _sweep(ops, now + MINUTE)  # the turn has not begun: the session's rest is the one from before the job
+    assert _states(ops, task)[OLDER]["taken"][0] == session
+    _ended(ops, session, "working", _now(ops) + timedelta(seconds=1))
+    _head(ops, OLDER, mergeable="conflict")
+    for minutes, head in ((2, "a"), (3, "a"), (4, "f"), (5, "f")):
+        if head == "f":
+            _head(ops, OLDER, head_sha=head * 40, changed_files_head=head * 40, mergeable_head_sha=head * 40)
+        _sweep(ops, now + minutes * MINUTE)
+        order = _states(ops, task)[OLDER]["order"]
+        assert (order["kind"], order["parked"]) == ("conflict", True)
+    _ended(ops, session, "idle", _now(ops) + timedelta(seconds=2))
+    _sweep(ops, now + 6 * MINUTE)
     [again] = _jobs(ops)
     assert again["covers"] == [order["id"]]
 
@@ -250,13 +286,14 @@ def test_a_job_nobody_works_on_comes_again_beside_a_review_that_runs(ops: Ops) -
     assert texts.AGAIN in again["text"]
 
 
-def _began(ops: Ops, session: str, at: datetime, reason: str | None) -> None:
-    """The session's turn began at `at` for the `reason` (None: a person's prompt)."""
+def _began(ops: Ops, session: str, at: datetime, reason: str | None, received: datetime | None = None) -> None:
+    """The session's turn began at `at` for the `reason` (None: a person's prompt); the hub learned of it then, or at
+    `received`."""
     _session(ops, session, "working")
     ops.desk.execute(
         "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reason) SELECT %s,"
         " COALESCE(max(seq), 0) + 1, 'working', %s, %s, %s FROM hub.session_transition WHERE session_id = %s",
-        *(session, at, at, reason, session),
+        *(session, at, received or at, reason, session),
     )
 
 
@@ -287,6 +324,95 @@ def test_a_job_handed_into_a_turn_leaves_the_turn_on_its_pull_request(
     with transaction(ops.hub.pool) as connection:
         found = store.working_of(connection, UUID(task), now + 2 * MINUTE)
     assert found.touches.on(UUID(session), None) == store.key_of(REPO, NEWEST if mid else OLDER)
+
+
+@pytest.mark.parametrize("over", [False, True], ids=["the-turn-of-the-job-runs", "it-is-over-too"])
+def test_a_job_handed_into_a_turn_is_known_as_such_when_the_report_comes_late(ops: Ops, over: bool) -> None:
+    """The report of the delivery was refused at first: the hub sees the turn the job was handed into end and the turn
+    of the job begin before it learns of the delivery."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    _head(ops, NEWEST, changed_files=0)  # it adds nothing to its base yet, so it gets no job
+    _began(ops, session, now - 9 * MINUTE, "platform_prompt")
+    _sweep(ops, now)
+    [job] = _jobs(ops)
+    _ended(ops, session, "idle", now + MINUTE)
+    _began(ops, session, now + MINUTE + timedelta(seconds=1), "platform_prompt")
+    if over:
+        _ended(ops, session, "idle", now + 2 * MINUTE)
+    _post(ops, job["id"], session)
+    state = _states(ops, task)[OLDER]
+    assert (state["order"]["delivered_at"] is not None, state["order"]["mid"], "taken" in state) == (True, True, False)
+    [row] = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "device"]
+    assert row["mid"] is True
+
+
+def test_a_turn_that_was_over_before_the_report_of_its_job_holds_nothing(ops: Ops) -> None:
+    """`State.taken` counts from the beginning of the job's turn, so the next pass sees that its session rests, also
+    when the hub received both transitions only after that end."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    _head(ops, NEWEST, changed_files=0)  # it adds nothing to its base yet, so it gets no job
+    _sweep(ops, now - 5 * MINUTE)
+    [job] = _jobs(ops)
+    _began(ops, session, now - 4 * MINUTE, "platform_prompt", received=now - MINUTE)
+    _ended(ops, session, "idle", now - 3 * MINUTE)
+    _post(ops, job["id"], session)
+    assert "taken" in _states(ops, task)[OLDER]
+    _sweep(ops, now + MINUTE)
+    assert "taken" not in _states(ops, task)[OLDER]
+
+
+def test_the_turn_a_job_was_handed_into_is_read_from_the_transitions() -> None:
+    at = datetime(2026, 12, 28, 12, tzinfo=UTC)
+
+    def into(*moves: tuple[str, int, str | None]) -> bool:
+        """The transitions as `(state, minutes after the order, reason)`, the newest first."""
+        return store._into_turn([(state, at + minutes * MINUTE, reason) for state, minutes, reason in moves], at)
+
+    own, before = ("working", 2, "platform_prompt"), ("working", -9, "platform_prompt")
+    assert into(own, ("idle", 1, None), before)  # it was handed into the turn before its own
+    assert into(own, before)  # that turn ended with the beginning of the job's own
+    assert into(("idle", 3, None), own, ("idle", 1, None), before)  # both are over
+    assert into(("idle", 1, None), before)  # the job's own turn has not begun
+    assert not into(own, ("idle", -1, None), before)  # the session rested when the job was ordered
+    assert not into(("idle", -1, None), before)
+    assert not into(own, ("idle", -1, None), ("requested", -2, None))  # the session's first turn
+    assert not into(("idle", 1, None))
+    assert not into()
+
+
+def test_an_older_pull_request_seen_first_keeps_a_job_that_waits_for_no_turn() -> None:
+    """Review 2 of a head with a clean Review 1 is ordered while its author's turn runs, also at the first sight."""
+    now = datetime(2026, 12, 28, 12, tzinfo=UTC)
+    found = led(review1=clean(1), turn_ended=False)
+    urgent = machine.decide(found, machine.State(), now, lambda: UUID(uuid7()))
+    assert urgent.order is not None
+    assert urgent.order.kind == machine.REVIEW_2
+    assert store.first_seen(urgent, found) == urgent
+    assert store.first_seen(replace(urgent, order=None), found) is None
+
+
+def test_the_check_wait_of_another_session_finishes_no_head(ops: Ops) -> None:
+    """The main session wrote the older pull request before its subagent did and waits for the checks of the subagent's
+    push, while that one writes on: only its own wait finishes the head."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    helper = _helper(ops, session, now - 30 * MINUTE, profile="development")
+    ops.desk.execute(
+        "UPDATE hub.session h SET device_id = m.device_id FROM hub.session m WHERE m.id = %s AND h.id = %s",
+        *(session, helper),
+    )
+    [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", OLDER)
+    _wrote(ops, task, session, repo, number=OLDER, at=now - 6 * MINUTE)
+    _wrote(ops, task, helper, repo, number=OLDER, at=now - 5 * MINUTE)
+    _test_run(ops, session, now - 4 * MINUTE, "github.get_checks")
+    _sweep(ops, now)
+    assert _kinds(ops, task)[OLDER] is None
+    assert _states(ops, task)[OLDER]["wait_reason"] == "work_running"
+    _test_run(ops, helper, now - 3 * MINUTE, "github.get_checks")
+    _sweep(ops, now + MINUTE)
+    assert _kinds(ops, task)[OLDER] == "review_1"
 
 
 def test_a_subagent_holds_only_the_head_it_writes_and_only_until_it_tests(ops: Ops) -> None:
@@ -337,6 +463,34 @@ def test_a_running_turn_the_hub_ties_to_nothing_only_keeps_a_job_from_counting_a
     found = store.work_on(working, "o/r#1", main)
     assert (found.operating, found.writing, found.testing, found.reviewing_since) == (True, False, False, None)
     assert not store.work_on(working, "o/r#1", (*main[:1], "idle", *main[2:])).operating
+
+
+def test_a_job_ends_the_turn_only_where_nothing_goes_on_after_it() -> None:
+    job = f"Platform job\n{texts.END}"
+    assert texts.prompt([job], parallel=True, mid=False).startswith(job)
+    for jobs, mid in (([job, job], False), ([job], True)):
+        found = texts.prompt(jobs, parallel=True, mid=mid)
+        assert "then end your turn" not in found
+        assert "end your turn" not in found.replace(texts.PARALLEL, "").replace(texts.MID_TURN, "")
+        assert found.count(texts.END_BESIDE) == len(jobs)
+        assert found.endswith(texts.MID_TURN if mid else texts.SEVERAL_END)
+
+
+def test_no_step_of_a_job_beside_others_ends_the_turn() -> None:
+    """The steps as they are rendered, each beside another job and in a prompt that comes into work."""
+    order = machine.Order(id=UUID(int=1), kind="rerun", head=HEAD, at=datetime(2026, 12, 28, tzinfo=UTC), leads=True)
+    jobs = [
+        replace(order, runs=((5, 1),)),
+        replace(order, kind="fix_checks"),
+        replace(order, kind="conflict", reason=machine.MERGE_UNKNOWN),
+        replace(order, kind="conflict"),
+    ]
+    rendered = [texts.text(job, REPO, 7) for job in jobs]
+    assert ["end this job" in job for job in rendered[:3]] == [True] * 3
+    for job in rendered:
+        for beside, mid in (([job, rendered[-1]], False), ([job], True)):
+            found = texts.prompt(beside, parallel=True, mid=mid)
+            assert "end your turn" not in found.replace(texts.PARALLEL, "").replace(texts.MID_TURN, "")
 
 
 def test_a_prompt_holds_as_many_jobs_as_fit() -> None:

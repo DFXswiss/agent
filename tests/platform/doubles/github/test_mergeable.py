@@ -305,6 +305,35 @@ def test_the_hub_reader_finds_the_merge_methods_rest_hides(
     assert gh.state()["ok"] is True
 
 
+@pytest.mark.parametrize("names", [{"owner": "octo-org"}, {"owner": "octo-org", "name": 1}, {"name": "hello"}])
+def test_the_hub_reader_refuses_a_query_without_a_repository(
+    start_github: Callable[..., Any], names: dict[str, object]
+) -> None:
+    """Review 2 of #3472: a query of the hub's reader whose owner or name is no text is refused and counted as a
+    failure of the double."""
+    gh = start_github(seed())
+    answer = gh.api("POST", "/graphql", {"query": methods.SETTINGS_QUERY, "variables": names})
+    assert (answer.status, [error["type"] for error in answer.json()["errors"]]) == (200, ["UNSUPPORTED"])
+    assert gh.state()["failures"] == ["POST /graphql: malformed hub reader query"]
+
+
+@pytest.mark.parametrize("number", [9, True, "1"])
+def test_the_hub_reader_names_a_pull_request_that_does_not_exist(
+    start_github: Callable[..., Any], number: object
+) -> None:
+    """Review 2 of #3472: the repository is answered and its pull request is null, with GitHub's `NOT_FOUND` at the
+    path of the pull request, and nothing of it is a failure of the double."""
+    gh = start_github(seed())
+    variables = {"owner": "octo-org", "name": "hello", "number": number, "withComments": False, "withContexts": False}
+    answer = gh.api("POST", "/graphql", {"query": PULL_QUERY, "variables": variables})
+    assert answer.status == 200, answer.body
+    assert answer.json()["data"]["repository"] == {"pullRequest": None}
+    assert [(error["type"], error["path"]) for error in answer.json()["errors"]] == [
+        ("NOT_FOUND", ["repository", "pullRequest"])
+    ]
+    assert gh.state()["ok"] is True
+
+
 def test_the_commit_control_route_refuses_what_it_cannot_apply(start_github: Callable[..., Any]) -> None:
     gh = start_github(seed())
     for body, error in (

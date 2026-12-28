@@ -5,7 +5,9 @@
 // `agent_hub.deploy.attention.list_mine`. The hub counts them in `needs_decision` and `needs_decision_mine` of the
 // organization's counters ("Waiting for me", rule E-58); the client counts nothing itself and shows each with the link
 // the hub names, the approval page `/deploy/<target>/<request ID>`. A row of another form is left out; an answer of
-// another form (no list of `items`, a `next_before` that is neither text nor null) fails the read.
+// another form (no list of `items`, a `next_before` that is neither text nor null, a `total` that is no number) fails
+// the read.
+// `total` is the hub's number of all of them: what a preview's link names.
 import { isUuid7 } from '../encoding/ids';
 import { isPlainObject } from '../encoding/json';
 import { HubError } from '../net/signedFetch';
@@ -24,9 +26,8 @@ export interface DeployApproval {
   readonly notAfter: number;
 }
 
-/** Records per page (the hub's default) and the most pages one read follows. */
+/** Records per page of the full list (the hub's default), which reads the next one as it is scrolled. */
 export const DEPLOY_PAGE = 50;
-export const DEPLOY_PAGES = 4;
 const REQUEST_RE = /^[0-9a-f]{64}$/;
 
 /** The path of the approval page of a request (ADR-849 section 7). */
@@ -47,25 +48,53 @@ export function deployApproval(row: unknown): DeployApproval | null {
   return { target, request, wg, link, since: sinceMs, notAfter: notAfterMs };
 }
 
-/** The signed-in person's records of the organization, longest waiting first (at most `DEPLOY_PAGES` pages). */
-export async function loadDeployApprovals(context: RequestsContext, org: string): Promise<DeployApproval[]> {
-  const found: DeployApproval[] = [];
-  let before: string | null = null;
-  for (let page = 0; page < DEPLOY_PAGES; page += 1) {
-    const query = new URLSearchParams({ limit: String(DEPLOY_PAGE), ...(before !== null && { before }) });
-    const answer = await context.client.request(
-      'GET',
-      `/v1/orgs/${encodeURIComponent(org)}/deploy-attention?${query.toString()}`,
-    );
-    // an answer of another form is a failed read, never an empty or partial list
-    if (!isPlainObject(answer) || !Array.isArray(answer.items)) throw new HubError('unavailable', 200);
-    if (answer.next_before !== null && typeof answer.next_before !== 'string') throw new HubError('unavailable', 200);
-    for (const row of answer.items) {
-      const record = deployApproval(row);
-      if (record !== null) found.push(record);
-    }
-    before = answer.next_before;
-    if (before === null) break;
+/** The most records the hub counts exactly (`agent_hub.deploy.attention.MINE_TOTAL_MAX`): one more says that there are
+ *  more. */
+export const DEPLOYS_COUNTED = 10_000;
+
+/** One page of the records: the rows of a known form, the hub's place of the next page and its number of all. */
+export interface DeployApprovals {
+  readonly records: readonly DeployApproval[];
+  readonly next: string | null;
+  /** The hub's number of all of them; above `DEPLOYS_COUNTED` it says "more than" that bound. */
+  readonly total: number;
+}
+
+/** One page of the signed-in person's records of the organization, longest waiting first: `limit` rows after `before`
+ *  (null: the first ones). */
+export async function loadDeployApprovals(
+  context: RequestsContext,
+  org: string,
+  limit: number,
+  before: string | null = null,
+): Promise<DeployApprovals> {
+  const query = new URLSearchParams({ limit: String(limit), ...(before !== null && { before }) });
+  const answer = await context.client.request(
+    'GET',
+    `/v1/orgs/${encodeURIComponent(org)}/deploy-attention?${query.toString()}`,
+  );
+  // an answer of another form is a failed read, never an empty or partial list
+  if (!isPlainObject(answer) || !Array.isArray(answer.items)) throw new HubError('unavailable', 200);
+  const { next_before: next, total } = answer;
+  if (next !== null && typeof next !== 'string') throw new HubError('unavailable', 200);
+  if (!Number.isSafeInteger(total) || (total as number) < 0) throw new HubError('unavailable', 200);
+  const records = answer.items.map(deployApproval).filter((record) => record !== null);
+  return { records, next, total: total as number };
+}
+
+/** The records from the first one on, as many as `rows` or the whole list: pages of `limit`, one after the other. So a
+ *  list that was read on while it was scrolled is read again to where it stands. */
+export async function reloadDeployApprovals(
+  context: RequestsContext,
+  org: string,
+  limit: number,
+  rows: number,
+): Promise<DeployApprovals> {
+  let page = await loadDeployApprovals(context, org, limit);
+  const records = [...page.records];
+  while (page.next !== null && records.length < rows) {
+    page = await loadDeployApprovals(context, org, limit, page.next);
+    records.push(...page.records);
   }
-  return found;
+  return { ...page, records };
 }

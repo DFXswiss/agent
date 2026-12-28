@@ -22,9 +22,9 @@ The rules of a stage, in their order:
   base, `approval-policy.json` `bases.<base>.heads`), `release_reviews` (the policy's `reviews` of the base: `none`
   does not apply, `a38` asks Review 1 and Review 2 clean at the head), `checks` (every check that ran on the head and on
   GitHub's merge commit, and every check the trusted lifecycle requires), `release_gate` (on the head, the release
-  gate the hub declares for the base, such as `release gate` of `main` (`inputs.DECLARED_GATES`), or the organization's
-  setting names (`agent_hub.automerge.mergerules`), and every check its rulesets require: `Inputs.release_gate`,
-  kept by the hub's reader, `agent_hub.mergepolicy.inputs`; ADR-1658 D-6 closed by ADR-1688), `migrations`,
+  gate the organization's setting names for the base (`agent_hub.automerge.mergerules`), and every check its rulesets
+  require: `Inputs.release_gate`, kept by the hub's reader, `agent_hub.mergepolicy.inputs`; ADR-1658 D-6 closed by
+  ADR-1688), `migrations`,
   `not_mergeable`, `changes_requested`, `merge_method`. The authorization is always `person_order`: the hub merges
   no release pull request by itself, it carries out a merge request under a release grant (ADR-1660). An agent merges
   the one into `staging` that way for its person, and only a person the one into `main` (CONTRIBUTING.md, "Release
@@ -70,7 +70,7 @@ from agent_hub.mergepolicy.profile import Profile, profile_of, stage_of
 RULES = ("release_head", "release_reviews", "release_gate", "checks_without_ci", "stage", "facts", "merge_blockers")
 """The codes of the assessment's own rules (the others are reasons of `agent_hub.automerge.conditions.REASONS`)."""
 RELEASE_GATE_STATES = ("success", "none", "pending", "missing", "failure")
-"""The state on the head of the release gate the hub declares for a base or the organization's setting names, and of
+"""The state on the head of the release gate the organization's setting names for a base, and of
 every check its rulesets require (`Inputs.release_gate`): `success` every one passed, `none` no gate is named and the
 rulesets require none, `pending` one still runs, `missing` one has no run or status on the head, or the gate no status,
 `failure` one did not pass; None (not read) is `unknown`."""
@@ -216,8 +216,8 @@ class Inputs:
     guard_pin: str | None = None
     """The revision the repository's guard workflow pins, for the provenance only."""
     release_gate: str | None = None
-    """The state on the head of the release gate of the base, declared or named by the organization's setting, and of
-    every check its rulesets require (`RELEASE_GATE_STATES`); None when the hub did not read it."""
+    """The state on the head of the release gate of the base, named by the organization's setting, and of every check
+    its rulesets require (`RELEASE_GATE_STATES`); None when the hub did not read it."""
     classes: bool = False
     """The switch `finding_classes` of the hub (ADR-2294): on, a feature head also needs `merge_blockers`."""
     open_blockers: int | None = None

@@ -34,6 +34,8 @@ export interface PullsScope {
    *  person of its pull requests older than 24 hours (PR-STALE-BY-PERSON), or with `'obligations'` its list of the
    *  merged pull requests whose reviews or fixes are pending (ADR-1153). */
   readonly path: (wg: string, page?: boolean | PullsPage) => string;
+  /** The address of a sub-page, which stays when a page replaces `path` (the one page "Pull Requests"). */
+  readonly list: (wg: string, page: PullsPage) => string;
 }
 
 /** A sub-page of the landing page: the full list, every responsible person of the old pull requests, or the merged pull
@@ -73,6 +75,7 @@ export function usePullsScope(chosen = ''): ScopeState {
         const sub = page === true ? 'all' : page === false ? null : page;
         return `${base}/w/${encodeURIComponent(id)}/pulls${sub === null ? '' : `/${sub}`}`;
       },
+      list: (id, page) => `${base}/w/${encodeURIComponent(id)}/pulls/${page}`,
     },
   };
 }

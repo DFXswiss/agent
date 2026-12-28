@@ -40,7 +40,7 @@
 
 ## The job `hand_back`
 
-The hub gives this pull request back to you, names why, and gives no further job for it.
+The hub cannot drive this pull request now, names why, and sends the job again while nobody works on it.
 
 - Run its process yourself as without the mode: the repository's rules, Review 1, the light checks, Review 2 and Ready.
 - Wait for what you start inside your turn.

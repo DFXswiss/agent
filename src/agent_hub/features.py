@@ -364,12 +364,6 @@ most the batch of index entries), and ends each `stopped` - with the reason `cap
 -, never placing it; that request re-runs the scheduler for its workgroup inside itself, as before. The acceptance of
 ADR-1774 section 6 on two devices is the condition for switching it on where it is off - #2036 reverted the change
 without a switch (#1845) because that acceptance had not run. No route is behind it."""
-COORDINATOR_DEFAULT = "coordinator_default"
-"""The working mode `coordinator` as the chosen default of a new task (ADR-1417, addendum "The chosen default", the
-owner's order of 2026-12-21): the web client's field "Working modes" of a new task starts with `coordinator` ticked, and
-the agent tool's `task create` names it unless `--no-coordinator` is given; the person sees it, may untick it, and the
-mode is switched on as that person's choice (ADR-098 sections 2 and 3, ways `web` and `tool`). Off, the field starts
-empty and the tool names only the modes given. The hub only publishes it: no route, no default of the hub."""
 VM_LAUNCHER = "vm_launcher"
 """The hub's side of the minimal VM launcher of a runner device (ADR-2020 section 4, package ML-03 of
 docs/platform/runner-host-inventory.md, contracts/changes/ML-03.md): the three routes of `agent_hub.launcher.routes`
@@ -387,7 +381,8 @@ ticket from before the switch went off is answered); no route (`404`); no stream
 `runplace.switched_off` ends every attempt that still lives and closes every open ticket of kind `run`, which no device
 can carry any further (`agent_hub.runplace.jobs`; on, it runs no statement). The physical acceptance
 run of ADR-1774 section 6 is the condition for switching it on, first in `dev`; its open violations of ADR-1191 (V1,
-V7, V23, V66 of docs/platform/hub-call-inventory.md) are repaired before `stg` or `prd`."""
+V7, V23, V66 of docs/platform/hub-call-inventory.md) are no condition for `stg` or `prd` since the amendment of
+2026-12-27 of ADR-1776."""
 WORK_VM_ANYWHERE = "work_vm_anywhere"
 """A work VM and a browser VM start on any eligible device with room (ML-18 of docs/platform/runner-host-inventory.md,
 second part; ADR-1774 V1 and V4, ADR-2020 D-2020-13 and D-2020-14, `agent_hub.workplace.store`): the hub's admission of
@@ -401,8 +396,9 @@ a placement made while it was on is settled after it went off - an unstarted one
 poll or close, and the job `workplace.switched_off` ends every running one, whose VM no session can call any more,
 every stopped one with its kept disk, and an unstarted one whose source fell silent (`agent_hub.workplace.jobs`; on, it
 runs no statement); the reports, the cancel and the target's `work_placements` are served meanwhile - so switching off
-never strands a live placement. It stays off until the session's calls can reach a placed VM between two devices (the
-stream of #1776, the runner's wiring)."""
+never strands a live placement. The session's calls reach a placed VM between two devices, and the runners announce
+`work.placed` (contracts/changes/ML-18-ANNOUNCED.md). Its environments are in `src/agent_hub/features.json`; the
+acceptance run on `dev` with three devices is the condition for switching it on."""
 GITHUB_HOOK_KINDS = "github_hook_kinds"
 """The kinds `owner` and `app` of a GitHub webhook (ADR-1937 W2, ADR-2032 S2, `agent_hub.webhooks`): on, the webhook
 route accepts a delivery signed with an `app` hook for an installation of its App that a public organization of the
@@ -703,7 +699,6 @@ FEATURES = (
     GITHUB_DELIVERY_LEDGER,
     PLACEMENT_FREE_FIGURE,
     CHILD_ANYWHERE,
-    COORDINATOR_DEFAULT,
     VM_LAUNCHER,
     PLACED_TEST_RUNS,
     CI_CHECK_ANYWHERE,
