@@ -782,13 +782,18 @@ def transfer(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         return _program_transfer(account, org, own, dry_run=bool(args.dry_run))
     if args.domain is None:
         raise PlatformError("invalid_argument", reason="domain")
-    domain = _domain(args.domain)
+    return _by_domain(account, org, _domain(args.domain), dry_run=bool(args.dry_run))
+
+
+def _by_domain(account: Account, org: str, domain: str, *, dry_run: bool) -> dict[str, Any]:
+    """`subscriptions transfer --domain` (module docstring): every match is compared before any job (`_compare`), and
+    only those that nothing keeps back move (`_stays`)."""
     matching, logins = _matching(account, domain)
     skipped = _compare(account, org, matching, logins)
     named: dict[str, Any] = {"not_compared": skipped} if skipped else {}
     movable = [item for item in matching if _stays(item) is None]
-    if args.dry_run or not movable:
-        return {"org_id": org, "domain": domain, "dry_run": bool(args.dry_run), "subscriptions": matching, **named}
+    if dry_run or not movable:
+        return {"org_id": org, "domain": domain, "dry_run": dry_run, "subscriptions": matching, **named}
     left_out = [{**item, "reason": reason} for item in matching if (reason := _stays(item)) is not None]
     if left_out:
         named["left_out"] = left_out
