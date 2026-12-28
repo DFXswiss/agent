@@ -17,6 +17,7 @@ import pytest
 from agent_hub.subscriptions import outcomes
 from agent_platform import cli, devicereq, errors, subaddresses, subscriptions, subsummary
 from agent_platform.account import Account
+from agent_platform.credentials import MAX_ORGS
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_platform.resign import Resigner
 from agent_platform.state import Home
@@ -1298,7 +1299,7 @@ def test_a_use_for_the_own_sessions_is_shown_as_one_and_stays(
     kept = {"pool": False, "orgs": sorted([ORG, account.id])}
     assert (stored(hub, account, record_id)["use"], state_of(hub).puts[-1]["use"]) == (kept, kept)
     # with them the use names one ID more than the organizations: the bound holds for both together
-    many = [part for _ in range(subscriptions.MAX_ORGS) for part in ("--org", uuid7())]
+    many = [part for _ in range(MAX_ORGS) for part in ("--org", uuid7())]
     assert tool.run("subscriptions", "use", "--id", record_id, *many)[1]["reason"] == "use"
     assert stored(hub, account, record_id)["use"] == kept
     assert tool.run("subscriptions", "use", "--id", record_id, "--measure")[1]["use"] == {"pool": False, "orgs": []}

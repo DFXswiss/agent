@@ -107,7 +107,8 @@ measure only). The token is created on the device and never printed here.
   of `rename`, `note`, `logout` and `use` sends the mirror of the use it sealed. A `use` that names an organization
   the record was not released to before brings the account's address sealed for its members (`_released`). A record
   whose use also names the user itself is one for the user's own sessions (ADR-1882, "Built: the clients name the own
-  sessions in a use"): it is shown as `own` true, never as an organization, and stays so until `--measure`.
+  sessions in a use"): it is shown as `own` true, never as an organization, and stays so until `--measure`; the
+  user's own ID is refused as an organization of `use`, `add` and `add-many` (`_only_organizations`).
 - A record that does not verify is listed `unverifiable` with its code and nothing of its body (no name, no use): it
   is never usable and never offered to a session (ADR-082 section 9.14). When its newest version was written by an
   agent of the user that its successor replaced (`author_not_writer`, `resign.Resigner.hint`), `next` names what
