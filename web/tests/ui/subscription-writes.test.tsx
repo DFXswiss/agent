@@ -927,7 +927,7 @@ describe('a record whose read started before a write ended says nothing of that 
     expect(found.getByTestId('subcard.name')).toHaveValue('Written');
   });
 
-  // an organization's subscription and a person's primary one have no use to choose
+  // an organization's subscription has no use to choose; every own one of a person has
   it.each(
     [
       { provider: 'claude', id: SEAT },
@@ -973,7 +973,7 @@ describe('a record whose read started before a write ended says nothing of that 
       }
       fireEvent.click(found.getByTestId('subuse.save'));
       await found.findByTestId('subuse.saved');
-      expect(await w.opened(id)).not.toHaveProperty('use');
+      expect((await w.opened(id)).use).toEqual({ pool: false, orgs: [] });
     },
   );
 
@@ -1076,7 +1076,7 @@ describe('a record whose read started before a write ended says nothing of that 
         fireEvent.click(found.getByTestId('subuse.measure'));
         fireEvent.click(found.getByTestId('subuse.save'));
         await found.findByTestId('subuse.saved');
-        expect(await w.opened(id)).not.toHaveProperty('use');
+        expect((await w.opened(id)).use).toEqual({ pool: false, orgs: [] });
       },
     );
 
@@ -1234,6 +1234,8 @@ describe('what a save of name and note writes', () => {
     { own: 'running at the opening, refused since', before: ['sent'], since: ['refused'], moved: false },
     { own: 'waiting at the opening', before: ['queued'], since: [], moved: true },
     { own: 'unanswered at the opening', before: ['sent', 'unanswered'], since: [], moved: true },
+    // stored, as a record read after it says before the form opens: nothing is in doubt any more
+    { own: 'unanswered, proved before the opening', before: ['sent', 'unanswered', 'read'], since: [], moved: false },
     { own: 'sent and stored since', before: [], since: ['sent', 'stored'], moved: true },
     { own: 'sent and unanswered since', before: [], since: ['sent', 'unanswered'], moved: true },
     { own: 'sent and refused since', before: [], since: ['sent', 'refused'], moved: false },
@@ -1248,7 +1250,8 @@ describe('what a save of name and note writes', () => {
         OWN_SAVES.flatMap((save) =>
           (['unchanged', 'changed'] as const).flatMap((elsewhere) =>
             (['arrived', 'failed', 'still running'] as const).map((read) => {
-              const opens = save.own === 'stored before the opening' ? 'Own' : one.held;
+              const known = save.before.some((step) => step === 'stored' || step === 'read');
+              const opens = known ? 'Own' : one.held;
               const value = touched === 'changed' ? 'Typed' : opens;
               const written = touched === 'changed' || (touched === 'typed back' && save.moved);
               const locked = written && one.field === 'name' && value === '';
@@ -1340,6 +1343,7 @@ describe('what a save of name and note writes', () => {
       const does = async (step: string) => {
         if (step === 'queued') await send(beside);
         if (step === 'queued' || step === 'sent') return send(field);
+        if (step === 'read') return flush(() => show(item({ [field]: 'Own' })));
         const last = sends.at(-1)!;
         if (step === 'stored') last.resolve();
         else last.reject(step === 'refused' ? new HubError('forbidden', 403) : new HubError('unavailable', 0));
@@ -1353,7 +1357,7 @@ describe('what a save of name and note writes', () => {
       if (touched !== 'untouched') type(form, field, 'Typed');
       if (touched === 'typed back') type(form, field, row.opens);
       for (const step of since) await does(step);
-      const stored = [...before, ...since].some((step) => step === 'stored') ? 'Own' : held;
+      const stored = [...before, ...since].some((step) => step === 'stored' || step === 'read') ? 'Own' : held;
       const now = elsewhere === 'changed' ? 'Elsewhere' : stored;
       if (read === 'arrived') flush(() => show(item({ [field]: now === '' ? null : now })));
       if (read === 'failed') flush(() => show(item({ status: 'unchecked', code: 'unavailable', email: null })));
@@ -1677,7 +1681,7 @@ describe('what is kept of a subscription once its card is gone', () => {
   });
 });
 
-// an organization's subscription and a person's primary one have no use to choose
+// an organization's subscription has no use to choose; every own one of a person has
 describe('the form "Use"', () => {
   const FURTHER = [
     { provider: 'claude', id: SEAT, login: body },
@@ -1692,12 +1696,12 @@ describe('the form "Use"', () => {
     return w.put(one.id, one.login(content), { own: true, program: one.provider === 'openai' });
   };
 
-  it('is there for the own further subscriptions of both providers alone', async () => {
+  it('is there for every own subscription of both providers and for none of an organization', async () => {
     await page((w) => store(w, FURTHER[1]));
     for (const id of [SEAT, SECOND, A, P2, MINE]) {
       const found = await card(id);
       fireEvent.click(found.getByTestId('subcard.actions.more'));
-      expect(found.queryByTestId('subcard.use') !== null, id).toBe(id === SEAT || id === SECOND);
+      expect(found.queryByTestId('subcard.use') !== null, id).toBe(id !== A && id !== P2);
     }
   });
 

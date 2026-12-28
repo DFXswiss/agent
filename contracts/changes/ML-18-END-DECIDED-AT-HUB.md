@@ -25,7 +25,8 @@ Spec: `docs/platform/spec/13-work-vm.md` section 12.2d, `docs/platform/spec/03-a
     It does not know `disk_proof` either: a restart of the newer one forgets `unstarted`, and `ended` and `gone` stay true.
   - The switch `work_vm_anywhere` waits for no runner, because the hub enforces the version (`agent_hub.device.runner_version.KEPT_DISK_VERSION`).
     A device whose runner is below version 141, the one of `runner_raises/PR-3683.json`, or unknown gets no placed work VM, neither a new one nor a resumed one, and its own sessions start their work VMs on it as with the switch off.
-    A device that falls below 141 keeps the placements it has: the hub still lists them and takes its reports, and a stopped one is resumed only after the update, answered `stopped` with `device_outdated` until then.
+    A device that falls below 141 keeps the running and stopped placements it has: the hub still lists them and takes its reports, and a stopped one is resumed only after the update, answered `stopped` with `device_outdated` until then.
+    A placement that does not run yet does not start on it any more, also when it was delivered or accepted before: a first start ends `cancelled` with `withdrawn` and is judged anew, a resume is `stopped` again with `device_outdated` and its first `kept_until`.
     What the older runner does to a disk that lies on it already the hub cannot prevent.
 - **The runner version rises by two, `MINIMUM` does not** (`runner_raises/PR-3644.json` and, for the disk figure and the guard, `runner_raises/PR-3683.json`, both of the kind `rule`): there is no new order to a runner.
 - `runner.workvm` gains `kept_until` (runner migration `20261228081500_workvm_kept_until`), and `disk_proof` and `started_attempt` (runner migration `20261228101500_workvm_disk_proof`), NULL for every row that exists; the hub's tables stay as they are.

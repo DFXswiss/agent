@@ -12,6 +12,7 @@ Amended 2026-12-26 (section 9): the chart stands directly below the filter, and 
 Amended 2026-12-26 (sections 6, 9 and 11): the one page starts with the reader's own pull requests older than 24 hours, "All" has a value of its own in the address, and one sentence offers "Show all" when nothing matches.
 Amended 2026-12-26 by the owner's order of at most ten entries per list (section 12): it replaces the whole lists, "Load more" and "Load all" of sections 9 and 10; each list of `/o/:org/pulls` has ten entries and a list page of its own.
 Amended 2026-12-26 by the owner's order on explaining texts (the amendment at the end of the decision): the explaining sentences of sections 4, 9 and 11 stand behind the i symbol.
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): the setting still says which repositories the hub reads and lists, but every list, count, total and chart shows and counts only the repositories its reader reaches; admins see all of them.
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no

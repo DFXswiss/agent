@@ -246,6 +246,26 @@ describe('an act', () => {
     expect(reads(t)).toBe(settled);
   });
 
+  it('names the account that writes, and is refused when another one took its place', async () => {
+    const t = await shown(actsPage());
+    await withExecutor(t);
+    t.client.on(`POST ${actsRoute(t)}`, () => {
+      throw new HubError('conflict', 409, { reason: 'account_changed' });
+    });
+    fireEvent.click(await screen.findByTestId('acts.do.close'));
+    // the number alone while the person's own record is not open here, its login once it is
+    expect(screen.getByTestId('acts.account')).toHaveTextContent('The GitHub account 42 writes this.');
+    fireEvent.click(screen.getByTestId('acts.dialog.cancel'));
+    await connectAccount(t);
+    fireEvent.click(screen.getByTestId('acts.do.close'));
+    await waitFor(() =>
+      expect(screen.getByTestId('acts.account')).toHaveTextContent('The GitHub account octo-cat writes this.'),
+    );
+    fireEvent.click(screen.getByTestId('acts.dialog.confirm'));
+    expect(await screen.findByTestId('acts.dialog.error')).toHaveTextContent('Another GitHub account of yours');
+    expect(orders(t)[0]).toMatchObject({ act: 'close', account_id: 42 });
+  });
+
   it('shows the present conditions when more is open, and asks again', async () => {
     const t = await shown(actsPage());
     await withExecutor(t);

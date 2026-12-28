@@ -651,6 +651,8 @@ The list of the page times, [`docs/platform/measurements/page-times.csv`](docs/p
 `python3 scripts/page_times.py` enters the lines `PAGE-TIME` that the one volume test of a page prints, `--pages` gives a page that enters `HELD` its rows, `--ignore` works as for the response times, and `python3 -I scripts/page_times.py --check` names every row that is due or over its bound.
 A pull request that brings a page under the bound adds it to `HELD` in `web/e2e/volume/page-budget.ts`, with the numbers before and after, measured the same way.
 A pull request never removes a page from `HELD`.
+A pull request renews the rows of a page when it adds the page to `HELD` or changes what a held page shows or reads at its visit: it runs that page's one volume test for both projects and enters the lines with `python3 scripts/page_times.py`.
+The light check judges the list whenever a change touches `page-budget.ts` or `page-times.csv` (`python3 scripts/page_times.py --touched`, a guard of `scripts/light_consistency.py`): each row must then be measured within 72 hours and lie within its bound, or be ignored with `--ignore`.
 
 ## Every hub call within 100 ms
 
@@ -678,6 +680,7 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
   - `python scripts/measure_response_time.py "<endpoint>"` measures one endpoint with a PostgreSQL of its own (`apt-get install -y postgresql`) and prints the line that `python3 scripts/response_times.py` enters.
     An endpoint that no test gets a successful answer from has one line in [`tests/platform/hub/calls/lines.py`](tests/platform/hub/calls/lines.py) with its role, path values, query and body, and no test of its own.
     `python scripts/measure_response_time.py --volume` measures the routes of the volume scenes at a volume like production's, each by its slowest request, and keeps a production value over 100 ms as `--keep-production` does (the test marked `volume` below).
+    It writes each of its values over 100 ms into [`volume-values.csv`](docs/platform/measurements/volume-values.csv) and takes out each route it measured within the bound; `--keep-production` keeps such a row as it keeps a production value, so a small database never replaces it.
   - A figure of the hub that no endpoint row gives, such as a statement of a job or routes at a backlog, has a row `WORK <name>` when [`measured-work.csv`](docs/platform/measurements/measured-work.csv) names it with the test that measures it; `python scripts/measure_response_time.py "WORK <name>"` runs that test and enters its slowest figure (`tests/platform/hub/measured.py`).
   - `python3 -I scripts/response_times_check.py` names every endpoint that is due; the release gate runs it for `staging` -> `main` as its item `response times`.
   - `python3 scripts/response_times.py --ignore "<endpoint>" <time>` ignores a row until then, `--unignore "<endpoint>"` takes that back.
@@ -688,7 +691,7 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
     An endpoint the pull request touches keeps to the rule: it is measured again, its newer row is entered, and that row stays in a conflict.
     The production values are the rows measured on 2026-12-24 from 08:52 to 08:58 UTC (#2501); a pull request that enters later ones says so in its text.
     Those over 100 ms also stand in [`production-values.csv`](docs/platform/measurements/production-values.csv), and a pull request that enters a later one over 100 ms adds it there.
-    `python3 scripts/response_times.py --keep-production` enters values of a test VM for endpoints no change touches: it leaves the row and the ignore of such a value as they are, unless the test VM was slower, and names it with both values.
+    `python3 scripts/response_times.py --keep-production` enters values of a test VM for endpoints no change touches: it leaves the row and the ignore of such a value, or of one of `volume-values.csv`, as they are, unless the test VM was slower, and names it with both values.
 - The rule "Every page within 100 ms" above stays as it is and is the stricter bound for the requests a held page waits for.
 
 ## Complete test coverage is mandatory
@@ -864,7 +867,9 @@ If that run is red, the suite starts only when the fixes for its failures are in
 Otherwise the run does not start; the fixes go into the branch first.
 A run whose red result is known in advance proves nothing and holds runners that other pull requests wait for.
 
-The platform checks of `.agent/ci.json` follow the same rule: `static` is light and starts by itself; `platform`, `legacy` and `web` are heavy and start only through the platform command, a comment on the pull request by an account with write access, given by a person or on a person's explicit order.
+The platform checks of `.agent/ci.json` follow the same rule while the CI controller serves this repository.
+Then `static` is light and starts by itself; `platform`, `legacy` and `web` are heavy and start only through the platform command, a comment on the pull request by an account with write access, given by a person or on a person's explicit order.
+`PLATFORM_CI` in `tests/platform/ci_workflows.py` says whether it does: while that is `False`, as it is today, the controller starts none of these checks here, and [docs/ci-workflows.md](docs/ci-workflows.md) shows `—` for each of them.
 For this repository the CI controller starts no heavy check by itself, on a release pull request neither ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 Its code can do that for a repository whose controller entry names `release=staging>main` ([ADR-1929](docs/platform/adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)), so the live controller entry of this repository must not name it.
 The owner checks that setting on the controller's device; `tests/platform/runner/ci/test_start_rule.py` pins only the documented entry.

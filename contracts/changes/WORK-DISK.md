@@ -15,7 +15,7 @@ Spec: `docs/platform/spec/03-api.md` section 6.1, `docs/platform/spec/13-work-vm
   - Where only the ready agent pool's disk lets the start fit on the caller's device, the answer is the new state `grant_yield`, the hub's order to give that disk back.
     The runner claims only VMs in the state `pool` (never one a session took), each inside the device's admission lock together with the work VM's own row, so no pool refill takes the disk meanwhile; the claimed VMs are deleted after the lock, and the pool refills by itself once the disk is free again.
     Without the order the runner gives no agent pool VM away; the session never moves for its own device's warm reserve.
-  - A new final state `impossible` with `reason`, `need_mib`, `max_mib` and `message`: `disk` when no device the session may use can ever hold the size (at once for a CI check, a subagent or a device without `capacity.move`), `wait` when the ticket waited for the disk or for the move of its task longer than the hub's backstop (`BACKSTOP`, 300 s).
+  - A new final state `impossible` with `reason`, `need_mib`, `max_mib` and `message`: `disk` when no device the session may use can ever hold the size (at once for a CI check, a subagent or a device without `capacity.move`), `wait` when the ticket waited for the disk or for the move of its task longer than the hub's backstop (`BACKSTOP`, 300 s, counted from when that wait began).
   - The ticket is closed with that answer; a further poll answers `closed`.
     The runner ends the start with `workvm_unavailable`: not retryable for `disk`, retryable after 61 s for `wait`.
   - After a device answered a release of the session `busy`, the start asks no new release for 60 s (`BUSY_HOLD`).

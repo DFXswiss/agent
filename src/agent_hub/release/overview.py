@@ -173,6 +173,11 @@ def _shown(row: tuple[Any, ...] | None, now: datetime) -> personal.Shown:
     )
 
 
+def shown_of(connection: Connection, org: UUID, number: int, now: datetime) -> personal.Shown:
+    """What the hub holds of the release pull request, as the person's own act is judged by."""
+    return _shown(_state(connection, org, number), now)
+
+
 def admit_own(
     connection: Connection, scope: Scope, wg: UUID, release: Release, given: personal.Given, *, merged: str | None
 ) -> personal.Admitted:
@@ -181,8 +186,9 @@ def admit_own(
     judged = Judged(None, (personal.ON_GITHUB,))
     if merged is None:
         found = exception.read(connection, scope.org, release.pull, scope.now, wg)
-        shown = _shown(_state(connection, scope.org, release.pull), scope.now)
-        judged = personal.conditions(connection, scope.org, shown, found)
+        shown = shown_of(connection, scope.org, release.pull, scope.now)
+        draft = personal.drafted(connection, scope.org, release.pull)
+        judged = personal.conditions(connection, scope.org, shown, found, draft=draft)
     return personal.admit(connection, scope, judged, given, merged=merged, wg=wg)
 
 
@@ -237,15 +243,15 @@ def _confirmed(
     wg: UUID,
 ) -> dict[str, Any]:
     """What a person confirms with the approval, whole: the one state of the checks, the open ones an exception names,
-    whether the person may give one, the lock, and the person's own act. The same judgement as `admit` and
-    `admit_own`, over every check."""
+    whether the person may give one, the lock - the same judgement as `admit`, over every check - and the person's own
+    act as the job `personacts.offers` stored it."""
     lock = _held(connection, scope.org, row, found, scope.now) or exception.refusal(found)
     return {
         "checks_state": exception.UNREAD if found is None else found.state,
         "open": [] if found is None else list(found.names),
         "exception": _exception(connection, scope.org, scope.person, found, lock),
         "lock": lock,
-        "own": personal.own(connection, scope, number, _shown(row, scope.now), found, wg=wg),
+        "own": personal.offered(connection, scope, number, wg=wg),
     }
 
 

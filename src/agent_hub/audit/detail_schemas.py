@@ -3440,6 +3440,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     ),
                 }
             ],
+            "outcome": [{"type": "string", "pattern": "^(failed|refused:[a-z0-9_]{1,40})$"}],
             "pulls": [{"type": "integer", "minimum": 0}],
             "unread": [{"type": "integer", "minimum": 0}],
             "agree": [{"type": "integer", "minimum": 0}],
@@ -3495,6 +3496,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "act_stale",
                         "act_invalid",
                         "act_unclear",
+                        "act_unanswered",
                     ],
                 },
                 {"type": "null"},

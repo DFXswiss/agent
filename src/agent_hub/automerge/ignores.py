@@ -266,13 +266,14 @@ def with_reasons(built: Built, found: Sequence[Sequence[str]]) -> Built:
     facts = dict(built.facts)
     kept: dict[str, Any] = {**facts.get(check_details.KEY, {}), KEY: [list(one) for one in found[:SHOWN]]}
     facts[check_details.KEY] = kept
-    if found:
+    if found and LIGHT_KEY not in kept:  # a judged control check kept the light checks alone already (ADR-3826)
         light = facts.get(checks.LIGHT_ALONE)
         kept[LIGHT_KEY] = (
             {"red": light.get("red"), "checks": light.get("checks")}
             if isinstance(light, dict)
             else {"red": facts.get("red_checks"), "checks": facts.get("checks")}
         )
+    if found:
         red = any(reason != UNREAD for _name, reason in found)
         facts["checks"] = "failure"
         facts["red_checks"] = facts.get("red_checks") is True or red
