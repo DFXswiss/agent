@@ -20,7 +20,10 @@ asks the provider (`POST /v1/device/renewal-claims`), one rule for every subscri
 - no other device gets a claim on the record while one is younger than `CLAIM_S`, whatever became of it, nor while one
   that did not end is younger than `UNANSWERED`: its device may hold a renewal it could not write yet, and the refresh
   token is not sent a second time meanwhile. A device whose request ended without a new login says so (`give_back`), and
-  the next one may ask at once. After `UNANSWERED` the elected device takes over, so a device that never comes back
+  the next one may ask at once. **A return ends exactly the claim it names**: every claim has an identifier of its own
+  (`take`), which `carry` leaves as it is and the device's next claim replaces, so a delayed return never ends a newer
+  claim of the same device, whose request may be under way. A runner from before names none, and its return ends the
+  claim it holds. After `UNANSWERED` the elected device takes over, so a device that never comes back
   leaves no login dead; a person can log in at any time.
 
 A claim holds back devices alone, never a person: a login, a logout and every edit are stored at once, also the use that
@@ -38,6 +41,8 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+from agent_hub.crypto.ids import uuid7
+
 CLAIM_S = 900
 """How long a claim keeps the other devices from the renewal whatever became of it: longer than a request to the
 provider and the first tries of its write, shorter than the time a login is renewed before it expires."""
@@ -51,11 +56,15 @@ _OTHER = (
     " AND (claimed_at > %s OR (version = %s AND claimed_at > %s)) LIMIT 1"
 )
 _CLAIM = (
-    "INSERT INTO hub.renewal_claim (credential_id, device_id, version, claimed_at) VALUES (%s, %s, %s, %s)"
-    " ON CONFLICT (credential_id, device_id) DO UPDATE SET version = EXCLUDED.version,"
-    " claimed_at = EXCLUDED.claimed_at"
+    "INSERT INTO hub.renewal_claim (credential_id, device_id, version, claimed_at, claim_id)"
+    " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (credential_id, device_id) DO UPDATE SET version = EXCLUDED.version,"
+    " claimed_at = EXCLUDED.claimed_at, claim_id = EXCLUDED.claim_id"
 )
-_GIVE_BACK = "UPDATE hub.renewal_claim SET claimed_at = 'epoch' WHERE credential_id = %s AND device_id = %s"
+_GIVE_BACK = (
+    "UPDATE hub.renewal_claim r SET claimed_at = 'epoch' FROM hub.credential c WHERE c.id = r.credential_id"
+    " AND c.owner_id = %(owner)s AND r.credential_id = %(record)s AND r.device_id = %(device)s"
+    " AND (%(claim)s::uuid IS NULL OR r.claim_id = %(claim)s::uuid)"
+)
 _CARRY = (
     "UPDATE hub.renewal_claim r SET version = c.version FROM hub.credential c WHERE c.id = r.credential_id"
     " AND c.id = ANY(%s::uuid[]) AND r.version = c.version - 1 AND r.device_id IS DISTINCT FROM %s::uuid"
@@ -65,19 +74,22 @@ _FINISH = (
 )
 
 
-def take(connection: Any, *, record: UUID, device: UUID, version: int, now: datetime) -> bool:
-    """The device claims the renewal of the record at `version`, the stored one; False while another device holds a
-    claim on it (module docstring)."""
+def take(connection: Any, *, record: UUID, device: UUID, version: int, now: datetime) -> UUID | None:
+    """The device claims the renewal of the record at `version`, the stored one: the identifier of this claim, None
+    while another device holds a claim on it (module docstring)."""
     held = (record, device, now - timedelta(seconds=CLAIM_S), version, now - UNANSWERED)
     if connection.execute(_OTHER, held).fetchone() is not None:
-        return False
-    connection.execute(_CLAIM, (record, device, version, now))
-    return True
+        return None
+    claim = UUID(uuid7(int(now.timestamp() * 1000)))
+    connection.execute(_CLAIM, (record, device, version, now, claim))
+    return claim
 
 
-def give_back(connection: Any, *, record: UUID, device: UUID) -> None:
-    """The device's request ended without a new login: its claim keeps nobody from the renewal and allows no write."""
-    connection.execute(_GIVE_BACK, (record, device))
+def give_back(connection: Any, *, owner: UUID, record: UUID, device: UUID, claim: UUID | None) -> None:
+    """The device's request ended without a new login: its claim `claim` on the record of `owner` keeps nobody from the
+    renewal and allows no write. One that is no longer the device's newest changes nothing; None: a runner that names
+    none returns the one it holds."""
+    connection.execute(_GIVE_BACK, {"owner": owner, "record": record, "device": device, "claim": claim})
 
 
 def carry(connection: Any, records: Sequence[UUID], *, writer: UUID | None = None) -> None:

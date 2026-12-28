@@ -1021,6 +1021,40 @@ def test_a_claim_that_was_given_back_holds_nobody_and_allows_no_write(
     assert renewed(desk, higher, writer, record, 2, primary=primary).json() == {"version": 2}
 
 
+def granted(desk: Desk, device: Actor, owner: Actor, record: Json, version: int = 1) -> str:
+    """The identifier of the claim the device gets."""
+    body = {"owner_id": owner.id, "subscription_id": record["header"]["id"], "version": version}
+    answer = desk.client(device).post(CLAIMS, json=body).json()
+    assert set(answer) == {"claimed", "claim_id"}
+    assert answer["claimed"] is True
+    return str(answer["claim_id"])
+
+
+@EVERY_LOGIN
+@pytest.mark.parametrize("moved", [False, True], ids=["same-version", "carried"])
+def test_a_late_return_ends_no_newer_claim_of_the_same_device(
+    desk: Desk, pair: tuple[Actor, Actor], store: Store, primary: bool, moved: bool
+) -> None:
+    """The return of the first claim arrives after the device claimed again and asks the provider: the other device
+    waits on, also once an edit moved the claim to the next version. The return of the newer claim ends it."""
+    lower, higher = pair
+    writer = desk.scene.writer
+    record = store(desk, writer)
+    first, second = granted(desk, lower, writer, record), granted(desk, lower, writer, record)
+    assert first != second
+    version = 1
+    if moved:
+        version = 2
+        by_the_owner(desk, writer, record, version, primary=primary, same_login=True)
+    assert not claim(desk, lower, writer, record, returned=True, claim_id=first)
+    assert not claim(desk, lower, desk.scene.reader, record, returned=True, claim_id=second)  # not that owner's record
+    online(desk, lower, ago=WINDOW)
+    passed(desk, CLAIM_S, higher)
+    assert not claim(desk, higher, writer, record, version=version)
+    assert not claim(desk, lower, writer, record, version=version, returned=True, claim_id=second)
+    assert claim(desk, higher, writer, record, version=version)
+
+
 def released(desk: Desk, owner: Actor, record: Json, version: int) -> Any:
     """The owner chooses the use of the record, which takes the mark of a primary one."""
     header = record["header"]

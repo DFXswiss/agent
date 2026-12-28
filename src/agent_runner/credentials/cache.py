@@ -390,7 +390,7 @@ async def fetch(context: Any, owner: str, kind: str, *, gone: str | None = None)
     login moved to it, ADR-1882 amendment) - and takes the cached one's place whatever its version, in one transaction
     under the cached row's lock (`_take`, the step of `replace`); every other kind keeps the guard by version alone (the
     Telegram bridge replaces its record itself, `replace`), unless the caller names the cached record as `gone`: the
-    owner's list proved that the hub holds that record no more (`subscriptions.sync_owner`; `quota.renewal`, step 7).
+    owner's list proved that it is the primary record no more (`subscriptions.read_primary`; `quota.renewal`, step 7).
     The fetches of one record run one after the other on this device (`_fetch_lock`: the read of the hub and the
     change of the cache under one lock), so the answer of an earlier read never replaces that of a later one; the purge
     of a `404` is decided under it as well, its listeners run after it."""

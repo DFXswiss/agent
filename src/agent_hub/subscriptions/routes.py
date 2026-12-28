@@ -227,6 +227,8 @@ class ClaimBody(BaseModel):
     subscription_id: Uuid
     version: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
     returned: Literal[True] | None = None
+    claim_id: Uuid | None = None
+    """The claim a return ends; without `returned` it says nothing."""
 
 
 async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
@@ -1383,8 +1385,9 @@ async def put_device_subscription(
 async def post_renewal_claim(context: Context, principal: ActiveDevice, body: ClaimBody) -> dict[str, Any]:
     """The device claims the renewal of a stored subscription login, primary or further, of either program, before it
     asks the provider (`agent_hub.credentials.claims`). `claimed` false: it is not the elected device, the record is
-    gone or has another version, or another device holds the claim; the device then asks the provider for nothing. With
-    `returned` it gives its claim back instead: its request ended without a new login."""
+    gone or has another version, or another device holds the claim; the device then asks the provider for nothing. A
+    granted claim has a `claim_id`. With `returned` the device gives the claim of that ID back instead: its request
+    ended without a new login."""
     device, owner, now = device_id(principal), UUID(body.owner_id), context.clock()
     record, root = UUID(body.subscription_id), context.config.platform_root_key
     window, kinds = context.config.device_online_seconds, polling.subscription_kinds(context.config.features)
@@ -1396,7 +1399,8 @@ async def post_renewal_claim(context: Context, principal: ActiveDevice, body: Cl
             raise HubError("forbidden")
         records.lock_owner(connection, owner, records.ORG if is_org(connection, owner) else records.USER)
         if body.returned:
-            claims.give_back(connection, record=record, device=device)
+            claim = None if body.claim_id is None else UUID(body.claim_id)
+            claims.give_back(connection, owner=owner, record=record, device=device, claim=claim)
             return {"claimed": False}
         found = records.load_subscription(connection, record)
         elected = polling.polls_for(
@@ -1404,10 +1408,10 @@ async def post_renewal_claim(context: Context, principal: ActiveDevice, body: Cl
         )
         if not elected or found is None or found.owner.id != owner or found.kind not in kinds:
             return {"claimed": False}
-        claimed = found.version == body.version and claims.take(
-            connection, record=record, device=device, version=body.version, now=now
-        )
-        return {"claimed": claimed}
+        if found.version != body.version:
+            return {"claimed": False}
+        taken = claims.take(connection, record=record, device=device, version=body.version, now=now)
+        return {"claimed": False} if taken is None else {"claimed": True, "claim_id": str(taken)}
 
     return await _in_transaction(context, work)
 

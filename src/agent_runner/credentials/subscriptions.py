@@ -15,10 +15,11 @@ are created by this device's logins (`store_login`) and by the owner's clients.
   names in a newer version than cached are fetched, cached ones it no longer names are purged. The list is a hint only
   (IDs and versions); an entry of another owner or out of form makes the whole answer unusable. No list (a refusal, a
   transport error, a malformed answer) purges nothing (False). A list or a listed record that could not be read now is
-  read again with the next reconcile (`cache.read_failed`). A list that names another primary record of the first
-  program than the one cached under its owner, and no longer names that one, proves it gone, as in `held_at_hub`: the
-  new one is read in its place, also at a lower version (this device missed the `404` between them). That holds on
-  every device, whether it may renew the login or not, and for every login, also one without a refresh token.
+  read again with the next reconcile (`cache.read_failed`). **The marks of the list decide which record is the owner's
+  primary one**, by one rule for both programs (`_primary_replaced`): when it marks another record than the one cached
+  under the owner, the marked one is read in its place, also at a lower version (this device missed the `404` between
+  them) - whether the former one is gone or is listed as a further record now. That holds on every device, whether it
+  may renew the login or not, and for every login, also one without a refresh token.
 - `held_at_hub(context, owner, id)`: the proof a pending renewal needs before it goes (`quota.renewal`,
   `quota.program_renewal`). A refused write and a `404` by ID prove no deletion: the hub answers both also to a device
   that lost the owner's key, for a record it still holds. A list does: the hub gives it only to a device that may read
@@ -416,24 +417,31 @@ async def sync_listed(
             detail = f" code={exc.code}" if isinstance(exc, (HubRefusal, RecordRefused)) else ""
             _line(context, f"fetch_failed id={record_id} error={type(exc).__name__}{detail}")
             cache.read_failed(context, owner, exc)
-    if first and primary and not proof:  # a proof's caller reads the primary record itself (`quota.renewal`)
-        await _primary_replaced(context, owner, listed)
+    if primary and not proof:  # a proof's caller reads the primary record itself (`read_primary`)
+        await _primary_replaced(context, owner, kind, primary)
     return listed, primary
 
 
-async def _primary_replaced(context: Any, owner: str, listed: Mapping[str, int]) -> None:
-    """The list names another primary record of the first program than the one cached under its owner, and no longer
-    names that one: the new one takes its place whatever its version (module docstring, `sync_owner`)."""
+async def _primary_replaced(context: Any, owner: str, kind: str, primary: frozenset[str]) -> None:
+    """The list marks another record as the owner's primary one of the kind than the one cached under the owner: the
+    marked one takes its place whatever its version (module docstring, `sync_owner`)."""
     async with session(context.pool) as conn:
-        current = await cache.cached(conn, owner, KIND)
+        current = await cache.cached(conn, owner, kind)
     held = None if current is None else current[1]["header"].get("id")
-    if held is None or held in listed:
-        return
+    if held is not None and held not in primary:
+        await read_primary(context, owner, kind, former=held)
+
+
+async def read_primary(context: Any, owner: str, kind: str, *, former: str) -> bool:
+    """The owner's primary record read anew, now that the list proved that `former` is it no more; False when it was not
+    read: the owner is read again with the next reconcile."""
     try:
-        await cache.fetch(context, owner, KIND, gone=held)
+        await cache.fetch(context, owner, kind, gone=former)
     except Exception as exc:
-        _line(context, f"primary_fetch_failed owner={owner} id={held} error={type(exc).__name__}")
+        _line(context, f"primary_fetch_failed owner={owner} id={former} error={type(exc).__name__}")
         cache.read_failed(context, owner, exc)
+        return False
+    return True
 
 
 async def _open(context: Any, found: Subscription) -> dict[str, Any]:
