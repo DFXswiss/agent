@@ -518,8 +518,9 @@ def _family_models(
     catalog: ModelCatalog,
 ) -> list[dict[str, Any]]:
     """The models of every further program's family (`programs.FAMILY_MODELS`), in the order of the table, each with
-    the list prices of `catalog` and available while the caller holds a usable access of the family, its own or the organization's subscription - for
-    an admin's private organization also that of an organization `admin` it is served for (`_family_access`)."""
+    the list prices of `catalog` and available while the caller holds a usable access of the family, its own or the
+    organization's subscription - for an admin's private organization also that of an organization `admin` it is served
+    for (`_family_access`)."""
     listed: list[dict[str, Any]] = []
     for family, items in programs.FAMILY_MODELS.items():
         usable = _family_access(connection, user, family, root_key, org, admin=admin)

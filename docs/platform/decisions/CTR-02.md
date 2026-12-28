@@ -162,7 +162,7 @@ Conventions of CTR-01 (`contracts/README.md`, `decisions/CTR-01.md`) apply uncha
     Rules a schema cannot state (allowed ⊆ models, default ∈
     allowed) are checked by the test.
 
-    **31a. The second program's models** (2026-12-28, pull request #3612).
+    **Decision 31a: the second program's models** (2026-12-28, pull request #3612).
     The example also names the two models of the family `openai` (`agent_hub.agents.programs.FAMILY_MODELS`), so that a use of them is valued at its list price like one of the first program, not at 0.
     No access allows them there and they carry no label: the family's table alone decides who may choose them, and the entries only value the use.
     The prices are the provider's own, read on 2026-12-28, in USD per million tokens (input, output, cached input, cache write):
