@@ -606,11 +606,13 @@ def test_githubs_two_answers_on_the_merge_are_kept_for_the_release_alone(
     """For the release page (ADR-1821 section 12): whether GitHub sees a conflict and its word are two facts. Red
     without the change: `blocked` and an answer not computed yet looked like a conflict. The `mergeable` of auto-merge
     stays true for `clean` alone, for the release and for every other pull request, repository and base, which keep no
-    such fact and whose facts are the ones of before."""
+    such fact and whose facts are the ones of before - but for the mark of a merge state GitHub has not computed yet
+    (ADR-3487)."""
     answer = {"mergeable": mergeable, "mergeable_state": word}
+    unread = {hubfacts.MERGEABLE_UNREAD: True} if word == "unknown" else {}
     read = world()
     read.pulls = [pull(**answer)]
-    assert build(read).facts == {**EXPECTED, "mergeable": word == "clean"}
+    assert build(read).facts == {**EXPECTED, "mergeable": word == "clean", **unread}
     monkeypatch.setitem(globals(), "REPO", "dfxswiss/agent")
     for head, base, kept in (("staging", "main", True), ("feature", "main", False), ("staging", "develop", False)):
         read = world()
