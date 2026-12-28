@@ -141,7 +141,7 @@ The amendment of 2026-12-21 of [ADR-1882](1882-review-2-prefers-the-accepted-sec
 - Each order keeps a mark of every row that was refused when it was made (`hub.core_pull_order.refused`, #3801).
   So a row refused only after a notice of the head, or then for another reason, is told at once as well, and the same row is told again only by section 6.
   While an order of the head still waits for its session, no second one follows: its text is made when it is handed and names the new row too.
-  The `covers` of the notice carry the marks of the rows its text names, and the device's report of the hand-over gives them back, so the order keeps exactly the rows its session got (#3872).
+  The `covers` of the notice carry the marks of the rows its text names or counts, and the device's report of the hand-over gives them back, so the order keeps exactly the rows its session got (#3872).
   A row refused after the hand-over is told also when that report was lost first.
   A notice whose session ended before it was handed told nobody, so its rows count as not told.
 - With its first notice or start for a head the supervision woke a session for, the guard leads that head (section 6), because the supervision takes no case for a head the guard ordered for (#3852).

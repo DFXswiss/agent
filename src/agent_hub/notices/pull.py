@@ -10,8 +10,8 @@
   hand-over is the same prompt and the guest takes it once.
 - `outcome`: `delivered` sets the order's `delivered_at` and `delivered_by` once, and `refused` to the marks in the
   reported `covers`: the rows of exactly the text the session got, however often the notice was listed since and
-  whichever report of it was lost. A report without marks (a runner restarted since the hand-over names the order alone)
-  keeps none, so those rows are told once more. It is audited `pr.unattended` with the step `delivered` by the device,
+  whichever report of it was lost. A report without marks (a runner that no longer remembers the hand-over names the
+  order alone) keeps none, so those rows are told once more. It is audited `pr.unattended` with the step `delivered` by the device,
   in whatever state the session is by then (it starts its turn with the prompt); `held` and `refused` change nothing -
   the order stays listed while it holds. An order that is not of the session and device,
   or whose session is no longer its open task's newest main session, is `404 not_found`; a repeated `delivered` of a
