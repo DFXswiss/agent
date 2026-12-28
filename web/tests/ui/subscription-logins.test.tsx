@@ -360,6 +360,27 @@ describe('SubscriptionCard', () => {
     expect(t.client.of('POST /v1/device-requests')).toEqual([]);
   });
 
+  it('edits what the record holds after a failed read was tried again, so a new name keeps the note', async () => {
+    const { hub } = await page({
+      seed: async (seeded) => {
+        await seeded.add(A, body({ name: 'Team', note: 'the review seat' }));
+        seeded.failGet.set(A, new HubError('unavailable', 503));
+      },
+    });
+    const card = await screen.findByTestId(`subcard.${A}`);
+    expect(within(card).getByTestId('subcard.state')).toHaveTextContent(/^Not checked yet$/);
+    hub.failGet.clear();
+    fireEvent.click(await screen.findByTestId('submanage.retry'));
+    await within(card).findByTestId('subcard.actions.more');
+    choose(card, 'edit');
+    expect(within(card).getByTestId('subcard.name')).toHaveValue('Team');
+    expect(within(card).getByTestId('subcard.note')).toHaveValue('the review seat');
+    fireEvent.change(within(card).getByTestId('subcard.name'), { target: { value: 'New' } });
+    fireEvent.click(within(card).getByTestId('subcard.save'));
+    await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
+    expect(await hub.opened(A)).toMatchObject({ name: 'New', note: 'the review seat' });
+  });
+
   it('removes after a confirmation and reports a failure', async () => {
     const { t, hub } = await withCard({}, body({ name: 'Team', use: { pool: false, orgs: [ORG] } }));
     t.store.update('orgs', (orgs) => ({ ...orgs, platform: null }));

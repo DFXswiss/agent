@@ -98,7 +98,9 @@ describe('the own subscriptions of both providers in one list', () => {
     const whole = await loadOwnManaged(t.context);
     expect(whole.items).toHaveLength(2);
     t.client.on(LIST, unavailable);
-    const broken = await loadOwnManaged(t.context, parts(whole).reading);
+    const first = parts(whole);
+    const broken = await loadOwnManaged(t.context, first.reading);
+    expect(first.seen).toEqual([{ ...whole, whole: false }]);
     expect(broken).toEqual({ items: whole.items, whole: false, failed: 'unavailable' });
     // read again after the failure: it is over until the next answer
     const again = parts(broken);
@@ -144,7 +146,51 @@ describe('the own subscriptions of both providers in one list', () => {
     const { seen, reading: read } = parts(shown);
     expect(states(await loadOwnManaged(t.context, read))).toEqual([[SECOND, 'logged_in']]);
     expect(seen.flatMap(states).map(([, status]) => status)).toEqual(['login_needed', 'logged_in']);
-    expect(seen.every((part) => part.whole)).toBe(true);
+  });
+
+  it.each([
+    { provider: 'claude', slow: A },
+    { provider: 'openai', slow: SECOND },
+  ])('is not whole while $provider is read again, and keeps every row', async ({ slow }) => {
+    const { t, hub } = await world();
+    await second(hub);
+    await hub.add(A, body());
+    const shown = await loadOwnManaged(t.context);
+    expect(shown.whole).toBe(true);
+    let release = () => undefined as void;
+    hub.heldGet.set(slow, new Promise<void>((resolve) => (release = resolve)));
+    const { seen, reading: read } = parts(shown);
+    const loading = loadOwnManaged(t.context, read);
+    // the other record is there
+    await vi.waitFor(() => expect(seen.length).toBeGreaterThan(1));
+    release();
+    expect(await loading).toEqual(shown);
+    expect(seen.map((part) => part.whole)).not.toContain(true);
+    expect(seen.map(states)).toEqual(seen.map(() => states(shown)));
+  });
+
+  it.each([
+    { provider: 'claude', broken: A, slow: SECOND },
+    { provider: 'openai', broken: SECOND, slow: A },
+  ])('names the failed read of $provider while another one hangs, until the next read', async ({ broken, slow }) => {
+    const { t, hub } = await world();
+    await second(hub);
+    await hub.add(A, body());
+    let release = () => undefined as void;
+    hub.heldGet.set(slow, new Promise<void>((resolve) => (release = resolve)));
+    hub.failGet.set(broken, new HubError('unavailable', 503));
+    const { seen, reading: read } = parts();
+    const loading = loadOwnManaged(t.context, read);
+    await vi.waitFor(() => expect(unreadCode(seen.at(-1)!)).toBe('unavailable'));
+    release();
+    const found = await loading;
+    expect(unreadCode(found)).toBe('unavailable');
+    // the row stays while it is read again, its old failure does not
+    const again = parts(found);
+    const next = await loadOwnManaged(t.context, again.reading);
+    expect(states(again.seen[0]!)).toEqual(states(found));
+    expect(unreadCode(again.seen[0]!)).toBeNull();
+    expect(unreadCode(next)).toBe('unavailable');
   });
 });
 
@@ -167,6 +213,24 @@ describe('the state of the own login of the second provider', () => {
     t.client.on(LIST, () => ({ subscriptions: hub.list().subscriptions.map((item) => ({ ...item, need })) }));
     expect((await loadOwnManaged(t.context)).items).toMatchObject([{ status, code: null, email: 'own@example.com' }]);
   });
+
+  it.each([
+    ['nothing', false],
+    ['a login', true],
+  ])(
+    'is "not verifiable" for either provider when its record does not verify, also while the need names %s',
+    async (_name, unreadable) => {
+      const { t, hub } = await world();
+      await hub.add(A, body({ name: 'Claimed' }), { owner: B, reading: reading(50, unreadable) });
+      const login = { ...LOGIN, name: 'Mine', note: 'a note' };
+      await second(hub, login, { owner: B, reading: reading(60, unreadable) });
+      const claims = { status: 'unverifiable', code: 'header_invalid', name: null, note: null, email: null };
+      expect((await loadOwnManaged(t.context)).items).toMatchObject([
+        { ...claims, id: A },
+        { ...claims, id: SECOND },
+      ]);
+    },
+  );
 
   it('is "not checked yet", never "logged in", when its record cannot be read', async () => {
     const { t, hub } = await world();

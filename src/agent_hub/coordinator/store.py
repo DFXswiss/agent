@@ -1593,7 +1593,7 @@ def wake(
     (`agent_hub.openpulls.store.start_main`, reason `platform_open_pull`), whose guard leaves a task in this mode to
     this driver (its rule 2); the task's prompt lock and row are only tried, never waited for (ADR-1191 section 3), and
     the next pass tries again. Returns the state with the started session on the job (`Order.woken`), else with the time
-    since when the resting one could take it (`Order.able_since`)."""
+    since when the resting one could take it (`untaken.able`)."""
     from agent_hub.contexts import watch  # noqa: PLC0415 - the contexts area imports the pull request areas
     from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as above
 
@@ -1614,17 +1614,16 @@ def wake(
             session = openpulls.start_main(connection, locked, now, online_seconds, effects)
     else:
         bound = max(machine.TAKE_WAIT, wait)
-        able = untaken.able_since(connection, locked, main, order, now, bound=bound, online_seconds=online_seconds)
-        if able != order.able_since:
-            order = replace(order, able_since=able)
-            state = replace(state, order=order)
+        able = untaken.able(connection, locked, main, order, now, bound=bound, online_seconds=online_seconds)
+        if able != order:
+            order, state = able, replace(state, order=able)
         session = untaken.replaced(
             connection, locked, main, order, now, bound=bound, online_seconds=online_seconds, effects=effects
         )
     if session is None:
         return state
     starts = order.starts + (order.woken is not None)
-    return replace(state, order=replace(order, woken=session, starts=starts, able_since=None))
+    return replace(state, order=replace(order, woken=session, starts=starts, able_since=None, able_seen=None))
 
 
 Kept = dict[str, dict[str, Any]]

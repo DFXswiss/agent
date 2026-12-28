@@ -852,7 +852,7 @@ A list that holds subscriptions of both programs must say which entry is which; 
    The usage route names it for the subscriptions of both programs, whose use the hub keeps since the section "Amendment of 2026-12-27: every subscription is an equal record".
    It names it a second time per subscription of a person (`people[].subscriptions[]`), so a client that lists a person's subscriptions needs no lookup.
    The subscriptions the decision of a session looked at (`subscriptions.decision` of `GET /v1/sessions/{session}`) name it too, also those the reader sees without a name: the provider says nothing about whose record it is.
-   The parts of a category and of its providers in `GET /v1/me/subscriptions/summary` (`sections[].subscriptions[]`, `sections[].groups[].subscriptions[]`) name it too, so nobody joins them by key.
+   The parts of a category and of its providers in `GET /v1/me/subscriptions/summary` (`sections[].subscriptions[]`, `sections[].groups[].subscriptions[]`) name it too, so nobody needs to join them by key for the provider; the other facts of a part still come from the item with its key.
    The operator's subscriptions of `GET /v1/orgs/{org}/quotas` name it as well: every token file of a platform device is the first program's.
 3. **The agent tool.**
    `subscriptions list` and `subscriptions org` name `provider` per entry and `providers`, the count per provider of exactly the entries listed beside it.

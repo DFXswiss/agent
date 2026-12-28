@@ -876,7 +876,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("invalid_argument", "setting_invalid"): (
         "`--set` takes NAME=VALUE, each name once: orchestrator_model, executor_model and session_model take a model "
-        "ID of `agent-platform models --org <org_id>`, default_handling takes todo, session or orchestrator."
+        "ID of `agent-platform models --org <org_id>`, default_handling takes todo, session or orchestrator, "
+        "default_modes takes none or coordinator."
     ),
     ("hub_refused", "device_retirement_off"): (
         "Retiring devices is switched off on this hub, or the hub does not have it yet; nothing was sent. It is "

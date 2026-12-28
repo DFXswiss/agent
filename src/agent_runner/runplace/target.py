@@ -810,6 +810,8 @@ class Target:
                 self.log(f"runner.runplace results_unread error={type(error).__name__}")
                 await asyncio.sleep(self.pause)
         for placement, sealed, sig, outcome, passed in rows:
+            if placement in self.kept:  # a run of this daemon ended while they could not be read: its task offers it
+                continue
             self.kept.add(placement)
             self.before.add(placement)
             work = self._drop(placement) if passed else self._resumed(placement, bytes(sealed), sig, outcome)

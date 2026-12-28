@@ -672,8 +672,11 @@ describe('workgroup screen', () => {
     fireEvent.change(first!, { target: { value: 'write' } });
     fireEvent.change(search, { target: { value: 'no such name' } });
     expect(screen.getByTestId('workgroups.create.members.none')).toBeInTheDocument();
-    // the chosen member stays named with the access while the search hides the row
-    expect(screen.getByTestId('workgroups.create.members.chosen')).toHaveTextContent(/^Chosen \(1\): .+ \(.+\)$/);
+    // the chosen member stays named with the access while the search hides the row; the names of all are unknown, so a
+    // number tells them apart
+    expect(screen.getByTestId('workgroups.create.members.chosen')).toHaveTextContent(
+      /^Chosen \(1\): .+ \(.+\) – no\. 1$/,
+    );
     expect(screen.queryByTestId(`workgroups.create.member.${bob.id}`)).toBeNull();
     fireEvent.change(search, { target: { value: '' } });
     // everyone again: the first ones, and how many more there are
