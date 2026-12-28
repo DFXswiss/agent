@@ -2701,8 +2701,6 @@ class WorkVms:
             )
             raise await self._without_vm(waiter, timed_out)
         finally:
-            waiter.hub_message = None
-            self._tell_wait(waiter, deadline)
             await self._end_poll(waiter, request, send)
 
     def _tell_wait(self, waiter: Waiter, deadline: datetime) -> None:
@@ -2713,8 +2711,10 @@ class WorkVms:
     async def _end_poll(
         self, waiter: Waiter, request: dict[str, Any], send: Callable[[Mapping[str, Any]], Awaitable[Any]]
     ) -> None:
-        """The poll of a hub ticket is over, however it ended: a placement without its VM ends first, and the ticket
-        ends also when that fails."""
+        """The poll of a hub ticket is over, however it ended: its session reads of no wait any more (`_tell_wait`), a
+        placement without its VM ends first, and the ticket ends also when that fails."""
+        if waiter.tells is not None:
+            self.deps.wait_said(waiter.tells, None, self.deps.now().timestamp())
         try:
             await self._abandon_placed(waiter)
         finally:

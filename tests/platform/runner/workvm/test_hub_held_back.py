@@ -225,8 +225,7 @@ def test_an_operation_hears_after_each_poll_why_its_start_waits_and_until_when(w
     latest = world.run(body)
     # the sentence stays between two judgements of the hub, and ends with the grant and with the poll
     assert heard == [("op-1", DISK_MESSAGE), ("op-1", DISK_MESSAGE), ("op-1", None), ("op-1", None)]
-    assert len(set(ends)) == 1
-    assert ends[0] >= latest
+    assert ends[0] == ends[1] >= latest
 
 
 def test_a_start_of_no_operation_tells_nobody(world: World) -> None:
