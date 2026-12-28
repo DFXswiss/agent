@@ -79,6 +79,8 @@ Read in the source at `d4304cc5`, before any change.
    A person merges, marks ready, approves, closes or reopens a pull request, re-runs a run (`rerun`) or starts a workflow (`dispatch`) with a device request `github.person_act`, sealed to the central executor.
    Only the central executor carries it out, with the person's own connected GitHub account, never with the App and never on a runner device.
    GitHub judges that account's rights at the write, so nobody gains a right.
+   An account an operator installed for a person is not theirs: the page shows neither its right nor an act, says that no own account is connected and offers the connection.
+   No release needs this act: the passkey approval is enough, and the App writes ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 7, amendment of 2026-12-28).
 2. **A lock becomes a warning for the person GitHub would let through.**
    The page shows each condition of the platform that does not hold, and beside it the act.
    It is offered by the right GitHub gives the person's account in that repository.

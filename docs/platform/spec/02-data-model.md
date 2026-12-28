@@ -2608,7 +2608,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: append-only; the gesture of an approval given again with a key that approved the release before; it counts nothing and only answers a retry whose reply was lost.
 - Table: `release_fact`, further columns (migration `20261224102037_release_review`)
   - Columns: `approved_by` bigint[] NULL and `approved_no_access` bigint[] NULL
-  - Notes: the GitHub accounts whose newest opinion approves exactly `head_sha`, those that may push to the repository and those that may not; NULL is not read yet.
+  - Notes: the GitHub accounts whose newest opinion approves exactly `head_sha`, those that may push to the repository (and the platform's App `dfx-agent`, ADR-1821 section 7) and those that may not; another App is in neither; NULL is not read yet.
 - Table: `device_response`
   - Columns: (`request_id`,`seq`) PK, `envelope` text, `created_at`
   - Notes: no picture from runners of this release on: their `verify` response names its frame only (ADR-100 amendment of 2026-12-12); the `verify` rows written before, and those of a runner of the previous release until it is updated, carry the sealed picture (the hub cannot read the body; not deleted, E-66)

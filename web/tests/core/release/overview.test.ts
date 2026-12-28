@@ -286,6 +286,7 @@ describe("the person's own act", () => {
       overview: read({ own: value }),
       lock: 'checks_red',
       granted: true,
+      connected: true,
       ...change,
     });
 
@@ -296,11 +297,23 @@ describe("the person's own act", () => {
     expect(offer(own(), { overview: null })).toBeNull();
   });
 
-  it('is offered where a lock holds the approval, or without a merge grant of the platform', () => {
+  it('is offered where no exception lifts the lock, or without a merge grant of the platform', () => {
     expect(offer(own())).toEqual(own());
+    // open checks this person may except: the approval itself releases, and no GitHub account is asked for
+    const overview = read({ own: own(), exception: { reason: null, checks: [] } });
+    expect(offer(own(), { overview })).toBeNull();
+    expect(offer(own(), { overview, granted: false })).toEqual(own());
+    expect(offer(own(), { overview, lock: 'github_blocked' })).toEqual(own());
     expect(offer(own(), { lock: null })).toBeNull();
     expect(offer(own(), { lock: null, granted: false })).toEqual(own());
     expect(offer(own({ refusal: 'right_missing' }))).toBeNull();
+  });
+
+  it('merges only with an account the person connected themselves', () => {
+    expect(offer(own(), { connected: false })).toBeNull();
+    expect(offer(own(), { connected: false, granted: false })).toBeNull();
+    const rollout = own({ act: 'rollout', conditions: ['merged_on_github'] });
+    expect(offer(rollout, { connected: false, open: false })).toEqual(rollout);
   });
 
   it('is not offered for a text that expired or names another head or base', () => {

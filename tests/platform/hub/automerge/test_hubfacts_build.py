@@ -641,6 +641,33 @@ def test_githubs_two_answers_on_the_merge_are_kept_for_the_release_alone(
         assert facts.get(hubfacts.GITHUB_MERGE) == ({"mergeable": mergeable, "state": word} if kept else None)
 
 
+@pytest.mark.parametrize(
+    ("login", "branches", "counted"),
+    [
+        ("dfx-agent[bot]", ("staging", "main"), 1),
+        ("app[bot]", ("staging", "main"), 0),
+        ("dfx-agent[bot]", ("feature", "main"), 0),
+        ("dfx-agent[bot]", ("staging", "develop"), 0),
+        ("dfx-agent[bot]", ("develop", "staging"), 0),
+    ],
+)
+def test_the_platforms_app_approves_a_release_and_nothing_else(
+    rules: Rules, monkeypatch: pytest.MonkeyPatch, login: str, branches: tuple[str, str], counted: int
+) -> None:
+    """ADR-1821 section 7: the App writes the review a person's passkey approval ordered. Red on the old state: no
+    approval of an App counted, so the merge never saw it."""
+    head, base = branches
+    monkeypatch.setitem(globals(), "REPO", "dfxswiss/agent")
+    read = world()
+    read.answers[f"/repos/{REPO}/rules/branches/{base}"] = []
+    read.answers[f"/repos/{REPO}/pulls/{NUMBER}/reviews"] = [
+        {"id": 1, "user": {"login": login}, "state": "APPROVED", "commit_id": HEAD}
+    ]
+    found = {"sha": HEAD, "ref": head, "repo": {"full_name": "DFXswiss/agent"}}
+    read.pulls = [pull(head=found, base={"ref": base, "repo": {"default_branch": "develop"}})]
+    assert build(read).facts["approvals"] == counted
+
+
 @pytest.mark.parametrize("other", ["success", "failure"])
 def test_the_checks_of_an_ignored_workflow_are_kept_for_the_release_alone(
     rules: Rules, monkeypatch: pytest.MonkeyPatch, other: str

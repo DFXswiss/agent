@@ -145,6 +145,7 @@ Public reports of projects that tried it (for example a merge bot that refuses t
 write`) agree that an App's approval counts only when its installation holds `contents: write`, and that GitHub then
 counts it exactly like any other account with write access - nothing distinguishes it, and nothing stops any other
 account with write access from approving as well.
+Since 2026-12-28 the App gives the review of a release a person approved with their passkey ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 7), so the first such release is this test on DFXswiss/agent.
 A real test with the DFX App is part of the roll-out (section 8,
 step 1); it could not be run from the session that wrote this record, which holds no App key.
 
@@ -203,6 +204,7 @@ is a **required check from one App**:
   required check;
 - one exception since 2026-12-24 (the owner's decision, [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 7): the person who clicks the release button gives an approving review with that click.
   It is submitted only after that person's verified passkey approval of a release of DFXswiss/agent, through their own GitHub account and for exactly the released commit; only the central executor submits it, never a runner device (ADR-1821 section 7); an agent, a session, an App and the hub still submit none;
+  amended on 2026-12-28 by the owner's order (the same section 7): this one review is written by the App `dfx-agent` in the name of the person who approved, so that person needs no GitHub account; without a person's verified passkey over exactly that release no App submits any;
 - the review requirements stay as they are (`required_approving_review_count` unchanged): a person's approval keeps
   its meaning, and where a ruleset asks for one, a merge needs both the person's approval and `agent/approval`;
 - one bypass actor in those rulesets, the organization's admin role in "pull requests only" mode: what the gate leaves

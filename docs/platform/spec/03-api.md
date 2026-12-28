@@ -400,7 +400,7 @@ The hub is operated as exactly one process
     `github_sign_in` – `github.device_flow` or `github.operator`, or an older runner without `github.ways` –, `github_oauth_app`, `subscription_login` – `subscriptions` –, `subscription_parallel` – also `subscriptions.parallel` –, `subscription_screen` – also `vnc`;
     each of them and of the three of the second program only with `subscriptions.addresses` (ADR-1892 §6e: the runner stores a login with its address); none of the three while the device announced `login.cli_missing`, its login program is missing –,
     `program_login` – `login.program`: the runner runs the second agent program's login `program.login`, its login command is there –,
-    `program_parallel` – also `login.program_options`: that login takes every option of the first program's –, `program_screen` – also `vnc` –), `release_review` – `github.release_review`: as a central executor it gives the GitHub approval of a release through the person's own account (ADR-1821 section 7),
+    `program_parallel` – also `login.program_options`: that login takes every option of the first program's –, `program_screen` – also `vnc` –), `release_review` – `github.release_review`: as a central executor it gives the GitHub approval of a release with the platform's GitHub App in the name of the person who approved (ADR-1821 section 7),
     `person_act` – `github.person_act`: as a central executor it writes an act of a person on GitHub through that person's own account (ADR-3726).
     `?purpose=request|credential_check|github_sign_in|github_oauth_app|subscription_login|subscription_parallel|subscription_screen|program_login|program_parallel|program_screen|release_review|person_act[&org=][&wg=][&task=]`:
     the rows in the hub's order for the purpose – the device of the task's main session first, then those that serve it (`request` and `credential_check` – `credential.check`, `mailbox.check` –: every device, but a client asks for the check of the second program's subscription with `program_parallel`, whose runners know that kind;
@@ -866,7 +866,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     The merge request waits for that approval, or one given at GitHub by hand, `queued` with the reason `github_approval_pending` for at most 30 minutes (2 more once it is given, also while the hub's facts of the head are built anew); a conflict, a check that did not pass and is not excepted, or another protection refuses it at once.
     While the hub's facts of the release itself are missing (none, older than 180 seconds, or no merge GitHub computed yet) and nothing else refuses it, it waits within the same limit with the reason `facts_pending`.
     Facts that did not come in that time refuse it with `review_facts_missing`, and a rule of `main` whose type the hub does not know with `rule_` and the type.
-    The first approval that counts creates in the same transaction the one merge request of origin `release` (`ordered`), and an approval again after such a refusal the next one; audit `pr.release_approval {event, pull, state, reason, count}`; read audit `read.workgroup.release_approvals`.
+    The first approval that counts creates in the same transaction the one merge request of origin `release` (`ordered`), and an approval again after such a refusal the next one; audit `pr.release_approval {event, pull, state, reason, count, fingerprint, written_by}` (`fingerprint` of the approval's key with `approved` and `ordered`; `written_by` `app` or `person` with `ordered`, and with `reviewed` once the App gave the review in the person's name); read audit `read.workgroup.release_approvals`.
     `GET` also answers `canary: {model_access, created}`: whether a canary task of the caller would have a model access to run on, and the answered requests that have their canary (ADR-1821 section 13; the task itself is `release_request` of `POST /v1/tasks`, §4.6)
 - Endpoint: `GET /v1/workgroups/{wg}/release-overview?repo=&number=&part=&before=&limit=` **(ADR-1821 section 12, only while the switch `merge_requests` is on)**
   - Right: wg:read
@@ -4292,7 +4292,7 @@ The hub stores such a login only for a device that announced `model.program_reco
 The device stores a further one with `PUT /v1/device/subscriptions/{id}`, the primary one as above; the request is bound to its record, so it creates one once; no login creates a removed record again.
 
 A `github.release_review {text, signature, key}` (ADR-1821 section 7) is the GitHub approval of a release of
-DFXswiss/agent, given through the approving person's own connected account.
+DFXswiss/agent, given by the platform's GitHub App in the name of the person who approved with their passkey; the person needs no GitHub account.
 `POST /v1/device-requests` never takes it (`400 header_invalid`, as an unknown kind): it comes only as `review` of
 `POST /v1/workgroups/{wg}/release-approvals`, and only the approval that orders the merge stores it, in the same
 transaction; the client seals it to the preferred device of the purpose `release_review`, an online central executor, and without one the approval goes without it.

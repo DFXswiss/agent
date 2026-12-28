@@ -1,6 +1,7 @@
-"""Device request `github.release_review` (ADR-1821 section 7): the GitHub approval of a release of DFXswiss/agent by
-the person who just approved it with a passkey they sign in with or a dedicated approval passkey, through that person's
-own connected account.
+"""Device request `github.release_review` (ADR-1821 section 7, as amended on 2026-12-28): the GitHub approval of a
+release of DFXswiss/agent, written by the platform's GitHub App (`APP_SLUG`) in the name of the person who just approved
+the release with a passkey they sign in with or a dedicated approval passkey. The person needs no GitHub account, and
+whether they connected one plays no part.
 
 Only the central executor carries it out (rule E-62): a device no valid central certificate names - every runner device,
 of the platform or of an organization - answers `failed` `forbidden` before it reads anything (`central.role.current`,
@@ -15,9 +16,8 @@ body alone and writes only when every check holds, in this order:
 2. the text parses strictly (`release_text`), the signature verifies over exactly this text with that key, for the
    RP ID and the origin of the hub this executor is enrolled at (`relying`, never a value of the request), with user
    presence and user verification (`crypto.deploysig.sshsig.verify_webauthn`), and the text has not expired;
-3. the person's own GitHub account is connected on their record and named there: a GitHub App's record and the
-   operator's account are never used, so no bot and no account of the platform ever approves
-   (`credentials.acting.opened_for_approval`);
+3. the App's record belongs to an organization the person is an active member of, by the verified log, and opens on
+   this device (`credentials.acting.opened_for_release`); no personal record and no other App is ever used;
 4. the hub lets it write (`POST /v1/device/requests/{id}/release-review`, `agent_hub.release.review.ask`): from its
    own database it judges that the pull request is open from `staging` into `main` at exactly the text's head and that
    `main` is still at the text's base, and names the accounts whose approval of that head it keeps;
@@ -30,37 +30,38 @@ body alone and writes only when every check holds, in this order:
 
 Then it submits one review `APPROVE` with `commit_id` the text's head, no text. It changes no other review. The hub's
 word only holds a write back or lets it happen: what is written, for which commit and in whose name follows from
-checks 1 to 3, all from the one text that check 5 ties to the approval.
+checks 1 to 3, all from the one text that check 5 ties to the approval. So the App never approves by itself: without a
+person's passkey over exactly this release there is no review.
 
-**That write is the only request to GitHub** (rule E-93, points 3 and 8): no read before it, none after it and none
-between two tries. Whether the review stands is confirmed by the hub's database, which its background read of the pull
-request fills: the executor asks the hub every `PAUSE_S` seconds until the person's account is among the approvals, at
+**That write is the only request about the pull request** (rule E-93, points 3 and 8): no read before it, none after it
+and none between two tries; beside it GitHub is asked only for the App's installation and its tokens, which are kept
+(`app.AppTokens`). Whether the review stands is confirmed by the hub's database, which its background read of the pull
+request fills: the executor asks the hub every `PAUSE_S` seconds until the App's bot account is among the approvals, at
 most `LIMIT_S`.
 
 **Never a blind second review.** After every write, also one whose answer was lost (a lost connection, `5xx`, a rate
 limit), the hub answers `wait` until facts read after the write show what came of it, and lets the executor write
 again only when they show no approval; the hub also bounds the writes of a request (`exhausted`). A permission older
-than `GRANT_S` is not used, and a write ends after `WRITE_S`, the opening of the person's record included, so both
-lie within the hub's `SETTLE`.
+than `GRANT_S` is not used, and a write ends after `WRITE_S`, the opening of the App's record and its tokens included,
+so both lie within the hub's `SETTLE`.
 
 **Made is given.** After an answer of GitHub that names the review as made it never writes again and only waits for
 the hub to keep it (`_confirmed`): a release that ends meanwhile, an expired text or a refusal of the hub takes
-nothing back, so the outcome is `given`. Only an account that may not push is still `review_no_access`: GitHub does
-not count its review.
+nothing back, so the outcome is `given`. Only an account the hub names as one whose review GitHub does not count is
+still `review_no_access`.
 
-The answer is `{step: "done", outcome, login?}`; the outcome also goes to the hub as a plain code beside the sealed
-answer (`Flow.respond`), since the merge waits for it: `given`; `review_not_connected`; `review_no_access`;
-`review_refused` (GitHub refused it, for example for the person's own pull request); `review_stale`; `review_invalid`;
-`review_unreachable` (nobody confirmed the review); `review_facts_missing` (the hub had no fresh facts, and nothing was
-written). The executor cannot tell whether the target allowlists the key: the hub checked that before it
-released the request, and the merge and the target check it again.
+The answer is `{step: "done", outcome}`; the outcome also goes to the hub as a plain code beside the sealed
+answer (`Flow.respond`), since the merge waits for it: `given`; `review_not_connected` (this device cannot open the
+App's record, or the App is not installed on the repository); `review_no_access` (GitHub refuses the App the write);
+`review_refused` (GitHub refused the review, for example for a pull request of the App itself); `review_stale`;
+`review_invalid`; `review_unreachable` (nobody confirmed the review); `review_facts_missing` (the hub had no fresh
+facts, and nothing was written). The executor cannot tell whether the target allowlists the key: the hub checked that
+before it released the request, and the merge and the target check it again.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -72,13 +73,16 @@ from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.crypto.deploysig import sshsig
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.crypto.errors import CryptoError
-from agent_runner.github import ops, release_text
-from agent_runner.github.client import GitHubClient, GitHubError
+from agent_runner.github import app, ops, release_text
+from agent_runner.github.client import GitHubError
 from agent_runner.github.release_text import Release
 from agent_runner.requests.service import Flow
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 KIND = "github.release_review"
+APP_SLUG = "dfx-agent"
+"""The platform's GitHub App, which writes the review; the hub counts its approval of a release under the same name
+(`agent_hub.automerge.rules.visual_copy.APP_LOGINS`)."""
 GIVEN = "given"
 NOT_CONNECTED = "review_not_connected"
 NO_ACCESS = "review_no_access"
@@ -165,24 +169,22 @@ async def _ask(flow: Flow) -> Verdict | None:
     return Verdict(*named, *(frozenset(found) for found in lists))
 
 
-@asynccontextmanager
-async def _connected(flow: Flow) -> AsyncIterator[tuple[GitHubClient, int]]:
-    """A client of the person's own connected account and that account's ID, both of their record (check 3)."""
-    async with (
-        acting.opened_for_approval(flow.context, flow.user) as body,
-        ops.client_of(flow.context, body, flow.user) as github,
-    ):
-        if github.account is None:
-            raise Ended(NOT_CONNECTED)
-        yield github, github.account
+async def _account(flow: Flow) -> int:
+    """The ID of the App's bot account, from the App's record alone (check 3)."""
+    async with acting.opened_for_release(flow.context, flow.user, APP_SLUG) as found:
+        return found.user_id
 
 
 async def _write(flow: Flow, release: Release, account: int) -> bool:
     """The review; True when GitHub's answer names it as made, False for an answer that does not tell (`UNCLEAR`)."""
     try:
-        async with asyncio.timeout(WRITE_S), _connected(flow) as (github, connected):
-            if connected != account:
-                raise Ended(NOT_CONNECTED)  # another account since the request began
+        async with (
+            asyncio.timeout(WRITE_S),
+            acting.opened_for_release(flow.context, flow.user, APP_SLUG) as found,
+            ops.app_client(flow.context, found, app.Scope(KIND, release_text.REPO)) as github,
+        ):
+            if found.user_id != account:
+                raise Ended(NOT_CONNECTED)  # another App since the request began
             answer = await github.request(
                 "POST",
                 f"/repos/{release_text.REPO}/pulls/{release.pull}/reviews",
@@ -199,7 +201,7 @@ async def _write(flow: Flow, release: Release, account: int) -> bool:
     made = answer.data if isinstance(answer.data, dict) else {}
     by = made.get("user")
     if isinstance(by, dict) and by.get("id") != account:
-        raise Ended(NOT_CONNECTED)  # the token is another account's than the record says
+        raise Ended(NOT_CONNECTED)  # the token is another account's than the App's record says
     return (made.get("state"), made.get("commit_id")) == ("APPROVED", release.head)
 
 
@@ -264,21 +266,21 @@ async def _confirmed(flow: Flow, account: int, end: float) -> None:
             return
 
 
-async def _reviewed(flow: Flow) -> str | None:
-    """Every check and the review; the login that gave it (None when the record names none), `Ended` otherwise."""
+async def _reviewed(flow: Flow) -> None:
+    """Every check and the review; `Ended` when none was given."""
     if not flow.person:
         raise Ended(INVALID)
     now = datetime.fromtimestamp(flow.service.sync.wall(), UTC)
     release = approved(flow.body, str(flow.context.config.hub_url), now)
     try:
-        async with _connected(flow) as (github, account):
-            login = github.login
-        await _give(flow, release, account)  # the record is closed while the hub is asked, and opened for each write
-    except (CredentialUnavailable, ops.NotConnected):
+        # the record is closed while the hub is asked, and opened for each write
+        await _give(flow, release, await _account(flow))
+    except (CredentialUnavailable, ops.NotConnected, app.NotInstalled) as error:
+        reason = error.reason if isinstance(error, CredentialUnavailable) else type(error).__name__
+        flow.service.line(f"release_review request_id={flow.id} app={reason}")
         raise Ended(NOT_CONNECTED) from None
     except (HubRefusal, HubTransportError):
         raise Ended(UNREACHABLE) from None
-    return login
 
 
 async def give(flow: Flow) -> None:
@@ -288,11 +290,10 @@ async def give(flow: Flow) -> None:
         await flow.respond({"step": "failed", "code": "forbidden"}, final=True)
         return
     try:
-        login = await _reviewed(flow)
+        await _reviewed(flow)
     except Ended as ended:
         flow.service.line(f"release_review request_id={flow.id} outcome={ended.outcome}")
         await flow.respond({"step": "done", "outcome": ended.outcome}, final=True, outcome=ended.outcome)
         return
     flow.service.line(f"release_review request_id={flow.id} outcome={GIVEN}")
-    named = {} if login is None else {"login": login}
-    await flow.respond({"step": "done", "outcome": GIVEN, **named}, final=True, outcome=GIVEN)
+    await flow.respond({"step": "done", "outcome": GIVEN}, final=True, outcome=GIVEN)

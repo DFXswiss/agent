@@ -1,12 +1,12 @@
 """U-RUN-github: `github.release_review` (05-runner.md section 11.1, ADR-1821 section 7) through the real request frame:
-the central executor writes one approving review of exactly the released commit through the person's own account, and
-nothing at all unless the person signed the request, every check of the text, the passkey signature and the account
-holds and the hub lets it write. The write is the only request to GitHub (`GitHub` fails every other one); after an
-unclear answer it is repeated only when the hub, whose facts are newer than the write, asks for it. A device no central
-certificate names refuses the request.
+the central executor writes one approving review of exactly the released commit with the platform's GitHub App, and
+nothing at all unless the person signed the request, every check of the text and the passkey signature holds, the App's
+record opens and the hub lets it write. Beside the App's tokens the write is the only request to GitHub (`GitHub` fails
+every other one); after an unclear answer it is repeated only when the hub, whose facts are newer than the write, asks
+for it. A device no central certificate names refuses the request.
 
-Red on the old state: the executor read the account, the pull request, `main` and the reviews at GitHub before every
-write; and nothing tied the body to the release the hub approved, so another signed text was written as well."""
+Red on the old state: the review went through the person's own GitHub account, so a person without one, or with the
+operator's account on their record, could release nothing (`review_not_connected`)."""
 
 from __future__ import annotations
 
@@ -38,16 +38,20 @@ from agent_runner.requests.service import service_for
 from agent_runner.sync.http import HubTransportError
 
 from ..central.kit import DEVICE, central, certificate
-from ..credentials.kit import ALICE, WALL, CredHub, Env, github_body, kit_env, make_record, seal_request
+from ..credentials.identity_kit import ORG_A, IdentityHub, identity_body
+from ..credentials.kit import ALICE, WALL, CredHub, Env, github_body, kit_env, make_record, ms, seal_request
 from ..reconcile.rig import HUB_URL
 from ..requests.test_agents import agent_world
 from ..settle import settle
+from . import test_app
 
 Json = dict[str, Any]
 PULL, BASE, HEAD, TREE = 2274, "1" * 40, "2" * 40, "3" * 40
 NOW = datetime.fromtimestamp(WALL, UTC).replace(microsecond=0)
 RP, ORIGIN = "127.0.0.1", HUB_URL
 KIND = "github.release_review"
+INSTALLATION = "/app/installations/41"
+WRITES = {"metadata": "read", "contents": "write", "pull_requests": "write"}
 
 
 def release(**changes: Any) -> str:
@@ -80,6 +84,13 @@ class Passkey:
         )
 
 
+def app_body(slug: str = release_review.APP_SLUG, **fields: Any) -> Json:
+    """The company record of the platform's App, installed on DFXswiss; its bot is account 101."""
+    listed = [{"id": 41, "account": "DFXswiss"}]
+    body = test_app.body(slug=slug, installations=listed)
+    return {**body, "login": f"{slug}[bot]", "user_id": 101, **fields}
+
+
 def body_of(text: str, passkey: Passkey | None = None, changes: Json | None = None) -> Json:
     passkey = passkey or Passkey()
     signed = {"text": text, "signature": passkey.sign(text), "key": b64u_encode(passkey.point)}
@@ -98,6 +109,8 @@ class GitHub:
         self.on_ask: Callable[[], None] = lambda: None
         self.on_post: Callable[[Json], httpx.Response] = self.store
         self.now = WALL  # the device's clock while the request runs
+        self.installed = 200
+        self.minted: list[Json] = []
 
     def store(self, sent: Json) -> httpx.Response:
         return httpx.Response(200, json={"id": 7, "user": {"id": 101}, "state": "APPROVED", **sent})
@@ -109,6 +122,11 @@ class GitHub:
         return int(answer.get("status", 200)), answer.get("body", answer)
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == INSTALLATION:
+            return httpx.Response(self.installed, json={"id": 41, "permissions": WRITES})
+        if request.url.path == f"{INSTALLATION}/access_tokens":
+            self.minted.append(json.loads(request.content))
+            return httpx.Response(201, json={"token": f"minted-{len(self.minted)}", "expires_at": ms(WALL + 3600)})
         self.calls.append(f"{request.method} {request.url.path}")
         assert self.calls[-1] == f"POST /repos/DFXswiss/agent/pulls/{PULL}/reviews", "the write is the only request"
         sent = json.loads(request.content)
@@ -141,10 +159,13 @@ def run(
     body: Json,
     *,
     record: Json | None = None,
+    apps: tuple[Json, ...] | None = None,
     desired: Callable[[Env], Json | None] = named,
     **request: Any,
 ) -> tuple[Json, str | None]:
-    """Process one request on a central executor (`desired`); its answer and the plain outcome it posted beside it."""
+    """Process one request on a central executor (`desired`); its answer and the plain outcome it posted beside it.
+    `record` is what the person connected themselves (default: nothing), `apps` the company records of the
+    organization (default: the App's)."""
     found: list[tuple[Json, str | None]] = []
 
     async def main() -> None:
@@ -154,9 +175,11 @@ def run(
             env.context.config.hub_url = HUB_URL
             env.context.github_options = GitHubOptions(wall=lambda: WALL, transport=httpx.MockTransport(github))
             await env.add_ck()
-            if record is None:
-                env.hub.records[(ALICE, "github")] = make_record(github_body())
-            elif record:
+            await env.add_ck(owner=ORG_A)
+            company = IdentityHub(env.hub).install()
+            for held in (app_body(),) if apps is None else apps:
+                company.add(held, owner=ORG_A, kind="org")
+            if record is not None:
                 env.hub.records[(ALICE, "github")] = make_record(record)
             service = service_for(env.context)
             assert service is not None
@@ -193,11 +216,21 @@ def refused(answer: tuple[Json, str | None], outcome: str, github: GitHub) -> No
     assert github.written == []
 
 
-def test_one_review_of_exactly_the_released_commit_through_the_persons_account(store_dsn: str) -> None:
+@pytest.mark.parametrize(
+    "record",
+    [
+        pytest.param(None, id="no account"),
+        pytest.param({**github_body(), "source": "operator"}, id="the platform operator's account"),
+        pytest.param(github_body(token="double-other-token", login="octo-other"), id="an account of their own"),
+    ],
+)
+def test_one_review_of_exactly_the_released_commit_by_the_app(store_dsn: str, record: Json | None) -> None:
+    """Whatever the person connected at GitHub plays no part. The token of the write reaches this repository alone."""
     github = GitHub()
-    answer = run(store_dsn, github, body_of(release()))
-    assert answer == ({"step": "done", "outcome": "given", "login": "octo-user"}, "given")
+    answer = run(store_dsn, github, body_of(release()), record=record)
+    assert answer == ({"step": "done", "outcome": "given"}, "given")
     assert github.written == [{"event": "APPROVE", "commit_id": HEAD}]
+    assert github.minted[0] == {"repositories": ["agent"], "permissions": WRITES}
 
 
 @pytest.mark.parametrize(
@@ -213,7 +246,7 @@ def test_one_review_of_exactly_the_released_commit_through_the_persons_account(s
     ],
 )
 def test_a_device_that_is_no_central_executor_refuses(store_dsn: str, desired: Callable[[Env], Json | None]) -> None:
-    """A runner device submits no review, although the person's account is connected and everything else holds: no
+    """A runner device submits no review, although the App's record opens and everything else holds: no
     outcome, so an approval given by hand still counts. Red on the old state: every device submitted it."""
     github = GitHub()
     answer = run(store_dsn, github, body_of(release()), desired=desired)
@@ -385,30 +418,44 @@ def test_facts_that_come_in_time_let_the_review_happen(store_dsn: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "record",
+    "apps",
     [
-        pytest.param({}, id="no record"),
-        pytest.param({**github_body(), "source": "operator"}, id="the platform operator's account"),
-        pytest.param({**github_body(), "source": "app"}, id="a GitHub App"),
-        pytest.param({k: v for k, v in github_body().items() if k != "user_id"}, id="a record that names no account"),
+        pytest.param((), id="no record"),
+        pytest.param((identity_body(),), id="a company account that is no App"),
+        pytest.param((app_body(slug="other-agent"),), id="another App"),
+        pytest.param(({k: v for k, v in app_body().items() if k != "user_id"},), id="a record that names no account"),
     ],
 )
-def test_without_an_own_connected_account_nothing_is_written(store_dsn: str, record: Json) -> None:
-    """Each case with a store of its own: after a run without a record the next one would end there as well."""
+def test_without_the_platforms_app_nothing_is_written(store_dsn: str, apps: tuple[Json, ...]) -> None:
+    """Also not through the account the person connected."""
     github = GitHub()
-    refused(run(store_dsn, github, body_of(release()), record=record), "review_not_connected", github)
+    answer = run(store_dsn, github, body_of(release()), record=github_body(), apps=apps)
+    refused(answer, "review_not_connected", github)
     assert (github.calls, github.asked) == ([], 0)
+
+
+def test_the_app_is_found_beside_other_company_records(store_dsn: str) -> None:
+    github = GitHub()
+    apps = (identity_body(), app_body(slug="other-agent"), app_body())
+    assert run(store_dsn, github, body_of(release()), apps=apps)[1] == "given"
+    assert len(github.written) == 1
+
+
+def test_an_app_that_is_not_installed_on_the_repository_writes_nothing(store_dsn: str) -> None:
+    github = GitHub()
+    github.installed = 404
+    refused(run(store_dsn, github, body_of(release())), "review_not_connected", github)
 
 
 def test_a_token_of_another_account_than_the_records_is_no_connection(store_dsn: str) -> None:
     github = GitHub()
-    answer = run(store_dsn, github, body_of(release()), record={**github_body(), "user_id": 999})
+    answer = run(store_dsn, github, body_of(release()), apps=(app_body(user_id=999),))
     assert answer[1] == "review_not_connected"
     assert len(github.written) == 1
 
 
 def test_an_approval_github_does_not_count_is_no_access(store_dsn: str) -> None:
-    """The account may not push to the repository, as the hub's facts show."""
+    """As the hub's facts show."""
     github = GitHub(write(), judged("wait", "unconfirmed", no_access=[101]))
     assert run(store_dsn, github, body_of(release()))[1] == "review_no_access"
     assert len(github.written) == 1
@@ -426,7 +473,7 @@ def test_a_definite_refusal_of_the_write_ends_it(store_dsn: str, status: int, ou
 
 
 def test_githubs_refusal_of_the_review_is_definite(store_dsn: str) -> None:
-    """For example the person's own pull request (`422`)."""
+    """For example a pull request of the App itself (`422`)."""
     github = GitHub()
     github.on_post = lambda _sent: httpx.Response(422, json={"message": "Can not approve your own pull request"})
     answer = run(store_dsn, github, body_of(release()))
@@ -495,7 +542,7 @@ def test_a_review_github_named_as_made_is_given_whatever_the_hub_says_then(store
     """Red on the old state: a review that exists was reported as `review_stale` or `review_unreachable`."""
     github = GitHub(write(), after)
     answer = run(store_dsn, github, body_of(release()))
-    assert answer == ({"step": "done", "outcome": "given", "login": "octo-user"}, "given")
+    assert answer == ({"step": "done", "outcome": "given"}, "given")
     assert len(github.written) == 1
 
 
@@ -521,9 +568,12 @@ def test_a_review_github_named_as_made_is_never_written_again(store_dsn: str) ->
 def test_a_write_without_an_answer_ends_in_time(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """A write that hangs is ended before the hub takes it as finished, and is unclear."""
     assert timedelta(seconds=release_review.GRANT_S + release_review.WRITE_S) < review.SETTLE
-    monkeypatch.setattr(release_review, "WRITE_S", 0.05)
+    monkeypatch.setattr(release_review, "WRITE_S", 2.0)  # the tokens are minted within it
+    request = GitHubClient.request
 
-    async def hangs(self: GitHubClient, method: str, path: str, **_options: Any) -> Any:
+    async def hangs(self: GitHubClient, method: str, path: str, **options: Any) -> Any:
+        if not path.endswith("/reviews"):
+            return await request(self, method, path, **options)
         github.written.append({"method": method})
         await asyncio.sleep(30)
 
@@ -539,17 +589,17 @@ def test_the_time_of_a_write_includes_the_opening_of_the_record(
     """A record that opens slowly after the hub's permission ends the write before it begins, so no write can follow
     later than the hub's `SETTLE` allows."""
     opens: list[int] = []
-    opened = acting.opened_for_approval
+    opened = acting.opened_for_release
 
     @asynccontextmanager
     async def slow(*arguments: Any) -> AsyncIterator[Any]:
         opens.append(1)
         if len(opens) == 2:  # the first one names the account before the hub is asked
             await asyncio.sleep(2)
-        async with opened(*arguments) as body:
-            yield body
+        async with opened(*arguments) as found:
+            yield found
 
-    monkeypatch.setattr(acting, "opened_for_approval", slow)
+    monkeypatch.setattr(acting, "opened_for_release", slow)
     monkeypatch.setattr(release_review, "WRITE_S", 0.05)
     github = GitHub(write(), judged("wait", "unconfirmed"))
     refused(run(store_dsn, github, body_of(release())), "review_unreachable", github)
@@ -609,7 +659,7 @@ def test_a_hub_that_does_not_hand_out_the_credential_is_no_failure_of_the_person
     def unreachable(*_arguments: Any) -> Any:
         raise HubTransportError("unreachable")
 
-    monkeypatch.setattr(acting, "opened_for_approval", unreachable)
+    monkeypatch.setattr(acting, "opened_for_release", unreachable)
     github = GitHub()
     refused(run(store_dsn, github, body_of(release())), "review_unreachable", github)
 

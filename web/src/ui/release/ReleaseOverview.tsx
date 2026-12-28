@@ -11,8 +11,12 @@
 //   confirms them as a whole on a step of their own (`ReleaseSign.tsx`), never here. The link names every check of the
 //   commit, also the skipped ones, which GitHub takes as passed, and the passed ones.
 // - `RequiredChecks`: the checks GitHub itself requires and that did not pass, for which no exception is possible.
-// - `LockedApproval`: the locked button, beside the sentence that names its one reason.
+// - `LockedApproval`: the locked button, beside the sentence that names its one reason; only where no exception of the
+//   person lifts the lock.
+// - `ReleaseAnyway`: in its place the one button of a person who may release in spite of the open checks, with how many
+//   there are; it leads to all of them, each to be seen before the person confirms.
 import { type ComponentType, useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { type AddressChanges, addressWith } from '../../core/calm/query';
 import {
   checkUrl,
@@ -323,5 +327,14 @@ export function LockedApproval({ code }: { readonly code: string }) {
     >
       {t('release.lock.button')}
     </button>
+  );
+}
+
+export function ReleaseAnyway({ count, to }: { readonly count: number; readonly to: string }) {
+  const { t } = useI18n();
+  return (
+    <Link className={`${KIT_PRIMARY} self-start`} to={to} data-testid="release.exception.open">
+      {count === 1 ? t('release.exception.anyway.one') : t('release.exception.anyway', { count: String(count) })}
+    </Link>
   );
 }

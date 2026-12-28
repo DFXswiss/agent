@@ -185,6 +185,7 @@ from agent_hub.automerge import (
 from agent_hub.automerge.conditions import Conditions, Facts
 from agent_hub.automerge.rules import checks, guard_config, methods, migrations, paths, reviews
 from agent_hub.automerge.rules.read import Params, is_holding
+from agent_hub.automerge.rules.visual_copy import APP_LOGINS
 from agent_hub.coordinator import basemerge
 from agent_hub.coordinator import checks as coordinator_checks
 from agent_hub.crypto.encoding import format_time, parse_time
@@ -1531,17 +1532,22 @@ def _changes_by(raws: Iterable[Any]) -> dict[str, Any]:
     return {CHANGES_BY: found} if found else {}
 
 
-async def _approvals(read: Any, repo: str, number: int, head: str) -> dict[str, Any]:
+async def _approvals(
+    read: Any, repo: str, number: int, head: str, *, apps: frozenset[str] = frozenset()
+) -> dict[str, Any]:
     """`changes_requested` and `approvals` (`automerge._review_facts` without `criteria`): the approvers who may write
     the repository, at most `MAX_APPROVALS`. The merge account's own login is sealed for the hub, so no GitHub App
-    (`[bot]`) counts as an approver; unread: true and 0, with `CHANGES_UNREAD`. `CHANGES_BY` names who requests."""
+    (`[bot]`) counts as an approver but those of `apps`: of the governed release the platform's own, which writes the
+    review a person's passkey approval ordered (ADR-1821 section 7). Unread: true and 0, with `CHANGES_UNREAD`.
+    `CHANGES_BY` names who requests."""
     try:
         raws = list(await read.items(f"/repos/{repo}/pulls/{number}/reviews"))
         found = [reviews.review_of(raw) for raw in raws]
         kept = [review for review in found if review is not None]
         requested = reviews.changes_requested(kept)
-        approvers = sorted(login for login in reviews.approvals_of(kept, head) if not login.endswith("[bot]"))
-        counted = 0
+        approving = reviews.approvals_of(kept, head)
+        approvers = sorted(login for login in approving if not login.endswith("[bot]"))
+        counted = len(apps & set(approving))
         for login in approvers[:MAX_APPROVALS]:
             try:
                 permission = await read.get(f"/repos/{repo}/collaborators/{login}/permission")
@@ -1925,7 +1931,7 @@ async def build(
         read, repo, number, pull, head, **_named(fell_back=fell_back, classes=classes, records=review_columns.records())
     )
     facts.update(_guarded_facts(guarded, facts.get(FORK_APPROVAL)), **review_columns.mark())
-    facts.update(await _approvals(read, repo, number, head))
+    facts.update(await _approvals(read, repo, number, head, apps=APP_LOGINS if GITHUB_MERGE in facts else frozenset()))
     # ADR-1821 section 7: whether only the missing review holds a release
     facts.update(await release_hold.fact(read, repo, number, pull, head, base=base_ref, facts=facts, now=now))
     wording, facts[SUMMARY_BOTH] = await rules["text"].wording(read, repo, number, pull)

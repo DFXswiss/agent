@@ -9,7 +9,7 @@
   "role.maintain": "Maintain",
   "role.admin": "Administrator",
   "role.unread": "Not read yet",
-  "right.unconnected": "No GitHub account of yours is connected.",
+  "right.unconnected": "No GitHub account of yours is connected. A release does not need one.",
   "connect": "Connect your GitHub account",
   "right.waiting": "The hub reads your right on GitHub in the background; this takes up to two minutes.",
   "do.merge": "Merge",

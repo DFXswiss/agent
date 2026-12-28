@@ -10,8 +10,11 @@
 // - `orderAct`: one act with exactly the head the page showed and every condition the person confirmed; the hub refuses a
 //   list that leaves one out (`conditions_changed`), and `openConditions` reads the present ones from that refusal.
 // - `sealAct`: the sealed request alone, for a release, whose approval takes it along (`releaseApproval.send`).
-// - `nameAccount`: tells the hub which GitHub account is the person's, from their own sealed record, so it can read the
-//   account's rights. The name proves nothing: the executor confirms it from the record before every write.
+// - `ownAccount`: the GitHub account the person connected themselves, from their own sealed record. An account an
+//   operator installed for the platform (`source: "operator"`) is not theirs: the executor writes no act with it, so the
+//   page shows neither its right nor an act.
+// - `nameAccount`: tells the hub which GitHub account is the person's, so it can read the account's rights. The name
+//   proves nothing: the executor confirms it from the record before every write.
 import type { Envelope } from '../crypto/request';
 import { KIND, openGithubBody } from '../github/connection';
 import { isBranch, isSha } from '../merges/model';
@@ -309,19 +312,23 @@ export function openConditions(error: unknown): readonly string[] | null {
   return areTexts(error.detail.open_conditions) ? error.detail.open_conditions : null;
 }
 
-/** Names the person's connected GitHub account to the hub; false when none is connected. */
-export async function nameAccount(context: RequestsContext): Promise<boolean> {
+/** The number of the GitHub account the person connected themselves (module comment); null when there is none. */
+export async function ownAccount(context: RequestsContext): Promise<number | null> {
   let record: unknown;
   try {
     const answer = await context.client.request('GET', `/v1/me/credentials/${KIND}`);
     record = isRecord(answer) ? answer.record : null;
   } catch (error) {
-    if (error instanceof HubError && error.code === 'not_found') return false;
+    if (error instanceof HubError && error.code === 'not_found') return null;
     throw error;
   }
   const { body } = await openGithubBody(context, record);
-  await context.client.request('PUT', '/v1/me/github-account', { body: { account_id: body.user_id } });
-  return true;
+  return body.source === 'operator' ? null : body.user_id;
+}
+
+/** Names the person's own GitHub account to the hub. */
+export async function nameAccount(context: Client, id: number): Promise<void> {
+  await context.client.request('PUT', '/v1/me/github-account', { body: { account_id: id } });
 }
 
 // --- the runs of the branch ---

@@ -34,9 +34,15 @@ const SECOND = '0190f000-0000-7000-8000-0000000000f2';
 
 async function shown(
   answer: unknown | (() => unknown),
-  { orgs = 1, locale = 'en' as 'en' | 'de', onPlaces = undefined as ((places: unknown) => void) | undefined } = {},
+  {
+    orgs = 1,
+    locale = 'en' as 'en' | 'de',
+    onPlaces = undefined as ((places: unknown) => void) | undefined,
+    account = 'device_flow' as string | null,
+  } = {},
 ) {
   const t = await taskWorld();
+  if (account !== null) await connectAccount(t, account);
   const ids = [t.org, SECOND].slice(0, orgs);
   act(() =>
     t.store.update('me', (me) => ({
@@ -123,7 +129,7 @@ describe('the section', () => {
     expect(screen.getAllByTestId('acts')).toHaveLength(1);
     expect(places).not.toHaveBeenCalled();
     const click = async () => {
-      fireEvent.click(screen.getByTestId('acts.do.close'));
+      fireEvent.click(await screen.findByTestId('acts.do.close'));
       fireEvent.click(await screen.findByTestId('acts.dialog.cancel'));
     };
     wg = t.wg;
@@ -165,9 +171,26 @@ describe('the section', () => {
     expect(screen.queryByTestId('acts')).toBeNull();
   });
 
-  it('names the account to the hub once, and leads a person without one to the connection', async () => {
+  it("never shows the right of an operator's account as the person's own, and offers the connection", async () => {
+    // red on the old state: "Administrator" stood there, with acts that all ended as not connected
+    const t = await shown(actsPage(), { account: 'operator' });
+    expect(await screen.findByTestId('acts.connect')).toHaveAttribute('href', '/settings/connections');
+    expect(screen.getByTestId('acts.right')).toHaveTextContent('A release does not need one');
+    expect(screen.getByTestId('acts')).not.toHaveTextContent('Administrator');
+    expect(screen.queryByTestId('acts.offered')).toBeNull();
+    expect(t.client.of('PUT /v1/me/github-account')).toHaveLength(0);
+  });
+
+  it('names the own account in place of another one the hub still knows', async () => {
+    const t = await shown(actsPage({ right: right({ account_id: 7 }) }));
+    await waitFor(() =>
+      expect(t.client.of('PUT /v1/me/github-account').map((call) => call.body)).toEqual([{ account_id: 42 }]),
+    );
+  });
+
+  it('leads a person without an account to the connection', async () => {
     const unknown = right({ account_id: null, role: null, read_at: null, reason: 'account_unknown' });
-    const t = await shown(actsPage({ right: unknown, acts: [] }));
+    const t = await shown(actsPage({ right: unknown, acts: [] }), { account: null });
     expect(await screen.findByTestId('acts.connect')).toHaveAttribute('href', '/settings/connections');
     expect(screen.getByTestId('acts.right')).toHaveTextContent('No GitHub account of yours is connected');
     expect(t.client.of('GET /v1/me/credentials/github')).toHaveLength(1);

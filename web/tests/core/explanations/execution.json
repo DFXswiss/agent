@@ -595,6 +595,7 @@
     "release.canary.reason.request_void": "error",
     "release.exception.confirm": "consent",
     "release.exception.confirmed": "state",
+    "release.exception.confirmed.one": "state",
     "release.keys.cancelled": "state",
     "release.keys.exists": "error",
     "release.keys.full": "error",
