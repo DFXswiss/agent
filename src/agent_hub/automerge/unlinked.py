@@ -1,7 +1,7 @@
 """The hub merges a finished pull request of an owner that no task links (the owner's decision of 2026-12-28, ADR-695,
 addendum of the same day; `agent_hub.automerge.owners`).
 
-Auto-merge decides a link (`agent_hub.automerge.store`): a pull request the owner opened on github.com from his own
+Auto-merge decides a link (`agent_hub.automerge.store`): a pull request the owner opened on github.com from their own
 account, or whose task ended, has no link auto-merge would still take and so was never decided by itself (#3810, #3790,
 #3772, #3755). This path gives it the hub's own pass, with nothing easier than a link's decision:
 

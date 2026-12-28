@@ -1,7 +1,7 @@
 """Whose finished pull requests the hub merges at once (the owner's decision of 2026-12-28, ADR-695, addendum of the same
 day, which quotes it): the hub merges at once whatever meets the conditions of a merge, and the pull requests the owner
-opened, or a task he started opened, without any further hold unless he said otherwise; workflows, CI rules and the
-guard's configuration make no difference for what comes from him.
+opened, or a task they started opened, without any further hold unless they said otherwise; workflows, CI rules and
+the guard's configuration make no difference for what comes from them.
 
 **Who** is a setting of the organization, never a constant (CONTRIBUTING.md, "A rule about a repository, branch or
 person is a setting"): `hub.org_merge_owner`, one row per person, ended but never deleted (E-66). A row counts only
@@ -17,8 +17,8 @@ organization that is not private the person who created it, while that person is
 - (b) No task created it: the author GitHub names (`hub.gh_pull.author_id`, the mirror of the repository's owner) is the
   account that such a person confirmed as their own (`hub.github_account.confirmed_at`, the central executor opened the
   person's own sealed record). An account the person's client only named proves nothing, and an account another person
-  confirmed as well is in doubt and counts for nobody. So a pull request the owner opened from his own account on
-  github.com, without a task, is his.
+  confirmed as well is in doubt and counts for nobody. So a pull request the owner opened from their own account on
+  github.com, without a task, is theirs.
 - **Outside the core repositories** only (a) counts, through the names of the links (`OUTSIDE`, as `admins.OUTSIDE`).
 - In doubt it is nobody's: the fact is false wherever nobody read it (`conditions.Facts.from_owner`).
 
