@@ -2739,3 +2739,42 @@ def test_the_jobs_take_the_room_the_monitor_notices_leave_in_one_answer(
     assert listed() == [monitor]  # no room left for a job
     assert _put(ops, notice).status_code == 200
     assert listed() == [newer]
+
+
+def _copied(kind: int) -> str:
+    """The SQL of the ID of copy `n`: a task's (0), its session's (1) or its job's (2)."""
+    return f"'0193003{kind}-0000-7000-8000-' || lpad(n::text, 12, '0')"
+
+
+HUNDRED = (
+    f"INSERT INTO hub.task SELECT (jsonb_populate_record(t, jsonb_build_object('id', {_copied(0)}, 'number', n, 'rank',"
+    " hub.rank_head(n)))).* FROM hub.task t, generate_series(2, 100) n WHERE t.id = %s",
+    f"INSERT INTO hub.session SELECT (jsonb_populate_record(s, jsonb_build_object('id', {_copied(1)}, 'task_id',"
+    f" {_copied(0)}))).* FROM hub.session s, generate_series(2, 100) n WHERE s.task_id = %s",
+    f"INSERT INTO hub.task_mode SELECT (jsonb_populate_record(m, jsonb_build_object('task_id', {_copied(0)},"
+    f" 'driver_state', jsonb_set(m.driver_state, '{{order,id}}', to_jsonb({_copied(2)}))))).*"
+    " FROM hub.task_mode m, generate_series(2, 100) n WHERE m.task_id = %s",
+)
+"""A task whose job is ordered, its idle session and its mode, copied 99 times: 100 tasks with a job each."""
+
+
+def test_one_answer_holds_at_most_100_notices(ops: Ops) -> None:
+    """With the limit as it is: beside the monitor's prompt 99 of 100 waiting jobs fit, and all 100 without it."""
+    task, session = _on(ops)
+    _pull(ops, task)
+    _session(ops, session, "idle")
+    assert _sweep(ops, _now(ops)) == 1
+    for statement in HUNDRED:
+        ops.desk.execute(statement, task)
+    _orchestrator(ops)
+    notice = _insert(ops, task, "degraded", _now(ops))
+
+    def listed() -> list[str]:
+        answer = ops.fleet.client(ops.device).get("/v1/device/notices")
+        assert answer.status_code == 200, answer.text
+        assert len({item["id"] for item in answer.json()["notices"]}) == len(answer.json()["notices"])
+        return [item["kind"] for item in answer.json()["notices"]]
+
+    assert listed() == ["monitor"] + ["coordinator"] * 99
+    assert _put(ops, notice).status_code == 200
+    assert listed() == ["coordinator"] * 100
