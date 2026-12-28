@@ -275,8 +275,20 @@ def _bound(connection: Connection, task: TaskRow) -> bool:
     """The child stays with its parent: a test workgroup (ADR-112, its VM is the task's) or a task that holds a
     dedicated Mac (a succeeded `mac.request` without a later succeeded `mac.release`, ADR-325: the Mac is steered by
     its parent's device)."""
-    row = kept.once_registered(connection, ("placement.bound", task.id), lambda: _bound_row(connection, task))
+    row = _bound_kept(connection, task)
     return bool(row is not None and (row[0] or row[1]))
+
+
+def one_vm(connection: Connection, task: TaskRow) -> bool:
+    """Every session of the task lives in the task's one VM (a test workgroup, ADR-112), which holds the sessions of one
+    program (ADR-3028). A dedicated Mac is no such case: the task's sessions keep their own VMs beside it."""
+    row = _bound_kept(connection, task)
+    return bool(row is not None and row[0])
+
+
+def _bound_kept(connection: Connection, task: TaskRow) -> tuple[Any, ...] | None:
+    """`_bound_row`, read once per registration."""
+    return kept.once_registered(connection, ("placement.bound", task.id), lambda: _bound_row(connection, task))
 
 
 def _inputs(

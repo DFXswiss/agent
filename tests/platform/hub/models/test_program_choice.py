@@ -777,12 +777,8 @@ def test_a_model_of_the_task_keeps_its_subagents_only_when_a_person_named_it(
     assert chosen == (PROGRAM[OTHER[kind]] if by_role else None)
 
 
-@both
-def test_a_subagent_of_a_test_workgroup_keeps_the_program_of_its_tasks_one_vm(keys: Keys, kind: str) -> None:
-    """ADR-112, ADR-3028: every session of the task shares one VM, and a VM holds the sessions of one program."""
-    mine = _shared(keys, kind, 10)
-    _task, session = _new(keys)
-    _working(keys, session)
+def _one_vm(keys: Keys) -> None:
+    """The workgroup is a test workgroup: every session of a task shares its one VM (ADR-112)."""
     scene = keys.bill.scene
     keys.execute(
         "INSERT INTO hub.wg_vm_policy (wg_id, vm_per_task, set_by, set_at) VALUES (%s, true, %s, %s)",
@@ -790,9 +786,42 @@ def test_a_subagent_of_a_test_workgroup_keeps_the_program_of_its_tasks_one_vm(ke
         scene.writer.id,
         keys.hub.clock(),
     )
+
+
+@both
+def test_a_subagent_of_a_test_workgroup_keeps_the_program_of_its_tasks_one_vm(keys: Keys, kind: str) -> None:
+    """ADR-112, ADR-3028: every session of the task shares one VM, and a VM holds the sessions of one program."""
+    mine = _shared(keys, kind, 10)
+    _task, session = _new(keys)
+    _working(keys, session)
+    _one_vm(keys)
     _mark(keys, mine)
     _shared(keys, OTHER[kind], 0)
     assert _runs(keys, _subagent(keys, session)["child_session_id"])[0] is None
+
+
+@pytest.mark.parametrize("model", [ASTRA, FABLE])
+def test_a_reviewer_on_the_bases_model_never_joins_the_one_vm_of_a_task_of_the_second_program(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, model: str
+) -> None:
+    """The base's model runs the first program (ADR-1882), so in a test workgroup a reviewer that names it or falls
+    back to it is denied and leaves no fallback; one on the preferred model runs the task's program there."""
+    _accepted(monkeypatch, accepted=True)
+    _shared(keys, FIRST, 10)
+    login = _shared(keys, SECOND, 10)
+    named = {"agent_program": CODEX, "provider_family": "openai", "access_kind": "subscription"}
+    task, session = _new(keys, **named)
+    _working(keys, session)
+    _one_vm(keys)
+    preferred = _subagent(keys, session, child_model=ASTRA, child_profile="review")["child_session_id"]
+    assert _runs(keys, preferred) == (None, None, keys.device.id)
+    _mark(keys, login)
+    ops = keys.bill.meter.ops
+    body = {**ops.request(session, "subagent.request"), "child_model": model, "child_profile": "review"}
+    answer = ops.register(body).json()
+    assert (answer["state"], answer["error_code"]) == ("denied", "model_not_allowed")
+    assert keys.rows("SELECT count(*) FROM hub.session WHERE parent_session_id = %s", session) == [(1,)]
+    assert _fallbacks(keys, task) == []
 
 
 @pytest.mark.parametrize("reads", [False, True])

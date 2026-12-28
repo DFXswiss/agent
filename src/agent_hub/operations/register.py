@@ -1792,7 +1792,8 @@ def _child_placement(
 ) -> tuple[str, str | None, UUID | placement.Waits | None]:
     """The decision with the device of the child of an accepted `subagent.request`, decided before the decision is
     written (module docstring, step 5): a subagent of a parent whose device does not run the task's chosen model, or
-    would not start it on the model of its owner's setting for subagents, is refused (`CHILD_MODEL_REFUSAL`); one with
+    would not start it on the model of its owner's setting for subagents, is refused (`CHILD_MODEL_REFUSAL`), and so is
+    a reviewer on the base's model for a task of the second program whose sessions share one VM (`_place`); one with
     no usable eligible device with room that cannot wait for one (`placement.Waits`, not `routable`, only while the
     hub switch `child_anywhere` is on: the parent's runner cannot follow a child elsewhere or no other device could
     take it) is refused `CHILD_CAPACITY_REFUSAL` (`CHILD_VERSION_REFUSAL` on a parent below the minimum runner
@@ -1841,7 +1842,11 @@ def _place(
     reviewer: combinations.Combination | None,
 ) -> UUID | placement.Waits | None:
     """The child's device (`children.child_device`) for the request's model, with the reviewer's own program; one of the
-    first program may stay beside its parent, whose runner starts it without a name (`placement.parent_starts`)."""
+    first program may stay beside its parent, whose runner starts it without a name (`placement.parent_starts`). None
+    for such a reviewer of a task whose sessions share one VM (`placement.one_vm`): that VM holds the sessions of the
+    task's program alone (ADR-3028)."""
+    if reviewer is not None and not reviewer.further and placement.one_vm(connection, task):
+        return None
     return children.child_device(
         connection,
         task,
