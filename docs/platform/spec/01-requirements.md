@@ -502,7 +502,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
   - Ref: [§6 b2](../KONZEPT.md#k-6-b2)
   - Requirement: Covered: Claude subscriptions and available quotas, as far as technically readable.
   - Decision / interpretation: Usage endpoint polled per subscription credential (≥ 900 s); `quota_snapshot`.
-     The operator's subscriptions are polled like every further subscription; per organization the own subscription with remaining quota and next release, or honestly "not readable" with the last observed limit time, and whether the operator's subscriptions are released,
+     The operator's subscriptions are polled like every further subscription; per organization the own subscription with remaining quota and next release, or honestly "not readable" with the last observed limit time, and whether the organization may use the operator's pool,
     on the pages "My subscriptions" and "Model access" (ADR-642) and as `agent-platform quotas --org` ([ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §6); the one count of the subscriptions is the provider line of "My subscriptions" ([ADR-091](../adr/091-subscriptions-at-a-glance.md) §3b).
   - Comp: RUN, HUB, WEB
   - Spec: 02 §2.8, 03 §4.3, 05 §10.6–§10.8

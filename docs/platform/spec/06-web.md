@@ -5036,7 +5036,7 @@ German addresses the person as "du" and says "Session".
   `/subscriptions/all`, the one place of the single subscriptions with what is left, the own one included (ADR-642: the card
   and the own subscription's windows that stood here are gone; the answer has no count of its own), then "Your
   subscription" with the own subscription's last observed limit when there is one (shown here only; its windows are
-  on that list), then "The organization's subscriptions" (the operator's pool): whether shared subscriptions are released for the organization; the list shows them one by one, this section none –
+  on that list), then "The operator's pool": whether the organization may use the operator's pool (`operator.granted`, the permission alone, which says nothing of a released subscription); the list shows which are released, this section none –
   and whether DFX access over OpenRouter is available.
   The section reads again while it is open.
 - **Anthropic API key:** paste field (password type), stored as `anthropic_api_key` credential (encrypt with `CK`,

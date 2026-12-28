@@ -80,7 +80,7 @@ The further subscriptions of the operator with `use: pool`, records measured by 
    The browser
    kept `freePercent` only for "Model access and quotas", by the same rule, until 2026-12-10 (owner rule "Das Frontend
    zeigt an, was in der Datenbank steht."): since then that section shows the hub's `free_percent` and `release_at`
-      of each token file (since 2026-12-27 only whether shared subscriptions are released), and `freePercent` is gone (since
+      of each token file (since 2026-12-27 only whether the organization may use the operator's pool; corrected 2026-12-28, pull request #3664: this text called that the release of shared subscriptions), and `freePercent` is gone (since
    [ADR-642](642-every-view-in-one-place.md), 2026-12-04, the card and "My own subscription" are gone):
    - **What is left**: E-30 asks for the remaining quota, so
      every figure – shares, bars, the table – is what is LEFT of a window ("82% free"): 100 % less the used share, never

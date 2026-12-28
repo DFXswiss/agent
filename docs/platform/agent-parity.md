@@ -472,7 +472,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `org skills clear`
   - State: done
 - Action: model-quotas
-  - Screen: settings/model-quotas on the page "Model access" (`/subscriptions/access`, ADR-642: model access of the active organization – whether the operator's subscriptions are released for it, DFX access, and the own subscription's last observed limit, or "not readable"; the own subscription's windows are on screens/subscriptions; ADR-081)
+  - Screen: settings/model-quotas on the page "Model access" (`/subscriptions/access`, ADR-642: model access of the active organization – whether it may use the operator's pool, DFX access, and the own subscription's last observed limit, or "not readable"; the own subscription's windows are on screens/subscriptions; ADR-081)
   - Command: `quotas --org`
   - State: done
 - Action: github-status
