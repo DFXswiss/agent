@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.http import timing
 from agent_hub.operations import rerun
 from agent_hub.operations.device_state import API
 from agent_hub.operations.rerun import RerunFacts
@@ -340,6 +341,56 @@ def test_every_statement_stays_below_100_ms_in_every_run(ops: Ops, migrated_db: 
             over[f"decide {reason}"] = _longest(decided)
     print("ms max", {name: round(value, 2) for name, value in over.items()})
     assert max(over.values()) < 100, over
+
+
+ROUTE = "POST /v1/device/operations"
+ROUNDS = 20
+
+
+@pytest.mark.timing
+def test_every_registration_of_a_re_run_stays_below_100_ms(
+    ops: Ops, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191: the registration of a `github.rerun` with its facts at the volume of a served hub, `ROUNDS` times
+    accepted, refused for each reason that reads the database, and repeated; every single request and every statement of
+    the route, `COMPLETE` among them, holds the bound at the hub (`agent_hub.http.timing`)."""
+    seed(ops)
+    delivered(ops)
+    volume(ops, migrated_db)
+    _task, session = ops.session()
+    cases = {
+        "accepted": facts(),
+        "coordinated": facts(repo=REPO),
+        "tag": facts(branch="v1.0.0", run_id=TAGGED),
+        "unknown": facts(run_id=UNSEEN),
+    }
+
+    def round_() -> None:
+        for case, named in cases.items():
+            body = ops.request(session, rerun.TYPE, rerun_target=named)
+            expected: dict[str, Any] = {"state": "accepted"}
+            if case != "accepted":
+                expected = {"state": "rejected", "error_code": rerun.CODE, "rerun_target": {"refused": case}}
+            assert ops.register(body).json() == expected, case
+            assert ops.register(body).json() == {**expected, "replayed": True}, case
+
+    round_()  # the warm-up, not measured
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+    for _ in range(ROUNDS):
+        round_()
+    found = figures.snapshot()
+    (route,) = [kept for kept in found.routes if f"{kept.method} {kept.route}" == ROUTE]
+    statements = sorted((kept for kept in found.statements if kept.owner == ROUTE), key=lambda kept: -kept.largest)
+    (complete,) = [kept for kept in statements if kept.shape == timing.shape_of(origin.COMPLETE)]
+    print(f"{ROUTE} (github.rerun): {route.count} requests, ms max {route.largest * 1000:.1f}")
+    print(f"COMPLETE: {complete.count} times, ms max {complete.largest * 1000:.2f}")
+    for kept in statements[:5]:
+        print(f"statement ms max {kept.largest * 1000:.2f} x{kept.count}: {kept.shape.text[:150]}")
+    assert found.failures == 0
+    assert route.count == ROUNDS * len(cases) * 2
+    assert route.largest * 1000 < 100, route
+    assert statements[0].largest * 1000 < 100, statements[0]
 
 
 def _longest(call: Any) -> float:

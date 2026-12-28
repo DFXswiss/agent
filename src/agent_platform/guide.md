@@ -1451,6 +1451,7 @@ The hub stores a request at once and sends it within seconds, at most once: `wor
 Your user's local agents and hosted orchestrator have these commands alike; an agent acting as a session of a task is refused (`workflow_run_session`).
 In a repository the hub does not coordinate but its GitHub installation reaches, an admin of the organization re-runs any run by its ID, also of a release (ADR-3800): GitHub judges it, and `refused` with `http_403` or `http_404` is GitHub's answer.
 `workflow-run list` shows there the runs GitHub's deliveries named, so an older one may be missing; `workflow-run start` is refused (`start_outside`).
+`workflow-run show` names no run of such a request, because GitHub does not say which attempt it made: look at the newest attempt in `workflow-run list`.
 
 ```
 agent-platform workflow-run list --repo <owner>/<name> --branch develop     # permitted workflows with their branches, the newest kept runs; --org <org_id>

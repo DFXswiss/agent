@@ -13,7 +13,7 @@ import pytest
 from agent_hub.deliveryledger import ledger
 from agent_hub.workflowruns import origin
 
-from .support import FORK, IDS, LEAD, OUTSIDE, Estate
+from .support import FORK, IDS, LEAD, OUTSIDE, Estate, compared, missed
 
 OTHER = "e" * 40
 HEADS, TAGS = "refs/heads/develop", "refs/tags/develop"
@@ -25,49 +25,6 @@ def mirrored(estate: Estate) -> Estate:
     estate.reach(OUTSIDE)
     compared(estate)
     return estate
-
-
-def compared(
-    estate: Estate, hook: str = "app:1", *, ago: float = 0, floor: float = 86_400, unlisted: float | None = None
-) -> None:
-    """GitHub's list of `hook` was compared `ago` seconds ago and from `floor` seconds ago on; what was sent before
-    `unlisted` seconds ago can be missing without a gap."""
-    now = estate.hub.clock()
-    estate.desk.execute(
-        "INSERT INTO hub.gh_hook_health (hook, kind, created_at, updated_at, compared_at, first_floor, unlisted_until)"
-        " VALUES (%s, 'app', %s, %s, %s, %s, %s)",
-        hook,
-        now,
-        now,
-        now - timedelta(seconds=ago),
-        now - timedelta(seconds=floor),
-        None if unlisted is None else now - timedelta(seconds=unlisted),
-    )
-
-
-def missed(
-    estate: Estate,
-    *,
-    event: str | None = "push",
-    repository: int | None = IDS[OUTSIDE],
-    reason: str = "failed",
-    closed_by: str | None = None,
-    ago: float = 301,
-) -> None:
-    """GitHub sent a delivery `ago` seconds ago that the hub did not hold when the ledger looked."""
-    now = estate.hub.clock()
-    estate.desk.execute(
-        "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,"
-        " closed_at, closed_by, repository_id) VALUES ('app:1', gen_random_uuid()::text, %s, 500, %s, %s, %s, %s, %s,"
-        " %s)",
-        event,
-        reason,
-        now - timedelta(seconds=ago),
-        now,
-        None if closed_by is None else now,
-        closed_by,
-        repository,
-    )
 
 
 def body(ref: str, after: str = LEAD) -> bytes:
@@ -205,7 +162,7 @@ def test_the_ledger_must_have_looked_at_the_time_of_the_push(estate: Estate) -> 
 
 
 def test_a_push_counts_as_lost_before_its_list_is_taken_for_compared() -> None:
-    assert origin.LISTED > timedelta(seconds=ledger.SETTLE_SECONDS)
+    assert timedelta(seconds=ledger.SETTLE_SECONDS) < origin.LISTED
 
 
 def test_more_deliveries_than_are_looked_through_prove_nothing(

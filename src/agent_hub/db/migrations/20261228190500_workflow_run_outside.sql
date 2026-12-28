@@ -11,8 +11,17 @@
 -- every member and takes every queued one, and it does not know this rule. When it serves again after a rollback it
 -- never names this table, so it neither shows nor sends such a request; the newer code ends what waited `expired`.
 --
--- Clear columns only: IDs, times, the names a request carries and codes. Additive: no existing table changes. The hub
--- deletes no row (rule E-66), and every update keeps the old values in `hub.row_history`.
+-- One user's `idempotency_key` names one request of an organization over both tables. The previous hub code asks only
+-- `workflow_run_request` for a key, so the database holds the rule for its writes too: the trigger `workflow_run_key`
+-- of both tables looks the key up in the other one, by the unique index each has, and refuses a taken one as a unique
+-- violation that says nothing of the other request. The previous hub code answers it `503 unavailable`, stores nothing
+-- and sends nothing. The trigger first takes the lock both hub versions take for a key (`store.KEY_LOCK`), so of two
+-- inserts at once the second sees the first. A restore runs alone and writes rows that held the rule already
+-- (`agent_hub.restoring`): it takes no lock per row.
+--
+-- Clear columns only: IDs, times, the names a request carries and codes. Additive: `workflow_run_request` gains that
+-- trigger and keeps its columns and rows. The hub deletes no row (rule E-66), and every update keeps the old values in
+-- `hub.row_history`.
 
 CREATE TABLE hub.workflow_run_outside (
   id               uuid        PRIMARY KEY,
@@ -46,6 +55,35 @@ CREATE INDEX workflow_run_outside_claimed ON hub.workflow_run_outside (claimed_a
 
 CREATE TRIGGER workflow_run_outside_history AFTER UPDATE OR DELETE ON hub.workflow_run_outside
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'id', '', '', '');
+
+CREATE FUNCTION hub.workflow_run_key() RETURNS trigger
+  LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  IF current_setting('agent_hub.restoring', true) IS NOT DISTINCT FROM 'on' THEN
+    RETURN NEW;
+  END IF;
+  PERFORM pg_advisory_xact_lock(
+    hashtextextended(concat_ws(':', NEW.org_id, NEW.actor_id, NEW.idempotency_key), 1260));
+  -- a statement of its own after the lock: it sees what the transaction it waited for committed
+  IF TG_TABLE_NAME = 'workflow_run_outside' THEN
+    PERFORM 1 FROM hub.workflow_run_request r
+      WHERE r.org_id = NEW.org_id AND r.actor_id = NEW.actor_id AND r.idempotency_key = NEW.idempotency_key;
+  ELSE
+    PERFORM 1 FROM hub.workflow_run_outside o
+      WHERE o.org_id = NEW.org_id AND o.actor_id = NEW.actor_id AND o.idempotency_key = NEW.idempotency_key;
+  END IF;
+  IF FOUND THEN
+    RAISE EXCEPTION 'the idempotency key is taken' USING ERRCODE = 'unique_violation';
+  END IF;
+  RETURN NEW;
+END
+$$;
+REVOKE ALL ON FUNCTION hub.workflow_run_key() FROM PUBLIC;
+
+CREATE TRIGGER workflow_run_key BEFORE INSERT ON hub.workflow_run_outside
+  FOR EACH ROW EXECUTE FUNCTION hub.workflow_run_key();
+CREATE TRIGGER workflow_run_key BEFORE INSERT ON hub.workflow_run_request
+  FOR EACH ROW EXECUTE FUNCTION hub.workflow_run_key();
 
 REVOKE ALL ON hub.workflow_run_outside FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.workflow_run_outside TO {writer};

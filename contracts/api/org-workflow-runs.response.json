@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-workflow-runs.response.json",
   "title": "GET /v1/orgs/{org}/workflow-runs response",
-  "description": "Body of a successful response to GET /v1/orgs/{org}/workflow-runs: the permitted workflows of the repository with the places each may be started and re-run at (pull: the head branch of an open pull request), and the newest runs the hub keeps, newest first; cut says that older ones were left out, current false that the hub's copy of the runs may miss some now; outside true that the hub does not coordinate the repository (ADR-3800): workflows is empty then, and the runs are those GitHub's deliveries named.",
+  "description": "Body of a successful response to GET /v1/orgs/{org}/workflow-runs: the permitted workflows of the repository with the places each may be started and re-run at (pull: the head branch of an open pull request), and the newest runs the hub keeps, newest first; cut says that older ones were left out, current false that the hub's copy of the runs may miss some now; outside true that the hub does not coordinate the repository (ADR-3800): workflows is empty then, the runs are those GitHub's deliveries named, and current is false unless the hub's comparison with GitHub's list of deliveries proves that none of a run is missing.",
   "type": "object",
   "properties": {
     "repo": {

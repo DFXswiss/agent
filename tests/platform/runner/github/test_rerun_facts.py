@@ -124,6 +124,14 @@ def test_every_reason_has_a_sentence_that_names_the_way_that_works() -> None:
     assert rerun_facts.parse_refused(None) is None
 
 
+def test_the_sentence_of_unknown_names_what_passes_with_time_and_what_does_not() -> None:
+    """Red on the old state: it named neither, so a session gave up on a run the hub knows two minutes later."""
+    text = rerun_facts.sentence("unknown")
+    not_yet, missed = text.index("may not know it yet"), text.index("missed a push around the run")
+    again, way = text.index("Ask again two minutes after the run was made"), text.index(rerun_facts.WAY)
+    assert not_yet < missed < again < way
+
+
 @pytest.mark.parametrize("value", [{}, {"refused": "never"}, {"refused": ["tag"]}, {"refused": "tag", "x": 1}, "tag"])
 def test_an_answer_of_another_form_is_no_decision(value: Any) -> None:
     with pytest.raises(ValueError, match="decision"):

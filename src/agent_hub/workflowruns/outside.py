@@ -15,9 +15,11 @@ E-102): one its organization's GitHub installation reaches, listed by nobody or 
   hub reads nothing at GitHub for a request (KONZEPT E-93). The requests are kept in a table of their own
   (`hub.workflow_run_outside`): only who asked and the admins read them, and the hub code before ADR-3800, which shows
   every row of `hub.workflow_run_request` to every member, never names it.
-- **The attempt it made**: the one right after the attempt it followed (`run_of`), which the mirror held at the request
-  or by the claim (`Rerun.attempt`). Of a run whose attempt the hub did not know by then no later one is shown: it could
-  be somebody else's re-run.
+- **The attempt it made** is never named: GitHub's answer to a re-run names none, and the mirror keeps no fact that says
+  who asked for an attempt. Even the one right after the attempt it followed can be somebody else's, whose delivery came
+  late. The list shows the run at its newest attempt.
+- **The list** (`whole`): the mirror holds only what GitHub's deliveries named, so the list is current only while the
+  ledger of the deliveries proves that none of them is missing.
 
 A stored request is judged once more at its claim and right before the write (`judged`): the right and the reach
 (`rights_lost`), and the attempt the mirror held when it was asked: `run_changed` once it holds a newer one, so a run
@@ -29,12 +31,14 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 import psycopg
 
 from agent_hub.errors import HubError
+from agent_hub.ghmirror import losses
 from agent_hub.orgs import rights
 
 from . import target
@@ -54,11 +58,20 @@ RUN = (
     " WHERE w.id = %(run)s AND w.owner = %(owner)s AND w.repository_id = %(github)s ORDER BY w.attempt DESC LIMIT 1"
 )
 """The run as the mirror keeps it at its newest attempt, a range of the primary key."""
-MADE = (
-    "SELECT w.id, w.attempt, w.status, w.conclusion FROM hub.gh_workflow_run w WHERE w.id = %(run)s"
-    " AND w.owner = %(owner)s AND w.repository_id = %(github)s AND w.attempt = %(made)s"
+COMPARED_FOR = timedelta(seconds=90)
+"""How long ago the last comparison with GitHub's list may be (`agent_hub.deliveryledger.ledger.COMPARED_SECONDS`)."""
+EVER = datetime.min.replace(tzinfo=UTC)
+"""A time before every delivery."""
+WHOLE = (
+    "SELECT COALESCE((SELECT bool_and(COALESCE(h.compared_at >= %(compared)s"
+    " AND COALESCE(h.unlisted_until < %(since)s, true), false)) FROM hub.gh_hook_health h WHERE h.compared_at >"
+    " (SELECT max(m.compared_at) - interval '1 day' FROM hub.gh_hook_health m)), false) AND COALESCE("
+    + losses.newest("%(github)s", "'workflow_run'")
+    + " < %(since)s, true)"
 )
-"""One attempt of a run, by the primary key."""
+"""Whether every webhook was compared with GitHub's list a moment ago and none has missed a run's delivery of the
+repository since a time: no gap (`ghmirror.losses.newest`, four entries of the index `gh_delivery_gap_lost`) and no time
+GitHub no longer listed. A former webhook, a day behind the others, does not count (`losses.COMPARED`)."""
 TABLE = "hub.workflow_run_outside"
 COLUMNS = (
     "id, org_id, repo, 'rerun'::text, workflow, branch, NULL::integer, head_sha, false, run_id, run_attempt,"
@@ -146,10 +159,10 @@ def judged(connection: Connection, row: tuple[Any, ...], *, attempt: int | None)
     return Rerun(org, repo, int(run_id), bool(failed_only), newest if attempt is None else attempt)
 
 
-def run_of(connection: Connection, found: Outside, *, run_id: int, attempt: int | None) -> tuple[Any, ...] | None:
-    """The attempt a sent re-run made (`id`, `attempt`, `status`, `conclusion`): the one right after `attempt`, which it
-    followed. None while the hub does not hold it, and always when it did not know which attempt the re-run followed."""
-    if attempt is None:
-        return None
-    values = {"run": run_id, "owner": found.owner, "github": found.github_id, "made": attempt + 1}
-    return connection.execute(MADE, values).fetchone()
+def whole(connection: Connection, found: target.Mirrored, *, since: datetime, now: datetime) -> bool:
+    """Whether the ledger proves that the hub missed no delivery of a run of the repository that GitHub sent after
+    `since` (`EVER`: ever), by its last comparison (`WHOLE`). A delivery lost since that one shows in the next, about 30
+    seconds later; what GitHub sent before the ledger began, or while the hub did not serve the owner, no gap tells."""
+    values = {"github": found.github_id, "since": since, "compared": now - COMPARED_FOR}
+    [(complete,)] = connection.execute(WHOLE, values).fetchall()
+    return bool(complete)

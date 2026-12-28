@@ -39,14 +39,24 @@ The reason is section 4: a hub rolled back to the code before this decision must
 - Who reads the request afterwards: the user who asked and the admins of the organization.
   It names a repository, a branch and a commit, so every other member gets `404 not_found`, as for an unknown ID.
 - Right before the call the hub checks again: the user's right, the reach of the installation, that the repository is still not coordinated (`repository_kept` otherwise), and, where the mirror named the attempt, that the attempt is the same (`run_changed`).
-- The request shows the attempt it made: the one right after the attempt it followed, which the mirror held at the request or by the claim.
-  When the mirror did not hold that attempt by then, the request shows none, because a later one could be somebody else's re-run.
+- The request never names the attempt it made.
+  GitHub's answer to a re-run names none, and the hub's mirror keeps no fact that says who asked for an attempt.
+  The attempt right after the one it followed can be somebody else's whose delivery came late, so the request shows its state alone, and the list below shows the run at its newest attempt.
 - `workflow-run start` outside the list stays refused, with the new reason `start_outside`.
   A session's agent stays refused as before.
 
 ### 2. The list outside the repositories the hub coordinates
 
-`GET /v1/orgs/{org}/workflow-runs` answers what the hub's mirror holds of the repository from GitHub's deliveries (`hub.gh_workflow_run`), with `outside` true, no permitted workflow, and `current` false while the copy may be incomplete.
+`GET /v1/orgs/{org}/workflow-runs` answers what the hub's mirror holds of the repository from GitHub's deliveries (`hub.gh_workflow_run`), with `outside` true and no permitted workflow.
+`current` is true only while the ledger of [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) proves that the hub missed no delivery of a run:
+
+- every webhook was compared with GitHub's list within the last 90 seconds;
+- no gap names a run's delivery, or no event, of this repository or of none, that is not stored since;
+- there was no pause longer than GitHub keeps its list.
+
+It asks for the time since the oldest shown run when older ones were left out, else for all the time the ledger covers, because any missing run would be shown then.
+A delivery lost after the last comparison shows in the next one, about 30 seconds later.
+What GitHub sent before the ledger began, or while the hub did not serve the owner, no gap tells: such a run is one of the older ones that may be missing.
 The hub reads nothing at GitHub for it: rule [E-93](../KONZEPT.md#e-93) leaves reads to the background synchronizer, and the mirror takes the deliveries of every repository the App sends.
 An older run may therefore be missing; the tool says so, and a re-run takes the ID all the same.
 
@@ -97,14 +107,17 @@ What the hub missed it knows from the ledger of [ADR-2032](2032-webhook-deliveri
 A push run is `unknown` when such a gap lies in the time above and names a push or no event, of this repository or of none, whether it is open or closed:
 
 - a push refused for its size, its signature or its owner has a gap;
-- a push that came only with a redelivery, however late, keeps its gap, closed `stored`;
+- a push that came only with a redelivery after the ledger had compared it keeps its gap, closed `stored`, however late it came;
 - a push the ledger could not see yet has none, so the list must have been compared once more 65 seconds after GitHub made the run, and from before the pushes on without a pause longer than GitHub keeps its list.
   A session therefore re-runs a push run at the earliest one to two minutes after it was made.
 
-What remains is a push that no gap names although the list was compared:
+What remains is a push that no gap in that time names although the list was compared:
 
 - GitHub never listed it, listed it more than 10 minutes after it was sent, or listed it in a form the hub does not read;
 - it went to a webhook whose list the hub never compared, or stopped comparing a day before the others;
+- somebody redelivered it by hand before the ledger first compared it: it was stored more than 5 minutes after the run and so has no gap, or it failed again and its gap has the time of that later attempt;
+- GitHub sent it for the first time only after that comparison: the hub sees it once it is stored or has a gap, but only when it was sent within 5 minutes of the run;
+- GitHub listed it only after that comparison, though within the 10 minutes, until a later comparison finds it;
 - it was sent after the start of a comparison that took longer than 65 seconds, until the next one, which follows within about 30 seconds.
 
 A tag's run then counts as the branch's only if that push was the tag's and a branch of the same name was pushed at the same commit in the same minutes.
@@ -117,9 +130,14 @@ A repository another organization has listed is therefore judged as outside the 
 - `limits.api` 20 says that the hub takes `rerun_target`; towards an older hub the runner re-runs only the task's own runs, as before.
 - A runner before this change names no facts and refuses every other run itself; the hub lets its registration pass.
 - The previous hub code runs on the two migrations: one creates the table, the other adds an index to `hub.gh_delivery_gap`, built concurrently so that it blocks no writer.
-  Neither changes a column or a row of an existing table.
+  Neither changes a column or a row of an existing table; the first one adds a trigger to `hub.workflow_run_request`.
   It shows every row of `hub.workflow_run_request` to every member and sends every queued one, but it never names `hub.workflow_run_outside`: when it serves again after a rollback, a request outside the list stays hidden and unsent.
   The newer code ends what waited longer than an hour `expired`.
+- That hub does not know the `idempotency_key` of such a request, and each table has a unique key of its own.
+  The trigger `workflow_run_key` of both tables therefore refuses a key the other one holds, as a unique violation that says nothing of the other request.
+  It first takes the lock both hub versions take for a key, so of two inserts at once the second sees the first.
+  The previous hub code answers it `503 unavailable`, stores nothing and sends nothing; with a new key the request passes.
+  So a key names one request before a rollback, during it and after the next upgrade.
 
 ## Consequences
 
@@ -134,4 +152,6 @@ A repository another organization has listed is therefore judged as outside the 
 - **Read the runs of the repository at GitHub on demand and keep them**: a second way to synchronize beside the mirror, against E-93; the mirror already takes the deliveries of every repository.
 - **Judge a session's re-run on the device**: refused by E-76.
 - **Read the refs of the run's branch name at GitHub**, on the device: a direct read of a fact the deliveries hold, against E-93, and it tells how the refs are now, not what started the run.
+- **Show the attempt right after the one the re-run followed**: a re-run somebody else asked for just before gets that number, and its delivery may come after the own one.
+- **One table of keys that both tables fill**: a third table, its rows and its backup for what one lookup by the existing unique indexes tells.
 - **A column `outside` in `hub.workflow_run_request`**: the previous hub code does not know it and shows such a request to every member after a rollback.

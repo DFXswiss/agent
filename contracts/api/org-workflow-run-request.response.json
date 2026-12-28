@@ -131,7 +131,7 @@
       ]
     },
     "run": {
-      "description": "the run a sent request made as the hub keeps it, null while the hub sees none",
+      "description": "the run a sent request made as the hub keeps it, null while the hub sees none and always with outside true, where nothing says which attempt is its own",
       "anyOf": [
         {
           "type": "object",

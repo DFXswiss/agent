@@ -20,17 +20,27 @@ delivered again only later - and when more deliveries lie around that time than 
 one of the pushes cannot be read. The rows are those of the GitHub owner the repository's name names.
 
 **What the hub missed.** The ledger (`agent_hub.deliveryledger`) compares GitHub's list of the webhook's deliveries with
-the stored ones and keeps each one the hub did not hold as a gap (`hub.gh_delivery_gap`), for good. So a push takes the
-proof away when the hub refused it (for its size, its signature, its owner), never got it, or got it only by a
-redelivery, whose gap stays, closed `stored`. A gap without an event or a repository counts as a push of this one. The
-ledger must have looked: every webhook's list compared from before the pushes on, without a pause longer than GitHub
-keeps its list, and once more `LISTED` after the run was made; before that the answer is None.
+the stored ones and keeps each one the hub did not hold when it looked as a gap (`hub.gh_delivery_gap`), for good. So a
+push takes the proof away when the hub refused it (for its size, its signature, its owner), never got it, or got it only
+by a redelivery after the ledger had looked, whose gap stays, closed `stored`. A gap without an event or a repository
+counts as a push of this one. The ledger must have looked: every webhook's list compared from before the pushes on,
+without a pause longer than GitHub keeps its list, and once more `LISTED` after the run was made; before that the answer
+is None.
 
-What stays unseen is a push that no gap names although the list was compared: GitHub never listed it, listed it more
-than `ledger.LATE_SECONDS` after it was sent or in a form the hub does not read, or sent it to a webhook whose list the
-hub never compared or stopped comparing a day before the others; and, until the next walk of the list, one sent after
-the start of a walk that took longer than `LISTED`. A tag's run counts as the branch's only when such a push was the
-tag's and a branch of the same name was pushed at the same commit in the same minutes.
+What stays unseen is a push that no gap around the run names although the list was compared:
+
+- GitHub never listed it, listed it more than `ledger.LATE_SECONDS` after it was sent, or in a form the hub does not
+  read;
+- it went to a webhook whose list the hub never compared or stopped comparing a day before the others;
+- somebody redelivered it by hand before the ledger first compared it: it was stored more than `AFTER` after the run and
+  so is no gap, or it failed again and its gap has the time of that later attempt;
+- GitHub sent it for the first time only after that comparison: it is seen once it is stored or a gap, but only when it
+  was sent within `AFTER` of the run;
+- until a later walk of the list finds it: GitHub listed it after that comparison, though within `ledger.LATE_SECONDS`,
+  or it was sent after the start of a walk that took longer than `LISTED`.
+
+A tag's run counts as the branch's only when such a push was the tag's and a branch of the same name was pushed at the
+same commit in the same minutes.
 """
 
 from __future__ import annotations
@@ -125,9 +135,10 @@ COMPLETE = (
     )
     + ")"
 )
-"""Whether GitHub's list shows that the hub missed no push of the repository around a time (module docstring). A former
-webhook, a day behind the others, does not count (`ghmirror.losses.COMPARED`). The gaps are four entries of the index
-`gh_delivery_gap_push`, by its whole order and a limit; the webhooks are at most `ledger.store.MAX_HOOKS` rows."""
+"""Whether GitHub's list, as the ledger compared it, names no push of the repository around a time that the hub missed;
+what it cannot name says the module docstring. A former webhook, a day behind the others, does not count
+(`ghmirror.losses.COMPARED`). The gaps are four entries of the index `gh_delivery_gap_push`, by its whole order and a
+limit; the webhooks are at most `ledger.store.MAX_HOOKS` rows."""
 REF_RE = re.compile(rb'\s*\{\s*"ref"\s*:\s*("(?:[^"\\]|\\.)*")\s*,')
 AT_RE = re.compile(rb'(?:\s*"before"\s*:\s*"[0-9a-f]*"\s*,)?\s*"after"\s*:\s*"([0-9a-f]{40}|[0-9a-f]{64})"')
 

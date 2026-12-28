@@ -59,7 +59,9 @@ SENTENCES = {
     "unknown": (
         "Nothing the hub has proves that the run belongs to a branch and is no release: GitHub names no event, branch"
         " or workflow file of it, or the hub keeps no delivery of the push that started it, or it was started by hand"
-        " or by another event a tag can start. So the hub refuses it." + WAY
+        " or by another event a tag can start. Of a run a push started the hub may not know it yet, because it first"
+        " compares its deliveries with GitHub's list, or it missed a push around the run, which may have been a tag's."
+        " Ask again two minutes after the run was made; after that, asking again does not help." + WAY
     ),
 }
 """The hub's reasons of a refusal of H4d (`rerun_target: {refused}` of a rejected answer) and their sentences."""

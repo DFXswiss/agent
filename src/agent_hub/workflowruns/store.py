@@ -17,15 +17,17 @@
 - the slot of the branch is free (`slots.take`).
 
 In a repository the hub does not coordinate, an admin of the organization re-runs any run instead (`outside`). Such a
-request stands in a table of its own, and `REPEATED` and `ONE` read both.
+request stands in a table of its own, and `REPEATED` and `ONE` read both. A key names one request over both: the lock of
+`KEY_LOCK` and the triggers `workflow_run_key`, which take the same one, hold it also against the hub code before
+ADR-3800, which reads one table alone.
 
 The same user with the same `idempotency_key` and the same fields gets the first request back; with other fields it is
 `409 conflict` `idempotency_mismatch`. A refusal after the rights is audited `denied` in a transaction of its own, a
 stored request `requested`; the acting agent is named by the request pipeline (`agent_hub.audit.chain.ACTING_AGENT`) and
 kept with the request for the rows the job writes.
 
-`view` answers a request with the run it made as the hub keeps it; `overview` the permitted workflows of a repository
-and its newest kept runs. Neither writes anything.
+`view` answers a request with the run it made as the hub keeps it, never of one outside the list; `overview` the
+permitted workflows of a repository and its newest kept runs. Neither writes anything.
 """
 
 from __future__ import annotations
@@ -130,17 +132,11 @@ class Run:
 
 
 def _made(connection: Connection, row: tuple[Any, ...]) -> tuple[Any, ...] | None:
-    """The run a request that went to GitHub made, None while the hub sees none or no longer knows its repository."""
-    org, repo = row[1], row[2]
-    if row[15] not in ("sent", "unsettled"):
+    """The run a request that went to GitHub made, None while the hub sees none or no longer knows its repository, and
+    always of a re-run outside the list: nothing the hub keeps says which attempt is its own (`outside`)."""
+    if row[23] or row[15] not in ("sent", "unsettled"):
         return None
-    if row[23]:
-        # an unsettled one may have made none, so the next attempt could be somebody else's
-        place = outside.reached(connection, org, repo) if row[15] == "sent" else None
-        if place is None:
-            return None
-        return outside.run_of(connection, place, run_id=row[9], attempt=row[10])
-    found = target.kept(connection, org, repo)
+    found = target.kept(connection, row[1], row[2])
     if found is None:
         return None
     return slots.run_of(
@@ -426,13 +422,19 @@ def overview(
     and re-run at, and the newest `SHOWN` kept runs of the repository or of `branch`; `current` is false while the hub's
     copy of the runs is not whole and current, so a missing run says nothing then. Of a repository the hub does not
     coordinate (`outside` true) an admin of the organization reads the runs the mirror holds; none of its workflows is
-    listed, and `current` is false while the mirror does not know the repository."""
+    listed, and `current` is false while the mirror does not know the repository or the ledger does not prove that no
+    delivery of its runs is missing (`outside.whole`): since the oldest shown run when older ones were left out, else
+    ever, because any missing one would be shown then."""
     member(connection, user, org)
     kept = target.kept(connection, org, repo.lower())
     found: target.Mirrored = outside.repository(connection, user, org, repo.lower()) if kept is None else kept
     listed = () if kept is None else catalog.of_repo(found.name)
     values = {"github": found.github_id, "owner": found.owner, "branch": branch, "limit": SHOWN + 1}
     rows = connection.execute(NEWEST if branch is None else NEWEST_OF_BRANCH, values).fetchall()
+    cut = len(rows) > SHOWN
+    current = slots.known(connection, found, now, enabled=mirror, branch=branch)
+    if current and kept is None:
+        current = outside.whole(connection, found, since=rows[SHOWN - 1][7] if cut else outside.EVER, now=now)
     return {
         "repo": found.name,
         "workflows": [
@@ -440,7 +442,7 @@ def overview(
             for entry in listed
         ],
         "runs": [_listed(row, found, listed) for row in rows[:SHOWN]],
-        "current": slots.known(connection, found, now, enabled=mirror, branch=branch),
-        "cut": len(rows) > SHOWN,
+        "current": current,
+        "cut": cut,
         "outside": kept is None,
     }
