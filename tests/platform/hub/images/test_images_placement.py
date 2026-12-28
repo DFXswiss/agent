@@ -52,16 +52,20 @@ workgroup and a certified, online central executor that serves images; doubles o
 - A build whose task is gone is in no device's read.
 - While the switch is on, a live build counts as a work unit on its device in the scheduler's occupancy (ADR-1452),
   by its own statement over the partial index whose predicate names exactly the live states; off, nothing of it runs.
+  A count runs that statement exactly once, and so does a move's read of the image RAM its own; nothing else in the hub
+  runs either.
 """
 
 from __future__ import annotations
 
+import ast
 import dataclasses
 import json
 import logging
 import threading
 import time
 import uuid
+from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -69,6 +73,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from psycopg_pool import ConnectionPool
 
 import agent_hub.db
 from agent_hub import vm_size
@@ -78,10 +83,11 @@ from agent_hub.central import buildrule
 from agent_hub.central import store as central_store
 from agent_hub.centralbuilds.store import ranked_device, refusal_hold
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.pool import transaction
 from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.features import LOCAL, VM_LAUNCHER, Switches
-from agent_hub.http import limits
+from agent_hub.http import limits, timing
 from agent_hub.images import jobs, states, store
 from agent_hub.launcher import orders
 from agent_hub.launcher.models import ADDRESS_MAX
@@ -2614,6 +2620,73 @@ def test_a_live_build_counts_as_a_work_unit_on_its_device_while_the_switch_is_on
     actor = placing.device_of(build_id)
     assert placing.report(actor, build_id, "failed", reason="exit").json() == {"state": "failed"}
     assert counts() == before
+
+
+@pytest.mark.parametrize("on", [False, True], ids=["central_images-off", "central_images-on"])
+def test_each_count_reads_the_live_builds_by_one_statement_while_the_switch_is_on_and_by_none_while_it_is_off(
+    hub_pool: ConnectionPool[Any], monkeypatch: pytest.MonkeyPatch, on: bool
+) -> None:
+    """Every call of `occupancy.counts` runs `COUNTS` and, only while the switch `central_images` is on, exactly one
+    `IMAGE_BUILDS`; every call of `diskroom.image_memory` - the move's read of the image RAM under the placement lock -
+    exactly one `IMAGE_MEMORY_SQL`, again only while it is on. Neither runs anything for no device. Counted from the
+    hub's own statement figures (`timing.TIMINGS`), as the scenes marked `timing` count them
+    (`tests/platform/hub/images/occupancy_switch.py`, `Switched.check`), which no test run executes (ADR-3753)."""
+    monkeypatch.setitem(occupancy._bound, "central_images", on)
+    monkeypatch.setattr(timing, "TIMINGS", timing.Timings())
+    ids = [uuid7(), uuid7()]
+
+    def ran(connection: Any, call: Callable[[Any], object]) -> dict[str, int]:
+        """What two calls of `call` ran, per statement (every statement of the hub is in the figures)."""
+
+        def runs() -> Counter[str]:
+            found: Counter[str] = Counter()
+            for item in timing.TIMINGS.snapshot().statements:
+                found[item.shape.digest] += item.count
+            return found
+
+        before = runs()
+        call(connection)
+        call(connection)
+        return dict(runs() - before)
+
+    def twice(*statements: str) -> dict[str, int]:
+        return {timing.shape_of(statement).digest: 2 for statement in statements}
+
+    builds = (occupancy.IMAGE_BUILDS,) if on else ()
+    memory = (diskroom.IMAGE_MEMORY_SQL,) if on else ()
+    cases: list[tuple[Callable[[Any], object], tuple[str, ...]]] = [
+        (lambda db: occupancy.counts(db, ids), (occupancy._BOTH_LOCKS, occupancy.COUNTS, *builds)),
+        (lambda db: occupancy.counts(db, ids, locked=False), (occupancy.COUNTS, *builds)),
+        (lambda db: occupancy.counts(db, []), ()),
+        (lambda db: diskroom.image_memory(db, ids), memory),
+        (lambda db: diskroom.image_memory(db, []), ()),
+    ]
+    with transaction(hub_pool) as connection:
+        for call, statements in cases:
+            assert ran(connection, call) == twice(*statements)
+
+
+def test_the_hub_runs_the_two_reads_of_the_live_builds_at_one_place_each() -> None:
+    """The code of the hub reads `IMAGE_BUILDS` and `IMAGE_MEMORY_SQL` once each, in their own modules (`counts` and
+    `image_memory`, which the test above holds to one run per call): a caller that ran one itself beside its count would
+    ask twice, which the statements of one count do not show."""
+    root = Path(agent_hub.__file__).parent
+    names = {"IMAGE_BUILDS", "IMAGE_MEMORY_SQL"}
+    uses: list[tuple[str, str]] = []
+    for path in sorted(root.rglob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        if not any(name in text for name in names):
+            continue
+        for node in ast.walk(ast.parse(text)):
+            found: list[str] = []
+            if isinstance(node, ast.ImportFrom):  # an import can hide a use behind another name
+                found = [alias.name for alias in node.names]
+            elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                found = [node.id]
+            elif isinstance(node, ast.Attribute):
+                found = [node.attr]
+            uses += [(path.relative_to(root).as_posix(), name) for name in found if name in names]
+    assert uses == [("scheduler/diskroom.py", "IMAGE_MEMORY_SQL"), ("scheduler/occupancy.py", "IMAGE_BUILDS")]
 
 
 def test_the_occupancy_reads_the_live_builds_by_the_index_of_exactly_their_states() -> None:

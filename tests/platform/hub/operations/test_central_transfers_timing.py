@@ -313,6 +313,35 @@ def execution_ms(text: str) -> float:
     return float(line.split()[2])
 
 
+def vacuumed(database: HubDatabase, *tables: str) -> None:
+    """The statistics and the visibility map the plans need, for the test of every run: the part of `quiet` that waits
+    for nothing. How long an autovacuum worker runs says nothing about a plan."""
+    with database.admin() as admin:
+        for table in tables:
+            name = sql.Identifier(*table.split("."))
+            admin.execute(sql.SQL("VACUUM (ANALYZE, PARALLEL 0) {}").format(name))
+
+
+def assert_enters(text: str, index: str, *conditions: str) -> None:
+    """The plan `text` scans `index`, and every scan of it enters by each of `conditions` in its `Index Cond`: an index
+    named without them is walked from end to end."""
+    lines = text.splitlines()
+    keys = [lines[number + 1].strip() for number, line in enumerate(lines[:-1]) if re.search(rf"\b{index}\b", line)]
+    assert keys != [], text
+    for key in keys:
+        assert key.startswith("Index Cond: "), text
+        assert [condition for condition in conditions if condition not in key] == [], text
+
+
+def assert_transfers_by_their_indexes(text: str) -> None:
+    """The plan `text` of `device_state.TRANSFERS` enters the device's index by the device and the window, and whether a
+    later record closes a row is a probe by the operation and the row's own ID."""
+    assert "Seq Scan on central_transfer" not in text, text
+    assert "Anti Join" not in text, text
+    assert_enters(text, "central_transfer_device", "(device_id = ", "(at > ")
+    assert_enters(text, "central_transfer_operation", "(operation_id = t.operation_id)", "(id > t.id)")
+
+
 def assert_bounded_lists(ops: Ops, device: UUID) -> list[str]:
     """`transfers` of the session's device is bounded on its own, in the plan of a single run and in the generic plan
     a prepared statement takes after its first runs, also when every seeded value lies inside the window (a million
@@ -321,15 +350,20 @@ def assert_bounded_lists(ops: Ops, device: UUID) -> list[str]:
     every = (device, ops.hub.clock() - 1000 * KEEP, device_state.PAGE)
     texts = [plan(ops, device_state.TRANSFERS, *every), generic_plan(ops, device_state.TRANSFERS, *every)]
     for text in texts:
-        assert "Seq Scan on central_transfer" not in text, text
-        assert "Anti Join" not in text, text
+        assert_transfers_by_their_indexes(text)
+        # of the two values each seeded operation has for the device one is open, so a page takes at most twice as many
+        # rows, each probed once
+        [read] = re.findall(r"using central_transfer_device .*actual time=\S+ rows=(\d+) loops=1\)", text)
+        [probes] = re.findall(r"using central_transfer_operation .*actual time=\S+ rows=\d+ loops=(\d+)\)", text)
+        assert device_state.PAGE <= int(read) <= 2 * device_state.PAGE, text
+        assert probes == read, text
     return texts
 
 
 def assert_routed_stops_at_the_page(ops: Ops, device: UUID) -> list[str]:
     """`routed` of a device whose million routed operations ended is bounded on its own, in the plan of a single run
     and in the generic plan: each half on its own index, the ended one no further than the page (a sort of the same end
-    reads a few rows beyond it). Called after `quiet`, which gives the tables their statistics as production has them:
+    reads a few rows beyond it). Called after `VACUUM (ANALYZE)`, which gives the tables the statistics production has:
     the `ANALYZE` of the seed runs as the hub's writer, which owns no table, so PostgreSQL skips it. The two plans,
     whose time the measuring test judges."""
     now = ops.hub.clock()
@@ -338,7 +372,8 @@ def assert_routed_stops_at_the_page(ops: Ops, device: UUID) -> list[str]:
     routed = (device, page, device, since, until, page, page)
     texts = [plan(ops, device_state.ROUTED, *routed), generic_plan(ops, device_state.ROUTED, *routed)]
     for text in texts:
-        assert "operation_routed_open" in text, text
+        assert_enters(text, "operation_routed_open", "(device_id = ")
+        assert_enters(text, "operation_routed_finished", "(device_id = ", "(finished_at > ", "(finished_at < ")
         [read] = re.findall(r"using operation_routed_finished .*actual time=\S+ rows=(\d+)", text)
         assert page <= int(read) < page + 100, text
     return texts
@@ -390,31 +425,40 @@ def planned(ops: Ops) -> Seeded:
     return _estate(ops, PLANNED)
 
 
-def assert_read_by_their_indexes(ops: Ops, seeded: Seeded, database: HubDatabase) -> list[str]:
-    """Every statement of the routes, the section `central` and the channel on the seeded estate, by its plan: no
-    table is read whole and no list further than its page. The plans of the two lists, whose time the measuring test
-    judges."""
+def assert_read_by_their_indexes(ops: Ops, seeded: Seeded) -> list[str]:
+    """Every statement of the routes, the section `central` and the channel on the seeded and analyzed estate, by its
+    plan: each table by the condition of its own index and no list further than its page. The plans of the two lists,
+    whose time the measuring test judges."""
     scene, _session, executors = seeded
-    quiet(database, *SEEDED)  # the statistics production has, and the seed's checkpoints before the first timed call
     some = ops.desk.rows("SELECT operation_id FROM hub.central_route LIMIT 1")[0][0]
-    for text in (
-        plan(ops, transfers.ROUTE_NEWEST, some),
-        plan(ops, transfers.RECORD, some),
+    for index, text in (
+        ("central_route_operation", plan(ops, transfers.ROUTE_NEWEST, some)),
+        ("central_transfer_operation", plan(ops, transfers.RECORD, some)),
     ):
         assert "Seq Scan" not in text, text
+        assert_enters(text, index, "(operation_id = ")
     # the statements of `central` api 3 and of the channel (ADR-538 section 4b), on the seeded record
     since = ops.hub.clock() - KEEP
-    for text in (
-        plan(ops, device_state.CHECKS, UUID(scene.executor.id), since, device_state.PAGE),
-        plan(ops, device_state.REDELIVERIES, UUID(scene.executor.id), since, device_state.PAGE),
-        plan(ops, device_state.TRANSFERS, UUID(scene.device.id), since, device_state.PAGE),
-        plan(ops, channel.NEWEST, UUID(executors[0].id)),
+    for index, query in (
+        ("central_transfer_check", device_state.CHECKS),
+        ("central_transfer_redeliver", device_state.REDELIVERIES),
     ):
+        text = plan(ops, query, UUID(scene.executor.id), since, device_state.PAGE)
         assert "Seq Scan on central_transfer" not in text, text
-        assert "Seq Scan on central_channel" not in text, text
+        assert_enters(text, index, "(executor_id = ", "(at > ")
+        assert_enters(text, "central_transfer_operation", "(operation_id = t.operation_id)", "(id > t.id)")
+    text = plan(ops, device_state.TRANSFERS, UUID(scene.device.id), since, device_state.PAGE)
+    assert "Seq Scan on central_channel" not in text, text
+    assert_transfers_by_their_indexes(text)
+    # of an executor that reported often the newest address is among the last rows of the table; one that reported none
+    # is where a read without the index of the executor walks every row
+    assert "Seq Scan on central_channel" not in plan(ops, channel.NEWEST, UUID(executors[0].id))
+    text = plan(ops, channel.NEWEST, UUID(scene.device.id))
+    assert_enters(text, "central_channel_executor", "(executor_id = ")
     # the statement of `store.candidates`, which lost its `LIMIT 1`: it returns at most the present executors
     text = plan(ops, store.candidates_sql(), UUID(ops.scene.wg), [actor.id for actor in executors])
     assert "Seq Scan on membership_entry" not in text, text
+    assert_enters(text, "membership_entry_subject", "(subject_id = ")
     device = UUID(scene.device.id)
     return [*assert_bounded_lists(ops, device), *assert_routed_stops_at_the_page(ops, device)]
 
@@ -422,7 +466,8 @@ def assert_read_by_their_indexes(ops: Ops, seeded: Seeded, database: HubDatabase
 def test_the_statements_of_the_protocol_read_by_their_indexes_and_no_further_than_the_page(
     ops: Ops, planned: Seeded, migrated_db: HubDatabase
 ) -> None:
-    assert_read_by_their_indexes(ops, planned, migrated_db)
+    vacuumed(migrated_db, *SEEDED)
+    assert_read_by_their_indexes(ops, planned)
 
 
 @pytest.mark.timing
@@ -430,7 +475,8 @@ def test_the_protocol_holds_the_bound_at_production_volume(
     ops: Ops, seeded: Seeded, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     scene, session, executors = seeded
-    for text in assert_read_by_their_indexes(ops, seeded, migrated_db):
+    quiet(migrated_db, *SEEDED)  # the statistics production has, and the seed's checkpoints before the first timed call
+    for text in assert_read_by_their_indexes(ops, seeded):
         assert execution_ms(text) < BOUND_S * 1000, text
     scene.executor = executors[0]  # the one the routing names
 

@@ -2157,10 +2157,13 @@ def waited(
 ) -> dict[str, Any]:
     """The answer `impossible` with the reason `wait` (module docstring, `BACKSTOP`): the ticket waited for the disk
     or for the move of its task longer than the backstop allows; the message names what it waited for and what the
-    requester can do (fewer cores only above one). `bound`: the one device a start that waited for the disk could start
-    on, in words; the message then names that binding instead of every device the session may use, and with `elsewhere`
-    (the ticket's last judgement, module docstring "Room elsewhere") that another device had room."""
-    fewer = "ask for fewer cores, " if cpus > 1 else ""
+    requester can do. For the disk it names what a start is charged (`disk.start_mib`, as `held.held_back` while it
+    waited), not the whole disk of the size (`need_mib`), and never advises fewer cores: that charge is nearly the same
+    for every size. For another wait it advises them above one core. `bound`: the one device a start that waited for
+    the disk could start on, in words; the message then names that binding instead of every device the session may use,
+    and with `elsewhere` (the ticket's last judgement, module docstring "Room elsewhere") that another device had
+    room."""
+    fewer = "ask for fewer cores, " if cpus > 1 and reason in (MOVING, INELIGIBLE) else ""
     advice = f"{fewer}end work VMs you no longer need, or ask again later."
     advice = advice[0].upper() + advice[1:]
     what = (
@@ -2168,7 +2171,7 @@ def waited(
         if reason == MOVING
         else "a device that may take a placed test run (an updated platform device or own device of the organization)"
         if reason == INELIGIBLE
-        else f"{need // 1024} GiB of disk"
+        else f"{disk.start_mib(need) // 1024} GiB of disk"
     )
     outcome = " and no device this session may use came free."
     if bound is not None and reason == DISK:

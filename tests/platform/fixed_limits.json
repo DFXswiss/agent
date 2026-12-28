@@ -4717,7 +4717,12 @@
    "/$defs/line/properties/values/maxItems": "answer",
    "/$defs/percent/maximum": "integer",
    "/properties/lines/maxItems": "answer",
+   "/properties/overview/properties/identities/maxItems": "answer",
    "/properties/times/maxItems": "answer"
+  },
+  "contracts/api/platform-github-quota-identities.response.json": {
+   "/$defs/percent/maximum": "integer",
+   "/properties/identities/maxItems": "page"
   },
   "contracts/api/platform-github-capacity.response.json": {
    "/$defs/share/maximum": "integer",

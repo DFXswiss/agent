@@ -2335,8 +2335,9 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    The own status of a check follows the same rule: `error` for an open check, the final status GitHub had not taken
    for an ended one.
    Each last word of a superseded head is posted again every tick until GitHub takes it (dropped when
-   that head comes back and is checked anew, when GitHub refuses it for good - `not_found`, `unprocessable`, `gone` -,
-   after 1 h, and the oldest beyond 200 waiting), so it does not stay `pending`.
+   that head is followed anew and posts the same status itself, when GitHub refuses it for good - `not_found`,
+   `unprocessable`, `gone` -, after 1 h, the oldest beyond 200 waiting, and all of them when the controller restarts,
+   which keeps them in memory only), so it does not stay `pending`.
    Its link is the head's page, as for
    every status of a check.
    A check may not be named `ci` (`definition.RESERVED`).

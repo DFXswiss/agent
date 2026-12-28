@@ -203,7 +203,7 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
 - Command: `agent-runner operations drain [--wait S]` / `agent-runner operations resume`
   - Purpose: before a planned restart (a release, ADR-618): `drain` sets the drain marker (`runner.sync_state` `operations_drain`, the UTC time it began) under an exclusive advisory lock and waits up to `--wait` seconds (default 300, at most 900) until no operation is `executing`;
     the types of `drain.RESUMABLE` (`test.run`, `subagent.request`, `subagent.instruct`) are left out, since the next daemon takes them up again (§12 step 6);
-    from then on no executor starts (§12 step 6), also across the restart, until `resume` removes the marker or it is older than 1200 s; answers `runner.operations.drain state=drained executing=0 waited_s=<n>` (exit 0) or `state=busy executing=<n> waited_s=<n> types=<…> oldest_s=<n>` (exit 1) and `runner.operations.resume removed=yes|no`;
+    from then on no executor but that of a new `test.run` starts (§12 step 6), also across the restart, until `resume` removes the marker or it is older than 1200 s; answers `runner.operations.drain state=drained executing=0 waited_s=<n>` (exit 0) or `state=busy executing=<n> waited_s=<n> types=<…> oldest_s=<n>` (exit 1) and `runner.operations.resume removed=yes|no`;
     refused `store_unavailable` (`operations/drain.py`, `operations/cli.py`)
 - Command: `agent-runner service install` / `service uninstall`
   - Purpose: §1.1
@@ -4265,6 +4265,8 @@ from the usage endpoint's answer (`quota/need.py`):
   The hub needs a report more than 120 s later than the last write of the record, which the first one seldom is.
   Before every such report the device reads the record from the hub again (`reread`) and reports nothing when that one holds a login, has another version or is not read: a record deleted and stored again has the same ID and version, and the device's copy may be the one before.
   The report carries the time before that read.
+  A login found that way is read in the same round like a new version, and no `no_login` is reported for it.
+  A read of the record that failed is tried again after 30, 60, 120 and 240 s, then every 900 s.
   It names the `version` of the record the device opened, and no other cause does, and its item always names the `subscription_id`, also of a primary record: the hub removes nothing while another version is stored, and it reads the record's age from its own time, never from the device's.
   The version and the judged body are of one cached row, read once: a login stored before the report leaves the older number in it, so the report changes nothing.
   Without a known version there is no such report.

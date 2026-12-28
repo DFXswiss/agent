@@ -1350,8 +1350,15 @@ def test_a_head_that_comes_back_keeps_its_last_word_while_its_acceptance_fails(t
     assert (SHA, "agent/ci", "error", SUPERSEDED, page) in github.statuses
 
 
-@pytest.mark.parametrize("definition", [None, b'{"checks": [{"name": "Bad", "command": "x", "cpus": 4}]}'])
-def test_a_head_that_comes_back_without_checks_drops_its_last_word(tmp_path: Path, definition: bytes | None) -> None:
+@pytest.mark.parametrize(
+    ("definition", "left"),
+    [(None, [SHA, NEW]), (b'{"checks": [{"name": "Bad", "command": "x", "cpus": 4}]}', [NEW])],
+)
+def test_a_head_that_comes_back_without_checks_drops_its_last_word_only_for_a_status_of_its_own(
+    tmp_path: Path, definition: bytes | None, left: list[str]
+) -> None:
+    """An invalid definition posts its own `error` on `agent/ci`; without a definition nothing is posted there, so the
+    last word stays, else the status would stay `pending`."""
     control, _link, github, _clock, _logs = _mode_controller(tmp_path, "aggregate")
     _tick(control)
     github.open = [Pull(7, NEW, "develop")]
@@ -1362,7 +1369,7 @@ def test_a_head_that_comes_back_without_checks_drops_its_last_word(tmp_path: Pat
     github.fail["status"] = ["server_error"]
     asyncio.run(control.poll())
     assert control.heads[(REPO, 7)].sha == SHA
-    assert [item.sha for item in control.leftovers] == [NEW]
+    assert [item.sha for item in control.leftovers] == left
 
 
 def test_the_leftovers_are_bounded(tmp_path: Path) -> None:

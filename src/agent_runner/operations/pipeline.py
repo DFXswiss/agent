@@ -953,13 +953,16 @@ class Pipeline:
         `pending` after 20 s. The final answer then comes with `operation.finished` (`_deliver`)."""
         if op.id in self._told or self.elapsed(op) >= PENDING_AFTER_S:
             return
-        waiting = self.waiting_of(op)
+        asked = self.waiting_of(op)
         row = await vm_records.get(self.env.db, op.vm_id)
-        if waiting is None or row is None:
+        if asked is None or row is None:
             return
-        room = waiting["reason"] == guest_features.VM_ROOM
+        room = asked["reason"] == guest_features.VM_ROOM
         known = guest_features.VM_ROOM_WAITING if room else guest_features.WAITING
         if not await guest_features.current_guest(self.env.db, op.vm_id, known):
+            return
+        waiting = self.waiting_of(op)  # the wait may have ended during the two reads: then nothing is left to tell
+        if waiting is None or waiting["reason"] != asked["reason"]:
             return
         self._told.add(op.id)
         answer = {"operation_id": op.id, "status": "pending", "waiting": waiting}

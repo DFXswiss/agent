@@ -56,8 +56,9 @@ device state carries `subscriptions.api >= 1` (an older hub would refuse the ite
   record cannot be measured, for the monitoring (`agent_runner.metrics.textfile`). A record whose token needs nothing
   and whose address nobody names carries `address_unknown` (`need.with_address`), one without a token as well; a
   record whose login never completed carries `login_incomplete` instead of any other cause, read from the hub again
-  for each report (`need.reread`) and reported again every `need.REPEAT_S`. A version the address round has not judged
-  yet is attended to and measured after the next one (`need.waits`).
+  for each report (`need.reread`) and reported again every `need.REPEAT_S`; when that read finds a login stored again
+  under the same ID and version, it is measured in the same round as a new version is (`stored_again`). A version the
+  address round has not judged yet is attended to and measured after the next one (`need.waits`).
 """
 
 from __future__ import annotations
@@ -228,18 +229,22 @@ class FurtherPoller(OwnLogins):
                     continue  # measured at the next tick, with the new token
                 if need.waits(self.context, desired, (owner, item.id, item.version)):
                     continue  # measured once the address round judged this version
-                if need.api(desired):
-                    await self.attend(item, now)
-                await self.due(item, now)
+                stands = await self.attend(item, now) if need.api(desired) else item
+                await self.due(stands, now)
         self.forget(seen)
 
     def forget(self, seen: set[str]) -> None:
         """Drop what is kept per record for every record that is no longer listed (a running own login is
         cancelled)."""
-        for record_id, (_version, task) in self.logins.items():
-            if record_id not in seen:
-                task.cancel()
-        kept: tuple[dict[str, Any], ...] = (
+        for per_record in (*self.per_record(), self.limited):
+            for record_id in [name for name in per_record if name not in seen]:
+                self.drop(record_id, per_record)
+        need.watch_for(self.context, "further").keep(seen)
+
+    def per_record(self) -> tuple[dict[str, Any], ...]:
+        """Everything kept of a login by its record ID; only the wait after a `429` (`limited`) holds for the next one
+        as well."""
+        return (
             self.records,
             self.reseal_after,
             self.expiry,
@@ -252,15 +257,27 @@ class FurtherPoller(OwnLogins):
             self.restored,
             self.sent,
             self.polled,
-            self.limited,
             self.unopened,
             self.early,
             self.spent,
         )
-        for per_record in kept:
-            for record_id in [name for name in per_record if name not in seen]:
-                del per_record[record_id]
-        need.watch_for(self.context, "further").keep(seen)
+
+    def drop(self, record_id: str, per_record: dict[str, Any]) -> None:
+        """Forget what `per_record` keeps of the record; an own login that still runs is cancelled."""
+        known = per_record.pop(record_id, None)
+        if per_record is self.logins and known is not None:
+            known[1].cancel()
+
+    def stored_again(self, item: subscriptions.Subscription, found: need.Facts) -> subscriptions.Subscription:
+        """The hub holds another login under the ID and the version of the record judged here: nothing known of the
+        former one holds for it, and it is measured at once, or once the wait after a `429` ended."""
+        for per_record in self.per_record():
+            self.drop(item.id, per_record)
+        until = self.limited.get(item.id, 0.0)
+        self.records[item.id] = OwnerState(next_at=until, limited_until=until)
+        self.facts[item.id] = (item.version, found)
+        self.line(f"stored_again id={item.id}")
+        return item
 
     async def facts_of(self, item: subscriptions.Subscription) -> need.Facts | None:
         """What the judgement reads of the record version, None when it does not open (logged by the poll)."""
@@ -303,36 +320,37 @@ class FurtherPoller(OwnLogins):
         record = (item.owner, item.id, item.version)
         return need.with_address(self.context, self.desired, record, wanted, found=found)
 
-    async def attend(self, item: subscriptions.Subscription, now: float) -> None:
+    async def attend(self, item: subscriptions.Subscription, now: float) -> subscriptions.Subscription:
         """Start the platform's own login when it is due and possible, and report a record without token that must
-        log in again (module docstring)."""
+        log in again (module docstring); the record to go on with, which the hub may hold anew (`stored_again`)."""
         await self.restore(item)
         await self.harvest(item, now)
         state = self.records.setdefault(item.id, OwnerState())
         refused = state.refused_version == item.version  # a `401`; a `403` starts no own login
         found = await self.facts_of(item)
         if found is None:
-            return
+            return item
         wanted = await self.need_of(item, now, refused=refused)
         if wanted is not None and wanted.blocker != "mailbox_missing":
             self.start(item, now)
         if found.token:
-            return
+            return item
         need.watch_for(self.context, "further").mark(item.id, wanted, now, measured=False)
         wanted = await self.reported(item, wanted)
         if need.told(self.sent.get(item.id), item.version, wanted, now):
-            return
+            return item
         if wanted is not None and wanted.cause == need.LOGIN_INCOMPLETE:
-            read = await need.reread(self.context, item)
-            if read is None or not read.empty:
-                if read is not None:
-                    self.facts[item.id] = (item.version, read)
-                return
+            read = await need.reread(self.context, item, now)
+            if read is None:
+                return item
+            if not read[1].empty:
+                return self.stored_again(*read)
         self.sent[item.id] = (item.version, wanted, now)
         if wanted is not None:
             base = {"owner_id": item.owner, "subscription_id": item.id, "unavailable": True}
             if await self.enqueue(item, {**base, "fetched_at": time_text(now), "need": wanted.body()}):
                 self.line(f"need_reported id={item.id} cause={wanted.cause} blocker={wanted.blocker}")
+        return item
 
     async def due(self, item: subscriptions.Subscription, now: float) -> None:
         state = self.records.setdefault(item.id, OwnerState())

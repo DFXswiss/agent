@@ -1,12 +1,16 @@
 """U-HUB-fleet (samples, rule E-87): the platform overview carries each newest sample as JSON text the database writes
 (`fleet.fragment_sql`), byte for byte what `json.dumps` of `agent_hub.monitoring.read.sample_json` writes; where the
 database writes none (`fleet.FLOAT_SQL`), the hub writes the sample itself; the whole answer is the same bytes either
-way, and a new column of the sample fails here until the database writes it as well."""
+way, and a new column of the sample fails here until the database writes it as well. Every read runs the same statements
+and shows the newest samples; the response time at a large fleet is measured by `test_fleet_timing.py`."""
 
 from __future__ import annotations
 
 import json
+import queue
+import threading
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -21,6 +25,8 @@ from agent_hub.monitoring import read
 from agent_hub.platform import fleet, fleet_pages, fleet_state, fleet_store, routes
 from agent_hub.sessions import work_cap
 from tests.platform.hub.fleet_beat import builds, built, idle
+from tests.platform.hub.monitoring import fleet_clients
+from tests.platform.hub.monitoring import test_fleet_timing as fleet_timing
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import CI_WVM, WVM, admin, scene
 from tests.platform.hub.monitoring.test_stream import MEMORY
@@ -337,6 +343,54 @@ def test_the_route_answers_what_overview_reads_in_one_transaction(watch: Watch) 
     # the hub's own starts the route adds from the memory of the process, not from the database (FLEET-HUB-STARTS)
     assert json.loads(route.content)["hub_starts"] == restarts.STATE.served(watch.now())
     assert route.content == routes._finished(fleet.encode(body), b"[]", watch.now(), watch.now(), False)
+
+
+def _counted(browser: Any) -> tuple[dict[str, Any], int]:
+    """One read: its answer and the statements the route ran for it."""
+    before = fleet_timing._statement_count()
+    answer = fleet_timing._get(browser)
+    return answer, fleet_timing._statement_count() - before
+
+
+def test_every_read_runs_the_same_statements_and_shows_the_newest_samples(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # as the served hub: the builder's task stays on the test client's event loop while the clients below read
+    monkeypatch.setattr(fleet_store, "KEEP_SECONDS", fleet_timing.SERVED_KEEP)
+    reader = admin(watch)
+    browser, ids = reader.browser, scene(watch)
+    built(browser)
+    fleet_timing._get(browser)  # the first read also stores itself in the read log
+    warm = [_counted(browser)[1] for _ in range(3)]
+    assert warm[0] > 0
+    assert warm == warm[:1] * 3
+    # clients at once over a socket, each checking its requests and answers (`fleet_clients.run`), here on threads
+    ready = [threading.Event() for _ in range(3)]
+    start, results = threading.Event(), queue.Queue[fleet_clients.Report]()
+    with fleet_timing.served(watch.hub.app) as url:
+        spec = replace(fleet_timing._spec(watch.hub, reader, url), rounds=2)
+        clients = [threading.Thread(target=fleet_clients.run, args=(spec, event, start, results)) for event in ready]
+        for client in clients:
+            client.start()
+        for event in ready:
+            assert event.wait(60), "a client did not get ready"
+        start.set()  # every client waits for it, so all of them read at once
+        reports = [results.get(timeout=60) for _ in clients]
+        for client in clients:
+            client.join(60)
+    assert [(report.failure, len(report.seconds)) for report in reports] == [(None, 2)] * 3
+    written = {
+        ("device", watch.own.id): watch.sample("device", watch.own.id, watch.own, age=1),
+        ("vm", ids["agent"]): watch.sample("vm", ids["agent"], watch.own, age=1),
+        ("workvm", WVM): watch.sample("workvm", WVM, watch.own, age=1, session=ids["session"], cpus=4),
+    }
+    built(browser)
+    answer, statements = _counted(browser)
+    # the scene writes no sample of the desk's own two devices and of these two VMs
+    desk = watch.desk.scene
+    unsampled = {("device", desk.device.id), ("device", desk.other_device.id)}
+    fleet_timing._shown(answer, written, unsampled | {("vm", ids["pool"]), ("vm", ids["foreign"])})
+    assert statements == warm[0]  # the newest samples come with no statement more
 
 
 def test_the_join_opens_a_connection_only_where_the_answer_needs_one(
