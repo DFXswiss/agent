@@ -1,0 +1,63 @@
+# ADR-3368: Every open pull request shows its next step
+
+Status: Accepted (2026-12-27), on the owner's order of that day that no open pull request may rest.
+It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 10 (the rows of the list of every open pull request).
+
+- [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93), [E-87](../KONZEPT.md#e-87)
+- Deviates from DESIGN.md: no
+- Summary: Each row of `GET /v1/orgs/{org}/pulls/open-all` names what happens next on the pull request, who has the step, since when and until when.
+  A pull request nothing works on is shown as exactly that.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+- The order allows an open pull request four states: a running step with its end, a job ordered and delivered to a working session, a wait for one named event the hub watches, or a merge that lies with the owner.
+- The list of every open pull request named who acts next from GitHub's facts only.
+  It did not say whether anybody works on it, so a pull request at rest looked like one in work.
+- The hub keeps everything needed: the coordinator's state of each pull request (`hub.task_mode.driver_state`), the sessions, the operations, its merge decision and its merge requests.
+
+## Decision
+
+1. The list gets one field per row, `work` (contracts/changes/PULLS-NEXT-STEP.md).
+   There is no second list and no new route.
+2. `agent_hub.coordinator.nextstep` derives it and decides nothing.
+   Every bound is a constant of `agent_hub.coordinator.machine`, and a session or an operation counts for the pull request the machine itself ties it to (`store.Touches`).
+   The rule exists once: which work the hub counts for a pull request is `store.attributed` and `store.work_on`, and when a job nobody works on is ordered again is `machine.again_at`; the coordinator and the field call the same functions.
+3. The first that holds is shown:
+   1. the hub's merge runs or is queued;
+   2. only the owner's merge is missing;
+   3. an operation, a review, another subagent or the main session works on it;
+   4. a job is ordered and on its way;
+   5. the machine waits for a named event, or for work that may be for a delivered job though the hub cannot tie it to the pull request or ties it to another one ([ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md)), or for the end of the turn its undelivered job waits for ([ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md));
+   6. a finished head only a person makes Ready or merges ([ADR-3371](3371-a-finished-pull-request-names-what-holds-it.md)) is the owner's as well;
+   7. otherwise `idle`: nothing works on it.
+4. An ordered job or a wait whose time passed is `idle`, too.
+   A delivered job nobody works on is `idle` until the machine orders it again, and `until` names that time.
+5. A finished head that waits for a person the hub keeps (`agent_hub.personwaits`) and a draft without a change are `idle`: the order knows no open step for a person.
+   Before its finish that wait holds no job ([ADR-3398](3398-the-hub-leads-every-open-pull-request-of-a-task.md)), so the row shows the job.
+   A finished head that waits for the hub's own Ready or merge names the time after which the coordinator gives its session the job (`machine.HUB_WAIT`).
+   A label says nothing about it.
+6. A time the hub does not know is null.
+   A step or reason the module does not know is shown as `unknown` with the machine's word, and the read never fails for it.
+7. A task of a workgroup the caller does not read shows `hidden`, as the list already hides that task.
+8. The field is read in the request, by six statements for the rows of the page only, one of which runs twice while a review works.
+   No table is added and nothing is asked of GitHub.
+
+There is no feature switch.
+
+## Consequences
+
+- The list tells the pull requests at rest from those in work, for every member of the organization.
+- Between the end of a turn and the machine's next pass a pull request is `idle` for some seconds; that is true at that moment.
+- A new reason of the machine shows as `unknown` until it is added to the module, the contract and the client's texts.
+
+## Not decided here
+
+- What the machine does with a pull request that is `idle`: that is the machine's own work ([ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md) and the pull requests after it).
+
+## Alternatives considered
+
+- **A background job that prepares the field**: it would be as old as its last run, and it is not needed while the request holds 100 ms.
+- **A route of its own**: the client would have to join two answers of different moments.
+- **Deriving it in the client**: the client computes no state (CONTRIBUTING, "The frontend shows what the database holds").

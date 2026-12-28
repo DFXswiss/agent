@@ -24,6 +24,15 @@ const ROW = {
   task_hidden: false,
   person_id: '01900000-0000-7000-8000-000000000001',
   next: 'person',
+  work: {
+    kind: 'running',
+    step: 'review_2',
+    unknown: null,
+    by: { kind: 'review', id: '01900000-0000-7000-8000-000000000030' },
+    since: '2026-12-22T09:01:00.000Z',
+    until: '2026-12-22T13:00:00.000Z',
+    overdue: false,
+  },
 };
 
 describe('the query of one page', () => {
@@ -51,7 +60,15 @@ describe('the answer of the hub', () => {
       return {
         total: 3,
         uncounted: 1,
-        pulls: [ROW, { ...ROW, task: null, person_id: null }],
+        pulls: [
+          ROW,
+          {
+            ...ROW,
+            task: null,
+            person_id: null,
+            work: { kind: 'hidden', step: null, unknown: null, by: null, since: null, until: null, overdue: false },
+          },
+        ],
         more: true,
         next: ROW.id,
       };
@@ -79,8 +96,10 @@ describe('the answer of the hub', () => {
       taskHidden: false,
       personId: ROW.person_id,
       next: 'person',
+      work: ROW.work,
     });
     expect(page.pulls[1]!.task).toBeNull();
+    expect(page.pulls[1]!.work).toMatchObject({ kind: 'hidden', step: null, by: null });
     await loadOpenAll(t.context, t.org, { kind: 'feature' }, null);
     expect(targets[1]).toBe(`/v1/orgs/${t.org}/pulls/open-all`);
     // a preview asks for its rows only
@@ -110,6 +129,18 @@ describe('the answer of the hub', () => {
       { total: 1, uncounted: 0, pulls: [{ ...ROW, draft: null }], more: false, next: null },
       { total: 1, uncounted: 0, pulls: [{ ...ROW, release: null }], more: false, next: null },
       { total: 1, uncounted: 0, pulls: [{ ...ROW, changed_at: null }], more: false, next: null },
+      ...[
+        undefined,
+        { ...ROW.work, kind: 'fine' },
+        { ...ROW.work, step: 'weather' },
+        { ...ROW.work, unknown: 7 },
+        { ...ROW.work, since: 7 },
+        { ...ROW.work, until: 7 },
+        { ...ROW.work, overdue: null },
+        { ...ROW.work, by: 'hub' },
+        { ...ROW.work, by: { kind: 'someone', id: null } },
+        { ...ROW.work, by: { kind: 'hub', id: 7 } },
+      ].map((work) => ({ total: 1, uncounted: 0, pulls: [{ ...ROW, work }], more: false, next: null })),
       { total: 1, uncounted: 0, pulls: [7], more: false, next: null },
     ];
     let index = 0;
