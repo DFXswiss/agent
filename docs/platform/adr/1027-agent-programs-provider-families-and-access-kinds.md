@@ -208,6 +208,7 @@ The accesses of the first and of the second agent program are treated the same: 
   For a window of the agent tool a device runs the second program only when it announced `program.sessions` as well, because an older one has no terminal of that program.
   While the workgroup has no device at all, the own accesses of both programs count.
   A subscription of the organization counts only when the hub's verdict verifies its record, for both programs and for the access kind alike, because the access decision places no session on another one.
+  The choice reads exactly the records the walk of that decision reads: one an organization owns serves it only while its use names it, for both programs, and a login of the second program a person released is not among them while the walk does not take it ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), "Not built yet").
   Without any access that takes part the task runs the first program.
 - **The third program** is only ever named, never chosen.
 - **What is stored**: `hub.task_combination.by_hub` says whether the hub chose the program among both; it is false for every task created before the column and for a task whose program a person, an admin or a named model decided.
@@ -724,10 +725,11 @@ only; the third program (`antigravity-cli`, family `google`) keeps every section
    *Amended 2026-12-21 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of 2026-12-21: the organization's subscription"):
    an organization also holds at most one primary `openai_subscription` record under its credential key, logged in by an admin on a central executor and renewed and measured by the central executor the hub elects ([KONZEPT E-95](../KONZEPT.md#e-95)); a session of the subscription kind takes it through that executor's relay before the owner's own record.*
    *Amended 2026-12-27 by ADR-1882 (section "Amendment of 2026-12-27: every subscription is an equal record"): every record of an owner is measured by its ID, at once after its login, and the hub keeps each reading under that record's own keys.*
-   *Amended 2026-12-27 by ADR-1882 (section "Built: one list and one shape"): the lists, the figures and the routes by ID serve the subscriptions of both families alike, in one list with one shape.*
-   *Amended a second time on 2026-12-27 by ADR-1882 (section "Built: the need of every login"): every record, a person's included, reports what it needs like one of the first program.*
+   *Amended a second time on 2026-12-27 by ADR-1882 (section "Amendment of 2026-12-27: both programs alike for a person"): a person and an organization hold up to 200 records of the kind each, and the sealed use of a record says whom it serves, as for the first program.*
+   *Amended a third time on 2026-12-27 by ADR-1882 (section "Built: one list and one shape"): the lists, the figures and the routes by ID serve the subscriptions of both families alike, in one list with one shape.*
+   *Amended a fourth time on 2026-12-27 by ADR-1882 (section "Built: the need of every login"): every record, a person's included, reports what it needs like one of the first program.*
    The hub decides from those readings under the family's own key `own:openai:<owner>` as it decides from the first program's readings (`agent_hub.models.access.own_step`).
-   *Amended a third time on 2026-12-27 by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 2 ("one walk for both agent programs"): a session of the family goes through the walk of the first program - the owner's own record first, the organization's where the crossing rules allow it, all of them in one ranking.*
+   *Amended a fifth time on 2026-12-27 by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 2 ("one walk for both agent programs"): a session of the family goes through the walk of the first program - the owner's own record first, the organization's where the crossing rules allow it, all of them in one ranking.*
    *An own record that reports the need of a login serves no session until it is renewed, and the organization's subscriptions serve instead without a setting (`agent_hub.models.access.own_refusal`), as with the first program.*
    The access takes the first program's
    dual path:

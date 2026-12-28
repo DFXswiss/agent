@@ -109,7 +109,8 @@ reminder, not proof that the lane obeyed it.
 
 Where review records decide, the hub compares a later head that only takes
 `develop` in with the reviewed head and carries the clean record over, also when
-the merge conflicted in nothing but CSV files
+the merge conflicted in nothing but Markdown and CSV files or the later commits
+change nothing but CSV files
 ([A review carried over to a later head](../../../../docs/platform/pull-request-records.md)):
 review such a head only when its page names the review as lapsed.
 Where the reviews are comments, a later head that only merged the base or only

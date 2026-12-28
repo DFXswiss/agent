@@ -9,6 +9,7 @@ organization's credential key; the other device is offline unless a test says ot
 from __future__ import annotations
 
 import dataclasses
+import json
 from collections import Counter
 from collections.abc import Iterator
 from datetime import timedelta
@@ -49,6 +50,7 @@ from tests.platform.hub.models.test_access import (
     _settings,
     org_further,
 )
+from tests.platform.hub.models.test_access import _sealed as _written
 from tests.platform.hub.models.test_binding import _dfx
 from tests.platform.hub.models.test_org_program_records import _further as _login
 from tests.platform.hub.models.test_org_program_records import _mark, _needs_login
@@ -122,6 +124,44 @@ def _shared(keys: Keys, kind: str, used: float) -> str:
 def _unverified(keys: Keys, kind: str) -> str:
     """An unused subscription of `kind` the organization owns, which a stranger's key signed in its admin's name."""
     return org_further(keys, keys.bill.scene.admin, 0, kind, forged=True)
+
+
+def _unnamed(keys: Keys, kind: str) -> str:
+    """An unused subscription of `kind` the organization owns, whose use names another organization."""
+    record = org_further(keys, keys.bill.scene.admin, 0, kind)
+    other = json.dumps([new_id()])
+    keys.execute("UPDATE hub.subscription_use SET orgs = %s WHERE credential_id = %s", other, record)
+    return record
+
+
+def _released(keys: Keys, kind: str, used: float) -> str:
+    """A further subscription of `kind` another member released for the organization, signed by that member."""
+    owner = keys.bill.scene.reader.id
+    if kind == FIRST:
+        return _further(keys, owner, used, fetched=keys.hub.clock())
+    record, now = new_id(), keys.hub.clock()
+    header, ct, sig = _written(keys, record, owner, kind=kind)
+    keys.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
+        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, %s, %s, %s, %s, 'user', %s, false)",
+        record,
+        owner,
+        kind,
+        header,
+        ct,
+        sig,
+        now,
+        now,
+    )
+    keys.execute(
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, false, %s, %s)",
+        record,
+        owner,
+        json.dumps([keys.org]),
+        T0,
+    )
+    _reading(keys, record, owner, used)
+    return record
 
 
 def _own(keys: Keys, kind: str, used: float) -> str:
@@ -220,42 +260,62 @@ def test_a_new_task_takes_the_program_of_the_best_free_subscription(keys: Keys, 
 
 @both
 @pytest.mark.parametrize("dfx", [False, True])
-def test_an_unverified_subscription_alone_takes_no_part(keys: Keys, kind: str, dfx: bool) -> None:
-    """A record the hub's verdict does not verify serves no session, so it decides neither the program nor the access
-    kind: DFX access stays where the organization has nothing else."""
+@pytest.mark.parametrize("why", ["unverified", "unnamed"])
+def test_a_subscription_that_serves_nobody_alone_takes_no_part(keys: Keys, kind: str, dfx: bool, why: str) -> None:
+    """A record the hub's verdict does not verify, or whose use does not name the organization that owns it, serves no
+    session, so it decides neither the program nor the access kind: DFX access stays where the organization has nothing
+    else."""
     if dfx:
         _dfx(keys)
         _features(keys, keys.device, *RUNS)
-    _unverified(keys, kind)
+    (_unverified if why == "unverified" else _unnamed)(keys, kind)
     task, _session = _new(keys)
     assert _pin(keys, task) == (PROGRAM[FIRST], "platform" if dfx else "subscription", True)
 
 
 @both
-def test_an_unverified_subscription_never_wins_over_a_valid_one_of_the_other_program(keys: Keys, kind: str) -> None:
-    _unverified(keys, kind)
+@pytest.mark.parametrize("why", ["unverified", "unnamed"])
+def test_a_subscription_that_serves_nobody_never_wins_over_one_of_the_other_program(
+    keys: Keys, kind: str, why: str
+) -> None:
+    (_unverified if why == "unverified" else _unnamed)(keys, kind)
     valid = _shared(keys, OTHER[kind], 90)
     task, session = _new(keys)
     assert _pin(keys, task) == (PROGRAM[OTHER[kind]], "subscription", True)
     assert _order(keys, session)[:3] == ("subscription", SHARED, valid)
 
 
-@pytest.mark.parametrize("forged", [False, True])
-def test_a_login_of_an_admins_organization_takes_part_only_when_verified(keys: Keys, forged: bool) -> None:
+@both
+def test_a_subscription_another_member_released_counts_as_the_walk_reads_it(keys: Keys, kind: str) -> None:
+    """The walk of the access decision reads a member's released subscription of the first program and not yet one of
+    the second (`shared.walk_kinds`, ADR-1882 "Not built yet"): the choice counts the same, so no task takes a program
+    for a record its session never gets."""
+    released = _released(keys, kind, 10)
+    held = _shared(keys, OTHER[kind], 60)
+    task, session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[FIRST], "subscription", True)
+    assert _order(keys, session)[:3] == ("subscription", SHARED, released if kind == FIRST else held)
+
+
+@pytest.mark.parametrize("why", ["valid", "unverified", "unnamed"])
+def test_a_login_of_an_admins_organization_takes_part_only_when_it_serves(keys: Keys, why: str) -> None:
     """The second program's login of an organization the creator is an admin of serves their private organization
-    (ADR-1907) by the same verdict."""
+    (ADR-1907) by the same verdict and the same use."""
     scene = keys.bill.scene
     promoted = "UPDATE hub.org_member SET role = 'admin' WHERE org_id = %s AND principal_id = %s"
     keys.execute(promoted, keys.org, scene.writer.id)
     private = _private_org(keys, keys.device)
     _features(keys, keys.device, *RUNS, ADMIN_PRIVATE)
-    org_further(keys, scene.admin, 0, SECOND, forged=forged)
+    if why == "valid":
+        org_further(keys, scene.admin, 0, SECOND)
+    else:
+        (_unverified if why == "unverified" else _unnamed)(keys, SECOND)
     [(wg,)] = keys.rows("SELECT default_wg FROM hub.org WHERE id = %s", private)
     root, now = keys.hub.config.platform_root_key, keys.hub.clock()
     asked = choice.Asked(UUID(scene.writer.id), UUID(private), wg, root, now, admin_on=True)
     with keys.hub.pool.connection() as connection:
         found = choice.decide(connection, asked, combinations.FULL_PROGRAMS)
-    assert (found.program, found.kind) == (PROGRAM[FIRST if forged else SECOND], "subscription")
+    assert (found.program, found.kind) == (PROGRAM[SECOND if why == "valid" else FIRST], "subscription")
 
 
 def test_equal_subscriptions_of_both_programs_share_the_tasks(keys: Keys) -> None:

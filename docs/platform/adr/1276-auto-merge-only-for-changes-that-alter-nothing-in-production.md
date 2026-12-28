@@ -5,7 +5,8 @@ Corrected by the owner on 2026-12-16: the hub also merges bug fixes and features
 Changed by the owner on 2026-12-24: the class holds no merge into an allowed base back any more (section "Amendment (2026-12-24)").
 Extends [ADR-695](695-auto-merge-per-task-and-pull-request.md) (auto-merge per task and pull request), its addendum of 2026-12-14 (the classes) and the owner decision of 2026-12-14 (merge by default); it weakens no condition of them.
 Builds on [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) (no merge without Review 1 and a defect-free Review 2 of the merged head) and follows [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (rule E-88: coordination runs on the hub only).
-Amended on 2026-12-27 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): a head whose merge of the base conflicted in nothing but CSV files keeps its Review 1 and Review 2; every other resolved conflict needs its own, as the sections below say.
+Amended on 2026-12-27 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): a head whose merge of the base conflicted in nothing but Markdown and CSV files keeps its Review 1 and Review 2; every other resolved conflict needs its own, as the sections below say.
+A head whose own commits change nothing but CSV files keeps them as well ([ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no (ADR-695 recorded the deviation of automatic merges)

@@ -505,6 +505,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("logs_release", "wg_id = ANY(%(wgs)s)"),
     # the auto-merge switch of a workgroup and its merge account (ADR-695 section 10)
     TableRule("auto_merge_release", "wg_id = ANY(%(wgs)s)"),
+    # whether the hub leads the pull requests of a workgroup (ADR-1417, the owner's order of 2026-12-28)
+    TableRule("wg_hub_leads", "wg_id = ANY(%(wgs)s)"),
     # the merge orders of a person a workgroup keeps (ADR-1433)
     TableRule("auto_merge_order", "wg_id = ANY(%(wgs)s)"),
     # merge grants, merge requests and the merge freeze (ADR-1660)

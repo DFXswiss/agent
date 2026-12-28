@@ -5,10 +5,9 @@ second and its primary one, 401 records. An organization's one list is measured 
 `test_org_program_manage_timing.py`.
 
 Every subscription has a reading, a need of a login, a use, `HELD` limits that hold and `ENDED` ended ones; behind them
-lie the records and limits of other owners of `test_org_program_subscription_timing`. A person cannot store a further
-record of the second provider yet (the check `credential_primary_check` of the table), so the test's own database drops
-that check for the seed. The form of before is measured beside the one list: it is made of the same reads and must not
-get slower. Marked `timing`: CI runs it without coverage tracing."""
+lie the records and limits of other owners of `test_org_program_subscription_timing`. The form of before is measured
+beside the one list: it is made of the same reads and must not get slower. Marked `timing`: CI runs it without
+coverage tracing."""
 
 from __future__ import annotations
 
@@ -110,7 +109,6 @@ def test_a_persons_subscriptions_of_both_providers_answer_within_100_ms(
     pattern = _primary(studio)
     primary = _own(studio, writer)
     with statement_budget.fixture_setup("401 records of a person"):
-        owner.execute("ALTER TABLE hub.credential DROP CONSTRAINT credential_primary_check")
         first, second = _further(studio, owner, FIRST), _further(studio, owner, KIND)
         _volume(studio, owner, migrated_db, pattern)
     held = {primary, *first, *second}

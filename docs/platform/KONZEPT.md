@@ -1058,6 +1058,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Nachtrag (Auftrag des Owners vom 2026-12-27):** Solange die Arbeitsweise `coordinator` nicht erprobt ist, ist sie keine Voreinstellung, und eine solche Voreinstellung ist eine Einstellung statt eines Schalters.
   Das ändert den Nachtrag vom 2026-12-21: Der Schalter `coordinator_default` entfällt, und vorausgewählt ist `coordinator` nur, wenn ein Admin der Organisation sie auf der Seite „Task-Bearbeitung“ einstellt (`default_modes`, ohne Einstellung leer).
   Dass die Person die Vorauswahl sieht und abwählen kann, bleibt ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), Nachtrag „The default is a setting“).
+- **Nachtrag (Auftrag des Owners vom 2026-12-28):** Ob der Hub die Pull Requests einer Arbeitsgruppe führt, ist eine Einstellung dieser Arbeitsgruppe statt eines Schalters.
+  Das ändert den Nachtrag vom 2026-12-24: Der Schalter `hub_leads_pulls` entfällt, und der Hub schaltet `coordinator` nur für Aufgaben einer Arbeitsgruppe ein, in der ein Admin der Organisation die Einstellung in den Einstellungen der Arbeitsgruppe eingeschaltet hat (`hub_leads`, ohne Einstellung aus).
+  Ist sie aus, schaltet der Hub dort keine Arbeitsweise mehr ein; die schon eingeschalteten bleiben an, bis eine Person sie ausschaltet ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), Nachtrag „Whether the hub leads is a setting of the workgroup“).
 
 <a id="e-33"></a>
 
@@ -4625,6 +4628,39 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   The check fails only on a place the branch itself added against its merge base with develop; one that develop already has is a hint, so two pull requests that pass one by one never turn develop red together.
   What is still to be repaired stands in `tests/platform/subscription_kinds/`; the rule is built when that list is empty and the check on develop prints no hint, because a place that reached develop without an entry is only a hint.
 
+<a id="e-101"></a>
+
+### E-101 – agent.dfx.swiss shows only data that lies in the hub database exactly as shown
+
+- **Datum:** 2026-12-28
+- **Rule:**
+  1. **Only stored data.**
+     Every value a page of agent.dfx.swiss shows lies in the central database of the hub exactly as the page shows it, before the page asks for it.
+  2. **Nothing is computed for the display.**
+     Neither the client nor the hub computes a shown figure, total, count, order or state when a page asks for it.
+     A value derived from other data is computed by the hub in the background when that data changes, and stored; the request reads the stored result.
+     Selecting and sorting stored rows by a stored value in the database is reading, not computing; an order that follows from anything else is computed beforehand and stored.
+     Only what [E-58](#e-58) already leaves in the client stays there, as named under "Bezug".
+  3. **Nothing is fetched for the display.**
+     Neither the client nor the hub asks GitHub or any other system when a page asks for data.
+     The hub fetches such data in the background and stores it with the time and the outcome of the fetch.
+     A page shows that stored state, also when the last fetch failed or none has run yet.
+  4. **No exception.**
+     What the built state does differently is a defect of priority 1 and stands under [Offene Abweichungen](#d-offen), never as an exception and never as a permission.
+     An older text that lets the client or the hub compute a shown value, or fetch it from another system, when a page asks for it is superseded as far as it contradicts this rule.
+- **Wortlaut:** Anweisung des Auftraggebers vom 2026-12-28: „die website agent.dfx.swiss darf ausschliesslich daten anzeigen welche zentral im agent hub in der datenbank exakt so vorliegen.
+  dass etwas zuerst noch berechnet werden muss oder dass es extern abgefragt werden muss, darf niemals der fall sein.
+  stelle sicher dass diese regel im agent repo zentral unmissverständlich klar dokumentiert ist“
+- **Bezug:** Sharpens [E-58](#e-58): the hub no longer computes a shown value while it answers, it computes it beforehand and stores it.
+  Extends [E-93](#e-93) from GitHub data to every piece of data a page shows.
+  Keeps [E-87](#e-87) (every call within 100 ms), [E-50](#e-50) (everything is stored centrally) and [E-70](#e-70) (search, filters and a sort on the pages of full lists).
+  Changes, as far as they contradict it, [E-84](#e-84) point 8 (the hub computes the result of the public price calculator from the visitor's input) and [E-39](#e-39) (the live picture of the remote control on agent.dfx.swiss); both functions stay ordered, and how they are built today is an open deviation.
+  Keeps [E-46](#e-46) (no recording of screen content): how a live picture, also the one of [Idee 28](#k-idee-28), meets both rules is not solved yet and stands in the same row of the open deviations.
+  Keeps [E-67](#e-67) (no second copy): a stored result that is derived from other data is none.
+  What E-58 leaves in the client stays there: end-to-end sealed content the hub cannot read, the client's own check of the verified log, and the pure display of a stored value (layout, the format of a number or a time, the language).
+- **Umsetzung:** offen – the rule texts are `CONTRIBUTING.md` ("Priority 1 owner rules", "The frontend shows what the database holds") and `REVIEW.md` ("A page shows only what the database holds").
+  No complete list of the places that still compute or fetch at request time exists yet, only the partial ones [frontend-logic-inventory.md](frontend-logic-inventory.md) and [github-request-inventory.md](github-request-inventory.md); the complete list comes first, then one pull request per area.
+
 <a id="regel-pull-request-records"></a>
 
 ### Alles zu einem Pull Request liegt in der Agent-Datenbank, und ein Review trennt Merge-Blocker von To-dos des Tasks
@@ -4664,6 +4700,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Ergänzt am 2026-12-26:** Ein Review bleibt gültig, wenn ein neuer Head nur den Ziel-Branch aufnimmt und die eigene Änderung des Pull Requests dieselbe bleibt; der Hub beweist das mit einem Vergleich, und nur die Checks müssen am neuen Head grün sein.
   Das gilt für alle Repositories, mit denen die Plattform arbeitet, aus einer einzigen zentralen Definition und ohne einen Eintrag je Repository; auch der Merge der Plattform und Auto-Merge zählen den Review dann.
   - **Umsetzung:** [ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md).
+- **Ergänzt am 2026-12-27:** Eine CSV-Datei zählt nicht als Änderung: Ein Head, dessen eigene Commits nur CSV-Dateien ändern, behält Review 1 und Review 2.
+  Ebenso behält sie ein Head, dessen Merge des Ziel-Branchs nur in Markdown- und CSV-Dateien in Konflikt stand; eine Markdown-Datei, die ohne Konflikt geändert wurde, ist eine Änderung.
+  - **Wortlaut:** «messzeilen sind csv dateien, csv datein zählen nicht als änderung / auch bei merge conflicts in md oder csv dateien zählt es nicht als ändeurng und darf nicht nochmals review 1 verlangen»
+  - **Umsetzung:** [ADR-3588](adr/3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md).
 - **Umsetzung:** offen – Konzept in [pull-request-records.md](pull-request-records.md).
   Ausserhalb der Kern-Repositories liest der Hub die Pull Requests selbst und setzt Ready selbst, hinter dem Schalter `pull_records_outside_hub`, aus in jeder Umgebung (#2531, Abschnitt „The hub acts outside the core repositories“); kein Gerät liest oder schreibt dafür GitHub ([E-88](#e-88), [E-93](#e-93)).
   Den Start ihrer Light-Checks nach einem Review-1-Record ohne Merge-Blocker baut #2549 hinter demselben Schalter; der Merge solcher Pull Requests durch den Hub folgt in einem eigenen Pull Request.
@@ -5240,6 +5280,14 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute: Der Web-Client und das Agentenwerkzeug berechnen noch fachliche Grössen, Zustände und Regeln selbst aus Rohwerten des Hubs (Liste mit Stellen und Zielfeldern in [frontend-logic-inventory.md](frontend-logic-inventory.md));
     Spezifikationstexte, die eine solche Berechnung im Browser beschreiben, gelten bis zu ihrem Umzug (die Zahlen der Seite „Abos“ sind umgezogen: der Hub berechnet sie, [ADR-091](adr/091-subscriptions-at-a-glance.md) §3e)
   - Schließt: Die Pull Requests je Bereich in frontend-logic-inventory.md
+- Regel / Stelle: [E-101](#e-101) Computing and fetching when a page asks
+  - Gebauter Stand heute: The hub still computes shown values while it answers a request, for example the figures of the AI value overview ([ADR-1164](adr/1164-ai-value-overview.md)) and of the cost monitoring ([ADR-1010](adr/1010-cost-monitoring.md)), which their records describe as computed or summed in SQL from one snapshot of the request.
+    The hub computes the estimate of the public price calculator from the visitor's input while it answers ([E-84](#e-84) point 8, `GET /v1/public/vm-offers` in [03-api.md](spec/03-api.md)).
+    The live picture of the platform browser ([13-work-vm.md](spec/13-work-vm.md) section 13.6, [Idee 28](#k-idee-28)) reaches the hub only while a page watches it; the relay table `hub.browser_live` holds only the newest frame.
+    The picture of a check for humans in a subscription login ([E-39](#e-39), [ADR-100](adr/100-parallel-subscription-logins.md)) reaches the hub only while its login request is active; the relay table `hub.request_picture` holds only the newest one.
+    [E-46](#e-46) forbids a recording of either, so their repair needs a way that meets both rules.
+    No complete list of such places exists yet.
+  - Schließt: A list of every place that computes or fetches at request time, then one pull request per area
 - Regel / Stelle: [E-62](#e-62) Ein Runner ist nur Hardware
   - Gebauter Stand heute: Der Runner-Dienst auf jedem Plattform-Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-,
     Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf;

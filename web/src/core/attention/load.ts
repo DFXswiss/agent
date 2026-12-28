@@ -217,15 +217,18 @@ export async function loadAcross(context: TasksContext): Promise<void> {
   const read = reads.begun;
   const params = new URLSearchParams({ since: formatTime(localMidnight(context.now())) });
   let body: unknown = null;
+  // an answer of another form is no answer
+  let code = 'unavailable';
   try {
     body = await context.client.request('GET', `/v1/me/attention/summary?${params.toString()}`);
-  } catch {
+  } catch (failure) {
+    code = sendErrorCode(failure);
     // the counters stay as they were; the next change, reconnect or round asks again
   }
   if (store.generation !== generation || read < reads.ended) return;
   reads.ended = read;
   if (isAcross(body)) putAcross(store, body);
-  else failAcross(store);
+  else failAcross(store, code);
 }
 
 /** The throttle key of the counters over every org (no org ID is empty). */

@@ -267,19 +267,24 @@ def models_of_pulls(connection: Connection, pulls: Iterable[tuple[UUID, int]]) -
     return found
 
 
+SERVES_OWNER = (
+    "EXISTS (SELECT 1 FROM hub.subscription_use su WHERE su.credential_id = {c}.id AND su.orgs ? {c}.owner_id::text)"
+)
+"""`agent_hub.subscriptions.shared.SERVES_OWNER`, whose imports reach this package (a test keeps both equal): the use of
+an organization's record names the organization."""
 NO_ACCESS = (
     " NOT EXISTS (SELECT 1 FROM hub.credential c WHERE c.owner_id = t.org_id AND c.kind = %(org_kind)s"
-    " AND c.owner_kind = 'org' AND c.is_primary)"
+    " AND c.owner_kind = 'org' AND c.is_primary AND " + SERVES_OWNER.format(c="c") + ")"
     " AND NOT EXISTS (SELECT 1 FROM hub.credential c WHERE c.owner_id = t.owner_id"
     " AND c.kind = ANY(%(owner_kinds)s::text[]) AND c.is_primary)"
 )
-"""A task `t` whose organization holds no primary record of the family's subscription and whose owner holds no own
-record of the family (`agent_hub.agents.review_child.record_kinds`): the reason `credential` of `review_child._access`,
-read live, unless a further record of the organization serves (`HOLDS_FURTHER`, `_unstartable`). Each is a probe of the
-unique index `credential_owner_primary`."""
+"""A task `t` whose organization holds no primary record of the family's subscription that serves it and whose owner
+holds no own record of the family (`agent_hub.agents.review_child.record_kinds`): the reason `credential` of
+`review_child._access`, read live, unless a further record of the organization serves (`HOLDS_FURTHER`, `_unstartable`).
+Each is a probe of the unique index `credential_owner_primary`."""
 HOLDS_FURTHER = (
     "EXISTS (SELECT 1 FROM hub.credential h WHERE h.owner_id = t.org_id AND h.kind = {kind}"
-    " AND h.owner_kind = 'org' AND NOT h.is_primary)"
+    " AND h.owner_kind = 'org' AND NOT h.is_primary AND " + SERVES_OWNER.format(c="h") + ")"
 )
 """The organization of the task `t` holds a further record of the kind `{kind}` (ADR-1882): one probe of the index
 `credential_owner_kinds` that stops at its first further row. Whether it serves is `_unstartable`'s to say."""
@@ -378,7 +383,8 @@ def _access_joins(index: int) -> tuple[str, str]:
     further = HOLDS_FURTHER.format(kind=f"%(org_kind_{index})s")
     joins = (
         f" LEFT JOIN LATERAL (SELECT 1 AS found FROM hub.credential c WHERE c.owner_id = t.org_id"
-        f" AND c.kind = %(org_kind_{index})s AND c.owner_kind = 'org' AND c.is_primary LIMIT 1) {org} ON true"
+        f" AND c.kind = %(org_kind_{index})s AND c.owner_kind = 'org' AND c.is_primary"
+        f" AND {SERVES_OWNER.format(c='c')} LIMIT 1) {org} ON true"
         f" LEFT JOIN LATERAL (SELECT 1 AS found FROM hub.credential c WHERE c.owner_id = t.owner_id"
         f" AND c.kind = ANY(%(owner_kinds_{index})s::text[]) AND c.is_primary LIMIT 1) {own} ON true"
     )

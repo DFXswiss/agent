@@ -21,9 +21,10 @@ which subscription a session runs on is the access decision's, made anew for eve
   here: a task keeps its kind.
 - **The subscriptions** (`_subscription`): the owner's own one of each program and those of the organization - the
   further ones the one rule releases for it (`candidate_rows`, `subscriptions.shared.released_in`; those of the
-  operator's pool while the platform log grants it) and the organization's logins of the second program, each also of
-  the organizations an admin's private organization is served for (ADR-1907). A token file of a device is no
-  subscription (ADR-538).
+  operator's pool while the platform log grants it) and the organization's logins of the second program whose use names
+  it (`shared.org_held`), each also of the organizations an admin's private organization is served for (ADR-1907): the
+  records the walk of the access decision reads, no other one. A login of the second program a person released is not
+  among them yet (`shared.walk_kinds`). A token file of a device is no subscription (ADR-538).
   One counts only when the hub's verdict verifies its record, for either program, as in the walk (`_verified`).
   Each is judged by the limits the hub keeps, its newest reading and its need of a login (`_judged`), like the access
   decision judges it. The free one with the highest selection figure wins, then the fewest placements, then the ID
@@ -94,7 +95,7 @@ KEY_FAMILY = {
 }
 """The family in the key an own access of the program keeps its limits under (`limits.own_key`)."""
 LOGINS = [kind for program, kind in SUBSCRIPTIONS.items() if KEY_FAMILY[program] is not None]
-"""The kinds of the subscriptions an organization holds as a login of a further program (`shared.ORG_PROGRAM`)."""
+"""The kinds of the subscriptions an organization holds as a login of a further program (`shared.ORG_HELD`)."""
 NOBODY = UUID(int=0)
 """The session the placements are counted for: none yet, so no session is left out."""
 UNUSABLE, REFUSED = "unusable", "refused"
@@ -307,7 +308,7 @@ class Ahead:
 
     facts: Facts
     logins: list[Access]
-    """The logins of the second program the organization holds."""
+    """The logins of the second program the organization holds and whose use names it (`shared.org_held`)."""
     devices: list[Device]
 
 
@@ -321,9 +322,13 @@ def _ahead(connection: Connection, asked: Asked) -> Ahead:
     }
     with nullcontext() if connection.pgconn.pipeline_status else connection.pipeline():
         facts = connection.execute(FACTS, _asking(asked))
-        logins = connection.execute(shared.ORG_PROGRAM, ([asked.org], LOGINS))
+        logins = {kind: connection.execute(shared.ORG_HELD, (asked.org, kind)) for kind in LOGINS}
         devices = connection.execute(DEVICES, values)
-    held = [_login(UUID(str(row[0])), UUID(str(row[1])), row[2], bool(row[3])) for row in logins.fetchall()]
+    held = [
+        _login(UUID(str(record)), asked.org, kind, bool(primary))
+        for kind, rows in logins.items()
+        for record, primary in rows.fetchall()
+    ]
     return Ahead(_facts(facts), held, _devices(devices.fetchall(), window=asked.window))
 
 
@@ -525,8 +530,8 @@ def _best(judged: Iterable[tuple[str, access.Candidate]]) -> tuple[str, access.C
 
 def _own(connection: Connection, asked: Asked, own: Mapping[str, UUID]) -> list[Access]:
     """The creator's own subscriptions; one whose account is a subscription of an organization of theirs serves from
-    there (`accounts.duplicate_owners`, which compares the accounts of the first program: the hub learns no account of
-    the second one)."""
+    there (`accounts.duplicate_owners`), asked of the first program alone, as the walk of the access decision asks it
+    (`access._walked`)."""
     held = dict(own)
     if DEFAULT in held and asked.user in duplicate_owners(connection, [asked.user]):
         del held[DEFAULT]

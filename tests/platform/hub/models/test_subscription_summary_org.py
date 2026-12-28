@@ -235,6 +235,19 @@ def test_the_second_programs_subscriptions_make_the_figure_of_their_own_part(key
     assert figures(rows)[1] == _expected(70, 1)
 
 
+def test_the_figure_of_the_second_program_counts_only_what_a_session_can_get(keys: Keys) -> None:
+    """A subscription of the second program whose use names nobody serves nobody, and a member's released one is given
+    to no session yet (`Release.orderable`): neither is a row of the organization's figure."""
+    scene = keys.bill.scene
+    kind = "openai_subscription"
+    primary = org_further(keys, scene.admin, 30, kind, primary=True)
+    lent = _further(keys, scene.writer.id, 5)
+    keys.execute("UPDATE hub.credential SET kind = %s WHERE id = %s", kind, lent)
+    assert {row.key for row in _rows(keys, None)} == {primary}
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", primary)  # an empty use is no row
+    assert _rows(keys, None) == []
+
+
 @pytest.mark.parametrize("family_key", [False, True])
 def test_a_limit_of_the_primary_record_of_the_second_program_counts_under_both_keys(
     keys: Keys, family_key: bool

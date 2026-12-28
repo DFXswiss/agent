@@ -14,7 +14,6 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub import features
 from agent_hub.billing import credit
 from agent_hub.coordinator import machine, store
 from agent_hub.crypto.ids import uuid7
@@ -58,10 +57,7 @@ ABLE = HOUR - DELIVERY_BOUND
 """When the session must be able to take the job to be replaced after `HOUR`."""
 
 
-@pytest.fixture
-def switches() -> features.Switches | None:
-    """Every feature on (`tests/platform/feature_switches.py`)."""
-    return None
+pytestmark = pytest.mark.usefixtures("leads")
 
 
 def _ordered(ops: Ops) -> tuple[str, str, datetime]:

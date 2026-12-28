@@ -47,7 +47,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
-from agent_hub.subscriptions.shared import released_in, serving
+from agent_hub.subscriptions.shared import released_in, serving, walk_kinds
 
 Connection = psycopg.Connection[Any]
 STORED = (
@@ -81,7 +81,8 @@ def _pooled(connection: Connection, org: UUID, user: UUID, root_key: bytes, *, a
     platform = platform_state(connection, root_key)
     served = serving(connection, org, user, on=admin_on)
     # the read holds the volume bound itself for an admin's private organization (ADR-1907 section 7a)
-    releases = released_in(connection, served, platform, private=str(org) if len(served) > 1 else None)
+    private = str(org) if len(served) > 1 else None
+    releases = released_in(connection, served, platform, kinds=walk_kinds(), private=private)
     records = [(release.id, release.owner) for release in releases]
     return bool(records) and verdict.VERIFIED in verdict.of_records(connection, records, platform).values()
 
