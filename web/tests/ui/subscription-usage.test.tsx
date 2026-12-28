@@ -774,7 +774,7 @@ describe('who used how much: the full list', () => {
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
     // two filters stand beside the search: by what the hub lists (people or none) and by its flag `own`; the one by a
     // person is among the further ones – no filter by a fill level of the page's own (rule E-58)
-    expect(screen.queryByLabelText('Used by')).toBeNull();
+    expect(screen.queryByLabelText('Person')).toBeNull();
     expect(screen.getByTestId('calm.filter.more')).toBeInTheDocument();
     expect(screen.queryByLabelText('Fill level')).toBeNull();
     fireEvent.change(screen.getByLabelText('Use'), { target: { value: 'unused' } });
