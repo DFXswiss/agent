@@ -198,16 +198,19 @@ looked up, not all of them."""
 BY_SESSION_MAX = 500
 """The sessions of one person in one entry, the latest use first (`by_session_truncated` when more were cut)."""
 FOREIGN = (
-    "SELECT u.credential_id, u.owner_id, c.is_primary AND c.owner_kind = 'user', c.kind"
-    ", array_agg(DISTINCT u.org_id::text)"
+    "SELECT u.credential_id, u.owner_id, c.is_primary AND c.owner_kind = 'user' AND c.owner_id = u.owner_id,"
+    " c.kind, c.owner_id = u.owner_id, array_agg(DISTINCT u.org_id::text)"
     " FROM hub.subscription_usage u"
     " JOIN hub.credential c ON c.id = u.credential_id"
     " WHERE u.user_id = %s AND u.owner_id <> %s AND u.slot >= %s AND u.slot < %s"
-    " GROUP BY u.credential_id, u.owner_id, c.is_primary, c.owner_kind, c.kind ORDER BY u.owner_id, u.credential_id"
+    " GROUP BY u.credential_id, u.owner_id, c.is_primary, c.owner_kind, c.owner_id, c.kind"
+    " ORDER BY u.owner_id, u.credential_id"
 )
-"""The subscriptions of other owners the caller used, each with the organizations of the sessions it served. `primary`
-is true for a person's own subscription of either program and false for every other one, also one an organization holds:
-the clients name a subscription of the workspace by its ID (ADR-703 section 6)."""
+"""The subscriptions of other owners the caller used, each with its owner at the use, which a transfer keeps
+(`orgowned.MIRRORS`), whether that owner holds it now, and the organizations of the sessions it served. `primary` is
+true for a person's own subscription of either program, while the owner at the use holds it, and false for every other
+one, also one an organization holds or held at the use: the clients name a subscription of the workspace by its ID
+(ADR-703 section 6)."""
 MAX_ANSWER = MAX_SUBSCRIPTIONS + SHARED_ANSWER + 1000
 """The most subscriptions one answer holds by its contract: every own record (`MAX_SUBSCRIPTIONS`), the workspace's
 up to the bound of the list (`shared.SHARED_ANSWER`, ADR-896) and 1000 others the caller used. Above it the answer is
@@ -538,16 +541,24 @@ def answer(
             if shared.id in listed
         ]
     foreign = connection.execute(FOREIGN, (caller, caller, slot_of(earliest), latest)).fetchall()
-    wanted += [
-        Wanted(record, owner, primary, kind) for record, owner, primary, kind, _orgs in foreign if record not in listed
-    ]
+    # each record once, since an entry holds the whole use of its record. The rows of a transferred one keep its former
+    # owners: one listed above is left out, and of several owners the one that holds it now is named, else the first.
+    known = {item.record for item in wanted}
+    others: dict[UUID, Wanted] = {}
+    served: dict[UUID, set[str]] = {}  # the organizations of its sessions, under whichever owner it served them
+    for record, owner, primary, kind, holds, orgs in foreign:
+        served.setdefault(record, set()).update(orgs)
+        if record not in known and (holds or record not in others):
+            others.pop(record, None)  # so that the entries stay in the order of their owners
+            others[record] = Wanted(record, owner, primary, kind)
+    wanted += others.values()
     # in no list before its measurement has an outcome (ADR-1892 section 6d); the listed ones were read by that rule
     waiting = outcomes.pending(connection, [item.record for item in wanted if item.record not in listed])
     wanted = _addressed(
         connection,
         caller,
         [item for item in wanted if item.record not in waiting],
-        {record: sorted(orgs) for record, _owner, _primary, _kind, orgs in foreign},
+        {record: sorted(orgs) for record, orgs in served.items()},
     )
     if narrow.subscription is not None:
         wanted = [item for item in wanted if item.record == narrow.subscription]

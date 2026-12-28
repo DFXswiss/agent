@@ -45,16 +45,17 @@ SERVED_MAX = 1000
 """The records listed per session, the latest use first (the contract's bound; a session is served by the few records
 that may serve it, so the cut is a guard, never expected; `unattributed_tokens` counts every record)."""
 SERVED = (
-    "SELECT u.session_id, u.credential_id, u.owner_id, c.is_primary AND c.owner_kind = 'user', u.org_id, c.kind,"
-    " min(u.slot), max(u.slot), "
+    "SELECT u.session_id, u.credential_id, u.owner_id,"
+    " c.is_primary AND c.owner_kind = 'user' AND c.owner_id = u.owner_id, u.org_id, c.kind, min(u.slot), max(u.slot), "
     + ", ".join(f"sum(u.{name})" for name in COUNTS)
     + " FROM hub.subscription_usage u JOIN hub.credential c ON c.id = u.credential_id"
     " WHERE u.session_id = ANY(%s) GROUP BY u.session_id, u.credential_id, u.owner_id, c.is_primary,"
-    " c.owner_kind, u.org_id, c.kind"
+    " c.owner_kind, c.owner_id, u.org_id, c.kind"
 )
 """The records that served each session with their sums; `org_id` is the session's organization (one per session, so
 the grouping by it splits no record), and `kind` the record's own. `primary` is true for a person's own subscription of
-either program and false for every one an organization holds, as in the use per person (`usage.FOREIGN`)."""
+either program, while the owner at the use holds it, and false for every one an organization holds or held then, as in
+the use per person (`usage.FOREIGN`)."""
 
 
 def figures(values: tuple[Any, ...]) -> dict[str, int]:
