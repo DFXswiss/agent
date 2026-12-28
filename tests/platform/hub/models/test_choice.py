@@ -219,7 +219,7 @@ def test_a_member_without_an_own_record_may_choose_the_organizations_subscriptio
 ) -> None:
     """ADR-1882 as amended on 2026-12-21: the organization's subscription of the second program serves every session of
     the organization, so a member without an own record of the family sees its models selectable on the subscription
-    kind (`choice._family_access` with `access.org_record`); the API key stays the member's own. Another organization's
+    kind (`choice._family_access` with `shared.org_records`); the API key stays the member's own. Another organization's
     record makes nothing selectable here."""
     model = next(item.model_id for item in programs.FAMILY_MODELS["openai"])
     other = new_id()

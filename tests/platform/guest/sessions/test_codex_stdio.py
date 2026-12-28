@@ -32,6 +32,12 @@ THREAD = "thread-1"
 TURN_1 = "turn-1"
 TURN_2 = "turn-2"
 CONFIG = ThreadConfig(model_id="gpt-safe", workspace="/srv/sessions/example/work")
+INITIALIZE = {
+    "clientInfo": {"name": CLIENT_NAME, "version": CLIENT_VERSION},
+    "capabilities": {"experimentalApi": True},
+}
+"""What the guest announces: itself, and the capability the session's terminal client needs on the connection it reads
+(`agent_guest.codex_terminal`)."""
 
 
 def encoded(value: object) -> bytes:
@@ -186,11 +192,7 @@ def test_two_sequential_prompts_share_one_thread_and_stream_ordered_normalized_o
 
     messages = transport.messages()
     assert messages[:2] == [
-        {
-            "id": 1,
-            "method": "initialize",
-            "params": {"clientInfo": {"name": CLIENT_NAME, "version": CLIENT_VERSION}},
-        },
+        {"id": 1, "method": "initialize", "params": INITIALIZE},
         {"method": "initialized"},
     ]
     assert {
@@ -322,21 +324,21 @@ def test_a_resume_sends_exactly_the_messages_the_pinned_version_accepts() -> Non
     """The owner's decision of 2026-12-14 (ADR-1027): a resumed or restored session of the second program continues
     its thread (`thread/resume`) with the same fixed provider, approvals, sandbox, model and instructions as a new
     thread - never under those its rollout recorded - and never starts a new one. Review 2 of #1072, probe of 0.166.0:
-    the pinned version refuses `thread/resume` with `path` ("requires experimentalApi capability") unless `initialize`
-    announces that experimental API, and finds the rollout by the thread ID alone; so `initialize` names only the
-    client and the resume only the thread - the exact messages are pinned here."""
+    the pinned version finds the rollout by the thread ID alone, so the resume names only the thread, never a `path` -
+    the exact messages are pinned here."""
     config = ThreadConfig(CONFIG.model_id, CONFIG.workspace, "fixed harness", resume_thread_id=THREAD)
     transport = FakeTransport(opening())
     session = CodexStdioSession(transport, config)
     assert session.start().thread_id == THREAD
     assert transport.messages() == [
-        {"id": 1, "method": "initialize", "params": {"clientInfo": {"name": CLIENT_NAME, "version": CLIENT_VERSION}}},
+        {"id": 1, "method": "initialize", "params": INITIALIZE},
         {"method": "initialized"},
         {
             "id": 2,
             "method": "thread/resume",
             "params": {
                 "threadId": THREAD,
+                "excludeTurns": True,  # a conversation of any length can be resumed
                 "modelProvider": MODEL_PROVIDER,
                 "cwd": CONFIG.workspace,
                 "approvalPolicy": APPROVAL_POLICY,
@@ -346,6 +348,114 @@ def test_a_resume_sends_exactly_the_messages_the_pinned_version_accepts() -> Non
             },
         },
     ]
+
+
+def test_the_session_keeps_what_its_terminal_shows() -> None:
+    """The answers the terminal client gets for its own `initialize` and its first `thread/resume`, and whether the
+    program can read the conversation back: only once it had a turn."""
+    transport = FakeTransport([*opening(), response(3, {"turn": {"id": TURN_1}}), completed(THREAD, TURN_1)])
+    session = opened(transport)
+    assert session.initialized == {"capabilities": {}}
+    assert (session.recorded, session.opened) == (False, {"thread": {"id": THREAD}})
+    accepted: list[dict[str, Any]] = []
+    assert session.turn("prompt-1", "first", on_started=accepted.append).failure is None
+    assert accepted == [{"turn": {"id": TURN_1}}]
+    assert session.recorded
+    resumed = ThreadConfig(CONFIG.model_id, CONFIG.workspace, resume_thread_id=THREAD)
+    assert opened(FakeTransport(opening()), config=resumed).recorded
+
+
+def test_a_new_conversation_keeps_the_fixed_selections_and_takes_the_next_prompt() -> None:
+    transport = FakeTransport(
+        [
+            *opening(),
+            response(3, {"turn": {"id": TURN_1}}),
+            completed(THREAD, TURN_1),
+            response(4, {"thread": {"id": "thread-2"}}),
+            response(5, {"turn": {"id": TURN_2}}),
+            completed("thread-2", TURN_2),
+        ]
+    )
+    session = opened(transport)
+    assert session.turn("prompt-1", "first").failure is None
+    assert session.renew().thread_id == "thread-2"
+    assert not session.recorded
+    assert session.opened == {"thread": {"id": "thread-2"}}
+    first, second = [message for message in transport.messages() if message["method"] == "thread/start"]
+    assert first["params"] == second["params"]
+    assert session.turn("prompt-2", "second").thread_id == "thread-2"
+
+
+def test_a_new_conversation_needs_a_live_one_and_ends_the_exchange_when_it_fails() -> None:
+    assert code(CodexStdioSession(FakeTransport(), CONFIG).renew().failure) == FailureCode.NOT_STARTED
+    refused = FakeTransport([*opening(), encoded({"id": 3, "error": {"code": -1}})])
+    session = opened(refused)
+    assert code(session.renew().failure) == FailureCode.RESPONSE_FAILED
+    assert refused.closed == 1
+    assert code(session.renew().failure) == FailureCode.RESPONSE_FAILED  # closed: the same failure again
+    unsent = FakeTransport(opening(), fail_write_at={4})
+    assert opened(unsent).renew().failure is not None
+
+
+def began(turn_id: object = TURN_1, thread_id: str = THREAD) -> bytes:
+    return encoded({"method": "turn/started", "params": {"threadId": thread_id, "turn": {"id": turn_id}}})
+
+
+@pytest.mark.parametrize(
+    "messages",
+    [
+        [response(3, {}), began(), completed(THREAD, TURN_1)],
+        [began(), response(3, {}), completed(THREAD, TURN_1)],  # the program may name the turn before its answer
+        [
+            response(3, {}),
+            encoded({"method": "turn/started", "params": []}),
+            encoded({"method": "turn/started", "params": {"threadId": THREAD, "turn": []}}),
+            began(7),
+            began("other", "thread-2"),
+            began(),
+            completed(THREAD, TURN_1),
+        ],
+    ],
+    ids=["after", "before", "stray"],
+)
+def test_a_compaction_is_a_turn_of_its_own(messages: list[bytes]) -> None:
+    transport = FakeTransport([*opening(), *messages])
+    session = opened(transport)
+    accepted: list[dict[str, Any]] = []
+    result = session.compact("compact-1", accepted.append)
+    assert (result.failure, result.turn_id, accepted) == (None, TURN_1, [{}])
+    assert transport.messages()[-1] == {"id": 3, "method": "thread/compact/start", "params": {"threadId": THREAD}}
+
+
+def test_a_refused_compaction_leaves_the_conversation() -> None:
+    transport = FakeTransport(
+        [
+            *opening(),
+            encoded({"id": 3, "error": {"code": -1}}),
+            response(4, {"turn": {"id": TURN_1}}),
+            completed(THREAD, TURN_1),
+        ]
+    )
+    session = opened(transport)
+    assert code(session.compact("compact-1").failure) == FailureCode.RESPONSE_FAILED
+    assert transport.closed == 0
+    assert session.turn("prompt-1", "next").failure is None
+
+
+def test_a_compaction_that_breaks_ends_the_exchange(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert code(CodexStdioSession(FakeTransport(), CONFIG).compact("c").failure) == FailureCode.NOT_STARTED
+    unsent = opened(FakeTransport(opening(), fail_write_at={4}))
+    first = code(unsent.compact("c").failure)
+    assert first is not None
+    assert code(unsent.compact("d").failure) == first  # closed
+    silent = FakeTransport([*opening(), response(3, {})])
+    assert opened(silent).compact("c").failure is not None
+    assert silent.closed == 1
+    asking = FakeTransport([*opening(), response(3, {}), encoded({"id": 9, "method": "ask"})], fail_write_at={5})
+    assert opened(asking).compact("c").failure is not None
+    flooded = opened(FakeTransport([*opening(), response(3, {}), b"{}\n", b"{}\n"]))
+    monkeypatch.setattr(codex, "MAX_MESSAGES", 2)
+    assert code(flooded.compact("c").failure) == FailureCode.MESSAGE_LIMIT
 
 
 def test_a_resume_answered_with_another_thread_fails_closed() -> None:

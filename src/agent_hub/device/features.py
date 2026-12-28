@@ -370,6 +370,11 @@ so it needs no `events` hint of a kind it does not consume (ADR-1191): the hub l
 connection that announced it, read from the socket in memory (`agent_hub.stream.service`, `UNCONSUMED` of
 `agent_hub.stream.publish`); every other runner still gets them. The name sorts after every other token but
 `work.placed`, so a hub of an older, smaller `MAX_FEATURES` cuts these two before any other."""
+PROGRAM_SESSIONS = "program.sessions"
+"""The runner runs the session types of the second agent program that need more of it than the program's runtime
+(`agent_hub.agents.session_types`): a window of the agent tool only in a VM whose guest holds the entry's
+`guest_change`, and the hosted orchestrator on a record of an organization of its owner. The hub places such a session
+only on a device that announced it (`agent_hub.scheduler.load.with_type`)."""
 LOKI_PENDING = "loki.pending"
 """The runner takes `{outcome: "pending"}` as the answer of `POST /v1/device/loki/query` and asks again with the same
 body (ADR-1191 section 4, contracts/changes/LOKI-PENDING.md): the hub then runs the query after the request
@@ -387,7 +392,7 @@ of ADR-1774): the entry of `sessions` carries `child_prompts` without `parent_el
 child over as one its session requested (`agent_runner.subagents.remote.BESIDE`). With it the parent's device is
 a candidate of a waiting child like every other one (`agent_hub.sessions.child_retry.taking`); a device without it
 refuses such a child (`subagent_not_requested`), so the hub places none there."""
-MAX_FEATURES = 68
+MAX_FEATURES = 72
 """Room for every token a runner announces (its history: 44 with `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
 `review.once`, ADR-1145, `capacity.move`, ADR-1284, `login.program`, `vm.cpus`, ADR-1085, `mac.booking`, ADR-1106,
@@ -475,13 +480,20 @@ largest valid announcement is 62 tokens and 64 still leaves room for two. The to
 or 48 cuts it beside the tokens it cut before, only of a fully configured central executor: until that hub is updated it
 places no work VM from or to that device.
 
-68 since `model.own_records` and `model.program_personal` (ADR-1882 as amended on 2026-12-27) and
-`subscriptions.addresses` (ADR-1892 section 6e, contracts/changes/SUBSCRIPTION-ADDRESS-REQUIRED.md):
-`agent_runner.sync.ws.FEATURES` holds 48, so the largest valid announcement is 65 tokens, one more than the former
-bound of 64; 68 leaves room for three, at most 2,243 bytes of header value, and `devices[].features` of
-`GET /v1/me/devices` takes as many (`maxItems` 68). A hub of 64 cuts `work.placed` and one of 60, 56, 52 or 48 the last
-tokens in sorted order, only of a fully configured central executor
-(`tests/platform/hub/device/test_features.py` names them)."""
+Since `program.sessions` (ADR-544, contracts/changes/SECOND-PROGRAM-TERMINAL.md) `agent_runner.sync.ws.FEATURES` holds
+46, so the largest valid announcement is 63 tokens and 64 leaves room for one. The token sorts in the middle and stays;
+a hub of 60, 56, 52 or 48 cuts one more token for it, `vnc`, `terminal`, `subscriptions` and `run.placed`.
+
+72 (contracts/changes/AGENT-FEATURES-BOUND.md): several features come at the same time, each with its own change, and 64
+has no room for all of them on a fully configured central executor. The bound leaves room beyond those, as every raise
+before did; a feature that fits needs no change here. At most 2,375 bytes of header value, and `devices[].features` of
+`GET /v1/me/devices` takes as many (`maxItems` 72). A hub that is still on a smaller bound keeps the first sorted tokens
+and cuts the last ones, `work.placed` first (`tests/platform/hub/device/test_features.py` names them in their order).
+
+Since `model.own_records` and `model.program_personal` (ADR-1882 as amended on 2026-12-27) and
+`subscriptions.addresses` (ADR-1892 section 6e, contracts/changes/SUBSCRIPTION-ADDRESS-REQUIRED.md)
+`agent_runner.sync.ws.FEATURES` holds 49, so the largest valid announcement is 66 tokens and 72 leaves room for six. A
+hub of 64 cuts `wait.self_pull` and `work.placed`, only of a fully configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

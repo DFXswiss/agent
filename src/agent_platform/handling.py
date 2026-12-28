@@ -67,7 +67,7 @@ CONFLICTS = ("running", "started", "closed")
 APPLIES = {
     "orchestrator_model": (
         "the model a new task handled by an orchestrator session prefers when no model is chosen for it and its"
-        " workgroup's default agent names none; an orchestrator session always runs Claude Code"
+        " workgroup's default agent names none; only where the task's agent runs this model"
     ),
     "executor_model": (
         "the model a subagent of a task handled by an orchestrator session prefers when its request names no model,"

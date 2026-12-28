@@ -17,7 +17,7 @@ REFERENCE = "$ref"
 TEXTS = frozenset({"description", "$comment", "title", "examples"})
 FORMS = {
     1: "e57c2a1678aab01824513f225e06b6641b22fb0966a00dff962fb7c5eab2b393",
-    2: "252cb81320ddce8b0d04cea898d9e8bf68afb92275eaecd5b24d5e8a1f50b886",
+    2: "bf63c21a78262a14d0a346a68acbba4619aff6a7625c628c66d3b00487954541",
 }
 """The form -> the digest of the contract's fields and of every definition they name, without the texts."""
 

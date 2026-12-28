@@ -361,9 +361,20 @@ class SubscriptionPoller:
         known = self.refs.get(owner)
         return known[1] if known is not None and known[0] == version and account.api(self.desired) else None
 
+    async def _login(self, owner: str) -> tuple[str, int] | None:
+        """The ID and the version of the owner's cached record."""
+        async with store_session(self.context.pool) as conn:
+            current = await cache.cached(conn, owner, KIND)
+        return None if current is None else (str(current[1]["header"]["id"]), current[0])
+
     async def answer(self, owner: str, state: OwnerState, response: httpx.Response, now: float, version: int) -> None:
         """Act on the endpoint's answer (module docstring); `version` is the record version whose token was sent."""
         status = response.status_code
+        # an answer for a login that was replaced meanwhile says nothing about the one in its place, which the next tick
+        # reads at once; the wait a `429` demands holds for that one too
+        if status != 429 and await self._login(owner) != (self.ids.get(owner), version):
+            self.line(f"answer_dropped owner={owner} status={status}")
+            return
         if status in (401, 403):
             await self.refused(owner, state, status, now, version=version)
             return
@@ -402,6 +413,8 @@ class SubscriptionPoller:
     async def refused(self, owner: str, state: OwnerState, status: int, now: float, *, version: int) -> None:
         """The endpoint refused the token (`401`) or its reading (`403`; module docstring, "need" and "renewal")."""
         found = await self.renewable(owner, version) if status == 401 else None
+        if found is not None and found[0].id != self.ids.get(owner):
+            return  # replaced since `answer` compared them: the `401` was for the former record
         if found is not None and not await self.renewals().refused(found[0], now):
             item = found[0]
             if await self.renewals().renew(item, now, force=True):

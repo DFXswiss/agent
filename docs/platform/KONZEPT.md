@@ -1976,6 +1976,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die VMs sind nicht direkt erreichbar; der Hub und das Gerät leiten nur die verschlüsselten Bytes der
   SSH-Verbindung weiter (SSH ist die Ende-zu-Ende-Verschlüsselung), speichern nichts davon und sehen weder Bildschirm
   noch Tasten.
+  Dasselbe gilt für eine Session des zweiten Agentenprogramms ([E-81](#e-81)): ihre Pane zeigt dessen eigenen Terminal-Client, verbunden mit derselben Session ([ADR-544](adr/544-window-ssh-tmux-attach.md), Abschnitt „Both agent programs“, Pull Request #3390).
 - **Wortlaut:** Hintergrund: Der Auftraggeber arbeitete mit Claude Code auf einem entfernten Mac über ein Skript von
   rund 97 Zeilen (Doppelklick, SSH, `tmux new -A`, das echte Claude-Code-TUI lokal, alles läuft entfernt); es
   funktionierte sofort.
@@ -3908,8 +3909,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [ADR-641](adr/641-choose-the-model-of-every-task.md) (Modell der Aufgabe) auf.
 - **Umsetzung:** hinter dem Feature-Schalter `task_handling` ([ADR-906](adr/906-work-management.md) §11, `src/agent_hub/features.json`).
   Mit den Agentenprogrammen von [E-81](#e-81) (Entscheide des Auftraggebers vom 2026-12-13, ADR-1012 §7): die
-  Standardkombination der Arbeitsgruppe mit Modell geht dem Modell der Rolle vor; die Orchestrator-Session läuft immer
-  mit dem ersten Programm (Claude Code); ein Modell der Rolle gilt nur, wenn die Kombination des Tasks es zulässt.
+  Standardkombination der Arbeitsgruppe mit Modell geht dem Modell der Rolle vor; die Orchestrator-Session läuft
+  mit dem ersten und dem zweiten Programm (Pull Request #3390); ein Modell der Rolle gilt nur, wenn die Kombination des Tasks es zulässt.
 
 <a id="e-83"></a>
 

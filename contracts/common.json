@@ -842,7 +842,7 @@
             "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$"
           },
           "uniqueItems": true,
-          "maxItems": 68
+          "maxItems": 72
         },
         "missing": {
           "type": "array",
@@ -851,7 +851,7 @@
             "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$"
           },
           "uniqueItems": true,
-          "maxItems": 136
+          "maxItems": 144
         }
       },
       "required": [

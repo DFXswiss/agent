@@ -7,6 +7,7 @@ session with the title of each task the user reads, and narrows to one session o
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -159,19 +160,64 @@ def test_a_served_subscription_the_user_gave_away_is_a_shared_one_named_by_the_a
     assert (mine["own"], mine["owner_id"]) == (True, account.id)
 
 
-@pytest.mark.parametrize("provider", ["claude", "openai"])
-def test_a_served_login_the_hub_marks_for_a_form_without_an_id_stays_the_own_one(
-    tool: Tool, hub: HubFake, account: User, provider: str
-) -> None:
-    """`primary` is true only for the record a form without an ID means, and only while the owner at the use holds it,
-    so it is the user's own one although the list does not hold it."""
-    session = add_session(hub, new_task(tool, default_wg(hub, account)))
-    entry = _served(uuid7(), account.id, 0.5, primary=True, provider=provider)
-    sessions_of(hub).served[session] = _block("subscription", _now(entry), entry)
+def _both_views(tool: Tool, hub: HubFake, account: User, make: Callable[[str], Json]) -> tuple[str, list[Json]]:
+    """The organization of a new session that the entry `make(organization)` served, and the entry as `session show`
+    (in use now, and served) and `task usage` (the same) show it."""
+    task = new_task(tool, default_wg(hub, account))
+    session = add_session(hub, task)
+    org = str(sessions_of(hub).rows[session]["org_id"])
+    entry = make(org)
+    block = _block("subscription", _now(entry), entry)
+    sessions_of(hub).served[session] = block
+    consumption(hub).answers[task] = {**empty(task), "sessions": [_session_row(session, block)]}
     code, shown = tool.run("session", "show", "--session", session)
     assert code == 0, shown
-    for item in (shown["subscriptions"]["now"], *shown["subscriptions"]["served"]):
+    code, usage = tool.run("task", "usage", "--task", task)
+    assert code == 0, usage
+    found = [shown["subscriptions"], usage["sessions"][0]["subscriptions"]]
+    return org, [item for view in found for item in (view["now"], *view["served"])]
+
+
+@pytest.mark.parametrize("held", ["person", "organization"])
+@pytest.mark.parametrize("provider", ["claude", "openai"])
+def test_a_served_address_that_does_not_open_names_nobody_who_held_the_subscription(
+    tool: Tool, hub: HubFake, account: User, provider: str, held: str
+) -> None:
+    """The title is the ID of the record alone, whoever held it at the use: the tool hides that owner."""
+    record, person = uuid7(), uuid7()
+
+    def entry(org: str) -> Json:
+        served = _served(record, person if held == "person" else org, 0.5, provider=provider)
+        return {**served, "address": _sealed_for(tool, org, uuid7(), "seat@example.com")}  # for another record
+
+    _org, items = _both_views(tool, hub, account, entry)
+    assert len(items) == 4
+    for item in items:
+        assert item["title"] == record
+        assert person not in json.dumps(item)
+        assert "owner_id" not in item
+
+
+@pytest.mark.parametrize("address", ["none", "stored"])
+@pytest.mark.parametrize("provider", ["claude", "openai"])
+def test_a_served_login_the_hub_marks_for_a_form_without_an_id_stays_the_own_one(
+    tool: Tool, hub: HubFake, account: User, provider: str, address: str
+) -> None:
+    """`primary` is true only for the record a form without an ID means, and only while the owner at the use holds it,
+    so it is the user's own one although the list does not hold it; its title is the address its entry carries, else its
+    ID."""
+    record = uuid7()
+
+    def entry(org: str) -> Json:
+        served = _served(record, account.id, 0.5, primary=True, provider=provider)
+        carried = {"address": _sealed_for(tool, org, record, "mine@example.com")} if address == "stored" else {}
+        return {**served, **carried}
+
+    _org, items = _both_views(tool, hub, account, entry)
+    assert len(items) == 4
+    for item in items:
         assert (item["own"], item["owner_id"]) == (True, account.id)
+        assert item["title"] == ("mine@example.com" if address == "stored" else record)
 
 
 @pytest.mark.parametrize("workspace", [True, False])

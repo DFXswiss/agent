@@ -310,7 +310,12 @@ This amendment follows that rule for the organization's record of the second pro
    A reading of the organization's family key is applied to the record's key as well (`models.outbox.quota_read`): it ends a block of the record's current version and decides again for the record's sessions, as for every record of the organization.
    Such a session is held by urgency like one of the first program, by the figure of the second program's subscriptions of the organization ([ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md), amendment of 2026-12-27).
    Its row of the decision log names the source `shared` and the record's ID in `chosen`, so it is a moment the organization's subscriptions served (`notifications.rules._SERVED`, the partial index `access_decision_served`) and ends an outage, which counts the subscriptions of both programs ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 6).
-   A record the runner of the session's device refused is a candidate of the decision log with the reason `runner_refused`, also when it is the organization's only one: a start that ends without an access for a reason of the device counts for that device, and the next attempt goes to another one, as for the first program (`agent_hub.scheduler.health.DEVICE_ACCESS`).
+   A record the runner of the session's device refused is a candidate of the decision log with the reason `runner_refused`, also when it is the organization's only one.
+   One that is also blocked or used up is logged and treated as that and counts for no device, as for the first program (`agent_hub.models.access._unbarred`).
+   With nothing else a main session waits for a used-up record, and for one that is blocked or refused by the runner it gets only the time to look again (`limits.PROBE`) and fails at its start with `model_access_unavailable`, as for the first program.
+   The start counts for that device only when the session never worked and failed with `model_access_unavailable` or `combination_unavailable`, its newest decision there named no access and held no eligible subscription, and the refusal was `missing`, `unreadable` or `record_invalid` (`agent_hub.scheduler.health.DEVICE_ACCESS`).
+   The hub's next attempt, which only the newest main session of a task gets (ADR-371), avoids the device while another one is eligible.
+   A subagent without another access gets a wait with `model_quota_exhausted`: that start does not count and gets no next attempt; only when its runner gives up at the third refused order does it fail with `model_access_unavailable`, which counts under the same conditions.
 4. **The runner and the central executor.**
    Only the relay form (05-runner.md section 10.2a) carries such an order out: the session's runner opens nothing and provisions the relay form with the label `subscription` (`model.ordered._relay`, `label_of`),
    and the central executor opens the record like the organization's first-program subscriptions (`relay.resolver.ExecutorResolver._organization`): only while it holds `OCK` and only with exactly the ordered ID, else `unreadable`, never another record and never the owner's own.
@@ -995,7 +1000,7 @@ What the mark meant became one of three things: an explicit use, a rule for form
 - A login goes only to a device that announced `subscriptions.addresses` ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6e), whichever program and record it is for.
   So what this list says of a device without `model.own_records` or `model.program_records` holds for a device that stores the address and lacks that feature; any other older device gets no login.
 - A runner announces `model.own_records`, `model.program_personal` and `subscriptions.addresses` side by side, each for what it alone says.
-  The largest announcement is then 65 tokens, so the hub reads up to 68 (`MAX_FEATURES`; 64 before) and a header value of at most 2,243 bytes.
+  The largest announcement is then 66 tokens, which fit the hub's 72 (`MAX_FEATURES`, contracts/changes/AGENT-FEATURES-BOUND.md).
 - An older runner also refuses an own order for a body with a name, note or use, whatever `own_sessions` says.
 - A page or tool from before this change refuses a body with `own_sessions` as unknown and shows the record as not verifiable until it is reloaded or updated; it neither changes nor loses the record.
 - An older client sends `use` without `own`, which changes nothing about the own use.

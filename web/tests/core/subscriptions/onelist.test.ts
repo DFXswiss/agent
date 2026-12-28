@@ -105,8 +105,9 @@ describe("the user's own list", () => {
         FIRST,
       ],
       own_addresses: [],
+      older: true,
     });
-    expect(await ownList(hub(routes).context)).toEqual(routes[OWN]);
+    expect(await ownList(hub(routes).context)).toEqual({ ...routes[OWN], older: true });
     // a malformed answer is passed on as it is, for its reader to refuse
     for (const wrong of [null, { subscriptions: 'x' }]) {
       const { context, targets } = hub({ [OWN]: wrong });

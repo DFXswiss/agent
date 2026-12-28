@@ -106,3 +106,10 @@ It replaces the event kind `subscription.address` of the first amendment (sectio
 - A clear (a login, the deletion of a record, the creation of one under a retired ID) also ends a row `absent`, so a record created again under the same ID and version is due again; a row a login already cleared is not cleared again.
 - Hub migration `20261224090137_subscription_address_head` adds `record_version`, the reason `absent` and the projection `hub.subscription_address_head`, which every read of the current addresses and the clear of a login probe by its primary key.
 - Migration `20261223200000_subscription_address` is unchanged.
+
+## Follow-up of pull request 3617
+
+- `missing` of a served subscription of a session goes by the present holder of the record, not by `owner_id`, the owner at the use.
+- `outside` therefore also names one that another organization or a person outside holds now; the answer never names that holder.
+- Only the description of `subscription_address` changes: no field, no new reason, no fixture.
+- `missing` and its reasons end with pull request 3327 (`PR-3327.md`): a subscription without a stored address is in no answer, whoever holds it now.

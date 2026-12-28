@@ -321,6 +321,24 @@ class FurtherPoller:
         if known.failed is not None:
             self.failed.setdefault(item.id, known.failed)
 
+    async def own_login(self, item: subscriptions.Subscription, now: float) -> str:
+        """The platform's own login of the record, started in the round of `now`; its outcome. A failure is kept before
+        the task ends, so a restart before the next round (`harvest`) starts no second login: its next try counts from
+        the end of this one."""
+        clock = asyncio.get_running_loop().time
+        began = clock()
+        try:
+            outcome = str(await self.login(self.context, item))
+        except Exception:
+            outcome = unattended.LOGIN_FAILED
+        if outcome != unattended.RENEWED:
+            retry_at = now + clock() - began + RETRY_S.get(outcome, RETRY_S[unattended.LOGIN_FAILED])
+            try:
+                await refusals.own_login_failed(self.context, item.id, item.version, outcome, retry_at)
+            except Exception as exc:  # the next round writes it again, with the same blocker
+                self.line(f"own_login_not_kept id={item.id} error={type(exc).__name__}")
+        return outcome
+
     async def harvest(self, item: subscriptions.Subscription, now: float) -> None:
         """The outcome of the record's own login once it ended: renewed (measured with the new version) or the
         blocker of the version it started for; either way the record is measured again at once, or once the wait after
@@ -380,7 +398,7 @@ class FurtherPoller:
         if wanted is not None and wanted.blocker != "mailbox_missing" and item.id not in self.logins:
             known = self.failed.get(item.id)
             if known is None or known[0] != item.version or now >= known[2]:
-                task = asyncio.create_task(self.login(self.context, item))
+                task = asyncio.create_task(self.own_login(item, now))
                 self.logins[item.id] = (item.version, task)
         if found.token:
             return

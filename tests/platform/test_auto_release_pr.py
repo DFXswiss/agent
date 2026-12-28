@@ -28,19 +28,23 @@ pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
 FAKE_GH = r"""#!/usr/bin/env bash
 # The part of the gh CLI the step uses: `pr list --base B --head H ... --jq ...` answers the number of open release pull
 # requests of the pair, `pr create ... --base B --head H ...` records the call, opens one and prints its address with
-# the next number; FAKE_CREATE=race opens it and fails (a parallel run was first), FAKE_CREATE=fail only fails,
-# FAKE_CREATE=nonumber prints an address without a number. `workflow run ...` records the dispatch with its arguments;
-# FAKE_DISPATCH=fail fails it.
+# the next number, and records a pair opened as a draft in `drafts`; FAKE_CREATE=race opens it and fails (a parallel
+# run was first), FAKE_CREATE=fail only fails, FAKE_CREATE=nonumber
+# prints an address without a number. `workflow run ...` records the dispatch with its arguments; FAKE_DISPATCH=fail
+# fails it, FAKE_DISPATCH=<file> only the dispatch of that workflow.
 set -euo pipefail
 cmd="$1 $2"; shift 2
 if [ "$cmd" = "workflow run" ]; then
   echo "$*" >> "$FAKE_STATE/dispatched"
-  if [ "${FAKE_DISPATCH:-ok}" = fail ]; then echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; fi
+  case "${FAKE_DISPATCH:-ok}" in
+    fail | "$1") echo "HTTP 403: Resource not accessible by integration" >&2; exit 1 ;;
+  esac
   exit 0
 fi
-base=""; head=""
+base=""; head=""; draft=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --draft) draft=yes; shift ;;
     --base) base="$2"; shift 2 ;;
     --head) head="$2"; shift 2 ;;
     *) shift ;;
@@ -51,6 +55,7 @@ case "$cmd" in
   "pr list") if [ -f "$open" ]; then echo 1; else echo 0; fi ;;
   "pr create")
     echo "$head->$base" >> "$FAKE_STATE/created"
+    if [ -n "$draft" ]; then echo "$head->$base" >> "$FAKE_STATE/drafts"; fi
     number=$(( $(wc -l < "$FAKE_STATE/created") + 40 ))
     case "${FAKE_CREATE:-ok}" in
       ok) touch "$open"; echo "https://github.com/x/y/pull/$number" ;;
@@ -197,6 +202,13 @@ def dispatched(state: Path) -> list[str]:
 
 
 SOURCE = "platform-release-source.yml"
+GATE = "platform-release-gate.yml"
+
+
+def into_main(number: int) -> list[str]:
+    """What the run dispatches for the release pull request staging -> main it opened: the release source check and the
+    release gate, whose status holds the merge."""
+    return [f"{workflow} --ref staging -f pr={number}" for workflow in (SOURCE, GATE)]
 
 
 def test_the_job_needs_no_checkout_and_each_branch_has_its_own_group() -> None:
@@ -223,8 +235,11 @@ def test_it_opens_both_missing_release_pull_requests_from_the_commit_graph_only(
     code, out, state = run(tmp_path, origin, origin.tip("develop"))
     assert code == 0, out
     assert created(state) == ["develop->staging", "staging->main"]
-    # each opened pull request gets its release source check on its head branch at once (ADR-943, addendum)
-    assert dispatched(state) == [f"{SOURCE} --ref develop -f pr=41", f"{SOURCE} --ref staging -f pr=42"]
+    # each opened pull request gets its release source check on its head branch at once (ADR-943, addendum), and the one
+    # into main its release gate, so no person has to approve the run GitHub holds (ADR-1821)
+    assert dispatched(state) == [f"{SOURCE} --ref develop -f pr=41", *into_main(42)]
+    # the one approval of a release merges it, and GitHub merges no draft
+    assert (state / "drafts").read_text(encoding="utf-8").split() == ["develop->staging"]
     assert "develop -> staging: opened https://github.com/x/y/pull/41" in out
     # treeless: the fetch brought commits only, the trees of the tips are still missing in the work directory
     missing = git(tmp_path / "workspace", "rev-list", "--objects", "--missing=print", "origin/main")
@@ -238,7 +253,7 @@ def test_an_open_release_pull_request_is_kept(tmp_path: Path) -> None:
     assert "develop -> staging: the release pull request is open" in out
     assert created(state) == ["staging->main"]
     # the open one got its check when it was opened, and its newer commits start their own runs
-    assert dispatched(state) == [f"{SOURCE} --ref staging -f pr=41"]
+    assert dispatched(state) == into_main(41)
 
 
 def test_nothing_to_release_and_a_missing_branch_open_nothing(tmp_path: Path) -> None:
@@ -281,10 +296,23 @@ def test_a_failed_dispatch_fails_the_run_after_the_other_pair(tmp_path: Path) ->
     code, out, state = run(tmp_path, origin, origin.tip("develop"), dispatch="fail")
     assert code == 1, out
     assert created(state) == ["develop->staging", "staging->main"]
-    assert dispatched(state) == [f"{SOURCE} --ref develop -f pr=41", f"{SOURCE} --ref staging -f pr=42"]
+    assert dispatched(state) == [f"{SOURCE} --ref develop -f pr=41", *into_main(42)]
     assert "::error::develop -> staging: the release source check of #41 could not be started" in out
     assert "Run workflow on develop with pr 41" in out
-    assert "::error::The release step failed for: develop->staging staging->main" in out
+    # both checks of staging -> main failed to start, and the pair is named once
+    assert "::error::The release step failed for: develop->staging staging->main (see above)" in out
+
+
+def test_a_failed_dispatch_of_the_release_gate_alone_fails_the_run(tmp_path: Path) -> None:
+    """Without its run the status `release gate` is missing, which holds the release: the run names the start by
+    hand."""
+    origin = released(tmp_path)
+    code, out, state = run(tmp_path, origin, origin.tip("develop"), dispatch=GATE)
+    assert code == 1, out
+    assert dispatched(state) == [f"{SOURCE} --ref develop -f pr=41", *into_main(42)]
+    assert "::error::staging -> main: the release gate of #42 could not be started" in out
+    assert "Actions -> release gate -> Run workflow on staging with pr 42" in out
+    assert "::error::The release step failed for: staging->main (see above)" in out
 
 
 def test_an_address_without_a_number_dispatches_nothing_and_fails_the_run(tmp_path: Path) -> None:
@@ -327,7 +355,8 @@ def test_the_ancestry_script_comes_from_the_pushed_commit(tmp_path: Path) -> Non
 STATUS_GH = """#!/usr/bin/env python3
 # `gh api` as the step uses it, on the statuses of each commit in FAKE_STATE ({sha: [status, newest first]}). FAKE_RACE
 # names the call after which the light run posts `success`: `read` or `post`, the first one. FAKE_FAIL fails every
-# `read`, `post` or `tip`.
+# `read`, `post` or `tip`; with `lost` GitHub stores the second post, the light run posts `success` of its next run
+# before it, and the answer to the post is lost.
 import json, os, sys
 from pathlib import Path
 
@@ -355,11 +384,17 @@ def add(values):
 if kind == "post":
     fields = dict(a.split("=", 1) for a in args if "=" in a and not a.startswith("repos/"))
     assert fields["context"] == os.environ["CONTEXT"]
+    state["posts"] += 1
+    lost = os.environ["FAKE_FAIL"] == "lost" and state["posts"] == 2
+    if lost:
+        add(["success", "passed", "https://github.com/runs/3"])
     add([fields["state"], fields["description"], fields["target_url"]])
-    print(state["next"])
+    if lost:
+        path.write_text(json.dumps(state))
+        sys.exit(1)
 else:
     for one in own:
-        print(*one, sep="\\t")
+        print(*one[1:], sep="\\t")
 if os.environ["FAKE_RACE"] == kind and not state["raced"]:
     state["raced"] = True
     add(["success", "passed", "https://github.com/runs/2"])
@@ -380,6 +415,11 @@ PAGE = f"https://github.com/{REPO}/actions/workflows/platform-pr-check.yml"
 OPEN = ["pending", "no finished run of platform-pr-check for this commit yet", PAGE]
 
 
+def again(status: list[str]) -> list[str]:
+    """A light run's status as the step posts it again."""
+    return [*status[:2], f"{status[2]}#shown-again"]
+
+
 def run_open(
     tmp: Path, known: dict[str, list[list[str]]] | None = None, *, tip: str = HEAD, race: str = "", fail: str = ""
 ) -> tuple[int, dict[str, list[list[str]]], list[str], str]:
@@ -389,7 +429,7 @@ def run_open(
         (tmp / name).write_text(text, encoding="utf-8")
         (tmp / name).chmod(0o755)
     statuses = {sha: [[n, *one] for n, one in enumerate(found, start=1)] for sha, found in (known or {}).items()}
-    state = {"tip": tip, "next": 100, "raced": False, "statuses": statuses}
+    state = {"tip": tip, "next": 100, "posts": 0, "raced": False, "statuses": statuses}
     (tmp / "state").write_text(json.dumps(state), encoding="utf-8")
     env = {
         "PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}",
@@ -445,7 +485,19 @@ def test_a_result_that_comes_while_the_step_works_stays_on_top(
     if before and race == "post":  # nothing is posted over the open status, so the light run posts after the step
         assert after == {HEAD: before}
     else:
-        assert after[HEAD][0] == PASSED
+        assert after[HEAD][0] in (PASSED, again(PASSED))
+
+
+def test_a_repeated_status_whose_answer_was_lost_covers_no_newer_result(tmp_path: Path) -> None:
+    """Red before: GitHub stored the repeated status of run 2 above the result of run 3, its answer was lost, and the
+    step took its own post for the newest run."""
+    newest = ["success", "passed", "https://github.com/runs/3"]
+    code, after, _calls, out = run_open(tmp_path, race="read", fail="lost")
+    assert code == 0, out
+    assert after == {HEAD: [again(newest), again(PASSED), newest, OPEN, PASSED]}
+    # a later run of the step leaves it as it is
+    code, later, _calls, out = run_open(tmp_path, {HEAD: after[HEAD]})
+    assert (code, later) == (0, after), out
 
 
 def test_a_run_for_an_older_commit_opens_the_tip_of_develop_as_well(tmp_path: Path) -> None:
