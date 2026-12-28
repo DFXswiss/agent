@@ -1,5 +1,4 @@
-"""The central executor's pass of the image builds (ADR-538 section 4c; `agent_runner.central.buildrun`): the setting
-and the feature, the GitHub reads with the narrowed installation token, the registry of a rule and the reports."""
+"""The central executor's pass of the image builds (ADR-538 section 4c; `agent_runner.central.buildrun`): the feature, the GitHub reads with the narrowed installation token, the registry of a rule and the reports."""
 
 from __future__ import annotations
 
@@ -230,24 +229,13 @@ def test_an_external_rule_takes_its_credentials_from_the_socket_only(
         buildrun.socket_access(SimpleNamespace(config=SimpleNamespace()), EXTERNAL_RULE)
 
 
-def test_the_setting() -> None:
-    def raw(value: str) -> Any:
-        return lambda name: value if name == "CENTRAL_BUILDS" else ""
-
-    assert config._central_builds(raw(""), "platform") is False
-    assert config._central_builds(raw("on"), "platform") is True
-    assert config._central_builds(raw("on"), None) is True  # before enrollment the kind is not known yet
-    for value, kind in (("yes", "platform"), ("on", "org")):
-        with pytest.raises(RunnerError, match="CENTRAL_BUILDS"):
-            config._central_builds(raw(value), kind)
-
-
-def test_the_feature_needs_the_setting_and_the_channel(monkeypatch: pytest.MonkeyPatch) -> None:
-    context = SimpleNamespace(config=SimpleNamespace(central_builds=True))
+def test_the_feature_needs_the_channel_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No setting turns the builds on or off (the hub's switch `central_builds` does): the archive channel decides."""
+    context = SimpleNamespace(config=SimpleNamespace())
     assert not buildrun.configured(context)
+    assert builds.FEATURE not in ws.features(SimpleNamespace(config=None))
     monkeypatch.setattr(buildseams, "channel_ready", lambda context: True)
     assert buildrun.configured(context)
-    assert not buildrun.configured(SimpleNamespace(config=SimpleNamespace(central_builds=False)))
     monkeypatch.setattr(buildrun, "configured", lambda context: True)
     assert builds.FEATURE in ws.features(SimpleNamespace(config=None))
     assert builds.SOCKET_FEATURE not in ws.features(SimpleNamespace(config=None))  # no socket set
@@ -255,7 +243,7 @@ def test_the_feature_needs_the_setting_and_the_channel(monkeypatch: pytest.Monke
 
 def test_the_socket_feature_needs_the_builds_and_a_safe_socket(monkeypatch: pytest.MonkeyPatch) -> None:
     """`central.builds.socket` is the hub's only signal to give an external rule to an executor: announced only while
-    the builds are configured and the socket passes the safety checks, never for a missing or open socket."""
+    the archive channel is set up and the socket passes the safety checks, never for a missing or open socket."""
     with test_credsocket.served(test_credsocket.answer()) as path:
         context = SimpleNamespace(config=SimpleNamespace(build_credentials_socket=path))
         monkeypatch.setattr(buildrun, "configured", lambda context: False)
@@ -375,7 +363,7 @@ class Hub:
 
 
 def _context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hub: Hub) -> Any:
-    context = SimpleNamespace(config=SimpleNamespace(central_builds=True, home=tmp_path))
+    context = SimpleNamespace(config=SimpleNamespace(home=tmp_path))
     monkeypatch.setattr(buildrun, "configured", lambda found: True)
     monkeypatch.setattr(role, "acting", lambda found, desired: True)
     monkeypatch.setattr(cache, "_sync", lambda found: SimpleNamespace(client=hub))
@@ -466,11 +454,11 @@ def test_the_pass_serves_the_channel_with_its_orders(tmp_path: Path, monkeypatch
         kept.server.stop()
 
 
-def test_the_pass_needs_a_desired_state_the_setting_and_the_role(
+def test_the_pass_needs_a_desired_state_the_channel_and_the_role(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     hub = Hub()
-    context = SimpleNamespace(config=SimpleNamespace(central_builds=False, home=tmp_path))
+    context = SimpleNamespace(config=SimpleNamespace(home=tmp_path))
     _step(context, None)
     _step(context, {"central": {}})
     assert hub.posted == []
