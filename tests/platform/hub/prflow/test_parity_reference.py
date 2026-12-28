@@ -15,6 +15,8 @@ the comparison: where it disagrees with the truth, one of the two is wrong.
   forbids the order, it owes it, whoever drove the pull request before; while nobody drives it, nobody owes anything.
 - A start of the light checks is the hub's or somebody else's. What somebody else starts gives the hub no permission it
   lacks, so a start GitHub refused the hub stays a difference until the hub itself starts them.
+- Whether the hub leads is a setting an admin changes at any moment. The truth knows it for every second; the rows show
+  only what a hub that leads writes.
 - The rows of a coordinator are read as the job reads them (`Kept`): a new job, its delivery without a row, the reason
   after it, a row that tells of it again. The truth knows for which head and when the job was really given.
 - GitHub may have done something long before the hub saw it, and the mirror may have missed a delivery: what a run or a
@@ -34,10 +36,10 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.prflow import parity, parity_store, plan
+from agent_hub.prflow import parity, parity_led, parity_store, plan
 from agent_hub.prflow import runs as own_runs
 from agent_hub.prflow.parity import Change, History, Intent, Review, Run
-from agent_hub.prflow.parity_waits import Drive, Standing
+from agent_hub.prflow.parity_waits import ALWAYS, Drive, Led, Standing
 from agent_hub.prflow.runs import RED
 
 AT = datetime.fromisoformat("2026-11-20T10:00:00.000+00:00")
@@ -134,6 +136,8 @@ class Told:
     """What the coordinators of its tasks kept, where that is more than whether one drives it."""
     told: list[tuple[int, str, str | None, str | None, str | None]] = field(default_factory=list)
     """The rows of its one coordinator: when, the step, the reason, the job and its head."""
+    led: Led = ALWAYS
+    """When the hub led the workgroup of its task, as the job reads it."""
     merged_at: int | None = 0
     """When it was merged, where it was; the hub may have seen that later."""
     unsettled: bool = False
@@ -233,7 +237,9 @@ class Told:
         )
         jobs, drives = self.jobs, self.drives
         if self.told:
-            read = parity_store._driven(Kept(self.told), (UUID(int=1), 7), UUID(int=2), (A, B), _at(-(10**6)))
+            read = parity_store._driven(
+                Kept(self.told), (UUID(int=1), 7), UUID(int=2), (A, B), _at(-(10**6)), led=self.led
+            )
             jobs, drives = read[0], (read[1],)
         return History(
             head=self.head,
@@ -944,10 +950,98 @@ def reminders(told: Told) -> None:
     told.intent("fix_review", 0, {YES} if own else {WHY})
 
 
+def records(told: Told) -> None:
+    """A hold the planner recorded, which the hub never writes itself, beside the compensation of its own Ready, which
+    it does. Another path returns the pull request to draft, the head is left, or nothing happens at all; then the
+    record alone is what the hub meant, and the write it reports as done still is a difference."""
+    told.kinds = ("draft_hold",)
+    told.status(-30, "held:label")
+    own = told.odds(0.4)
+    if told.odds(0.5):
+        told.leave(told.some(1, 2 * HOUR), 10**6, told.chance.choice(("head", "closed")))
+    gone, claimed = told.gone(0), told.some(1, 500)
+    turned = told.some(claimed, 3000) if told.odds(0.4) else None
+    if turned is not None and turned < gone - CLOCKS - 1:
+        told.change("draft", turned, "false", "true")
+        right = {YES}
+    else:
+        right = {WHY} if gone <= HOUR or not own else {NO}
+    if own:
+        told.intent("draft_hold", 0, right, "hub", "done", claimed)
+        if right == {WHY} and gone > claimed + HOUR:
+            told.intents["draft_hold", 0] = {NO}
+        elif right != {YES} and abs(gone - claimed - HOUR) <= CLOCKS + 500:
+            told.intents["draft_hold", 0] = {WHY, NO}
+    else:
+        told.intent("draft_hold", 0, right, told.chance.choice(("shadow", "live")))
+
+
+class Setting:
+    """What says when the hub led a workgroup: its one process, and each change of the workgroup's setting."""
+
+    def __init__(self, changes: Sequence[int]) -> None:
+        self.changes, self.found = changes, list[Any]()
+
+    def execute(self, statement: str, params: Sequence[Any]) -> Setting:
+        if statement == parity_led.CHANGES:  # on first, and then each time the other value
+            self.found = [(_at(at), n % 2 == 0) for n, at in enumerate(self.changes)][::-1]
+        else:  # and no row that proves the switch from before the setting
+            assert statement in (parity_led.PROCESSES, parity_led.POSITION)
+            self.found = [("start", _at(-(10**6)))] if statement == parity_led.PROCESSES else []
+        return self
+
+    def fetchone(self) -> None:
+        assert not self.found
+
+    def fetchall(self) -> list[Any]:
+        return self.found
+
+
+def settings(told: Told) -> None:
+    """Nobody gives a Review 1 the planner ordered. The turn of the session holds it until it ends, while an admin
+    switches on and off whether the hub leads the workgroup. A hub that leads keeps a row when the turn ends, and names
+    anew within a pass what stands once it leads again; a hub that does not lead keeps none. So the order is a
+    difference where the hub led while nothing held it, explained where the turn held it and the hub led all of the
+    time, and else nobody knows it."""
+    told.kinds = ("review_1",)
+    told.status(0, "review1_missing")
+    gone = told.some(HOUR + 300, 3 * HOUR)
+    told.leave(gone, 10**6, "head")
+    changes = sorted({told.some(-9000, 0) if told.odds(0.6) else told.some(0, 12000) for _ in range(told.some(0, 5))})
+    over = told.some(1, 16000)
+    """When the turn ended."""
+
+    def leads(at: int) -> bool:
+        return sum(change <= at for change in changes) % 2 == 1
+
+    kept: str | None = "turn_open"
+    told.told.append((-20000, "observe", kept, None, None))
+    for at in range(-20000 + told.some(1, SWEEP), gone, SWEEP // 2):
+        reason = "turn_open" if at < over else None
+        if leads(at) and reason != kept:
+            told.told.append((at, "observe", reason, None, None))
+            kept = reason
+    leading = parity_led.Leading(UUID(int=3), UUID(int=4), _at(-(10**5)), _at(10**5))
+    told.led = leading.of(Setting(changes), UUID(int=3), UUID(int=4))
+    owed = sum(leads(at) for at in range(max(over, 0), gone))
+    led = all(leads(at) for at in range(gone))
+    near = any(-2 * SWEEP - CLOCKS <= at <= gone and at >= -2 * SWEEP - CLOCKS for at in changes)
+    if over >= gone:
+        right = {WHY} if led and not near else {OPEN} if owed or not led else {WHY}
+        if near:
+            right = {WHY, OPEN}
+    elif owed > 0:
+        sure = led and not near and gone - over > 3 * SWEEP
+        right = {NO} if sure else {NO, OPEN, WHY} if owed <= 3 * SWEEP else {NO, OPEN}
+    else:
+        right = {OPEN}
+    told.intent("review_1", 0, right)
+
+
 FAMILIES: tuple[Callable[[Told], None], ...] = (
     *(starts, refusals, reruns, cancels),
     *(readies, holds, merges, fixes, reviews, coordinators),
-    *(acts, owners, retries, moves, reminders),
+    *(acts, owners, retries, moves, reminders, records, settings),
 )
 
 

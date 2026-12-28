@@ -8,7 +8,8 @@ statement reads (`parity_store.ROWS`): intents of the hub with their runs beside
 their records, auto-fix orders, GitHub's events, and `HEADS` heads with their workflow runs; a task with more rows of
 the coordinator than are read at once, as many ends of its mode and a link to each of `parity_store.ROWS` pull requests,
 each of which `RIVALS` other tasks with the mode created as well, among `AUDIT` audit rows; a repository with a long
-record of comparisons; and more starts and stops of the hub than are read at once.
+record of comparisons; and more starts and stops of the hub, and changes of the workgroup's setting whether the hub
+leads, than are read at once.
 Measured: each of `parity_store.STATEMENTS`, the mirror's position and repository and the trusted workflows the job
 reads as well, and the insert of a day's rows with every list full - every call, never an average.
 """
@@ -49,6 +50,7 @@ NAME, REPO = "invented-org", "dfxswiss/agent"
 NUMBER = ENDED + 1
 """The open pull request with many rows."""
 SEEDED = (
+    "hub.task",
     "hub.core_repo",
     "hub.core_pull",
     "hub.core_pull_facts",
@@ -185,9 +187,15 @@ def _seed(database: HubDatabase, clock: FixedClock) -> UUID:
         )
         run(
             "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
-            " SELECT gen_random_uuid(), %s, %s, %s, CASE WHEN n %% 50 = 0 THEN %s ELSE gen_random_uuid() END,"
+            " SELECT gen_random_uuid(), %s, %s, %s, CASE WHEN n %% 50 = 0 THEN %s ELSE md5('l' || n)::uuid END,"
             " gen_random_uuid(), 'commented', 'operation', %s FROM generate_series(1, %s::integer) n",
             (ORG, repo, NUMBER, TASK, now, ROWS),
+        )
+        run(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number,"
+            " status_at, rank) SELECT md5('l' || n)::uuid, %s, %s, gen_random_uuid(), 'idle', %s, %s, %s, 1 + n, %s,"
+            " 'a' FROM generate_series(1, %s::integer) n",
+            (ORG, WG, now, now, now, now, ROWS),
         )
         run(
             "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
@@ -272,7 +280,8 @@ def _seed(database: HubDatabase, clock: FixedClock) -> UUID:
         run(
             "INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, wg_id, target_kind, target_id, detail,"
             " prev_hash, hash) SELECT h.seq + n, %(now)s, 'hub', CASE n %% 10 WHEN 0 THEN 'task.mode_driver'"
-            " WHEN 1 THEN 'pr.parity' WHEN 2 THEN 'task.mode_off' ELSE 'read.org.audit' END, 'ok', %(org)s, %(wg)s,"
+            " WHEN 1 THEN 'pr.parity' WHEN 2 THEN 'task.mode_off' WHEN 3 THEN 'workgroup.hub_leads'"
+            "   ELSE 'read.org.audit' END, 'ok', %(org)s, %(wg)s,"
             " 'task', CASE n %% 10 WHEN 0 THEN %(task)s::text WHEN 1 THEN %(repo)s::text WHEN 2 THEN %(task)s::text"
             "   ELSE gen_random_uuid()::text END,"
             " CASE n %% 10 WHEN 0 THEN jsonb_build_object('mode', 'coordinator', 'step', 'review_1', 'job', 'review_1',"
@@ -309,12 +318,12 @@ def test_every_statement_of_the_comparison_stays_within_100_ms(
     light = [".github/workflows/platform-static.yml", ".github/workflows/platform-pr-check.yml"]
     every = [f"{number:040x}" for number in range(HEADS)]
     heads = every[: parity_store.HEADS]
-    pull_id = writer.execute(parity_store.PULL, pull).fetchall()[0][2]
+    pull_id = writer.execute(parity_store.PULL, pull).fetchall()[0][1]
     back = now - timedelta(days=parity_store.BACK + 1)
     page = parity_store.PAGE
     jobs = parity_store.JOB_ROWS
     further = -writer.execute(parity_store.JOBS, (-parity_store.MOST, jobs, TASK)).fetchall()[-1][0]
-    results, starts = parity_store.RESULTS, parity_led.STARTS_MOST + 1
+    results, starts, changes = parity_store.RESULTS, parity_led.STARTS_MOST + 1, parity_led.CHANGES_MOST + 1
     old = -writer.execute("SELECT max(seq) FROM hub.audit").fetchall()[0][0]
     led, long = (back, now, sorted(parity_led.PROOFS), WG), now - timedelta(days=30)
     # each statement with its parameters and the rows it must find, so none is measured on an empty read
@@ -323,6 +332,7 @@ def test_every_statement_of_the_comparison_stays_within_100_ms(
         ("earlier results", parity_store.EARLIER, (ORG, str(repo), -parity_store.MOST, 0, results), results),
         ("results of long ago", parity_store.EARLIER, (ORG, str(repo), old + AUDIT // 2, 0, results), results),
         ("newer results", parity_store.EARLIER, (ORG, str(repo), -parity_store.MOST, old, results), 0),
+        ("changes of the setting", parity_led.CHANGES, (WG, changes), changes),
         ("starts and stops", parity_led.PROCESSES, (now, now, starts), 2),
         ("starts and stops of long", parity_led.PROCESSES, (long, long, starts), starts),
         ("position", parity_led.POSITION, (ORG, now), 1),
@@ -336,7 +346,7 @@ def test_every_statement_of_the_comparison_stays_within_100_ms(
         ("statuses", parity_store.STATUSES, (*pull, every, most), ROWS),
         ("changes", parity_store.CHANGES, (*pull, most), ROWS),
         ("reviews", parity_store.REVIEWS, (*pull, most), ROWS),
-        ("tasks", parity_store.TASKS, (*pull, most), ROWS - ROWS // 50 + 1),
+        ("tasks", parity_store.TASKS, (*pull, *pull, most), ROWS - ROWS // 50 + 1),
         ("coordinator's rows", parity_store.JOBS, (-parity_store.MOST, jobs, TASK), jobs),
         ("coordinator's earlier rows", parity_store.JOBS, (further, jobs, TASK), jobs),
         ("ends of the coordinator's drive", parity_store.STOPS, (TASK, most, TASK), most + STOPPED),

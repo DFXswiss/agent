@@ -31,6 +31,7 @@ from psycopg_pool import ConnectionPool
 from agent_hub import features
 from agent_hub.analysis import reads
 from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.coordinator import hubleads
 from agent_hub.crypto.ids import uuid7
 from agent_hub.ghmirror import ci
 from agent_hub.mergepolicy import inputs
@@ -253,6 +254,25 @@ class Scene:
         job: dict[str, str | int] = {} if kind is None else {"job": kind, "head": head}
         self.audited("task.mode_driver", at, {"step": step or STEPS.get(kind, "observe"), **job, **more})
 
+    def setting(self, at: datetime, enabled: bool, wg: UUID | None = None) -> None:
+        """An admin switched on or off whether the hub leads the pull requests of a workgroup (the default one)."""
+        wg = wg or self.wg
+        append_audit(
+            self.writer,
+            AuditRow(
+                at=at,
+                actor_kind="user",
+                actor_id=UUID(str(uuid7())),
+                action=hubleads.AUDIT,
+                result="ok",
+                org_id=self.org,
+                wg_id=wg,
+                target_kind="workgroup",
+                target_id=str(wg),
+                detail={"enabled": enabled},
+            ),
+        )
+
     def off(self, at: datetime, mode: str = "coordinator") -> None:
         """A working mode of the task was switched off."""
         more = {"reason": "person", "chosen_by": str(uuid7()), "operation_id": None}
@@ -454,8 +474,8 @@ def _chains(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def _led(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """The hub always led, but in the test of that itself."""
-    if request.function is not test_the_starts_of_the_hub_and_its_reasons_say_when_it_led:
-        monkeypatch.setattr(parity_led, "led", lambda *_, **__: parity_waits.ALWAYS)
+    if request.function is not test_the_starts_of_the_hub_its_reasons_and_the_setting_say_when_it_led:
+        monkeypatch.setattr(parity_led.Leading, "of", lambda *_: parity_waits.ALWAYS)
 
 
 @pytest.fixture
@@ -605,6 +625,11 @@ EXPLAINED: dict[str, tuple[str, Build, set[tuple[str, str, str]]]] = {
             lambda s: s.move(_at(61)),
         ),
         {("review_1", "explained", "coordinator_waited")},
+    ),
+    "hold_recorded": (
+        OWN,
+        _steps(lambda s: s.intent("draft_hold")),
+        {("draft_hold", "explained", "hold_recorded")},
     ),
     "nothing_to_cancel": (
         OWN,
@@ -2268,8 +2293,9 @@ def test_an_error_of_a_read_leaves_the_day_due(
 
     with monkeypatch.context() as patch:
         patch.setattr(parity_store, "read", broken)
-        assert _pass(hub_pool, clock()) == {"failed": 1}
-    assert found.details() == []
+        for _ in range(2):  # recorded once
+            assert _pass(hub_pool, clock()) == {"failed": 1}
+    assert found.details() == [_error("2026-11-20")]
     _pass(hub_pool, clock())
     last = found.details()[-1]
     assert (last["day"], last["pulls"], last["unread"]) == ("2026-11-20", 2, 0)
@@ -2289,10 +2315,12 @@ def test_the_first_day_of_a_repository_stays_due_until_it_is_compared(
         patch.setattr(parity_store, "pulls", broken)
         for days in range(3):
             assert _pass(hub_pool, clock() + timedelta(days=days)) == {"failed": 1}
-    assert found.rows() == [{"event": "begun", "repository": OWN, "day": "2026-11-20"}]
+    assert found.rows() == [{"event": "begun", "repository": OWN, "day": "2026-11-20"}, _error("2026-11-20")]
+    result = found.owner.execute("SELECT result FROM hub.audit WHERE action = 'pr.parity' ORDER BY seq").fetchall()
+    assert [row[0] for row in result] == ["ok", "failed"]
     for _ in range(4):
         _pass(hub_pool, clock() + timedelta(days=2))
-    assert [d["day"] for d in found.details()] == ["2026-11-20", "2026-11-21", "2026-11-22"]
+    assert [d["day"] for d in found.details()[1:]] == ["2026-11-20", "2026-11-21", "2026-11-22"]
     repo = parity_store.Repo(found.repo, found.org, OWN, OWN, found.wg)
     parity_store._begin(hub_pool, repo, DAY, clock())  # another process that read the repository before its first row
     assert [d["event"] for d in found.rows()].count("begun") == 1
@@ -2328,9 +2356,10 @@ def test_a_repository_that_fails_stops_no_other_one_and_its_day_stays_due(
         patch.setattr(parity_store, "compare", broken)
         counted = _pass(hub_pool, clock())
     assert (counted["failed"], counted["days"]) == (1, 1)
-    assert [d["repository"] for d in found.details()] == ["invented-org/invented-other"]
+    results = [(d["repository"], d["event"]) for d in found.details()]
+    assert sorted(results) == [(OWN, "failed"), ("invented-org/invented-other", "compared")]
     assert "failed" not in _pass(hub_pool, clock())
-    assert [(d["repository"], d["day"]) for d in found.details()][1:] == [(OWN, "2026-11-20")]
+    assert [(d["repository"], d["day"]) for d in found.details()][2:] == [(OWN, "2026-11-20")]
 
 
 def test_a_repository_without_a_default_workgroup_is_compared_once_it_has_one(
@@ -2424,6 +2453,11 @@ def test_the_runs_are_not_judged_while_a_switch_of_the_mirror_is_off(
     assert _cases(found.details()) == {("ci_dispatch", "not_judged", "mirror_not_current")}
 
 
+def _error(day: str) -> dict[str, Any]:
+    """The row of a day whose comparison failed by an error of the database."""
+    return {"event": "failed", "repository": OWN, "day": day, "error": "OperationalError"}
+
+
 def _started(scene: Callable[[str], Scene]) -> Scene:
     found = scene(OWN)
     found.pull()
@@ -2494,7 +2528,7 @@ def test_a_day_is_recorded_once_and_missed_days_follow_one_by_one(
     _pass(hub_pool, now)
     assert _pass(hub_pool, now) == {}
     repo = parity_store.Repo(found.repo, found.org, OWN, OWN, found.wg)
-    given: dict[str, Any] = {"mirrored": True, "known": jobs.chains(), "leads": True}
+    given: dict[str, Any] = {"mirrored": True, "known": jobs.chains()}
     assert parity_store.compare(hub_pool, repo, parity_store.Due(DAY), now, **given) == {}
     for _ in range(3):
         _pass(hub_pool, now + timedelta(days=2))
@@ -2555,11 +2589,11 @@ def _starts(scene: Scene, *rows: tuple[str, float]) -> None:
 
 
 @pytest.mark.parametrize("rows", [1, parity_led.ROWS])
-def test_the_starts_of_the_hub_and_its_reasons_say_when_it_led(
+def test_the_starts_of_the_hub_its_reasons_and_the_setting_say_when_it_led(
     scene: Callable[[str], Scene], hub_pool: Pool, clock: FixedClock, monkeypatch: pytest.MonkeyPatch, rows: int
 ) -> None:
-    """The first process led and stopped, the second did not, the third crashed between its last proof and the start of
-    the fourth, which still runs."""
+    """The first process led by its switch and stopped, the second did not, the third crashed after its last proof. The
+    fourth knows the setting, which an admin switches on, off and on again while it runs."""
     monkeypatch.setattr(parity_led, "ROWS", rows)
     found = scene(OWN)
     found.pull()
@@ -2567,22 +2601,30 @@ def test_the_starts_of_the_hub_and_its_reasons_say_when_it_led(
     for minutes, reason in ((-650, "turn_open"), (5, "fix_running"), (50, "work_running"), (110, "merge_pending")):
         found.job(None, _at(minutes), reason=reason)
     found.job(None, _at(200), reason="fix_running")
-    found.job(None, _at(310), reason="silent")
+    found.setting(_at(310), True)
+    found.job(None, _at(320), reason="silent")
+    found.setting(_at(400), False)
+    found.setting(_at(500), True)
     asked: list[parity_waits.Led] = []
-    whole = parity_store.read
+    whole = parity_led.Leading.of
 
-    def read(*given: Any, led: parity_waits.Led, **more: Any) -> parity.History:
-        asked.append(led)
-        return whole(*given, led=led, **more)
+    def of(self: parity_led.Leading, *given: Any) -> parity_waits.Led:
+        asked.append(whole(self, *given))
+        return asked[-1]
 
-    monkeypatch.setattr(parity_store, "read", read)
-    _pass(hub_pool, clock(), SWITCHES | {features.HUB_LEADS_PULLS})
+    monkeypatch.setattr(parity_led.Leading, "of", of)
+    _pass(hub_pool, clock())
     first, crashed = (_at(-698), _at(10)), (_at(112), _at(200))
-    assert asked == [(first, crashed, (_at(312), None))]
+    assert set(asked) == {(first, crashed, (_at(312), _at(400)), (_at(502), None))}
     # the day began at -600 and ended at 840
-    assert found.details()[-1]["led_seconds"] == 60 * (610 + 88 + 528)
-    _pass(hub_pool, clock() + timedelta(days=1), SWITCHES)  # the hub that runs then does not lead
-    assert found.details()[-1]["led_seconds"] == 0
+    assert found.details()[-1]["led_seconds"] == 60 * (610 + 88 + 88 + 338)
+    other = UUID(str(uuid7()))
+    found.setting(clock(), True, other)
+    with hub_pool.connection() as connection:
+        leading = parity_led.Leading(found.org, found.wg, _at(-600), clock())
+        # the switch was every workgroup's, the setting is each one's own
+        assert leading.of(connection, found.org, other)[:2] == (first, crashed)
+        assert leading.of(connection, found.org, other)[2:] == ((clock() + parity_waits.PASS, None),)
 
 
 def test_a_day_is_compared_again_by_new_rules_after_every_new_day(
@@ -2601,7 +2643,7 @@ def test_a_day_is_compared_again_by_new_rules_after_every_new_day(
     repo = parity_store.Repo(found.repo, found.org, OWN, OWN, found.wg)
     later = now + timedelta(days=1)
     monkeypatch.setattr(parity_store, "RULES", parity_store.RULES + 1)
-    given: dict[str, Any] = {"mirrored": True, "known": jobs.chains(), "leads": True}
+    given: dict[str, Any] = {"mirrored": True, "known": jobs.chains()}
     _pass(hub_pool, later)
     assert found.details()[-1]["day"] == "2026-11-21"  # the new day comes first
     _pass(hub_pool, later)

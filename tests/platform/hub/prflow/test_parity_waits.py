@@ -214,7 +214,7 @@ def test_while_the_hub_does_not_lead_only_a_job_holds_an_order_and_nothing_is_fr
     assert Standing(NOW, "observe", "turn_open").held("review_1", HEAD, leads=False) is None
     drive = _of((0, "observe", {"reason": "turn_open"}))
     assert drive.waited("review_1", HEAD, NOW, None) is True
-    assert drive.waited("review_1", HEAD, NOW, None, led=()) is None
+    assert _unled(drive).waited("review_1", HEAD, NOW, None) is None
 
 
 def test_the_coordinator_lets_go_of_a_job_with_a_row_at_a_new_head_and_of_a_reason_without_one() -> None:
@@ -271,6 +271,11 @@ def test_only_a_hub_that_leads_names_a_reason_that_proves_it() -> None:
     assert named >= parity_led.PROOFS - {machine.SILENT}  # an error of the machine itself
 
 
+def _unled(drive: Drive, led: parity_waits.Led = ()) -> Drive:
+    """The `drive` of a task whose workgroup the hub led at the times `led` alone."""
+    return Drive(tuple(one._replace(led=led) for one in drive.stood), drive.whole)
+
+
 PARTS: list[tuple[parity_waits.Led, float, float | None, list[tuple[float, float | None, bool]]]] = [
     (parity_waits.ALWAYS, 0, None, [(0, None, True)]),
     ((), 0, None, [(0, None, False)]),
@@ -298,8 +303,22 @@ def test_a_wait_counts_for_the_part_of_its_time_the_hub_led() -> None:
     free = _of((0, "observe", {}))
     end = NOW + 60 * MINUTE
     whole, first = ((NOW, end),), ((NOW, NOW + 30 * MINUTE),)
-    said = [d.waited("review_1", HEAD, NOW, end, led=led) for d in (turn, free) for led in (whole, first, ())]
+    said = [_unled(d, led).waited("review_1", HEAD, NOW, end) for d in (turn, free) for led in (whole, first, ())]
     assert said == [True, None, None, False, False, None]
+
+
+def test_each_task_counts_for_the_time_the_hub_led_its_own_workgroup() -> None:
+    """The first task's workgroup is led, the second's is not: from the second one's first row on nobody knows it."""
+    turn = {"reason": "turn_open"}
+    first, second = _of((0, "observe", turn)), _unled(_of((60, "observe", turn)))
+    both = parity_waits.together((first, second))
+    assert [one.led for one in both.stood] == [parity_waits.ALWAYS, ()]
+    assert both.waited("review_1", HEAD, NOW, NOW + 60 * MINUTE) is True
+    assert both.waited("review_1", HEAD, NOW, NOW + 90 * MINUTE) is None
+    assert parity_waits.together((_unled(first), second)).waited("review_1", HEAD, NOW, NOW + 60 * MINUTE) is None
+    rows = [parity_waits.Row(NOW, "observe", "turn_open")]
+    led = ((NOW, None),)
+    assert [one.led for one in Drive.of(rows, 7, (HEAD,), ((7, NOW, None),), led=led).stood] == [led]
 
 
 @pytest.mark.parametrize("kind", WANTS)
@@ -459,7 +478,7 @@ def test_a_row_stands_until_the_next_one_of_the_same_pull_request() -> None:
     # what stands after its delivery keeps the head of the job and when it was given
     kept = drive.at(NOW + 10 * MINUTE)
     assert kept is not None
-    assert kept[3:] == (None, HEAD, "review_1", NOW + 5 * MINUTE)
+    assert kept[3:7] == (None, HEAD, "review_1", NOW + 5 * MINUTE)
     # without a job in the step a row without a reason says nothing
     assert _told(_of((0, "review_1", {}))) == [(0, "review_1", None)]
 

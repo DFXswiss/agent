@@ -195,6 +195,11 @@ EXPLAINED: Mapping[str, tuple[str, str]] = {
         "The planner's status turned to one that refuses the step within the hour the intent could still run, and never"
         " allowed it again for as long: a write for another state is stale and never sent.",
     ),
+    "hold_recorded": (
+        f"{ADR}, addendum on the draft hold",
+        "The planner's draft hold is a record alone: the hub never returns a pull request to draft for it, and the hold"
+        " still keeps it from every Ready and merge of the hub.",
+    ),
     "nothing_to_cancel": (
         f"{ADR} step 5",
         "No light run of the head was going when the cancel was recorded: a cancellation names only runs that go.",
@@ -304,6 +309,7 @@ NOTHING_FOLLOWED, PARTLY_FOLLOWED = "nothing_followed", "partly_followed"
 NO_INTENT, WRITE_FAILED = "no_intent", "write_failed"
 MERGED_NOT_GREEN = "merged_not_green"
 STALE, FAILED = (EXPLAINED_RESULT, "stale"), (UNEXPLAINED, WRITE_FAILED)
+HOLD_RECORDED = (EXPLAINED_RESULT, "hold_recorded")
 UNEXPLAINED_CAUSES = (NOTHING_FOLLOWED, PARTLY_FOLLOWED, NO_INTENT, WRITE_FAILED, MERGED_NOT_GREEN)
 """An intent nothing followed, or only a part of what it asks for, a fact no intent was recorded for, an intent whose
 write was refused or failed, and a merge of a head whose light checks were not green, whoever merged it."""
@@ -497,8 +503,6 @@ class History:
     reviews: tuple[Review, ...] = ()
     jobs: tuple[tuple[str, str, datetime], ...] = ()
     """The kind of intent, the head and the time of each job of the coordinator and each auto-fix order."""
-    led: parity_waits.Led = parity_waits.ALWAYS
-    """The times the hub is proven to have led every pull request (`parity_led.led`)."""
     drives: tuple[Drive, ...] = ()
     """What the coordinator of each task of the pull request did with it."""
     runs: tuple[Run, ...] | None = None
@@ -1061,7 +1065,7 @@ def _held_back(history: History, intent: Intent, drove: Driven) -> tuple[str, st
     drive = drove.drive.cleared(c.at for c in history.changes if c.kind == "mergeable" and c.new != "conflict")
     shown = partial(_shown, history, intent.head)
     came = _came(history, intent.head, intent.sent)
-    said = {drive.waited(intent.kind, intent.head, *span, shown, led=history.led, came=came) for span in drove.stood}
+    said = {drive.waited(intent.kind, intent.head, *span, shown, came=came) for span in drove.stood}
     if False in said:
         return UNEXPLAINED, NOTHING_FOLLOWED
     if drove.cut:
@@ -1946,7 +1950,9 @@ def _transitions(history: History, kind: str) -> list[Case]:
         alone = [intent for intent in [*own, *records] if id(intent) not in met]
         lost = [intent for intent in own if _lost(intent) is not None]
         for intent in _unrecorded(history, lost, alone, turns):
-            cases.append(intent.case(*_unfollowed(history, intent)))
+            result = _unfollowed(history, intent)
+            recorded = into and intent.mode != "hub" and not _done(intent) and result == (UNEXPLAINED, NOTHING_FOLLOWED)
+            cases.append(intent.case(*(HOLD_RECORDED if recorded else result)))
     return cases
 
 

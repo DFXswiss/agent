@@ -203,12 +203,17 @@ def _intent(name: str, *outcomes: str) -> Rows:
     return {"intents": (Intent(name, A, AT, "live" if outcomes else "shadow", detail, frozenset(outcomes)),)}
 
 
+def _nothing(name: str) -> tuple[str, str]:
+    """The result of the planner's record of a step nothing followed: its hold is never more than that record."""
+    return ("explained", "hold_recorded") if name == "draft_hold" else ("unexplained", "nothing_followed")
+
+
 @pytest.mark.parametrize("name", KINDS)
 def test_only_the_whole_fact_in_its_time_is_an_agreement(name: str) -> None:
     kind = KINDS[name]
     assert _judged(name, _history(name, _intent(name), kind.fact(5, A))) == [("agree", "matched")]
     assert _judged(name, _history(name, _intent(name))) == [
-        ("explained", "nothing_to_cancel") if name == "ci_cancel" else ("unexplained", "nothing_followed")
+        ("explained", "nothing_to_cancel") if name == "ci_cancel" else _nothing(name)
     ]
     if kind.part is not None:
         assert _judged(name, _history(name, _intent(name), kind.part)) == [("unexplained", "partly_followed")]
@@ -1190,8 +1195,8 @@ def test_a_step_stays_allowed_across_every_status_that_does_not_refuse_it(name: 
     for other in _others(name):
         for end, expected in (
             (100, ("explained", "state_ended")),
-            (101, ("unexplained", "nothing_followed")),
-            (610, ("unexplained", "nothing_followed")),
+            (101, _nothing(name)),
+            (610, _nothing(name)),
         ):
             between = [(m + n, text) for m in range(80, end, 40) for n, text in enumerate((other, saw))]
             left: Rows = {"changes": (Change("head", _at(end), A, B),)}
@@ -1655,7 +1660,7 @@ def test_a_dispatched_run_that_ended_cancelled_is_no_cancel_of_a_departure() -> 
 
 def test_a_return_to_draft_at_a_held_head_is_not_judged() -> None:
     """The planner plans none where the pull request does not go back for its hold, which no row keeps. A return to
-    draft it refused for another reason, and an intent nothing followed, still are differences."""
+    draft it refused for another reason still is a difference."""
     fact = _draft(True)(5, A)
     assert _judged("draft_hold", _history("draft_hold", fact)) == [("not_judged", "send_back_not_kept")]
     assert _judged("draft_hold", _history("draft_hold", fact, saw="ready_allowed")) == [("unexplained", "no_intent")]
@@ -1663,7 +1668,26 @@ def test_a_return_to_draft_at_a_held_head_is_not_judged() -> None:
     held = Intent("status", A, _at(-60), detail={"description": "held:draft_hold:held"})
     earlier = _history("draft_hold", fact, {"intents": (refused, held)}, saw=None, state={})
     assert _judged("draft_hold", earlier) == [("not_judged", "send_back_not_kept")], "a refusal that ended"
-    assert _judged("draft_hold", _history("draft_hold", _intent("draft_hold"))) == [("unexplained", "nothing_followed")]
+
+
+def test_a_recorded_hold_nothing_followed_is_explained_and_the_hubs_own_is_not() -> None:
+    """The planner's hold is a record alone. A return to draft still agrees with it, the end of its state comes first,
+    and what the hub wrote itself (the compensation of its own Ready) stays a difference."""
+    for mode, outcomes in (("shadow", ()), ("live", ()), ("live", ("claimed",))):
+        record = Intent("draft_hold", A, AT, mode, outcomes=frozenset(outcomes))
+        history = _history("draft_hold", {"intents": (record,)})
+        assert _judged("draft_hold", history) == [("explained", "hold_recorded")], (mode, outcomes)
+        assert _judged("draft_hold", replace(history, changes=_draft(True)(5, A)["changes"])) == [("agree", "matched")]
+        left = _history("draft_hold", {"intents": (record,)}, LEFT)
+        early = replace(left, changes=(Change("head", _at(20), A, B),))
+        assert _judged("draft_hold", early) == [("explained", "head_left")]
+    done = Intent("draft_hold", A, AT, "live", outcomes=frozenset({"claimed", "done"}), claimed=AT)
+    assert _judged("draft_hold", _history("draft_hold", {"intents": (done,)})) == [NOTHING]
+    for outcome, expected in (("done", NOTHING), ("failed", ("unexplained", "write_failed")), ("claimed", NOTHING)):
+        own = Intent("draft_hold", A, AT, "hub", outcomes=frozenset({outcome}), claimed=AT)
+        assert _judged("draft_hold", _history("draft_hold", {"intents": (own,)})) == [expected], outcome
+    ready = _history("ready", _intent("ready"))
+    assert _judged("ready", ready) == [NOTHING]
 
 
 @pytest.mark.parametrize("outcome", ["done", "stale", "failed"])
@@ -1688,7 +1712,7 @@ def test_only_the_planners_record_of_the_same_transition_is_the_hubs_own(name: s
         rows: Rows = {"intents": (own,), "changes": between}
         found = _judged(name, _history(name, _intent(name), rows))
         # the record's own hour had not passed when the pull request left it
-        gone = ("explained", "head_left") if between and between[0].kind != "draft" else NOTHING
+        gone = ("explained", "head_left") if between and between[0].kind != "draft" else _nothing(name)
         assert found == ([ended] if one else [gone, ended]), between
 
 
@@ -1703,12 +1727,12 @@ def test_a_write_that_was_lost_stands_for_no_record_from_after_its_claim(
     claimed = AT + step * SECOND
     own = Intent(name, A, claimed, "hub", outcomes=frozenset({outcome}), claimed=claimed)
     found = _judged(name, _history(name, _intent(name), {"intents": (own,)}))
-    assert found == ([ended] if step >= 0 else [ended, ("unexplained", "nothing_followed")])
+    assert found == ([ended] if step >= 0 else [ended, _nothing(name)])
     early = replace(own, recorded=_at(-2), claimed=_at(-2))
-    assert _judged(name, _history(name, _intent(name), {"intents": (early,)})) == [ended, NOTHING]
+    assert _judged(name, _history(name, _intent(name), {"intents": (early,)})) == [ended, _nothing(name)]
     # the record it was for is its case, and only the later one is another
     earlier = {"intents": (early, Intent(name, A, _at(-3)))}
-    assert _judged(name, _history(name, _intent(name), earlier)) == [ended, NOTHING]
+    assert _judged(name, _history(name, _intent(name), earlier)) == [ended, _nothing(name)]
     done = replace(early, outcomes=frozenset({"done"}))
     turned = {"changes": (Change("draft", _at(-1.9), str(name == "ready").lower(), str(name != "ready").lower()),)}
     assert _judged(name, _history(name, _intent(name), {"intents": (done,)}, turned)) == [OWN_START]
@@ -2323,7 +2347,8 @@ def test_a_row_that_tells_of_a_job_again_gives_none() -> None:
     """The first fix waited for a session when the second review found defects: the hub's reminder is no fix of it."""
     told = ((-100, None), (20, "undelivered"), (25, "session_ended"))
     rows = Kept([(60 * at, "fixing", reason, "fix_review", A) for at, reason in told])
-    jobs, drive = parity_store._driven(rows, (UUID(int=1), 7), UUID(int=2), (A,), AT - timedelta(days=1))
+    since = AT - timedelta(days=1)
+    jobs, drive = parity_store._driven(rows, (UUID(int=1), 7), UUID(int=2), (A,), since, led=parity_waits.ALWAYS)
     assert jobs == [("fix_review", A, _at(-100))]
     flawed: Rows = {"reviews": (Review(1, A, _at(-5), "defects"),)}
     history = _history("fix_review", _intent("fix_review"), flawed, LEFT, jobs=tuple(jobs), drives=(drive,))
@@ -2470,16 +2495,16 @@ STALE = ("explained", "stale")
 
 @pytest.mark.parametrize("name", ["ready", "draft_hold"])
 @pytest.mark.parametrize(
-    ("claimed", "expected"),
-    [(5, [STALE]), (60, [STALE]), (61, [STALE, NOTHING]), (600, [STALE, NOTHING])],
+    ("claimed", "stands"),
+    [(5, True), (60, True), (61, False), (600, False)],
 )
 def test_a_stale_write_stands_for_no_record_that_could_not_run_any_more(
-    name: str, claimed: float, expected: list[tuple[str, str]]
+    name: str, claimed: float, stands: bool
 ) -> None:
     """The planner recorded the step at 0 and nobody carried it out; hours later the hub's own write was stale."""
     late = Intent(name, A, _at(claimed), "hub", {"cycle": "0"}, frozenset({"stale"}), _at(claimed))
     found = _judged(name, _history(name, _intent(name), {"intents": (late,)}))
-    assert sorted(found) == sorted(expected)
+    assert sorted(found) == sorted([STALE] if stands else [STALE, _nothing(name)])
 
 
 LONG_GREEN: list[tuple[Rows, tuple[str, str]]] = [
@@ -2515,14 +2540,15 @@ def _again(name: str, history: History, seen: float) -> list[tuple[str, str]]:
 
 @pytest.mark.parametrize("name", KINDS)
 def test_what_came_after_the_first_comparison_takes_no_difference_away(name: str) -> None:
-    """The fact was kept only after it: the later comparison does not judge the case, and one that saw it does."""
+    """The fact was kept only after it: the later comparison does not judge the case, and one that saw it does. A hold
+    nothing followed was none."""
     history = _history(name, _intent(name), KINDS[name].fact(5, A))
     old = {run.id for run in _history(name, _intent(name)).runs or ()}
     runs = tuple(r if r.id in old and r.ended < AT else replace(r, written=_at(6)) for r in history.runs or ())
     history = replace(history, runs=runs)
     assert _judged(name, history) == [("agree", "matched")]
     assert _again(name, history, 5000) == [("agree", "matched")]
-    assert _again(name, history, 4) == [("not_judged", "seen_later")]
+    assert _again(name, history, 4) == [("agree", "matched") if name == "draft_hold" else ("not_judged", "seen_later")]
 
 
 def test_a_difference_stays_one_when_it_is_compared_again() -> None:
@@ -2552,23 +2578,28 @@ def test_what_no_row_dates_explains_nothing_once_the_pull_request_changed() -> N
     assert _again("review_1", unknown, 500) == _judged("review_1", unknown) == [("not_judged", "route_not_kept")]
 
 
+def _led(drive: Drive, led: parity_waits.Led = ()) -> Drive:
+    """The `drive` of a task whose workgroup the hub led at the times `led` alone."""
+    return Drive(tuple(one._replace(led=led) for one in drive.stood), drive.whole)
+
+
 def test_a_day_led_in_part_is_judged_for_that_part() -> None:
     """The order stood from 10:00 to 11:30, and the hub led until 10:40."""
-    led = ((_at(-600), _at(40)),)
-    waits = _history("review_1", _intent("review_1"), LEFT, drives=(_drive(TURN),), led=led)
+    until = [((_at(-600), _at(minutes)),) for minutes in (40, 90)]
+    waits = _history("review_1", _intent("review_1"), LEFT, drives=(_led(_drive(TURN), until[0]),))
     assert _judged("review_1", waits) == [("not_judged", "reason_not_kept")]
-    assert _judged("review_1", replace(waits, drives=(DRIVEN,))) == [NOTHING]
-    assert _judged("review_1", replace(waits, led=((_at(-600), _at(90)),))) == [WAITED]
+    assert _judged("review_1", replace(waits, drives=(_led(DRIVEN, until[0]),))) == [NOTHING]
+    assert _judged("review_1", replace(waits, drives=(_led(_drive(TURN), until[1]),))) == [WAITED]
 
 
 def test_no_kept_reason_explains_an_order_while_the_hub_does_not_lead() -> None:
     history = _history("review_1", _intent("review_1"), LEFT, drives=(_drive(TURN),))
     assert _judged("review_1", history) == [WAITED]
-    unled = replace(history, led=())
+    unled = replace(history, drives=(_led(_drive(TURN)),))
     assert _judged("review_1", unled) == [("not_judged", "reason_not_kept")]
     assert _judged("review_1", replace(unled, jobs=(("review_1", A, _at(50)),))) == [("agree", "matched")]
     # a job the session got stands until a row of its end
     given = Drive((Standing(_at(-5), "review_1", "review_running", None, A, "review_1"),))
-    assert _judged("review_1", replace(unled, drives=(given,))) == [WAITED]
+    assert _judged("review_1", replace(unled, drives=(_led(given),))) == [WAITED]
     # nothing says that nothing held the order
-    assert _judged("review_1", replace(unled, drives=(DRIVEN,))) == [("not_judged", "reason_not_kept")]
+    assert _judged("review_1", replace(unled, drives=(_led(DRIVEN),))) == [("not_judged", "reason_not_kept")]

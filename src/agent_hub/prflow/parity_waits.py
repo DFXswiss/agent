@@ -26,9 +26,9 @@ next one of the same pull request, and `Drive.of` puts them in order as what sto
   row of that: of several that seem to, the one with the newest row does (`together`). From the link of another task
   with the mode on no row keeps which of them drove it: a row without a number is of one of the pull requests the
   task may have had as its newest, and only a head it names says which (`_places`); else nobody knows it (`UNREAD`).
-- While the hub does not lead (`parity_led`) an ended reason writes no row, and while a session's turn
-  runs the coordinator names nothing. Then only a step and its job say something, and what they do not hold is not
-  known (`Standing._unled`).
+- While the hub does not lead the workgroup of the task (`parity_led`, `Standing.led`) an ended reason writes no row,
+  and while a session's turn runs the coordinator names nothing. Then only a step and its job say something, and what
+  they do not hold is not known (`Standing._unled`).
 
 `FORBIDS` says of every reason which orders the coordinator does not give while it stands, by the coordinator's own
 decision (`coordinator.machine`), never by what the rows of a day happened to show: a test asks the machine itself, and
@@ -55,8 +55,8 @@ PASS = timedelta(seconds=120)
 Every row of a pass has the time the pass began, and with many tasks a pass takes about as long as the interval: so a
 fact may be up to this much younger than the row that answers it, and up to this much older than the next decision."""
 Led = tuple[tuple[datetime, datetime | None], ...]
-"""The times the hub is proven to have led every pull request (`parity_led.led`), in their order and apart; None: until
-today."""
+"""The times the hub is proven to have led the pull requests of a workgroup (`parity_led`), in their order and apart;
+None: until today."""
 ALWAYS: Led = ((EVER, None),)
 OFF = "off"
 """The step this module gives the end of the mode: it was switched off, or the task was closed."""
@@ -245,6 +245,8 @@ class Standing(NamedTuple):
     """The job given last in this step."""
     given: datetime | None = None
     """When `own` was given; None where only a row that tells of it again was read."""
+    led: Led = ALWAYS
+    """When the hub led the workgroup of the task whose rows say this."""
 
     @property
     def driven(self) -> bool:
@@ -308,9 +310,11 @@ class Drive:
         links: Iterable[tuple[int, datetime, datetime | None]],
         *,
         whole: bool = True,
+        led: Led = ALWAYS,
     ) -> Drive:
         """The `rows` of the task in their order, read for the pull request `number` with its `heads`; `links`: the
-        pull requests of the task, each with the time it was linked, and since when another task could drive it."""
+        pull requests of the task, each with the time it was linked, and since when another task could drive it; `led`:
+        when the hub led its workgroup."""
         own, linked = set(heads), list(links)
         beside: set[int] = set()
         """The pull requests of the task that are not its newest one, whatever their number: named by their number while
@@ -355,7 +359,7 @@ class Drive:
                 last = _next(last, row)
                 if not (paused and last.driven):
                     found.append(last)
-        return Drive(tuple(_latest(found)), whole)
+        return Drive(tuple(one._replace(led=led) for one in _latest(found)), whole)
 
     def at(self, at: datetime) -> Standing | None:
         """What stood at `at`; None before the first kept row."""
@@ -397,14 +401,13 @@ class Drive:
         until: datetime | None,
         fact: Said = _unsaid,
         *,
-        led: Led = ALWAYS,
         came: datetime = EVER,
     ) -> bool | None:
         """The kept rows forbid an order of `kind` for `head` in each of the `periods` from `since` to `until`, without
         a gap from at most a pass after its begin to its end: who starts to drive the pull request again decides anew,
         and while nobody does nobody owes the order. None where no row says it at some time. `fact`: what the head
-        showed meanwhile; `led`: when the hub led; `came`: since when the pull request was at `head`, before which a
-        reason without a job said nothing of it. Each part of a time counts for itself."""
+        showed meanwhile; `came`: since when the pull request was at `head`, before which a reason without a job said
+        nothing of it. Each part of a time counts for itself, and so does each task's `Standing.led`."""
         said: set[bool | None] = set()
         for first, last in self.periods(since, until):
             for one, end in self._spans():
@@ -412,7 +415,7 @@ class Drive:
                 if over is not None and (over <= began or (over <= first + PASS and over != last)):
                     continue  # of another time, or over before the pass that decides
                 old = one.own is None and one.at < came
-                for start, stop, leads in _parts(led, began, over):
+                for start, stop, leads in _parts(one.led, began, over):
                     held = one.held(kind, head, partial(fact, since=start, until=stop), leads=leads)
                     said.add(None if held and old else held)
         return False if False in said else None if None in said else True
@@ -424,7 +427,7 @@ class Drive:
         for at in times:
             last = self.at(at)
             if last is not None and last.step == machine.CONFLICT and self.at(at + PASS) == last:
-                found.append(Standing(at + PASS, last.step))  # without its job
+                found.append(Standing(at + PASS, last.step, led=last.led))  # without its job
         return Drive(tuple(_latest(found)), self.whole)
 
 
