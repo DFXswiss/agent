@@ -1612,6 +1612,7 @@ def rehearse(connection: Connection, unknown: UUID, now: datetime) -> None:
     shared_rule.admin_orgs(connection, unknown, unknown, on=True, device=unknown)
     duplicate_owners(connection, [unknown])
     listed = {"org": unknown, "org_text": str(unknown), "platform": False, "key_id": "-"}
+    listed["kinds"] = sorted(shared_rule.KINDS)
     connection.execute(candidate_rows.READ, listed, binary=True).fetchall()
     needing_login(connection, [unknown])
     limits.active_sent(connection, keys, now)()
