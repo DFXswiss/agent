@@ -162,12 +162,17 @@ class Deferred:
     """What a route says of its request's read (module docstring, "A read whose answer holds no figure"): with an answer
     of one of `statuses` it holds no figure, or only figures whose read is on the disk already, so its row may commit
     without waiting for the disk. The pipeline calls `recorded` with the identity of the row once the read is recorded
-    so (`Stored`), and else `settle`: `abandoned` runs then, once."""
+    so (`Stored`), and else `settle`: `abandoned` runs then, once. `accepted`: the ones of `statuses` whose read the hub
+    accepted, so its row records the result `ok` whatever the status: the `429 rate_limited` that tells a client which
+    names no order to repeat its request is the answer of a read the hub took and ordered figures for, and its row is
+    what makes that order durable (`agent_hub.subscriptions.orders`, PR-3797 finding A). Every other status keeps its
+    result (`_result`)."""
 
     statuses: frozenset[int]
     on_recorded: Callable[[Stored | None], None] | None = None
     on_abandoned: Callable[[], None] | None = None
     settled: bool = False
+    accepted: frozenset[int] = frozenset()
 
     def recorded(self, row: Stored | None) -> None:
         if not self.settled:
@@ -220,8 +225,9 @@ def read_row(
     path_params: Mapping[str, Any],
     query: Mapping[str, str],
     at: datetime,
+    accepted: bool = False,
 ) -> AuditRow:
-    """The audit row of one authenticated read.
+    """The audit row of one authenticated read; `accepted`: its result is `ok` whatever its status (`Deferred.accepted`).
 
     The IDs of the organization, workgroup, task and session come from path parameters of those names, else from
     single query parameters of those names, when they are UUIDv7 text. The target is the last path parameter (kind =
@@ -236,7 +242,7 @@ def read_row(
         actor_kind=principal.actor_kind,
         actor_id=principal.principal_id,
         action=f"read.{resource}",
-        result=_result(status),
+        result="ok" if accepted else _result(status),
         device_id=device_id,
         target_kind=target_kind,
         target_id=target_id,
@@ -319,6 +325,12 @@ def _key(row: AuditRow, query: str, lazy: bool) -> Key:
     of its own (module docstring)."""
     key = read_key(row, query)
     return (LAZY, *key) if lazy else key
+
+
+def _kept(chunk: list[_Window], gone: list[_Window]) -> list[_Window]:
+    """The windows of `chunk` that are not in `gone`, by identity, in their order."""
+    dropped = {id(window) for window in gone}
+    return [window for window in chunk if id(window) not in dropped]
 
 
 def _recorded(window: _Window) -> bool:
@@ -626,43 +638,78 @@ class ReadLog:
         and so is every batch while a repeat row an earlier sweep of this process stored still waits (`_stored_last`):
         the rows of this process reach the chain in the order its windows ended, every row is written now and none
         waits in memory. The number written. A failed transaction puts its rows and the rest back to the front of
-        `_ended` in their order for the next call, and raises (ADR-1191: nothing here waits for the lock)."""
-        written = 0
+        `_ended` in their order for the next call, and raises (ADR-1191: nothing here waits for the lock).
+
+        A window whose first row committed without waiting for the disk (`_Window.lazy`) gets its row only when that
+        first row is there, which the transaction that writes the row checks itself (`_lost`): a crash of the database
+        may have lost the first row and given its `seq` or waiting `id` to another row, and the flushing thread of the
+        orders may not have found it yet (`ReadLog.forget`). Such a window's repeats are dropped, named in the log, on
+        every path: the sweep, a window ended early beyond `max_keys`, and the final flush of a stop (PR-3797 finding
+        B). The commit of that transaction waits for the disk, so a first row it found is on the disk with it."""
+        written = lost = 0
         with self._lock:
             # a repeat row was stored to wait: every later one waits behind it, in its order
             deferred = self._stored_last is not None
-        while written < len(batch):
-            chunk = batch[written : written + readwait.BATCH]
+        done_through = 0
+        while done_through < len(batch):
+            chunk = batch[done_through : done_through + readwait.BATCH]
             try:
-                done = False
+                gone: list[_Window] | None = None
                 if not deferred and all(window.first_seq is not None for window in chunk):
-                    done = self._append_repeats(chunk)
-                if not done:
-                    self._store_repeats(chunk)
+                    gone = self._append_repeats(chunk)
+                if gone is None:
+                    gone = self._store_repeats(chunk)
                     deferred = True
             except BaseException:
                 with self._lock:
-                    self._ended = batch[written:] + self._ended
+                    self._ended = batch[done_through:] + self._ended
                 raise
-            written += len(chunk)
+            done_through += len(chunk)
+            written += len(chunk) - len(gone)
+            lost += len(gone)
+        if lost:
+            LOG.error(
+                "read log: %d first rows committed without waiting for the disk are not there (a crash of the"
+                " database); the repeats of their windows are dropped",
+                lost,
+            )
         return written
 
-    def _append_repeats(self, chunk: list[_Window]) -> bool:
-        """The `audit.repeat` rows of `chunk` appended in one transaction and one insert while the audit lock is free;
-        False, with nothing appended, while another transaction holds it."""
-        rows = [self._repeat_row(window) for window in chunk]
-        with transaction(self._pool) as connection:
-            return try_append_audits(connection, rows) is not None
+    def _lost(self, connection: Any, chunk: list[_Window]) -> list[_Window]:
+        """The windows of `chunk` whose first row committed without waiting for the disk and is not there in the
+        caller's transaction (`present`: one statement by the primary keys, at most `readwait.BATCH` rows)."""
+        lazy = [window.lazy for window in chunk if window.lazy is not None]
+        if not lazy:
+            return []
+        found = present(connection, lazy)
+        return [window for window in chunk if window.lazy is not None and window.lazy not in found]
 
-    def _store_repeats(self, chunk: list[_Window]) -> None:
+    def _append_repeats(self, chunk: list[_Window]) -> list[_Window] | None:
+        """The `audit.repeat` rows of `chunk` appended in one transaction and one insert while the audit lock is free,
+        but for the windows whose first row is lost (`_lost`), which it gives back; None, with nothing appended, while
+        another transaction holds the lock."""
+        with transaction(self._pool) as connection:
+            gone = self._lost(connection, chunk)
+            rows = [self._repeat_row(window) for window in _kept(chunk, gone)]
+            if rows and try_append_audits(connection, rows) is None:
+                return None
+        return gone
+
+    def _store_repeats(self, chunk: list[_Window]) -> list[_Window]:
         """The `audit.repeat` rows of `chunk` stored in one transaction to wait for their place in the chain
         (`readwait.store_repeats`, one `executemany`): with `first_seq`, or with the waiting `id` of a first row that
-        waits too."""
-        rows = [(self._repeat_row(window), window.waiting if window.first_seq is None else None) for window in chunk]
+        waits too; but for the windows whose first row is lost (`_lost`), which it gives back."""
         with transaction(self._pool) as connection:
-            ids = readwait.store_repeats(connection, rows)
-        with self._lock:
-            self._stored_last = max(ids)
+            gone = self._lost(connection, chunk)
+            rows = [
+                (self._repeat_row(window), window.waiting if window.first_seq is None else None)
+                for window in _kept(chunk, gone)
+            ]
+            ids = readwait.store_repeats(connection, rows) if rows else []
+        if ids:
+            with self._lock:
+                self._stored_last = max(ids)
+        return gone
 
     async def _run(self) -> None:
         while True:

@@ -576,6 +576,77 @@ def test_a_stopping_hub_waits_for_the_order_being_made_and_drops_its_others() ->
     assert orders.find(context, USER, running.id) is None
 
 
+def test_a_stop_waits_for_an_order_dropped_while_it_is_made() -> None:
+    """PR-3797 finding D: the request that left an order whose work runs is not recorded, so it drops the order
+    (`_lose`); the order is no longer kept, but its work still uses the pool, and the stop of its hub waits for it."""
+    context, begun, go = _Hub(), threading.Event(), threading.Event()
+
+    def work() -> bytes:
+        begun.set()
+        assert go.wait(WAIT)
+        return b"made"
+
+    running = orders.place(context, USER, "a", work, leaving=True)
+    assert begun.wait(WAIT)
+    orders.recording(running, frozenset({200})).settle()
+    assert running.dropped
+    assert orders.find(context, USER, running.id) is None
+    with ThreadPoolExecutor(1) as pool:
+        stopping = pool.submit(orders.stop, context)
+        time.sleep(0.05)
+        assert not stopping.done()
+        go.set()
+        stopping.result(WAIT)
+    assert running.answer.result(0) == b"made"
+    assert not orders.durable(running)
+
+
+@pytest.fixture
+def gate() -> Iterator[threading.Event]:
+    """The flushing thread held until the event is set (`orders._flusher`, one thread): what it is given waits."""
+    found = threading.Event()
+    held = orders._flusher.submit(found.wait, WAIT)
+    yield found
+    found.set()
+    held.result(WAIT)
+
+
+def test_a_waiting_row_holds_no_answer_and_their_number_is_bounded(
+    hub_context: _Hub, monkeypatch: pytest.MonkeyPatch, gate: threading.Event
+) -> None:
+    """PR-3797 finding C: while confirming stalls, a row that waits for the flushing thread holds neither its order nor
+    the answer, so an answer no longer kept is freed. At most `PENDING_MOST` rows wait: the order of a row beyond is
+    dropped and never handed out, and a row without an order is not taken."""
+    monkeypatch.setattr(orders, "_confirm", lambda _context, rows: set(rows))
+    monkeypatch.setattr(orders, "PENDING_MOST", 3)
+
+    def left(asked: str, seq: int) -> orders.Order:
+        order = orders.place(hub_context, USER, asked, lambda: asked.encode() * 1000, leaving=True)
+        order.answer.result(WAIT)
+        orders.recording(order, frozenset({200})).recorded(readlog.Stored(seq=seq, hash=asked))
+        return order
+
+    evicted = left("evicted", 1)
+    # the answer lies in the order's `Future`: once that is freed, so is the answer
+    freed = weakref.ref(evicted.answer), weakref.ref(evicted)
+    orders.forget(evicted)  # no longer kept, as by `KEPT` or `KEPT_SECONDS`
+    del evicted
+    until = time.monotonic() + WAIT
+    while any(reference() is not None for reference in freed):  # the thread lets go of it after the answer is set
+        assert time.monotonic() < until, "an answer no longer kept is held by its waiting row"
+        gc.collect()
+        time.sleep(0.001)
+    kept = [left(asked, seq) for seq, asked in ((2, "b"), (3, "c"))]
+    beyond = left("d", 4)
+    assert beyond.dropped
+    orders.unordered(hub_context, frozenset({200})).recorded(readlog.Stored(seq=5, hash="e"))
+    assert sum(len(rows) for _context, rows in orders._PENDING.values()) == 3
+    gate.set()
+    _settled_flush()
+    assert [orders.durable(order) for order in (*kept, beyond)] == [True, True, False]
+    assert orders.find(hub_context, USER, beyond.id) is None
+
+
 # --- the route ---
 
 

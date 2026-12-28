@@ -704,6 +704,47 @@ def test_a_lost_row_of_a_read_that_leaves_no_order_is_forgotten(
     assert _rows(migrated_db, action, writer.id) == before + 1
 
 
+def _results(database: HubDatabase, action: str, actor: str) -> list[str]:
+    """The results of the rows of `action` by `actor`, in the chain or waiting for their place."""
+    with database.admin() as admin:
+        found = admin.execute(
+            "SELECT result FROM hub.audit WHERE action = %s AND actor_id = %s"
+            " UNION ALL SELECT result FROM hub.audit_read_wait WHERE action = %s AND actor_id = %s"
+            " AND chained_seq IS NULL",
+            (action, actor, action, actor),
+        ).fetchall()
+    return sorted(result for (result,) in found)
+
+
+@pytest.mark.parametrize("name", [ME, USAGE])
+def test_the_read_of_a_client_told_to_repeat_is_recorded_as_accepted(
+    meter: Meter, migrated_db: HubDatabase, flusher: threading.Event, name: str
+) -> None:
+    """PR-3797 finding A: a page of the hours and an agent tool of `GET /v1/me/subscriptions/usage` name no order; the
+    request that leaves the order is answered `429` to repeat it, and that row is the one the flushing thread makes
+    durable. It records the accepted read (`ok`), never `rejected`, so the figures handed out later stand on a durable
+    `ok` row. The database loses that row in a crash: no figure leaves for its order, and the repetition that gets them
+    stands on an `ok` row of its own, also when nothing after it reaches the disk."""
+    writer, action = meter.scene.writer, SCOPES[name][1]
+    path, _scope, asked = _path_scope(meter, name)
+    if name == ME:
+        asked = {**_since(meter), "until": format_time(meter.hub.clock()), "minute": "0", "partial": "true"}
+    told = _first(writer, path, **asked)
+    assert (told.status_code, told.json()) == (429, {"error": "rate_limited"})
+    assert _results(migrated_db, action, writer.id) == ["ok"]
+    _crash(meter, migrated_db, action)
+    until = time.monotonic() + 0.5
+    while time.monotonic() < until:  # nothing confirmed the lost row: no figure leaves
+        assert _first(writer, path, **asked).status_code == 429
+        time.sleep(0.05)
+    flusher.set()
+    answer = _repeated(writer, path, **asked)
+    assert answer.status_code == 200, answer.text
+    assert "order" not in answer.json()
+    results = _results(migrated_db, action, writer.id)
+    assert results and set(results) == {"ok"}, results
+
+
 @pytest.mark.parametrize("name", list(SCOPES))
 def test_a_failure_of_the_work_is_handed_out_once_and_its_read_waits_for_no_disk(
     meter: Meter, monkeypatch: pytest.MonkeyPatch, name: str

@@ -157,7 +157,10 @@ figure, or hands out an answer whose order's reads are on the disk (`agent_hub.h
 (`403`, `404`, `400`) commits as before."""
 TOLD_TO_REPEAT = frozenset({200, 429})
 """The same for a page of the hours and an agent tool of `GET /v1/me/subscriptions/usage` that name no order: their
-`429 rate_limited` holds no figure either."""
+`429 rate_limited` holds no figure either. It answers a read the hub accepted and ordered figures for, so its audit row
+records the result `ok` (`orders.recording`, `orders.unordered`, `readlog.Deferred.accepted`): an order is durable only
+through such rows, and the figures never leave on the strength of a row that says `rejected` (PR-3797 finding A). The
+hub's own request limit and every refusal keep their result."""
 
 
 def _defer(request: Request, deferred: Deferred) -> None:
@@ -486,12 +489,12 @@ async def get_subscriptions_usage(
             else:
                 _defer(request, orders.unordered(context, TOLD_TO_REPEAT))
             raise HubError("rate_limited", headers={"Retry-After": str(REPEAT_AFTER_S)})
-        _defer(request, orders.unordered(context, ANSWERED | orders.failed(repetition.taken)))
+        _defer(request, orders.unordered(context, ANSWERED, orders.failed(repetition.taken)))
         return Response(orders.handed(repetition.taken), media_type="application/json")
     found = orders.find(context, user, None if order == ORDER_NEW else order, scope=orders.USAGE)
     if found is not None and found.asked == asked and found.answer.done() and orders.durable(found):
         if orders.taking(found):
-            _defer(request, orders.unordered(context, ANSWERED | orders.failed(found)))
+            _defer(request, orders.unordered(context, ANSWERED, orders.failed(found)))
             return Response(orders.handed(found), media_type="application/json")
         found = None  # another request took its failure: as for an order no longer kept
     if found is None or found.asked != asked:  # an order answers the parameters it was left for, and no others
@@ -727,7 +730,7 @@ async def _hours(
             # the next read of the page takes the answer of this one's span
             _defer(request, orders.recording(_leave(context, user, asked, asked.unnamed, read), asked.statuses))
         else:
-            _defer(request, orders.unordered(context, asked.statuses | orders.failed(found)))
+            _defer(request, orders.unordered(context, asked.statuses, orders.failed(found)))
         return Response(orders.handed(found), media_type="application/json")
     if found is None:
         found = _leave(context, user, asked, kept, read)
@@ -825,7 +828,7 @@ async def get_subscriptions_summary(
         # the answer is handed out once the reads of its order are on the disk, as this process knows from memory;
         # until then it is one being made; a failure to one request alone, the next one leaves a new order
         if orders.taking(found):
-            _defer(request, orders.unordered(context, ANSWERED | orders.failed(found)))
+            _defer(request, orders.unordered(context, ANSWERED, orders.failed(found)))
             return Response(orders.handed(found), media_type="application/json")
         found = None
     if found is None:
