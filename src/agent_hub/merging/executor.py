@@ -217,17 +217,19 @@ the core repositories by `pull_record_pull_key` and `pull_record_outside_review`
 _WORKFLOWS_AT_HEAD = (
     "SELECT f.facts -> 'changes_workflows' FROM hub.core_repo r JOIN hub.core_pull_facts f ON f.repo_id = r.id"
     " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND f.number = %(number)s"
-    " AND f.head_sha = %(head)s"
+    " AND f.head_sha = %(head)s AND f.base_ref = %(base)s"
 )
-"""The kept fact whether exactly the pinned head changes a workflow file (`hubfacts.WORKFLOWS`) of a pull request of the
-core repositories: by the unique name of a listed `hub.core_repo` (`core_repo_listed_name`, `unlisted_at IS NULL`, so
-an unlisted row of the same name never matches) and the primary key of `hub.core_pull_facts`, at most one row."""
+"""The kept fact whether exactly the pinned head changes a workflow file (`hubfacts.WORKFLOWS`) against exactly the
+pinned base, of a pull request of the core repositories: by the unique name of a listed `hub.core_repo`
+(`core_repo_listed_name`, `unlisted_at IS NULL`, so an unlisted row of the same name never matches) and the primary key
+of `hub.core_pull_facts`, at most one row; head and base only filter that row."""
 _WORKFLOWS_OUTSIDE = (
     "SELECT p.merge_facts -> 'changes_workflows' FROM hub.pull_record_pull p"
     " WHERE p.org_id = %(org)s AND p.repo = %(repo)s AND p.number = %(number)s AND p.merge_head = %(head)s"
+    " AND p.merge_base = %(base)s"
 )
 """The same of a pull request outside the core repositories (`requests.OUTSIDE`): the build kept on its own row
-(`agent_hub.records.outside_merge`), by `pull_record_pull_key`, at most one row."""
+(`agent_hub.records.outside_merge`), by `pull_record_pull_key`, at most one row; head and base only filter it."""
 
 
 def pinned(row: tuple[Any, ...]) -> Pinned:
@@ -247,11 +249,11 @@ def pinned(row: tuple[Any, ...]) -> Pinned:
 
 def scoped(pool: Pool, row: tuple[Any, ...]) -> Pinned:
     """The request as the writer writes it (`pinned`), with `Pinned.workflows` from the kept facts of exactly its pinned
-    head (`_WORKFLOWS_AT_HEAD`, `_WORKFLOWS_OUTSIDE`) in three states: True or False as those facts say, None where
-    they do not tell - facts of another head, none at all, a cut or unread file list, or an older build without the
-    fact (ADR-1759 section 3). One statement by a unique key, read by the hub's job right before the write, never in a
-    request (ADR-1191); no read of GitHub."""
-    keys = {"org": row[ORG], "repo": row[REPO], "number": row[NUMBER], "head": row[HEAD]}
+    head against its pinned base (`_WORKFLOWS_AT_HEAD`, `_WORKFLOWS_OUTSIDE`) in three states: True or False as those
+    facts say, None where they do not tell - facts of another head or another base, none at all, a cut or unread file
+    list, or an older build without the fact (ADR-1759 section 3). One statement by a unique key, read by the hub's job
+    right before the write, never in a request (ADR-1191); no read of GitHub."""
+    keys = {"org": row[ORG], "repo": row[REPO], "number": row[NUMBER], "head": row[HEAD], "base": row[BASE]}
     statement = _WORKFLOWS_OUTSIDE if row[ORIGIN] == requests.OUTSIDE else _WORKFLOWS_AT_HEAD
     with pool.connection() as connection:
         found = connection.execute(statement, keys).fetchone()

@@ -1,8 +1,8 @@
 """ADR-1759 section 3: the executor hands the writer the kept fact whether exactly the pinned head changes a file below
 `.github/workflows/` (`executor.scoped`), for a pull request of the core repositories and one outside them alike, in
-three states: yes, no, and not known (facts of another head, none at all, a cut or unread file list, or an older build
-without the fact). A merge refused for the missing permission `workflows` ends `refused` with that reason at once,
-never put back without end; a dequeue changes no file and carries no fact."""
+three states: yes, no, and not known (facts of another head or base, none at all, a cut or unread file list, or an
+older build without the fact). A merge refused for the missing permission `workflows` ends `refused` with that
+reason at once, never put back without end; a dequeue changes no file and carries no fact."""
 
 from __future__ import annotations
 
@@ -43,16 +43,17 @@ def queued(checkpoints: Checkpoints, number: int, engine: Engine) -> str:
     return str(body["id"])
 
 
-def kept(checkpoints: Checkpoints, number: int, facts: dict[str, Any], head: str = HEAD) -> None:
-    """The hub's kept facts of pull request `number`, built at `head`."""
+def kept(checkpoints: Checkpoints, number: int, facts: dict[str, Any], head: str = HEAD, base: str = "develop") -> None:
+    """The hub's kept facts of pull request `number`, built at `head` against `base`."""
     desk = checkpoints.outbox.desk
     desk.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
-        " source_read_at) VALUES (%s, %s, %s, %s, 'develop', %s, true, now(), now())",
+        " source_read_at) VALUES (%s, %s, %s, %s, %s, %s, true, now(), now())",
         repo_id(checkpoints),
         number,
         desk.org,
         head,
+        base,
         Jsonb(facts),
     )
 
@@ -110,6 +111,22 @@ def test_facts_that_do_not_tell_are_not_known(checkpoints: Checkpoints) -> None:
         assert writer.workflows == [None], number
 
 
+def test_facts_against_another_base_are_not_known(checkpoints: Checkpoints) -> None:
+    """The file list of a pull request is that of its head against its base: facts built against another base than the
+    request's pinned one (`core_pull_facts.base_ref`, `pull_record_pull.merge_base`) say nothing about this merge."""
+    engine = Engine()
+    ident = queued(checkpoints, 72, engine)
+    row = row_of(checkpoints, ident)
+    assert row[executor.BASE] == "develop"
+    kept(checkpoints, 72, {"changes_workflows": False}, base="main")
+    pool = checkpoints.outbox.hub.pool
+    assert executor.scoped(pool, row).workflows is None
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.core_pull_facts SET base_ref = 'develop' WHERE repo_id = %s AND number = 72", repo_id(checkpoints)
+    )
+    assert executor.scoped(pool, row).workflows is False
+
+
 def test_an_unlisted_repository_row_never_tells(checkpoints: Checkpoints) -> None:
     """`_WORKFLOWS_AT_HEAD` reads only a listed `hub.core_repo` row (`core_repo_listed_name`): the facts kept under an
     unlisted row of the same name are not known."""
@@ -145,16 +162,17 @@ def test_a_pull_request_outside_the_core_reads_the_fact_of_its_own_row(checkpoin
     )
     pool = checkpoints.outbox.hub.pool
     assert executor.scoped(pool, outside).workflows is None  # no build kept yet
-    for facts, head, expected in (
-        ({"changes_workflows": False}, HEAD, False),
-        ({"changes_workflows": True}, HEAD, True),
-        ({"changes_workflows": None}, HEAD, None),  # a cut or unread file list
-        ({"changes_workflows": False}, "d" * 40, None),  # the build of another head
+    for facts, head, base, expected in (
+        ({"changes_workflows": False}, HEAD, "develop", False),
+        ({"changes_workflows": True}, HEAD, "develop", True),
+        ({"changes_workflows": None}, HEAD, "develop", None),  # a cut or unread file list
+        ({"changes_workflows": False}, "d" * 40, "develop", None),  # the build of another head
+        ({"changes_workflows": False}, HEAD, "main", None),  # the build against another base
     ):
         desk.execute(
             "UPDATE hub.pull_record_pull SET merge_head = %s, merge_base = %s, merge_facts = %s WHERE id = %s",
             head,
-            "develop",
+            base,
             Jsonb(facts),
             pull_id,
         )

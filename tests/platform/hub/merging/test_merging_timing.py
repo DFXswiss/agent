@@ -406,15 +406,16 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
             executor._BLOCKERS_AT_HEAD,
             {"org": org, "repo": "dfxswiss/agent", "number": 500, "head": "b" * 40},
         ),
-        # the kept fact whether the pinned head changes a workflow file, read right before each write and dequeue
-        # (`executor.scoped`, ADR-1759 section 3), of a pull request of the core and of one outside it
+        # the kept fact whether the pinned head changes a workflow file against the pinned base, read right before each
+        # write, never before a dequeue (`executor.scoped`, ADR-1759 section 3), of a pull request of the core and of
+        # one outside it
         "executor._WORKFLOWS_AT_HEAD": (
             executor._WORKFLOWS_AT_HEAD,
-            {"org": org, "repo": "dfxswiss/agent", "number": 500, "head": "b" * 40},
+            {"org": org, "repo": "dfxswiss/agent", "number": 500, "head": "b" * 40, "base": "develop"},
         ),
         "executor._WORKFLOWS_OUTSIDE": (
             executor._WORKFLOWS_OUTSIDE,
-            {"org": org, "repo": "example-org/other", "number": 500, "head": "b" * 40},
+            {"org": org, "repo": "example-org/other", "number": 500, "head": "b" * 40, "base": "develop"},
         ),
         # the refusal of a running request with every blocker it may keep (ADR-1822), rolled back after each call
         "executor._end (refused, 20 blockers)": (
