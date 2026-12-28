@@ -1,0 +1,8 @@
+{
+  "source": "contracts/api/device-subscription-put.request.json",
+  "why": "An organization's record of one kind is described apart.",
+  "found": {
+    "kind": 1,
+    "term": 1
+  }
+}

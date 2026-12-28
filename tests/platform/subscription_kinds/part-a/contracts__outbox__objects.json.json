@@ -1,0 +1,9 @@
+{
+  "source": "contracts/outbox/objects.json",
+  "why": "A reading of the quota and a refused access name one provider or program apart.",
+  "found": {
+    "kind": 1,
+    "value": 1,
+    "text": 3
+  }
+}

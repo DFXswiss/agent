@@ -1,0 +1,7 @@
+{
+  "source": "contracts/guest/sessions-create.request.json",
+  "why": "The environment and the limits of a session are described for one program each.",
+  "found": {
+    "text": 2
+  }
+}
