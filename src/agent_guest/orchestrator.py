@@ -727,7 +727,8 @@ class Orchestrator:
             return between
 
     def _reloaded(self, session_id: str) -> bool:
-        """Reload the agent between turns; a prompt then waits for the listing of the new run."""
+        """Reload the agent between turns; a prompt then waits for the listing of the new run. A session that ended
+        during the reload ends its orchestrator now: ``ended`` took that end for the reload's own."""
         try:
             if not self._reload(session_id):
                 return False
@@ -737,6 +738,7 @@ class Orchestrator:
         finally:
             with self._lock:
                 self._reloading.discard(session_id)
+                self.ended(session_id)
 
     def _hold(self, record: Record) -> None:
         """(Under the lock.) Every prompt of the imported orchestrator's session waits from now on, and its agent's

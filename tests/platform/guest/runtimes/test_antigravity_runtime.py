@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from agent_guest import antigravity_runtime as rt
-from agent_guest.codex_stdio import FailureCode
+from agent_guest.codex_stdio import FailureCode, ProtocolFailure
 from agent_guest.policy import Policy
 from agent_guest.transcript import MAX_TEXT
 
@@ -47,9 +47,9 @@ class Fake:
         if self.process.poll() is None:
             self.process.kill()
         self.process.wait(10)
-        for stream in (self.process.stdin, self.process.stdout, self.process.stderr):
-            if stream is not None and not stream.closed:
-                stream.close()
+        self.transport.close()
+        if self.process.stderr is not None:
+            self.process.stderr.close()
 
 
 @pytest.fixture
@@ -180,6 +180,27 @@ def test_a_program_that_ends_fails_the_session(fake: Any) -> None:
     with pytest.raises(rt.RuntimeFailure) as error:
         session.start()
     assert error.value.code == "agent_exited"
+
+
+def test_a_request_to_a_program_that_has_already_ended_fails_the_session_the_same_way(
+    fake: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The program ends after its first answer, and the second request is written only then: nobody reads the pipe."""
+    agy = fake("exit")
+    send = agy.transport.send
+
+    def after_the_end(message: dict[str, Any]) -> None:
+        if message["method"] != "initialize":
+            agy.process.wait(10)
+        send(message)
+
+    monkeypatch.setattr(agy.transport, "send", after_the_end)
+    with pytest.raises(rt.RuntimeFailure) as error:
+        runtime(agy.transport).start()
+    assert error.value.code == "agent_exited"
+    assert isinstance(error.value.__cause__, BrokenPipeError)
+    agy.close()  # the unread request is still in the buffer: closing writes it once more
+    assert (agy.process.stdin.closed, agy.process.stdout.closed) == (True, True)
 
 
 @pytest.mark.parametrize("model", ["", " gemini", "gemini 4", "-gemini", "a" * 129])
@@ -444,6 +465,41 @@ def test_a_failed_start_is_a_typed_failure_and_closes(answers: tuple[Any, ...], 
     session, _, closed = acp(*answers)
     assert session.start().failure.code == code  # type: ignore[union-attr]
     assert closed == [1]
+
+
+@pytest.mark.parametrize("gone", [BrokenPipeError(), ValueError("write to closed file")])
+def test_a_write_to_an_ended_program_is_a_typed_failure_of_the_worker_session(
+    monkeypatch: pytest.MonkeyPatch, gone: Exception
+) -> None:
+    """At the start, for a prompt, for the answer to a request of the program and for an interrupt."""
+
+    def ends_before(transport: Scripted, method: str | None) -> None:
+        send = transport.send
+
+        def write(message: Any) -> None:
+            if message.get("method") == method:
+                raise gone
+            send(message)
+
+        monkeypatch.setattr(transport, "send", write)
+
+    first, transport, closed = acp(*START)
+    ends_before(transport, "session/new")
+    assert first.start().failure == ProtocolFailure(FailureCode.PROCESS_EXITED)
+    assert closed == [1]
+    for method in ("session/prompt", None):
+        session, transport, closed = acp(*START, {"id": 78, "method": "terminal/create", "params": {}})
+        session.start()
+        ends_before(transport, method)
+        assert session.turn("p1", "x").failure == ProtocolFailure(FailureCode.PROCESS_EXITED)
+        assert (closed, session._running) == ([1], None)
+        assert session.turn("p1", "x").replayed is True
+    session, transport, closed = acp(*START)
+    session.start()
+    ends_before(transport, "session/cancel")
+    session._running = "p1"
+    assert session.interrupt().failure == ProtocolFailure(FailureCode.PROCESS_EXITED)
+    assert closed == []  # the turn that runs ends the session itself
 
 
 def test_interrupt_and_running_guard_of_the_worker_session() -> None:

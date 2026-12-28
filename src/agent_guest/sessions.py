@@ -2005,11 +2005,13 @@ class SessionManager:
                 # a prompt it held (`_orchestrator_listed`) is handed back before the next worker takes a later one
                 running.thread.join(5)
             self._emit("agent_ended", session_id)
+            launched = self._launch_next(session_id, state, running, start, sentence=sentence)
         except BaseException:
-            with self._lock:
-                self._retire(session_id, running)  # no next worker comes: no prompt is taken for one
+            self._not_replaced(session_id, running)
             raise
-        return self._launch_next(session_id, state, running, start, sentence=sentence)
+        if not launched:
+            self._not_replaced(session_id, running)
+        return launched
 
     def _retire(self, session_id: str, replaced: _CodexRunning) -> bool:
         """(Under the lock.) ``replaced`` stands in ``_reloading`` no longer; ``False`` when it did not any more."""
@@ -2128,6 +2130,7 @@ class SessionManager:
             del self._running[session_id]
             # last: an error above leaves no mark; the start-up hook leaves the session alone meanwhile (`_handled`)
             self._rerunning.add(session_id)
+        launched = False
         try:
             self.system.stop_unit(unit.UNIT_PREFIX + session_id)
             self.tmux.kill_session(tmux.session_name(session_id))
@@ -2141,19 +2144,25 @@ class SessionManager:
                 renewed = replace(session, token_sha256=_token_sha256(start.token))
                 with self.context.journal.transaction() as db:
                     self.context.state.save_session(renewed, db)
-                if not self._launch(renewed, start, first=False):
-                    return False
+                launched = self._launch(renewed, start, first=False)
+                if launched:
+                    self._rerunning.discard(session_id)  # with the new run: its end is its own watcher's from now on
         finally:
-            self._rerun_over(session_id)
-        self._emit("agent_starting", session_id)
-        return True
+            if not launched:
+                self._not_replaced(session_id)
+        if launched:
+            self._emit("agent_starting", session_id)
+        return launched
 
-    def _rerun_over(self, session_id: str) -> None:
-        """An attempt of ``_rerun`` is over. A session that still counts as running without a next run has no agent and
-        nobody who watches it: it ends ``agent_exited`` - unless this control process ends itself, whose next one finds
-        the session (``reattach``)."""
+    def _not_replaced(self, session_id: str, replaced: _CodexRunning | None = None) -> None:
+        """The agent ended for a next run (``_rerun``, ``_reload_codex``, ``_resume_piped``: ``replaced`` is the worker
+        it had) that did not come, so no prompt is taken for one. A session that still counts as running has no agent
+        and nobody who watches it: it ends ``agent_exited`` - unless this control process ends itself, whose next one
+        finds the session (``reattach``)."""
         with self._lock:
             self._rerunning.discard(session_id)
+            if replaced is not None:
+                self._retire(session_id, replaced)
             session = self.context.state.session(session_id)
             left = session is not None and session.state in RUNNING_STATES and not self._handled(session_id)
         if left and not self._closed.is_set():
@@ -2661,9 +2670,9 @@ class SessionManager:
         return "failed"
 
     def _give_up(self, session_id: str) -> str | None:
-        """``reattach`` or ``_rerun`` left the session without an agent: its stand-in goes, so no prompt waits for a
-        worker that never comes, and the session ends ``agent_exited``, which the hub answers with a new attempt. The
-        state it ended in, None when it did not."""
+        """``reattach`` or ``_not_replaced`` left the session without an agent: its stand-in goes, so no prompt waits
+        for a worker that never comes, and the session ends ``agent_exited``, which the hub answers with a new attempt.
+        The state it ended in, None when it did not."""
         with self._lock:
             replaced = self._reloading.get(session_id)
             if replaced is not None and replaced.adopted:
@@ -2769,7 +2778,8 @@ class SessionManager:
         self._close_pane(session.id)  # what the former process kept for its pane: the next one must not open it
         self._emit("agent_ended", session.id)
         start = replace(adopted.start, resume=resume)
-        self._launch_next(session.id, session.state, adopted, start, interrupted=interrupted)
+        if not self._launch_next(session.id, session.state, adopted, start, interrupted=interrupted):
+            self._not_replaced(session.id, adopted)
 
     def _watch_again(self, session: Session) -> None:
         run = self._meta(session.id).get("run")

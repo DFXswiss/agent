@@ -190,6 +190,18 @@ def test_a_replacement_that_ends_without_a_next_run_leaves_no_running_session(
     assert (manager._rerunning, manager._running) == (set(), {})
 
 
+def test_the_mark_of_a_replacement_goes_with_the_launch_of_the_next_run(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In one step: a next run that ends at once is its own watcher's, and nothing else ends the session for it."""
+    started_idle(manager, context)
+    unreplaced: list[str] = []
+    monkeypatch.setattr(manager, "_not_replaced", unreplaced.append)
+    assert manager.reload(SESSION, (CONFIG,), SENTENCE)
+    assert (manager._rerunning, unreplaced) == (set(), [])
+    assert SESSION in manager._running
+
+
 def test_a_replacement_that_cannot_be_prepared_leaves_the_agent_as_it_was(
     manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
