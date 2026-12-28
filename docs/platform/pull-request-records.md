@@ -336,8 +336,7 @@ For both:
 ### A review carried over to a later head
 
 A review record stays valid at a head that only takes the base branch in and leaves the pull request's own change as it was reviewed ([ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)); that decision says what counts as the same change.
-It also stays valid when the merge conflicted in nothing but CSV files and each of their rows is what the script of the list makes of the two sides or, without a script, the row of one of them.
-A CSV file whose rows prove nothing gets a new review, for example after a change of its first row; ADR-2930 names these cases under "What stays uncovered".
+It also stays valid when the merge conflicted in nothing but Markdown and CSV files, and at a head whose own commits change nothing but CSV files ([ADR-3478](adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
 
 - `agent_hub.pulls.review_carry` compares the heads in the hub's reader, never in a request: every two seconds it takes at most five open pull requests whose newest review record without a merge blocker names another head than theirs, of the listed, coordinated core repositories and as many of the others.
   It runs while `records_decide` is on, for every repository whose reviews are records, only for a pull request that always went into the repository's working branch and never for a release pull request.
@@ -409,8 +408,9 @@ This part is built and active without a switch.
   A head with a clean Review 1 record to which a start belongs and that got none within two minutes is an error: the hub logs it and records the question `light_not_started`, which `GET /v1/orgs/{org}/pr-intents` shows.
   The two minutes run from the moment the start became possible: the record, the planned start, a reopening, or the end of a hold or a conflict, whichever came last.
   A planned start still follows for an hour (`store.LIVE_WINDOW`) but its last minute (`live.MARGIN`) as soon as the hub can send it.
-  One that never left the hub for a reason that passes by itself is then planned again, while a lasting refusal such as `not_found` or `cross_tenant` uses the start up ([ADR-1661](adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md), "A lost start of the light checks").
-  The recovery and the question `ci_lost` follow only a start that was sent, or used up by a lasting refusal, and brought no run.
+  One that never left the hub for a reason that passes by itself is then planned again, and so is, at most six times, one GitHub refused for its rate limit before it accepted any request of it.
+  A lasting refusal such as `not_found`, `cross_tenant` or a missing permission uses the start up ([ADR-1661](adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md), "A lost start of the light checks").
+  The recovery follows only a start that was sent, or used up by a lasting refusal or the last of those repetitions, and brought no run; the question `ci_lost` follows when the recovery brought none either, or when every attempt of one of them was lost.
   The workflow that listens for the comment ends with the comments, in the one activation.
   The rule itself does not change: no check with a runner before Review 1 of the current head, except where the rule names an exception, such as a pull request no task leads.
 - The stored decision of the pull request is recomputed by the next cycle of the job that recomputes it today, which assesses every open pull request of a coordinated repository in every cycle; nothing is queued, because the job needs no queue, and the transaction of the record assesses nothing.
@@ -1032,6 +1032,9 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A head without any check fails the rule `checks` and is named `no_checks`: nothing is green without a check, so the hub never asks for its merge.
   The request: the job `records.outside_merge` asks the merge executor once per head (`requests.enqueue_automatic`, origin `records_outside`) when the installation reaches the repository, the organization does not list it, its base is no release base (`main`, `master`, `staging`), the newest read names the build's base and the verdict is `merge`.
   Otherwise the row keeps why (`held:<reason>`) until its next build.
+  The page of the pull request shows that reason and who can merge it: a person, or the hub once nothing is open any more (`hold` of the first page of its records).
+  The reason names the first open condition and does not say who merges in the end (`outside_merge.merger`): a person does for a release base, a head the hub asked for before, a pull request the hub cannot confirm as an admin's, one in no class while the class counts, a pair of branches off the profile's path, a fork, a base outside `auto_merge.bases` and a protected path, whatever else is open.
+  Each hold is audited `pr.merge_held {number, reason, merged_by}` on the row, in its workgroup and task: once while the next builds find the same reason again.
   The transaction that keeps a build writes that reason already, so the status of a resting task never loses it between two builds (#3178); while a request of the head lives nothing is held, and the executor judges the build itself.
   A fork, a base outside `auto_merge.bases` and a protected path keep only the hub from merging, so each is named only while nothing else is open.
   A release base is likewise named only once no condition is open that a person's merge waits for as well: a wait for a person the hub keeps, an earlier pull request, a draft hold, the checks, the migrations, the mergeability, requested changes and the text (`contract.OPEN_TO_A_PERSON`, #3178).
@@ -1243,7 +1246,8 @@ A place that reads only what people write by hand stays, and its entry says so.
   Built: the hub dispatches the light workflows of every such repository itself while the record decides, from the trusted `lifecycle.light_workflows` it keeps with the facts of the pull request (`prflow.dispatch`, pull request #2441).
   Not in a repository whose light checks the platform runs itself (`light.PLATFORM`, DFXswiss/backend): the controller starts its checks of `.agent/ci.json` on the clean Review 1 record, and no runner takes that repository's GitHub workflows.
   There the hub plans no start, recovery, `ci_lost` or re-run of a GitHub workflow, and its dispatch holds a start recorded before as `held:platform_ci` (DFXswiss/agent#2494).
-  When the controller has not taken such a head two minutes after its clean Review 1, the hub orders the start of its light checks itself and repeats it until they are there (job `cistart.owed`, [ADR-3419](adr/3419-the-hub-starts-the-light-checks-a-controller-owes.md)).
+  When the light checks of such a head have not begun two minutes after its clean Review 1, the hub orders their start itself and repeats it until they have (job `cistart.owed`, [ADR-3419](adr/3419-the-hub-starts-the-light-checks-a-controller-owes.md)).
+  Such an order starts the light checks of the base's definition and never a heavy one.
   Built: the controller names the pull request in its question `review` (`number`), and the runner's answer (`src/agent_runner/ci/area.py`) is the hub's count of a clean Review 1 record of that head of that pull request with `records` true.
   The answer names what the record is in `record` (`clean`, `missing`, `not_clean`, `unread`) and the code of a failed read in `unread` (`review_records.unread_code`), which the controller logs as `ci.review_unread` while it holds.
   One function answers whether the head is reviewed now, for the gate and for every queued check alike (`_review1`, `src/agent_runner/ci/controller.py:2956`).

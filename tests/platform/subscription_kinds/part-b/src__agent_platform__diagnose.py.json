@@ -2,6 +2,7 @@
   "source": "src/agent_platform/diagnose.py",
   "why": "The diagnosis looks for the login of one kind only.",
   "found": {
-    "alias": 2
+    "alias": 2,
+    "text": 1
   }
 }

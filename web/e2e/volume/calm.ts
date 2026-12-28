@@ -75,6 +75,15 @@ export const CALM: Readonly<
  *  the page its decision names. */
 export const C2_ACCEPTED: Readonly<Record<string, string>> = {
   'route:/subscriptions': 'ADR-796 section 8 point 6: the two charts stand one below the other in the full width',
+  // the hubs of the volume suite have `pulls_one_page` on: every view of the pull requests on one page, each of
+  // its lists with at most ten entries (C3 applies to it)
+  'route:/o/:org/pulls':
+    'ADR-1516 section 12: the one page holds every view of the pull requests, each list with its first ten entries',
+  // the two former addresses that lead to that page
+  'route:/o/:org/open-pulls':
+    'ADR-1516 section 12: the one page holds every view of the pull requests, each list with its first ten entries',
+  'route:/o/:org/w/:wg/pulls':
+    'ADR-1516 section 12: the one page holds every view of the pull requests, each list with its first ten entries',
   // the start page of net free (`NetFreeScreen`, shown while `start_net_free` is on; `home.spec.ts` measures it under
   // this id; its other form, Home, below). The hubs of the volume suite have every feature on, so it shows the device capacity of ADR-1291 section
   // 1 (its charts open) below the cards of Home. The sub-page of the situations
@@ -82,9 +91,9 @@ export const C2_ACCEPTED: Readonly<Record<string, string>> = {
   'route:/o/:org (start_net_free)':
     "ADR-1291 section 6: by the owner's order of 2026-12-15 the start page shows the charts of the subscriptions and of the devices open, one below the other",
   // the same page with `start_net_free` off (`HomeScreen`, without the devices): the card "Model availability" shows the
-  // same two charts
+  // same two charts, and for a platform admin the GitHub quota below them
   'route:/o/:org':
-    'ADR-1189 section 11: the start page shows the two charts of the subscriptions open, one below the other in the full width',
+    'ADR-1189 section 11: the start page shows the two charts of the subscriptions and the GitHub quota open, one below the other in the full width',
 };
 /** The sentences that may show one full UUID (C9), each with the decision that accepts it; a key is the start of their
  *  message keys in the catalogs. The exception reaches the whole sentence only (`acceptedSentence`), on every page and
@@ -345,7 +354,7 @@ function read(input: {
 }
 
 /** The sentences of `C9_ACCEPTED` as the catalogs hold them, in both languages, each as the pattern of the whole text:
- *  a full UUID in the place of `{id}`, any text in the place of another value (the name of a token file). */
+ *  a full UUID in the place of `{id}`, their only value. */
 const ACCEPTED_SENTENCES: readonly RegExp[] = Object.keys(C9_ACCEPTED).flatMap((start) => {
   const area = start.split('.')[0]!;
   return ['en', 'de'].flatMap((locale) => {
@@ -353,12 +362,8 @@ const ACCEPTED_SENTENCES: readonly RegExp[] = Object.keys(C9_ACCEPTED).flatMap((
     return Object.entries(JSON.parse(readFileSync(file, 'utf8')) as Record<string, string>)
       .filter(([key]) => `${area}.${key}`.startsWith(start))
       .map(([, sentence]) => {
-        const parts = sentence
-          .split(/(\{\w+\})/)
-          .map((part) =>
-            part === '{id}' ? FULL_UUID : /^\{\w+\}$/.test(part) ? '.+' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
-          );
-        return new RegExp(`^${parts.join('')}$`);
+        const parts = sentence.split('{id}').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+        return new RegExp(`^${parts.join(FULL_UUID)}$`);
       });
   });
 });

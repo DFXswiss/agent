@@ -2,10 +2,9 @@
   "source": "src/agent_platform/subscriptions.py",
   "why": "The subscription commands and texts have a path of their own for each kind.",
   "found": {
-    "kind": 1,
-    "alias": 15,
-    "value": 5,
+    "alias": 16,
+    "value": 3,
     "term": 3,
-    "text": 2
+    "text": 1
   }
 }

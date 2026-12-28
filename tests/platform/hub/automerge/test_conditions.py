@@ -107,6 +107,7 @@ def test_a_finished_draft_is_wanted_ready() -> None:
         {"changes_requested": True},
         {"wording": False},
         {"summary_both": False},
+        {"rows_open": True},
         {"merge_methods": ["rebase"]},
     ):
         held = replace(draft, **changes)

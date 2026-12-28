@@ -25,15 +25,17 @@ Amended 2026-12-24 by [ADR-2721](2721-read-the-course-from-prepared-rows-only.md
 Amended 2026-12-26 by [ADR-796](796-calm-pages.md) section 13: §3 - `/subscriptions` shows the totals per category and provider and the charts, no single subscription; those are the rows of one list, `/subscriptions/all`, each opening to its windows and facts.
 The (i) of a total gives the figures, the sum and how many subscriptions are left out for which reason; it names no subscription.
 Amended 2026-12-26 by [ADR-1189](1189-start-page-net-free.md) section 11: the bar chart "Token use per hour" stands on the start page as well, below the course, and both charts stand one below the other at every width.
+Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, pull request #3401): §1, §3, §3b to §3e and §5 - a token file is no subscription any more, so no list, count, figure or course holds one.
+What the text below says of a token file describes the time until 2026-12-27.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
-- Summary: Every subscription at a glance: card on the home page and page "My subscriptions" after the local dashboard (remaining quota: provider rows, windows, every account with all its windows and the binding one, sorted by) from the readings of ADR-090 and, for the operator, the token-file subscriptions;
+- Summary: Every subscription at a glance: card on the home page and page "My subscriptions" after the local dashboard (remaining quota: provider rows, windows, every account with all its windows and the binding one, sorted by) from the readings of ADR-090;
   records opened in the browser, every figure computed once by the hub and shown alike by the page and the agent tool (§3e; amended by ADR-703: the hub's `shared`, the subscriptions of other owners the user's sessions may use)
 
 Implements [E-30](../KONZEPT.md#e-30) on the readings of [ADR-090](090-every-subscription-logged-in-centrally.md)
-(KOR-69, [E-31](../KONZEPT.md#e-31)) and of the operator's token files
-([ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §6); parity with the agent tool
+(KOR-69, [E-31](../KONZEPT.md#e-31); until 2026-12-27 also of the operator's token files,
+[ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §6); parity with the agent tool
 ([E-04](../KONZEPT.md#e-04)) is `agent-platform subscriptions list` of ADR-090 §4.
 
 ## Context
@@ -44,10 +46,9 @@ the used share; opened, the 5-hour window, the week, the week per model and ever
 of its measurement; below a table with every column; "detailed" and "sort by used".
 Everything is measured centrally
 (ADR-090 §4); nothing runs on the user's computer.
-The subscriptions that platform devices still read from the
-operator's token files are not records and appear only in `GET /v1/orgs/{org}/quotas` (target of
-[ADR-538](538-a-runner-is-only-hardware.md), rule [E-62](../KONZEPT.md#e-62): the token files become further
-subscriptions of the operator, records measured by the central executor, and end with the strip, P6).
+The operator's token files on platform devices were no records and appeared only in `GET /v1/orgs/{org}/quotas`; they ended on 2026-12-27 and are no subscriptions
+([ADR-538](538-a-runner-is-only-hardware.md) section 5a, rule [E-62](../KONZEPT.md#e-62)).
+The further subscriptions of the operator with `use: pool`, records measured by the central executor, replace them.
 
 ## Decision
 
@@ -67,15 +68,8 @@ subscriptions of the operator, records measured by the central executor, and end
    The card of the subscription logins in the settings (since [ADR-642](642-every-view-in-one-place.md), 2026-12-04, the section of the page "Manage subscriptions", `/subscriptions/manage`), which loads
    its records itself, says "Noch nicht geprüft" for an unknown author while a log is missing (`unchecked`) and offers
    no step on it.
-   For the holder of the platform role `operator` in the verified platform log only,
-   the token-file subscriptions are read from `GET /v1/orgs/{org}/quotas` of the organizations the log grants them, once
-   per label (the newest read wins; an organization whose answer fails is left out); the hub gives only their fullest
-   window, shown as such.
-   A token file whose name equals the name of an own record (ignoring case) is that
-   subscription, moving from its file to a record (ADR-090 §5): only the record's row is listed, with the file's
-   reading when the record has none – nothing is listed twice.
-   No display names for token files: they would need a
-   new table, and the files are being replaced by records.
+   Until 2026-12-27 the holder of the platform role `operator` also saw the token-file subscriptions of the organizations the platform log grants them, once per label, and a token file named like an own record was that record.
+   Since then no list names a token file.
 2. **Providers are drivers.**
    Rows are grouped by provider; a provider is one entry of a list (display name per ID,
    `claude` and `openai` today) and an unknown ID shows itself, so a further provider needs no change of the view.
@@ -86,7 +80,7 @@ subscriptions of the operator, records measured by the central executor, and end
    The browser
    kept `freePercent` only for "Model access and quotas", by the same rule, until 2026-12-10 (owner rule "Das Frontend
    zeigt an, was in der Datenbank steht."): since then that section shows the hub's `free_percent` and `release_at`
-   of each token file, and `freePercent` is gone (since
+      of each token file (since 2026-12-27 only whether shared subscriptions are released), and `freePercent` is gone (since
    [ADR-642](642-every-view-in-one-place.md), 2026-12-04, the card and "My own subscription" are gone):
    - **What is left**: E-30 asks for the remaining quota, so
      every figure – shares, bars, the table – is what is LEFT of a window ("82% free"): 100 % less the used share, never
@@ -94,9 +88,8 @@ subscriptions of the operator, records measured by the central executor, and end
      Bars are filled as far as something is left and coloured by it – amber at 30 % left or less, red at 10 % or less.
      The windows are ordered and named as `quotas.ts` reads them (5 hours, week, week per model).
    - **State of a subscription** – usable or exhausted, its binding window, its release – is the hub's, by the one rule
-     of ADR-081 §6 (`agent_hub.models.quotas`: `binding_window`, `subscription_state`), extended from the own and the
-     operator's subscriptions to every subscription record: `GET /v1/me/subscriptions` names it per record (`state`);
-     a token file brings its state and `until` from `GET /v1/orgs/{org}/quotas`.
+      of ADR-081 §6 (`agent_hub.models.quotas`: `binding_window`, `subscription_state`), extended from the own
+      subscription to every subscription record: `GET /v1/me/subscriptions` names it per record (`state`).
      The binding window is the window of
      the whole subscription with the highest use (a window whose reset has passed counts 0; the week on a tie; a week
      per model binds only its model); a subscription is exhausted until the latest reset of its full windows (or by
@@ -113,8 +106,7 @@ subscriptions of the operator, records measured by the central executor, and end
      release 14:05 (in 1 hr 30 min)", the time written as the section "Model access and quotas" writes it, the time
      to it as the time label of the calm pages does since ADR-796: `untilLabel` of `core/calm/time.ts`), counted
      over the hub's states of the listed rows – put together and counted by the hub (`GET
-     /v1/me/subscriptions/summary`, §3e; a token file named like a record is that record, which the hub recognises by
-     the key of the sealed name the browser sends).
+      /v1/me/subscriptions/summary`, §3e).
      It is the one count of the subscriptions (§3b).
      There are no
      totals per window.
@@ -125,7 +117,7 @@ subscriptions of the operator, records measured by the central executor, and end
      Was mich interessiert ist: "kann ich es nutzen" und "wann wird es resettet""): one bar
      and one share left – the **product** of the shares left of the windows that count (decision of 2026-11-30: "Das
      Restkontingent von einem Abo ist das Ergebnis aus den Faktoren miteinander multipliziert"; without Fable 5 hours ×
-     week, a token file its binding window): 5 hours 50 % × week 50 % = 25 %, 5 hours 100 % × week 30 % = 30 %, and a
+      week): 5 hours 50 % × week 50 % = 25 %, 5 hours 100 % × week 30 % = 30 %, and a
      used-up window makes it 0 %; 0 % also while the hub counts it as not usable for another reason (a limit), so never
      a full green bar for a subscription that cannot be used – and, clearly, "usable" or "not usable" with the time: not usable, when it is usable again (the
      hub's release, "usable again 22:00 (in 3 hr 5 min)"); usable, when its tightest window resets ("resets 22:00 (in
@@ -156,8 +148,8 @@ subscriptions of the operator, records measured by the central executor, and end
      klick ich drauf und ich sehe die info pro abo / dann klick ich drauf und ich sehe die details mit 5h und 7d
      aufschlüsselung"): (1) per provider one line – "10 subscriptions · net 30% free" with a bar, "usable now: x of y"
      and the next release; (2) a click lists its subscriptions, one line each – name, "usable" or "not usable" (one
-     only to look at: the mark "view only") and when, a bar and "net x% free"; (3) a click on one shows its counted windows (5 hours and week; a token file its binding
-     one), each with share left, a thinner bar and its reset as time of day and time to it, and the source and age of
+      only to look at: the mark "view only") and when, a bar and "net x% free"; (3) a click on one shows its counted windows (5 hours and week),
+      each with share left, a thinner bar and its reset as time of day and time to it, and the source and age of
      its measurement.
      The clicks replace the switch "detailed", which is removed; there are no totals per window.
      "usable now", "next release" and the orders of "Sorted by" (§3e) follow the same figure (`account_free` of the
@@ -288,17 +280,14 @@ subscriptions of the operator, records measured by the central executor, and end
      competes as well.
      Amended again by ADR-818, 2026-12-21: a window a readable reading does not report counts as whole, so the
      figure equals "net free" for every readable reading.)
-   - Open (owner's decision): the token files of the platform devices (ADR-052, ADR-079/081 §6) and the shared
-     subscriptions of the pool (ADR-090 §3) may name the same Claude account; the hub cannot tell, because a token
-     file reports no `account_ref` (HOT-39) – only a name equal to a record's joins them.
-     When every token file has
-     moved to a record, the files, their snapshot `operator_quota` and the operator part of `GET
-     /v1/orgs/{org}/quotas` can be removed.
+    - Closed 2026-12-27 (until then open): a token file and a shared subscription of the pool (ADR-090 §3) could name the same account, and the hub could not tell, because a token file reports no `account_ref` (HOT-39).
+      A token file is no subscription any more ([ADR-538](538-a-runner-is-only-hardware.md) section 5a), so nothing is counted twice.
+      The item `operator_quota` is dropped, and `operator.subscriptions` of `GET /v1/orgs/{org}/quotas` is always empty.
      3c.
      **"Net free" over time** (2026-12-02: the figure "netto … frei" of every provider as a chart, at the very top of
      the page, above the list).
      The hub keeps no figure of its own but what the figure is computed from: per subscription
-     record (primary and further) and per token file of a platform device one sample per 5-minute bucket of its
+      record (primary and further; until 2026-12-27 also per token file of a platform device) one sample per 5-minute bucket of its
      measurement time – the reading and the hub's states (`state`, `fable_state`) as `GET /v1/me/subscriptions` gives
      them at that time, a token file's snapshot entry with its windows, from which the hub's answer computes its entry of
      `GET /v1/orgs/{org}/quotas` at that time and after each later reset of its windows (`later`: that entry is computed
@@ -312,8 +301,7 @@ subscriptions of the operator, records measured by the central executor, and end
      lists stays whatever its age, as the page counts its newest reading; since rule [E-66](../KONZEPT.md#e-66) the
      90 days bound what the hub reads, and the older samples are kept in `hub.row_history`, `02-data-model.md` §2.10).
      The hub reads, of each own record, of each record of
-     `shared` ([ADR-703](703-subscriptions-my-tasks-may-use.md) §3) and, for the
-     organizations the platform log grants them, of each token file the devices list now (the files the page lists), the
+      `shared` ([ADR-703](703-subscriptions-my-tasks-may-use.md) §3; until 2026-12-27 also of each token file the devices listed), the
      newest sample before a span and the newest sample of each of its steps, and computes every point with the rule of
      the page (§3e, `agent_hub.subscriptions.summary`; until 2026-12-04 the browser did, from `GET
      /v1/me/subscriptions/history`, which is gone): the rows as listed now (provider, name, use –
@@ -483,7 +471,7 @@ subscriptions of the operator, records measured by the central executor, and end
    - **One computation, on the hub**: `GET /v1/me/subscriptions/summary` (03-api.md §4.8, `agent_hub.subscriptions
      .summary`, a port of the page's rule, same right as the page: the caller's own records, the subscriptions of other
      owners the caller's sessions may use ([ADR-703](703-subscriptions-my-tasks-may-use.md): source `shared`, by
-     their ID, in "DFX Workspace"), the token files only for the holder of the role `operator`) gives per subscription its one figure (§3), its factors and the windows that
+      their ID, in "DFX Workspace")) gives per subscription its one figure (§3), its factors and the windows that
      are no factor, per category and per category and provider the totals – the number of
      subscriptions, "usable now: x of y", "net x% free" with every subscription's part, the next release –, the preview
      of §3d with the times of 50, 75 and 100 % (and, since 2026-12-12, per line `held`: the subscriptions that do not
@@ -514,8 +502,7 @@ subscriptions of the operator, records measured by the central executor, and end
      The hub decides itself from the stored record and keys which
      records verify (`agent_hub.subscriptions.verdict`); what a client could open or load changes no figure, and the
      hub ignores both parameters of older clients.
-     `names` stays until the owner decides how a token file is matched
-     to a record without the sealed name (pull request 898).
+      `names` is accepted and ignored since 2026-12-27: it served only to match a token file to a record, and older clients still send it.
    - **Sorted by** (2026-12-04: "Wir brauchen einen Filter, also sortiert nach und dann kann man auswählen zwischen am
      wenigsten frei, wieder nutzbar … und natürlich noch eine Version alphabetisch"): the switch "least free first"
      becomes one control "Sorted by" – "alphabetical" (the default, the page's former order: the own subscription
@@ -548,7 +535,7 @@ subscriptions of the operator, records measured by the central executor, and end
    the home page shows the link "Go to your AI subscriptions" instead.)
    While the feature `start_net_free` is on, the home page shows no such link, and the navigation entry "My subscriptions" leads there ([ADR-1189](1189-start-page-net-free.md) §1).
 5. **Only the owner.**
-   The data are the caller's own records; the token files only for the operator.
+   The data are the caller's own records and, since ADR-703, the shared ones the caller's sessions may use.
    Organizations,
    admins and other members see nothing of it here.
    Amended by [ADR-703](703-subscriptions-my-tasks-may-use.md): the

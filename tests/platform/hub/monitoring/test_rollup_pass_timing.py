@@ -292,6 +292,7 @@ def _pass(
         before = server.totals()
         done = rollup.roll_up(cast(Any, timed), now)
         connection.execute(FLUSH)
+        connection.commit()  # the server adds the pass's counters when the transaction of `FLUSH` ends
         if timed.recorded:
             server.lines.append(f"{name}: the server in that whole pass: {difference(before, server.totals())}")
         connection.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", (now,))

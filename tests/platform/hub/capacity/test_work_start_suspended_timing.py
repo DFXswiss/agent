@@ -14,9 +14,11 @@ from __future__ import annotations
 
 import pytest
 
+from agent_hub.capacity import starts
 from agent_hub.features import WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.http import timing
 from tests.platform import feature_switches
+from tests.platform.hub.capacity.test_work_start import waits
 from tests.platform.hub.capacity.test_work_start_timing import _TEST_RUNS, BOUND, PATH, TRIES, _seeded, body
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -59,12 +61,14 @@ def test_the_early_poll_of_a_suspended_session_answers_within_100_ms_at_producti
     monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
     caller = fleet.client(desk.scene.device)
 
-    def poll(index: int) -> None:
+    def poll(index: int, reason: str | None = None) -> None:
+        """`waiting`, naming `reason` in `held_back` where the hub judged the ticket (ML-16) and none before its retry
+        time."""
         response = caller.post(PATH, json=body(sessions[index], 100 + index))
-        assert (response.status_code, response.json()) == (200, {"state": "waiting"}), response.text
+        assert (response.status_code, *waits(response.json())) == (200, "waiting", reason), response.text
 
     for index in range(TRIES):
-        poll(index)  # the new ticket, judged in full; its retry time lies ahead, since the clock stands still
+        poll(index, starts.DISK)  # the new ticket, judged in full; its retry time lies ahead, the clock stands still
     with seeding(hub.pool) as connection:
         connection.execute("UPDATE hub.session SET state = 'suspended' WHERE id = ANY(%s::uuid[])", (sessions,))
     before = len(hub_time.seconds)

@@ -18,6 +18,8 @@ REPO = Path(__file__).resolve().parents[4]
 FLASH = "deepseek/deepseek-v4.1-flash-1017"
 PRO = "deepseek/deepseek-v4-pro"
 OPUS = "claude-opus-5-5"
+CODEX = "gpt-5.2-codex"
+ASTRA = "gpt-6.3-astra"
 
 
 def packaged() -> dict[str, Any]:
@@ -49,6 +51,53 @@ def test_list_cost_is_tokens_times_the_price_per_million_tokens() -> None:
     data = packaged()
     del data["models"][OPUS]["price_per_mtok"]
     assert parse_catalog(data).list_cost_micro_usd(OPUS, tokens) == 0
+
+
+@pytest.mark.parametrize(
+    ("model", "cost"),
+    [
+        (OPUS, 1000 * 4 + 200 * 20 + 5000 * 0.2 + 100 * 5),
+        (CODEX, 1000 * 1.75 + 200 * 14 + 5000 * 0.175 + 100 * 1.75),
+        (ASTRA, 1000 * 8 + 200 * 40 + 5000 * 0.4 + 100 * 10),
+        ("gemini-4-neon-medium", 0),  # the catalog names no price of the third program's models
+    ],
+)
+def test_a_use_of_every_program_is_valued_at_the_models_own_list_price(model: str, cost: float) -> None:
+    tokens = {"input_tokens": 1000, "output_tokens": 200, "cache_read_tokens": 5000, "cache_write_tokens": 100}
+    assert load_catalog(None).list_cost_micro_usd(model, tokens) == cost
+
+
+@pytest.mark.parametrize(
+    ("counts", "prices"),
+    [
+        ((272_000, 1000, 0, 0), (8, 40, 0.4, 10)),  # at the threshold: the ordinary price
+        ((272_001, 1000, 0, 0), (16, 60, 0.8, 20)),  # above it: the whole request, not only the rest
+        ((2000, 1000, 270_000, 0), (8, 40, 0.4, 10)),
+        ((2001, 1000, 270_000, 0), (16, 60, 0.8, 20)),  # cached input counts for the length
+        ((2000, 1000, 260_000, 10_001), (16, 60, 0.8, 20)),
+        ((1000, 300_000, 0, 0), (8, 40, 0.4, 10)),  # output does not
+    ],
+)
+def test_a_long_request_is_priced_as_a_whole_by_the_long_context_price(
+    counts: tuple[int, ...], prices: tuple[float, ...]
+) -> None:
+    names = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+    tokens = dict(zip(names, counts, strict=True))
+    catalog = load_catalog(None)
+    want = round(sum(count * price for count, price in zip(counts, prices, strict=True)))
+    assert catalog.list_cost_micro_usd(ASTRA, tokens) == want
+    # a model without the step keeps its one price at any length
+    codex = round(sum(count * price for count, price in zip(counts, (1.75, 14, 0.175, 1.75), strict=True)))
+    assert catalog.list_cost_micro_usd(CODEX, tokens) == codex
+
+
+def test_the_second_programs_models_are_priced_and_allowed_for_no_access() -> None:
+    """Their entries only value the use: no access allows them, so the entries open and choose nothing."""
+    catalog = load_catalog(None)
+    allowed = {model for policy in catalog.access.values() for model in policy.allowed}
+    assert not {CODEX, ASTRA} & allowed
+    assert set(catalog.models) - allowed == {CODEX, ASTRA}
+    assert all(info.price is not None for info in catalog.models.values())
 
 
 def test_catalog_file_is_loaded(tmp_path: Path) -> None:
@@ -95,6 +144,14 @@ def _price(**values: object) -> Callable[[dict[str, Any]], None]:
         (_broken(_price(cache_read=-1)), "models"),
         (_broken(_price(cache_write=float("inf"))), "models"),
         (_broken(_price(input=10**7)), "models"),
+        (_broken(lambda d: d["models"][ASTRA].__setitem__("long_context_price", [])), "models"),
+        (_broken(lambda d: d["models"][ASTRA]["long_context_price"].pop("above_input_tokens")), "models"),
+        (_broken(lambda d: d["models"][ASTRA]["long_context_price"].pop("cache_read")), "models"),
+        (_broken(lambda d: d["models"][ASTRA]["long_context_price"].update(above_input_tokens=0)), "models"),
+        (_broken(lambda d: d["models"][ASTRA]["long_context_price"].update(input=-1)), "models"),
+        (_broken(lambda d: d["models"][ASTRA]["long_context_price"].update(extra=1)), "models"),
+        (_broken(lambda d: d["models"][ASTRA].pop("price_per_mtok")), "models"),  # a step without its ordinary price
+        (_broken(lambda d: d["models"][ASTRA].update(long_context_price=None)), "models"),  # absent is not null
         (_broken(lambda d: d["access"].pop("api_key")), "access/api_key"),
         (_broken(lambda d: d["access"]["platform"].__setitem__("allowed", "x")), "access/platform"),
         (_broken(lambda d: d["access"]["platform"].__setitem__("default", PRO + "x")), "access/platform"),

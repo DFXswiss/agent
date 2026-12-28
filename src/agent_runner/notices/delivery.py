@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -45,10 +45,11 @@ lost report (a `503` of the hub's audit lock, a transport error) would never rea
 lack the delivery, and the hub's bound of two answers in a row would hold a next case for `DELIVERY_HOLD_MAX` before it
 counts the answer anyway (ADR-497, `agent_hub.movedtarget.store.answers_in_row`). The hub's continuation of an early
 stop (#2194) is listed the same way, so its delivery reaches the session's audit as well. So are the notes of other
-tasks (ADR-2925): with a further note the hub lists another notice that covers the reported ones too (`_overlaps`).
-So are the jobs of the coordinator (ADR-1417 section 5): the hub lists a job only while its session has ended its turn,
-and an undelivered job holds every other pull request of its task. Every other kind is forgotten with its listing, as
-before; one the hub lists again is reported `delivered` from the runner's store (`accepted`)."""
+tasks (ADR-2925): with a further note the hub lists another notice that covers the reported ones too (`_overlaps`),
+as it does once the oldest job of a coordinator's prompt is gone or a further one came.
+So are the jobs of the coordinator (ADR-1417 section 5): the hub does not list every job while its session's turn runs,
+and a pull request gets no further job before its last one is delivered. Every other kind is forgotten with its listing,
+as before; one the hub lists again is reported `delivered` from the runner's store (`accepted`)."""
 TURN_BOUND = frozenset({"moved_target", "early_stop"})
 """The kinds that answer the end of one turn (the hub's moved-target answer, ADR-1316 P9b, and its continuation of an
 early stop, #2194): handed only while the
@@ -605,6 +606,7 @@ async def run_once(context: Any) -> int:
     if notices is None:
         return 0
     kept = memory(context)
+    given = tuple(kept.unreported.values())  # the hub made this listing before it took any of their reports
     listed = {notice.key for notice in notices}
     prompts = {notice.prompt_id for notice in notices if notice.kind in IDLE_ONLY}
     try:
@@ -621,7 +623,8 @@ async def run_once(context: Any) -> int:
         del kept.not_before[gone]
     for notice in notices:
         try:
-            await _listed(context, kept, notice, held_over.get(notice.prompt_id))
+            if notice.key in kept.delivered or notice.prompt_id in held_over or not _overlaps(kept, given, notice):
+                await _listed(context, kept, notice, held_over.get(notice.prompt_id))
         except Exception as exc:  # this notice only: the next fetch carries it again
             _line(context, f"notice_failed id={notice.id} error={type(exc).__name__}")
     await _settle_unlisted(context, kept, prompts, held_over)
@@ -642,8 +645,6 @@ async def _listed(context: Any, kept: Memory, notice: Notice, binding: Notice | 
         outcome = await settled(context, notice)
         if outcome is None:
             await again(context, notice)
-    elif _overlaps(kept, notice):
-        return
     else:
         if await accepted(context, notice):
             # only what names the prompt was surely in it: an item that arrived later stands in `covers` under the same
@@ -660,15 +661,16 @@ async def _listed(context: Any, kept: Memory, notice: Notice, binding: Notice | 
         await _told(context, kept, notice, outcome, binding)
 
 
-def _overlaps(kept: Memory, notice: Notice) -> bool:
-    """The notice of other tasks' notes covers one the session already got in a notice whose `delivered` the hub has
-    not taken yet: it waits, since once the hub took that report it lists only the notes the session did not get, and
+def _overlaps(kept: Memory, given: Iterable[Notice], notice: Notice) -> bool:
+    """The notice of other tasks' notes, or the prompt of the coordinator's jobs (ADR-3486), covers one the session
+    already got in a notice whose `delivered` the hub has not taken yet, or had not when it made this listing (`given`,
+    taken in this round): it waits, since once the hub took that report it lists only what the session did not get, and
     a report given up (`UNREPORTED_TRIES`) holds it no longer."""
-    return notice.kind == "note" and any(
+    return notice.kind in ("note", "coordinator") and any(
         earlier.kind == notice.kind
         and earlier.session_id == notice.session_id
         and not set(earlier.covers).isdisjoint(notice.covers)
-        for earlier in kept.unreported.values()
+        for earlier in (*given, *kept.unreported.values())
     )
 
 

@@ -1274,7 +1274,7 @@ def test_integer_params_reject_booleans(contracts: Contracts) -> None:
 
 
 # ---------------------------------------------------------------------------------------------- audit (02 2.9)
-GENERIC_DETAIL = ("api/org-audit.response.json", "/properties/rows/items/properties/detail")
+GENERIC_DETAIL = ("api/org-audit.response.json", "/$defs/audit_row/properties/detail")
 
 
 def test_every_audit_action_has_a_detail_schema() -> None:

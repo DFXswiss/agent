@@ -1,8 +1,0 @@
-{
-  "source": "src/agent_hub/sessions/model_retry.py",
-  "why": "Waiting sessions are tried again only after a login of one kind.",
-  "found": {
-    "kind": 1,
-    "alias": 2
-  }
-}

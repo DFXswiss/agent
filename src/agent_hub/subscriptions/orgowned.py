@@ -7,10 +7,9 @@ another user's record.
 
 - `admin_orgs(connection, user)`: the organizations the user is an active admin of, sorted.
 - `manageable(connection, record_id, user, enabled=..., programs=...)`: the record the caller may manage - its own, or
-  one of an organization it is an active admin of while the switch is on - else `404 not_found`. An organization's
-  subscriptions of the second program (`PROGRAM_KINDS`, the primary one and the further ones, ADR-1882 amendment of
-  2026-12-24) are managed here by the same right; a person's own one is not (`/v1/me/credentials`). Who is an admin is
-  the existing right `rights.ORG_ADMIN` (`rights.can`, `rights.require`), used by every route of this module.
+  one of an organization it is an active admin of while the switch is on - else `404 not_found`. A record of either
+  provider is managed by the same right, a person's own one too (PR-3381). Who is an admin is the existing right
+  `rights.ORG_ADMIN` (`rights.can`, `rights.require`), used by every route of this module.
 - `org_records(connection, org)`: the organization's subscription records of either program, the primary one first, then
   newest change first; `program_rows` the rows of its subscriptions of the second program.
 - Transfer (section 4): `start_transfer`, `put_item`, `transfer_view`, `transfers_of`. A job moves the caller's own
@@ -35,7 +34,7 @@ another user's record.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -48,7 +47,9 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.credentials import notices, orgkas, records
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.events import ordered
 from agent_hub.orgs import rights
+from agent_hub.subscriptions import choice
 from agent_hub.subscriptions.store import IS_SUBSCRIPTION, provider_of
 from agent_hub.wraps.rules import cred_epoch, org_cred_readers, store_wraps
 
@@ -90,7 +91,7 @@ def manageable(
     """The subscription record the caller manages (module docstring), `404 not_found` otherwise; `programs` False (the
     feature `multi_agent` off): the second program's records are unknown."""
     identity = records.load_subscription(connection, record_id)
-    if identity is None or (identity.kind != KIND and (not programs or identity.owner.kind != records.ORG)):
+    if identity is None or (identity.kind != KIND and not programs):
         raise HubError("not_found")
     if identity.owner.kind == records.USER and identity.owner.id == user:
         return identity
@@ -142,23 +143,54 @@ def program_rows(
     return first, second
 
 
-SEALED = (
-    "SELECT id, header_text, ct, sig FROM hub.credential WHERE owner_id = %s AND owner_kind = 'org' AND kind = %s"
-    " ORDER BY id"
-)
-"""Every subscription record of an organization sealed as stored, one statement over the index of the owner's records
-(at most `records.MAX_SUBSCRIPTIONS` rows)."""
+PARTS = ("subscriptions", "program_records")
+"""The lists of `GET /v1/orgs/{org}/subscriptions` a request with `part` reads page by page."""
 
 
-def org_sealed(connection: Connection, org: UUID) -> list[dict[str, Any]]:
-    """The organization's first-program subscription records as `{id, record}` by ID (`GET /v1/orgs/{org}/subscriptions`
-    with `records=sealed`, ADR-1892 section 6c): an admin's client opens them with the organization's key in one request
-    to seal their addresses for the members."""
-    rows = connection.execute(SEALED, (org, KIND)).fetchall()
-    return [
-        {"id": str(record_id), "record": records.record_json(text, bytes(ct), bytes(sig))}
-        for record_id, text, ct, sig in rows
-    ]
+def limited(
+    held: Sequence[records.Identity],
+    kas: Sequence[dict[str, Any]],
+    wanted: ordered.Wanted,
+    rows_of: Callable[[list[records.Identity]], list[dict[str, Any]]],
+    asked: choice.Choice = choice.EVERY,
+) -> dict[str, Any]:
+    """The two lists of an answer with `limit` or `part`: `held` every record (`org_records`), `kas` the KAS login after
+    them, `rows_of` the rows of the records of a page (`store.rows_for`), so only a page's rows are read - unless the
+    request filters or sorts by what the hub judges (`asked`), which needs the row of every record once."""
+    answer: dict[str, Any] = {} if wanted.part is None else {"part": wanted.part}
+    judged = {record.id: row for record, row in asked.chosen(held, rows_of)} if asked.judges else None
+
+    def place(item: records.Identity | dict[str, Any]) -> tuple[int, int, int]:
+        if asked.sort is None or not isinstance(item, records.Identity):
+            return _listed(item)
+        return asked.place(item, (judged or {})[item.id])
+
+    for part in PARTS if wanted.part is None else (wanted.part,):
+        items: list[records.Identity | dict[str, Any]] = [
+            identity
+            for identity in held
+            if (identity.kind == KIND) == (part == "subscriptions") and (judged is None or identity.id in judged)
+        ]
+        if part == "program_records" and not asked.filters:
+            items += kas
+        page = ordered.page(items, place, LISTED, before=wanted.before, limit=wanted.limit)
+        kept = [item for item in page.rows if isinstance(item, records.Identity)]
+        rows, program = program_rows(kept, rows_of(kept) if judged is None else [judged[item.id] for item in kept])
+        logins = [item for item in page.rows if not isinstance(item, records.Identity)]
+        answer[part] = [*rows, *program, *logins]
+        answer |= {f"{part}_total": page.total} if wanted.part is None else page.extra()
+    return answer
+
+
+LISTED = (int, int, int)
+"""The types of `_listed`, for the cursor of a page."""
+
+
+def _listed(item: records.Identity | dict[str, Any]) -> tuple[int, int, int]:
+    """The place of a row in its list: as `org_records` orders the records, the KAS login after them."""
+    if not isinstance(item, records.Identity):
+        return (3, 0, 0)  # after every rank of `choice.Choice.place` as well
+    return (int(not item.primary), *ordered.newest(item.updated_at, item.id))
 
 
 # --- transfer -----------------------------------------------------------------------------------------------------

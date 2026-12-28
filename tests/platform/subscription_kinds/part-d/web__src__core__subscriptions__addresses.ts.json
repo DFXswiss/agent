@@ -2,7 +2,6 @@
   "source": "web/src/core/subscriptions/addresses.ts",
   "why": "The addresses of the records are opened by a constant for each kind.",
   "found": {
-    "kind": 1,
-    "alias": 2
+    "kind": 1
   }
 }

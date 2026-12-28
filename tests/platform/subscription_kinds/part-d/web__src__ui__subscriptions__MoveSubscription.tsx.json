@@ -1,7 +1,0 @@
-{
-  "source": "web/src/ui/subscriptions/MoveSubscription.tsx",
-  "why": "The move to an organization names a subscription in a form of its own for each program.",
-  "found": {
-    "value": 2
-  }
-}

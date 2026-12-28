@@ -2,7 +2,6 @@
   "source": "web/src/ui/subscriptions/SubscriptionCard.tsx",
   "why": "The card of a subscription shows the login of one provider in its own way.",
   "found": {
-    "provider": 2,
-    "value": 1
+    "provider": 4
   }
 }

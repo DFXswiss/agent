@@ -5,7 +5,7 @@
 // C14) the summary shows the six situations that need a person as figures (the building block `Overview` of
 // `ui/calm`); the other situations and "Finished today" stand behind "More situations", none is removed. A tile is a
 // switch: the list right below shows exactly its tasks of this org (`?show=`), and the other organizations whose tasks
-// it counts are named behind a disclosure, each a link to the same tile there. In the head the link to the dashboard of all tasks, while
+// it counts stand behind one link with their number. In the head the link to the dashboard of all tasks, while
 // the hub has work management on the link to the same dashboard grouped by responsible person with only the open tasks
 // (section 5.1a: every open task, also one without an agent), and the switch "By situation | By person" (section 4.0a:
 // the open main agents per owner) of the same overview. "Needs a decision" also counts the user's
@@ -19,10 +19,9 @@
 import '../../../core/i18n/lazy/home';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { FIRST_TILE, TILE_FIELD, TILES, type Tile, tileCount, tileSplit } from '../../../core/attention/tiles';
+import { FIRST_TILE, TILES, type Tile, tileCount, tileSplit } from '../../../core/attention/tiles';
 import { formatNumber, type I18n } from '../../../core/i18n';
-import type { AttentionAcross, AttentionSummary } from '../../../core/store/slices/attention';
-import { orgEntry } from '../../../core/store/slices/orgs';
+import type { AttentionAcross } from '../../../core/store/slices/attention';
 import { PERSON } from '../../../core/tasks/people';
 import { workManagementOn } from '../../../core/work/features';
 import { useAcross } from '../../hooks/useAcross';
@@ -32,20 +31,12 @@ import { Info } from '../../calm/Info';
 import { useI18n } from '../../i18n';
 import { ToggleGroup } from '../../responsive/ToggleGroup';
 import { useAppEnv } from '../../shell/context';
-import { useDirectory } from '../tasks/hooks';
+import { ElsewhereLink } from './Elsewhere';
 
 export { OTHER_ORGS_MS, useAcross } from '../../hooks/useAcross';
 
 /** The grouping of the list below the overview (`?by=person`; anything else is "by situation"). */
 export type GroupBy = 'situation' | 'person';
-
-function OrgName({ org }: { readonly org: string }) {
-  const { app } = useAppEnv();
-  const { t } = useI18n();
-  const verified = useStore((state) => orgEntry(state.orgs, org).log !== null, app.store);
-  const directory = useDirectory(org, verified);
-  return <>{directory.orgName ?? t('attention.overview.org.unnamed')}</>;
-}
 
 const GROUP_BYS: readonly GroupBy[] = ['situation', 'person'];
 
@@ -187,56 +178,11 @@ export interface OverviewProps {
 }
 
 /**
- * The other organizations whose tasks a number counts (a detail of the summary, C6): behind one closed control, each
- * with the hub's number of it (`count` of its counters; none listed at 0) as a link (`to`) to the same view there.
- */
-export function ElsewhereList({
-  org,
-  across,
-  count,
-  to,
-}: {
-  readonly org: string;
-  readonly across: AttentionAcross | null;
-  readonly count: (summary: AttentionSummary) => number;
-  readonly to: (org: string) => string;
-}) {
-  const { t, locale } = useI18n();
-  const elsewhere = (across?.orgs ?? [])
-    .filter((entry) => entry.org_id !== org)
-    .map((entry) => ({ org: entry.org_id, count: count(entry.summary) }))
-    .filter((item) => item.count > 0);
-  if (elsewhere.length === 0) return null;
-  return (
-    <Disclosure
-      summary={t('attention.overview.elsewhere', { count: formatNumber(elsewhere.length, locale) })}
-      testId="overview.elsewhere"
-    >
-      <ul className="flex flex-col text-sm" data-testid="overview.elsewhere.list">
-        {elsewhere.map((item) => (
-          <li key={item.org}>
-            <Link
-              className="flex min-h-11 items-center gap-1 underline"
-              to={to(item.org)}
-              data-testid="overview.elsewhere.org"
-              data-org={item.org}
-              data-count={item.count}
-            >
-              {t('attention.overview.other', { count: formatNumber(item.count, locale) })}: <OrgName org={item.org} />
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </Disclosure>
-  );
-}
-
-/**
  * The situations of the open tasks at the top of their sub-page (`HomeSituationScreen`; Home shows the five task states
  * of the organization card instead, `OrgCard.tsx`, and links this page once): one quiet line with the switch "By
  * situation | By person", every situation with the hub's number in "More situations" (each number the switch of the
  * list below; open there, `open`), the link to the task dashboard, the link to the open tasks by responsible person
- * while the hub has work management on and the page's further links, then the other organizations of the shown one.
+ * while the hub has work management on and the page's further links, then the way to the other organizations of the shown one.
  */
 export function Overview({ org, show, onShow, onBy, requests = 0, links, open = false }: OverviewProps) {
   const { app } = useAppEnv();
@@ -285,12 +231,7 @@ export function Overview({ org, show, onShow, onBy, requests = 0, links, open = 
         {links}
       </div>
       {/* the other organizations whose tasks the numbers count: a detail of the summary (C6) */}
-      <ElsewhereList
-        org={org}
-        across={across}
-        count={(summary) => summary[TILE_FIELD[show]]}
-        to={(other) => `/o/${encodeURIComponent(other)}/situation?show=${show}`}
-      />
+      <ElsewhereLink org={org} across={across} of={{ show }} />
     </section>
   );
 }

@@ -479,7 +479,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
   - Ref: [§6 b1](../KONZEPT.md#k-6-b1)
   - Requirement: … and synchronised encrypted to the hub with minimal delay.
   - Decision / interpretation: Outbox push on every new item; hints over WebSocket.
-    The model-access state of a device (observed limits, operator subscription snapshots, the per-device DFX key's spend) follows the same outbox, plaintext metadata only ([ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md)).
+     The model-access state of a device (observed limits, the per-device DFX key's spend) follows the same outbox, plaintext metadata only ([ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md)).
   - Comp: RUN, HUB
   - Spec: 03 §6
   - Tests: E2E-14, PERF-03
@@ -502,7 +502,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
   - Ref: [§6 b2](../KONZEPT.md#k-6-b2)
   - Requirement: Covered: Claude subscriptions and available quotas, as far as technically readable.
   - Decision / interpretation: Usage endpoint polled per subscription credential (≥ 900 s); `quota_snapshot`.
-    The operator's subscriptions are polled too (`operator_quota`); per organization the own and the operator's subscriptions with remaining quota and next release, or honestly "not readable" with the last observed limit time,
+     The operator's subscriptions are polled like every further subscription; per organization the own subscription with remaining quota and next release, or honestly "not readable" with the last observed limit time, and whether the operator's subscriptions are released,
     on the pages "My subscriptions" and "Model access" (ADR-642) and as `agent-platform quotas --org` ([ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §6); the one count of the subscriptions is the provider line of "My subscriptions" ([ADR-091](../adr/091-subscriptions-at-a-glance.md) §3b).
   - Comp: RUN, HUB, WEB
   - Spec: 02 §2.8, 03 §4.3, 05 §10.6–§10.8
@@ -1309,7 +1309,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Ref: [E-07](../KONZEPT.md#e-07)
   - Rule (short): Operator subscriptions for approved organizations.
   - Status: gebaut
-  - Where: [ADR-052](../adr/052-operator-subscriptions.md)
+  - Where: [ADR-538](../adr/538-a-runner-is-only-hardware.md) section 5a, [ADR-090](../adr/090-every-subscription-logged-in-centrally.md) (until 2026-12-27 also [ADR-052](../adr/052-operator-subscriptions.md))
 - ID: E-08
   - Ref: [E-08](../KONZEPT.md#e-08)
   - Rule (short): Work VM on request in which everything is allowed.
@@ -1436,7 +1436,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): Nothing runs on the user's computer except at most a Claude session that steers agent.dfx.swiss; everything local today (the `agent` tool with ledger, coordinator, A38, AI accounts, `knock` and dashboard, the legacy hub, the tooling that builds, checks,
     merges and releases the platform) becomes a working mode of the platform that is chosen per session or task – by a sentence in the prompt, in the web client or with the agent tool – never forced and never on by default, and is then carried out completely;
     the accesses these need (Apple signing, server access, mailboxes, subscriptions) move along without asking, services on the computer that do not come from this repository stay out.
-    The one exception to "never on by default" is the preselected `coordinator` of the owner's order of 2026-12-21, still the creating person's choice ([ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The chosen default").
+    The one exception to "never on by default" is `coordinator`, preselected where the organization's setting names it, still the creating person's choice ([ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addenda "The chosen default" and "The default is a setting").
   - Status: offen
   - Where: [ADR-098](../adr/098-working-modes.md) (KOR-72; build packages in its §9)
 - ID: E-33
@@ -1706,11 +1706,11 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-75
   - Ref: [E-75](../KONZEPT.md#e-75)
   - Rule (short): Every member of a workspace sees the whole use of the workspace's subscriptions (another owner's subscription the member's sessions may use through one of the member's organizations, including the operator's pool granted to it) by the sessions of those organizations: the total, every person with their name and their sessions;
-    the bar chart "Token use per hour" counts everybody's use of the subscriptions the page lists, per category and provider; with the feature `workspace_usage` (ADR-896 §8, 2026-12-12) it counts every session of the active workspace on any access, the operator's token files included (as pool), per person or per access kind.
+    the bar chart "Token use per hour" counts everybody's use of the subscriptions the page lists, per category and provider; with the feature `workspace_usage` (ADR-896 §8, 2026-12-12) it counts every session of the active workspace on any access, the operator's pool included, per person or per access kind.
     Subscriptions outside the workspace keep the member's own use only; another organization's use of a pool subscription stays hidden.
   - Status: gebaut
   - Where: [ADR-896](../adr/896-workspace-members-see-the-use-of-the-workspace.md): `agent_hub.subscriptions.usage` (`workspace`), `agent_hub.subscriptions.hours` (`lines`), the web's "Who used how much" and `HoursChart`, `agent-platform subscriptions usage` and `hours`;
-    the operator's token files have no rows of use there (amended by ADR-896 §8: `agent_hub.subscriptions.tokens`, `hub.token_usage`, the web's `WorkspaceHoursChart` and `agent-platform subscriptions workspace-hours` count every session of the active workspace on any access, token files as pool)
+    since ADR-896 §8 `agent_hub.subscriptions.tokens`, `hub.token_usage`, the web's `WorkspaceHoursChart` and `agent-platform subscriptions workspace-hours` count every session of the active workspace on any access (as pool also the token files of the time until 2026-12-27)
 - ID: E-76
   - Ref: [E-76](../KONZEPT.md#e-76)
   - Rule (short): A device of the platform (the runner on its host and the guest agent in each of its VMs) contains no logic beyond carrying out what the hub gives it: every choice, ranking, estimate, fallback, retry policy, admission or refusal by a rule of its own, schedule, election and every time limit or threshold that is policy is made centrally and sent as a result;

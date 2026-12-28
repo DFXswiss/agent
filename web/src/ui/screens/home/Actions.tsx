@@ -5,7 +5,8 @@
 //   answer field (a follow-up prompt);
 // - `approval`: the question, an optional comment and "Approve" / "Decline" (a prompt starting with `Approved.` /
 //   `Declined.`);
-// - `connection_missing`: "Connect GitHub" (the settings); `model_access_missing`: the model settings;
+// - `connection_missing`: "Connect GitHub" (the settings); `model_access_missing`: the model settings,
+//   named by the access that continues the task;
 // - `device_missing`: "Assign a computer" for those who may (an admin, any writer of a private org), else who can;
 // - `credit_empty`: the operator sets the balance, "Continue" once it is set;
 // - `quota_choice` (ADR-081 section 5): "Continue with DFX access" (the task's consent, `POST
@@ -26,6 +27,7 @@ import { sendPrompt } from '../../../core/chat/actions';
 import { allowDfxAlways, allowDfxForTask } from '../../../core/credentials/model';
 import type { AttentionRow } from '../../../core/store/slices/attention';
 import type { TaskRow } from '../../../core/store/slices/tasks';
+import { askedAccess, CONNECT_KEY } from '../../../core/tasks/combination';
 import { isReviewRunning, retryPrompt, sendable, sendErrorCode } from '../../../core/tasks/send';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -117,6 +119,9 @@ export function Actions({
     }
   };
   const prompt = (value: string) => run(() => sendPrompt(app.tasks, task, value));
+  const settings = useStore((state) => state.me.profile?.settings, app.store);
+  // the access the task's card in the chat asks for (`ModelAccessCard`)
+  const asked = askedAccess(task, owner ? settings : null);
   const devices = `/o/${encodeURIComponent(org)}/devices`;
   return (
     <div className="flex flex-col gap-2 px-2 pb-2" data-testid="attention.actions">
@@ -193,7 +198,7 @@ export function Actions({
         )}
         {action === 'model' && (
           <Link className={LINK} to="/subscriptions/access" data-testid="attention.model">
-            {t('attention.model')}
+            {t(asked === 'subscription' ? 'attention.model' : CONNECT_KEY[asked])}
           </Link>
         )}
         {action === 'assign' &&

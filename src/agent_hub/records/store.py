@@ -534,11 +534,14 @@ TODOS_OF_OUTSIDE_BEFORE: LiteralString = (
 )
 """`TODOS_OF_PULL` of a pull request outside the core repositories (`task_todo_item_outside`, read backwards)."""
 OUTSIDE_PULL: LiteralString = (
-    "SELECT id, repo, number, head_sha, task_id, open_blockers, todos_left, created_at, updated_at"
+    "SELECT id, repo, number, head_sha, task_id, open_blockers, todos_left, created_at, updated_at,"
+    " CASE WHEN state = 'open' AND merge_head = head_sha AND merge_base = facts ->> 'base_ref'"
+    " AND starts_with(merge_failure, 'held:') THEN merge_failure END, merge_built_at"
     " FROM hub.pull_record_pull WHERE org_id = %s AND repo = %s AND number = %s"
 )
 """The row of a pull request outside the core repositories of the organization by `owner/name` in lower case and number
-(one row by the key `pull_record_pull_key`)."""
+(one row by the key `pull_record_pull_key`), with why the hub does not merge it and the time of the build that says so:
+only while it is open, for exactly its head and the base GitHub names now (`agent_hub.records.outside_merge`)."""
 OUTSIDE_NAMES: LiteralString = "SELECT id, repo FROM hub.pull_record_pull WHERE id = ANY(%s)"
 """`owner/name` of the rows of pull requests outside the core repositories a page of to-dos names (primary key)."""
 REVIEW_RECORDED_OUTSIDE: LiteralString = (
@@ -1810,10 +1813,19 @@ class Outside:
     todos_left: int
     created_at: datetime
     updated_at: datetime
+    hold: str | None = None
+    """Why the hub does not merge it (`held:<reason>`), None without a hold."""
+    built_at: datetime | None = None
 
-    def api(self) -> dict[str, Any]:
-        """The row in the first page of the records route (docs/platform/pull-request-records.md, "Shapes")."""
+    def api(self, merged_by: str | None) -> dict[str, Any]:
+        """The row in the first page of the records route (docs/platform/pull-request-records.md, "Shapes"), its `hold`
+        with who can merge it (`agent_hub.records.outside_merge.merger_of`); None shows no hold."""
+        hold = None
+        if merged_by is not None and self.hold is not None and self.built_at is not None:
+            reason = self.hold.partition(":")[2]
+            hold = {"reason": reason, "merged_by": merged_by, "at": format_time(self.built_at)}
         return {
+            "hold": hold,
             "repo": self.repo,
             "number": self.number,
             "head_sha": self.head,
@@ -1830,7 +1842,7 @@ def outside_of(connection: Any, org: UUID, full_name: str, number: int) -> Outsi
     row = connection.execute(OUTSIDE_PULL, (org, full_name, number)).fetchone()
     if row is None:
         return None
-    return Outside(row[0], row[1], int(row[2]), row[3], row[4], int(row[5]), int(row[6]), row[7], row[8])
+    return Outside(row[0], row[1], int(row[2]), row[3], row[4], int(row[5]), int(row[6]), *row[7:])
 
 
 def outside_names(connection: Any, pulls: Sequence[UUID]) -> dict[UUID, str]:

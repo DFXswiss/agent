@@ -2951,7 +2951,8 @@
       "web/tests/core/work/rows.test.ts"
     ],
     "web/src/core/attention/situation.ts": [
-      "web/tests/core/attention/situation.test.ts"
+      "web/tests/core/attention/situation.test.ts",
+      "web/tests/ui/overview.test.tsx"
     ],
     "web/src/core/attention/steps.ts": [
       "web/tests/core/attention/steps.test.ts"
@@ -3204,6 +3205,13 @@
         "tests/platform/guest/test_journalseal.py::test_on_a_real_file_system_no_record_content_of_a_session_is_on_the_disk"
       ],
       "reason": "needs a real encrypted ext4 file system as root: runs by hand on a device with `AGENT_FSCRYPT_REAL=1`, which no hosted suite sets"
+    },
+    {
+      "tests": [
+        "tests/platform/probes/test_measure_vm_disk.py::test_the_real_tracer_follows_a_request_of_a_disk_that",
+        "tests/platform/probes/test_measure_vm_disk.py::test_the_real_tracer_reads_the_requests_of_a_flush"
+      ],
+      "reason": "needs `bpftrace` as root, the first also the kernel module `scsi_debug`: runs as root in a work or test VM, which no hosted suite is"
     },
     {
       "tests": [

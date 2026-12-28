@@ -1,6 +1,6 @@
 {
   "source": "src/agent_hub/costs/value.py",
-  "why": "The value overview counts the subscriptions of one kind; #3384 repairs it.",
+  "why": "The plans of each kind are a table written out beside the registry.",
   "found": {
     "kind": 2
   }

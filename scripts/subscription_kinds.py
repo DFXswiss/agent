@@ -77,7 +77,7 @@ FETCH_SECONDS = 60.0
 OWNERS = {
     "part-a": "choosing, placing and running sessions, and quota",
     "part-b": "personal subscriptions, login, renewal and the shape of the API",
-    "part-c": "value overview #3384, hourly chart #3385, web texts #3386 and audit #3387",
+    "part-c": "value overview, hourly chart #3385, web texts #3386 and audit #3387",
     "part-d": "the records of an organization's subscriptions, #3322, #3327 and #3329",
 }
 """Who repairs the places of a directory of the allow-list."""

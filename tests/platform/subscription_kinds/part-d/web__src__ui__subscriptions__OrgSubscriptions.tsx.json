@@ -2,7 +2,6 @@
   "source": "web/src/ui/subscriptions/OrgSubscriptions.tsx",
   "why": "The rows of an organization's records depend on the provider.",
   "found": {
-    "provider": 3,
-    "value": 1
+    "provider": 3
   }
 }

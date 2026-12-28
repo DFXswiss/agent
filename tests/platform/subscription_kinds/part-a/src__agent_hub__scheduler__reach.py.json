@@ -3,7 +3,6 @@
   "why": "Placement asks for the subscription of one kind only.",
   "found": {
     "kind": 1,
-    "alias": 5,
-    "provider": 1
+    "alias": 2
   }
 }

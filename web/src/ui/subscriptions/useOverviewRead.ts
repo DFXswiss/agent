@@ -2,11 +2,6 @@
 // subscriptions of the organizations that wait for the reader as their admin. Neither the list of the subscriptions
 // (`GET /v1/me/subscriptions`) nor any record is read or opened: those belong to the list, `/subscriptions/all`
 // (`useSubscriptionsRead`).
-//
-// One exception: for the holder of the role `operator` with a granted organization the hub matches a token file to the
-// record of its name by the keys of the sealed names (`summaryTarget`). Without them such a file would count twice, so
-// the overview would show other totals than the list; only for that holder the list is read and opened here as well
-// (`useNamedSummary`).
 import { useEffect, useMemo, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import { refreshAcross } from '../../core/attention/load';
@@ -19,7 +14,7 @@ import { useStore } from '../hooks/useStore';
 import { useAppEnv } from '../shell/context';
 import { loginTarget } from '../shell/guard';
 import { TICK_MS } from './texts';
-import { useNamedSummary, useSubscriptions, useSummary } from './useSubscriptions';
+import { useSummary } from './useSubscriptions';
 
 /** The hub's number of the organizations' subscriptions that wait for the reader as an admin (ADR-1892), kept current:
  *  `now` while it is known (`orgRequests`), `last` as last read (`lastOrgRequests`), both null for anybody else. */
@@ -43,10 +38,8 @@ export function useOverviewRead(rangeId: string, fable: boolean) {
   const { app } = useAppEnv();
   const location = useLocation();
   const unlocked = useStore((state) => state.session.phase === 'unlocked', app.store);
-  const named = useNamedSummary();
-  const { rows, error, reload } = useSubscriptions(false, named);
   const now = useNow(true, TICK_MS);
-  const read = useSummary(rows, rangeId, fable ? 'fable' : 'general', false, error);
+  const read = useSummary(rangeId, fable ? 'fable' : 'general');
   const { summary } = read;
   const variant = (fable ? summary?.fable : summary?.general) ?? null;
   // while a variant just switched to is read, the page holds the other one: it lists subscriptions all the same
@@ -54,15 +47,13 @@ export function useOverviewRead(rangeId: string, fable: boolean) {
   // each number is the hub's own: none is derived from another one, and one that is not known stays unknown
   const own = summary?.requests ?? null;
   const orgs = useOrgRequests();
-  // the newest read of the figures failed, or that of the list they wait for: what the page holds is of an earlier read
+  // the newest read of the figures failed: what the page holds is of an earlier read
   // (its time stands in the card)
   const { failed } = read;
   const last = useMemo<WaitingPlaces>(() => ({ own, orgs: orgs.last }), [own, orgs.last]);
   const waiting = useMemo<WaitingPlaces>(() => ({ own: failed ? null : own, orgs: orgs.now }), [failed, own, orgs.now]);
   // an active admin of an organization while the hub has its subscriptions on (ADR-1892)
   const admin = useStore((state) => adminOrgIds(state).length > 0, app.store);
-  // the failure of the list only while the list is read for the figures (`useSubscriptions`)
-  const failure = error ?? read.error;
   const found = useMemo(() => new Map((variant?.accounts ?? []).map((account) => [account.key, account])), [variant]);
   return {
     /** Where a locked session signs in again (null while it is unlocked). */
@@ -85,8 +76,8 @@ export function useOverviewRead(rangeId: string, fable: boolean) {
     listed: held !== null && held.accounts.length > 0,
     load: {
       rows: variant === null ? null : [],
-      error: failure,
-      reload: error !== null ? reload : read.reload,
+      error: read.error,
+      reload: read.reload,
     },
   };
 }

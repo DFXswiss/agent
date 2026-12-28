@@ -21,6 +21,8 @@ from tests.platform.hub.mergepolicy.corpus import CONFIGS
 
 REPO = "DFXswiss/agent"
 HEAD = "a" * 40
+GATED = ("main",)
+"""The bases whose releases wait for their gate by the setting, as the reader passes them."""
 GATE_RULES = [
     {"type": "pull_request", "parameters": {"allowed_merge_methods": ["merge"]}},
     {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "release gate"}]}},
@@ -192,15 +194,20 @@ def test_gate_state_takes_the_worst_and_none_without_a_context() -> None:
     assert inputs.gate_state(("a", "b", "c"), [], failed) == "failure"
 
 
+def _gate(read: FakeRead, gated: tuple[str, ...] = GATED) -> str | None:
+    found: str | None = _run(inputs.release_gate(read, REPO, "main", HEAD, gated=gated))
+    return found
+
+
 def test_release_gate_reads_the_rules_and_the_checks_of_the_head() -> None:
     statuses = [{"context": "release gate", "state": "success"}]
-    assert _run(inputs.release_gate(FakeRead(_answers(statuses=statuses)), REPO, "main", HEAD)) == "success"
-    assert _run(inputs.release_gate(FakeRead(_answers()), REPO, "main", HEAD)) == "missing"
-    assert _run(inputs.release_gate(FakeRead(_answers(rules=[], statuses=statuses)), REPO, "main", HEAD)) == "success"
+    assert _gate(FakeRead(_answers(statuses=statuses))) == "success"
+    assert _gate(FakeRead(_answers())) == "missing"
+    assert _gate(FakeRead(_answers(rules=[], statuses=statuses))) == "success"
     rules = [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "check"}]}}]
     runs = [{"name": "check", "status": "completed", "conclusion": "success", "id": 7}]
     required = FakeRead(_answers(rules=rules, runs=runs, statuses=statuses))
-    assert _run(inputs.release_gate(required, REPO, "main", HEAD)) == "success"  # another check may be a run alone
+    assert _gate(required) == "success"  # another check may be a run alone
 
 
 @pytest.mark.parametrize(
@@ -212,32 +219,25 @@ def test_release_gate_reads_the_rules_and_the_checks_of_the_head() -> None:
         ("success", [{"context": "release gate", "state": "success"}], "success"),
     ],
 )
-@pytest.mark.parametrize("setting", [False, True])
 def test_a_run_never_stands_in_for_the_status_of_a_release_gate(
-    monkeypatch: pytest.MonkeyPatch, setting: bool, conclusion: str, statuses: list[dict[str, str]], state: str
+    conclusion: str, statuses: list[dict[str, str]], state: str
 ) -> None:
     """Review 2 of #3446 at 3cb3b097: a green check run named `release gate` alone let a release through. It holds for
-    a gate the constant names and for one of the organization's setting, also where a ruleset requires the context."""
-    if setting:
-        monkeypatch.setattr(inputs, "DECLARED_GATES", {})
-    gated = ("main",) if setting else ()
+    a gate of the organization's setting, also where a ruleset requires the context."""
     runs = [{"name": "release gate", "status": "completed", "conclusion": conclusion, "id": 7}]
     for rules in ([], GATE_RULES):
         read = FakeRead(_answers(rules=rules, runs=runs, statuses=statuses))
-        assert _run(inputs.release_gate(read, REPO, "main", HEAD, gated=gated)) == state
+        assert _gate(read) == state
 
 
-def test_a_declared_gate_holds_also_when_the_ruleset_does_not_name_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Review 2 of #1688 at d71606b: `main` of agent declares `release gate`; a ruleset that does not require it (as on
-    2026-12-18) never makes the gate `none` - without its status on the head the release waits."""
-    assert inputs.declared("DFXswiss/agent", "main") == ("release gate",)
-    assert inputs.declared("DFXswiss/agent", "staging") == ()
-    assert inputs.declared("DFXswiss/docs", "main") == ()
-    assert _run(inputs.release_gate(FakeRead(_answers(rules=[])), REPO, "main", HEAD)) == "missing"
-    pending = [{"context": "release gate", "state": "pending"}]
-    assert _run(inputs.release_gate(FakeRead(_answers(rules=[], statuses=pending)), REPO, "main", HEAD)) == "pending"
-    monkeypatch.setattr(inputs, "DECLARED_GATES", {})
-    assert _run(inputs.release_gate(FakeRead(_answers(rules=[])), REPO, "main", HEAD)) == "none"
+def test_a_named_gate_holds_also_when_the_ruleset_does_not_name_it() -> None:
+    """Review 2 of #1688 at d71606b: a ruleset that does not require the gate of `main` of agent (as on 2026-12-18)
+    never makes it `none` - without its status on the head the release waits. Only the setting names it: no constant of
+    the code holds a release (ADR-1153, amendment of 2026-12-28)."""
+    assert _gate(FakeRead(_answers(rules=[]))) == "missing"
+    pending = FakeRead(_answers(rules=[], statuses=[{"context": "release gate", "state": "pending"}]))
+    assert _gate(pending) == "pending"
+    assert _gate(FakeRead(_answers(rules=[])), gated=()) == "none"
 
 
 @pytest.mark.parametrize(
@@ -250,11 +250,9 @@ def test_a_declared_gate_holds_also_when_the_ruleset_does_not_name_it(monkeypatc
     ],
 )
 def test_a_release_of_packages_waits_for_its_gate(statuses: list[dict[str, str]], state: str) -> None:
-    """The ruleset of `main` of packages requires no status and no constant names the repository, so only the
-    organization's setting holds its release (`gated`; ADR-1153, amendment of 2026-12-27); the status of one item never
-    counts for the overall one."""
+    """The ruleset of `main` of packages requires no status, so only the organization's setting holds its release
+    (`gated`; ADR-1153, amendment of 2026-12-27); the status of one item never counts for the overall one."""
     repo = "DFXswiss/packages"
-    assert inputs.declared(repo, "main") == ()
     checks = {
         f"/repos/{repo}/commits/{HEAD}/check-runs": [],
         f"/repos/{repo}/commits/{HEAD}/status": {"statuses": statuses, "total_count": len(statuses)},
@@ -263,12 +261,6 @@ def test_a_release_of_packages_waits_for_its_gate(statuses: list[dict[str, str]]
     assert _run(inputs.release_gate(read, repo, "main", HEAD, gated=("main",))) == state
     assert _run(inputs.release_gate(read, repo, "staging", HEAD, gated=("main",))) == "none"
     assert _run(inputs.release_gate(read, repo, "main", HEAD)) == "none"
-
-
-def test_the_setting_never_loosens_a_declared_gate() -> None:
-    """Without a rule, and with one, the gate `DECLARED_GATES` names holds once."""
-    for gated in ((), ("main",)):
-        assert _run(inputs.release_gate(FakeRead(_answers(rules=[])), REPO, "main", HEAD, gated=gated)) == "missing"
 
 
 def test_a_run_and_a_status_of_one_context_count_the_worse() -> None:
@@ -328,22 +320,37 @@ def test_with_inputs_keeps_the_profile_and_the_gate_beside_the_facts() -> None:
     assert built.facts["open"] is True
     expected = inputs.config_subset(load_pr_guard_config(text))
     assert expected["a38"] == {"exclude": ["staging", "main"]}
-    assert built.facts[inputs.KEY] == {"config": expected, "release_gate": "success"}
+    assert built.facts[inputs.KEY] == {"config": expected, "release_gate": "success", "gate_asked": False}
     assert (built.head_sha, built.base_ref) == (HEAD, "main")
 
 
 def test_with_inputs_without_a_file_keeps_an_empty_config() -> None:
-    built = _run(inputs.with_inputs(FakeRead(_answers(rules=[])), REPO, _built()))
-    assert built.facts[inputs.KEY] == {"config": {}, "release_gate": "missing"}  # the declared gate has no status
+    built = _run(inputs.with_inputs(FakeRead(_answers(rules=[])), REPO, _built(), gated=GATED))
+    # the gate of the setting has no status
+    assert built.facts[inputs.KEY] == {"config": {}, "release_gate": "missing", "gate_asked": True}
 
 
-def test_with_inputs_takes_the_gate_of_the_setting(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(inputs, "DECLARED_GATES", {})
+def test_with_inputs_takes_the_gate_of_the_setting() -> None:
     states = [
         _run(inputs.with_inputs(FakeRead(_answers(rules=[])), REPO, _built(), gated=gated)).facts[inputs.KEY]
         for gated in ((), ("main",))
     ]
-    assert [state["release_gate"] for state in states] == ["none", "missing"]
+    assert [(state["release_gate"], state["gate_asked"]) for state in states] == [("none", False), ("missing", True)]
+
+
+def test_with_inputs_tells_a_missing_check_of_a_ruleset_from_a_gate_nobody_asked_for() -> None:
+    """Red before: the facts kept one state of both, so the missing check of the ruleset read as a missing gate."""
+    parameters = {"required_status_checks": [{"context": "another gate"}]}
+    rules = [{"type": "required_status_checks", "parameters": parameters}]
+    kept = [
+        _run(inputs.with_inputs(FakeRead(_answers(rules=rules)), REPO, _built(), gated=gated)).facts[inputs.KEY]
+        for gated in ((), ("main",), ("develop",))
+    ]
+    assert [(state["release_gate"], state["gate_asked"]) for state in kept] == [
+        ("missing", False),
+        ("missing", True),
+        ("missing", False),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -357,8 +364,8 @@ def test_with_inputs_takes_the_gate_of_the_setting(monkeypatch: pytest.MonkeyPat
     ],
 )
 def test_with_inputs_keeps_no_config_when_it_does_not_read(repo: Any, files: dict[tuple[str, str], Any]) -> None:
-    built = _run(inputs.with_inputs(FakeRead(_answers(rules=[], repo=repo), files), REPO, _built()))
-    assert built.facts[inputs.KEY] == {"config": None, "release_gate": "missing"}
+    built = _run(inputs.with_inputs(FakeRead(_answers(rules=[], repo=repo), files), REPO, _built(), gated=GATED))
+    assert built.facts[inputs.KEY] == {"config": None, "release_gate": "missing", "gate_asked": True}
 
 
 @pytest.mark.parametrize("where", ["repo", "file"])

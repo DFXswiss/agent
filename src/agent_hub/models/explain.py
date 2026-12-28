@@ -45,10 +45,10 @@ on it since that reading (a tie breaker only), `rank` the same figure the choice
 **What a reader may see by name** (ADR-703, ADR-788; ADR-081 section 6). The names are what the pages already show
 the reader, never more: a further subscription carries its `subscription_id` when it is the reader's own record or the
 one rule of the list shows it to the reader (`agent_hub.subscriptions.shared.usable_by`: the page "My subscriptions");
-a token file carries its `label` when the reader is an active member of the session's organization and the verified
-platform log grants the operator's subscriptions to that organization or, for an admin's private organization while
-the switch `admin_private_accesses` is on, to an organization it is served for (`shared.serving`; the labels
-`GET /v1/orgs/{org}/quotas` shows its members). Any other subscription is listed without a name - its source, its
+a token file, which only a decision of before 2026-12-27 names (ADR-538), carries its `label` when the reader is an
+active member of the session's organization and the verified platform log grants the operator's subscriptions to that
+organization or, for an admin's private organization while the switch `admin_private_accesses` is on, to an
+organization it is served for (`shared.serving`). Any other subscription is listed without a name - its source, its
 provider and its figures only - so the reader still sees how many there were and why the chosen one won. Never an
 owner, a sealed name, a token or a credential.
 """

@@ -20,10 +20,10 @@
 //    for the organization's members, ADR-1892 section 6c), has "Copy ID" in its menu (no ID on the page, ADR-796 C9)
 //    and offers no change; its details link to "Who used how much", the one place of the user's own use and tasks on it
 //    (rule E-61).
-// 3. A click on a subscription opens its details: the counted windows one by one (`factors`: 5 hours, week; a token
-//    file its binding one), each with what is left, a bar and its reset as time of day and time to it, and the source
-//    and age of its measurement; also its facts, each once: status, note, use, listed, plan and changed, and
-//    the way to the page where it is renamed, noted, its use set, logged out and removed ("Manage subscriptions",
+// 3. A click on a subscription opens its details: the counted windows one by one (`factors`: 5 hours, week),
+//    each with what is left, a bar and its reset as time of day and time to it, and the source
+//    and age of its measurement; also its facts, each once: status, note, use, listed and changed, and the
+//    way to the page where it is renamed, noted, its use set, logged out and removed ("Manage subscriptions",
 //    ADR-642).
 // Every figure has its (i) (`Why`): how exactly it is computed, with the numbers of its line. A row opens and closes
 // with a button (`aria-expanded`), so the buttons of a line – its (i), its login, its menu – are not nested in another
@@ -37,7 +37,6 @@ import {
   loginPath,
   providerName,
   sharedOrg,
-  startLoginPath,
   type SubscriptionRow,
   unverifiable,
 } from '../../core/subscriptions/subscriptions';
@@ -100,8 +99,7 @@ function Triangle({ open }: { readonly open: boolean }) {
 /**
  * What a subscription that needs something shows instead of "not readable": what is to be done, the button
  * to it and since when – "Login needed – log in now · for 13 h" – and below why (the cause, what stops the platform).
- * The platform at work (`renewing`) has no button. Used by the overview's subscriptions and the home page's
- * "Needs your decision".
+ * The platform at work (`renewing`) has no button.
  */
 export function NeedLine({
   row,
@@ -110,16 +108,15 @@ export function NeedLine({
 }: {
   readonly row: SubscriptionRow;
   readonly now: number;
-  readonly onLogin?: OnLogin;
+  readonly onLogin: OnLogin;
 }) {
   const { t, since } = useTexts();
   const need = row.need;
   if (need === null) return null;
   const action = row.status === 'check_needed' ? 'check' : 'login';
   const label = t(`subscriptions.action.${action}`);
-  // a token file is replaced by the operator on the device: no login here (a record and the second agent program's
-  // own login log in, `startLoginPath`)
-  const asking = asksOwner(row.status) && (row.source === 'record' || row.source === 'program');
+  // an own record logs in
+  const asking = asksOwner(row.status) && row.source === 'record';
   return (
     <span className="flex min-w-0 flex-col" data-testid="subscriptions.need" data-status={row.status}>
       <span>
@@ -129,20 +126,14 @@ export function NeedLine({
         {asking && (
           <>
             {' – '}
-            {onLogin === undefined ? (
-              <Link to={startLoginPath(row)} className={ACTION} data-testid="subscriptions.need.action">
-                {label}
-              </Link>
-            ) : (
-              <button
-                type="button"
-                className={ACTION}
-                onClick={() => onLogin(row)}
-                data-testid="subscriptions.need.action"
-              >
-                {label}
-              </button>
-            )}
+            <button
+              type="button"
+              className={ACTION}
+              onClick={() => onLogin(row)}
+              data-testid="subscriptions.need.action"
+            >
+              {label}
+            </button>
           </>
         )}
         <span className="text-gray-700" data-testid="subscriptions.need.since">
@@ -199,22 +190,12 @@ function Bar({
  * Why a subscription is "not verifiable" (ADR-082 section 9.14): that it is never usable and offered to no session,
  * and what the error catalog (06-web.md section 2.5) says about its code – for `author_not_writer` the one step that
  * re-signs a record a replaced agent of the user wrote last. The status with the code stands once, in place of the
- * figure (`subscriptions.account.none`). A row without a code - the hub's verdict alone, the second agent program's
- * own login (`programRow`) - names no reason of the catalog: only that it is never usable. Nothing for any other
- * subscription.
+ * figure (`subscriptions.account.none`). Nothing for any other subscription.
  */
 export function UnverifiableLine({ row }: { readonly row: SubscriptionRow }) {
   const { t, error } = useI18n();
-  if (!unverifiable(row)) return null;
-  if (row.code === null)
-    return (
-      <span className="flex min-w-0 flex-col" data-testid="subscriptions.unverifiable">
-        <span className="text-xs text-gray-700" data-testid="subscriptions.unverifiable.why">
-          {t('subscription-login.status.unverifiable')}
-        </span>
-      </span>
-    );
-  const code = row.code;
+  const { code } = row;
+  if (!unverifiable(row) || code === null) return null;
   const reason = error(code);
   return (
     <span className="flex min-w-0 flex-col" data-testid="subscriptions.unverifiable" data-code={code}>
@@ -331,7 +312,7 @@ export function Account({
   const { row, account } = entry;
   const figure = account.figure;
   const windows = account.factors;
-  // the reading the hub computed the figure from (a record measured by a token file of its name: the file's)
+  // the reading the hub computed the figure from
   const read = account.measuredAt;
   // the one name of a subscription, its address (`title`), and its second line: the own name or use (`detail`)
   const name = title(row);
@@ -475,7 +456,7 @@ export function Account({
                 data-old={old ? 'yes' : 'no'}
               >
                 {t('subscriptions.recorded', { age: age(read, now) })}
-                {row.source === 'operator' ? ` · ${t('subscriptions.by.file')}` : ` · ${t('subscriptions.by.device')}`}
+                {` · ${t('subscriptions.by.device')}`}
               </span>
             )}
             <dl
@@ -487,7 +468,6 @@ export function Account({
               <Fact name="note">{row.note ?? '—'}</Fact>
               <Fact name="use">{sharing({ t, locale }, row)}</Fact>
               <Fact name="listed">{t(`subscriptions.source.${row.source}`)}</Fact>
-              <Fact name="plan">{row.state ?? '—'}</Fact>
               <Fact name="changed">{row.changedAt === null ? '—' : age(row.changedAt, now)}</Fact>
             </dl>
             {row.source === 'shared' && (
@@ -500,18 +480,18 @@ export function Account({
                 {t('subscriptions.mine.link')}
               </Link>
             )}
-            {(row.source === 'record' || row.source === 'program') && (
+            {row.source === 'record' && (
               <Link
-                // the own subscription and the second agent program's own login where their login lives
-                // (`loginPath`), a further one on the page "Manage subscriptions" of the category (ADR-642)
-                to={row.primary || row.source === 'program' ? loginPath(row) : '/subscriptions/manage'}
+                // the one of the own sessions where its login lives (`loginPath`), a further one on the page "Manage
+                // subscriptions" of the category (ADR-642)
+                to={row.primary ? loginPath(row) : '/subscriptions/manage'}
                 className="ml-10 inline-flex min-h-11 items-center self-start text-xs text-blue-800 underline"
                 data-testid="subscriptions.account.manage"
               >
-                {t(row.primary || row.source === 'program' ? 'subscriptions.manage.own' : 'subscriptions.manage')}
+                {t(row.primary ? 'subscriptions.manage.own' : 'subscriptions.manage')}
               </Link>
             )}
-            {row.source === 'record' && (
+            {row.source === 'record' && row.byKind !== true && (
               <Link
                 // when the provider or the platform refused it, and what ended that (SUB-LIMITS): its own page
                 to={`/subscriptions/limits/${encodeURIComponent(row.key)}`}
@@ -652,7 +632,6 @@ function TotalLine({
               <WhyTotal
                 name={label}
                 totals={totals}
-                found={view.found}
                 headline={totals.headline}
                 view={only}
                 fable={view.fable}

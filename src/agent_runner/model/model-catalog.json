@@ -257,6 +257,33 @@
         "cache_read": 0.2,
         "cache_write": 0.9
       }
+    },
+    "gpt-5.2-codex": {
+      "context_window": 400000,
+      "max_output": 128000,
+      "price_per_mtok": {
+        "input": 1.75,
+        "output": 14.0,
+        "cache_read": 0.175,
+        "cache_write": 1.75
+      }
+    },
+    "gpt-6.3-astra": {
+      "context_window": 1050000,
+      "max_output": 128000,
+      "price_per_mtok": {
+        "input": 8.0,
+        "output": 40.0,
+        "cache_read": 0.4,
+        "cache_write": 10.0
+      },
+      "long_context_price": {
+        "above_input_tokens": 272000,
+        "input": 16.0,
+        "output": 60.0,
+        "cache_read": 0.8,
+        "cache_write": 20.0
+      }
     }
   },
   "withheld": {

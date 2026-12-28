@@ -23,6 +23,7 @@ from agent_hub.crypto.keys import ed25519_seed, x25519_private_raw
 from agent_hub.crypto.recovery import generate_recovery_code, recovery_id
 from tests.platform.hub.auth.authenticator import Account, FakeBrowser, point_of, seed_invite
 from tests.platform.hub.conftest import HubHarness, SignedClient, switched_off, uuid7
+from tests.platform.hub.walking import refused, walk
 
 NO_CONTRACT = {"contract": False}
 
@@ -744,3 +745,46 @@ def test_no_secret_reaches_the_database(browser: FakeBrowser, account: Account, 
     for name, secret in secrets_of_the_user.items():
         assert secret not in dump, name
         assert b64url_encode(secret).encode("ascii") not in dump, name
+
+
+def test_the_passkeys_are_read_by_pages(browser: FakeBrowser, account: Account, client: SignedClient) -> None:
+    """`GET /v1/me/passkeys` gives every active passkey once, the newest first, also those of one moment;
+    `GET /v1/me?passkeys=<n>` the newest n beside their number, and without it the list stays whole."""
+    now = browser.hub.clock()
+    with browser.hub.pool.connection() as connection:
+        for age, removed in ((1, None), (1, None), (1, None), (2, None), (3, now)):
+            connection.execute(
+                "INSERT INTO hub.passkey (credential_id, user_id, public_key, created_at, last_used_at, removed_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s)",
+                (
+                    secrets.token_bytes(1_023),  # the longest ID: more than a cursor holds
+                    uuid.UUID(account.user_id),
+                    b"\x04" + bytes(64),
+                    now - timedelta(days=age),
+                    now,
+                    removed,
+                ),
+            )
+    me = client.get("/v1/me").json()
+    assert "passkeys_total" not in me
+    path = "/v1/me/passkeys"
+    listed, totals = walk(client, path, "passkeys", limit=2)
+    assert totals == {5}
+    assert [item["created_at"] for item in listed] == sorted((item["created_at"] for item in listed), reverse=True)
+    assert listed[0]["credential_id"] == b64url_encode(account.credential_id)
+
+    def name(item: dict[str, Any]) -> str:
+        return str(item["credential_id"])
+
+    assert sorted(listed, key=name) == sorted(me["passkeys"], key=name)
+    for limit in (1, 3, 5):
+        assert walk(client, path, "passkeys", limit=limit) == (listed, {5})
+    newest = client.get("/v1/me", params={"passkeys": "2"}).json()
+    assert (newest["passkeys"], newest["passkeys_total"]) == (listed[:2], 5)
+    assert {**newest, "passkeys": 0, "passkeys_total": 0} == {**me, "passkeys": 0, "passkeys_total": 0}
+    assert refused(client, path, before="x") == ["/before"]
+    assert refused(client, path, limit="201") == []
+    assert refused(client, "/v1/me", passkeys="0") == ["/passkeys"]
+    assert browser.hub.anon.get(path).status_code == 401
+    browser.hub.flush_read_log()
+    assert rows(browser.hub, "SELECT count(*) > 0 FROM hub.audit WHERE action = 'read.me.passkeys'") == [(True,)]

@@ -16,6 +16,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -31,6 +32,7 @@ from agent_runner.sync import ws as runner_ws
 from tests.platform.hub.conftest import HubDatabase, start_hub
 from tests.platform.hub.fleet_beat import builds, built, idle
 from tests.platform.hub.monitoring.support import Watch
+from tests.platform.hub.monitoring.test_overview import ROOMY
 from tests.platform.hub.monitoring.test_stream import MEMORY
 from tests.platform.hub.orgs.support import Actor
 
@@ -368,11 +370,14 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
         "active_sessions": sum(item["active"]["sessions"] for item in found["devices"]),
         # ADR-1836: no test VM in this scene
         "test_vms": {"ci": 0, "test_run": 0},
+        "test_vms_total": 0,
         "active_test_vms": {"ci": 0, "test_run": 0},
         # the VMs per group of the uncut lists: what the devices' `group_counts` add up to
         "groups": {group: sum(item["group_counts"][group] for item in found["devices"]) for group in fleet.GROUPS},
         # ADR-3035: the devices per state of the uncut lists
         "states": fleet_state.counts_of(found["devices"]),
+        # FLEET-SUMMARY-TOTALS: the listed devices the hub flags as low on capacity
+        "capacity_low": sum(1 for item in found["devices"] if item["capacity_low"]),
     }
     assert (summary["active_vms"], summary["active_sessions"]) == (3, 1)
     assert found["summary"] == summary
@@ -1052,6 +1057,25 @@ def test_the_first_read_after_a_pause_says_outdated_and_the_next_read_is_current
     assert (fresh["outdated"], fresh["built_at"]) == (False, format_time(watch.hub.clock()))
 
 
+def test_the_first_read_after_a_build_takes_the_answer_its_builder_kept(watch: Watch) -> None:
+    """`fleet_store.Builds._built`: the builder keeps the answer it stored as the copy of its process, so no request
+    reads the bytes of that build from the database; the kept answer is the stored one."""
+    reader = admin(watch)
+    read(reader)
+    settled(reader)
+    app: Any = reader.browser.base.app
+    copies = fleet_store.copies_of(app.state)
+    held = copies.copy
+    assert held is not None
+    with watch.hub.pool.connection() as connection:
+        found = connection.execute("SELECT seq, built_at, overview, pages FROM hub.fleet_answer").fetchone()
+    assert found is not None
+    assert (held.seq, held.built_at, held.answer, held.pages) == (found[0], found[1], bytes(found[2]), bytes(found[3]))
+    stored = fleet_store.read(watch.hub.pool, UUID(reader.id), copies)
+    assert stored is not None
+    assert stored.copy is held
+
+
 def test_a_row_written_anew_with_the_copys_number_is_served_anew(watch: Watch, migrated_db: HubDatabase) -> None:
     """`fleet_store.Copies`: a process's copy names its answer by `seq` and `built_at` together. When the row of
     `hub.fleet_answer` is deleted and written anew, `seq` starts again; once it reaches the number of the copy with
@@ -1403,6 +1427,8 @@ def test_test_vms_are_named_by_their_recorded_purpose_and_counted_apart(watch: W
     summary = found["summary"]
     assert summary["vms"] == len(found["vms"])
     assert summary["test_vms"] == {"ci": 1, "test_run": 1}
+    # FLEET-SUMMARY-TOTALS: both kinds together, from the hub
+    assert summary["test_vms_total"] == 2
     assert summary["active_test_vms"] == {"ci": 0, "test_run": 1}
     assert summary["active_vms"] == sum(item["active"]["vms"] for item in found["devices"])
     assert summary["groups"]["test_run"] == 1
@@ -1410,9 +1436,8 @@ def test_test_vms_are_named_by_their_recorded_purpose_and_counted_apart(watch: W
     # the cut answer counts in the database by the same rules
     with watch.hub.pool.connection() as connection:
         counted = fleet._summary(connection, watch.now(), 60)
-    assert {key: counted[key] for key in ("test_vms", "active_test_vms", "groups", "active_vms")} == {
-        key: summary[key] for key in ("test_vms", "active_test_vms", "groups", "active_vms")
-    }
+    keys = ("test_vms", "test_vms_total", "active_test_vms", "groups", "active_vms")
+    assert {key: counted[key] for key in keys} == {key: summary[key] for key in keys}
 
 
 def test_a_confirmed_deletion_retires_a_work_vm_at_once_and_nothing_else_does(watch: Watch) -> None:
@@ -1631,14 +1656,15 @@ def test_one_state_per_device_and_the_states_add_up(watch: Watch, monkeypatch: p
 def test_a_cut_list_keeps_the_state_totals_of_restricted_devices(
     watch: Watch, monkeypatch: pytest.MonkeyPatch, limit: int
 ) -> None:
-    """Review 2 of #3035: a device the cut answer does not list is classified exactly as a listed one - by its capacity,
-    its start failures and its newest sample too, never only by the reasons of its device row -, so a restricted device
-    beyond the bound never counts as online, and the totals of a cut answer are those of the whole one. `limit` 1 also
-    reads the unlisted devices page by page (`fleet.unlisted_states`)."""
+    """Review 2 of #3035: a device the cut answer does not list is classified exactly as a listed one - by its capacity
+    and its newest sample too, never only by the reasons of its device row -, so a restricted device beyond the bound
+    never counts as online, and the totals of a cut answer are those of the whole one. `limit` 1 also reads the unlisted
+    devices page by page (`fleet.unlisted_states`). A device whose starts fail is online and counts as online there as
+    well: failed starts are no reason of a state (08-monitoring.md section 1.2), only its `start_failures`."""
     reader = admin(watch)
     low, failing, unreachable = (watch.world.device("platform") for _ in range(3))
     watch.desk.online(low, M6)  # two VMs waiting in its queue: `capacity_low`
-    watch.desk.online(failing)
+    watch.desk.online(failing, ROOMY)  # its free RAM reported: no `unreported`, only its starts could restrict
     watch.desk.online(unreachable)
     watch.sample("device", unreachable.id, unreachable, reachable=False)
     stored = health.failures
@@ -1653,15 +1679,20 @@ def test_a_cut_list_keeps_the_state_totals_of_restricted_devices(
     )
     whole = read(reader)
     devices = {item["device_id"]: item for item in whole["devices"]}
-    for key, code in ((low.id, "capacity_low"), (failing.id, "start_failures"), (unreachable.id, "not_reachable")):
+    for key, code in ((low.id, "capacity_low"), (unreachable.id, "not_reachable")):
         assert code in [item["code"] for item in devices[key]["status"]["reasons"]]
         assert devices[key]["status"]["state"] == "restricted"
+    assert devices[failing.id]["start_failures"]["failing"] is True
+    assert devices[failing.id]["status"] == {"state": "online", "reasons": []}
     monkeypatch.setattr(fleet, "DEVICES_MAX", limit)
     found = read(reader)
     assert found["devices_truncated"] is True
     assert len(found["devices"]) == limit
     assert found["summary"]["states"] == whole["summary"]["states"] == fleet_state.counts_of(whole["devices"])
     assert sum(found["summary"]["states"].values()) == found["summary"]["devices"]
+    # FLEET-SUMMARY-TOTALS: the devices low on capacity are counted beyond the bound as well, never only the listed
+    assert found["summary"]["capacity_low"] == whole["summary"]["capacity_low"]
+    assert whole["summary"]["capacity_low"] == fleet_state.capacity_low_of(whole["devices"]) >= 1
 
 
 def test_every_device_carries_its_load_figure(watch: Watch) -> None:

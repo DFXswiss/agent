@@ -7,7 +7,9 @@
   unattributed consumption, not in the workgroups); with `limit` at most that many rows of each list beside their
   totals, with `part` one page of one list (`agent_hub.billing.listing`);
 - `GET /v1/workgroups/{wg}/charges` (`wg:read`): charges per task of the last 30 days;
-- `GET /v1/tasks/{task}/charges` (`task:read`): charges per session and per person (`people`) of the task.
+- `GET /v1/tasks/{task}/charges` (`task:read`): charges per session and per person (`people`) of the task;
+- `GET /v1/tasks/{task}/charges/people` (`task:read`): the people of these charges page by page
+  (`agent_hub.billing.task_people`).
 
 A credit entry of kind `referral` (ADR-1104) names the referred customers whose earnings it booked as
 `referral.invite_ids`: the platform user invitations the receiving organization's user created and sees in the own
@@ -22,7 +24,10 @@ as before (the workgroup's tasks by total descending, the task's sessions by the
 (`TASKS`, `SESSIONS`) with `truncated: true` when cut; with `before` and/or `limit` they answer one page (default 50,
 max 200) newest first by the UUIDv7 ID of the task or session (its creation order, immutable while charges arrive,
 so a page is stable) and `next_before`. The cursor is the opaque paging cursor with the ID as key and time 0. The
-total is always that of the whole workgroup (30 days) or task.
+total is always that of the whole workgroup (30 days) or task. A page of a task's charges also names `total`, the number
+of its sessions with charges, and `people_total`, the number of its people (contracts/changes/LISTS-HUB-PARTS.md); with
+`people=<n>` its `people` are at most that many, the first ones of `GET /v1/tasks/{task}/charges/people`. The page, its
+totals and the people come from one pass over the charges of the task.
 
 Every consumption row (a day, a workgroup, a person, a task, a session) names `total_micro_usd`, its token plus its
 runtime charges. The price list in force comes with `customer` (`prices.customer_prices`): the prices the
@@ -37,16 +42,20 @@ is no payment method and no top-up in the interface (the operator sets credit, `
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
-from agent_hub.billing import binding, credit, listing, prices
-from agent_hub.billing.listing import CREDIT_COLUMNS, SUMS, credit_entry, people, since, sums
+from agent_hub.billing import binding, credit, listing, prices, task_people
+from agent_hub.billing.listing import CHARGE_SUMS, CREDIT_COLUMNS, SUMS, credit_entry, people, since, sums
 from agent_hub.billing.outbox import NO_WG
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db import snapshot
 from agent_hub.errors import HubError
 from agent_hub.events import paging
+from agent_hub.events.routes import parse_count
+from agent_hub.events.totals import TOTAL_MAX
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
@@ -57,14 +66,18 @@ router = HubRouter()
 CREDITS = 100
 TASKS = 200
 SESSIONS = paging.CAP_LARGE
-_CHARGE_SUMS = (
-    "COALESCE(sum(amount_micro_usd) FILTER (WHERE kind = 'tokens'), 0),"
-    " COALESCE(sum(amount_micro_usd) FILTER (WHERE kind = 'runtime'), 0),"
-    " COALESCE(sum((quantity->>'input_tokens')::bigint + (quantity->>'output_tokens')::bigint"
-    " + (quantity->>'cache_read_tokens')::bigint + (quantity->>'cache_write_tokens')::bigint)"
-    " FILTER (WHERE kind = 'tokens'), 0),"
-    " COALESCE(sum((quantity->>'runtime_ms')::bigint) FILTER (WHERE kind = 'runtime'), 0)"
+_TASK_PAGE = (
+    f"WITH g AS MATERIALIZED (SELECT GROUPING(session_id) AS per_person, session_id, triggered_by, {CHARGE_SUMS}"
+    " FROM hub.charge WHERE task_id = %(task)s GROUP BY GROUPING SETS ((session_id), (triggered_by))),"
+    " s AS (SELECT session_id AS id, tokens_usd, runtime_usd, tokens, runtime_ms FROM g WHERE per_person = 0)"
+    " SELECT 0, p.id, p.tokens_usd, p.runtime_usd, p.tokens, p.runtime_ms"
+    " FROM (SELECT * FROM s WHERE %(before)s::uuid IS NULL OR id < %(before)s::uuid"
+    " ORDER BY id DESC LIMIT %(limit)s) p"
+    " UNION ALL SELECT 1, NULL, count(*), coalesce(sum(tokens_usd + runtime_usd), 0), 0, 0 FROM s"
+    " UNION ALL SELECT 2, triggered_by, tokens_usd, runtime_usd, tokens, runtime_ms FROM g WHERE per_person = 1"
 )
+"""The charges of a task per session and per person in one pass: the sessions of the page (0), the number of all of them
+with their total (1) and every person (2)."""
 
 
 def org_billing(connection: Any, org: UUID, now: datetime) -> dict[str, Any]:
@@ -130,7 +143,7 @@ def wg_charges(connection: Any, wg: UUID, now: datetime, window: paging.Window) 
     extra, order, params = _keyset(window, "task_id", "sum(amount_micro_usd) DESC, task_id")
     rows, more = paging.cut(
         connection.execute(
-            f"SELECT task_id, {_CHARGE_SUMS} FROM hub.charge WHERE wg_id = %(wg)s AND at >= %(since)s{extra}"
+            f"SELECT task_id, {CHARGE_SUMS} FROM hub.charge WHERE wg_id = %(wg)s AND at >= %(since)s{extra}"
             f" GROUP BY task_id ORDER BY {order} LIMIT %(limit)s",
             {"wg": wg, "since": since(now), "limit": window.limit + 1, **params},
         ).fetchall(),
@@ -152,7 +165,7 @@ def task_charges(connection: Any, task: UUID, window: paging.Window) -> dict[str
     extra, order, params = _keyset(window, "session_id", "min(at), session_id")
     rows, more = paging.cut(
         connection.execute(
-            f"SELECT session_id, {_CHARGE_SUMS} FROM hub.charge WHERE task_id = %(task)s{extra} GROUP BY session_id"
+            f"SELECT session_id, {CHARGE_SUMS} FROM hub.charge WHERE task_id = %(task)s{extra} GROUP BY session_id"
             f" ORDER BY {order} LIMIT %(limit)s",
             {"task": task, "limit": window.limit + 1, **params},
         ).fetchall(),
@@ -162,13 +175,31 @@ def task_charges(connection: Any, task: UUID, window: paging.Window) -> dict[str
         "SELECT COALESCE(sum(amount_micro_usd), 0) FROM hub.charge WHERE task_id = %s", (task,)
     ).fetchone()
     persons = connection.execute(
-        f"SELECT triggered_by, {_CHARGE_SUMS} FROM hub.charge WHERE task_id = %s GROUP BY triggered_by", (task,)
+        f"SELECT triggered_by, {CHARGE_SUMS} FROM hub.charge WHERE task_id = %s GROUP BY triggered_by", (task,)
     ).fetchall()
     return {
         "sessions": [{"session_id": str(session), **sums(row)} for session, *row in rows],
         "total_micro_usd": int(cast(tuple[int], total)[0]),
         "people": people(persons),
         **window.extra(_last(rows, more)),
+    }
+
+
+def task_page(connection: Any, task: UUID, window: paging.Window, shown: int | None) -> dict[str, Any]:
+    """One page of the charges of a task with its totals, `shown` people at most (module docstring)."""
+    values = {"task": task, "limit": window.limit + 1, "before": None if window.before is None else window.before[1]}
+    found: tuple[list[Any], ...] = ([], [], [])
+    for part, *row in connection.execute(_TASK_PAGE, values).fetchall():
+        found[part].append(row)
+    sessions, more = paging.cut(sorted(found[0], key=lambda row: row[0], reverse=True), window.limit)
+    count, amount = found[1][0][1:3]
+    return {
+        "sessions": [{"session_id": str(session), **sums(tuple(row))} for session, *row in sessions],
+        "total_micro_usd": int(amount),
+        "people": people(found[2]) if shown is None else task_people.ordered(found[2])[:shown],
+        **window.extra(_last(sessions, more)),
+        "total": min(int(count), TOTAL_MAX + 1),
+        "people_total": min(len(found[2]), TOTAL_MAX + 1),
     }
 
 
@@ -186,13 +217,17 @@ def _wg(context: HubContext, user: UUID, wg: UUID, window: paging.Window) -> dic
         return wg_charges(connection, wg, context.clock(), window)
 
 
-def _task(context: HubContext, user: UUID, task: UUID, window: paging.Window) -> dict[str, Any]:
-    with context.pool.connection() as connection:
+def _task(context: HubContext, user: UUID, task: UUID, read: Callable[[Any], dict[str, Any]]) -> dict[str, Any]:
+    """`read(connection)` of a task the user reads, from one snapshot with its totals."""
+
+    def work(connection: Any) -> dict[str, Any]:
         found = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task,)).fetchone()
         if found is None:
             raise HubError("not_found")
         rights.require(connection, user, rights.TASK_READ, wg_id=found[0])
-        return task_charges(connection, task, window)
+        return read(connection)
+
+    return snapshot.read(context.pool, work)
 
 
 @router.get("/v1/orgs/{org}/billing", auth="browser", right="org:member", read_resource="org.billing")
@@ -223,9 +258,38 @@ async def get_wg_charges(
 
 @router.get("/v1/tasks/{task}/charges", auth="browser", right="task:read", read_resource="task.charges")
 async def get_task_charges(
-    context: Context, principal: CurrentPrincipal, task: str, before: str | None = None, limit: str | None = None
+    context: Context,
+    principal: CurrentPrincipal,
+    task: str,
+    before: str | None = None,
+    limit: str | None = None,
+    *,
+    people: str | None = None,
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     task_id = path_id(task)
-    window = paging.window(before, limit, SESSIONS, UUID)
-    return await asyncio.to_thread(_task, context, user, task_id, window)
+    if people is None:
+        shown, window = None, paging.window(before, limit, SESSIONS, UUID)
+    else:  # a request that names it is paged
+        if len(people) > len(str(paging.LIST_MAX)):
+            raise HubError("request_invalid", detail={"pointers": ["/people"]})
+        shown = parse_count(people, paging.LIST_DEFAULT, 1, paging.LIST_MAX)
+        window = paging.page(before, limit, UUID)
+
+    def read(connection: Any) -> dict[str, Any]:
+        if window.paged:
+            return task_page(connection, task_id, window, shown)
+        return task_charges(connection, task_id, window)
+
+    return await asyncio.to_thread(_task, context, user, task_id, read)
+
+
+@router.get("/v1/tasks/{task}/charges/people", auth="browser", right="task:read", read_resource="task.charges.people")
+async def get_task_charges_people(
+    context: Context, principal: CurrentPrincipal, task: str, *, before: str | None = None, limit: str | None = None
+) -> dict[str, Any]:
+    user, task_id = cast(UUID, principal.principal_id), path_id(task)
+    window = paging.page(before, limit, task_people.person_key)
+    return await asyncio.to_thread(
+        _task, context, user, task_id, lambda connection: task_people.page(connection, task_id, window)
+    )

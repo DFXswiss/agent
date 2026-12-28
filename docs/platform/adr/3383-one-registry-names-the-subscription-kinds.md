@@ -90,6 +90,7 @@ The review looks for these:
 - a difference behind a flag or a parameter (`program=True`), a value of a column that means one kind without its name (`source = 'program'`), or a missing value that means the first program;
 - a kind held in an attribute of an object, read from the database or put together from parts that are not constants;
 - a lookup by a call (`CREDENTIAL_KINDS.get(family)`), one in a table made of keywords or pairs (`dict(first=...)`) and one in a table of the web (`KINDS['claude']`);
+- a constant made by a call (`FIRST_KINDS = tuple(CREDENTIAL.values())`): the check finds its declaration and not its uses;
 - a constant that names every kind and still treats them differently (`OWN_RECORD` asks one kind alone for `is_primary`): the check finds the parts in its declaration and not its uses;
 - a query without a condition on the kind that serves one kind only through its joins, and what applied migrations left in the database;
 - a neutral name for one kind (`FIRST_PROGRAM_API = 6`), and an import re-exported under another name;

@@ -1,8 +1,0 @@
-{
-  "source": "src/agent_hub/sessions/recovery.py",
-  "why": "A session recovers only with a new credential of one kind.",
-  "found": {
-    "kind": 1,
-    "alias": 1
-  }
-}
