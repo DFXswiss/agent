@@ -463,6 +463,23 @@ def test_the_script_keeps_the_reason_of_the_run_that_counts(tmp_path: Path, why:
         assert reason() == TASK
 
 
+@pytest.mark.parametrize("why", ["TASK", "OVER"])
+def test_an_overrun_ends_with_its_run_when_the_clock_was_ahead(tmp_path: Path, why: str) -> None:
+    """The clock was ahead when the run was entered and ignored, and is right again when the row fails anew. Red on the
+    old state: the new failure stayed ignored for the overrun of the run before."""
+    made = Tests(tmp_path)
+    until = f"{at(24 * 60):%Y-%m-%dT%H:%M:%SZ}"
+    reason = {"TASK": TASK, "OVER": OVER}[why]
+    made.renew("a", 600, bad=True)
+    results.ignore(made.file, "a", until, at(601), reason)
+    assert made.held()["a"] == ran(600, "fail", until)
+    made.renew("a", 20, bad=True)
+    kept = why == "TASK"
+    assert made.held()["a"] == ran(20, "fail", until if kept else "")
+    found = entries.reasons(TESTS, entries.held(made.file), made.held())
+    assert found["a"] == (TASK if kept else "")
+
+
 OVER = "106.2 ms: SELECT 1"
 LONG_OVER = "106.2 ms: SELECT " + ", ".join(f"column_{number}" for number in range(22))
 
