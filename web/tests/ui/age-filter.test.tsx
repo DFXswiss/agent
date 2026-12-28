@@ -7,16 +7,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AGE_CHOICES, ageOf } from '../../src/core/pulls/age';
-import { loadFigures, loadLinks, refreshCounts } from '../../src/core/pulls/links';
-import {
-  figuresAgeOf,
-  figuresKey,
-  filteredListKey,
-  filtersOf,
-  isPersonListOf,
-  linkList,
-  personListKey,
-} from '../../src/core/pulls/state';
+import { linkSearch, queryKey } from '../../src/core/pulls/queries';
 import { loadOpenCounts, loadOpenList } from '../../src/core/repos/openCounts';
 import { historyTarget, loadOpenHistory } from '../../src/core/repos/openHistory';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
@@ -72,7 +63,7 @@ async function scene(t: TaskWorld) {
   t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
   t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, (_body: unknown, target: string) => {
     const open = OPEN[ageIn(target)]!;
-    return { repos: [{ repo: 'example-org/app', open }], total: open, uncounted: 0 };
+    return { repos: [{ repo: 'example-org/app', open }], repos_total: 1, total: open, uncounted: 0 };
   });
   t.client.on(`GET /v1/orgs/${t.org}/pulls/open-list`, (_body: unknown, target: string) => ({
     repo: 'example-org/app',
@@ -105,15 +96,17 @@ async function scene(t: TaskWorld) {
     person_id: t.me.id,
   };
   t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body: unknown, target: string) => {
-    if (target.includes('state=obligation')) return { items: [], next_cursor: null };
+    if (target.includes('state=obligation')) return { items: [], next_cursor: null, total: 0 };
     const aged = ageIn(target) !== '';
     const items = aged ? [old] : [old, young];
     return {
       items,
       next_cursor: null,
+      total: items.length,
       counts: { open: items.length, conflict: 0, untold: 0, waiting: 0, stale: 1 },
       stale_people: [{ person_id: t.me.id, count: 1 }],
       open_people: [{ person_id: t.me.id, count: items.length }],
+      open_people_total: 1,
     };
   });
 }
@@ -259,7 +252,8 @@ describe('the age filter (switch on)', () => {
         reads(t, '/open-counts').some((target) => ageIn(target) === '24h' && target.includes(`person=${t.me.id}`)),
       ).toBe(true),
     );
-    await waitFor(() => expect(t.store.getState().pulls.lists[filteredListKey(t.wg, t.me.id, '24h')!]).toBeDefined());
+    const key = queryKey(t.wg, linkSearch({ person: t.me.id, age: '24h', sort: 'need', limit: 10, people: 10 }));
+    await waitFor(() => expect(t.store.getState().pulls.lists[key]?.status).toBe('ready'));
     // the repository's link carries the person and the age, and its page reads and keeps them
     const link = await screen.findByTestId('open-pulls.name');
     const href = link.getAttribute('href')!;
@@ -368,7 +362,7 @@ describe('the age filter without the one page', () => {
 });
 
 describe('the age in the core', () => {
-  it('reads the address, keys the lists and names the age in every read', async () => {
+  it('reads the address and names the age in every read', async () => {
     expect(AGE_CHOICES).toEqual(['24h', '3d', '7d']);
     expect([ageOf('24h'), ageOf('3d'), ageOf('7d'), ageOf('stale'), ageOf(''), ageOf('30d')]).toEqual([
       '24h',
@@ -377,26 +371,6 @@ describe('the age in the core', () => {
       '24h',
       null,
       null,
-    ]);
-    const wg = 'w';
-    expect(filteredListKey(wg, null, null)).toBeNull();
-    expect(filteredListKey(wg, 'p', null)).toBe(personListKey(wg, 'p'));
-    const both = filteredListKey(wg, 'p', '3d', true)!;
-    const ageOnly = filteredListKey(wg, null, '7d')!;
-    expect(filtersOf(both, wg, true)).toEqual({ person: 'p', age: '3d' });
-    expect(filtersOf(ageOnly, wg)).toEqual({ person: null, age: '7d' });
-    expect(filtersOf(personListKey(wg, 'p'), wg)).toEqual({ person: 'p', age: null });
-    expect(filtersOf('w open', wg)).toBeNull();
-    expect(filtersOf('w open age bad', wg)).toBeNull();
-    expect([isPersonListOf(ageOnly, wg), isPersonListOf(both, wg, true), isPersonListOf(both, wg)]).toEqual([
-      true,
-      true,
-      false,
-    ]);
-    expect([figuresAgeOf(figuresKey(wg), wg), figuresAgeOf(figuresKey(wg, '24h'), wg), figuresAgeOf('x', wg)]).toEqual([
-      null,
-      '24h',
-      undefined,
     ]);
     expect(historyTarget('o', 7, null, '3d')).toBe('/v1/orgs/o/pulls/open-history?days=7&age=3d');
     expect(historyTarget('o', 7, 'p')).toBe('/v1/orgs/o/pulls/open-history?days=7&person=p');
@@ -422,22 +396,5 @@ describe('the age in the core', () => {
     }));
     await expect(loadOpenHistory(t.context, t.org, 30, null, '3d')).rejects.toThrow();
     await expect(loadOpenHistory(t.context, t.org, 30, null)).rejects.toThrow();
-  });
-
-  it('loads, refreshes and keeps the lists and figures of an age apart', async () => {
-    const t = await taskWorld();
-    await scene(t);
-    await loadLinks(t.context, t.org, t.wg, null, false, { age: '3d' });
-    await loadLinks(t.context, t.org, t.wg, null, false, { age: '3d', person: t.me.id, obligations: true });
-    await loadFigures(t.context, t.org, t.wg, '7d');
-    await loadFigures(t.context, t.org, t.wg);
-    const lists = () => t.store.getState().pulls.lists;
-    expect(linkList(t.store.getState().pulls, filteredListKey(t.wg, null, '3d')!).ids).toHaveLength(1);
-    expect(lists()[figuresKey(t.wg, '7d')]?.counts?.open).toBe(1);
-    expect(lists()[figuresKey(t.wg)]?.counts?.open).toBe(2);
-    const before = reads(t, '/pr-links?').length;
-    await refreshCounts(t.context, t.org, t.wg);
-    const refreshed = reads(t, '/pr-links?').slice(before);
-    expect(refreshed.map(ageIn).sort()).toEqual(['', '3d', '7d']);
   });
 });

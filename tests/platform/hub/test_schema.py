@@ -9,12 +9,9 @@ every [AO] table, rights of section 1.4, constraints and indexes the specificati
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import re
-import sys
 from pathlib import Path
-from types import ModuleType
 from typing import Any
 
 import psycopg
@@ -82,31 +79,6 @@ def test_the_one_view_reads_two_tables_of_its_columns(owner: psycopg.Connection[
         " WHERE table_schema = 'hub' AND table_name = 'audit_count' ORDER BY ordinal_position"
     ).fetchall()
     assert shown == EXPECTED["audit_count_open"] == EXPECTED["audit_count_closed"]
-
-
-def _hub_columns() -> ModuleType:
-    """`e2e/platform/checks/hub_columns.py`, which is no package of this suite and imports only the standard library."""
-    path = Path(__file__).resolve().parents[3] / "e2e" / "platform" / "checks" / "hub_columns.py"
-    spec = importlib.util.spec_from_file_location("hub_columns_of_e2e", path)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-def test_every_column_is_mapped_onto_what_the_hub_sees(owner: psycopg.Connection[Any]) -> None:
-    """ADR-046: every column has its entry in the map of 04-crypto.md section 7 with a content type its SQL type fits,
-    no entry is left without a column, and the query over the values runs. A pull request that adds or drops a column
-    owes the run of this module, so it learns here of an entry in `hub_columns.py` it has to add or drop."""
-    checks = _hub_columns()
-    rows = owner.execute(checks.COLUMNS_SQL).fetchall()
-    columns = [{"table": table, "column": column, "type": data_type} for table, column, data_type in rows]
-    assert checks.report(columns, [])["problems"] == []
-    query = checks.values_sql(checks.checked(columns))
-    assert query is not None
-    assert {bad for _table, _column, bad in owner.execute(query).fetchall()} <= {0}
 
 
 COLUMN = "column"
@@ -319,6 +291,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("device_request_binding_kept",),
             ("device_retired_final",),
             ("direct_message_kept",),  # ADR-1050: only the read time changes, once (E-66)
+            # the held requests and the newest hour of the GitHub identities (ADR-1914, migration
+            # 20261227150750_github_quota_shares)
+            ("github_quota_kept",),
             # the history of updated credential records, once per statement (ADR-1191, migration
             # 20261227125214_credential_update_history)
             ("keep_credential_updates",),

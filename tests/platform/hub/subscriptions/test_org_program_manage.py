@@ -52,6 +52,7 @@ from tests.platform.hub.subscriptions.test_org_program_subscription import (
 from tests.platform.hub.subscriptions.test_org_program_subscription import _login as _primary_login
 from tests.platform.hub.subscriptions.test_org_program_subscription import _start as _starting
 from tests.platform.hub.usage.support import window
+from tests.platform.hub.walking import walk
 
 KIND = "openai_subscription"
 Json = dict[str, Any]
@@ -1225,6 +1226,47 @@ def test_the_kas_login_comes_after_every_record_and_never_to_a_session(desk: Any
     ]
     assert set(rows[-1]) == {"kind", "record"}
     assert [row["id"] for row in _list(studio, session)["program_records"]] == held
+
+
+def test_the_records_of_the_second_program_are_paged_chosen_and_ordered(desk: Any) -> None:
+    """The pages of `program_records` follow the rules of those of `subscriptions` (`test_org_owned.py`): the order of
+    the whole list, the exact number, `need`, `state` and `sort`; each list counts its own program, and the requests
+    beside a cut answer name both. The KAS login is the last item, and no choice names it."""
+    studio = _studio(desk)
+    first = first_program._created(studio)
+    primary, *further = _primary(studio), _created(studio), _created(studio), _created(studio)
+    login = kas._stored(studio)
+    newest, waiting, handled = further
+    for hours, record_id in enumerate((newest, waiting, handled, primary)):
+        changed = studio.hub.clock() - timedelta(hours=hours)
+        studio.execute("UPDATE hub.credential SET updated_at = %s WHERE id = %s", changed, record_id)
+    _need(studio, waiting, "manual")
+    _need(studio, handled, None)
+    _need(studio, first, "manual")
+    _reading(studio, primary, 40)
+    reader, path = studio.scene.admin.browser, f"/v1/orgs/{studio.org}/subscriptions"
+    whole = _list(studio)
+    listed = whole["program_records"]
+    assert [row["record"]["header"]["id"] for row in listed] == [primary, newest, waiting, handled, login]
+
+    def chosen(limit: int, **asked: str) -> list[str]:
+        rows, totals = walk(reader, path, "program_records", limit=limit, part="program_records", **asked)
+        assert totals == {len(rows)}
+        return [str(row["record"]["header"]["id"]) for row in rows]
+
+    for limit in (1, 2, 5):
+        assert walk(reader, path, "program_records", limit=limit, part="program_records") == (listed, {5})
+        assert chosen(limit, sort="attention") == [waiting, handled, newest, primary, login]
+        assert chosen(limit, need="1") == [waiting, handled]
+        assert (chosen(limit, state="usable"), chosen(limit, state="exhausted")) == ([primary], [])
+    cut = _list(studio, query="?limit=1")
+    assert (cut["subscriptions"], cut["subscriptions_total"]) == (whole["subscriptions"], 1)
+    assert (cut["program_records"], cut["program_records_total"]) == (listed[:1], 5)
+    assert (cut["owner_requests"]["count"], len(cut["owner_requests"]["subscriptions"])) == (2, 1)
+    assert set(whole["owner_requests"]["subscriptions"]) == {first, waiting}
+    # each row carries its sealed record already; the page names the addresses of its rows alone
+    page = _list(studio, query="?part=program_records&limit=2&records=sealed")
+    assert (page["records"], [item["id"] for item in page["addresses"]]) == ([], sorted((primary, newest)))
 
 
 def test_the_history_of_the_primary_record_pages_over_both_keys(desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:

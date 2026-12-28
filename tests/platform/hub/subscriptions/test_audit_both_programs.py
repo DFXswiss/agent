@@ -9,8 +9,8 @@ kind fails. No row holds anything of the sealed content.
 `OPEN` holds the paths one program does not take like the other yet, each with the pull request or the part of the
 order that closes it. Until then each is a strict expected failure that names the exact step, answer and rows of the
 hub, so it turns red once anything of them changes: the change that closes it removes its entry from `OPEN` and is held
-to the same rows. The next attempt of a task after a stored login is missing for the second program as well;
-`tests/platform/hub/scheduler/test_model_retry.py` holds that gap.
+to the same rows. The next attempt of a task after a stored login exists for both programs;
+`tests/platform/hub/scheduler/test_model_retry.py` holds its rows for every kind.
 """
 
 from __future__ import annotations

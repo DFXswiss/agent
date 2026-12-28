@@ -8,7 +8,8 @@
     ["after_id", "uuid"],
     ["raised_ids", "ARRAY"],
     ["failures", "integer"],
-    ["due_at", "timestamp with time zone"]
+    ["due_at", "timestamp with time zone"],
+    ["kinds", "jsonb"]
   ],
   "indexes": [
     "(owner_id) WHERE (done_at IS NULL)"
@@ -25,7 +26,8 @@
       "the row open; after_at and after_id are the (state_at, id) of the last task a pass of the row handled, the cursor",
       "of its next bounded pass, moved only forward; raised_ids are the tasks whose attempt raised, retried alone after",
       "the back-off due_at, failures the retries that raised again, given up after MAX_RETRIES; every such write resets",
-      "them"
+      "them; kinds are the credential kinds written since the mark opened with the time of each one's newest write",
+      "(20261227164632_model_retry_kinds): a write of one agent program's credential never continues a task of the other"
     ],
     "indexes": [
       "the open marks by owner, the job's bounded batch from its cursor (model_retry_due_open)"

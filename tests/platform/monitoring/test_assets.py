@@ -21,7 +21,6 @@ from agent_hub.health import restarts
 from agent_hub.http import timing
 from agent_runner import threads
 from agent_runner.metrics import textfile
-from agent_runner.model.operator import STATES, Summary
 from agent_runner.quota.need import Need
 from agent_runner.selfcheck import check as selfcheck
 from tests.platform import doc_rows
@@ -258,11 +257,10 @@ def spec_metrics() -> set[str]:
 
 
 def runner_metrics() -> set[str]:
-    """What the runner's renderer writes for a snapshot with every entity, the daily spend and the operator's
-    subscriptions (KOR-23)."""
-    operator = Summary(problem=None, states=dict.fromkeys(STATES, 1), sessions={"a": 1}, newest_age_s=1.0)
+    """What the runner's renderer writes for a snapshot with every entity, the daily spend and a subscription that
+    cannot be measured."""
     lost = [("01930099-0000-7000-8000-0000000000c1", 0.0, Need("token_expired", "human_check"))]
-    found = textfile.metrics_of(sample.snapshot(1.0), spend=sample.SPEND, operator=operator, unmeasurable=lost)
+    found = textfile.metrics_of(sample.snapshot(1.0), spend=sample.SPEND, unmeasurable=lost)
     return {metric.name for metric in found}
 
 

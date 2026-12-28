@@ -320,13 +320,14 @@ def test_with_inputs_keeps_the_profile_and_the_gate_beside_the_facts() -> None:
     assert built.facts["open"] is True
     expected = inputs.config_subset(load_pr_guard_config(text))
     assert expected["a38"] == {"exclude": ["staging", "main"]}
-    assert built.facts[inputs.KEY] == {"config": expected, "release_gate": "success"}
+    assert built.facts[inputs.KEY] == {"config": expected, "release_gate": "success", "gate_asked": False}
     assert (built.head_sha, built.base_ref) == (HEAD, "main")
 
 
 def test_with_inputs_without_a_file_keeps_an_empty_config() -> None:
     built = _run(inputs.with_inputs(FakeRead(_answers(rules=[])), REPO, _built(), gated=GATED))
-    assert built.facts[inputs.KEY] == {"config": {}, "release_gate": "missing"}  # the gate of the setting has no status
+    # the gate of the setting has no status
+    assert built.facts[inputs.KEY] == {"config": {}, "release_gate": "missing", "gate_asked": True}
 
 
 def test_with_inputs_takes_the_gate_of_the_setting() -> None:
@@ -334,7 +335,22 @@ def test_with_inputs_takes_the_gate_of_the_setting() -> None:
         _run(inputs.with_inputs(FakeRead(_answers(rules=[])), REPO, _built(), gated=gated)).facts[inputs.KEY]
         for gated in ((), ("main",))
     ]
-    assert [state["release_gate"] for state in states] == ["none", "missing"]
+    assert [(state["release_gate"], state["gate_asked"]) for state in states] == [("none", False), ("missing", True)]
+
+
+def test_with_inputs_tells_a_missing_check_of_a_ruleset_from_a_gate_nobody_asked_for() -> None:
+    """Red before: the facts kept one state of both, so the missing check of the ruleset read as a missing gate."""
+    parameters = {"required_status_checks": [{"context": "another gate"}]}
+    rules = [{"type": "required_status_checks", "parameters": parameters}]
+    kept = [
+        _run(inputs.with_inputs(FakeRead(_answers(rules=rules)), REPO, _built(), gated=gated)).facts[inputs.KEY]
+        for gated in ((), ("main",), ("develop",))
+    ]
+    assert [(state["release_gate"], state["gate_asked"]) for state in kept] == [
+        ("missing", False),
+        ("missing", True),
+        ("missing", False),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -349,7 +365,7 @@ def test_with_inputs_takes_the_gate_of_the_setting() -> None:
 )
 def test_with_inputs_keeps_no_config_when_it_does_not_read(repo: Any, files: dict[tuple[str, str], Any]) -> None:
     built = _run(inputs.with_inputs(FakeRead(_answers(rules=[], repo=repo), files), REPO, _built(), gated=GATED))
-    assert built.facts[inputs.KEY] == {"config": None, "release_gate": "missing"}
+    assert built.facts[inputs.KEY] == {"config": None, "release_gate": "missing", "gate_asked": True}
 
 
 @pytest.mark.parametrize("where", ["repo", "file"])

@@ -150,7 +150,6 @@ const own = (key: string, email: string | null): SubscriptionRow => ({
   status: 'measured',
   code: null,
   use: 'own',
-  state: null,
   reading: null,
   changedAt: null,
   need: null,

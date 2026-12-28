@@ -139,11 +139,10 @@ def test_a_light_check_has_no_pull_request_trigger_of_an_ordinary_pull_request(n
         )
         assert '[ "$HEAD_INPUT" != "$BRANCH_TIP" ]' in job["steps"][0]["run"]
         assert "labels" not in job["if"]
-    # one group per head for a push to develop, one per branch for everything else (test_ci_start_rule.py)
+    # one group per head of develop, one per branch for everything else (test_ci_start_rule.py)
     assert workflow(name)["concurrency"]["group"] == (
         f"{workflow(name)['name']}-"
-        "${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && "
-        "format('{0}-{1}', github.ref, github.sha) || github.ref }}"
+        "${{ github.ref == 'refs/heads/develop' && format('head-of-develop-{0}', github.sha) || github.ref }}"
     )
 
 

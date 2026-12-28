@@ -167,6 +167,26 @@ describe('a move to an organization', () => {
     },
   );
 
+  it.each([
+    ['claude', body, false, 'TESSA@example.com', { kind: 'setup_token', email: null }],
+    ['openai', programBody, true, 'FIRST@example.com', { relogin: 'logged_out' }],
+  ] as const)(
+    'compares no record of %s without a login, on either side',
+    async (provider, login, program, same, loggedOut) => {
+      const w = await filled();
+      // logged out, the own one keeps the address of a login the organization holds and still moves
+      await w.put(FURTHER, { ...loggedOut, email: same }, { program, own: true });
+      expect(await moveToOrg(w.t.context, w.t.org, { provider, id: FURTHER })).toEqual([]);
+      // and a logged-out one of the organization, with the address or without any, keeps no login from moving
+      await w.put(ELSEWHERE, login({ email: 'next@example.com' }), { program, own: true });
+      for (const held of [{ ...loggedOut, email: 'next@example.com' }, loggedOut]) {
+        await w.put(FURTHER, held, { program });
+        expect(await moveToOrg(w.t.context, w.t.org, { provider, id: ELSEWHERE })).toEqual([]);
+        await moveBack(w.t.context, w.t.org, provider, ELSEWHERE);
+      }
+    },
+  );
+
   it('starts nothing for a login renewed in the next minutes', async () => {
     const w = await filled();
     const mine = (extra: Record<string, unknown>) =>

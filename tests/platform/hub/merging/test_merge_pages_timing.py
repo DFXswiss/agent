@@ -13,8 +13,9 @@ The backlog is the other way round: 100,000 live requests, all newer than the 15
 (200) and live managers (100) as the hub allows, newer than the 15 revoked and the 15 ended ones. So a page or a count
 of the ended rows that passes the live ones passes all of them (red on the old state: it counted them all).
 
-In both volumes no count reads more than `pages.TOTAL_MAX` + 1 rows of its list, by the plan PostgreSQL ran, before the
-seeded tables have statistics and after.
+In both volumes no count reads more than `pages.TOTAL_MAX` + 1 rows of its list and no page, the first one or a later
+one, more than the one row beyond its limit, by the plan PostgreSQL ran, before the seeded tables have statistics and
+after; only the open grants and the live managers are read whole (`pages.Kind.few`).
 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
 stack (`Timer`, `Bench`), every one of its calls below 100 ms - from the first one of the process on, none before the
@@ -24,11 +25,14 @@ measurement that does not count -, and so is every statement of the three reads 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import replace
+from datetime import timedelta
 from typing import Any
 
 import psycopg
 import pytest
 
+from agent_hub.crypto.ids import uuid7
 from agent_hub.events import paging
 from agent_hub.http import limits, timing
 from agent_hub.merging import grants, managers, pages, requests
@@ -131,29 +135,41 @@ def _rows_read(plan: Mapping[str, Any], table: str) -> int:
     return read + sum(_rows_read(part, table) for part in plan.get("Plans", ()))
 
 
-def _no_count_reads_past_its_bound(checkpoints: Checkpoints, owner: psycopg.Connection[Any], when: str) -> None:
-    """Every count of the three lists, run as a first page runs it, reads at most `MORE` rows of its table."""
+def _no_read_passes_its_bound(checkpoints: Checkpoints, owner: psycopg.Connection[Any], when: str) -> None:
+    """Every count and every page of the three lists, run as its request runs it, reads at most `MORE` rows or one
+    more than its limit of its table."""
     window = paging.page(None, "10", str)
-    many, one = requests.only_pull("DFXswiss/docs", 1)
+    later = replace(window, before=(checkpoints.outbox.hub.clock() - timedelta(days=1), uuid7()))
     asks = {f"live={live}": pages.Asked(window, live) for live in (None, True, False)}
     counts = [(kind, name, ask) for kind in (requests.KIND, grants.KIND, managers.KIND) for name, ask in asks.items()]
     counts += [
-        (requests.KIND, f"one pull request, live={live}", pages.Asked(window, live, many, one))
-        for live in (None, False)
+        (requests.ONE_PULL, f"one pull request, live={live}", pages.Asked(window, live, *only))
+        for only in (requests.only_pull("DFXswiss/docs", 1), requests.only_pull("DFXswiss/api", 77))
+        for live in (None, True, False)
     ]
+    reads = [("count", pages.SNAPSHOT, pages._count(kind, ask), MORE, kind, name, ask) for kind, name, ask in counts]
     for kind, name, ask in counts:
+        if kind in (grants.KIND, managers.KIND) and ask.live:
+            continue
+        after = replace(ask, window=later)
+        rows = window.limit + 1
+        reads += [
+            ("first page", pages.SNAPSHOT, pages._page(kind, ask), rows, kind, name, ask),
+            ("later page", pages.ORDERED, pages._page(kind, after), rows, kind, name, after),
+        ]
+    for what, settings, statement, bound, kind, name, ask in reads:
         scope = checkpoints.scene.org if kind is managers.KIND else checkpoints.scene.wg
+        values = {"scope": scope, "bound": MORE, "rows": window.limit + 1, **ask.params}
+        if ask.window.before is not None:
+            values["at"], values["id"] = ask.window.before
         with owner.transaction():
-            owner.execute(pages.SNAPSHOT)
-            explained = owner.execute(
-                f"EXPLAIN (ANALYZE, FORMAT JSON) {pages._count(kind, ask)}",
-                {"scope": scope, "bound": MORE, **ask.params},
-            ).fetchone()
+            owner.execute(settings)
+            explained = owner.execute(f"EXPLAIN (ANALYZE, FORMAT JSON) {statement}", values).fetchone()
         assert explained is not None
         [found] = explained[0]
         read = _rows_read(found["Plan"], kind.table.removeprefix("hub."))
-        print(f"{when}: count of {kind.table} {name}: {read} rows, {found['Execution Time']:.1f} ms")
-        assert read <= MORE, (when, kind.table, name, found)
+        print(f"{when}: {what} of {kind.table} {name}: {read} rows, {found['Execution Time']:.1f} ms")
+        assert read <= bound, (when, what, kind.table, name, found)
 
 
 def _prepare(
@@ -173,9 +189,9 @@ def _prepare(
     values["person"] = scene_.reader.id
     for statement in volume.split(";"):
         owner.execute(statement, values)
-    _no_count_reads_past_its_bound(checkpoints, owner, "before the statistics")
+    _no_read_passes_its_bound(checkpoints, owner, "before the statistics")
     quiet(database, *SEEDED)
-    _no_count_reads_past_its_bound(checkpoints, owner, "after the statistics")
+    _no_read_passes_its_bound(checkpoints, owner, "after the statistics")
     monkeypatch.setattr(timing, "TIMINGS", timing.Timings())
     reader = scene_.reader.browser
 

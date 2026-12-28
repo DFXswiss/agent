@@ -97,6 +97,14 @@ def test_every_route_refuses_another_value_with_its_pointer(desk: Any, path: str
     _refused(desk.scene.admin.browser.get(url, extensions=UNCHECKED), 400, "request_invalid", "/list")
 
 
+@pytest.mark.parametrize("path", ["/v1/me/subscriptions", "/v1/orgs/{org}/subscriptions"])
+@pytest.mark.parametrize("page", ["limit=1", "part=subscriptions"])
+def test_the_one_list_has_no_pages(desk: Any, path: str, page: str) -> None:
+    """A page would be one of the form of before, so `list=one` beside `limit` or `part` is refused."""
+    url = f"{path.format(org=desk.scene.org)}?list=one&{page}"
+    _refused(desk.scene.admin.browser.get(url, extensions=UNCHECKED), 400, "request_invalid", "/list")
+
+
 AT = datetime(2026, 12, 27, 12, tzinfo=UTC)
 
 
@@ -289,7 +297,9 @@ def test_an_organization_reads_the_subscriptions_of_both_providers_in_one_shape(
         (primary, KIND, "openai", True),
     ]
     assert [row["owner_id"] for row in rows] == [studio.org] * 3
-    assert [row["use"] for row in rows] == [NOBODY] * 3
+    # a record of the second provider without a named use serves its organization; the first one's is measured only
+    own = {"pool": False, "orgs": [studio.org]}
+    assert [row["use"] for row in rows] == [own, NOBODY, own]
     assert [row["fable_state"] for row in rows if row["kind"] == KIND] == [None, None]
     assert [row["duplicate"] for row in rows] == [False, False, False]
     assert [[item["kind"] for item in row["limits"]] for row in rows] == [[limits.EXHAUSTED], [], [limits.BLOCKED]]

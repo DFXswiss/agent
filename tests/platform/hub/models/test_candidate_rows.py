@@ -340,7 +340,7 @@ def test_a_release_that_ends_removes_its_row_and_a_new_one_is_added(
 ) -> None:
     records = seeded(keys, kind, 3)
     _read(keys)
-    ended(keys, kind, records[0])
+    ended(keys, records[0])
     counted = Counted(monkeypatch)
     found = _read(keys)
     assert counted.reset() == (0, 1)
@@ -570,7 +570,7 @@ def test_the_job_finds_an_organization_that_holds_only_the_second_program(
     org = UUID(str(keys.org))
     with keys.hub.pool.connection() as connection:
         assert candidate_rows.known(connection) == [(org, False), (org, True)]
-    ended(keys, PROGRAM, record)
+    ended(keys, record)
     with keys.hub.pool.connection() as connection:
         assert candidate_rows.known(connection) == []
 

@@ -210,6 +210,8 @@ describe.each(PROGRAMS)('the parallel login (%s)', (program) => {
   const { plain, options, base, kind } = OF[program];
   const second = program === 'openai';
   const of = second ? { program } : {};
+  /** The device of this provider's logins in a batch. */
+  const at = (device: string, screen = false) => ({ [program]: { device, screen } });
 
   it('names the device that runs logins side by side', async () => {
     const { t } = await world();
@@ -271,7 +273,7 @@ describe.each(PROGRAMS)('the parallel login (%s)', (program) => {
     ]);
     const entries = [{ record: { name: 'One', mailbox: MAILBOX } }, { record: { name: 'Two' } }];
     const both = entries.map((entry) => ({ ...of, ...entry }));
-    await addSubscriptions(t.context, t.device.id, both, { wait: async () => undefined, screen: true });
+    await addSubscriptions(t.context, at(t.device.id, true), both, { wait: async () => undefined });
     const batch = (await sent(t)).slice(3).map((item) => [item.body.mode, item.body.vnc]);
     expect(batch).toEqual([
       ['automatic', true],
@@ -368,7 +370,7 @@ describe.each(PROGRAMS)('the parallel login (%s)', (program) => {
     }) as typeof t.client.request;
     const started = await addSubscriptions(
       t.context,
-      t.device.id,
+      at(t.device.id),
       [
         { ...of, record: { name: 'One', mailbox: MAILBOX, orgs: [ORG] }, account: { name: 'Ada' } },
         { ...of, record: { name: 'Two' } },
@@ -410,7 +412,7 @@ describe.each(PROGRAMS)('the parallel login (%s)', (program) => {
       { ...of, record: { name: 'B' } },
     ];
     const posted = t.client.of('POST /v1/device-requests').length;
-    const stopped = await addSubscriptions(t.context, t.device.id, entries, {
+    const stopped = await addSubscriptions(t.context, at(t.device.id), entries, {
       wait: async () => undefined,
       onStarted: () => void (open = false),
       active: () => open,
@@ -432,17 +434,21 @@ describe.each(PROGRAMS)('the parallel login (%s)', (program) => {
     const wait = async (ms: number) => void waits.push(ms);
     // refused twice (once with Retry-After 3 s, once without): started at the third attempt, its record written once
     refusals = [new HubError('rate_limited', 429, null, 3), new HubError('rate_limited', 429)];
-    const [first] = await addSubscriptions(t.context, t.device.id, [{ ...of, record: { name: 'One' } }], { wait });
+    const [first] = await addSubscriptions(t.context, at(t.device.id), [{ ...of, record: { name: 'One' } }], { wait });
     expect('prepared' in first!).toBe(true);
     expect(waits).toEqual([3000, RATE_RETRY_FALLBACK_S * 1000]);
     expect(hub.rows.size).toBe(second ? 0 : 1);
     // refused START_ATTEMPTS times: the row fails with the code; another refusal fails it at once
     refusals = Array.from({ length: START_ATTEMPTS }, () => new HubError('rate_limited', 429, null, 1));
-    const [limited] = await addSubscriptions(t.context, t.device.id, [{ ...of, record: { name: 'Two' } }], { wait });
+    const [limited] = await addSubscriptions(t.context, at(t.device.id), [{ ...of, record: { name: 'Two' } }], {
+      wait,
+    });
     expect(limited).toMatchObject({ error: 'rate_limited' });
     refusals = [new HubError('forbidden', 403)];
     waits.length = 0;
-    const [refused] = await addSubscriptions(t.context, t.device.id, [{ ...of, record: { name: 'Three' } }], { wait });
+    const [refused] = await addSubscriptions(t.context, at(t.device.id), [{ ...of, record: { name: 'Three' } }], {
+      wait,
+    });
     expect(refused).toMatchObject({ error: 'forbidden' });
     expect(waits).toEqual([]);
   });

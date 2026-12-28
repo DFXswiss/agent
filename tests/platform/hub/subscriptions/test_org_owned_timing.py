@@ -395,7 +395,7 @@ def test_the_device_choice_of_an_admins_login_answers_within_100_ms(
     desk: Any, owner: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`GET /v1/me/devices?purpose=subscription_login&org=` of an admin admitted without consent and without own
-    workgroup access (its rows are the organization's key holders, `eligibility.org_key_holders`) with `HOLDERS` more
+    workgroup access (its rows are the organization's key holders, `eligibility.HOLDERS`) with `HOLDERS` more
     devices holding the key and `OTHER_WRAPS` wraps of other owners; beside it the same call of a member, whose rows
     stay its own `CK` (the path before the change), and the admitted admin's plain list."""
     studio = Studio(desk)

@@ -40,11 +40,10 @@ export const window = (name: string, used: number, resets: number | null = null)
   resets_at: maybe(resets),
 });
 
-/** One subscription: a verified record of "DFX Workspace" without a reading unless `overrides` say otherwise; a token
- *  file is measured by its file (`by_file`). */
+/** One subscription: a verified record of "DFX Workspace" without a reading unless `overrides` say otherwise. */
 export const account = (key: string, overrides: Json = {}): Json => ({
   key,
-  by_file: overrides.source === 'operator',
+  by_file: false,
   source: 'record',
   category: 'workspace',
   provider: 'claude',
@@ -56,19 +55,6 @@ export const account = (key: string, overrides: Json = {}): Json => ({
   figure: null,
   factors: [],
   uncounted: [],
-  ...overrides,
-});
-
-/** A token file's entry of `GET /v1/orgs/{org}/quotas`. */
-export const entry = (label: string, overrides: Json = {}): Json => ({
-  label,
-  state: 'usable',
-  readable: true,
-  used_percent: null,
-  resets_at: null,
-  limited_at: null,
-  until: null,
-  fetched_at: null,
   ...overrides,
 });
 
@@ -282,7 +268,7 @@ export const answer = (at: number, general: Json, fable: Json = general): Json =
 };
 
 /** `owner_requests` of an answer: the keys of the subscriptions that ask the user to act, in the order of the hub's
- *  rows (own records, token files), and their number. */
+ *  rows, and their number. */
 export const requests = (keys: readonly string[]): Json => ({ count: keys.length, subscriptions: keys });
 
 /** `variant` with the number of `keys` in each of its totals (`asking` of the hub's `totals`). */
@@ -327,8 +313,8 @@ export const asked = (at: number, keys: readonly string[], general: Json, fable:
 };
 
 /** The order of the hub's rows by source (`subscription_rows`): its own records, then the second agent program's own
- *  login, then the token files, then the subscriptions of other owners. */
-const SOURCES = ['record', 'program', 'operator', 'shared'];
+ *  login, then the subscriptions of other owners. A device's token file (`operator`) came only from an older hub. */
+const SOURCES = ['record', 'program', 'shared'];
 
 /** Whether `keys` are rows of `order`, each once, in its order. */
 const inOrder = (keys: readonly string[], order: readonly string[]): boolean =>
@@ -357,7 +343,7 @@ function assertShape(variant: Json, at: number): void {
     // `account_free`: no figure without a reading, unless the hub names the subscription exhausted
     if (row.measured_at === null && row.state !== 'exhausted')
       expect(row.figure ?? null, `figure of ${String(row.key)} without a reading`).toBeNull();
-    if (row.source !== 'operator' && row.verdict !== 'verified') {
+    if (row.verdict !== 'verified') {
       // `_records`, `shared_rows`: no state of one the hub does not verify, so no figure, and always "DFX Workspace"
       expect({ state: row.state, release: row.release, figure: row.figure }, `${String(row.key)} not verified`).toEqual(
         { state: null, release: null, figure: null },
@@ -464,7 +450,7 @@ function assertShape(variant: Json, at: number): void {
 /**
  * What the hub allows in an answer (a stub of a test that this cannot pass is no answer the hub sends). In every
  * variant:
- * - the rows by source (`SOURCES`) and the token files by label (`subscription_rows`);
+ * - the rows by source (`SOURCES`, `subscription_rows`), none measured by a token file (`by_file` always false);
  * - no figure on a row without a reading unless it is exhausted (`account_free`);
  * - a record or shared subscription the hub does not verify without state, release and figure, in "DFX Workspace"
  *   (`_records`, `shared_rows`), and a shared one always in "DFX Workspace";
@@ -481,19 +467,21 @@ function assertShape(variant: Json, at: number): void {
  *
  * Not checked here (the stubs follow them by hand): the values and milestones of a preview line and which rows
  * `outlook` holds; the factors and uncounted windows of a row as the reading gives them (`subscription`, `factors`);
- * the headline's `measured_at`; the category of a verified record (its sealed use); a token file's row from its entry
- * (`file_row`); `history`. Across answers: one answer carries one `owner_requests` for both variants (`compute`); a
- * world that serves another answer later shows a later instant, so it may name others.
+ * the headline's `measured_at`; the category of a verified record (its sealed use); `history`. Across
+ * answers: one answer carries one `owner_requests` for both variants (`compute`); a world that serves another answer
+ * later shows a later instant, so it may name others.
  */
 export function assertHubAnswer(found: Json): void {
   for (const variant of [found.general, found.fable] as (Json | null)[]) {
     if (variant === null) continue;
     assertShape(variant, Date.parse(String(found.at)));
     const rows = variant.subscriptions as Json[];
+    for (const row of rows) {
+      expect(SOURCES, `the source of ${String(row.key)}`).toContain(row.source);
+      expect(row.by_file, `by_file of ${String(row.key)}`).toBe(false);
+    }
     const sources = rows.map((row) => SOURCES.indexOf(String(row.source)));
     expect(sources).toEqual([...sources].sort((a, b) => a - b));
-    const files = rows.filter((row) => row.source === 'operator').map((row) => String(row.key));
-    expect(files).toEqual([...files].sort());
     const order = rows.map((row) => String(row.key));
     const sections = variant.sections as Json[];
     for (const section of sections) {
@@ -596,8 +584,7 @@ export function assertListItems(list: Json): void {
  *   own end - and such a stub fails this check; one the hub does not verify has no state;
  * - a verified record's `state` (`fable_state` in the variant `fable`) of the list, where the stub names one, is the
  *   summary row's: `usable` or `exhausted`, with its release (`usage_of`);
- * - a record of the summary has the list's reading: `measured_at` its `fetched_at` (none without one), unless it takes
- *   a token file's reading (`by_file`, `subscription_rows`);
+ * - a record of the summary has the list's reading: `measured_at` its `fetched_at` (none without one);
  * - a verified record of the summary is in `owner_requests` exactly when its item's need names a blocker (`owner_keys`
  *   over `need_of`; also a record the list does not name yet is named only with such a need). Two reads of two
  *   instants (`instants` 2) may differ one way only: a record whose need the list names that the summary, read before,
@@ -622,7 +609,7 @@ export function assertListPair(list: Json, found: Json, options: PairOptions = {
     const reading = (item.reading as Json | null | undefined) ?? null;
     for (const { name, variant } of variants) {
       const row = rowOf(variant, item.id);
-      if (row === undefined || row.by_file === true) continue;
+      if (row === undefined) continue;
       expect(row.measured_at, `the reading of ${String(item.id)}`).toBe(reading === null ? null : reading.fetched_at);
       const state = item[name === 'fable' ? 'fable_state' : 'state'] as Json | null | undefined;
       if (row.verdict === 'verified' && state !== undefined && state !== null)
@@ -665,9 +652,8 @@ export function assertListPair(list: Json, found: Json, options: PairOptions = {
 /**
  * The reading of `key` in `GET /v1/me/subscriptions` beside the summary `found` (`listed_reading` of the tool's
  * stubs): the one reading both variants of its row come from (`rows_for`, `reading_of`). None for a row without a
- * measurement or with a token file's reading (`by_file`); else `fetched_at` its `measured_at`, `unreadable` its
- * `unreadable`, and every window either variant names - counted (`factors`) or not (`uncounted`) - as the list names a
- * window, ordered by name.
+ * measurement; else `fetched_at` its `measured_at`, `unreadable` its `unreadable`, and every window either variant
+ * names - counted (`factors`) or not (`uncounted`) - as the list names a window, ordered by name.
  */
 export function listedReading(found: Json, key: string): Json | null {
   const rows = [found.general, found.fable].flatMap((variant) =>
@@ -676,7 +662,7 @@ export function listedReading(found: Json, key: string): Json | null {
       : ((variant as Json).subscriptions as Json[]).filter((row) => row.key === key),
   );
   const first = rows[0];
-  if (first === undefined || first.measured_at === null || first.by_file === true) return null;
+  if (first === undefined || first.measured_at === null) return null;
   const windows = new Map<string, Json>();
   for (const row of rows)
     for (const window of [...((row.factors as Json[]) ?? []), ...((row.uncounted as Json[]) ?? [])])

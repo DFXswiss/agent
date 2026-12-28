@@ -6,21 +6,27 @@ way, and a new column of the sample fails here until the database writes it as w
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.capacity import starts
+from agent_hub.events import ordered, paging
 from agent_hub.health import restarts
 from agent_hub.monitoring import read
-from agent_hub.platform import fleet, routes
+from agent_hub.platform import fleet, fleet_pages, fleet_store, routes
 from agent_hub.sessions import work_cap
-from tests.platform.hub.fleet_beat import built
+from tests.platform.hub.fleet_beat import builds, built, idle
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import CI_WVM, WVM, admin, scene
 from tests.platform.hub.monitoring.test_stream import MEMORY
+from tests.platform.hub.walking import refused, walk
 
+PATH = "/v1/platform/fleet"
 ENTITY = "vm-5a5a5a5a"
 """A workgroup VM's samples (a work VM's need its session); the database writes both kinds by the same SQL."""
 FULL: dict[str, Any] = {
@@ -219,10 +225,7 @@ def test_the_rules_read_the_values_sample_json_gives(watch: Watch) -> None:
     found = fleet.sample_of(columns)
     assert isinstance(found, fleet.Latest)
     expected = json.loads(_written(watch))
-    read_keys = (
-        *("ts", "state", "cpu_ratio", "mem_used_bytes", "mem_alarms", "disk_used_bytes", "disk_limit_bytes"),
-        "reachable",  # ADR-3035: the state of a device (`fleet_state.status_of`)
-    )
+    read_keys = ("ts", *fleet._READ)
     assert found.values == {key: expected[key] for key in read_keys}
     # the free disk of a device (#1909) is the same from a written sample as from the hub's own
     assert fleet.disk_free(fleet.view(found)) == fleet.disk_free(expected)
@@ -399,3 +402,294 @@ def test_a_sample_older_than_the_window_is_stale(watch: Watch) -> None:
     assert isinstance(found, fleet.Latest)
     assert read.is_stale(fleet.view(found), watch.now())
     assert not read.is_stale(fleet.view(found), watch.now() - timedelta(seconds=2))
+
+
+def test_the_fleet_is_read_by_pages(watch: Watch) -> None:
+    """The devices, their VMs and all VMs of the stored answer, every one once, with their numbers."""
+    reader = admin(watch).browser
+    scene(watch)
+    built(reader)
+    path = "/v1/platform/fleet"
+    whole = reader.get(path).json()
+    vms = {(vm["vm_id"], vm.get("session_id")): vm for vm in whole["vms"]}
+    count, held = len(whole["devices"]), len(vms)
+    assert (count > 1, held > 2, "vms_total" in whole) == (True, True, False)
+    for limit in (1, 2, 200):
+        listed, totals = walk(reader, path, "vms", limit=limit, part="vms")
+        assert ({(vm["vm_id"], vm.get("session_id")): vm for vm in listed}, len(listed), totals) == (vms, held, {held})
+    devices, totals = walk(reader, path, "devices", limit=1, part="devices")
+    assert totals == {count}
+    assert [item["device_id"] for item in devices] == sorted(
+        (item["device_id"] for item in whole["devices"]), reverse=True
+    )
+    for item in devices:
+        own = [vm for vm in whole["vms"] if vm["device_id"] == item["device_id"]]
+        assert item["vms_total"] == len(own)
+        found, totals = walk(reader, path, "vms", limit=1, part="vms", device=item["device_id"])
+        assert (sorted(vm["vm_id"] for vm in found), totals) == (sorted(vm["vm_id"] for vm in own), {len(own)})
+    cut = reader.get(path, params={"limit": "1"}).json()
+    assert (cut["devices_total"], cut["vms_total"], cut["summary"]) == (count, held, whole["summary"])
+    assert (cut["devices"], len(cut["vms"])) == (devices[:1], min(1, devices[0]["vms_total"]))
+    assert refused(reader, path, part="orgs") == ["/part"]
+    assert refused(reader, path, device=watch.own.id) == ["/device"]
+    assert refused(reader, path, part="vms", device="x") == ["/device"]
+    assert refused(reader, path, part="vms", before="x") == ["/before"]
+    assert watch.member.browser.get(path, params={"limit": "1"}).status_code in (403, 404)
+
+
+def _pages(reader: Any, **params: str) -> list[dict[str, Any]]:
+    """Every device of the pages of `params`, two at a time, each once and as many as the total says."""
+    listed, totals = walk(reader, PATH, "devices", limit=2, part="devices", **params)
+    assert totals <= {len(listed)}
+    assert len({item["device_id"] for item in listed}) == len(listed)
+    return listed
+
+
+def test_the_devices_are_filtered_and_sorted(watch: Watch) -> None:
+    """Each filter and order of `part=devices` against the same devices of the whole answer; a value in both
+    directions, and devices of one value the newest first."""
+    reader = admin(watch).browser
+    scene(watch)
+    watch.desk.execute("UPDATE hub.device SET name_hint = 'Spare studio X1' WHERE id = %s", watch.own.id)
+    built(reader)
+    whole = reader.get(PATH).json()["devices"]
+    newest = sorted(whole, key=lambda item: item["device_id"], reverse=True)
+
+    def ids(items: list[dict[str, Any]]) -> list[str]:
+        return [item["device_id"] for item in items]
+
+    kept: dict[tuple[str, str], Callable[[dict[str, Any]], bool]] = {
+        ("presence", "online"): lambda item: item["online"],
+        ("presence", "offline"): lambda item: not item["online"],
+        ("presence", "paused"): lambda item: item["pause"] is not None,
+        ("kind", "org"): lambda item: item["kind"] == "org",
+        ("kind", "platform"): lambda item: item["kind"] == "platform",
+        ("attention", "1"): fleet_pages.needs_attention,
+        ("device", watch.own.id): lambda item: item["device_id"] == watch.own.id,
+        ("q", "STUDIO x"): lambda item: item["device_id"] == watch.own.id,
+        ("q", watch.shared.id[-12:]): lambda item: item["device_id"].endswith(watch.shared.id[-12:]),
+    }
+    for (name, value), keep in kept.items():
+        assert ids(_pages(reader, **{name: value})) == ids([item for item in newest if keep(item)]), (name, value)
+    for sort, (place, _) in fleet_pages.SORTS.items():
+        for direction in ("asc", "desc"):
+            expected = sorted(newest, key=place, reverse=direction == "desc")
+            assert ids(_pages(reader, sort=sort, dir=direction)) == ids(expected), (sort, direction)
+        assert ids(_pages(reader, sort=sort)) == ids(sorted(newest, key=place))
+
+
+def test_a_parameter_of_another_part_is_refused(watch: Watch) -> None:
+    reader = admin(watch).browser
+    built(reader)
+    own = watch.own.id
+    wrong: list[tuple[dict[str, str], str]] = [
+        ({"sort": "name"}, "/sort"),
+        ({"limit": "5", "q": "mini"}, "/q"),
+        ({"part": "devices", "group": "work"}, "/group"),
+        ({"part": "devices", "dir": "asc"}, "/dir"),
+        ({"part": "devices", "sort": "label"}, "/sort"),
+        ({"part": "devices", "kind": "ci"}, "/kind"),
+        ({"part": "devices", "attention": "0"}, "/attention"),
+        ({"part": "devices", "q": " "}, "/q"),
+        ({"part": "devices", "q": "x" * 101}, "/q"),
+        ({"part": "vms", "presence": "online"}, "/presence"),
+        ({"part": "vms", "group": "none"}, "/group"),
+        ({"part": "vms", "state": "Running"}, "/state"),
+        ({"part": "summary", "limit": "5"}, "/limit"),
+        ({"part": "queue"}, "/device"),
+        ({"part": "queue", "device": own, "kind": "org"}, "/kind"),
+    ]
+    for params, pointer in wrong:
+        assert refused(reader, PATH, **params) == [pointer], params
+    # the cursor of another order is none of this one
+    walked = reader.get(PATH, params={"part": "devices", "limit": "1"}).json()["next_before"]
+    assert walked is not None
+    assert refused(reader, PATH, part="devices", sort="name", before=walked) == ["/before"]
+
+
+def test_the_vms_are_filtered_and_come_by_kind(watch: Watch) -> None:
+    reader = admin(watch).browser
+    scene(watch)
+    built(reader)
+    vms = reader.get(PATH).json()["vms"]
+    order = sorted(vms, key=lambda vm: (fleet.KIND_ORDER[vm["kind"]], vm["vm_id"]))
+    listed, _ = walk(reader, PATH, "vms", limit=2, part="vms")
+    assert [vm["vm_id"] for vm in listed] == [vm["vm_id"] for vm in order]
+    choices = [("group", vm["group"]) for vm in vms] + [("state", vm["state"]) for vm in vms]
+    for name, value in sorted(set(choices)):
+        found, totals = walk(reader, PATH, "vms", limit=1, part="vms", device=watch.own.id, **{name: value})
+        expected = [vm for vm in order if vm["device_id"] == watch.own.id and vm[name] == value]
+        assert ([vm["vm_id"] for vm in found], totals) == ([vm["vm_id"] for vm in expected], {len(expected)})
+    found, _ = walk(reader, PATH, "vms", limit=1, part="vms", q=WVM.upper())
+    assert [vm["vm_id"] for vm in found] == [WVM]
+
+
+def test_the_summary_holds_the_figures_alone(watch: Watch) -> None:
+    reader = admin(watch).browser
+    scene(watch)
+    built(reader)
+    whole = reader.get(PATH).json()
+    found = reader.get(PATH, params={"part": "summary"}).json()
+    assert not {"devices", "vms", "orgs", "ci_pulls", "images"} & set(found)
+    for name in ("summary", "hardware_total", "work_state", "assignment_cap", "hub_starts"):
+        assert found[name] == whole[name], name
+    low = sum(1 for item in whole["devices"] if item["capacity_low"])
+    devices, vms = len(whole["devices"]), len(whole["vms"])
+    assert (found["devices_total"], found["vms_total"], found["low_total"]) == (devices, vms, low)
+
+
+def test_the_starts_that_wait_on_a_device_are_read_by_pages(watch: Watch) -> None:
+    """`part=queue`: the longest waiting first, also several of one moment, by `kind`; no report and an unknown or
+    removed device give none; only a platform admin reads them, no admin of the device's organization."""
+    reader = admin(watch).browser
+    own = watch.own.id
+    path = {"part": "queue", "device": own}
+    empty: dict[str, Any] = {"part": "queue", "queue": None, "entries": [], "next_before": None, "total": 0}
+    assert reader.get(PATH, params=path).json() == empty
+    times = ("2026-12-27T10:00:02.000Z", "2026-12-27T10:00:01.000Z", "2026-12-27T10:00:02.000Z")
+    entries: list[dict[str, Any]] = [
+        {"kind": kind, "task_id": None, "memory_mib": 2048, "cpus": 1, "since": at, "reason": "cpu", "hold": False}
+        for at in times
+        for kind in ("work", "ci", "work")
+    ]
+    counts = {"session": 0, "work": 150, "ci": 3}
+    watch.desk.execute(
+        "INSERT INTO hub.device_vm_queue (device_id, ts, counts, entries) VALUES (%s, %s, %s, %s)",
+        own,
+        watch.now() - timedelta(seconds=read.STALE_SECONDS + 1),
+        Jsonb(counts),
+        Jsonb(entries),
+    )
+    first = reader.get(PATH, params=path).json()
+    assert (first["queue"]["counts"], first["queue"]["stale"], first["total"]) == (counts, True, 9)
+    listed, totals = walk(reader, PATH, "entries", limit=2, **path)
+    assert ([item["since"] for item in listed], totals) == (sorted(item["since"] for item in entries), {9})
+    texts = [sorted(json.dumps(item, sort_keys=True) for item in items) for items in (listed, entries)]
+    assert texts[0] == texts[1]
+    assert walk(reader, PATH, "entries", limit=1, kind="ci", **path)[1] == {3}
+    for user in (watch.admin, watch.member):
+        for params in (path, {"part": "summary"}, {"part": "devices"}, {"part": "vms", "device": own}):
+            assert user.browser.get(PATH, params=params).status_code == 403
+    watch.desk.execute("UPDATE hub.device SET state = 'removed' WHERE id = %s", own)
+    assert reader.get(PATH, params=path).json() == empty
+
+
+def _without_total(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{key: value for key, value in device.items() if key != "vms_total"} for device in devices]
+
+
+def test_the_pages_show_an_operators_change_at_once(watch: Watch) -> None:
+    """A pause, a class and a removal since the build are in every page and figure as in the whole answer, whose figures
+    are those of the lists it holds then."""
+    reader = admin(watch).browser
+    scene(watch)
+    built(reader)
+    before = reader.get(PATH).json()
+    watch.desk.execute(
+        "UPDATE hub.device SET placement_paused_at = %s, placement_paused_by = %s, placement_pause_reason = %s,"
+        " vm_class = 'M5' WHERE id = %s",
+        watch.now(),
+        watch.admin.id,
+        '],"vms":[{"vm_id":"x"',
+        watch.own.id,
+    )
+
+    def check(devices: int) -> None:
+        whole = reader.get(PATH).json()
+        assert (len(whole["devices"]), whole["summary"]["devices"]) == (devices, devices)
+        assert whole["summary"] == fleet.summary_of(whole["devices"], whole["vms"])
+        assert whole["hardware_total"] == fleet.hardware_total(whole["devices"])
+        assert whole["work_state"] == fleet.work_state_of(whole["devices"], whole["vms"])
+        paused = [device["device_id"] for device in whole["devices"] if device["pause"] is not None]
+        assert [device["device_id"] for device in _pages(reader, presence="paused")] == paused
+        for params in ({}, {"sort": "state"}, {"sort": "vms", "dir": "desc"}):
+            listed = _without_total(_pages(reader, **params))
+            assert sorted(listed, key=lambda item: item["device_id"]) == sorted(
+                whole["devices"], key=lambda item: item["device_id"]
+            )
+            if "sort" in params:
+                values = [fleet_pages.SORTS[params["sort"]][0](device) for device in listed]
+                assert values == sorted(values, reverse="dir" in params)
+        vms, totals = walk(reader, PATH, "vms", limit=1, part="vms")
+        assert (len(vms), totals or {0}) == (len(whole["vms"]), {len(whole["vms"])})
+        assert {vm["device_id"] for vm in vms} == {vm["device_id"] for vm in whole["vms"]}
+        figures = reader.get(PATH, params={"part": "summary"}).json()
+        first = reader.get(PATH, params={"limit": "200"}).json()
+        for found in (figures, first):
+            assert (found["devices_total"], found["vms_total"]) == (devices, len(whole["vms"]))
+            assert {name: found[name] for name in ("summary", "hardware_total", "work_state")} == {
+                name: whole[name] for name in ("summary", "hardware_total", "work_state")
+            }
+
+    check(len(before["devices"]))
+    own = next(device for device in reader.get(PATH).json()["devices"] if device["device_id"] == watch.own.id)
+    assert (own["pause"]["reason"], own["vm_class"]) == ('],"vms":[{"vm_id":"x"', "M5")
+    watch.desk.execute("UPDATE hub.device SET state = 'removed' WHERE id = %s", watch.own.id)
+    check(len(before["devices"]) - 1)
+
+
+def test_an_answer_without_its_index_is_read_as_well(watch: Watch) -> None:
+    """A hub of an earlier release stores an answer without an index and leaves the one of an older answer in its place
+    (`fleet_store.STORE_SQL`): the reader sees by its number that it belongs to another and makes it itself."""
+    user = admin(watch)
+    reader = user.browser
+    scene(watch)
+    built(reader)
+    idle(reader)
+    builder = builds(reader)
+    assert builder is not None
+    pool, wanted = watch.hub.pool, fleet_pages.asked(part="devices", before=None, limit="200", sort="vms")
+    assert wanted is not None
+
+    def page() -> tuple[fleet_store.Copy, Any]:
+        stored = fleet_store.read(pool, UUID(user.id), fleet_store.Copies())
+        assert stored is not None
+        return stored.copy, json.loads(fleet_pages.cut(stored.view, wanted, stored.orgs, {}))
+
+    copy, prepared = page()
+    assert (copy.pages is None, copy.checks) == (False, None)
+    watch.desk.execute("UPDATE hub.fleet_answer SET seq = seq + 1")
+    copy, made = page()
+    assert (copy.pages, copy.checks) == (None, [])
+    assert made == prepared
+    watch.desk.execute("UPDATE hub.fleet_answer SET pages = NULL, pages_of = NULL")
+    assert page()[1] == prepared
+
+
+def test_an_index_finds_the_rows_whatever_their_texts_hold(watch: Watch) -> None:
+    """Texts with the marks of JSON in them move no row, whether they are ASCII or not, and rows are left out and
+    replaced in their places."""
+    reader = admin(watch).browser
+    scene(watch)
+    built(reader)
+    body = {key: value for key, value in reader.get(PATH).json().items() if key != fleet.CI_PULLS}
+    text = '"],"vms":[{"vm_id":"\u00e9\U0001f600"},{"device_id":"y"}],"orgs":[],"summary":'
+    body["devices"] = [{**device, "name_hint": text} for device in body["devices"]]
+    vms = len(body["vms"])
+    org = body["orgs"][0]["org_id"]
+    pull = {"org_id": org, "vm_id": "vm-x", "session_id": None, "sha": "a" * 40, "repo": text, "number": 1}
+    answer, places = fleet.encoded(body)
+    index = fleet_pages.Index(answer, fleet_pages.prepared(body, places, [pull]))
+    assert json.loads(answer) == body
+    for kind in fleet.LISTS:
+        assert [json.loads(index.text(kind, number)) for number in range(len(body[kind]))] == body[kind]
+    assert json.loads(b"[" + index.rows("vms", {0, vms - 1}, {1: b"1"}) + b"]") == [1, *body["vms"][2 : vms - 1]]
+    assert json.loads(b"[" + index.rows("vms", set(range(vms)), {}) + b"]") == []
+    assert [json.loads(index.pulls(orgs))[0:1] for orgs in ({org}, set())] == [
+        [{key: pull[key] for key in fleet.CI_PULL_KEYS}],
+        [],
+    ]
+    assert json.loads(index.pulls({org}, set(range(vms)))) == []  # the entry of no listed VM
+    bare = {**body, "devices": [], "vms": [], "orgs": []}
+    answer, places = fleet.encoded(bare)
+    view = fleet_pages.View(fleet_pages.Index(answer, fleet_pages.prepared(bare, places, [])), {})
+    assert (view.totals, view.whole(), json.loads(answer)) == ((0, 0), answer, bare)
+
+
+def test_the_names_are_ordered_by_their_numbers_and_fit_a_cursor() -> None:
+    def place(name: str) -> Any:
+        return fleet_pages.SORTS["name"][0]({"host_name": name})
+
+    assert place("DFX2") < place("dfx10") < place("dfx10a")
+    for name in ("é" * 100, "\U0001f600" * 100, '"' * 100, "1 " * 50, "x" * 100):
+        assert len(ordered.cursor((*place(name), 2**128))) <= paging.CURSOR_MAX

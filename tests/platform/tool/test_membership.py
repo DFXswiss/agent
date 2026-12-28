@@ -169,6 +169,39 @@ def test_member_access_reads_every_page_with_the_verified_names(
     assert (cut["truncated"], len(cut["members"])) == (True, 2)
 
 
+def test_member_access_of_one_member_reads_every_entry_of_each_list(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`member access --org --user`: every page of the three lists with the hub's numbers; a list without an end is cut
+    and says so."""
+    org = team(tool)
+    seen: list[dict[str, str]] = []
+
+    def answer(_body: Any, request: Any) -> tuple[int, Any]:
+        query = dict(request.query)
+        seen.append(query)
+        kind, second = query["kind"], "before" in query
+        more = kind == "session" and not second
+        row = {"kind": kind, "number": 2 if second else 1}
+        return 200, {"restricted": [], "entries": [row], "next_before": "WzFd" if more else None, "total": 2}
+
+    hub.hooks[("GET", f"/v1/orgs/{org}/access/{account.id}/entries")] = answer
+    code, shown = tool.run("member", "access", "--org", org, "--user", account.id)
+    assert code == 0, shown
+    assert (shown["user_id"], shown["name"], shown["restricted"], shown["truncated"]) == (account.id, "Ada", [], False)
+    assert [len(shown[name]["entries"]) for name in ("passkeys", "agents", "sessions")] == [1, 1, 2]
+    assert shown["sessions"]["total"] == 2
+    assert seen == [
+        {"kind": "passkey", "limit": "200"},
+        {"kind": "agent", "limit": "200"},
+        {"kind": "session", "limit": "200"},
+        {"kind": "session", "limit": "200", "before": "WzFd"},
+    ]
+    monkeypatch.setattr(membership, "ACCESS_PAGES", 1)
+    assert tool.run("member", "access", "--org", org, "--user", account.id)[1]["truncated"] is True
+    assert tool.run("member", "access", "--org", org, "--user", "x")[1]["error"] == "invalid_argument"
+
+
 def test_member_list_role_and_last_admin(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
     org = team(tool)
     wg = wg_create(tool, org)

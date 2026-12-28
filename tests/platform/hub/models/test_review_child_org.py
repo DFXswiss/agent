@@ -26,7 +26,7 @@ from agent_hub.agents import combinations, relay, review_child
 from agent_hub.central import relay as central_relay
 from agent_hub.models import access
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import T0, _current
+from tests.platform.hub.models.test_access import T0, _candidates, _current, _decide, _further, _session
 from tests.platform.hub.models.test_pinned import CODEX_LOGIN, _desk, _order, _put, _record
 from tests.platform.hub.models.test_review_child import ASTRA, CODEX, FABLE, _accepted, _instructed, _main, _review
 from tests.platform.hub.orgs.support import new_id
@@ -411,6 +411,48 @@ def test_a_main_session_on_the_organizations_subscription_is_judged_as_one_of_th
     assert keys.rows("SELECT source, key FROM hub.session_access WHERE session_id = %s", session) == [
         ("shared", record)
     ]
+
+
+@pytest.mark.parametrize("program", ["first", "second"])
+@pytest.mark.parametrize(("reason", "device"), [("missing", True), ("unreadable", True), ("token_expired", False)])
+def test_a_refusal_of_the_organizations_only_subscription_is_a_reason_of_the_device(
+    keys: Keys, program: str, reason: str, device: bool
+) -> None:
+    """The runner of the session's device refused the only subscription of the organization: the decision after it
+    names no access and logs the subscription as `runner_refused`, for either agent program, so the start counts for
+    the device when the reason lies with it (`health.DEVICE_ACCESS`) and not for a reason of the record."""
+    from agent_hub.scheduler import health  # noqa: PLC0415
+
+    if program == "first":
+        record = _further(keys, keys.bill.scene.writer.id, 20)
+        session = _session(keys)
+        assert _decide(keys, session, keys.hub.clock(), applied=True) == access.Order("subscription", "shared", record)
+    else:
+        session, record = _pinned_main(keys)
+        assert _candidates(keys, session) == {}  # its only record serves it: nothing else was compared
+    _refuse(keys, session, keys.device.id, reason)
+    _again(keys, session)
+    assert _current(keys, session)[1] is None
+    found = _candidates(keys, session)
+    assert {key: (item["eligible"], item["reason"]) for key, item in found.items()} == {
+        record: (False, access.RUNNER_REFUSED)
+    }
+    with keys.hub.pool.connection() as connection:
+        assert health.device_access(connection, session) is device
+
+
+def test_a_record_that_is_not_released_to_the_device_is_no_refusal_of_its_runner(keys: Keys) -> None:
+    """The device lost the organization's key: the record is not usable there, but no runner refused it - nothing is
+    logged as `runner_refused`, and the start does not count for the device."""
+    from agent_hub.scheduler import health  # noqa: PLC0415
+
+    session, _record_id = _pinned_main(keys)
+    keys.execute("DELETE FROM hub.key_wrap WHERE scope = 'cred' AND recipient_id = %s", keys.device.id)
+    _again(keys, session)
+    assert _current(keys, session)[1] is None
+    assert _candidates(keys, session) == {}
+    with keys.hub.pool.connection() as connection:
+        assert health.device_access(connection, session) is False
 
 
 @pytest.mark.parametrize("logged", ["shared", None])

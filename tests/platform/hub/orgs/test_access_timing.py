@@ -7,9 +7,12 @@ seeded members join at the organization's genesis entry (`joined_seq` 0), an ent
 member only with its joining entry, as the log projection writes every member.
 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
-stack (`Timer`): the first page of the hub's largest size and the next page, `CALLS` times each. Every statement of the
-route is taken from the hub's own figures (`agent_hub.http.timing.TIMINGS`, a fresh instance for the test): its
-largest single duration under the route's owner. The 99th percentile and the median are printed only as an aid.
+stack (`Timer`): the first page of the hub's largest size and the next page, and the members a page of a list shows
+(`members`, `CHOSEN_MAX` of them), and the figures alone (`detail=false`) of those and of a first and a next page of
+`FIGURES_MAX`, `CALLS` times each.
+Every statement of the route is taken from the hub's own figures (`agent_hub.http.timing.TIMINGS`, a fresh instance for
+the test): its largest single duration under the route's owner. The 99th percentile and the median are printed only as
+an aid.
 
 The totals of the organization are counted by the job `orgs.access_totals`, never by the route: every step of that
 count (one transaction of at most `STEP_MEMBERS` members) is measured on its own and held to the same bound, so neither
@@ -26,6 +29,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.events.chosen import CHOSEN_MAX
 from agent_hub.http import limits, timing
 from agent_hub.orgs import access, access_totals
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures
@@ -93,6 +97,20 @@ def _count_in_bounded_steps(world: World, org: UUID) -> None:
     assert ordered[-1] < BOUND_SECONDS, [round(value * 1000, 1) for value in steps]
 
 
+def _pages(org: str, body: dict[str, Any]) -> dict[str, str]:
+    """The measured requests by name; `body` is the first page of `PAGE_MAX` members."""
+    path = f"/v1/orgs/{org}/access"
+    named = ",".join(row["user_id"] for row in body["members"][:: access.PAGE_MAX // CHOSEN_MAX])
+    return {
+        "first": f"{path}?limit={access.PAGE_MAX}",
+        "next": f"{path}?limit={access.PAGE_MAX}&after={body['next_after']}",
+        "members": f"{path}?members={named}",
+        "members figures alone": f"{path}?members={named}&detail=false",
+        "figures alone": f"{path}?detail=false&limit={access.FIGURES_MAX}",
+        "next figures alone": f"{path}?detail=false&limit={access.FIGURES_MAX}&after={body['next_after']}",
+    }
+
+
 @pytest.mark.timing
 def test_the_access_route_and_each_of_its_statements_stay_below_100_ms(
     world: World, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -136,7 +154,8 @@ def test_the_access_route_and_each_of_its_statements_stay_below_100_ms(
     assert totals["access"]["agents"] == MEMBERS * AGENTS
     assert totals["inactive"] == {"passkeys": MEMBERS, "agents": MEMBERS * REVOKED}
     assert len(body["members"]) == access.PAGE_MAX
-    pages = {"first": path, "next": f"{path}&after={body['next_after']}"}
+    pages = _pages(draft.id, body)
+    assert admin.get(pages["members figures alone"]).json()["totals"] == totals
 
     def call(page: str) -> float:
         before = len(timer.seen)

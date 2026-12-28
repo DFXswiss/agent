@@ -10,6 +10,7 @@ import type { PlatformConfig } from '../../src/core/config/check';
 import { type Program, PROGRAMS } from '../../src/core/credentials/subscriptions';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
+import { providerName } from '../../src/core/subscriptions/subscriptions';
 import { SubscriptionManager } from '../../src/ui/subscriptions/SubscriptionManager';
 import { A, body, reading, type SubHub, world } from '../core/credentials/sub-hub';
 import { adminPrivateTexts, configured } from './admin-private';
@@ -43,7 +44,8 @@ async function formOf(program: Program, form: 'subadd' | 'subbatch') {
   const config = { models: {}, defaults: {}, features: { multi_agent: true } } as unknown as PlatformConfig;
   act(() => setConfig(found.t.store, config));
   fireEvent.click(await screen.findByTestId(form === 'subadd' ? 'submanage.add' : 'submanage.add-several'));
-  fireEvent.click(screen.getByTestId(`${form}.program.${program}`));
+  const choices = form === 'subadd' ? [form] : ['subbatch.entry.0', 'subbatch.entry.1'];
+  for (const id of choices) fireEvent.click(screen.getByTestId(`${id}.program.${program}`));
   return found;
 }
 
@@ -394,7 +396,7 @@ describe('adding several subscriptions', () => {
     await waitFor(() => expect(rows()).toBe(2));
     // every login of the batch names its provider (SUB-PROVIDER)
     const named = within(progress).getAllByTestId('subbatch.provider');
-    expect(named.map((found) => found.textContent)).toEqual(['Claude', 'Claude']);
+    expect(named.map((found) => found.textContent)).toEqual([providerName(program), providerName(program)]);
     const bodies = await Promise.all([d.opened(0), d.opened(1)]);
     expect(bodies.map((item) => item.mode).sort()).toEqual(['automatic', 'manual']);
     expect(new Set(d.sent.map((item) => item.posted.slot)).size).toBe(2);
@@ -421,6 +423,37 @@ describe('adding several subscriptions', () => {
     noPassword();
     fireEvent.click(screen.getByTestId('subbatch.close'));
     expect(screen.getByTestId('submanage.add-several')).toBeVisible();
+  });
+
+  it('chooses the provider of each subscription, a new row the one above it', async () => {
+    const { d } = await formOf('claude', 'subbatch');
+    fireEvent.click(screen.getByTestId('subbatch.entry.1.program.openai'));
+    fireEvent.click(screen.getByTestId('subbatch.add-row'));
+    expect(screen.getByTestId('subbatch.entry.0.program.claude')).toBeChecked();
+    expect(screen.getByTestId('subbatch.entry.2.program.openai')).toBeChecked();
+    fireEvent.click(screen.getByTestId('subbatch.entry.2.remove'));
+    type('subbatch.entry.0.name', 'One');
+    type('subbatch.entry.1.name', 'Two');
+    fireEvent.click(screen.getByTestId('subbatch.start'));
+    await waitFor(() => expect(d.sent).toHaveLength(2), { timeout: 4000 });
+    const kinds = (await Promise.all([d.opened(0), d.opened(1)])).map((item) => [item.name, item.kind]);
+    expect(kinds).toEqual([
+      ['One', undefined],
+      ['Two', 'openai_subscription'],
+    ]);
+    const named = await screen.findAllByTestId('subbatch.provider');
+    expect(named.map((found) => found.dataset.provider)).toEqual(PROGRAMS);
+  }, 20_000);
+
+  it('starts none of the logins while one of the chosen providers has no device', async () => {
+    const { t, d } = await formOf('claude', 'subbatch');
+    fireEvent.click(screen.getByTestId('subbatch.entry.1.program.openai'));
+    features(t, PARALLEL);
+    type('subbatch.entry.0.name', 'One');
+    type('subbatch.entry.1.name', 'Two');
+    fireEvent.click(screen.getByTestId('subbatch.start'));
+    expect(await screen.findByTestId('subbatch.no-device')).toHaveAttribute('data-code', 'device_outdated');
+    expect(d.sent).toHaveLength(0);
   });
 
   it('starts no further login once the dialog is closed', async () => {

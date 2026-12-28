@@ -218,14 +218,9 @@ def test_an_address_that_does_not_open_or_has_no_key_is_never_called_not_stored(
         assert subaddresses.named(opener, REC, value)["address_missing"] == "unloaded", value
 
 
-def test_the_sentences_name_the_id_and_a_token_files_label() -> None:
+def test_the_sentences_name_the_id_and_no_token_file() -> None:
     assert subaddresses.missing("gone", REC)["title"].startswith(f"Subscription {REC} is no longer in your list")
-    found = subaddresses.missing("file", "operator:seat-b", label="seat-b")
-    assert found == {
-        "title": "Token file seat-b (subscription operator:seat-b) - it has no address; add the subscription under"
-        " “Add subscription” to show its address.",
-        "address_missing": "file",
-    }
+    assert "file" not in subaddresses.MISSING
     # an admin's step without a known organization names the placeholder, never another organization
     assert "--org <org_id>" in subaddresses.missing("admins", REC)["title"]
 

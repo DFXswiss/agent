@@ -14,9 +14,9 @@
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "indexes": [
-      "(label, device_id, bucket) of the samples read: a token file's newest and next read sample around a kept sample",
-      "(steps.FILE_BEFORE_READ, steps.FILE_AFTER_READ; 20261224091002_subscription_step_indexes, built concurrently),",
-      "in an order the primary key does not have, so only this index answers that probe"
+      "(label, device_id, bucket) of the samples read (20261224091002_subscription_step_indexes, built concurrently):",
+      "until 2026-12-27 it answered the probe for a token file's read samples around a kept one, which only the",
+      "previous hub code still sends; it stays with the table until the retention of the samples ends"
     ]
   }
 }

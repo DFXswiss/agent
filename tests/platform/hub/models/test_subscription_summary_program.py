@@ -456,12 +456,17 @@ def test_the_verdict_judges_the_kinds_of_both_programs_own_subscriptions() -> No
     assert frozenset({SUBSCRIPTION, *FAMILY_KINDS.values()}) == verdict.KINDS
 
 
-@pytest.mark.parametrize(("contract", "lists"), [("subscriptions-summary", 7), ("subscriptions-usage", 2)])
-def test_the_contract_bounds_the_rows_with_every_own_record_of_each_program(contract: str, lists: int) -> None:
+@pytest.mark.parametrize(
+    ("contract", "lists", "ranks"), [("subscriptions-summary", 7, 2), ("subscriptions-usage", 2, 0)]
+)
+def test_the_contract_bounds_the_rows_with_every_own_record_of_each_program(
+    contract: str, lists: int, ranks: int
+) -> None:
     """The lists of subscriptions of the summary and of the usage hold the caller's records (`MAX_SUBSCRIPTIONS` of the
-    first program and of each further one, `store.FAMILY_KINDS`), 1000 token files or subscriptions of others the caller
-    used, and the subscriptions of other owners one answer holds (`shared.SHARED_ANSWER`): every `maxItems` of the
-    contracts is that sum."""
+    first program and of each further one, `store.FAMILY_KINDS`), the 1000 token files an earlier hub listed (the bound
+    stays) or subscriptions of others the caller used, and the subscriptions of other owners one answer holds
+    (`shared.SHARED_ANSWER`): every `maxItems` of the contracts is that sum, and a rank, which starts at 0, ends one
+    below it."""
     text = (FIXTURES.parents[2] / "api" / f"{contract}.response.json").read_text()
     bound = MAX_SUBSCRIPTIONS * (1 + len(FAMILY_KINDS)) + 1000 + SHARED_ANSWER
     assert bound == usage.MAX_ANSWER
@@ -469,6 +474,8 @@ def test_the_contract_bounds_the_rows_with_every_own_record_of_each_program(cont
     # every list of subscriptions, parts and ranks; the windows, points and lines have bounds of their own, all
     # below 5000, and the lists of people hold 10000 (the members of an organization)
     assert [value for value in found if 5000 < value < 10_000] == [bound] * lists
+    last = re.findall(r'"rank": \{\s*"type": "integer",\s*"minimum": 0,\s*"maximum": (\d+)', text)
+    assert [int(value) for value in last] == [bound - 1] * ranks
 
 
 @ONE

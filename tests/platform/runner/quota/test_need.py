@@ -20,7 +20,7 @@ from agent_runner.login import unattended
 from agent_runner.quota import need
 from agent_runner.quota.further import FurtherPoller
 from agent_runner.quota.need import Facts, Need, Watch
-from agent_runner.quota.own_logins import RETRY_S
+from agent_runner.quota.own_logins import RETRY_S, OwnLogins
 from agent_runner.quota.renewal import EARLY_RETRY_S
 from agent_runner.quota.subscription import POLL_S, SubscriptionPoller
 from agent_runner.sessions.records import time_text
@@ -80,7 +80,7 @@ def poller(env: Env, double: UsageDouble, logins: Logins) -> FurtherPoller:
     return polls
 
 
-async def settled(polls: FurtherPoller) -> None:
+async def settled(polls: OwnLogins) -> None:
     for _version, task in list(polls.logins.values()):
         await asyncio.wait([task])
 
