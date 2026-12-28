@@ -171,6 +171,9 @@ Conventions of CTR-01 (`contracts/README.md`, `decisions/CTR-01.md`) apply uncha
     - `gpt-5.2-codex`: 1.75, 14.00, 0.175, and no price step (<https://developers.openai.com/api/docs/models/gpt-5.2-codex>).
       The provider charges older models no additional price for a cache write, so a written token costs the input price (<https://developers.openai.com/api/docs/guides/prompt-caching>).
 
+    The context window and the maximum output are the provider's own as well, from the model page of each, read on 2026-12-28.
+    `gpt-6.3-astra` has 1 050 000 and 128 000 tokens (<https://developers.openai.com/api/docs/models/gpt-6.3-astra>), `gpt-5.2-codex` 400 000 and 128 000 (the page named above).
+
     The price step is the optional `long_context_price` of a model entry, beside `price_per_mtok`, whose form stays.
     It is judged per request, before requests are summed.
     A model without an entry, as those of the family `google`, is valued at 0 and listed with the price null.

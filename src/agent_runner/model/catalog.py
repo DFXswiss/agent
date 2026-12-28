@@ -130,9 +130,8 @@ def _model_id(value: object, where: str) -> str:
     return value
 
 
-def _price(value: object, where: str) -> Price | None:
-    if value is None:
-        return None
+def _amounts(value: object, where: str) -> Price:
+    """The four prices of an object that holds exactly these."""
     if not isinstance(value, dict) or set(value) != set(PRICE_FIELDS):
         raise CatalogInvalid(where)
     amounts: list[float] = []
@@ -146,15 +145,17 @@ def _price(value: object, where: str) -> Price | None:
     return Price(*amounts)
 
 
+def _price(value: object, where: str) -> Price | None:
+    return None if value is None else _amounts(value, where)
+
+
 def _long_context(value: object, where: str) -> LongContextPrice | None:
     """`long_context_price` of a model entry: the threshold and the four prices above it."""
     if value is None:
         return None
     if not isinstance(value, dict):
         raise CatalogInvalid(where)
-    price = _price({name: amount for name, amount in value.items() if name != THRESHOLD}, where)
-    if price is None:
-        raise CatalogInvalid(where)
+    price = _amounts({name: amount for name, amount in value.items() if name != THRESHOLD}, where)
     return LongContextPrice(_int(value.get(THRESHOLD), where), price)
 
 
