@@ -1,6 +1,6 @@
 # ADR-3370: A job no session takes is told again and then starts a session
 
-Status: Accepted (2026-12-27), on the owner's order of that day that no open pull request may rest.
+Status: Accepted (2026-12-27), on the owner's order of that day that no open pull request may rest; point 3 made exact on 2026-12-28 (DFXswiss/agent#3596).
 It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md): its addendum "No silent stall" (the delivery wait and the wake) and the delivery of the job `hand_back`.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87)
@@ -44,7 +44,9 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
      These minutes start again after each of the cases above and after an outage of the device of 15 minutes or longer, however old the order is.
      They also start again when the newest contact of the device a pass of the hub saw (`able_seen`) is more than 15 minutes old, because no pass ran or none saw the outage.
      The hub then cannot tell whether the session could take the job, and only breaks it saw count against a connection.
-     A resume keeps the minutes (`resuming`), so one that fails again and again does not restart them.
+     The length of the outage decides, not the distance of two passes: a device that came back within 15 minutes of that contact, and at most 15 minutes ago, keeps the minutes.
+     A resume keeps the minutes too (`resuming`), however long it takes, so one that fails again and again does not restart them.
+     The passes go on watching the device during a resume, and a gap or an outage in it counts as in rest.
    - Its device is offline or connected less than 15 minutes ago.
      A runner that restarts, also for its update, fetches the job by itself soon after it connected.
      A connection that keeps breaking while the passes watch it holds the session at most two hours and 15 minutes after `able_since`.
