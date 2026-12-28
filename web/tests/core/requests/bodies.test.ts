@@ -58,7 +58,10 @@ describe('validRequestBody', () => {
       expect(validRequestBody('credential.check', { kind }, true)).toBe(false);
       expect(validRequestBody('credential.check', { kind, extra: 1 }, false)).toBe(false);
     }
-    expect(validRequestBody('credential.check', { kind: 'github' }, false)).toBe(false);
+    // the account a person's GitHub token belongs to (ADR-3819)
+    expect(validRequestBody('credential.check', { kind: 'github' }, false)).toBe(true);
+    expect(validRequestBody('credential.check', { kind: 'github' }, true)).toBe(false);
+    expect(validRequestBody('credential.check', { kind: 'gitlab' }, false)).toBe(false);
     expect(validRequestBody('claude.login', { mode: 'manual' }, false)).toBe(true);
     expect(validRequestBody('claude.login', { mode: 'manual', email: 'claude@example.com' }, false)).toBe(true);
     expect(validRequestBody('claude.login', { mode: 'manual', email: 'claude' }, false)).toBe(false);

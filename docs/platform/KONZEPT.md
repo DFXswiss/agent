@@ -2329,6 +2329,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   The code of the start on push runs only while the switch `coordinator_light_on_push` is on.
 - **Seit 2026-12-21 [ADR-1929](adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)** (Entscheid des Owners vom 2026-12-21, wörtlich aus dem Auftrag: „the CI controller starts ALL heavy checks of the base's `.agent/ci.json` on that head by itself“ und „implement in the controller with tests“):
   Der CI-Controller startet auf dem Head des Release-Pull-Requests `staging` → `main` einer Release-Regel `staging>main` jede aufwendige Prüfung der Basis selbst, einmal pro Head, wie ein Kommentar `/agent-ci run <Head-SHA>`; ein neuer Head ersetzt sie, ein Entwurf ohne das Label `ci` startet keine.
+  Seit 2026-12-28 läuft eine aufwendige Prüfung, die ein Neustart des Runners abbrach, auf demselben Head einmal von selbst wieder (`ci_retry.heavy`, Nachtrag der ADR).
   Die Sätze oben, dass aufwendige Prüfungen der Plattform nur von Hand starten, gelten für jeden anderen Head weiter: `develop` → `staging`, Feature-Pull-Requests, Forks; der Befehl `/agent-ci run` bleibt unverändert, und die GitHub-Workflows von `DFXswiss/agent` behalten ADR-863 und ADR-1065 Abschnitt 11.
   Die Startregel liegt auf Anordnung des Owners im CI-Controller, der heute auf einem Runner-Gerät läuft: eine enge Ausnahme von [E-76](#e-76), die als Teil von EE-02 mit dem Arbeitspaket WP-20 an den Hub wandert.
   Seit 2026-12-24 nennt der Eintrag von `DFXswiss/agent` diese Release-Regel nie (ADR-2559).
@@ -4696,8 +4697,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Changes [E-60](#e-60) as far as it binds the owner: the merge grant, and the forks, protected paths and releases it leaves to a merge outside the hub.
   Changes [E-59](#e-59) as far as its order of reviews and checks holds a merge the owner orders.
   Any other older text that refuses the owner on the platform what GitHub allows is superseded as far as it contradicts this rule.
-- **Umsetzung:** built – [ADR-3726](adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md), pull request #3726; the rule text is `CONTRIBUTING.md` ("Priority 1 owner rules", "A person's own act").
-  A person merges, marks ready, approves, closes, reopens, re-runs a run and starts a workflow in the browser through their own GitHub account, past every open condition of the platform they name; GitHub judges the right at the write.
+- **Umsetzung:** built – [ADR-3726](adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md) and [ADR-3819](adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md), pull requests #3726 and #3819; the rule text is `CONTRIBUTING.md` ("Priority 1 owner rules", "A person's own act").
+  A person merges, marks ready, approves, closes, reopens, re-runs a run and starts a workflow through their own GitHub account, past every open condition of the platform they name; GitHub judges the right at the write.
+  They do it on the pull request's page or with a request of their own agent they confirm with the passkey, also in a repository the hub does not keep.
   A release into `main` goes the same way beside its approval, and a release merged on GitHub is rolled out by an approval given after the merge ([ADR-1821](adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 16).
   The hub's own merges and those of sessions keep every condition; the limits stand in ADR-3726, "Limits".
   The re-run of workflow runs in every repository, also outside those the hub coordinates, is [ADR-3800](adr/3800-re-run-of-workflow-runs-in-every-repository.md), pull request #3800.

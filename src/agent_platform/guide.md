@@ -1403,9 +1403,23 @@ The hub merges no draft: `pr merge` reports a draft as blocked (`draft`) with it
 A Ready order asks for no merge, and the task's own instructions stay binding: the merge is a separate order of your user, given for this pull request or as a standing order, which you carry out with `pr merge` once the pull request is ready and its light checks passed; `pr merge --all` never takes a draft out of draft.
 No extra step of a person is needed because the one who asks is an agent: the hub's grant, opt-outs and conditions decide.
 
+**The person's own GitHub account** (ADR-3819): what GitHub lets your user do, they can do here too, also past the hub's conditions and, as an administrator, past GitHub's own rules.
+`pr merge <pull> --own-account` and `pr ready <pull> --own-account` ask your user for that act; a refused answer names it as `own_way` when it would pass over what refused it.
+Use the option only when your user asked for this merge or this Ready past the hub's refusal; never on your own.
+Your user sees the whole act in the web client (Settings, Confirmations) - repository, base, head, the pull request's ID, method and every open condition - and confirms it with the passkey; their browser signs it, you never do.
+For a repository the hub does not keep, `pr merge`, `pr ready`, `merge target` and `merge request` always go this way: the hub first reads the pull request in the background, which takes a few seconds.
+The first time the central executor asks GitHub whose account your user connected; when that comes to nothing (`account_unconfirmed`), your user connects GitHub anew in the settings.
+There every pull request into `main`, `master` and `staging` is refused (`release_base`); your user does it on github.com.
+The answer is `merged` or `ready` with `own_account`, `passed_over` and `verified`, `blocked` (nothing was ordered), `failed` (GitHub or the executor refused it), `unclear` (look at the pull request before you try again) or `pending`.
+Without `--method` the merge takes the one the hub proposes for the repository; one the repository does not allow is refused with the allowed ones (`allowed_methods`).
+`workflow-run rerun --own-account` runs a run again the same way, in every repository (the failed jobs; `--all`: every job); the hub knows no run outside the ones it keeps, so GitHub decides.
+An agent acting as a session is refused (`mode_needs_instruction`).
+
 ```
 agent-platform pr ready <owner>/<name>#<n>                          # hand a finished draft to its task's session to take it out of draft; the Ready rule decides
 agent-platform pr merge <owner>/<name>#<n>                          # merge now: the merge commit, or one line per blocker; --wg <wg_id> (default: the workgroup of its task), --wait S (0-3600)
+agent-platform pr merge <owner>/<name>#<n> --own-account            # past the hub's conditions with your user's own GitHub account, confirmed with their passkey; --method squash|merge|rebase
+agent-platform pr ready <owner>/<name>#<n> --own-account            # out of draft the same way
 agent-platform pr merge --all --repo <owner>/<name>                 # every open pull request of the repository that is no draft and no release: merged, blocked, pending, unclear, ended
 ```
 
@@ -1442,6 +1456,7 @@ In a repository the hub does not coordinate but its GitHub installation reaches,
 agent-platform workflow-run list --repo <owner>/<name> --branch develop     # permitted workflows with their branches, the newest kept runs; --org <org_id>
 agent-platform workflow-run start --repo <owner>/<name> --workflow platform-web.yml --branch develop  # one start; --key <key> repeats a request, --org <org_id>
 agent-platform workflow-run rerun --repo <owner>/<name> --run <run_id>      # the failed jobs of a finished run again; --all: every job
+agent-platform workflow-run rerun --repo <owner>/<name> --run <run_id> --own-account  # with your user's own GitHub account, in every repository; they confirm it with their passkey
 agent-platform workflow-run show <request_id>                               # state, reason and the run it made
 ```
 
@@ -1548,8 +1563,8 @@ workgroup's switch is off or names no merge account (`wg auto-merge`, a company 
 its admins).
 It never merges into `staging` or `main` by itself: an agent merges a release into `staging` with
 `merge request --release`, and only a person merges one into `main`.
-What the hub refuses you, your user may still merge on the pull request's page through their own GitHub account, as
-GitHub lets them (ADR-3726); no command of this tool does that, so name the page to them and go on.
+What the hub refuses you, your user may still merge through their own GitHub account, as GitHub lets them (ADR-3819):
+on the pull request's page, or with `pr merge ... --own-account`, which they confirm with their passkey.
 It never merges a pull request that
 changes a protected path (every file below `.github/`, the guard and its configuration, the hub's CI configuration
 `.agent/ci.json`, and the code that decides and carries out the merges with its documents and contracts): those stay

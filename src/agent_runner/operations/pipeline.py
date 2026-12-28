@@ -64,6 +64,8 @@
    (`guest_features.WAITING`) gets that answer at once (`_tell_waiting`) and the final one with `operation.finished`;
    the earliest end of a session's quota waits goes to the hub (`session_wait` with `cause: github_quota`,
    `_report_wait`), whose overview shows `working/github_wait` with that time.
+   An operation whose VM waits for room (`vm_wait`, contracts/changes/VM-ROOM-WAITING.md) is told the same way: the
+   reason `vm_room`, the hub's sentence with the figures, and when the wait ends.
 2. **Registration** (`register.build`, `register.Registrar`): the encrypted `operation.params` event, the dedupe
    tag with the current workgroup epoch (an idempotency key reused for other content is `params_invalid`, KOR-28),
    `local_check` and the error code, stored before the first attempt; posted
@@ -353,6 +355,11 @@ WAITING_TEXTS = {
     " for the notice that it finished.",
 }
 """The platform's sentence of `waiting.message` in a `pending` answer (HOT-52); `{time}` is `HH:MM:SS`."""
+VM_ROOM_TEXT = (
+    "{said} The platform asks again by itself and ends the wait at {time} UTC when no room came free. Do not request"
+    " the operation again; read its result with get_operation or wait for the notice that it finished."
+)
+"""`waiting.message` of an operation whose VM waits for room: `{said}` is the hub's sentence with the figures."""
 GITHUB_WAIT_API = 3
 """`model_fallback.api` of a hub that takes `cause` in the item `session_wait` (the GitHub quota wait, HOT-52)."""
 TIMEOUT_MESSAGES = {
@@ -454,6 +461,11 @@ class Pipeline:
         self._told: set[str] = set()
         """Operations whose MCP call got the `pending` answer with `waiting` (`_tell_waiting`): the final answer comes
         with `operation.finished`."""
+        self._vm_waits: dict[str, tuple[str, float]] = {}
+        """Operation ID -> (the hub's sentence, wall-clock time the wait ends) of each operation whose VM waits for
+        room now (`vm_wait`)."""
+        self._telling: set[asyncio.Task[None]] = set()
+        """The early answers of `vm_wait` on their way (kept until they end)."""
         self._reported: dict[str, float] = {}
         """Session ID -> the GitHub quota wait last reported to the hub (`_report_wait`)."""
         self.notify = notify
@@ -916,7 +928,14 @@ class Pipeline:
 
     def waiting_of(self, op: Operation) -> dict[str, Any] | None:
         """`waiting` of a `pending` answer: why the operation waits for GitHub and when the platform checks it again,
-        to go on by itself or hold it again (the platform's sentence only); None when it does not wait for GitHub."""
+        to go on by itself or hold it again (the platform's sentence only), or why its VM waits for room (`vm_wait`);
+        None when it waits for neither."""
+        room = self._vm_waits.get(op.id)
+        if room is not None and op.state == "executing":
+            said, end = room
+            clock = datetime.fromtimestamp(end, UTC).strftime("%H:%M:%S")
+            message = VM_ROOM_TEXT.format(said=said, time=clock)
+            return {"reason": guest_features.VM_ROOM, "until": session_records.time_text(end), "message": message}
         found = self._quota_until.get(op.id)
         if found is None or op.state not in ("received", "executing"):
             return None
@@ -939,7 +958,9 @@ class Pipeline:
         row = await vm_records.get(self.env.db, op.vm_id)
         if waiting is None or row is None:
             return
-        if not await guest_features.current_guest(self.env.db, op.vm_id, guest_features.WAITING):
+        room = waiting["reason"] == guest_features.VM_ROOM
+        known = guest_features.VM_ROOM_WAITING if room else guest_features.WAITING
+        if not await guest_features.current_guest(self.env.db, op.vm_id, known):
             return
         self._told.add(op.id)
         answer = {"operation_id": op.id, "status": "pending", "waiting": waiting}
@@ -950,6 +971,30 @@ class Pipeline:
             self.line(f"waiting_answer_failed operation_id={op.id} error={exc.code}")
             return
         self.line(f"waiting_answered operation_id={op.id} reason={waiting['reason']}")
+
+    def vm_wait(self, operation_id: str, said: str | None, end: float) -> None:
+        """The hub's last word on the VM start of an operation (`workvm.manager.Deps.wait_said`, after each poll):
+        `said` is its sentence with the reason and the figures while the start waits for room, None once it waits no
+        more; `end` is the wall-clock time the wait ends. The first sentence answers the open MCP call at once
+        (`_tell_waiting`), in the background: the next poll never waits for the guest."""
+        if said is None:
+            self._vm_waits.pop(operation_id, None)
+            return
+        first = operation_id not in self._vm_waits
+        self._vm_waits[operation_id] = (said, end)
+        if first:
+            telling = asyncio.create_task(self._tell_vm_wait(operation_id), name=f"tell-vm-wait-{operation_id}")
+            self._telling.add(telling)
+            telling.add_done_callback(self._telling.discard)
+
+    async def _tell_vm_wait(self, operation_id: str) -> None:
+        """`_tell_waiting` for `vm_wait`: it only informs, so a failure is logged and never ends the start."""
+        try:
+            op = await self.load(operation_id)
+            if op is not None:
+                await self._tell_waiting(op)
+        except (psycopg.Error, GuestError) as exc:
+            self.line(f"wait_report_failed operation_id={operation_id} error={type(exc).__name__}")
 
     async def _inform_wait(self, op: Operation, *, tell: bool) -> None:
         """`_report_wait` (and `_tell_waiting` when `tell`) while the executor waits for GitHub's quota: they only

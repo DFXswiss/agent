@@ -12,13 +12,17 @@ from typing import Any
 import pytest
 
 from agent_hub import vm_size
-from agent_hub.central import buildrule, secretformat
+from agent_hub.central import build_rules, buildrule, secretformat
+from agent_hub.centralbuilds import store as builds
 from agent_hub.platform import cli
 from agent_runner.crypto.centralsecrets import buildrule as executor_rule
 from agent_runner.crypto.centralsecrets import secretformat as executor_format
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.seeding import seeding
 
-from .test_build_rules import OTHER_ID, RULE, TASK_ID, Operator, _store, _task, signed
+from .test_build_rules import OTHER_ID, RULE, RULE_ID, TASK_ID, Operator, _store, _task, signed
+from .test_build_rules_timing import SEED_BUILDS, SEED_RULES
 
 SIZES = vm_size.ALL_SIZES
 SOURCE = "https://github.com/example-vendor/example-sdk.git"
@@ -155,6 +159,41 @@ def test_the_route_stores_exactly_the_signed_rule_and_lists_the_published(desk: 
     listing = desk.hub.root.get("/v1/platform/build-rules").json()
     assert {rule["label"]: rule["rule"] for rule in listing["rules"]} == {"api-beta": RULE, "lnurl": EXTERNAL}
     assert listing["published"] == []
+
+
+def test_many_rules_and_builds_are_read_by_their_indexes(desk: Desk, migrated_db: HubDatabase) -> None:
+    """The volume of the timing test in small numbers: 200 rules of 10 versions and 40 rules of 50 builds of 6 rows,
+    every second one an external rule that published every fifth build. A new rule's label and ID are checked without
+    reading every rule, and the published images are read by the index of their rows alone. The listing names each rule
+    once and the newest image of each external rule."""
+    _task(desk)
+    with seeding(desk.hub.pool) as connection:
+        connection.execute(SEED_RULES, {"task": TASK_ID, "labels": 200, "versions": 10})
+        connection.execute(SEED_BUILDS, {"rules": 40, "builds": 50, "rows": 6, "every": 5})
+    with migrated_db.admin() as admin:  # PostgreSQL skips the `ANALYZE` of a role that does not own the table
+        admin.execute("ANALYZE hub.build_rule, hub.central_build")
+
+        def plan(query: str, *params: object) -> str:
+            return "\n".join(str(line) for (line,) in admin.execute("EXPLAIN " + query, params).fetchall())
+
+        held, labels = plan(build_rules.HELD, "seeded-1", TASK_ID), plan(build_rules.LABELS, RULE_ID)
+        published = plan(builds.PUBLISHED_ROWS, builds.PUBLISHED_LIMIT)
+    for read in (held, labels, published):
+        assert "Seq Scan" not in read, read
+    assert "Index Cond: (label = 'seeded-1'::text)" in held, held
+    assert f"Index Cond: (id = '{RULE_ID}'::uuid)" in labels, labels
+    assert "central_build_published" in published, published  # its rows are those of the partial index: no key to name
+    stored = desk.hub.root.post("/v1/platform/build-rules", json={"item": signed()})
+    assert stored.status_code == 200, stored.text
+    assert stored.json()["result"] == "stored"
+    answer = desk.hub.root.get("/v1/platform/build-rules")
+    assert answer.status_code == 200, answer.text
+    listing = answer.json()
+    versions = sorted((rule["label"], rule["version"]) for rule in listing["rules"])
+    assert versions == sorted([("api-beta", 1), *((f"seeded-{n}", 10) for n in range(1, 201))])
+    newest = {image["label"]: image["tag"] for image in listing["published"]}
+    assert newest == {f"built-{n}": "0.28.50-a2732768-r1" for n in range(2, 41, 2)}
+    assert len(listing["published"]) == len(newest)
 
 
 # -- the operator's commands -----------------------------------------------------------------------------------------

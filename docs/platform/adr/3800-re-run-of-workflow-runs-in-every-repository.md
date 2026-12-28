@@ -16,8 +16,9 @@ On 2026-12-28 a run of a repository that is not on the organization's list of re
 2. The session operation `github.rerun` answered `rights_denied`, because the run belonged to no pull request of the session's own task.
 
 Rule [E-102](../KONZEPT.md#e-102) says that what the owner can do on GitHub is possible through the platform.
-[ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md) lets a person re-run a run in the browser through their own GitHub account, but only in the repositories whose pull requests the hub keeps.
-This decision covers the others.
+[ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md) let a person re-run a run in the browser through their own GitHub account, but only in the repositories whose pull requests the hub keeps.
+[ADR-3819](3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md) of the same day brings that act of the person, confirmed with a passkey, to every other repository.
+This decision covers there the re-run by the App, which needs no confirmation of a person, and the operation of a session.
 
 ## Decision
 

@@ -287,7 +287,7 @@ Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-lig
    A handled command starts nothing again, and nothing runs again by itself except below.
    A light check of that kind also runs again by itself when the hub's retry schedule (`ci_retry` of
    the device state) lists its reason, visibly (`pending` "retry 2/3 after vm_lost") and at most as often as the
-   schedule says; a heavy check never does (ADR-902: heavy suites start only by hand), only by a new command.
+   schedule says; a heavy check does so once, and only after a restart of the runner cut it ([ADR-1929, amendment](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)), otherwise only by a new command (ADR-902).
    A light check the command names runs
    also on a draft without the label `ci`, also one that already waits there (queued, or stopped as below): the command
    queues it to start again; an unordered light check that runs when its pull request becomes such a draft again is

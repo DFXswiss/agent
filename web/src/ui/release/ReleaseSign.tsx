@@ -54,6 +54,7 @@ import { useI18n } from '../i18n';
 import { useHubPages } from '../merges/pages';
 import { ListState } from '../merges/parts';
 import { type PullPlace, pullListPath, releasePlace, usePullPlace } from '../merges/place';
+import { Unproven } from '../personacts/words';
 import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members/ActionDialog';
 import { useAppEnv } from '../shell/context';
 import { QUIET } from './ApprovalKeys';
@@ -135,6 +136,8 @@ function Page({ place }: { readonly place: PullPlace | null }) {
           <p className="text-sm text-gray-700" data-testid="release.sign.invalid">
             {t('release.brings.invalid')}
           </p>
+        ) : grant.unproven ? (
+          <Unproven />
         ) : (
           <ListState
             on={on}

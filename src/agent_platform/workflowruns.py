@@ -8,6 +8,8 @@ calls no GitHub and judges nothing; it prints what the hub answered.
 - `start` and `rerun` answer as soon as the hub stored the request (`queued`); `show` reads its state, its outcome and
   the run it made. Each carries an `idempotency_key` (`--key`, else a new one): the same command with the same key gets
   the first request back, so a lost answer never starts twice.
+- `rerun --own-account` is the person's own act (ADR-3819, `personacts.rerun`), in every repository: the person confirms
+  it, the central executor writes it with their GitHub account, and GitHub judges the right.
 - `list` shows the permitted workflows of a repository and the newest runs the hub keeps, never GitHub's own list;
   `current` false says that the hub's copy may miss runs now.
 - The organization is `--org`, else the first one of the user whose hub keeps the repository (`show`: that holds the
@@ -26,7 +28,7 @@ import re
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import prmerge
+from agent_platform import personacts, prmerge
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -50,6 +52,8 @@ GITHUB_SAID = {
     "repository_kept": "the hub coordinates the repository by now: ask again, its rules hold there",
 }
 """What the end of a request says beyond its reason."""
+OWN_WAIT_S = 60
+"""How long `rerun --own-account` waits for GitHub's answer to the person's act."""
 WORDS = "workflow run start rerun re-run dispatch heavy suite ci github actions schwer starten wiederholen"
 
 
@@ -199,7 +203,21 @@ def _start(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return start(account, args.repo, workflow=args.workflow, branch=args.branch, org=args.org, key=args.key)
 
 
+def rerun_own(account: Account, repo: str, *, run: str, every: bool, org: str | None) -> dict[str, Any]:
+    """`workflow-run rerun --own-account`: the re-run of the person's own GitHub account (`personacts.rerun`)."""
+    name, number = _named(repo, REPO_RE, "repo").lower(), int(_named(run, RUN_RE, "run"))
+    orgs = [str(uuid_argument(org))] if org is not None else prmerge._orgs(account, None)
+    if not orgs:
+        raise PlatformError("hub_refused", reason=NOT_KEPT)
+    kept = prmerge._org_of(Hub(account), orgs, name)
+    return personacts.rerun(account, kept or orgs[0], name, number, every=every, kept=kept is not None, wait=OWN_WAIT_S)
+
+
 def _rerun(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    if args.own_account:
+        if args.key is not None:
+            raise PlatformError("invalid_argument", reason="own_account_no_key")
+        return rerun_own(account, args.repo, run=args.run, every=args.all, org=args.org)
     return rerun(account, args.repo, run=args.run, every=args.all, org=args.org, key=args.key)
 
 
@@ -245,6 +263,11 @@ def register(tree: Tree) -> None:
     again.add_argument("--repo", required=True, help="the repository, <owner>/<name>")
     again.add_argument("--run", required=True, help="the ID of the run (`workflow-run list` shows it)")
     again.add_argument("--all", action="store_true", help="every job, not only the failed ones")
+    again.add_argument(
+        "--own-account",
+        action="store_true",
+        help="with the person's own GitHub account, in every repository; the person confirms it with their passkey",
+    )
     for command in (asked, again):
         command.add_argument("--org", help=ORG_HELP)
         command.add_argument("--key", help=KEY_HELP)
