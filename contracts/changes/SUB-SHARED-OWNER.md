@@ -10,6 +10,7 @@ the other active members of that organization; the operator's pool stays without
   are both active members of it), null when only the operator's pool makes the subscription usable.
   The client shows
   the owner's member name of that organization; the hub sends no name.
+  Amended by [SUBSCRIPTION-ADDRESS](SUBSCRIPTION-ADDRESS.md) (ADR-1892 section 6c): the client names the row by `address`, the e-mail address sealed for one of the caller's organizations, or the reason there is none, never by the owner's member name; only the description of `owner_id` changes with it.
   An older hub sends none.
   The former invalid
   fixture `shared-with-owner.json` is valid now (`valid/shared-owner.json`); `invalid/shared-owner-not-uuid.json` keeps
