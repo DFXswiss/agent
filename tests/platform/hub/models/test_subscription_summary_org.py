@@ -246,7 +246,7 @@ def test_the_figure_of_the_second_program_counts_only_what_a_session_can_get(key
     lent = _further(keys, scene.writer.id, 5)
     keys.execute("UPDATE hub.credential SET kind = %s WHERE id = %s", kind, lent)
     assert {row.key for row in _rows(keys, None)} == {primary}
-    keys.execute("UPDATE hub.subscription_use SET orgs = '[]' WHERE credential_id = %s", primary)
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", primary)  # an empty use is no row
     assert _rows(keys, None) == []
 
 

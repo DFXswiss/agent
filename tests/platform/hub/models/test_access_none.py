@@ -316,14 +316,14 @@ def test_the_state_of_the_organizations_subscriptions_as_a_whole(keys: Keys, pro
     assert outage() == Outage(None)
     keys.execute("UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s", T0, unknown)
     assert outage() == Outage(None)  # the window alone
-    ended(keys, program, UUID(unknown))
+    ended(keys, UUID(unknown))
     _limit(keys, second, "blocked", session)
     assert outage() == Outage(None)
     keys.execute("UPDATE hub.access_limit SET ended_at = %s WHERE kind = 'blocked'", T0)
     _limit(keys, second, "exhausted", session)
     assert outage() == Outage(None)
     for record in (*held, first, second):
-        ended(keys, program, UUID(record))
+        ended(keys, UUID(record))
     assert outage() is None
     # the token files the organization is granted: a file its device cannot read is none
     keys.bill.platform(keys.device)

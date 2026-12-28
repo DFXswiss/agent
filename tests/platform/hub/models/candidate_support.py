@@ -59,12 +59,15 @@ PROGRAM = "openai_subscription"
 
 
 def programs(keys: Keys, count: int, *, forged: bool = False) -> list[UUID]:
-    """`count` subscriptions of the second agent program the organization holds, the first one its primary record,
-    sealed and signed by its admin (`forged`: by a member who is none), each with a reading of its own; their IDs."""
+    """`count` subscriptions of the second agent program the organization holds, the first one its primary record unless
+    it has one, sealed and signed by its admin (`forged`: by a member who is none), each with a reading of its own;
+    their IDs."""
     scene = keys.bill.scene
     author = scene.reader if forged else scene.admin
+    held = keys.rows("SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary", keys.org, PROGRAM)
     return [
-        UUID(org_further(keys, author, float(number % 90), PROGRAM, primary=number == 0)) for number in range(count)
+        UUID(org_further(keys, author, float(number % 90), PROGRAM, primary=number == 0 and not held))
+        for number in range(count)
     ]
 
 
@@ -86,13 +89,10 @@ def pin(keys: Keys, session: str) -> None:
     )
 
 
-def ended(keys: Keys, kind: str, record: UUID) -> None:
-    """The subscription serves the organization no more: its use is gone, or, for one of the second program the
-    organization holds, names nobody (its admin's choice)."""
-    if kind == PROGRAM:
-        keys.execute("UPDATE hub.subscription_use SET orgs = '[]' WHERE credential_id = %s", record)
-    else:
-        keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", record)
+def ended(keys: Keys, record: UUID) -> None:
+    """The subscription serves the organization no more: an empty use of either program is no row, as
+    `agent_hub.subscriptions.store.set_use` writes it."""
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", record)
 
 
 def seed(keys: Keys, holders: list[str], count: int, *, ct_bytes: int = 2048, signer: Any = None) -> list[UUID]:
