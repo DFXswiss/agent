@@ -66,9 +66,11 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    checks only while the pull request is no draft or carries the label `ci` (a draft without it pauses or stops
    them, `Head.paused`, `_pause`; a command on such a draft starts only what it names); a newer head ends
    them (`superseded`) and queues them anew; a restarted controller restores such a run that had ended as ended and
-   starts it again only on a person's new command (`_new_run`); the log line `ci.release_heavy number=<n> sha=<head>
-   checks=<k>` names each such head once, when its heavy checks are first queued (`_log_release`). A head whose
-   checks are all heavy and that no command named stays followed without a run and without a status. A light check
+   starts it again only on a person's new command (`_new_run`); one a restart of the runner cut runs once more by
+   itself, by the hub's schedule for heavy checks (`heavy` of `ci_retry`, contracts/changes/CI-RETRY.md); the log line
+   `ci.release_heavy number=<n> sha=<head> checks=<k>` names each such head once, when its heavy checks are first
+   queued (`_log_release`). A head whose checks are all heavy and that no command named stays followed without a
+   run and without a status. A light check
    that is still queued when its pull request becomes a draft without the label again waits ("waiting for the label
    ci or ready for review"); one that runs then is stopped in the runner,
    so it keeps no VM, and waits the same way (`_pause`). The label `ci` set or the draft marked ready later queues the

@@ -542,6 +542,32 @@ def test_a_waiting_heavy_decision_gets_its_last_word_with_aggregate_statuses(tmp
     assert _of(github2, SHA, "agent/lint") == []  # a light check posts no status of its own here
 
 
+def test_a_waiting_light_decision_gets_its_last_word_on_the_aggregate_alone(tmp_path: Path) -> None:
+    """Review 1 of #3866: with `statuses` = `aggregate` a light check posts no status of its own, so the last word of
+    its waiting decision goes to `agent/ci` alone (`_end_waiting`)."""
+    repositories = [_statuses_entry("aggregate")]
+    control, link, github, clock, _logs = _controller(tmp_path, repositories=repositories)
+    _started(control, link, github, clock)
+    late = LateLink(SCHEDULE, late=1_000)
+    late.results, late.next_check = link.results, link.next_check
+    control.link = late
+    link.finish("ck-000000000001", "error", reason="vm_lost", duration_ms=0, summary=None)
+    link.finish("ck-000000000002")
+    clock[0] += 10.0
+    _tick(control)
+    again, _link, github2, clock2, _logs2 = _controller(tmp_path, repositories=repositories)
+    link2 = ScheduleLink(SCHEDULE)
+    link2.next_check = 10
+    again.link = link2
+    github2.open = [Pull(7, NEW, "develop")]
+    clock2[0] = clock[0]
+    _tick(again)
+    clock2[0] += 10.0
+    _tick(again)
+    assert ("error", "superseded by a newer head") in _of(github2, SHA, "agent/ci")
+    assert _of(github2, SHA, "agent/unit") == []
+
+
 def test_without_the_hubs_heavy_schedule_a_cut_heavy_check_stays_as_it_ended(tmp_path: Path) -> None:
     """An older hub sends no `heavy`: the device has no default of its own (KONZEPT E-76), so nothing runs again."""
     control, link, github, clock, _orders = _ordered(tmp_path)

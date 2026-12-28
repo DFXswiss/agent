@@ -74,7 +74,7 @@ Decision:
 1. A heavy check that ended `error` with `runner_restarted` runs again by itself, once, on the same head, under a new key.
    This holds for every heavy check the controller started, by the rule of this ADR or by a person's command.
 2. Its status says so: `pending` "retry 2/2 after runner_restarted", and after a second cut `error` "... after 2 attempts".
-3. The hub decides it ([KONZEPT E-76](../KONZEPT.md#e-76)): the object `heavy` of `ci_retry` names the runs and the reasons (`agent_hub.capacity.ci_retry`, [CI-RETRY](../../../contracts/changes/CI-RETRY.md)); the controller only carries it out.
+3. The hub decides it ([KONZEPT E-76](../KONZEPT.md#e-76)): the object `heavy` of `ci_retry` names the runs and the reasons (`agent_hub.capacity.ci_retry`, contracts/changes/CI-RETRY.md); the controller only carries it out.
 4. Every other end of a heavy check stays as it was: a `failure` is a result, and an `error` with another reason waits for a person's command.
 
 Rejected: a restart that waits for the running checks.
