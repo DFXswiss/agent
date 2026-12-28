@@ -905,21 +905,28 @@ describe('moving a subscription', () => {
     expect(await found.findByTestId('orgprogram.no-device')).toHaveTextContent('No platform device');
   });
 
-  it('names the ones that do not open here after the move of a login, until the user closes that', async () => {
+  it.each([
+    ['claude', SEAT, 'Claude', 'no_address', 'names no address', [MINE]],
+    ['openai', MINE, 'ChatGPT', 'decrypt_failed', 'ChatGPT', [SEAT]],
+  ] as const)('names what a move of %s was not compared with, until the user closes that', async (...given) => {
+    const [provider, moving, shown, code, words, left] = given;
     const w = await page({}, undefined, async (world) => {
       await fill(world);
-      await world.put(P3, programBody(), { program: true, key: world.t.credKey });
+      if (provider === 'openai') await world.put(P3, programBody(), { program: true, key: world.t.credKey });
+      else await world.put(P3, body({ email: null }));
     });
-    const found = await act(MINE, 'move');
+    const found = await act(moving, 'move');
     fireEvent.click(found.getByTestId('submove.yes'));
     const note = await screen.findByTestId('submove.not-compared');
     expect(note).toHaveTextContent('The subscription was moved.');
     expect(within(note).getByTitle(P3)).toBeVisible();
-    expect(within(note).getByRole('listitem')).toHaveAttribute('data-code', 'decrypt_failed');
-    expect(w.owner(MINE)).toBe('org');
-    expect(rows('submanage.list')).toContain(MINE);
+    expect(within(note).getByRole('listitem')).toHaveAttribute('data-code', code);
+    expect(within(note).getByRole('listitem')).toHaveTextContent(words);
+    expect(within(note).getByTestId('submove.not-compared.provider')).toHaveTextContent(shown);
+    expect(w.owner(moving)).toBe('org');
+    expect(rows('submanage.list')).toContain(moving);
     fireEvent.click(screen.getByTestId('submove.close'));
-    await waitFor(() => expect(rows('submanage.list')).toEqual([SEAT]));
+    await waitFor(() => expect(rows('submanage.list')).toEqual(left));
     expect(screen.queryByTestId('submove')).toBeNull();
   });
 });

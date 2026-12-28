@@ -13,9 +13,10 @@
 // - A login of the second provider whose access token is renewed within the next minutes does not move (`renewal_due`):
 //   the provider rotates the refresh token with every renewal, and one written to the former owner after the move would
 //   leave the moved record with a dead one. A newer version stored before the write is opened and sealed again, once.
-// - One account, one record: a login of the second provider whose account the organization already holds is refused
-//   before any job (`same_account`), since both would share one quota. The organization's records that do not open here
-//   cannot be compared: the move goes on and names them (`NotCompared`).
+// - One account, one record: a login of either provider whose account the organization already holds is refused before
+//   any job (`same_account`), since both would share one quota. The organization's records of the provider that do not
+//   open here cannot be compared, nor two logins of which one names no address: the move goes on and names them
+//   (`NotCompared`).
 // - A move whose answer was lost, or that ended before its write, leaves the job's item pending. The same move started
 //   again finds it (`409 conflict` `duplicate` with its `transfer_id`) and goes on with exactly that job when the user
 //   started it in the same direction; any other pending move is `transfer_pending`.
@@ -97,13 +98,13 @@ function checkRenewal(context: RequestsContext, move: Move, login: OpenedLogin):
   if (context.now() >= expiry - RENEW_BEFORE_MS - MOVE_MARGIN_MS) throw new RequestError('renewal_due');
 }
 
-/** `same_account` when the organization already holds a login of the account (module comment); else its records that do
- *  not open here, so were not compared. */
-async function checkAccount(context: RequestsContext, org: string, login: OpenedLogin): Promise<NotCompared[]> {
-  const ours = accountOf(login.body);
-  if (ours.email === null) return [];
+/** `same_account` when the organization already holds a login of the account (module comment); else its records of the
+ *  provider that were not compared. */
+async function checkAccount(context: RequestsContext, move: Move, login: OpenedLogin): Promise<NotCompared[]> {
+  const { org, provider } = move;
+  const ours = accountOf(login.body, provider);
   const answer = await orgList(context, org);
-  const rows = isRecord(answer) ? orgRows(answer).filter((row) => row.provider === 'openai') : [];
+  const rows = isRecord(answer) ? orgRows(answer).filter((row) => row.provider === provider) : [];
   if (rows.length === 0) return [];
   const keys = await orgKeys(context, org);
   const notCompared: NotCompared[] = [];
@@ -111,12 +112,13 @@ async function checkAccount(context: RequestsContext, org: string, login: Opened
     let theirs;
     try {
       const held = { owner_id: org, record: row.record };
-      theirs = accountOf((await openSubscription(context, row.id, held, keys, org)).body);
+      theirs = accountOf((await openSubscription(context, row.id, held, keys, org)).body, provider);
     } catch (error) {
-      notCompared.push({ id: row.id, code: requestErrorCode(error) });
+      notCompared.push({ id: row.id, provider, code: requestErrorCode(error) });
       continue;
     }
-    if (sameAccount(ours, theirs)) throw new RequestError('same_account');
+    if (ours.email === null || theirs.email === null) notCompared.push({ id: row.id, provider, code: 'no_address' });
+    else if (sameAccount(ours, theirs)) throw new RequestError('same_account');
   }
   return notCompared;
 }
@@ -240,7 +242,7 @@ async function run(context: RequestsContext, move: Move, login: OpenedLogin): Pr
 }
 
 /** Moves a subscription of the user to the organization (module comment). The answer names the organization's records
- *  the login was not compared with. */
+ *  of its provider the login was not compared with. */
 export async function moveToOrg(
   context: RequestsContext,
   org: string,
@@ -249,7 +251,7 @@ export async function moveToOrg(
   const move = moveOf(context, org, target.provider, 'to_org');
   const login = await open(context, move, target.id);
   checkRenewal(context, move, login);
-  const notCompared = target.provider === 'openai' ? await checkAccount(context, org, login) : [];
+  const notCompared = await checkAccount(context, move, login);
   await run(context, move, login);
   return notCompared;
 }

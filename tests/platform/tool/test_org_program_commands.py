@@ -363,10 +363,13 @@ def test_a_move_names_the_records_it_was_not_compared_with(routes: Routes) -> No
     _own(routes, "mine@example.com")
     moved = _run(found, *argv)
     assert (moved["moved"][0]["state"], moved["not_compared"]) == ("done", [skipped])
-    # a login that names no address can be compared with none, so no record stands out
+    # a login that names no address can be compared with none, so every one is named
     routes.hub.own_program = _own_program(found, _body(None))
     [planned] = _run(found, *argv, "--dry-run")["subscriptions"]
-    assert "not_compared" not in planned
+    unknown = {item["id"]: item["unverifiable"] for item in planned["not_compared"]}
+    moved_one = moved["moved"][0]["id"]
+    assert unknown == {held: "no_address", moved_one: "no_address", skipped["id"]: "author_not_writer"}
+    assert "same_account_as" not in planned
 
 
 def test_without_the_organizations_key_no_record_is_compared_and_each_is_named(routes: Routes) -> None:

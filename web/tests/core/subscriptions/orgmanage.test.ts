@@ -186,7 +186,12 @@ describe('two logins of one account', () => {
     // the members of a team share its account, each with a quota of their own
     expect(sameAccount(of('a@example.com', 'one'), of('b@example.com', 'one'))).toBe(false);
     expect(sameAccount(of(undefined, 'one'), of(undefined, 'one'))).toBe(false);
-    expect(accountOf(null)).toEqual({ email: null, account: null });
+    // a login of the first provider names no account and its token no address: the stored address alone tells
+    const first = { token: 't', email: 'Team@example.com', account_id: 'one' };
+    expect(accountOf(first, 'claude')).toEqual({ email: 'team@example.com', account: null });
+    for (const provider of ['claude', 'openai'] as const)
+      for (const nothing of [null, {}, { email: null }])
+        expect(accountOf(nothing, provider)).toEqual({ email: null, account: null });
   });
 });
 
@@ -380,7 +385,7 @@ describe('a login that ended', () => {
     expect(await refuseSameAccount(w.t.context, w.t.org, P2)).toEqual(STAYS);
     // this one is of the same account, which nobody can tell here
     await w.put(P3, programBody({ email: 'two@example.com' }), { program: true, key: Secret.random(), ts: EARLIER });
-    const unknown = { refused: null, notCompared: [{ id: P3, code: 'decrypt_failed' }] };
+    const unknown = { refused: null, notCompared: [{ id: P3, provider: 'openai', code: 'decrypt_failed' }] };
     expect(await refuseSameAccount(w.t.context, w.t.org, P2)).toEqual(unknown);
     expect(w.hub.rows.size).toBe(3);
   });
@@ -390,7 +395,7 @@ describe('a login that ended', () => {
     await w.put(P2, programBody({ email: 'two@example.com' }), { program: true, key: Secret.random() });
     await expect(refuseSameAccount(w.t.context, w.t.org, P2)).rejects.toMatchObject({ code: 'decrypt_failed' });
     // its own record is not in the list (removed meanwhile): the one that does not open here is still named
-    const unknown = { refused: null, notCompared: [{ id: P2, code: 'decrypt_failed' }] };
+    const unknown = { refused: null, notCompared: [{ id: P2, provider: 'openai', code: 'decrypt_failed' }] };
     for (const id of [P1, null]) expect(await refuseSameAccount(w.t.context, w.t.org, id)).toEqual(unknown);
     expect(w.hub.rows.size).toBe(1);
     for (const answer of [null, { subscriptions: 'x' }]) {

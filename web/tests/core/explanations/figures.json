@@ -229,6 +229,7 @@
     "subscription-login.own-mailbox.access": "consent",
     "subscription-login.refusal.first_program_full": "error",
     "subscription-login.refusal.in_use": "error",
+    "subscription-login.refusal.no_address": "error",
     "subscription-login.refusal.not_moved_by_you": "error",
     "subscription-login.refusal.org_key_missing": "error",
     "subscription-login.refusal.org_readers_unknown": "error",

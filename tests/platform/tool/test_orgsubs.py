@@ -362,16 +362,19 @@ class Account:
         if hasattr(self, "rotated") and self.hub.org_epoch >= 1:
             self.ok[self.hub.org_epoch] = self.rotated
 
-    def own(self, email: str, kind: str = "claude_subscription", **words: Any) -> str:
-        """An own further subscription of `kind` with `email` (of the first program with its own mailbox), sealed under
-        the user's `CK`."""
+    def own(self, email: str | None, kind: str = "claude_subscription", **words: Any) -> str:
+        """An own further subscription of `kind` with `email` (None: its record names no address; of the first program
+        with its own mailbox), sealed under the user's `CK`."""
         rid = uuid7()
-        body: Json = {"email": email, "kind": "oauth_login", "name": email.split("@", maxsplit=1)[0], "token": "t"}
+        address = email or "none@example.com"
+        body: Json = {"email": email, "kind": "oauth_login", "name": address.split("@", maxsplit=1)[0], "token": "t"}
         if kind == KIND:
-            box = {"imap_host": "h", "imap_port": 993, "imap_user": "u", "imap_password": "p", "email": email}
+            box = {"imap_host": "h", "imap_port": 993, "imap_user": "u", "imap_password": "p", "email": address}
             body["mailbox"] = box
         else:
             body["account_id"] = "acc"
+            if email is None:
+                del body["email"]  # the second program's contract knows no null here
         body.update(words)
         fields = new_header(id=rid, owner=self.user_id, kind=kind, version=1, epoch=1, author=self.actor, ts=TS)
         record = seal_credential(self.ck[1], fields, body_json(body), self.signer.sig)
@@ -465,6 +468,60 @@ def test_one_subscription_moves_by_its_id_and_back(account: Account) -> None:
     assert set(account.hub.program) == {rid}
     orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
     assert account.hub.program == {}
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM])
+def test_one_subscription_of_an_account_the_organization_holds_is_refused_by_its_id(
+    account: Account, kind: str
+) -> None:
+    """One account, one record (ADR-1882 point 8) for `transfer --id`, alike for both providers: the dry run names the
+    organization's subscription, the move is refused before any job, and what could not be compared - a record that does
+    not open here, or a login without an address on either side - is named and never keeps the subscription back."""
+    if account.hub.older and kind == PROGRAM:
+        return  # a hub before the one list names no further record of the second provider
+    _with_key(account)
+    provider = "claude" if kind == KIND else "openai"
+
+    def run(rid: str, **changed: Any) -> Json:
+        return dict(orgsubs.transfer(account, _one_args(account, rid, **changed), None))  # type: ignore[arg-type]
+
+    def unknown(rid: str, code: str) -> Json:
+        return {"id": rid, "provider": provider, "unverifiable": code}
+
+    held, twin = account.own("held@example.com", kind), account.own("Held@Example.com", kind)
+    if kind == PROGRAM:
+        account.hub.own_program = _own_program(account, _login())  # the primary one, which stays
+    assert "not_compared" not in run(held)
+    jobs = set(account.hub.jobs)
+    [planned] = run(twin, dry_run=True)["subscriptions"]
+    assert (planned["same_account_as"], "not_compared" in planned) == (held, False)
+    with pytest.raises(PlatformError) as refused:
+        run(twin)
+    fields = refused.value.fields
+    assert (refused.value.code, fields["reason"], fields["subscription_id"]) == (
+        "invalid_argument",
+        "same_account",
+        held,
+    )
+    assert (set(account.hub.jobs), twin in _own_ids(account)) == (jobs, True)
+    # without an address the account is unknown: not compared, never a duplicate, never refused
+    nameless = account.own(None, kind)
+    [planned] = run(nameless, dry_run=True)["subscriptions"]
+    assert ("same_account_as" in planned, planned["not_compared"]) == (False, [unknown(held, "no_address")])
+    moved = run(nameless)
+    assert (moved["moved"][0]["state"], moved["not_compared"]) == ("done", [unknown(held, "no_address")])
+    new = account.own("new@example.com", kind)
+    assert run(new, dry_run=True)["subscriptions"][0]["not_compared"] == [unknown(nameless, "no_address")]
+    by_domain = orgsubs.transfer(account, _domain_args(account, dry_run=True), None)  # type: ignore[arg-type]
+    assert by_domain["not_compared"] == [unknown(nameless, "no_address")]
+    # nor is one whose record does not open here compared; a failure of the job names it as well
+    account.ok = {1: secrets.token_bytes(32)}
+    account.hub.fail_item = new
+    with pytest.raises(PlatformError) as stopped:
+        run(new)
+    named = {item["id"]: item["unverifiable"] for item in cast(Any, stopped.value.fields["not_compared"])}
+    assert named == dict.fromkeys((held, nameless), "decrypt_failed")
+    assert stopped.value.fields["transfer_id"] in set(account.hub.jobs) - jobs
 
 
 @pytest.mark.parametrize("known", [True, False])
@@ -1374,7 +1431,11 @@ def test_a_further_login_of_the_second_provider_moves_by_its_id_and_its_domain(a
         return
     assert planned["subscriptions"] == [
         {"id": ids[0], "provider": "openai", "name": None, "email": "one@example.com"},
-        {"id": ids[1], "provider": "openai", "name": None, "email": "two@example.com"},
+        # its token names no address, so the stored one decided that it is not of the first one's account
+        {
+            **{"id": ids[1], "provider": "openai", "name": None, "email": "two@example.com"},
+            "address_fallback": "token_unreadable",
+        },
     ]
     moved = orgsubs.transfer(account, _one_args(account, ids[0]), None)  # type: ignore[arg-type]
     assert [(item["id"], item["state"]) for item in moved["moved"]] == [(ids[0], "done")]
@@ -1383,6 +1444,93 @@ def test_a_further_login_of_the_second_provider_moves_by_its_id_and_its_domain(a
     assert [(item["id"], item["state"]) for item in rest["moved"]] == [(ids[1], "done")]
     assert (set(account.hub.program), account.hub.further) == (set(ids), {})
     assert _held(account) is not None
+
+
+def _domain_args(account: Account, *, dry_run: bool = False) -> SimpleNamespace:
+    return SimpleNamespace(org=account.org, domain="example.com", dry_run=dry_run, job=None, back=False)
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM])
+def test_a_transfer_by_domain_leaves_out_a_second_login_of_an_account(account: Account, kind: str) -> None:
+    """One account, one record (ADR-1882 point 8), for both providers: every match is compared before any job, with the
+    organization's subscriptions and with the matches before it, ignoring case; the duplicates stay the user's and are
+    named, the others move. A login of the other provider with the same address is of no account of this one."""
+    if account.hub.older and kind == PROGRAM:
+        return  # a hub before the one list names no further record of the second provider
+    _with_key(account)
+    held = account.own("held@example.com", kind)
+    assert orgsubs.transfer(account, _one_args(account, held), None)["moved"][0]["state"] == "done"  # type: ignore[arg-type]
+    again = account.own("Held@Example.com", kind)
+    first, twin = account.own("new@example.com", kind), account.own("NEW@example.com", kind)
+    other = None if account.hub.older else account.own("held@example.com", PROGRAM if kind == KIND else KIND)
+    jobs = set(account.hub.jobs)
+    planned = orgsubs.transfer(account, _domain_args(account, dry_run=True), None)  # type: ignore[arg-type]
+    same = {item["id"]: item.get("same_account_as") for item in planned["subscriptions"]}
+    expected = {again: held, first: None, twin: first, **({} if other is None else {other: None})}
+    assert (same, set(account.hub.jobs)) == (expected, jobs)
+    assert "not_compared" not in planned
+    moved = orgsubs.transfer(account, _domain_args(account), None)  # type: ignore[arg-type]
+    assert {item["id"]: item["state"] for item in moved["moved"]} == {
+        rid: "done" for rid, named in expected.items() if named is None
+    }
+    assert {item["id"]: (item["reason"], item["same_account_as"]) for item in moved["left_out"]} == {
+        again: ("same_account", held),
+        twin: ("same_account", first),
+    }
+    assert _own_ids(account) == {again, twin}
+    # nothing is left to move: no job, the entries say why
+    jobs = set(account.hub.jobs)
+    nothing = orgsubs.transfer(account, _domain_args(account), None)  # type: ignore[arg-type]
+    assert {item["id"]: item["same_account_as"] for item in nothing["subscriptions"]} == {again: held, twin: first}
+    assert set(account.hub.jobs) == jobs
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM])
+def test_a_transfer_by_domain_names_what_it_could_not_compare(account: Account, kind: str) -> None:
+    """A record of the organization that does not open here may be of the same account: the dry run, the answer and a
+    failure of the job name it with its provider and code, and the match moves."""
+    if account.hub.older and kind == PROGRAM:
+        return
+    _with_key(account)
+    held = account.own("held@example.com", kind)
+    orgsubs.transfer(account, _one_args(account, held), None)  # type: ignore[arg-type]
+    account.ok = {1: secrets.token_bytes(32)}  # the organization's record no longer opens with the held key
+    rid = account.own("held@example.com", kind)
+    provider = "claude" if kind == KIND else "openai"
+    skipped = [{"id": held, "provider": provider, "unverifiable": "decrypt_failed"}]
+    planned = orgsubs.transfer(account, _domain_args(account, dry_run=True), None)  # type: ignore[arg-type]
+    assert planned["not_compared"] == skipped
+    assert "same_account_as" not in planned["subscriptions"][0]
+    account.hub.fail_item = rid
+    with pytest.raises(PlatformError) as stopped:
+        orgsubs.transfer(account, _domain_args(account), None)  # type: ignore[arg-type]
+    assert stopped.value.fields["not_compared"] == skipped
+    job = next(made for made, found in account.hub.jobs.items() if found["items"][0]["state"] == "pending")
+    resumed = orgsubs.transfer(account, _resume_args(account, job), None)  # type: ignore[arg-type]
+    assert [(item["id"], item["state"]) for item in resumed["moved"]] == [(rid, "done")]
+
+
+def test_a_transfer_by_domain_leaves_out_a_login_whose_renewal_is_due(account: Account) -> None:
+    """Only a login of the second provider is renewed with a new refresh token: a match whose renewal is due stays with
+    the time after which it moves, instead of stopping the job, and the others move."""
+    if account.hub.older:
+        return
+    _with_key(account)
+    soon = _expiry(orgsubs.RENEW_BEFORE_S + 60)
+    due = account.own("due@example.com", PROGRAM, expires_at=soon)
+    ready = account.own("ready@example.com", PROGRAM, expires_at=_expiry(6 * 3600))
+    first = account.own("first@example.com", expires_at=soon)
+    planned = orgsubs.transfer(account, _domain_args(account, dry_run=True), None)  # type: ignore[arg-type]
+    assert {item["id"]: item.get("renewal_due") for item in planned["subscriptions"]} == {
+        due: True,
+        ready: None,
+        first: None,
+    }
+    moved = orgsubs.transfer(account, _domain_args(account), None)  # type: ignore[arg-type]
+    assert {item["id"]: item["state"] for item in moved["moved"]} == {ready: "done", first: "done"}
+    [left] = moved["left_out"]
+    assert (left["id"], left["reason"], isinstance(left["retry_after"], str)) == (due, "renewal_due", True)
+    assert _own_ids(account) == {due}
 
 
 def _started(account: Account, body: Json | None = None) -> tuple[str, str]:

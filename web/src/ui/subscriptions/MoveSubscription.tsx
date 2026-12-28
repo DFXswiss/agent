@@ -2,8 +2,8 @@
 // an organization" for an own one (`MoveToOrg`: which organization, what changes, then the move) and "Move back to me"
 // for one of an organization the user moved there (`MoveBack`). Both ask first: a move changes who manages and uses the
 // subscription. A move that ended half-way is started again with the same button, which goes on with it.
-// A login of the second provider that could not be compared with some of the organization's records names them after
-// the move (`NotComparedNote`), until the user closes that.
+// A login that could not be compared with some of the organization's records of its provider names them after the move
+// (`NotComparedNote`), until the user closes that.
 import { type ReactNode, useCallback, useState } from 'react';
 import type { Subscription } from '../../core/credentials/subscriptions';
 import type { NotCompared } from '../../core/subscriptions/orgmanage';
