@@ -85,6 +85,7 @@ from .plan import (
     RECORDS,
     RECORDS_WRITES,
     TIME_LIMIT,
+    TRY,
     Done,
     Intent,
     hub_starts,
@@ -98,7 +99,7 @@ ENDED_WINDOW = timedelta(hours=1)
 """How long after its close a pull request is still planned, so its runs are cancelled once."""
 KEYS_LIMIT = 500
 """The most keys `read_done` reads for one pull request, its newest: a head gets a few dozen intents at most, and one
-with more keeps its newest statuses and transitions."""
+with more keeps its newest statuses and transitions, and as many of its newest starts of light checks (`_STARTS`)."""
 SHADOW = "shadow"
 """The mode of an intent that stays a record (ADR-1661 step 2)."""
 LIVE = "live"
@@ -192,6 +193,11 @@ its outcome but `UNSENT`, which says that nothing left the hub), or while it has
 one never holds. A status that does not hold is not what its head carries. Then its mode, whether it provably never left
 the hub (`UNSENT`), whether it may have reached GitHub and may be repeated (`AGAIN`, `_lost_again`), whether GitHub's
 rate limit refused it (`LIMITED`, `_lost_limited`), and last whether it ended `stale` (`_outdated`)."""
+_STARTS = _DONE.replace(
+    " ORDER BY i.recorded_at DESC", " AND i.kind IN ('ci_dispatch', 'ci_recover') ORDER BY i.recorded_at DESC"
+)
+"""`_DONE` of the starts of the light checks alone, read as well once a head has more intents than `KEYS_LIMIT`: a start
+the planner no longer saw would be planned under its old key, which the unique key refuses for ever."""
 _RECORD = (
     "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (org_id, key) DO NOTHING"
@@ -406,6 +412,9 @@ def read_done(
     # the newest `KEYS_LIMIT` rows, read newest first and taken oldest first, so a head with more intents never loses
     # its newest statuses and transitions
     rows = connection.execute(_DONE, params).fetchall()[::-1]
+    if len(rows) == KEYS_LIMIT:  # the starts beyond them are all older
+        seen = {row[0] for row in rows}
+        rows = [row for row in connection.execute(_STARTS, params).fetchall()[::-1] if row[0] not in seen] + rows
     rows = [(*row[:8], True, *row[9:]) if _outdated(row) else row for row in rows]
     limited = _lost_limited(rows)
     again = frozenset(limited) | (_lost_again(rows) if live else frozenset())
@@ -451,6 +460,7 @@ def read_done(
         lost=frozenset(str(row[0]) for row in rows if (live or _marked(row)) and not row[6]),
         unsent=frozenset(str(row[0]) for row in rows if (live or _marked(row)) and row[8]),
         rate_refused=frozenset(limited),
+        tried=tuple(sorted({int(row[3][TRY]) for row in rows if TRY in row[3]})),
         waits=_waits(rows if live else [row for row in rows if _marked(row)], again, limited),
         # unsent, outdated or expired: GitHub has none of them; a repeated one (`again`) may have reached it
         status_unsent=sum(1 for row in statuses if live and not row[6] and str(row[0]) not in again),

@@ -127,6 +127,17 @@ def test_a_strict_expected_failure_is_a_result(repository: Repository, value: st
     assert {name: run.result for name, run in rows(repository).items()} == {ONE: result}
 
 
+def test_an_expected_failure_that_never_starts_is_no_result(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`run=False` leaves the test out, whatever its code does: the run has no result and its row stays."""
+    never = "@pytest.mark.xfail(run=False, reason='later')\ndef test_later(): assert 0\n"
+    repository.write("tests/test_a.py", TESTS + never)
+    call(repository, "run", ONE)
+    assert rows(repository) == {}
+    assert "tests/test_a.py::test_later is missing or skipped" in "".join(capfd.readouterr())
+
+
 def test_every_test_passed_and_the_command_failed_is_a_failure(
     repository: Repository, monkeypatch: pytest.MonkeyPatch
 ) -> None:

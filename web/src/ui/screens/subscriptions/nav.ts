@@ -15,7 +15,7 @@ export const nav: NavEntry[] = [
     to: '/subscriptions',
     // also on its full lists and on the page "Refusals and limits" of one subscription (the other pages of the category
     // lie below `/subscriptions` as well, so not `nested`)
-    also: ['/subscriptions/all', '/subscriptions/orgs', '/subscriptions/limits/:subscription'],
+    also: ['/subscriptions/all', '/subscriptions/orgs', '/subscriptions/paused', '/subscriptions/limits/:subscription'],
     labelKey: 'shell.tab.subscriptions',
     category: 'ai',
     hidden: signedOut,
@@ -24,7 +24,7 @@ export const nav: NavEntry[] = [
     id: 'subscriptions-usage',
     order: 18,
     to: '/subscriptions/usage',
-    // also on its full list and on the page of one subscription (`/subscriptions/usage/all`, `…/:subscription`)
+    // also on its full lists and on the page of one subscription (`/subscriptions/usage/all`, `…/:subscription`)
     nested: true,
     labelKey: 'shell.tab.usage',
     category: 'ai',

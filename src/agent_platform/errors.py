@@ -441,13 +441,16 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "never `hosted`, the hosted orchestrator's."
     ),
     ("hub_refused", "first_program_full"): (
-        "The new owner already holds the most further Claude subscriptions; nothing was stored. Remove one "
-        "(`agent-platform subscriptions remove --id <subscription_id>`), then run the command again."
+        "The owner of the new subscription, you or the organization, already holds the most further Claude "
+        "subscriptions; nothing was stored. Remove one (`agent-platform subscriptions list` lists yours, "
+        "`agent-platform subscriptions org --org <org_id>` the organization's, `agent-platform subscriptions "
+        "remove --id <subscription_id>` removes it), then run the command again."
     ),
     ("hub_refused", "second_program_full"): (
-        "The organization already holds the most further ChatGPT subscriptions; nothing was stored. Remove one "
-        "(`agent-platform subscriptions org --org <org_id>` lists them, `agent-platform subscriptions "
-        "remove --id <subscription_id>`), then run the command again."
+        "The owner of the new subscription, you or the organization, already holds the most further ChatGPT "
+        "subscriptions; nothing was stored. Remove one (`agent-platform subscriptions list` lists yours, "
+        "`agent-platform subscriptions org --org <org_id>` the organization's, `agent-platform subscriptions "
+        "remove --id <subscription_id>` removes it), then run the command again."
     ),
     ("hub_refused", "program_exists"): (
         "The new owner already holds a ChatGPT subscription login, so nothing was moved. An organization "
@@ -461,9 +464,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "`agent-platform subscriptions org --org <org_id>` lists what the organization holds."
     ),
     ("hub_refused", "program_further_off"): (
-        "The hub does not take a login for this subscription: it was removed, or a further ChatGPT subscription is "
-        "not possible here yet (`org_program_subscriptions` is off, which the platform switches per "
-        "environment). Nothing was sent; `agent-platform subscriptions org --org <org_id>` lists the ones there are."
+        "The hub does not take a login for this subscription: it was removed, or it is a further ChatGPT "
+        "subscription of an organization, which is not possible here yet (`org_program_subscriptions` is off, which "
+        "the platform switches per environment). Nothing was sent; `agent-platform subscriptions list` lists yours, "
+        "`agent-platform subscriptions org --org <org_id>` the organization's."
     ),
     ("hub_refused", "program_device_outdated"): (
         "The device's runner keeps only one ChatGPT subscription per owner, so nothing was sent "

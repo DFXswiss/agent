@@ -197,7 +197,7 @@ export function AddSeveral({
   const valid = entries.every((entry) => entry !== null);
   const change = (key: number, next: Partial<Row>) =>
     setRows(rows.map((row) => (row.key === key ? { ...row, ...next } : row)));
-  // the list is read again after finished rows at most once per `RELOAD_MS` (a batch of 200 would read it 200 times);
+  // the list is read again after finished rows at most once per `RELOAD_MS` (a batch of ten would read it ten times);
   // closing the dialog reads it at once when a read is due, and starts no further login of the batch
   const mounted = useRef(false);
   const reload = useRef<{ timer: ReturnType<typeof setTimeout>; run: () => void } | null>(null);
@@ -338,6 +338,7 @@ export function AddSeveral({
             type="button"
             className={BUTTON}
             disabled={rows.length >= MAX_BATCH}
+            aria-describedby={rows.length >= MAX_BATCH ? 'subbatch-most' : undefined}
             onClick={() =>
               setRows([...rows, emptyRow(Math.max(...rows.map((row) => row.key)) + 1, rows.at(-1)?.program ?? chosen)])
             }
@@ -345,6 +346,11 @@ export function AddSeveral({
           >
             {t('subscription-login.batch.add-row')}
           </button>
+          {rows.length >= MAX_BATCH && (
+            <p id="subbatch-most" className="text-sm text-gray-600" role="status" data-testid="subbatch.most">
+              {t('subscription-login.batch.most', { max: MAX_BATCH })}
+            </p>
+          )}
           <OrgChoice id="subbatch.orgs" value={orgs} onChange={setOrgs} />
           <button type="submit" className={PRIMARY} disabled={!valid} data-testid="subbatch.start">
             {t('subscription-login.batch.start')}

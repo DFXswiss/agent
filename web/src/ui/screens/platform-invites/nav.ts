@@ -15,6 +15,7 @@ export const nav: NavEntry[] = [
     to: '/platform/invites',
     labelKey: 'platform-invitesnav.link',
     category: 'platform',
+    nested: true,
     hidden: invitesHidden,
   },
 ];

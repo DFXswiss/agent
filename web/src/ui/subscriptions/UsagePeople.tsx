@@ -5,15 +5,18 @@
 // (ADR-896), the total) and one person as a row (`PersonRow`): name, tokens in total, the share of the tokens as a bar
 // and the estimated share of the quota (always marked as estimated; the provider measures per subscription only).
 // Detail only on request: the tokens by kind (input, output, cache read, cache write, total) and the number of
-// sessions behind one disclosure, the person's sessions behind another (ADR-103 section 5) – the latest use first in
-// the shared windowed list, which shows the rest on request (the hub lists at most 500 per person and says when it cut
-// the list): the task's title where the user reads its workgroup (selected and loaded once per opened list), else what
-// the user may know of it, the last and the first use, tokens and requests; the session's ID behind the copy control.
+// sessions behind one disclosure, the person's sessions behind another (ADR-103 section 5) – the ten with the latest
+// use, and with more of them the link with the hub's number to their list page
+// (`/subscriptions/usage/:subscription/people/:person`, `SubscriptionUsageScreen.tsx`), which lists what the hub names
+// (at most 500 per person; it says when it cut the list). A session is the task's title where the user reads its
+// workgroup (selected and loaded once per list), else what the user may know of it, the last and the first use, tokens
+// and requests; the session's ID behind the copy control.
 import { useEffect, useMemo } from 'react';
 import '../../core/i18n/lazy/pulls';
 import { exactTime } from '../../core/calm/time';
 import { formatNumber, localTimeZone } from '../../core/i18n';
 import { formatPercent } from '../../core/monitoring/units';
+import { PREVIEW } from '../../core/org/pages';
 import type { Selector } from '../../core/store';
 import {
   formatTokens,
@@ -28,20 +31,17 @@ import { titles as titlesOfTasks, type TitleTarget } from '../../core/tasks/list
 import { keyedTitle } from '../../core/work/label';
 import { Disclosure } from '../calm/Disclosure';
 import { NameWithId } from '../calm/NameWithId';
+import { Overview, OverviewList } from '../calm/Overview';
 import { TimeLabel } from '../calm/TimeLabel';
 import { UsageBar } from '../calm/UsageBar';
 import { cachedSelector } from '../hooks/cachedSelector';
 import { useStore } from '../hooks/useStore';
-import { type RowProps, WindowedList } from '../lists/WindowedList';
+import type { RowProps } from '../lists/WindowedList';
 import { useAppEnv } from '../shell/context';
 import { useWorkTasksOf } from '../work/hooks';
 import { useTexts } from './texts';
 import { BAR_TONE } from './UsageParts';
 import '../../core/i18n/lazy/subusage';
-
-/** The sessions of a person shown at first and added per move, and the most rendered. */
-export const SESSIONS_PAGE = 10;
-export const SESSIONS_MAX_ROWS = 100;
 
 type Tokens = Pick<UsageFigures, 'inputTokens' | 'outputTokens' | 'cacheReadTokens' | 'cacheWriteTokens' | 'tokens'>;
 
@@ -174,6 +174,8 @@ export function UsageFacts({
 
 /** One person of the page's list. */
 export interface PersonItem {
+  /** The address of the list page of the person's sessions. */
+  readonly sessionsTo: string;
   readonly person: PersonUsage;
   readonly name: string;
 }
@@ -188,6 +190,7 @@ export const personAttributes = (item: PersonItem) => ({
 /** Task ID → the title of every readable task of a list of sessions. */
 type Titles = ReadonlyMap<string, Title>;
 const MISSING: Title = { status: 'missing' };
+const NO_SESSIONS: readonly SessionUse[] = [];
 
 /** The tasks of `sessions` the user reads, each once (their titles are selected and loaded per list). */
 export function titlesOf(sessions: readonly SessionUse[]): TitleTarget[] {
@@ -238,21 +241,22 @@ function taskText(t: ReturnType<typeof useTexts>['t'], use: SessionUse, titles: 
 }
 
 /** One session of the opened list: its use and the text of its task. */
-interface SessionItem {
+export interface SessionItem {
   readonly use: SessionUse;
   readonly task: string;
   readonly user: string;
 }
 
-const sessionKey = (item: SessionItem): string => item.use.sessionId;
-const sameSession = (a: SessionItem, b: SessionItem): boolean => a.use === b.use && a.task === b.task;
-const sessionAttributes = (item: SessionItem) => ({
+export const sessionKey = (item: SessionItem): string => item.use.sessionId;
+export const sameSession = (a: SessionItem, b: SessionItem): boolean => a.use === b.use && a.task === b.task;
+export const sessionText = (item: SessionItem): string => item.task;
+export const sessionAttributes = (item: SessionItem) => ({
   'data-testid': 'subusage.session',
   'data-session': item.use.sessionId,
   'data-user': item.user,
 });
 
-function SessionRow({ item }: RowProps<SessionItem>) {
+export function SessionRow({ item }: RowProps<SessionItem>) {
   const { t, locale } = useTexts();
   const { use } = item;
   return (
@@ -281,12 +285,12 @@ function SessionRow({ item }: RowProps<SessionItem>) {
   );
 }
 
-/** The sessions of one person, built only while their disclosure is open: the titles of their tasks are selected and
- *  loaded once for the list. */
-function PersonSessions({ person }: { readonly person: PersonUsage }) {
+/** The sessions of one person as rows: the titles of their tasks are selected and loaded once for the list. */
+export function useSessionItems(person: PersonUsage | null): readonly SessionItem[] {
   const { app } = useAppEnv();
   const { t } = useTexts();
-  const targets = useMemo(() => titlesOf(person.bySession), [person.bySession]);
+  const sessions = person?.bySession ?? NO_SESSIONS;
+  const targets = useMemo(() => titlesOf(sessions), [sessions]);
   const titles = useStore(
     useMemo(() => titlesSelector(targets), [targets]),
     app.store,
@@ -297,34 +301,31 @@ function PersonSessions({ person }: { readonly person: PersonUsage }) {
   // a session's task is named by its key while work management is on (ADR-906 section 2; WM-06): the names and the
   // rows of its tasks, also of a task no list has loaded
   useWorkTasksOf(useMemo(() => targets.map((target) => ({ org: target.org_id, task: target.task_id })), [targets]));
-  const items = useMemo(
-    () => person.bySession.map((use): SessionItem => ({ use, task: taskText(t, use, titles), user: person.userId })),
-    [person, titles, t],
+  const user = person?.userId ?? '';
+  return useMemo(
+    () => sessions.map((use): SessionItem => ({ use, task: taskText(t, use, titles), user })),
+    [sessions, user, titles, t],
   );
+}
+
+/** The latest sessions of one person, built only while their disclosure is open. */
+function PersonSessions({ person, allTo }: { readonly person: PersonUsage; readonly allTo: string }) {
+  const { t } = useTexts();
+  // a hub before `by_session` lists more than the ten asked for
+  const latest = useMemo(() => ({ ...person, bySession: person.bySession.slice(0, PREVIEW) }), [person]);
+  const items = useSessionItems(latest);
   return (
-    <div className="flex min-w-0 flex-col gap-2" data-testid="subusage.sessions" data-user={person.userId}>
-      <WindowedList
-        listId="subscriptions.usage.sessions"
-        items={items}
-        getKey={sessionKey}
-        Row={SessionRow}
-        same={sameSession}
-        newest="start"
-        size={SESSIONS_PAGE}
-        page={SESSIONS_PAGE}
-        maxRows={SESSIONS_MAX_ROWS}
-        byHand
-        testId="subusage.sessions.rows"
-        className="flex min-w-0 flex-col divide-y divide-gray-100"
-        rowClassName="min-w-0 py-2"
-        rowAttributes={sessionAttributes}
-      />
-      {/* the hub cuts after 500 sessions: the figures of the person cover all of them */}
-      {person.bySessionTruncated && (
-        <p className="text-sm text-gray-700" data-testid="subusage.session.cut">
-          {t('subusage.session.cut')}
-        </p>
-      )}
+    <div className="min-w-0" data-testid="subusage.sessions" data-user={person.userId}>
+      <Overview total={person.sessions} allTo={allTo} testId="subusage.sessions.first">
+        <OverviewList<SessionItem>
+          items={items}
+          getKey={sessionKey}
+          Row={SessionRow}
+          label={t('subusage.sessions')}
+          rowAttributes={sessionAttributes}
+          testId="subusage.sessions.rows"
+        />
+      </Overview>
     </div>
   );
 }
@@ -332,7 +333,7 @@ function PersonSessions({ person }: { readonly person: PersonUsage }) {
 /** The row of one person (module comment). */
 export function PersonRow({ item }: RowProps<PersonItem>) {
   const { t, locale } = useTexts();
-  const { person, name } = item;
+  const { person, name, sessionsTo } = item;
   return (
     <div className="flex min-w-0 flex-col">
       <div className="grid min-w-0 grid-cols-1 items-center gap-x-4 gap-y-1 py-1 md:grid-cols-[minmax(0,4fr)_minmax(0,2fr)_minmax(9rem,3fr)_minmax(0,3fr)]">
@@ -357,10 +358,10 @@ export function PersonRow({ item }: RowProps<PersonItem>) {
       {person.bySession.length > 0 && (
         <Disclosure
           summary={t('subusage.sessions')}
-          hint={formatNumber(person.bySession.length, locale)}
+          hint={formatNumber(person.sessions, locale)}
           testId="subusage.person.sessions"
         >
-          <PersonSessions person={person} />
+          <PersonSessions person={person} allTo={sessionsTo} />
         </Disclosure>
       )}
     </div>

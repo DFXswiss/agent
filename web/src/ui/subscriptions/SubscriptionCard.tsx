@@ -72,7 +72,7 @@ function CardFailure({ code, what }: Pick<Failure, 'code' | 'what'>) {
   );
 }
 
-/** Whether the subscription `id` has an open form now. */
+/** Whether the card of the subscription `id` has an open form now. */
 export type OnOpen = (id: string, open: boolean) => void;
 
 /** The tone of a state's word. */

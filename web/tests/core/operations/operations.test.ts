@@ -18,6 +18,7 @@ import {
   operationView,
   purposeOf,
   selectOperation,
+  selectOperationTask,
   subjectOf,
   SUBJECT_CHARS,
 } from '../../../src/core/operations/view';
@@ -70,11 +71,12 @@ function event(
   t: TaskWorld,
   kind: string,
   body: unknown,
-  options: { ref?: string; author?: string; status?: EventEntry['status'] } = {},
+  options: { ref?: string; author?: string; status?: EventEntry['status']; task?: string } = {},
 ): EventEntry {
   const header = {
     id: `e${seq}`,
     kind,
+    ...(options.task !== undefined && { task: options.task }),
     ref: options.ref ?? OP,
     author: options.author ?? DEVICE,
     ts: '2026-11-21T12:00:01.000Z',
@@ -277,6 +279,41 @@ describe('rounds and sign-out', () => {
     });
     expect((await loadOperation(t.context, OP)).operation_id).toBe(OP);
     expect(t.store.getState().operations.rows).toEqual({});
+  });
+});
+
+describe('the task of an operation', () => {
+  const OTHER_TASK = '0190f000-0000-7000-8000-000000000002';
+
+  it('takes no event signed for another task than the row names', async () => {
+    const t = await taskWorld();
+    const list = (task: string) => [
+      event(t, 'operation.params', params('github.push', {}), { task }),
+      event(t, 'operation.result', succeeded({ ok: 1 }), { task }),
+    ];
+    const refused = { status: 'unverifiable', code: 'header_invalid' };
+    expect(operationParts(list(OTHER_TASK), OP, row(t))).toMatchObject({ params: refused, result: refused });
+    const verified = { status: 'verified' };
+    expect(operationParts(list(TASK), OP, row(t))).toMatchObject({ params: verified, result: verified });
+    expect(operationParts(list(OTHER_TASK), OP, null)).toMatchObject({ params: verified, result: verified });
+  });
+
+  it('is the one the row and the signed events agree on, and none when they contradict each other', async () => {
+    const t = await taskWorld();
+    const select = selectOperationTask(t.wg, OP);
+    const now = () => select(t.store.getState());
+    expect(now()).toBeNull();
+    putEvents(t.store, t.wg, [event(t, 'operation.result', succeeded({}), { task: OTHER_TASK })]);
+    expect(now()).toBe(OTHER_TASK);
+    expect(now()).toBe(OTHER_TASK);
+    putOperations(t.store, [row(t)]);
+    expect(now()).toBeNull();
+    const agreed = await taskWorld();
+    putOperations(agreed.store, [row(agreed)]);
+    const own = selectOperationTask(agreed.wg, OP);
+    expect(own(agreed.store.getState())).toBe(TASK);
+    putEvents(agreed.store, agreed.wg, [event(agreed, 'operation.result', succeeded({}), { task: TASK })]);
+    expect(own(agreed.store.getState())).toBe(TASK);
   });
 });
 

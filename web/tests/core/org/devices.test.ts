@@ -568,19 +568,21 @@ describe('platform candidates', () => {
     }
   });
 
-  it('reads pages of 100 below a cursor and passes the paging fields on', async () => {
+  it('reads the first ten the hub finds and passes its number and the paging fields on', async () => {
     const { w, a } = await setup({ private: true });
     w.client.on('GET /v1/workgroups/wg/device-candidates', () => ({
       candidates: [pdevCandidate(a)],
-      next_before: null,
-      truncated: true,
+      next_before: 'c1',
+      total: 12,
     }));
-    const page = await loadCandidates(w.context, w.org, 'wg', 'c1');
-    expect(page).toMatchObject({ nextBefore: null, truncated: true });
+    const page = await loadCandidates(w.context, w.org, 'wg', 'dev 1');
+    expect(page).toMatchObject({ nextBefore: 'c1', truncated: false, total: 12 });
+    await loadCandidates(w.context, w.org, 'wg');
     expect(page.rows.map((row) => row.device_id)).toEqual([a.pdev!.id]);
-    expect(w.client.of('GET /v1/workgroups/wg/device-candidates')[0]!.target).toBe(
-      '/v1/workgroups/wg/device-candidates?before=c1&limit=100',
-    );
+    expect(w.client.of('GET /v1/workgroups/wg/device-candidates').map((call) => call.target)).toEqual([
+      '/v1/workgroups/wg/device-candidates?search=dev+1&limit=10',
+      '/v1/workgroups/wg/device-candidates?limit=10',
+    ]);
   });
 });
 

@@ -93,11 +93,49 @@ describe('parseUsage: the people across subscriptions', () => {
       [ADA, 20, 0.2, 0.7, 1150],
     ]);
     expect(found.people[0]!.subscriptions).toEqual([
-      { subscriptionId: SUB, provider: 'openai', tokens: 1000, tokenShare: 0.75, estimatedPercent: 30 },
+      { subscriptionId: SUB, provider: 'openai', address: null, tokens: 1000, tokenShare: 0.75, estimatedPercent: 30 },
       // an older hub names no provider: none, never guessed
-      { subscriptionId: OTHER, provider: null, tokens: 150, tokenShare: 0.5, estimatedPercent: null },
+      { subscriptionId: OTHER, provider: null, address: null, tokens: 150, tokenShare: 0.5, estimatedPercent: null },
     ]);
+    expect(found.people[0]!.subscriptionsTotal).toBe(2);
     expect(found.peopleTotal).toMatchObject({ people: 2, tokens: 2300, sessions: 2, quotaPercent: 80 });
+  });
+
+  it('reads the numbers of an answer to `people`, and counts the rows of a whole one', () => {
+    const cut = parseUsage({
+      ...body('week', [], [overall(ME, { subscriptions_total: 12 })]),
+      subscriptions_total: 14,
+      subscriptions_unused: 2,
+    });
+    expect([cut.subscriptionsTotal, cut.subscriptionsUnused]).toEqual([14, 2]);
+    expect(cut.people[0]!.subscriptions).toHaveLength(2);
+    expect(cut.people[0]!.subscriptionsTotal).toBe(12);
+    const whole = parseUsage(body('week', [entry(), entry({ subscription_id: OTHER, people: [] })]));
+    expect([whole.subscriptionsTotal, whole.subscriptionsUnused]).toEqual([2, 1]);
+  });
+
+  it("reads the sealed address a person's subscription of another owner carries, a malformed one as none", () => {
+    const use = { subscription_id: OTHER, tokens: 1, token_share: 1, estimated_percent: null };
+    const sealed = { org_id: ADA, epoch: 3, sealed: 'c2VhbGVk' };
+    const found = parseUsage({
+      ...body(
+        'week',
+        [],
+        [
+          overall(ME, {
+            subscriptions: [
+              { ...use, address: { sealed } },
+              { ...use, address: 'a@example.com' },
+            ],
+          }),
+        ],
+      ),
+      subscriptions_total: 1,
+    });
+    expect(found.people[0]!.subscriptions.map((item) => item.address)).toEqual([
+      { orgId: ADA, epoch: 3, sealed: 'c2VhbGVk' },
+      null,
+    ]);
   });
 
   it('reads a person without a measured window, above one full subscription and a total without consumption', () => {
@@ -275,6 +313,18 @@ describe('periods and days', () => {
     );
     expect(usageTarget('range')).toBe('/v1/me/subscriptions/usage?period=range');
     expect(usageTarget('week', undefined, 'sub')).toBe('/v1/me/subscriptions/usage?period=week&subscription=sub');
+    expect(usageTarget('week', undefined, 'sub', 10)).toBe(
+      '/v1/me/subscriptions/usage?period=week&subscription=sub&by_session=10',
+    );
+    // without a subscription the hub lists no session
+    expect(usageTarget('week', undefined, undefined, 10)).toBe('/v1/me/subscriptions/usage?period=week');
+    expect(usageTarget('week', undefined, undefined, undefined, 8)).toBe(
+      '/v1/me/subscriptions/usage?period=week&people=8',
+    );
+    // of one subscription every person is listed
+    expect(usageTarget('week', undefined, 'sub', undefined, 8)).toBe(
+      '/v1/me/subscriptions/usage?period=week&subscription=sub',
+    );
   });
 
   it('asks a hub that refuses the subscription once more without it, and passes every other failure on', async () => {
@@ -343,6 +393,8 @@ describe('periods and days', () => {
     expect(await loadUsage(context, 'week')).toEqual({
       period: 'week',
       subscriptions: [],
+      subscriptionsTotal: 0,
+      subscriptionsUnused: 0,
       people: [],
       peopleTotal: {
         people: 0,

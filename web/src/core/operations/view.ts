@@ -385,23 +385,22 @@ export function selectOperation(wg: string, operation: string): (state: StoreSta
 }
 
 /**
- * A memoized selector of the task of `operation` in workgroup `wg`: the one the hub's row names, or without a row the
- * one the signed headers of its verified events name; null while neither is known, and when two events disagree.
+ * A memoized selector of the task of `operation` in workgroup `wg`: the one the hub's row and the signed headers of its
+ * verified events name; null while neither is known, and when two of them disagree (the row never overrules an event).
  */
 export function selectOperationTask(wg: string, operation: string): (state: StoreState) => string | null {
-  let last: { scope: unknown; task: string | null } | null = null;
+  let last: { scope: unknown; named: string | undefined; task: string | null } | null = null;
   return (state) => {
-    const row = state.operations.rows[operation];
-    if (row !== undefined) return row.task_id;
+    const named = state.operations.rows[operation]?.task_id;
     const scope = state.events[wg];
-    if (last !== null && last.scope === scope) return last.task;
-    const tasks = new Set<string>();
+    if (last !== null && last.scope === scope && last.named === named) return last.task;
+    const tasks = new Set<string>(named === undefined ? [] : [named]);
     for (const { status, header } of scope?.entries.values() ?? []) {
-      if (status === 'verified' && header!.ref === operation && OPERATION_KINDS.some((kind) => kind === header!.kind))
-        tasks.add(header!.task as string);
+      if (status !== 'verified' || header!.ref !== operation || typeof header!.task !== 'string') continue;
+      if (OPERATION_KINDS.some((kind) => kind === header!.kind)) tasks.add(header!.task);
     }
     const task = tasks.size === 1 ? [...tasks][0]! : null;
-    last = { scope, task };
+    last = { scope, named, task };
     return task;
   };
 }

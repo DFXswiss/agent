@@ -3,16 +3,18 @@
 // a customer orders compute, never a device (rules E-78 and E-79); only a platform operator places a single task by
 // hand, with the agent tool.
 import { useEffect, useState } from 'react';
+import { PREVIEW } from '../../core/org/pages';
 import { loadWorkgroupDevices, type WorkgroupDevices } from '../../core/tasks/placement';
 import { useAppEnv } from '../shell/context';
 
-/** The devices of `wg` (null while loading or after a failure). */
+/** What a row of the workgroups and its placement dialog show of `wg` (null while loading or after a failure): the
+ *  placement, and of the devices the first ten outdated VMs alone. */
 export function useWorkgroupDevices(wg: string, refresh = 0): WorkgroupDevices | null {
   const { app } = useAppEnv();
   const [loaded, setLoaded] = useState<{ wg: string; devices: WorkgroupDevices | null } | null>(null);
   useEffect(() => {
     let current = true;
-    loadWorkgroupDevices(app.tasks, wg).then(
+    loadWorkgroupDevices(app.tasks, wg, PREVIEW).then(
       (found) => current && setLoaded({ wg, devices: found }),
       () => current && setLoaded({ wg, devices: null }),
     );
