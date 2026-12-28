@@ -159,4 +159,5 @@ function Item({ item }: ChatItemProps) {
   return <TestRunView run={run} at={at} log={log} memory={<OpenJobMemory id={run.run_id} />} />;
 }
 
-export const chatItem: ChatItem = { kind: 'test.run', Component: Item };
+// its memory timeline is a chart: the row is never indented (`ChatItem.charts`)
+export const chatItem: ChatItem = { kind: 'test.run', Component: Item, charts: true };

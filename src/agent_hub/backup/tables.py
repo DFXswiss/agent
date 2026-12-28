@@ -535,6 +535,10 @@ RULES: tuple[TableRule, ...] = (
     TableRule("release_exception", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the GitHub approval each release approval ordered (20261224102037_release_review)
     TableRule("release_review", "wg_id = ANY(%(wgs)s)"),
+    # the acts of a person on GitHub, the named accounts and their rights (20261228123000_person_acts)
+    TableRule("person_act", ORG_ROWS),
+    TableRule("github_account", USER_ROWS),
+    TableRule("github_right", ORG_ROWS),
     TableRule("release_approval_again", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the canary task of a release request (ADR-1821 section 13, 20261224114757_release_canary)
     TableRule("release_canary", "wg_id = ANY(%(wgs)s)"),
@@ -852,6 +856,14 @@ _MIRROR_EXCLUDED = (
 EXCLUDED: Mapping[str, str] = {
     "schema_version": "the target is migrated by `agent-hub migrate`; the header names the applied migrations",
     "browser_watch": "runtime state: watch leases end within 30 s and the open streams write them again (KOR-44)",
+    "renewal_claim": (
+        "runtime state: a device's claim on a renewal at the provider, good for 15 min (ADR-092 section 2); a device"
+        " claims anew before its next renewal"
+    ),
+    "quota_unopened": (
+        "runtime state: a record a device could not open for its reading, counted for an hour (ADR-1027 section 2); the"
+        " device reports it again"
+    ),
     "browser_live": "runtime state: the latest live frame of a watched browser, replaced by the next one (KOR-44)",
     "request_picture": (
         "runtime state: the newest picture of a check for humans of an active login, relayed only; the hub stores no"

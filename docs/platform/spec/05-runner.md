@@ -4078,13 +4078,17 @@ An entry under `models` opens no access: the second program's models are listed 
   CLAUDE_TOKEN_URL` (JSON `{grant_type: "refresh_token", refresh_token, client_id: CLAUDE_OAUTH_CLIENT_ID, scope}`,
   30 s, no redirects).
   The answer is sealed as the next record version and stored in `runner.subscription_renewal`
-  (with the sealed record it replaces) **before** it is written with `PUT /v1/device/subscriptions/{id}` without a
+  (with the sealed record it replaces) before anything else happens - the key is read before the request, and a stop of the daemon cancels neither the request nor the storing while the stop lasts (at most 7 s) and lets no request begin, since the row is the only copy of the new login (`cache.sealer`, `renewal.to_end`) -
+  and **before** it is written with `PUT /v1/device/subscriptions/{id}` without a
   request; the row is written again on every tick (the token endpoint is not asked again for the record meanwhile)
   until the hub confirmed it, the record is gone (after `403` or `404` the owner's list does not name it;
   the hub answers a write with `403` and a read by ID with `404` also to a device that lost the owner's key, so without a list the row stays) or a newer login replaced it (after a `version_conflict` the
   current record decides: still the replaced refresh token, or marked `relogin` → merged into it; else dropped).
   A refused login uses up one refresh token at most: once the renewed login is refused as well, no further `401` renews it until the usage endpoint took its token again or 24 h passed (`renewal.REFUSED_AGAIN_S`; §10.6a), and a `403` never renews.
   Meanwhile the record is read every 900 s and reported with its need; a renewal for a `401` that failed for a passing reason is tried with the next refused reading.
+  Right before the request the device claims the renewal at the hub (`quota/claims.py`, `POST /v1/device/renewal-claims`, 03-api.md §6.1), for the version it opened; the second program's renewer does the same, for primary and further records alike.
+  It asks the provider only within 60 s of a granted claim; without one it reports nothing of the login and tries again after 60 s (log `runner.renewal renewal_not_claimed`).
+  Towards a hub without `subscriptions.renewal_claims` it reads its device state anew instead and renews only while that answer names it for the owner.
   `invalid_grant` → the next version without `token` and `refresh_token`, with `relogin: "renewal_refused"` (only
   while the same record still holds the refused refresh token); any other failure → again after 60 s. Rows of owners the
   device no longer measures are still written (the hub accepts the device that wrote the stored version) - unless
@@ -4119,6 +4123,11 @@ An entry under `models` opens no access: the second program's models are listed 
   the hub keeps them with the record and decides from them under the record's own access keys (03-api.md §6.1); while its feature `multi_agent` is off it drops them like an item it ignores.
   After a `401` the login is renewed once before the refusal counts (§10.6a).
   After a `429` of a session on such a subscription, a person's own or an organization's, its record is read at once (`quota/after_limit.py`, `key_of`).
+- A record of either program the elected device cannot open is tried again with its rounds (`quota/unopened.py`).
+  A record it refuses while it fetches it (an author it does not know, a signature that does not verify) is never cached; it is fetched again every 900 s, and each refused fetch counts as a failure to open it, also while an older version is cached (`credentials/cache.py`, `refused`).
+  When it still does not open 300 s after its first failure, the device reports it once per hour towards a hub with `subscriptions.renewal_claims`: `quota {owner_id, subscription_id, unopened: <version>, fetched_at}`, no reading.
+  The hub then elects a candidate that opens it (03-api.md §6.1, ADR-1027); the failures are forgotten when the record opens or has a new version.
+  The cause `failure: "unopened"` (`quota/outcome.py`, below) is sent beside it at the first failure: it names no version and moves no duty.
   The hub refuses an item of either program from a device it did not elect with `403 forbidden` and keeps nothing of it (03-api.md §6.1).
 - A login is measured at once (`quota/after_login.py`; amendment of 2026-12-27 of ADR-1882): when the owner's records were read again on the hub's change notice, and when this device stored a login itself, one round of the task `quota` runs without waiting for the next tick, for both programs.
   A central executor whose last desired state does not name it for the owner yet - the first subscription of an owner - fetches the state first; a device the hub does not name reads nothing.
@@ -4389,6 +4398,7 @@ what the runner does: it carries the order out and reports facts.
   after its own `429` (`max(Retry-After, 300 s)`) and none for a record whose token the endpoint refused; a read
   the endpoint did not answer is asked for again every 60 s until it answered, a request of the access succeeded or
   900 s passed since the `429` (log `runner.quota read_after_limit key=…`).
+  The access is the subscription that served that very request (`model.served.of_request`, ADR-103 §1), for either program: a late answer of a request from before a change of the subscription hastens or ends no read of the one the session runs on by now, and a request whose subscription is not known changes nothing.
   The gateway's own `429` of the daily budget (`gateway_refusal`) is no limit of the provider and brings no read forward.
 - **Wait.**
   An order with `wait {until, dfx_choice}`: a new main session starts on the access the order names and is
@@ -4678,6 +4688,16 @@ Only when the hub lets it, it submits one review `APPROVE` with that head as `co
 The hub's facts confirm the review; after an unclear answer it writes again only when the hub lets it, which bounds the writes to 3, and after an answer that names the review as made never.
 Such a review is `given`, whatever the hub answers afterwards, except for an account that may not push (`review_no_access`).
 It answers `done` with the outcome, which it also posts beside the sealed response; its slot at the runner is the release text (at the hub the release request), and every runner of the release announces the feature `github.release_review`, which the hub uses only for a central executor.
+
+`github.person_act` (`agent_runner.github.person_act`, [ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)) carries out one act of a person on GitHub through that person's own connected account: `merge`, `ready`, `approve`, `close`, `reopen`, `rerun` or `dispatch`.
+Only a central executor carries it out (E-62); any other device answers `failed` `forbidden` before it reads anything.
+It refuses a request an agent or a session signed (`act_invalid`) and a body that is not exactly the form of its act.
+The merge of a release of DFXswiss/agent carries the approval of the release text, which it verifies as `github.release_review` does and which must name exactly this pull request, head and a merge commit; no other act carries one.
+It opens the person's `github` record; a GitHub App's record and the operator's account are never used.
+It then asks the hub once whether it may write and names the account it opened (`POST /v1/device/requests/{id}/person-act`); the hub gives one permission per request and names the act, which must be the one of the body.
+Then it writes the act within 60 seconds, a merge with the head pinned and a draft marked ready first, with no read before or after it (E-93).
+A lost answer is never followed by a second write.
+It answers `done` with the outcome, which it also posts beside the sealed response: `done`, `act_not_connected`, `act_no_access`, `act_refused`, `act_stale`, `act_invalid` or `act_unclear`.
 
 ### 11.2 `claude.login` – setup-token relay (default)
 

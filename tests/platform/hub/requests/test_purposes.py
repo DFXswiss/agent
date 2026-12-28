@@ -62,6 +62,7 @@ ADDRESSES = "subscriptions.addresses"
         ),
         # the GitHub approval of a release (ADR-1821 section 7): only by its own announcement
         (["github.ways", "github.release_review"], ["release_review"]),
+        (["github.ways", "github.person_act"], ["person_act"]),
     ],
 )
 def test_what_a_device_can_serve(features: list[str], expected: list[str]) -> None:
@@ -119,10 +120,12 @@ def test_a_login_with_options_goes_only_to_a_device_that_takes_them(
     assert {purpose, screen} <= purposes.ORG_KEY_PURPOSES & purposes.CENTRAL_PURPOSES
 
 
-def test_the_github_approval_of_a_release_goes_only_to_a_central_executor() -> None:
-    """`release_review` (ADR-1821 section 7): no runner device is ever chosen, neither one of an organization nor one
-    of the platform; without an online executor that announced it nobody is preferred."""
-    can = purposes.can(["github.ways", "github.release_review"])
+@pytest.mark.parametrize("review", [purposes.RELEASE_REVIEW, purposes.PERSON_ACT])
+def test_a_write_in_a_persons_name_goes_only_to_a_central_executor(review: str) -> None:
+    """`release_review` (ADR-1821 section 7) and `person_act` (ADR-3726): no runner device
+    is ever chosen, neither one of an organization nor one of the platform; without an online executor that announced it
+    nobody is preferred."""
+    can = purposes.can(["github.ways", "github.release_review", "github.person_act"])
     rows = [
         {**_row("a", online=True, can=can), "kind": "org"},
         {**_row("b", online=True, can=can), "kind": "platform"},
@@ -130,7 +133,6 @@ def test_the_github_approval_of_a_release_goes_only_to_a_central_executor() -> N
         {**_row("d", online=False, can=can, wgs=("x",)), "kind": "platform"},
         {**_row("e", online=True, can=[]), "kind": "platform"},
     ]
-    review = purposes.RELEASE_REVIEW
     # the task's device or the workgroup's give a runner device no place either
     assert _order(rows, review, wg="w", first="a", central=frozenset({"c", "d", "e"})) == (["c", "d"], "c")
     ordered, _ = purposes.choose(rows, review, org=None, wg="w", first=None, central=frozenset({"c", "d"}))

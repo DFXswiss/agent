@@ -64,25 +64,33 @@ def test_task_show_names_the_hold_with_the_figure_and_the_command(tool: Tool, hu
         "figure": {"free_percent": 4.25, "measured_at": MEASURED},
         "raise": command,
         "text": (
-            f"Paused by its urgency (normal) since {SINCE}: the threshold of this urgency for the free subscription"
-            f" quota of its organization is 6%; now net 4.3% free (measured {MEASURED}). It continues by itself once"
-            " the figure is at 6% or above and the pause has lasted at least 15 minutes; raising the urgency lifts the"
-            f" pause at once when the figure reaches the new threshold, and always with urgent ({command})."
+            f"Paused by its urgency (normal) since {SINCE}: the threshold of this urgency for the free Claude"
+            f" subscription quota of its organization is 6%; now net 4.3% free (measured {MEASURED}). It continues by"
+            " itself once the figure is at 6% or above and the pause has lasted at least 15 minutes; raising the"
+            " urgency lifts the pause at once when the figure reaches the new threshold, and always with urgent"
+            f" ({command})."
         ),
     }
 
 
-@pytest.mark.parametrize(("variant", "named"), [("fable", "for Fable"), ("openai", "of the second agent program")])
+@pytest.mark.parametrize(
+    ("variant", "named"),
+    [
+        ("general", "Claude subscription quota"),
+        ("fable", "Claude subscription quota for Fable"),
+        ("openai", "ChatGPT subscription quota"),
+    ],
+)
 @pytest.mark.parametrize("figure", [None, {"free_percent": "4", "measured_at": MEASURED}, {"free_percent": 4}, 4.2])
 def test_task_show_says_when_no_figure_is_measured(  # noqa: PLR0917 - the fixtures and the case
     tool: Tool, hub: HubFake, account: User, figure: object, variant: str, named: str
 ) -> None:
     """The hub sends the figure null without one; a malformed one counts as none (the tool computes nothing). The
-    sentence names the quota the session draws on, of either agent program."""
+    sentence names the quota the session draws on by its provider, for every one."""
     shown = _show(tool, hub, account, _hold(figure=figure, variant=variant, urgency="low", threshold=10.5))
     hold = shown["urgency_hold"]
     assert (hold["figure"], hold["variant"]) == (None, variant)
-    quota = f"the threshold of this urgency for the free subscription quota {named} of its organization is 10.5%;"
+    quota = f"the threshold of this urgency for the free {named} of its organization is 10.5%;"
     assert quota in hold["text"]
     assert "below" not in hold["text"]  # a hold stands for its minimum time also at the threshold or above
     assert "no figure is measured now." in hold["text"]
@@ -164,8 +172,8 @@ def test_the_summary_names_the_holds_per_organization(tool: Tool, hub: HubFake, 
                 "general": 5.5,
                 "fable": 12,
                 "line": f"Paused by urgency in organization {ORG_A}: 2 tasks held now"
-                f" in the workgroups you read ({below}); net free 5.5%, for"
-                " Fable 12%",
+                f" in the workgroups you read ({below}); net free: Claude 5.5%,"
+                " Claude for Fable 12%",
             },
             {
                 "org_id": ORG_Z,
@@ -173,8 +181,8 @@ def test_the_summary_names_the_holds_per_organization(tool: Tool, hub: HubFake, 
                 "general": None,
                 "fable": None,
                 "line": f"Paused by urgency in organization {ORG_Z}: 1 task held now"
-                f" in the workgroups you read ({below}); net free no figure,"
-                " for Fable no figure",
+                f" in the workgroups you read ({below}); net free: Claude no figure,"
+                " Claude for Fable no figure",
             },
             {
                 "org_id": ORG_B,
@@ -182,8 +190,8 @@ def test_the_summary_names_the_holds_per_organization(tool: Tool, hub: HubFake, 
                 "general": None,
                 "fable": 0,
                 "line": f"Paused by urgency in organization {ORG_B}: 1 task held now"
-                f" in the workgroups you read ({below}); net free no figure,"
-                " for Fable 0%",
+                f" in the workgroups you read ({below}); net free: Claude no figure,"
+                " Claude for Fable 0%",
             },
         ],
     }
@@ -197,9 +205,9 @@ def test_the_summary_names_the_figure_of_the_second_agent_program(tool: Tool, hu
     holds = _fixture("subscriptions-summary.response", "urgency-holds-second-program")["urgency_holds"]
     first, other = _summary(hub, account, tool, holds)["urgency_holds"]["orgs"]
     assert (first["general"], first["fable"], first["openai"]) == (48, 12, 2.5)
-    assert first["line"].endswith("net free 48%, for Fable 12%, of the second agent program 2.5%")
+    assert first["line"].endswith("net free: Claude 48%, Claude for Fable 12%, ChatGPT 2.5%")
     assert other["openai"] is None
-    assert other["line"].endswith("net free 5.5%, for Fable 5.5%, of the second agent program no figure")
+    assert other["line"].endswith("net free: Claude 5.5%, Claude for Fable 5.5%, ChatGPT no figure")
 
 
 def test_the_summary_prints_nothing_without_the_holds(tool: Tool, hub: HubFake, account: User) -> None:

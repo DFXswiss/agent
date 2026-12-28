@@ -546,13 +546,14 @@ def approve(
     exception: Mapping[str, str] | Sequence[str] | None = None,
     extensions: dict[str, Any] | None = None,
     review: Any = None,
+    act: Any = None,
 ) -> tuple[int, Any]:
     """`POST .../release-approvals` by `actor` (an actor of the scene or an agent client): the device proposes
     `release` first unless `seq` and `proposal_sig` are given, and the key's sealed signature entry goes into the
     device's mailbox first unless `deliver` is false (the order of the web client, device first), stored by the
     approving person (an agent client: the scene's writer, whose agent it is in these suites). `exception`: the excepted
     checks with the states the page showed, or only names, each of which it showed as `failed`. `review` is the sealed
-    `github.release_review` handed in with it."""
+    `github.release_review` handed in with it, `act` the person's own act on GitHub (ADR-3726)."""
     if seq is None or proposal_sig is None:
         seq, proposal_sig = device.propose(release)
     if deliver and _parses(release):
@@ -569,6 +570,8 @@ def approve(
         body["exception"] = named(exception)
     if review is not None:
         body["review"] = review
+    if act is not None:
+        body["act"] = act
     client = getattr(actor, "browser", actor)
     return error(client.post(path(checkpoints, wg), json=body, extensions=extensions))
 

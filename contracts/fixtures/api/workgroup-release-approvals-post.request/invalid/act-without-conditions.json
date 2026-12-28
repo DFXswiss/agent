@@ -1,0 +1,24 @@
+{
+  "target": "0193002d-0000-7000-8000-000000000090",
+  "seq": 7,
+  "text": "dfx-agent-release-v1\n",
+  "proposal_sig": "-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\n",
+  "credential_id": "Y3JlZGVudGlhbA",
+  "signature": "-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\n",
+  "act": {
+    "request": {
+      "header": {
+        "v": 1,
+        "id": "0193003c-0000-7000-8000-00000000003c",
+        "user": "0193000a-0000-7000-8000-00000000000a",
+        "device": "01930014-0000-7000-8000-000000000014",
+        "kind": "github.person_act",
+        "follows": "",
+        "ts": "2026-11-21T12:00:00.000Z",
+        "enc_alg": "HPKE-X25519-A256GCM"
+      },
+      "ct": "GRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZ",
+      "sig": "GhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGg"
+    }
+  }
+}

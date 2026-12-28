@@ -12,7 +12,8 @@ from typing import Any
 import pytest
 
 from agent_platform import tasks, window
-from agent_platform.diagnose import ACCESS, OTHERS, REASONS, chosen_access, task_next
+from agent_platform.diagnose import ACCESS, CONNECT, OTHERS, REASONS, chosen_access, task_next
+from tests.platform.kind_cases import each_kind
 
 FIXTURES = Path(__file__).resolve().parents[3] / "contracts" / "fixtures" / "api"
 TASK = json.loads((FIXTURES / "task-get.response" / "valid" / "facts.json").read_text(encoding="utf-8"))
@@ -23,6 +24,18 @@ def test_the_combination_only_for_a_pinned_task() -> None:
     assert tasks.combination_of(TASK["task"]) == {}
     assert tasks.combination_of({**TASK["task"], "combination": PINNED}) == {"combination": PINNED}
     assert tasks.combination_of({**TASK["task"], "combination": None}) == {}
+
+
+@each_kind()
+def test_the_step_of_a_pinned_task_names_the_login_by_its_provider(subscription_kind: str) -> None:
+    """No step speaks of a first or second program."""
+    family, login = {
+        "claude_subscription": ("claude", "the Claude Code login"),
+        "openai_subscription": ("openai", "the login of a ChatGPT subscription"),
+    }[subscription_kind]
+    step = CONNECT[family, "subscription"]
+    assert login in step
+    assert "agent program" not in step
 
 
 def test_the_missing_part_only_while_the_hub_names_it() -> None:

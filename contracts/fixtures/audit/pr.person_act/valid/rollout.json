@@ -1,0 +1,13 @@
+{
+  "event": "ordered",
+  "act": "rollout",
+  "pull": 41,
+  "head": "2222222222222222222222222222222222222222",
+  "count": 1,
+  "passed_over": "[\"merged_on_github\"]",
+  "part": 1,
+  "parts": 1,
+  "role": null,
+  "role_read_at": null,
+  "outcome": null
+}

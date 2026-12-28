@@ -20,6 +20,7 @@ PRO = "deepseek/deepseek-v4-pro"
 OPUS = "claude-opus-5-5"
 CODEX = "gpt-5.2-codex"
 ASTRA = "gpt-6.3-astra"
+SOL = "gpt-6.2-sol"
 
 
 def packaged() -> dict[str, Any]:
@@ -59,6 +60,7 @@ def test_list_cost_is_tokens_times_the_price_per_million_tokens() -> None:
         (OPUS, 1000 * 4 + 200 * 20 + 5000 * 0.2 + 100 * 5),
         (CODEX, 1000 * 1.75 + 200 * 14 + 5000 * 0.175 + 100 * 1.75),
         (ASTRA, 1000 * 8 + 200 * 40 + 5000 * 0.4 + 100 * 10),
+        (SOL, 1000 * 2 + 200 * 10 + 5000 * 0.1 + 100 * 2.5),
         ("gemini-4-neon-medium", 0),  # the catalog names no price of the third program's models
     ],
 )
@@ -95,8 +97,8 @@ def test_the_second_programs_models_are_priced_and_allowed_for_no_access() -> No
     """Their entries only value the use: no access allows them, so the entries open and choose nothing."""
     catalog = load_catalog(None)
     allowed = {model for policy in catalog.access.values() for model in policy.allowed}
-    assert not {CODEX, ASTRA} & allowed
-    assert set(catalog.models) - allowed == {CODEX, ASTRA}
+    assert not {CODEX, ASTRA, SOL} & allowed
+    assert set(catalog.models) - allowed == {CODEX, ASTRA, SOL}
     assert all(info.price is not None for info in catalog.models.values())
 
 

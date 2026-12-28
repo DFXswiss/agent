@@ -1,0 +1,44 @@
+{
+  "repo": "dfxswiss/services",
+  "number": 41,
+  "state": "open",
+  "draft": true,
+  "base": "develop",
+  "head": "feature/example",
+  "head_sha": "2222222222222222222222222222222222222222",
+  "right": {
+    "account_id": null,
+    "role": null,
+    "read_at": null,
+    "reason": "account_unknown"
+  },
+  "acts": [
+    {
+      "act": "merge",
+      "refusal": "account_unknown",
+      "conditions": []
+    },
+    {
+      "act": "ready",
+      "refusal": "account_unknown",
+      "conditions": []
+    },
+    {
+      "act": "approve",
+      "refusal": "account_unknown",
+      "conditions": []
+    },
+    {
+      "act": "close",
+      "refusal": "account_unknown",
+      "conditions": []
+    },
+    {
+      "act": "reopen",
+      "refusal": "not_closed",
+      "conditions": []
+    }
+  ],
+  "release_wg": null,
+  "newest": []
+}
