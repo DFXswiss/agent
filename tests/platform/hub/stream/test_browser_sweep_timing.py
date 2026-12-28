@@ -9,7 +9,10 @@ A whole lap of rounds runs, from the start of both tables until each comes round
 hub's own figures (`agent_hub.http.timing`), each single one against the bound - no average, no percentile. The lap
 deletes every expired lease and every frame without a valid lease except the held ones. The plans read both tables by
 their primary keys (no sequential scan of either). The seed is the test's own (`seeding`), then `quiet`. Synthetic
-data."""
+data.
+
+The test marked `timing` holds the bound. The test of every run (ADR-3753) reads the same plans and runs the same lap
+over the same rows, below which the planner reads the tables whole, and judges no time."""
 
 from __future__ import annotations
 
@@ -93,11 +96,11 @@ def _counts(pool: ConnectionPool[psycopg.Connection[Any]]) -> tuple[int, int]:
     return int(row[0]), int(row[1])
 
 
-@pytest.mark.timing
-@pytest.mark.timeout(900)
-def test_every_sweep_statement_answers_within_100_ms_beside_held_rows_at_volume(
+def _lap(
     hub_pool: ConnectionPool[psycopg.Connection[Any]], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
-) -> None:
+) -> tuple[list[timing.StatementFigures], list[str]]:
+    """The plans, then a whole lap beside the held rows, which it leaves; the statements of the sweep and the lines
+    that tell them."""
     posted, renewed = uuid.uuid4(), uuid.uuid4()
     _seed(hub_pool, posted, renewed)
     quiet(migrated_db, "hub.browser_watch", "hub.browser_live")
@@ -143,7 +146,22 @@ def test_every_sweep_statement_answers_within_100_ms_beside_held_rows_at_volume(
     )
     print("\n".join(lines))
     assert sum(item.count for item in statements) >= 2 * len(rounds), lines
-    assert sum(item.over for item in statements) == 0, lines
-    assert max(item.largest for item in statements) <= BOUND, lines
     assert left == (2, 1), lines  # the two held leases and the held frame, for the next lap
     assert _counts(hub_pool) == (2, 1)
+    return statements, lines
+
+
+def test_a_lap_of_the_sweep_reads_both_tables_by_their_keys_and_leaves_the_held_rows(
+    hub_pool: ConnectionPool[psycopg.Connection[Any]], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _lap(hub_pool, migrated_db, monkeypatch)
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_every_sweep_statement_answers_within_100_ms_beside_held_rows_at_volume(
+    hub_pool: ConnectionPool[psycopg.Connection[Any]], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    statements, lines = _lap(hub_pool, migrated_db, monkeypatch)
+    assert sum(item.over for item in statements) == 0, lines
+    assert max(item.largest for item in statements) <= BOUND, lines
