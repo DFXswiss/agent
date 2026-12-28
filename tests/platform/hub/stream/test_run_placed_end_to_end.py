@@ -469,6 +469,7 @@ def _until(what: str, true: Callable[[], object]) -> None:
         time.sleep(0.02)
 
 
+@pytest.mark.parametrize("first", ["job", "ask"])
 @pytest.mark.parametrize("started", [False, True])
 def test_switching_off_with_a_live_run_never_runs_its_command_twice(  # noqa: PLR0917 - the scene's fixtures
     hub: Any,
@@ -479,12 +480,17 @@ def test_switching_off_with_a_live_run_never_runs_its_command_twice(  # noqa: PL
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     started: bool,
+    first: str,
 ) -> None:
     """The switch goes off while B holds the run of A's session: with its command running (`started`), or while B still
     waits for the workspace, which A cannot send because it does not know B's keys. The hub ends the attempt, B deletes
     its VM, in the second case once its wait for the workspace is over (`PAIR_SECONDS`, shortened here). A command that
     started is not run again (red before: A ran it a second time), one that did not runs on A; the session's next run
-    is A's own."""
+    is A's own.
+
+    Two things can end the attempt (`agent_hub.runplace.jobs`): the hub's job (`first` is `job`), or A, whose next ask
+    is refused, so it closes its ticket before the job looks (`ask`). A's ask waits at its gate (`hold`) until the test
+    let the one or the other go first; the outcome of the run is the same."""
     a, b = scene.short, scene.room
     _, session = scene.task(state="working")
     scene.desk.online(a, QUOTA_TAKEN)
@@ -493,22 +499,25 @@ def test_switching_off_with_a_live_run_never_runs_its_command_twice(  # noqa: PL
     def attempts() -> list[tuple[Any, ...]]:
         return scene.desk.rows("SELECT target::text, state, reason FROM hub.run_placement WHERE operation_id = %s", op)
 
-    def asks() -> int:
-        return sum(route == "/v1/device/work-start" for _method, route, _kind, _seconds in recorded)
-
     def switch_off(run: Path) -> None:
         state = "running" if started else "accepted"
         _until(f"the attempt is {state}", lambda: [found[1] for found in attempts()] == [state])
         if started:
             _until("B runs the command", (run / b.id / "started").exists)
-        before = asks()
-        _until("A asked right now", lambda: asks() > before)  # its next ask comes a second later, after the job
+        hold = run / a.id / "hold"
+        hold.touch()
+        _until("A's next ask waits", hold.with_name("held").exists)
         served = live.app.state.hub
         monkeypatch.setattr(live.app.state, "hub", replace(served, config=replace(served.config, features=OFF)))
-        # a report of B may hold the ticket's row for a moment: the job leaves it to its next pass
-        _until("the hub ends the attempt", lambda: jobs.switched_off(_context(scene, OFF)) > 0)
+        if first == "job":
+            # a report of B may hold the ticket's row for a moment: the job leaves it to its next pass
+            _until("the hub ends the attempt", lambda: jobs.switched_off(_context(scene, OFF)) > 0)
+        hold.unlink()
+        if first == "ask":
+            _until("A ends the attempt", lambda: [found[1] for found in attempts()] == ["cancelled"])
+            assert jobs.switched_off(_context(scene, OFF)) == 0
 
-    source: dict[str, Any] = {"poll": 1.0, "next_operation": str(uuid.uuid4())}
+    source: dict[str, Any] = {"next_operation": str(uuid.uuid4())}
     target: dict[str, Any] = {"never_ends": True}
     if not started:
         source["peers"] = {}
@@ -525,7 +534,7 @@ def test_switching_off_with_a_live_run_never_runs_its_command_twice(  # noqa: PL
         changes={a.id: source, b.id: target},
         meanwhile=switch_off,
     )
-    assert attempts() == [(b.id, "cancelled", jobs.REASON)]
+    assert attempts() == [(b.id, "cancelled", jobs.REASON if first == "job" else "operation_ended")]
     assert scene.desk.rows(
         "SELECT closed_at IS NOT NULL, target FROM hub.work_start WHERE session_id = %s AND kind = 'run'", session
     ) == [(True, None)]

@@ -202,3 +202,4 @@ Rejected: keeping such a run on the session's device, because rule E-92 allows n
 
 Deploy order: the hub first.
 A source of before this change names no items, so the hub places its runs as before and their items stay refused on another device.
+When a ticket of such a source ended before its start and the updated runner tries the operation again with a new ticket that names items, the hub answers `409` (`agent_hub.runplace.store.check_bound`): no command runs and no item is opened.
