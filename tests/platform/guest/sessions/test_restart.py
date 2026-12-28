@@ -484,6 +484,22 @@ def test_a_restarted_manager_watches_the_running_agent_again(
     assert failure(context) == "agent_exited"  # the run started 60 s before its end
 
 
+@pytest.mark.parametrize("state", ["prompt_delivering", "working", "idle"])
+def test_a_running_session_keeps_its_state_and_its_agent_after_a_restart(
+    manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem, state: str
+) -> None:
+    """The first program; `test_codex_session_kinds` has the same for the second one."""
+    manager.create(request())
+    manager.start(SESSION)
+    session = context.state.session(SESSION)
+    assert session is not None
+    manager._transition(session, state)
+    again = restarted(manager)
+    assert again.reattach() == {SESSION: "watched"}
+    assert states(context)[-1] == state
+    assert fake_system.stopped == []
+
+
 def test_without_the_run_the_end_is_seen_when_the_tmux_session_is_gone(
     manager: sessions.SessionManager,
     context: ControlContext,

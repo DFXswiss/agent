@@ -1072,9 +1072,10 @@ def test_the_second_program_takes_the_longest_prompt_of_the_platform(window: Run
     [
         ({"main_exit": "killed 9/KILL", "unit_result": "oom-kill"}, "failed", "oom"),
         ({"main_exit": "killed 9/KILL"}, "failed", "agent_exited"),
+        ({"main_exit": "killed 9/KILL"}, "failed", "agent_start_failed"),
         ({"runtime_limit": True}, "suspended", None),
     ],
-    ids=["oom", "killed", "at its limit"],
+    ids=["oom", "killed", "killed within the start window", "at its limit"],
 )
 def test_a_unit_that_ends_under_a_client_is_reported_by_the_worker_not_as_a_person_leaving(
     window: Running, fake_system: FakeSystem, end: dict[str, str | bool], state: str, reason: str | None
@@ -1095,6 +1096,8 @@ def test_a_unit_that_ends_under_a_client_is_reported_by_the_worker_not_as_a_pers
     Path(running.terminal.status_file).write_text("0\n")
     wait_for(lambda: len(fake_system.active_checked) >= 3)
     assert (state_of(window.context), running.left) == ("idle", False)
+    if reason != "agent_start_failed":
+        running.started -= sessions.START_WINDOW_SECONDS
     window.program.close()  # the program's pipes end with its unit
     wait_for(lambda: state_of(window.context) == state)
     last = records(window.context, "session.state")[-1]
@@ -1201,10 +1204,15 @@ def test_a_window_reloads_while_it_waits_for_its_first_prompt(window: Running) -
     screen.close()
 
 
-def test_a_window_suspended_before_its_first_turn_starts_a_new_conversation(window: Running) -> None:
+OLDER = "019b1e2a-7c00-7000-8000-0000000000aa"
+"""A conversation the person had left for a new one before the suspend, which the runner had not read yet."""
+
+
+@pytest.mark.parametrize("named", [THREAD, OLDER], ids=["its own", "an older one"])
+def test_a_window_suspended_before_its_first_turn_starts_a_new_conversation(window: Running, named: str) -> None:
     window.manager.stop(SESSION, "suspended")
     assert state_of(window.context) == "suspended"
-    window.manager.create(codex_request(initial_prompt=None, resume_claude_session_id=THREAD))
+    window.manager.create(codex_request(initial_prompt=None, resume_claude_session_id=named))
     assert window.manager.start(SESSION)
     wait_for(lambda: state_of(window.context) == "prompt_delivering")
     methods = [item.get("method") for item in window.program.requests]
@@ -1212,8 +1220,8 @@ def test_a_window_suspended_before_its_first_turn_starts_a_new_conversation(wind
     assert "thread/start" in methods
 
 
-@pytest.mark.parametrize("wake", ["resume", "reload"])
-def test_a_conversation_with_turns_whose_file_is_missing_is_never_replaced(window: Running, wake: str) -> None:
+@pytest.mark.parametrize("wake", [THREAD, OLDER, None], ids=["resume", "resume names an older one", "reload"])
+def test_a_conversation_with_turns_whose_file_is_missing_is_never_replaced(window: Running, wake: str | None) -> None:
     """The thread had a turn, but its rollout is gone: it is resumed all the same and the start fails with it, as the
     first program's does. A new conversation in its place would lose the context without a word."""
     screen = window.screen()
@@ -1221,15 +1229,16 @@ def test_a_conversation_with_turns_whose_file_is_missing_is_never_replaced(windo
     wait_for(lambda: state_of(window.context) == "idle")
     screen.close()
     first = window.program
-    if wake == "resume":
+    if wake is not None:
         window.manager.stop(SESSION, "suspended")
-        window.manager.create(codex_request(initial_prompt=None, resume_claude_session_id=THREAD))
+        window.manager.create(codex_request(initial_prompt=None, resume_claude_session_id=wake))
         assert window.manager.start(SESSION)
     else:
         assert window.manager.reload(SESSION, (), "The tools changed.")
     wait_for(lambda: window.program is not first and len(window.program.requests) >= 3)
     methods = [item.get("method") for item in window.program.requests]
-    assert "thread/resume" in methods
+    [resumed] = [item for item in window.program.requests if item.get("method") == "thread/resume"]
+    assert resumed["params"]["threadId"] == THREAD
     assert "thread/start" not in methods
     window.program.close()  # the program knows no such conversation and answers nothing here
     wait_for(lambda: state_of(window.context) == "failed")

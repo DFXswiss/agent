@@ -38,6 +38,7 @@ from tests.platform.guest.sessions.test_codex_lifecycle import (
     wait_for,
 )
 from tests.platform.guest.sessions.test_codex_lifecycle import enable as enable_program
+from tests.platform.guest.sessions.test_restart import restarted as restarted_manager
 
 THREAD = "019b1e2a-7c00-7000-8000-00000000c0de"
 RENEWED = "019b1e2a-7c00-7000-8000-00000000c0df"
@@ -954,7 +955,7 @@ def test_an_interrupt_and_a_stop_reach_a_session_whose_prompt_is_held(moved: Mov
 def test_a_program_that_ends_while_a_prompt_is_held_fails_the_session(moved: Moved) -> None:
     moved.orch.import_state(SESSION, STATE)
     moved.submit(FOLLOW_UP, "Go on.")
-    moved.held()
+    moved.held().started -= sessions.START_WINDOW_SECONDS
     moved.launcher.processes[-1].transport.close()
     wait_for(lambda: state_of(moved.context) == "failed")
     assert records(moved.context, "session.state")[-1]["reason"] == "agent_exited"
@@ -1049,3 +1050,191 @@ def test_the_strict_search_for_a_rollout_raises_what_it_cannot_tell(
         assert contexts.rollout(base, THREAD, uid, strict=True) is None
     finally:
         os.close(base)
+
+
+# -- a restart of the control process -------------------------------------------------------------------------------
+
+
+def restarted(manager: sessions.SessionManager, launcher: ThreadLauncher) -> sessions.SessionManager:
+    """The control process stops and starts again: its workers and the program end with it, the journal stays."""
+    manager.close()
+    again = restarted_manager(manager)
+    enable(again, launcher)
+    return again
+
+
+def resumed(launcher: ThreadLauncher) -> list[tuple[str, str | None]]:
+    """How the newest process of the program was asked to open its conversation."""
+    return [
+        (str(value["method"]), value["params"].get("threadId"))
+        for value in launcher.requests()
+        if str(value.get("method")).startswith("thread/")
+    ]
+
+
+def state_records(context: ControlContext) -> list[str]:
+    return [str(record["state"]) for record in records(context, "session.state")]
+
+
+def test_an_idle_session_goes_on_after_a_restart_of_the_control_process(
+    manager: sessions.SessionManager, context: ControlContext, fake_system: Any
+) -> None:
+    launcher = started(manager, context)
+    before = state_records(context)
+    token = context.state.session(SESSION).token_sha256  # type: ignore[union-attr]
+    again = restarted(manager, launcher)
+    assert state_of(context) == "idle"
+    assert again.reattach() == {SESSION: "resumed"}
+    assert f"{unit.UNIT_PREFIX}{SESSION}" in fake_system.stopped
+    wait_for(lambda: SESSION in again._codex and again._codex[SESSION].protocol is not None)
+    register(context, (FOLLOW_UP, "Go on."))
+    assert again.submit_codex(SESSION, FOLLOW_UP, "Go on.") is True
+    wait_for(lambda: len(records(context, "session.output")) == 2)
+    assert (len(launcher.processes), resumed(launcher)) == (2, [("thread/resume", THREAD)])
+    assert turns(launcher) == ["Go on."]  # nothing of the earlier turn runs again
+    wait_for(lambda: state_of(context) == "idle")
+    assert state_records(context)[: len(before)] == before
+    assert "failed" not in state_records(context)
+    assert context.state.session(SESSION).token_sha256 != token  # type: ignore[union-attr]
+    assert again.reattach() == {}
+
+
+def test_a_window_that_waits_for_its_first_prompt_still_waits_after_a_restart(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    launcher = ThreadLauncher()
+    enable(manager, launcher)
+    manager.create(codex_request(initial_prompt=None))
+    assert manager.start(SESSION) is True
+    wait_for(lambda: state_of(context) == "prompt_delivering")
+    again = restarted(manager, launcher)
+    assert again.reattach() == {SESSION: "resumed"}
+    wait_for(lambda: context.state.session(SESSION).claude_session_id == RENEWED)  # type: ignore[union-attr]
+    assert resumed(launcher) == [("thread/start", None)]  # a conversation without a turn cannot be resumed
+    assert (state_of(context), again.waits_fresh(SESSION)) == ("prompt_delivering", True)
+    assert "failed" not in state_records(context)
+
+
+def test_a_start_goes_on_after_a_restart_and_its_prompt_runs_once(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    launcher = ThreadLauncher()
+    enable(manager, launcher)
+    launcher.listed = None  # the program has not listed its tools yet: the prompt still waits
+    manager.create(codex_request())
+    assert manager.start(SESSION) is True
+    wait_for(lambda: bool(launcher.processes) and bool(resumed(launcher)))
+    assert state_of(context) == "agent_starting"
+    again = restarted(manager, launcher)
+    assert again.reattach() == {SESSION: "resumed"}
+    wait_for(lambda: state_of(context) == "idle")
+    assert turns(launcher) == ["Summarise the repository."]
+    assert "failed" not in state_records(context)
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_a_running_turn_goes_on_after_a_restart_and_its_prompt_is_neither_lost_nor_repeated(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    monkeypatch: pytest.MonkeyPatch,
+    confirmed: bool,
+) -> None:
+    """``confirmed``: the program had taken the turn, so its conversation holds the prompt."""
+    launcher = started(manager, context)
+    process = launcher.processes[-1].transport
+    write = process.write
+    held = threading.Event()
+
+    def silent(data: bytes) -> None:
+        value = json.loads(data)
+        if value.get("method") != "turn/start":
+            write(data)
+            return
+        process.requests.append(value)
+        if confirmed:
+            process._send({"id": value["id"], "result": {"turn": {"id": "turn-held"}}})
+        held.set()
+
+    monkeypatch.setattr(process, "write", silent)
+    register(context, (FOLLOW_UP, "Build it."))
+    assert manager.submit_codex(SESSION, FOLLOW_UP, "Build it.") is True
+    assert held.wait(5)
+    turn_file = Path(manager._turn_file(SESSION))
+    wait_for(lambda: turn_file.exists() is not confirmed)
+    if not confirmed:
+        assert turn_file.stat().st_mode & 0o777 == 0o600
+    again = restarted(manager, launcher)
+    assert state_of(context) == "working"
+    assert again.reattach() == {SESSION: "resumed"}
+    wait_for(lambda: state_of(context) == "idle")
+    assert resumed(launcher) == [("thread/resume", THREAD)]
+    (text,) = turns(launcher)
+    if confirmed:
+        assert "Build it." not in text
+        assert sessions.RESTARTED_SENTENCE in text
+    else:
+        assert text == "Build it."
+    assert not turn_file.exists()
+    found = records(context, "session.state")
+    assert [record["state"] for record in found].count("prompt_accepted") == 2  # the first prompt and this one
+    assert "failed" not in [record["state"] for record in found]
+
+
+def test_a_prompt_that_comes_before_the_start_up_hook_waits_for_the_next_worker(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    launcher = started(manager, context)
+    again = restarted(manager, launcher)
+    register(context, (FOLLOW_UP, "Early."))
+    assert again.submit_codex(SESSION, FOLLOW_UP, "Early.") is True
+    assert again.submit_codex(SESSION, FOLLOW_UP, "Early.") is True  # kept once
+    assert again.reattach() == {SESSION: "resumed"}
+    wait_for(lambda: turns(launcher) == ["Early."])
+    wait_for(lambda: state_of(context) == "idle")
+
+
+def test_a_session_stopped_before_the_start_up_hook_stays_stopped(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    launcher = started(manager, context)
+    again = restarted(manager, launcher)
+    register(context, (FOLLOW_UP, "Early."))
+    assert again.submit_codex(SESSION, FOLLOW_UP, "Early.") is True
+    again.stop(SESSION)
+    assert again.reattach() == {}
+    assert (state_of(context), len(launcher.processes), again._reloading) == ("stopped", 1, {})
+
+
+def test_after_a_boot_of_the_vm_the_session_ends_as_the_first_programs(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    launcher = started(manager, context)
+    Path(manager.paths.harness_file(SESSION)).unlink()  # below /run: a boot leaves none
+    again = restarted(manager, launcher)
+    assert again.reattach() == {SESSION: "failed"}
+    assert records(context, "session.state")[-1]["reason"] == "agent_exited"
+    assert len(launcher.processes) == 1
+
+
+def test_the_recorded_start_holds_no_token_and_no_prompt(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    started(manager, context)
+    kept = manager._meta(SESSION)["run"]["start"]
+    assert set(kept) == set(sessions.KEPT_START)
+    assert "Summarise the repository." not in json.dumps(manager._meta(SESSION))
+
+
+def test_a_full_disk_keeps_no_older_turn(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started(manager, context)
+    manager._turn_file_write(SESSION, "older")
+    assert manager._turn_file_read(SESSION) == "older"
+
+    def full(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError(errno.ENOSPC, "full")
+
+    monkeypatch.setattr(sessions.tempfile, "mkstemp", full)
+    manager._turn_file_write(SESSION, "newer")
+    assert manager._turn_file_read(SESSION) is None
