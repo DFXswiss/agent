@@ -416,7 +416,7 @@ def test_a_program_no_device_can_run_for_the_hosted_orchestrator_yields_to_the_o
 
 @BOTH
 def test_the_hosted_orchestrator_walks_its_programs_subscriptions_of_an_organization_of_its_owner(
-    keys: Keys, named: dict[str, str]
+    keys: Keys, bound: None, named: dict[str, str]
 ) -> None:
     """The subscriptions an organization of its owner holds serve the hosted orchestrator of either program, never the
     owner's own access; only the main session of the built-in profile in the owner's private organization takes them."""
@@ -527,7 +527,7 @@ def test_a_hosted_orchestrator_without_an_access_counts_the_subscriptions_that_s
 
 @BOTH
 def test_the_hosted_orchestrator_takes_the_first_organization_with_a_verified_subscription(
-    keys: Keys, named: dict[str, str]
+    keys: Keys, bound: None, named: dict[str, str]
 ) -> None:
     """Of two organizations of its owner, in the order of their IDs, the first one holds only a record a stranger
     signed: it serves nothing, so the later one's verified record does, for either program. Without a verified record
@@ -714,7 +714,10 @@ def test_the_placement_of_the_hosted_orchestrator_asks_no_preferred_kind(
     session = host.sessions[device.id]
     task = host.task(session)
     _settings(keys, "api_key")
-    keys.execute("UPDATE hub.task_combination SET access_kind = 'api_key' WHERE task_id = %s", task)
+    if host.second:  # a pin never changes, so the task gets another one
+        access_cases.unpinned(_desk(keys), task)
+        with keys.hub.pool.connection() as connection:
+            pinning.store(connection, UUID(task), replace(pinning.SECOND, kind=combinations.API_KEY), T0)
     assert host.placed() == (reach.Subscriptions((), None), set())
     record = host.held(host.later)
     assert host.decided(device) == Order("subscription", SHARED, record)
