@@ -193,6 +193,28 @@ def repairs(form: Form, files: Mapping[str, str]) -> dict[tuple[str, str], str]:
     return found
 
 
+def lines(form: Form, files: Mapping[str, str]) -> dict[str, list[tuple[str, Values, str]]]:
+    """The lines of the entries `files` by the row's name, the oldest entry first: its file, the values and the reason
+    after the mark (`reason_of`)."""
+    found: dict[str, list[tuple[str, Values, str]]] = {}
+    for file in sorted(files):
+        rows = read(form, file, files[file])
+        for first, *_values, name in filter(None, csv.reader(io.StringIO(files[file]), strict=True)):
+            found.setdefault(name, []).append((file, rows[name], first.partition(" ")[2]))
+    return found
+
+
+def reason_of(form: Form, named: Iterable[tuple[str, Values, str]], values: Values) -> str:
+    """Why the row `values` is ignored until its time, by the lines `named` of its name (`lines`); empty when none says
+    it. Of several the latest one decides (`later`). An overrun counts for the run it was given for alone, so one of
+    another run hides no reason of this one."""
+    found = ""
+    for file, line, why in named:
+        if line[-1] == values[-1] and (line[form.time] == values[form.time] or not overrun(why)):
+            found = later(file, values[-1], found, why)
+    return found
+
+
 def _entered(file: str) -> datetime:
     """The time in the name of an entry."""
     found = FILE.fullmatch(file)

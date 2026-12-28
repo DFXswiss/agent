@@ -14,7 +14,12 @@
 // provider beside the state; a mailbox is the first provider's only until #3379 builds the second one's automatic login.
 import { type FormEvent, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { removeSubscription, type Subscription, type SubscriptionStatus } from '../../core/credentials/subscriptions';
+import {
+  type Program,
+  removeSubscription,
+  type Subscription,
+  type SubscriptionStatus,
+} from '../../core/credentials/subscriptions';
 import { isLabel } from '../../core/requests/bodies';
 import { needsLogin, kindOfUse } from '../../core/subscriptions/manage-view';
 import { logoutManaged, noteManaged, renameManaged, revokeUrl } from '../../core/subscriptions/orgmanage';
@@ -57,7 +62,8 @@ export function cardRow(item: Subscription): SubscriptionRow {
   const unchecked = item.status === 'unchecked';
   return {
     key: item.id,
-    provider: item.provider,
+    // empty when it is not known: no name and no login page of a provider is guessed from it
+    provider: item.provider ?? '',
     source: 'record',
     // the primary one of an organization is nobody's "own sessions"
     primary: own && item.primary,
@@ -108,15 +114,18 @@ function CardLogin({
 /** The move of the card's subscription: an own one to an organization, an organization's back to the user. */
 function CardMove({
   item,
+  provider,
   onMoved,
   onClose,
 }: {
   readonly item: Subscription;
+  readonly provider: Program;
   readonly onMoved: () => void;
   readonly onClose: () => void;
 }) {
-  if (item.owned === undefined) return <MoveToOrg target={item} onMoved={onMoved} onClose={onClose} />;
-  return <MoveBack org={item.owned.org} target={item} onMoved={onMoved} onClose={onClose} />;
+  const { id, primary, owned } = item;
+  if (owned === undefined) return <MoveToOrg target={{ id, provider, primary }} onMoved={onMoved} onClose={onClose} />;
+  return <MoveBack org={owned.org} target={{ id, provider }} onMoved={onMoved} onClose={onClose} />;
 }
 
 export function SubscriptionCard({
@@ -167,7 +176,7 @@ export function SubscriptionCard({
   const title = names.title(row);
   const detail = names.detail(row);
   // a record that does not open (or is not checked yet) offers no change; one not checked yet offers nothing at all
-  const locked = owned === undefined && item.primary && item.provider === 'claude';
+  const locked = owned === undefined && item.primary && item.provider !== 'openai';
   const changeable = !locked && item.status !== 'unverifiable' && item.status !== 'unchecked';
   const removable = !locked && item.status === 'unverifiable';
   const asksLogin = needsLogin(item.status);
@@ -214,8 +223,8 @@ export function SubscriptionCard({
             testId="subcard.state"
           />
         </span>
-        <span className="text-sm text-gray-700" data-testid="subcard.program" data-program={item.provider}>
-          {providerName(item.provider)}
+        <span className="text-sm text-gray-700" data-testid="subcard.program" data-program={item.provider ?? ''}>
+          {item.provider === null ? t('subscription-login.org.provider.unknown') : providerName(item.provider)}
         </span>
         {use !== null && (
           <span className="text-sm text-gray-700" data-testid="subcard.use-kind" data-use={use}>
@@ -295,7 +304,7 @@ export function SubscriptionCard({
           {t('subscription-login.org.same-account-listed', { title: owned.sameAs })}
         </p>
       )}
-      {revoke && (
+      {revoke && item.provider !== null && (
         <p role="status" className="[overflow-wrap:anywhere]" data-testid="subcard.revoke">
           {t('subscription-login.revoke')}{' '}
           <a href={revokeUrl(item.provider)} target="_blank" rel="noopener noreferrer">
@@ -358,9 +367,10 @@ export function SubscriptionCard({
           onClose={() => setOpen('none')}
         />
       )}
-      {open === 'move' && (
+      {open === 'move' && item.provider !== null && (
         <CardMove
           item={item}
+          provider={item.provider}
           onMoved={() => {
             setOpen('none');
             onMoved();

@@ -20,7 +20,7 @@
 import { meOrgs } from '../account/session';
 import type { Fields } from '../crypto/fields';
 import { isUuid7 } from '../encoding/ids';
-import { emailOf, isMailbox, openSubscription, type Program } from '../credentials/subscriptions';
+import { emailOf, isMailbox, listedProvider, openSubscription, type Program } from '../credentials/subscriptions';
 import { adminLog, type OrgKey, orgKeys } from '../credentials/orgkeys';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -72,7 +72,8 @@ export const orgRequests = (state: StoreState): number | null =>
 export interface OrgSubscriptionRow {
   readonly key: string;
   readonly org: string;
-  readonly provider: Program;
+  /** Its provider (`providerName`), null when the hub names a provider or a kind this version does not know. */
+  readonly provider: Program | null;
   /** The login names the record's ID: every record but the second provider's primary one without a name and a note,
    *  whose plain login every device takes. */
   readonly byId: boolean;
@@ -164,8 +165,13 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
   const rows: OrgSubscriptionRow[] = [];
   const versions = new Map<string, OpenedAddress>();
   for (const item of listed) {
-    const provider: Program = item.provider === 'openai' ? 'openai' : 'claude';
-    const base = { key: item.id, org, provider, need: item.need, reading: item.reading } as const;
+    const base = {
+      key: item.id,
+      org,
+      provider: listedProvider(item.provider),
+      need: item.need,
+      reading: item.reading,
+    } as const;
     const record = sealed.get(item.id);
     // a record the answer does not carry was removed meanwhile
     if (record === undefined) continue;
@@ -176,7 +182,9 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
       versions.set(item.id, opening(found.header, record, email));
       rows.push({
         ...base,
-        byId: provider === 'claude' || !item.primary || opened.name !== undefined || opened.note !== undefined,
+        // the signed kind of an opened record names its provider
+        provider: found.provider,
+        byId: found.provider === 'claude' || !item.primary || opened.name !== undefined || opened.note !== undefined,
         name: text(opened.name, 64),
         email: text(email, 254),
         mailbox: isMailbox(opened.mailbox) ? opened.mailbox.email : null,

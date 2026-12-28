@@ -26,13 +26,7 @@ import type { Identity } from '../crypto/keys';
 import type { Secret } from '../crypto/secret';
 import { ensureOrgKey, orgKeys } from '../credentials/orgkeys';
 import { currentKey, ownKeys } from '../credentials/records';
-import {
-  fetchSubscription,
-  kindOfProvider,
-  openSubscription,
-  type Program,
-  type Subscription,
-} from '../credentials/subscriptions';
+import { fetchSubscription, kindOfProvider, openSubscription, type Program } from '../credentials/subscriptions';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
@@ -45,6 +39,12 @@ import { detailOf, moveBackRefusal, refusalOf } from './refusals';
  *  time a move must finish in beside it (`RENEW_BEFORE_S` and `MOVE_MARGIN_S` of `agent_platform.orgsubs`). */
 export const RENEW_BEFORE_MS = 1_800_000;
 export const MOVE_MARGIN_MS = 900_000;
+
+/** The subscription a move takes: one whose provider is known, as of every record that opens. */
+export interface MoveTarget {
+  readonly id: string;
+  readonly provider: Program;
+}
 
 type Direction = 'to_org' | 'to_user';
 
@@ -206,7 +206,7 @@ async function run(context: RequestsContext, move: Move, login: OpenedLogin): Pr
 export async function moveToOrg(
   context: RequestsContext,
   org: string,
-  target: Pick<Subscription, 'id' | 'provider'>,
+  target: MoveTarget,
 ): Promise<readonly NotCompared[]> {
   const move = moveOf(context, org, target.provider, 'to_org');
   const login = await open(context, move, target.id);

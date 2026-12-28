@@ -1325,17 +1325,23 @@ def test_a_late_failure_of_an_item_that_failed_meanwhile_reports_the_stored_reas
     # an older hub's items name no provider: null, never a guess
     assert resumed["moved"] == [{"id": rid, "provider": None, "state": "failed", "reason": earlier}]
     [item] = resumed["items"]
-    assert (item["state"], item["reason"]) == ("failed", earlier)
+    assert (item["state"], item["reason"], item["provider"]) == ("failed", earlier, None)
 
 
-def test_every_moved_subscription_names_the_provider_of_the_hubs_item(account: Account) -> None:
-    """ADR-1882 as amended on 2026-12-27: `moved` names the `provider` of each entry as the job's items do."""
+@pytest.mark.parametrize("named", ["openai", None])
+def test_every_moved_subscription_names_the_provider_of_the_hubs_item(account: Account, named: str | None) -> None:
+    """ADR-1882 as amended on 2026-12-27: `moved` names the `provider` of each entry as the job's items do. A resume of
+    the finished job, which moves nothing, still names it in `items`: null from an older hub, which sends none."""
     _with_key(account)
     job, rid = _started(account)
-    [item] = account.hub.jobs[job]["items"]
-    item["provider"] = "openai"
+    if named is not None:
+        [item] = account.hub.jobs[job]["items"]
+        item["provider"] = named
     resumed = orgsubs.transfer(account, _resume_args(account, job), None)  # type: ignore[arg-type]
-    assert [(entry["id"], entry["provider"], entry["state"]) for entry in resumed["moved"]] == [(rid, "openai", "done")]
+    assert [(entry["id"], entry["provider"], entry["state"]) for entry in resumed["moved"]] == [(rid, named, "done")]
+    again = orgsubs.transfer(account, _resume_args(account, job), None)  # type: ignore[arg-type]
+    assert again["moved"] == []
+    assert [(entry["subscription_id"], entry["provider"]) for entry in again["items"]] == [(rid, named)]
 
 
 @pytest.mark.parametrize(

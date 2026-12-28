@@ -61,6 +61,8 @@ COMMAND = "agent-platform subscriptions addresses"
 CLAUDE_KIND = "claude_subscription"
 PROGRAM_KIND = "openai_subscription"
 """The kind of the second program's login (`PROGRAM_KIND` of the web)."""
+KIND_PROVIDERS = {CLAUDE_KIND: "claude", PROGRAM_KIND: "openai"}
+"""The provider family of each kind of subscription record (SUB-PROVIDER)."""
 PROFILE_CLAIM = "https://api.openai.com/profile"
 """The claim of the second program's access token that names the account's profile (`PROFILE_CLAIM` of the web)."""
 TOKEN_PART_MAX = 16384
@@ -477,6 +479,8 @@ def store(account: Any, args: Any, _context: Any) -> dict[str, Any]:
     of the entry beside it.
     A record due in more than `MAX_WRITE` organizations is written in several requests: when a later one is refused,
     `written` names the organizations the earlier ones stored and `skipped` the refusal with the others (`orgs`).
+    Every entry of both lists names the `provider` of its record by the kind the hub names (`KIND_PROVIDERS`), null for
+    a kind the tool does not know.
     An entry of either list whose address is the stored one because the login's token cannot be decoded carries
     `address_fallback` with the reason."""
     from agent_platform.eventio import uuid_argument  # noqa: PLC0415
@@ -516,7 +520,9 @@ def store(account: Any, args: Any, _context: Any) -> dict[str, Any]:
             written.append(done if email is not None else {**done, "ended": True})
         if refused is not None:
             skipped.append(refused)
+    providers = {str(entry["id"]): KIND_PROVIDERS.get(str(entry.get("kind"))) for entry in entries}
     for item in (*written, *skipped):
+        item["provider"] = providers[item["id"]]
         if item["id"] in emails:
             item.update(fallback_field(emails[item["id"]][3]))
     return {"org_id": org, "written": written, "skipped": skipped}

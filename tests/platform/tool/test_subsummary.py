@@ -57,11 +57,11 @@ def _file(label: str) -> str:
     return str(subaddresses.missing("file", f"operator:{label}", label=label)["title"])
 
 
-def _row(key: str, title: str, missing: str | None = None, **extra: Any) -> Json:
-    """A subscription of the summary as 11-agent-access.md names it: `title`, `address_missing` when it shows no
-    address, and `name`, the same text as `title`, kept for earlier readers."""
+def _row(key: str, title: str, missing: str | None = None, *, provider: str = "claude", **extra: Any) -> Json:
+    """A subscription of the summary as 11-agent-access.md names it: its `provider` (SUB-PROVIDER), `title`,
+    `address_missing` when it shows no address, and `name`, the same text as `title`, kept for earlier readers."""
     reason = {} if missing is None else {"address_missing": missing}
-    return {"id": key, "name": title, "title": title, **reason, **extra}
+    return {"id": key, "provider": provider, "name": title, "title": title, **reason, **extra}
 
 
 @pytest.fixture(autouse=True)
@@ -90,6 +90,10 @@ def test_the_tool_shows_exactly_what_the_page_shows(tool: Tool, hub: HubFake, ac
     ] == shown["sections"]
     nets = {item["key"]: item["net_free"] for category in found["categories"] for item in category["accounts"]}
     assert nets == {item["key"]: item["net"] for item in shown["accounts"]}
+    # every subscription names its provider (SUB-PROVIDER), the one of the hub's item
+    providers = {item["key"]: item["provider"] for category in found["categories"] for item in category["accounts"]}
+    items = ANSWER["fable" if fable else "general"]["subscriptions"]
+    assert providers == {item["key"]: item["provider"] for item in items} == dict.fromkeys(nets, "claude")
     assert (found["at"], found["fable"], found["sort"]) == (ANSWER["at"], fable, "name")
     assert "never compute" in found["note"]
 
@@ -611,7 +615,7 @@ def test_an_unreadable_token_file_that_needs_an_action_is_named_by_its_label() -
     """A token file that cannot be read asks its operator (`owner_keys`): the tool names it as the page titles it - the
     sentence that names its label (`file`) - and gives no command, as it has no entry of `subscriptions list`."""
     key = "operator:seat-b"
-    item: dict[str, Any] = {"key": key, "source": "operator", "verdict": "verified"}
+    item: dict[str, Any] = {"key": key, "source": "operator", "provider": "claude", "verdict": "verified"}
     found = subsummary._owner_requests({"owner_requests": {"count": 1, "subscriptions": [key]}}, {key: item}, {})
     assert found == {"count": 1, "subscriptions": [_row(key, _file("seat-b"), "file")]}
     assert subsummary._asking_line(found) == f"Action needed: 1 ({_file('seat-b')})"
@@ -664,13 +668,16 @@ def test_a_held_key_the_hub_would_not_send_is_still_named_safely() -> None:
     without failing and never gives it a command."""
     key = "0193002d-0000-7000-8000-0000000000c1"
     refused: dict[str, Any] = {"key": key, "source": "record", "verdict": "unverifiable"}
-    listed: dict[str, Any] = {"id": key, "primary": False, "status": "unverifiable"}
+    # its item names no provider: the one of its entry in the list is taken
+    listed: dict[str, Any] = {"id": key, "provider": "claude", "primary": False, "status": "unverifiable"}
     unreadable = f"Address cannot be read: the subscription does not verify (subscription {key}) - log it in again."
     assert subsummary._held_one(key, {key: refused}, {key: listed}) == _row(key, unreadable, "unverifiable")
     # never a placeholder (owner order of 2026-12-23): one without an address says so with its ID
     unstored = subsummary._held_one(key, {}, {})
     assert unstored["title"].startswith(f"No address stored (subscription {key})")
     assert (unstored["name"], unstored["address_missing"]) == (unstored["title"], "none")
+    # neither an item nor an entry names its provider: none is guessed
+    assert unstored["provider"] is None
 
 
 def test_only_the_login_command_of_the_listed_entry_is_taken() -> None:
@@ -678,7 +685,7 @@ def test_only_the_login_command_of_the_listed_entry_is_taken() -> None:
     `duplicate` one's removal) or an entry without one gives none; a record the tool did not list is named like an
     unlisted record."""
     key = "0193002d-0000-7000-8000-0000000000c1"
-    item: dict[str, Any] = {"key": key, "source": "record", "verdict": "verified"}
+    item: dict[str, Any] = {"key": key, "source": "record", "provider": "claude", "verdict": "verified"}
     login = subsummary.login_command(key)
     assert login == f"agent-platform subscriptions login --id {key}"
     listed: dict[str, Any] = {
@@ -923,10 +930,14 @@ def test_a_category_with_a_line_per_provider_shows_every_line_by_its_provider(
     # its address comes from the opened own login (owner order of 2026-12-23), as that of every own subscription; one
     # the list does not hold (removed in between) says why there is none; the login that ends it is the list's `next`
     named = (
-        _row(program, "gpt@example.com", next=subsummary.login_command(program))
+        _row(program, "gpt@example.com", provider="openai", next=subsummary.login_command(program))
         if held
-        else _row(program, subaddresses.missing("none", program)["title"], "none")
+        else _row(program, subaddresses.missing("none", program)["title"], "none", provider="openai")
     )
+    # every subscription of the category names its own provider beside the other program's (SUB-PROVIDER)
+    shown = {item["key"]: item["provider"] for item in workspace["accounts"]}
+    assert shown == {item["key"]: item["provider"] for item in general["subscriptions"]}
+    assert (shown[program], set(shown.values())) == ("openai", {"claude", "openai"})
     assert workspace["not_recovering"] == [
         {"reason": "blocked", "count": 1, "subscriptions": [named], "provider": "openai"}
     ]

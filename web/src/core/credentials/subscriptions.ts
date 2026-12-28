@@ -152,7 +152,8 @@ export interface SubscriptionReading {
 
 export interface Subscription {
   readonly id: string;
-  readonly provider: Program;
+  /** Null when the hub names a provider this version does not know (`listedProvider`); never of a record that opened. */
+  readonly provider: Program | null;
   readonly primary: boolean;
   readonly status: SubscriptionStatus;
   /** The crypto or form code of an `unverifiable` record, or why an `unchecked` one has no verdict. */
@@ -328,6 +329,11 @@ export async function fetchSubscription(context: RequestsContext, id: string, se
 export const providerOfKind = (kind: unknown): Program | null =>
   kind === KIND ? 'claude' : kind === PROGRAM_KIND ? 'openai' : null;
 
+/** The provider of a row as the hub names it: the first one from a hub before the providers, which names none and lists
+ *  that one's alone; null for one this version does not know, never guessed. */
+export const listedProvider = (value: unknown): Program | null =>
+  value === undefined ? 'claude' : (PROGRAMS.find((known) => known === value) ?? null);
+
 /** The record kind of a provider's subscriptions. */
 export const kindOfProvider = (provider: Program): typeof KIND | typeof PROGRAM_KIND =>
   provider === 'openai' ? PROGRAM_KIND : KIND;
@@ -383,7 +389,7 @@ const errorCode = (error: unknown): string =>
 /** What the list itself says of a row, whether or not its record opens. */
 const baseOf = (meta: Meta) => ({
   id: meta.id,
-  provider: meta.provider === 'openai' ? ('openai' as const) : ('claude' as const),
+  provider: listedProvider(meta.provider),
   primary: meta.primary,
   reading: readingOf(meta.reading),
 });
@@ -421,6 +427,8 @@ export async function entryFrom(
   const use = isUse(body.use) ? body.use : { pool: false, orgs: [] };
   const item = {
     ...base,
+    // the signed kind of an opened record names its provider
+    provider: opened.provider,
     status,
     code: null,
     name: textOr(body.name),

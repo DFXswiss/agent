@@ -1314,7 +1314,8 @@ def _followed(record_id: str, prepared: dict[str, Any], found: dict[str, Any]) -
 def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
     """Several subscriptions at once (ADR-100 section 2): every login starts before any is followed; the starts and
     the rounds of reads are paced to `REQUESTS_PER_MINUTE`, and a read the hub refuses for the rate (`rate_limited`)
-    waits its `retry_after` and is read again in the next round."""
+    waits its `retry_after` and is read again in the next round. Every result names its `provider`: each login is one of
+    the first program (`claude.login`)."""
     _wait_option(args)
     entries = _entries(args, context)
     target = _device(account, args.device, parallel=True)
@@ -1354,7 +1355,11 @@ def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
         # a round reads every login not yet done or failed (also those waiting at `authorize` or `verify`): rounds far
         # enough apart that the reads of the next one stay within `REQUESTS_PER_MINUTE`
         time.sleep(max(devicereq.POLL_S, reads * 60 / REQUESTS_PER_MINUTE))
-    return {"subscriptions": [{"name": entry["name"], **results[record_id]} for record_id, entry, _prepared in started]}
+    shown = [
+        {"name": entry["name"], **results[record_id], "provider": FIRST_PROVIDER}
+        for record_id, entry, _prepared in started
+    ]
+    return {"subscriptions": shown}
 
 
 def _point(text: str) -> dict[str, float]:

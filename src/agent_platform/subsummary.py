@@ -16,14 +16,15 @@ tool's.
   further use, and the subscriptions that do not recover without an action per reason, each named - "not recovering
   without an action (left out of the preview): 2 refused by the provider (a new login: Zeta, seat-b)") and its figures
   (`categories`, with `free_again` and `not_recovering`: per reason `reason`, `count` and, from a hub that names them,
-  `subscriptions` - each `id` (the hub's key) and `name` as in `accounts`, and `next`, the command that logs it in
-  again, exactly when its entry of `subscriptions list` has that command as `next` (`login_command`); none for one the
-  platform renews, the primary record, a token file or a shared one; `preview_lines`: every line of the category's
-  preview, one per provider, each with its own `free_again` and `not_recovering` - with several lines the category's
-  two lists hold every line's items, each with its `provider`, and its line names each provider, `_per_line`), with
-  every subscription: its net free figure, usable or not and when
-  (usable again, or the reset of its tightest window), its counted windows. `--fable`: only what is left for Fable (the
-  switch of the page). `--sort` (the control "Sorted by" of the page, 2026-12-04; sorting only, nothing is left out):
+  `subscriptions` - each `id` (the hub's key), `provider` and `name` as in `accounts`, and `next`, the command that
+  logs it in again, exactly when its entry of `subscriptions list` has that command as `next` (`login_command`); none
+  for one the platform renews, the primary record, a token file or a shared one; `preview_lines`: every line of the
+  category's preview, one per provider, each with its own `free_again` and `not_recovering` - with several lines the
+  category's two lists hold every line's items, each with its `provider`, and its line names each provider,
+  `_per_line`), with every subscription (`accounts`): its `provider` (SUB-PROVIDER), its net free figure, usable or
+  not and when (usable again, or the reset of its tightest window), its counted windows. `--fable`: only what is
+  left for Fable (the switch of the page). `--sort` (the control "Sorted by" of the page, 2026-12-04; sorting only,
+  nothing is left out):
   `name` (the default, as on the page: the own subscription first, then by the name in lower case - a token file by its
   label, a record without a name or one that does not open by its key -, then by key), `least-free` (the hub's rank by
   the figure, none last) or `usable-again` (the hub's rank: usable now first, then the soonest usable again); the
@@ -33,7 +34,7 @@ tool's.
   `docs/platform/agent-parity.md`, rows `subscriptions-summary` and `subscriptions-preview`). From a hub that sends
   `owner_requests` (SUB-REFUSED) also the subscriptions that ask the caller for a login or a check - the figure
   "Action needed" of the page and its list "Waiting for your login or check": `owner_requests` with the hub's `count`
-  as it is and its `subscriptions` in the hub's order, each `id`, `name` and `next` as in `not_recovering`
+  as it is and its `subscriptions` in the hub's order, each as in `not_recovering`
   (`_held_one`), and the line "Action needed: 2 (seat-a, Team)" after the lines of the categories ("Action needed: 0"
   without one); from an older hub neither.
 - `subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]`: the course of "net x% free" per category
@@ -356,10 +357,18 @@ def _order(keys: list[str], variant: dict[str, Any], sort: str, entries: dict[st
     return sorted(keys, key=lambda key: (apart(key), ranks.get(key, len(ranks)), *by_name(key)))
 
 
+def _provider(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> str | None:
+    """The provider family of a subscription (`claude` or `openai`, SUB-PROVIDER): the one its item of the hub's answer
+    names, else the one its entry of `subscriptions list` names; None when neither does, never a guess."""
+    found = item.get("provider") or entries.get(str(item["key"]), {}).get("provider")
+    return found if isinstance(found, str) else None
+
+
 def _account(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[str, Any]:
     figure = item["figure"]
     return {
         "key": item["key"],
+        "provider": _provider(item, entries),
         **_named_fields(item, entries),
         "net_free": None if figure is None else percent(figure["free_percent"]),
         "net_free_percent": None if figure is None else figure["free_percent"],
@@ -427,13 +436,13 @@ def login_command(record_id: str) -> str:
 
 
 def _held_one(key: str, items: dict[str, dict[str, Any]], entries: dict[str, dict[str, Any]]) -> Json:
-    """One subscription behind a reason of `held`: its key; its name by `_name` from its item of `subscriptions[]`, or
-    for a key not there (the hub sends none) as a verified record: by the tool's entry of it (its address, or why it
-    shows none with its ID); and `next` exactly when that entry has the login command as `next`
-    (`login_command`) - the list's rule decides alone, so no entry (a token file, a shared one, an unlisted key), an
-    entry without `next` (renewed, the primary one) or another command (a `duplicate` one's removal) gives none."""
+    """One subscription behind a reason of `held`: its key; its provider (`_provider`); its name by `_naming` from its
+    item of `subscriptions[]`, or for a key not there (the hub sends none) as a verified record: by the tool's entry
+    of it (its address, or why it shows none with its ID); and `next` exactly when that entry has the login command as
+    `next` (`login_command`) - the list's rule decides alone, so no entry (a token file, a shared one, an unlisted key),
+    an entry without `next` (renewed, the primary one) or another command (a `duplicate` one's removal) gives none."""
     item = items.get(key, {"key": key, "source": "record", "verdict": "verified"})
-    found: Json = {"id": key, **_named_fields(item, entries)}
+    found: Json = {"id": key, "provider": _provider(item, entries), **_named_fields(item, entries)}
     # only the own records of `subscriptions list` are entries: a token file or a shared one never is
     if entries.get(key, {}).get("next") == login_command(key):
         found["next"] = login_command(key)

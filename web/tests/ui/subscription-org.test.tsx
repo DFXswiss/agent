@@ -5,6 +5,7 @@
 // the own ones with the organization in its address. Nobody but an active admin sees anything of it.
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Secret } from '../../src/core/crypto/secret';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setProfile } from '../../src/core/store/slices/me';
 import { setLog } from '../../src/core/store/slices/orgs';
@@ -468,6 +469,7 @@ describe('adding a subscription to the organization', () => {
     // the short ID; the whole one is its tooltip and its copy (calm pages C9)
     expect(within(item!).getByTitle(P3)).toHaveTextContent(P3.slice(0, 8));
     expect(note).not.toHaveTextContent(P3);
+    expect(within(item!).getByTestId('orgprogram.not-compared.provider')).toHaveTextContent('ChatGPT');
     // the login stays, and closing the note reads the list with it
     expect(w.hub.rows.has(sent.subscription_id)).toBe(true);
     fireEvent.click(screen.getByTestId('orgprogram.close'));
@@ -696,6 +698,21 @@ describe('moving a subscription', () => {
     const found = await act(SEAT, 'move');
     fireEvent.click(found.getByTestId('submove.yes'));
     await waitFor(() => expect(changed).toBe(1));
+  });
+
+  it('names no provider for a record of one this version does not know, and offers its removal alone', async () => {
+    const w = await manageWorld();
+    await fill(w);
+    // sealed under another key, so nothing but the list names its provider
+    await w.put(A, body(), { key: Secret.random() });
+    const path = `GET /v1/orgs/${w.t.org}/subscriptions`;
+    const answer = (await w.t.client.request('GET', path.slice('GET '.length))) as { subscriptions: { id: string }[] };
+    const subscriptions = answer.subscriptions.map((item) => (item.id === A ? { ...item, provider: 'further' } : item));
+    w.t.client.on(path, () => ({ ...answer, subscriptions }));
+    mount(w.t, PAGES, '/subscriptions/manage');
+    const found = within(await card(A));
+    expect(found.getByTestId('subcard.program')).toHaveTextContent(/^Provider not reported$/);
+    expect(await entries(A)).toEqual(['Remove']);
   });
 
   it('moves the own login of the second provider like every own one, from its card', async () => {

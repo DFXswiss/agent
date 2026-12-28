@@ -7,7 +7,7 @@
 import { type ReactNode, useCallback, useState } from 'react';
 import type { Subscription } from '../../core/credentials/subscriptions';
 import type { NotCompared } from '../../core/subscriptions/orgmanage';
-import { moveBack, moveToOrg } from '../../core/subscriptions/transfer';
+import { moveBack, type MoveTarget, moveToOrg } from '../../core/subscriptions/transfer';
 import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useAppEnv } from '../shell/context';
@@ -110,7 +110,7 @@ export function MoveToOrg({
   onMoved,
   onClose,
 }: MoveProps & {
-  readonly target: Pick<Subscription, 'id' | 'provider' | 'primary'>;
+  readonly target: MoveTarget & Pick<Subscription, 'primary'>;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -148,7 +148,7 @@ export function MoveBack({
   target,
   onMoved,
   onClose,
-}: MoveProps & { readonly org: string; readonly target: Pick<Subscription, 'id' | 'provider'> }) {
+}: MoveProps & { readonly org: string; readonly target: MoveTarget }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   return (

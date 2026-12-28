@@ -17,6 +17,7 @@ import {
   changeSubscription,
   type Edit,
   entryFrom,
+  listedProvider,
   logoutSubscription,
   type Meta,
   noteSubscription,
@@ -73,7 +74,8 @@ export interface OrgManaged {
 
 /** A row of the one list with its sealed record. */
 export interface OrgRow extends Meta {
-  readonly provider: Program;
+  /** Null for one this version does not know (`listedProvider`). */
+  readonly provider: Program | null;
   readonly record: unknown;
 }
 
@@ -87,7 +89,7 @@ export function orgRows(body: Record<string, unknown>): OrgRow[] {
       ? [
           {
             id,
-            provider: provider === 'openai' ? 'openai' : 'claude',
+            provider: listedProvider(provider),
             primary: primary === true,
             reading,
             need,

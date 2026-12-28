@@ -3,8 +3,8 @@
 // every organization the user is an active admin of (`adminOrgIds`), the rows the hub names in `owner_requests` of `GET /v1/orgs/{org}/subscriptions` -
 // exactly the cases the tile "Needs a decision" counts (`useOrgSubscriptions`).
 //
-// - `OrgEntryRow`: one of them in the list - titled with its address, its own name beside it, its organization, what it
-//   needs and since when, and its actions: "Log in now" (the login of KOR-69 on a device of the organization's key,
+// - `OrgEntryRow`: one of them in the list - titled with its address, its own name and its provider beside it, its
+//   organization, what it needs and since when, and its actions: "Log in now" (the login of KOR-69 on a device of the organization's key,
 //   automatic with its own mailbox, so the provider's check for humans is shown here and the admin's click goes to the
 //   device, `SubscriptionLogin` with `org`) and "Own mailbox" (set, replace, remove and check it, `SubscriptionMailbox`
 //   with `org`).
@@ -17,6 +17,7 @@
 // why on its own row (`AddressNote`): a waiting one on its row, any other one on a row without actions, titled by the
 // address its opened record names.
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { providerOfKind } from '../../core/credentials/subscriptions';
 import { formatNumber } from '../../core/i18n';
 import { requestErrorCode } from '../../core/requests/client';
 import { type AddressOutcome, type OpenedAddress, reloadAfter } from '../../core/subscriptions/addresses';
@@ -27,6 +28,7 @@ import {
   orgWaiting,
   syncOrgAddresses,
 } from '../../core/subscriptions/orgs';
+import { providerName } from '../../core/subscriptions/subscriptions';
 import { CopyButton } from '../calm/CopyButton';
 import { COPIED_MS } from '../calm/NameWithId';
 import { TimeLabel } from '../calm/TimeLabel';
@@ -136,6 +138,9 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
             {row.name}
           </span>
         )}
+        <span className="text-gray-600" data-testid="orgsubs.row.provider">
+          {row.provider === null ? t('subscription-login.org.provider.unknown') : providerName(row.provider)}
+        </span>
         {row.need !== null && row.need.blocker !== null && (
           <span className="text-red-800" data-testid="orgsubs.row.need" data-blocker={row.need.blocker}>
             {t(`subscriptions.blocker.${row.need.blocker}`)}
@@ -202,13 +207,18 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
 }
 
 /** The row of a record that waits for nothing but whose address the admin's write could not store (`entriesOf`):
- *  titled by the address its opened record names (`recordTitle`), or saying that it did not open here. */
-function addressRow(org: string, key: string, opened: OpenedAddress | undefined): OrgSubscriptionRow {
+ *  titled by the address its opened record names (`recordTitle`), or saying that it did not open here; `kind` is the one
+ *  the hub names for the record, so its provider stands there also when it did not open. */
+function addressRow(
+  org: string,
+  key: string,
+  kind: string | undefined,
+  opened: OpenedAddress | undefined,
+): OrgSubscriptionRow {
   return {
     key,
     org,
-    // a row without actions: nothing of it depends on its provider
-    provider: 'claude',
+    provider: providerOfKind(kind),
     byId: true,
     name: null,
     email: opened?.email ?? null,
@@ -231,8 +241,11 @@ function entriesOf(
   const waiting = orgWaiting(state.found);
   const notes = notesById(state.addresses);
   const named = new Set(waiting.map((row) => row.key));
-  const others = [...notes.keys()].filter((id) => !named.has(id));
-  return [...waiting, ...others.map((id) => addressRow(org, id, state.opened.get(id)))].map((row) => ({
+  const kinds = new Map(state.found.addresses.entries.map((entry) => [entry.id, entry.kind]));
+  const others = [...notes.keys()]
+    .filter((id) => !named.has(id))
+    .map((id) => addressRow(org, id, kinds.get(id), state.opened.get(id)));
+  return [...waiting, ...others].map((row) => ({
     ...rest,
     row,
     open: rest.open?.key === row.key ? rest.open : null,
