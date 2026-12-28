@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from agent_platform import tasks, window
-from agent_platform.diagnose import ACCESS, OTHERS, REASONS, chosen_access, task_next
+from agent_platform.diagnose import ACCESS, OTHERS, REASONS, SERVED, chosen_access, task_next
 
 FIXTURES = Path(__file__).resolve().parents[3] / "contracts" / "fixtures" / "api"
 TASK = json.loads((FIXTURES / "task-get.response" / "valid" / "facts.json").read_text(encoding="utf-8"))
@@ -131,3 +131,22 @@ def test_the_settings_are_read_only_when_the_next_step_depends_on_them() -> None
     assert [chosen_access(owner, row) for row in rows] == [None] * 4
     assert owner.asked == 0
     assert task_next(others, None, None) == OTHERS
+
+
+@pytest.mark.parametrize("family", [None, "claude", "openai"])
+@pytest.mark.parametrize("reason", ["combination_unavailable", "model_access_unavailable"])
+def test_the_next_step_of_a_task_an_organization_serves_names_its_subscriptions(
+    family: str | None, reason: str
+) -> None:
+    """No login of the owner continues it, whatever its pin and the owner's choice, which is then not even read."""
+    pinned = None if family is None else {**PINNED, "provider_family": family, "access_kind": "subscription"}
+    row = {**WITHOUT_ACCESS, "state_reason": reason, "combination": pinned, "serving_org_id": TASK["task"]["org_id"]}
+    owner: Any = _Owner({"model_access": "api_key"})
+    assert chosen_access(owner, row) is None
+    assert owner.asked == 0
+    assert task_next(row, {"combination_detail": "credential"}) == SERVED
+    assert "subscriptions list" in SERVED
+    assert LOGIN not in SERVED
+    # another missing part of the combination is no matter of a subscription
+    if reason == "combination_unavailable":
+        assert task_next(row, {"combination_detail": "relay"}) == REASONS["task_failed"]

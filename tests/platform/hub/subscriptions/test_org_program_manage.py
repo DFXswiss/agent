@@ -33,6 +33,9 @@ from agent_hub.features import MULTI_AGENT, ORG_PROGRAM_SUBSCRIPTIONS, ORG_SUBSC
 from agent_hub.health import subscriptions as health_subscriptions
 from agent_hub.models import limits
 from agent_hub.orgs.logs import platform_state
+from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
+from agent_hub.scheduler import signals as scheduler_signals
+from agent_hub.sessions import model_retry
 from agent_hub.subscriptions import addresses, checks, refusals, verdict
 from tests.platform.hub.agents.test_own_identity_areas import admin_agent
 from tests.platform.hub.credentials.test_device import LOGIN_BODY, PROGRAM_LOGIN, program_device
@@ -1506,3 +1509,68 @@ def test_a_device_reads_the_records_by_id_and_lists_them_by_kind(desk: Any) -> N
         assert stranger.get(f"/v1/device/subscriptions/{record_id}").status_code == 404
     unknown = other.get(f"{base}&kind=openai_api_key", extensions=UNCHECKED)
     _refused(unknown, 400, "request_invalid")
+
+
+def _first_login(studio: Studio) -> None:
+    """A device's answer to an admin's login: a new subscription of the first program."""
+    record_id, admin, device = str(uuid7()), studio.scene.admin, studio.scene.device
+    body = {"mode": "automatic", "subscription_id": record_id}
+    envelope = studio.desk.request(admin, device, "claude.login", body=body)
+    sent = admin.browser.post("/v1/device-requests", json={"envelope": envelope, "org_id": studio.org})
+    assert sent.status_code == 200, sent.text
+    answer = first_program._new_login(studio, record_id, envelope)
+    written = studio.desk.client(device).put(f"/v1/device/subscriptions/{record_id}", json=answer)
+    assert written.status_code == 200, written.text
+
+
+def _further_login(studio: Studio) -> None:
+    """The same of the second program, under the ID the request names."""
+    record_id = str(uuid7())
+    record = _sealed(studio, studio.scene.device, record_id)
+    written = _write(studio, record, 0, request_id=_login(studio, record_id))
+    assert written.status_code == 200, written.text
+
+
+@pytest.mark.parametrize(
+    ("write", "kind"),
+    [
+        (first_program._created, first_program.KIND),
+        (_first_login, first_program.KIND),
+        (_created, KIND),
+        (_further_login, KIND),
+        (_primary, KIND),
+    ],
+    ids=["first, by an admin", "first, by a login", "second, by an admin", "second, by a login", "second, primary"],
+)
+def test_every_login_of_an_organization_marks_the_members_whose_hosted_orchestrator_waits(
+    desk: Any, monkeypatch: pytest.MonkeyPatch, write: Callable[[Studio], Any], kind: str
+) -> None:
+    """Every way an organization's subscription is stored, of either program, continues the hosted orchestrators of its
+    members (`model_retry.after_org_credential`); a device's renewal of a stored one is no login and marks nobody."""
+    studio = _studio(desk)
+    monkeypatch.setattr(model_retry, "continue_later", lambda _context, _owner: 0)  # the mark stays as written
+    task, _session = studio.scene.start_session()
+    studio.execute(
+        "UPDATE hub.task SET state = 'failed', state_reason = 'model_access_unavailable', agent_profile = %s"
+        " WHERE id = %s",
+        Jsonb(BUILTIN[ORCHESTRATOR].as_json()),
+        task,
+    )
+    marks = "SELECT owner_id::text, writes, ARRAY(SELECT jsonb_object_keys(kinds)) FROM hub.model_retry_due"
+    write(studio)
+    scheduler_signals.wait()
+    written = [(studio.scene.writer.id, 1, [model_retry.ORG_KIND + kind])]
+    assert studio.rows(marks) == written
+    [(record_id, primary)] = studio.rows(
+        "SELECT id::text, is_primary FROM hub.credential WHERE owner_id = %s", studio.org
+    )
+    device = studio.scene.device
+    _online(studio, device)
+    if kind == KIND:
+        renewed = _sealed(studio, device, record_id, 2)
+    else:
+        renewed = first_program._org_record(studio, record_id, 2, device)
+    answer = _store(studio, renewed, 1, renewal=True) if primary else _write(studio, renewed, 1)
+    assert (answer.status_code, answer.json()) == (200, {"version": 2}), answer.text
+    scheduler_signals.wait()
+    assert studio.rows(marks) == written

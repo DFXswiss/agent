@@ -141,6 +141,14 @@ ACCESS: dict[str, str] = {
         " (`agent-platform settings set --model-access auto`), then write to the task to continue it."
     ),
 }
+# The same step for a hosted orchestrator that an organization serves (`serving_org_id` of the task row), of either
+# agent program: only a subscription of that organization continues it, whatever the task is pinned to and its owner
+# chose.
+SERVED = (
+    "This task runs on the subscriptions of one of your organizations, and none of them gives it access now. An admin"
+    " of that organization signs in to one of them again or connects another one; the task then continues by itself."
+    " `agent-platform subscriptions list` shows them. A login of your own does not continue it."
+)
 # The same step for a task pinned to a combination (ADR-1027) whose session found no access of the pinned kind
 # (`combination_unavailable` with the detail `credential`, or `model_access_unavailable`), by provider family and access
 # kind.
@@ -230,7 +238,8 @@ def chosen_access(account: Account, row: dict[str, Any]) -> str | None:
     """The model access the owner of a failed task without a pin chose (`GET /v1/me`), when the next step depends on it
     (`task_next`); None for any other task and for one of somebody else, whose choice the hub does not tell."""
     waits = row.get("state") == "failed" and row.get("state_reason") == "model_access_unavailable"
-    if not waits or isinstance(row.get("combination"), dict) or row.get("owner_id") != account.user_id:
+    decided = isinstance(row.get("combination"), dict) or row.get("serving_org_id") is not None
+    if not waits or decided or row.get("owner_id") != account.user_id:
         return None
     settings = account.me().get("settings")
     access = str(settings.get("model_access")) if isinstance(settings, dict) else "auto"
@@ -241,13 +250,16 @@ def task_next(row: dict[str, Any], session: dict[str, Any] | None = None, access
     """The next step for a task row: why a `scheduling` task waits, or what fixes a `failed` one (KOR-67); `session` is
     its main session, whose `combination_detail` names what a pinned task is missing. A pinned task without an access
     gets the step of its pin (`CONNECT`), whichever of the two reasons names it, any other one the step of `access`
-    (`ACCESS`), its owner's choice (`chosen_access`)."""
+    (`ACCESS`), its owner's choice (`chosen_access`). A task that an organization serves gets the step of that
+    organization's subscriptions instead (`SERVED`)."""
     reason = row.get("state_reason")
     if row.get("state") == "scheduling":
         return WAITING.get(str(reason), REASONS["task_waiting"])
     if row.get("state") == "failed":
         pinned = row.get("combination")
         no_record = reason == "combination_unavailable" and (session or {}).get("combination_detail") == "credential"
+        if row.get("serving_org_id") is not None and (no_record or reason == "model_access_unavailable"):
+            return SERVED
         if isinstance(pinned, dict) and (no_record or reason == "model_access_unavailable"):
             key = (str(pinned.get("provider_family")), str(pinned.get("access_kind")))
             return CONNECT.get(key, REASONS["task_failed"])

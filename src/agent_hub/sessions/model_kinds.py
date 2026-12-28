@@ -157,7 +157,8 @@ def pooled(
     """Of the sessions `failed` with their facts (`FACTS`) each hosted orchestrator an organization of its owner serves
     (`access.pool_org`, by the facts of the access decision itself), and whether a subscription of that organization
     counts for it: any, with `since_start` one stored after the session was created. A session left out is judged as
-    every other one. It reads nothing without a hosted orchestrator, else a few statements for each."""
+    every other one. It reads nothing without a hosted orchestrator, else a few statements for each; the subscriptions
+    an organization has for one program and device are read once for all of them."""
     known = settings.access()
     hosted = [session for session, facts in failed.items() if facts.get("hosted") and _pin(facts) is not None]
     if known is None or not hosted:
@@ -165,14 +166,19 @@ def pooled(
     verified = access.platform_once(known.root_key)
     now = datetime.now(UTC)  # only the relay of a relayed family reads it, and no hosted orchestrator has one
     found: dict[UUID, bool] = {}
+    kept: dict[tuple[object, ...], list[UUID]] = {}
     for session in hosted:
         facts = access.facts_of(connection, session, now, known.root_key, verified)
         org = None if facts is None else access.pool_org(connection, facts)
         if facts is None or org is None:
             continue
-        found[session] = not since_start or (
-            connection.execute(STORED_SINCE, (_pool_records(connection, facts, org), session)).fetchone() is not None
-        )
+        if not since_start:
+            found[session] = True
+            continue
+        key = (org, facts.device, facts.pinned, facts.takes_further)
+        if key not in kept:
+            kept[key] = _pool_records(connection, facts, org)
+        found[session] = connection.execute(STORED_SINCE, (kept[key], session)).fetchone() is not None
     return found
 
 

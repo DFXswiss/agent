@@ -2096,15 +2096,25 @@ def applies(facts: Facts, order: Order) -> bool:
     return facts.obeys and order.kind is not None
 
 
-def cause_of(trigger: str, order: Order, former: moves.Former | None) -> dict[str, Any]:
+POOL = "pool_org"
+"""The key of `hub.session_access.cause` that names the organization whose subscriptions serve the hosted orchestrator
+(`agent_hub.sessions.rows` tells it as `serving_org_id` of a task that failed for want of an access)."""
+
+
+def cause_of(
+    trigger: str, order: Order, former: moves.Former | None, pool: UUID | None = None
+) -> dict[str, Any]:
     """`cause` of an order (ADR-818 section 5): the trigger, the reason of an order without an access, and - for a
     session that ran on an access before - `former`: that access, why the session leaves it and until when it is
-    used up, the fields the runner renders the continuation sentence from (ADR-081 section 5)."""
+    used up, the fields the runner renders the continuation sentence from (ADR-081 section 5). `pool`: the organization
+    whose subscriptions serve the hosted orchestrator (`pool_org`), kept for the hub's own task row (`POOL`)."""
     cause: dict[str, Any] = {"trigger": trigger, "reason": order.reason}
     if order.detail is not None:
         cause["detail"] = order.detail
     if former is not None:
         cause["former"] = former.as_json()
+    if pool is not None:
+        cause[POOL] = str(pool)
     return cause
 
 
@@ -2144,12 +2154,13 @@ def record(
     trigger: str,
     former: moves.Former | None = None,
     since: datetime | None = None,
+    pool: UUID | None = None,
 ) -> int:
     """Keep the order as the session's current one, append the decision with its candidates to the log and write the
     log line `access.chosen`; the order's `seq`. An order without a kind, or for a runner that does not obey the
     orders, is never a placement (`applies`). `since`: since when the session is on the ordered subscription when
     that is earlier than this order (a session adopted from a runner that chose itself); a subscription the session
-    was ordered onto before keeps its time anyway (`RECORD`)."""
+    was ordered onto before keeps its time anyway (`RECORD`). `pool`: `cause_of`."""
     wait = order.wait()
     values = {
         "session": facts.session,
@@ -2160,7 +2171,7 @@ def record(
         "source": order.source,
         "key": order.key,
         "wait": None if wait is None else Jsonb(wait),
-        "cause": Jsonb(cause_of(trigger, order, former)),
+        "cause": Jsonb(cause_of(trigger, order, former, pool)),
         "reason": order.reason,
         "candidates": Jsonb([candidate.as_json() for candidate in found]),
         "applied": applies(facts, order),
@@ -2274,7 +2285,16 @@ def decide(
     found: list[Notification] = []
     if judged.changed:
         former = reader.former(current)
-        record(connection, facts, order, reader.logged(order), trigger=trigger, former=former, since=judged.since)
+        record(
+            connection,
+            facts,
+            order,
+            reader.logged(order),
+            trigger=trigger,
+            former=former,
+            since=judged.since,
+            pool=judged.pool,
+        )
         bind(connection, facts, order, catalog)
         # the hold before the wait: the derivation of the task that `_written` runs reads the hold as it is now
         _held(connection, task, judged)
@@ -2391,6 +2411,8 @@ class Judged:
     """The rule's verdict (`urgency.rule.judge`): `differs` when a hold begins or ends with this order."""
     deferred: bool = False
     """A hold would begin or end, and the pass left it for the decision after the answer (`_judge` with `defer`)."""
+    pool: UUID | None = None
+    """The organization whose subscriptions serve the hosted orchestrator (`pool_org`)."""
 
 
 def _held(connection: Connection, task: TaskRow | None, judged: Judged) -> None:
@@ -2623,7 +2645,15 @@ def _judge(
     decided = (order.kind, order.source, order.key, order.wait(), applies(facts, order))
     changed = current is None or tuple(current[:REASON_AT]) != decided or (verdict is not None and verdict.differs)
     return Judged(
-        order, reader, since, holds=False, changed=changed, subject=subject, verdict=verdict, deferred=deferred
+        order,
+        reader,
+        since,
+        holds=False,
+        changed=changed,
+        subject=subject,
+        verdict=verdict,
+        deferred=deferred,
+        pool=hosted,
     )
 
 
@@ -3059,11 +3089,13 @@ def orders(connection: Connection, sessions: Iterable[UUID | str]) -> dict[str, 
     `GET /v1/device/state`, `child_access` of a registration answer; ADR-818 section 5): `{seq, kind, wait, cause}`
     with `source` for an own access or a subscription of the organization, `subscription_id` for a further
     subscription; `file` only in an order of before 2026-12-27 on a token file, which the runner refuses (ADR-538).
-    `kind` is null for a session that gets no access; `cause` then names the reason."""
+    `kind` is null for a session that gets no access; `cause` then names the reason. The runner decides nothing by the
+    organization that serves a hosted orchestrator, so its order does not name it (`POOL`)."""
     found: dict[str, dict[str, Any]] = {}
     wanted = sorted({str(session) for session in sessions})
     for session, seq, kind, source, key, wait, cause in connection.execute(ORDERS, (uuid_array(wanted),)).fetchall():
-        order: dict[str, Any] = {"seq": seq, "kind": kind, "wait": wait, "cause": cause}
+        told = {name: value for name, value in cause.items() if name != POOL}
+        order: dict[str, Any] = {"seq": seq, "kind": kind, "wait": wait, "cause": told}
         if source is not None:
             order["source"] = source
         if source == SHARED:

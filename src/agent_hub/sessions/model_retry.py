@@ -26,6 +26,11 @@ by itself; nobody repeats the instruction.
   owner queued again while more remain; a task whose attempt raises is remembered on the mark and retried alone
   after a growing back-off, at most `MAX_RETRIES` times per write. A write that leaves nothing marks an open row of the
   owner done.
+- `after_org_credential(connection, org, kind, now, effects)` runs in the transaction that stores a login of an
+  organization's own subscription: the hosted orchestrators of its members run on those (`model_kinds.pooled`), so it
+  marks every active member who has one that failed for want of an access and creates no attempt itself; the worker
+  continues them right after the answer as the rest of a member's own write. The mark names the kind as the
+  organization's (`ORG_KIND`), so the login continues no other task of the member.
 - `catch_up(context)`, run by the job `scheduler.reschedule` every 15 s, makes that rest durable: the worker's queue
   lives in memory, so a hub process that ends before it ran, or a task that failed there, would leave the task
   `failed`. The job reads at most `CATCH_UP_BATCH` open marks and continues each owner as the worker does. Only a
@@ -56,19 +61,25 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.db.pool import transaction
+from agent_hub.profiles.model import ORCHESTRATOR
 from agent_hub.scheduler.core import RETRY_SIGNAL
 from agent_hub.sessions import model_kinds, prompts, retry
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow, lock_task
+from agent_hub.subscription_kinds import SUBSCRIPTION_KINDS
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.sessions.model_retry")
 REASON = prompts.MODEL_RETRY_REASON
 """The reason of the attempt's first transition `requested`, for a task of either agent program."""
 
-_WITHOUT_ACCESS = (
+_TASK_WITHOUT_ACCESS = (
     " t.state = 'failed' AND t.state_reason IN ('model_access_unavailable', 'combination_unavailable')"
-    " AND s.state = 'failed' AND s.state_reason IN ('model_access_unavailable', 'combination_unavailable')"
+)
+"""A task `t` in the partial index `task_access_failed`, as constants."""
+_WITHOUT_ACCESS = (
+    _TASK_WITHOUT_ACCESS
+    + " AND s.state = 'failed' AND s.state_reason IN ('model_access_unavailable', 'combination_unavailable')"
 )
 """A failed task `t` whose newest main session `s` failed for a reason of `model_kinds.REASONS`, as constants."""
 _FAILED = (
@@ -154,9 +165,8 @@ _NAMED = (
     "EXISTS (SELECT 1 FROM pg_catalog.jsonb_each_text(hub.model_retry_due.kinds) k(kind, at)"
     " WHERE k.at::timestamptz = hub.model_retry_due.written_at)"
 )
-MARK_SQL = (
-    "INSERT INTO hub.model_retry_due (owner_id, written_at, kinds)"
-    " VALUES (%s, %s, pg_catalog.jsonb_build_object(%s::text, %s::timestamptz)) ON CONFLICT (owner_id) DO UPDATE"
+_MARKS = (
+    " ON CONFLICT (owner_id) DO UPDATE"
     " SET written_at = GREATEST(hub.model_retry_due.written_at, EXCLUDED.written_at), done_at = NULL,"
     " kinds = CASE WHEN hub.model_retry_due.done_at IS NOT NULL THEN '{}'::jsonb"
     f" WHEN {_NAMED} THEN hub.model_retry_due.kinds"
@@ -165,6 +175,10 @@ MARK_SQL = (
     " FROM pg_catalog.jsonb_object_keys(EXCLUDED.kinds) k(kind)),"
     " writes = hub.model_retry_due.writes + 1, after_at = DEFAULT, after_id = DEFAULT, raised_ids = DEFAULT,"
     " failures = DEFAULT, due_at = DEFAULT"
+)
+MARK_SQL = (
+    "INSERT INTO hub.model_retry_due (owner_id, written_at, kinds)"
+    " VALUES (%s, %s, pg_catalog.jsonb_build_object(%s::text, %s::timestamptz))" + _MARKS
 )
 """The mark of a credential write that left tasks (`after_credential`; owner, time, kind, time): the newest write's
 time, open, one more write, its cursor at the start, no task that raised, no retry and no back-off. `kinds` names each
@@ -175,6 +189,22 @@ The newest write's kind always carries the mark's own `written_at`. A hub from b
 leaves `kinds` as they are, so a `written_at` that is the time of no kind (`_NAMED`) is such a hub's write, which
 stored a credential of the first program: its kinds join an open mark at that time before this write's (`_written`
 reads such a mark alike)."""
+ORG_KIND = "org:"
+"""Before a kind in the `kinds` of a mark: the login was one of an organization's own subscription, which serves only
+the hosted orchestrators of its members (`after_org_credential`)."""
+ORG_MARK_SQL = (
+    "INSERT INTO hub.model_retry_due (owner_id, written_at, kinds)"
+    " SELECT m.principal_id, %(now)s::timestamptz, pg_catalog.jsonb_build_object(%(kind)s::text, %(now)s::timestamptz)"
+    " FROM hub.org_member m WHERE m.org_id = %(org)s AND m.kind = 'user' AND m.removed_seq IS NULL"
+    " AND EXISTS (SELECT 1 FROM hub.task t WHERE t.owner_id = m.principal_id AND"
+    + _TASK_WITHOUT_ACCESS
+    + f" AND t.agent_profile->>'name' = '{ORCHESTRATOR}') ORDER BY m.principal_id"
+    + _MARKS
+    + " RETURNING owner_id"
+)
+"""The marks of a login of the organization's own subscription, each as `MARK_SQL`: one for every active member with a
+hosted orchestrator that failed for want of an access, in the order of the members, so two writes take the rows alike.
+It reads a member's failed tasks alone (`task_access_failed`)."""
 DONE_SQL = f"UPDATE hub.model_retry_due SET done_at = %s, kinds = {_CLOSED} WHERE owner_id = %s AND done_at IS NULL"
 """A credential write that left nothing continued every task an open mark of its owner named; its kinds go
 (`_CLOSED`)."""
@@ -253,17 +283,25 @@ def _written(mark: tuple[Any, ...]) -> dict[str, datetime]:
 
 def _due(facts: dict[str, Any], created: datetime, written: dict[str, datetime]) -> frozenset[str]:
     """The kinds of the marked writes that may continue the task's newest main session (`model_kinds.accepted`), which
-    was created before them."""
-    return frozenset(kind for kind in model_kinds.accepted(facts) if kind in written and created < written[kind])
+    was created before them; those of an organization (`ORG_KIND`) only for a hosted orchestrator."""
+    kinds = model_kinds.accepted(facts)
+    if facts.get("hosted"):
+        kinds |= {ORG_KIND + kind for kind in kinds & SUBSCRIPTION_KINDS}
+    return frozenset(kind for kind in kinds if kind in written and created < written[kind])
 
 
-def _takes(connection: Connection, session_id: UUID, facts: dict[str, Any], kinds: frozenset[str]) -> bool:
-    """A login of `kinds` (of `model_kinds.accepted`) serves the session: for a hosted orchestrator an organization
-    serves only a subscription of that organization stored after the session was created (`model_kinds.pooled`), so its
-    owner's own login starts no useless attempt; for every other session a kind of `model_kinds.serving`, read from
-    `facts` alone."""
-    pool = model_kinds.pooled(connection, {session_id: facts}, since_start=True).get(session_id)
+def _takes(facts: dict[str, Any], kinds: frozenset[str], pool: bool | None) -> bool:
+    """A login of `kinds` (of `_due`) serves the session: `pool` is what `model_kinds.pooled` says of a hosted
+    orchestrator an organization serves - only a subscription of that organization stored after the session was created
+    counts, so its owner's own login starts no useless attempt -; for every other session (None) a kind of
+    `model_kinds.serving`, read from `facts` alone, never a login of an organization."""
     return not kinds.isdisjoint(model_kinds.serving(facts)) if pool is None else pool
+
+
+def _served(connection: Connection, session_id: UUID, facts: dict[str, Any], kinds: frozenset[str]) -> bool:
+    """`_takes` of the one session, with its own read of `model_kinds.pooled`."""
+    pool = model_kinds.pooled(connection, {session_id: facts}, since_start=True)
+    return _takes(facts, kinds, pool.get(session_id))
 
 
 def _continue(
@@ -271,13 +309,18 @@ def _continue(
 ) -> tuple[int, bool, bool]:
     """Of the `IN_REQUEST` oldest failures of the owner's tasks waiting for model access lock those `kind` serves and
     create their attempts; their number, whether a further task may wait for `kind` (one it serves is among the rest of
-    the `RETRY_BATCH + 1` read, or more wait than were read), and whether another kind serves one of those read."""
+    the `RETRY_BATCH + 1` read, or more wait than were read), and whether another login serves one of those read: one of
+    another kind, or for a hosted orchestrator `kind` does not serve one of its organization."""
     lock_owner(connection, owner)
     started = 0
     found = connection.execute(FAILED_SQL, (owner, RETRY_BATCH + 1)).fetchall()
     served = [kind in model_kinds.accepted(facts) for _task, _session, facts in found]
-    for (task_id, session_id, facts), fits in zip(found[:IN_REQUEST], served, strict=False):
-        if not fits or not _takes(connection, session_id, facts, frozenset({kind})):
+    asked = [row for row, fits in zip(found[:IN_REQUEST], served, strict=False) if fits]
+    pool = model_kinds.pooled(connection, {session: facts for _task, session, facts in asked}, since_start=True)
+    refused = False
+    for task_id, session_id, facts in asked:
+        if not _takes(facts, frozenset({kind}), pool.get(session_id)):
+            refused = True
             continue
         task = cast(TaskRow, lock_task(connection, task_id))
         due = retry.planned(connection, task, session_id, now)
@@ -287,14 +330,14 @@ def _continue(
         # continues many tasks makes no placement inside its request (20 attempts took about 250 ms there, #2397)
         retry.start(connection, task, due, effects, REASON, later=True)
         started += 1
-    return started, any(served[IN_REQUEST:]) or len(found) > RETRY_BATCH, not all(served)
+    return started, any(served[IN_REQUEST:]) or len(found) > RETRY_BATCH, refused or not all(served)
 
 
 def after_credential(connection: Connection, owner: UUID, kind: str, now: datetime, effects: Effects) -> int:
     """Create the attempts of the owner's tasks waiting for the access `kind` gives after it stored `kind`, of at most
     `IN_REQUEST` tasks; when a further task may wait for `kind`, mark the write (`hub.model_retry_due`) in this
     transaction and leave the rest to the scheduler's worker right after the answer (`core.RETRY_SIGNAL`,
-    `continue_later`), otherwise mark an open row of the owner done - unless a task of another kind waits, which that
+    `continue_later`), otherwise mark an open row of the owner done - unless a task waits for another login, which that
     row may name: its own pass closes it. So a login none of the tasks read waits for leaves no mark: a hub from before
     `kinds` reads only the time of a mark and would try every task on it. The number created here."""
     if kind not in model_kinds.MODEL_KINDS:
@@ -308,11 +351,25 @@ def after_credential(connection: Connection, owner: UUID, kind: str, now: dateti
     return started
 
 
+def after_org_credential(connection: Connection, org: UUID, kind: str, now: datetime, effects: Effects) -> None:
+    """Continue the hosted orchestrators of the organization's members that wait for an access, after a login of the
+    organization's own subscription of `kind` (either agent program) was stored: mark each such member in this
+    transaction (`ORG_MARK_SQL`, one statement however many tasks wait) and leave the attempts to the scheduler's worker
+    right after the answer (`continue_later`). The caller appended the write's audit row before, so it holds the global
+    audit lock, which a failing session takes before it decides about its attempt (`planned`): one of the two sees the
+    other committed."""
+    if kind not in SUBSCRIPTION_KINDS:
+        return
+    marked = connection.execute(ORG_MARK_SQL, {"org": org, "kind": ORG_KIND + kind, "now": now}).fetchall()
+    for (owner,) in marked:
+        effects.signal(RETRY_SIGNAL, owner_id=owner)
+
+
 def _attempt(
     context: Any, owner: UUID, task_id: UUID, session_id: UUID, serves: Callable[[Connection], bool]
 ) -> int | None:
     """The attempt after `session_id` of the task in a transaction of its own under the owner's lock, then the task's
-    lock, when a marked login serves the session (`serves`: `_takes`) and by the rules of `retry.planned` (still the
+    lock, when a marked login serves the session (`serves`: `_served`) and by the rules of `retry.planned` (still the
     task's newest main session, not stopped by a person, prompts pending), so a task another path continued meanwhile
     gets none; its effects go out after the commit (its `core.WAITING_SIGNAL` queues the placement). 1 when it was
     created, 0 when the rules refuse it; a failure is logged and gives None, so one task never stops the others
@@ -345,7 +402,7 @@ def _walk(context: Any, owner: UUID, written: dict[str, datetime], writes: int, 
     # a task of another kind, and an attempt created after the marked write that failed again, wait for the next write
     # (module docstring)
     results = [
-        (task, _attempt(context, owner, task, session, partial(_takes, session_id=session, facts=facts, kinds=kinds)))
+        (task, _attempt(context, owner, task, session, partial(_served, session_id=session, facts=facts, kinds=kinds)))
         for task, session, _at, created, facts in batch
         if (kinds := _due(facts, created, written))
     ]
@@ -379,7 +436,7 @@ def _retry(context: Any, owner: UUID, mark: tuple[Any, ...], found: list[Any]) -
     _at, writes, taken, failures, *_rest = mark
     written = _written(mark)
     results = [
-        (task, _attempt(context, owner, task, session, partial(_takes, session_id=session, facts=facts, kinds=kinds)))
+        (task, _attempt(context, owner, task, session, partial(_served, session_id=session, facts=facts, kinds=kinds)))
         for task, session, created, facts in found
         if (kinds := _due(facts, created, written))
     ]

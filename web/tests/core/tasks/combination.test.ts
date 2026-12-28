@@ -11,6 +11,7 @@ import { createStore } from '../../../src/core/store';
 import { setConfig } from '../../../src/core/store/slices/config';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import {
+  accessPage,
   askedAccess,
   CLAUDE_CODE,
   combinationBody,
@@ -20,6 +21,7 @@ import {
   familyModels,
   failureDetail,
   loadAgentSetup,
+  missesAccess,
   multiAgentOn,
   fullProgram,
   programOf,
@@ -265,7 +267,20 @@ describe('the pinned combination of a task', () => {
       expect(askedAccess(row(undefined), { model_access: access })).toBe(access);
     for (const settings of [null, undefined, {}, { model_access: 'auto' }])
       expect(askedAccess(row(undefined), settings)).toBe('subscription');
-    expect(new Set(Object.values(CONNECT_KEY)).size).toBe(3);
+    expect(new Set(Object.values(CONNECT_KEY)).size).toBe(4);
+  });
+
+  it('asks for the subscriptions of the organization that serves the task, whatever its pin and the settings', () => {
+    const detail = { state_reason: 'combination_unavailable', combination_detail: 'credential' };
+    for (const pin of [undefined, CLAUDE, CODEX, DFX]) {
+      const served = { ...row(pin), serving_org_id: 'org' };
+      expect(askedAccess(served, { model_access: 'api_key' })).toBe('organization');
+      expect(missesAccess(served, detail as never)).toBe(true);
+      expect(missesAccess(served, { ...detail, combination_detail: 'relay' } as never)).toBe(false);
+    }
+    expect(accessPage('organization')).toBe('/subscriptions');
+    for (const own of ['subscription', 'api_key', 'platform'] as const)
+      expect(accessPage(own)).toBe('/subscriptions/access');
   });
 
   it('lets a model change follow into the combination, and leaves a row without one as it is', async () => {
