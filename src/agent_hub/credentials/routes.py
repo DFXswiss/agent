@@ -590,8 +590,11 @@ async def put_device_credential(
             same_account=body.renewal is not None,
         )
         author = records.Author(id=device, kind="device", sig_public=records.device_key(connection, device))
-        renews = body.renewal is not None and owner_kind == records.ORG
-        held = records.primary_id(connection, owner_id, kind, owner_kind) if renews else None
+        held = (
+            records.primary_id(connection, owner_id, kind, owner_kind)
+            if body.renewal is not None and owner_kind == records.ORG
+            else None
+        )
         renewed = None if held is None else records.load_subscription(connection, held)
         change = records.put_record(
             connection,
