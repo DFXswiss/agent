@@ -591,9 +591,9 @@ def report(  # noqa: PLR0911, PLR0912 - each event, and a placement whose source
     """The target's report of a placement (module docstring): `{state}` after it, with `kept_until` for a stopped one
     (`_told`). `ending` asks for the end of a placement that runs; every other one keeps its state. A report of a
     placement that ended changes nothing and answers its state, so the target deletes the VM; a report of another device
-    is `404 not_found`. A stopped placement answers `stopped`, so the target ends the VM and keeps its disk; it ends when the
-    target reports the disk gone (`ended`). `stopped` of a running placement stops it as its source's `stop` does
-    (module docstring, "A stopped VM keeps its disk"). A report of an older attempt (`resumed_at`, module docstring)
+    is `404 not_found`. A stopped placement answers `stopped`, so the target ends the VM and keeps its disk; it ends
+    when the target reports the disk gone (`ended`). `stopped` of a running placement stops it as its source's `stop`
+    does (module docstring, "A stopped VM keeps its disk"). A report of an older attempt (`resumed_at`, there as well)
     changes nothing and answers `stopped` until the placement ended."""
     if event not in EVENTS:
         raise HubError("request_invalid")

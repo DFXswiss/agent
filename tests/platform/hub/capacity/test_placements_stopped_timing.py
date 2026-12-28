@@ -1,7 +1,7 @@
 """U-HUB-capacity (timing, rule E-87, ADR-1191): the stop and the resume of a placed work VM (ML-18,
 `agent_hub.workplace.store.stop` and `resume`, the body `{placement_id, action}` of
-`POST /v1/device/work-placements/cancel`), the target's reports `stopped` and `ending` and the job `workplace.kept` at a volume like
-production's.
+`POST /v1/device/work-placements/cancel`), the target's reports `stopped` and `ending` and the job `workplace.kept` at a
+volume like production's.
 
 The estate is the one of `test_placements_held_timing.py` (`_volume`): 200,000 ended and 600 running placements, of
 which `OWN` belong to the caller; those get a live session and one target that is online and announces

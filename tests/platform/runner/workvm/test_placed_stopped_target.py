@@ -552,6 +552,30 @@ def test_a_resume_with_a_later_time_that_fails_keeps_the_disk_until_then(world: 
     world.run(body)
 
 
+def test_a_resume_that_is_worked_on_keeps_the_disk_past_its_time(world: World) -> None:
+    """The hub gave the disk to the resume before the time was over: neither the age nor a lack of room takes it while
+    the target waits to start it."""
+
+    async def body(vms: WorkVms) -> None:
+        reports = Reports()
+        target, vm = await stopped(vms, reports)
+        end = reports.kept_until
+        assert end is not None
+        vms.reconciled, vms.left = False, None
+        target.follow([{**kept("placed", FIRST), "kept_until": format_time(end)}])
+        world.now = end + timedelta(minutes=1)
+        assert await vms.idle_pass() == []
+        assert not await vms._drop_one_stopped()
+        assert (await row(vms, vm)).state == "stopped"
+        vms.reconciled = True
+        await until(lambda: reports.life().count(("started", None)) == 2)
+        assert [found.id for found in await records.live(vms.deps.db, "running")] == [vm.id]
+        await told(target)
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
 @pytest.mark.parametrize("state", ["stopped", "placed"])
 def test_a_stopped_disk_outlives_a_restart_of_the_runner(world: World, state: str) -> None:
     """As a stopped VM of the device's own sessions. The new daemon judges it only once its work VMs are taken up."""
