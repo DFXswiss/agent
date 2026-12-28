@@ -931,6 +931,9 @@ A person's own login of the second provider was in the figures alone, with the s
 5. **Older clients and older hubs.**
    Without the parameter every answer is as before, field by field.
    A hub from before refuses the parameter; the agent tool (`agent_platform.sublist`) and the web (`core/subscriptions/onelist.ts`) ask once more without it and map the answer of before, each in one module.
+   What the person's own login of the second provider needs is read from the older hub's summary, the one place that names it; while that cannot be read there is no verdict, never "logged in".
+   Its removal is refused there in both clients: the older route removes the primary login of the kind whichever one it is, without an ID, a version or an answer that names it, so it could remove a login that replaced the chosen one.
+   The page shows no link to its limits there, because the older hub has no such route for it.
    Chosen over a new route, because the rights, the reads and the checks are the same, and over a changed answer, because an older client would lose its fields.
 6. **The order.**
    The list has one order for both providers, the newest change first, and no primary one before the others.
