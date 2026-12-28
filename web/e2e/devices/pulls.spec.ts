@@ -10,6 +10,7 @@ import { test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
 import { expectSpansItsCard } from '../helpers/charts.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
+import { seedOpenHistory } from '../helpers/open-history.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 import { navigateInApp } from '../helpers/onboard.ts';
@@ -149,29 +150,6 @@ test('the view lists the readable workgroups, offers the form only where the use
   await expect(page.getByTestId('pulls.screen')).toHaveCount(0);
 });
 
-/** A history of 30 days in slots of six hours with a gap and a count between two gaps (the hub of these tests holds no
- *  snapshot of a fresh organization, so the answer of `GET /v1/orgs/{org}/pulls/open-history` is given here). */
-function history(now: number) {
-  const slot = 6 * 3600;
-  const first = Math.floor(now / 1000 / slot) * slot - 119 * slot;
-  const points = Array.from({ length: 120 }, (_, index) => {
-    const gap = index === 40 || index === 41 || index === 43 || index === 44;
-    return {
-      at: new Date((first + index * slot) * 1000).toISOString(),
-      open: gap ? null : 12 + ((index * 7) % 23),
-      state: gap ? 'missing' : 'complete',
-    };
-  });
-  return {
-    slot_seconds: slot,
-    days: 30,
-    person: null,
-    first_at: points[0]!.at,
-    latest_at: points.at(-1)!.at,
-    points,
-  };
-}
-
 test('the history of the open pull requests spans its card below the wide breakpoint and is the uPlot chart above it', async ({
   page,
   baseURL,
@@ -179,9 +157,8 @@ test('the history of the open pull requests spans its card below the wide breakp
   test.skip(test.info().project.name !== 'devices', 'the test sets the viewport itself');
   test.setTimeout(120_000);
   const user = await freshUser(page, baseURL!);
-  await page.route('**/v1/orgs/*/pulls/open-history**', (route) =>
-    route.fulfill({ contentType: 'application/json', body: JSON.stringify(history(Date.now())) }),
-  );
+  // two days of snapshots with a gap and a count between two gaps (a fresh organization has none)
+  seedOpenHistory(user.org);
   await visit(page, `/o/${user.org}/pulls?person=all&age=all`);
   const chart = page.getByTestId('open-pulls.history');
   // below 861 px the drawing spans its card with its value range above and its time range below (ADR-3670), on a

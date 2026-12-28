@@ -323,7 +323,8 @@ export function Sparkline(
   );
   return (
     <div
-      className="flex min-w-0 flex-col gap-1"
+      // a compact card sets its rows directly against the drawing, whose own room (`PAD`) keeps them apart
+      className={`flex min-w-0 flex-col ${compact ? 'gap-0' : 'gap-1'}`}
       data-testid="monitoring.chart.sparkline"
       data-compact={compact ? 'true' : undefined}
     >

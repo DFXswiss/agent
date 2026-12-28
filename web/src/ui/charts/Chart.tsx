@@ -55,8 +55,9 @@ export function Chart({
    *  net free (ADR-1189). */
   readonly quietTable?: boolean;
   /** A card with less room around and between its parts (a chart beside others at the top of a page, the platform
-   *  overview); the control "Data table" keeps its full touch target. Below the wide breakpoint its drawing is lower and
-   *  names its line with its value beside the value range (`Sparkline`). */
+   *  overview); the control "Data table" keeps its full touch target. Below the wide breakpoint its drawing is lower, it has
+   *  less room above and below, and it names its line with its value beside the value range (`Sparkline`); so the
+   *  platform overview keeps the height of C2 on a phone (ADR-3670). */
   readonly compact?: boolean;
   /** The sentence in place of the drawing when no series has a value (the capacity chart names why its total is
    *  missing); absent, "No data in this time range". */
@@ -69,7 +70,7 @@ export function Chart({
   const empty = !hasData(props.data);
   return (
     <section
-      className={`flex flex-col rounded-lg border border-gray-200 ${compact ? 'gap-1 p-3' : 'gap-2 p-4'}`}
+      className={`flex flex-col rounded-lg border border-gray-200 ${compact ? 'gap-1 px-3 py-2 md:py-3' : 'gap-2 p-4'}`}
       aria-labelledby={titleId}
       data-testid="monitoring.chart"
       data-chart={props.id}

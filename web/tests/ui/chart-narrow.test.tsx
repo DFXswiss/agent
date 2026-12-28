@@ -142,6 +142,8 @@ describe('every chart spans its card below the wide breakpoint (ADR-3670)', () =
     render(wrap(<Chart id="load" {...base} compact legend={false} height={80} />));
     const drawing = screen.getByTestId('monitoring.chart.sparkline');
     expect(drawing).toHaveAttribute('data-compact', 'true');
+    // its rows directly against the drawing, so the platform overview keeps the height of C2 on a phone
+    expect(drawing).toHaveClass('gap-0');
     expect(screen.getByRole('img')).toHaveClass('block', 'w-full', DRAWING_HEIGHT.compact);
     expect(screen.queryByTestId('monitoring.chart.names')).toBeNull();
     const values = screen.getByTestId('monitoring.chart.scale.values');
