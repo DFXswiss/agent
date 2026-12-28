@@ -104,7 +104,9 @@ def test_a_page_budget_without_pages_or_bounds_is_refused(text: str, message: st
         pages.budget(text)
 
 
-def test_pages_gives_every_held_page_and_project_its_two_rows(files: tuple[Path, Path], capsys) -> None:
+def test_pages_gives_every_held_page_and_project_its_two_rows(
+    files: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
     path, _ = files
     path.write_text(
         "endpoint,duration_ms,measured_at,ignored_until\nvolume route:/gone visit,0,0,\n\n"
@@ -120,7 +122,9 @@ def test_pages_gives_every_held_page_and_project_its_two_rows(files: tuple[Path,
     assert "\n\n" in path.read_text(encoding="utf-8")
 
 
-def test_fed_lines_enter_the_slowest_value_with_the_newest_time(files: tuple[Path, Path], capsys) -> None:
+def test_fed_lines_enter_the_slowest_value_with_the_newest_time(
+    files: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
     path, _ = files
     assert run(files, "--pages") == 0
     log = "\n".join(
@@ -169,7 +173,9 @@ def test_a_value_within_its_bound_takes_the_ignore_back_and_a_slower_one_keeps_i
     assert rows(path)["volume route:/community hub"][2] == ""
 
 
-def test_an_ignore_is_refused_for_an_unknown_row_or_a_time_too_far(files: tuple[Path, Path], capsys) -> None:
+def test_an_ignore_is_refused_for_an_unknown_row_or_a_time_too_far(
+    files: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
     assert run(files, "--pages") == 0
     assert run(files, "--ignore", "volume route:/x visit", "2027-01-10T00:00:00Z") == 2
     assert "no row volume route:/x visit; nothing was written" in capsys.readouterr().err
@@ -178,7 +184,9 @@ def test_an_ignore_is_refused_for_an_unknown_row_or_a_time_too_far(files: tuple[
     assert "ignored until 2027-01-10T00:00:00Z" in capsys.readouterr().out
 
 
-def test_check_judges_every_row_at_its_bound_and_its_age(files: tuple[Path, Path], capsys) -> None:
+def test_check_judges_every_row_at_its_bound_and_its_age(
+    files: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
     path, _ = files
     assert run(files, "--check") == 1
     assert "- without row: volume route:/community visit" in capsys.readouterr().out
@@ -218,7 +226,9 @@ def test_check_judges_every_row_at_its_bound_and_its_age(files: tuple[Path, Path
     assert unreadable in capsys.readouterr().out
 
 
-def test_an_ignored_row_within_its_bound_is_named_without_a_verdict(files: tuple[Path, Path], capsys) -> None:
+def test_an_ignored_row_within_its_bound_is_named_without_a_verdict(
+    files: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
     path, _ = files
     assert run(files, "--pages") == 0
     assert run(files, "--ignore", "volume route:/community hub", "2027-01-10T00:00:00Z") == 0
@@ -233,7 +243,9 @@ def test_an_ignored_row_within_its_bound_is_named_without_a_verdict(files: tuple
     assert "- volume-mobile route:/community visit: never measured" in out
 
 
-def test_a_list_of_another_shape_is_refused_and_left_alone(files: tuple[Path, Path], capsys) -> None:
+def test_a_list_of_another_shape_is_refused_and_left_alone(
+    files: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
     path, _ = files
     path.write_text("page,ms\n", encoding="utf-8")
     assert run(files, stdin="PAGE-TIME 2026-12-27T16:00:00.000Z volume route:/community visit=1 hub=1") == 2
