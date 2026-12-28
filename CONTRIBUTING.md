@@ -448,7 +448,7 @@ The review does not change files.
   [ADR-1468](docs/platform/adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md) amends this rule for the working mode `coordinator`.
   For a task in the working mode `coordinator`, a carry-over record the hub wrote while its switch `coordinator_review_carry` was on counts as that run's comment of the merged head: the hub proved the task's own diff unchanged against the head of a clean review (the same tree on the same merge base, or the same patch-id of the own diff against the merge base).
   `github.merge`, auto-merge and the Ready rule still need comments of the head itself (ADR-1468 section 6); a person's merge of such a head leaves no obligation for a carried run.
-  A review of an older head counts only where the A38 rule keeps it: every file changed after it ends with `.md` (point 2 of "Ready for review").
+  In a repository whose reviews are comments, a review comment of an older head counts only where the A38 rule keeps it: every file changed after it ends with `.md` (point 2 of "Ready for review").
   In a repository whose reviews are records, as here, the hub carries both review records over to a head that only takes the base branch in and leaves the pull request's own change as it was reviewed, also when the merge conflicted in nothing but Markdown and CSV files ([docs/a38.md](docs/a38.md#review-records), "A head that only takes the base branch in").
   A CSV file is no change, so a head whose own commits change nothing but CSV files, such as the rows of a test run or a measurement, keeps both records as well ([ADR-3588](docs/platform/adr/3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
   A Markdown file changed without a conflict is a change and needs its reviews.
@@ -1037,8 +1037,9 @@ Ready for review requires all of:
 
 1. Signed commits on a branch in this repository or a fork of it, based on `develop`.
 2. The first review run is required.
-   A later commit keeps that review when the current head still contains the reviewed commit, that commit is after the pull request base, and every file changed between it and the current head ends with `.md`.
-   It also keeps both review runs when it only takes the base branch in and the hub proved that the pull request's own change is as it was reviewed ([ADR-2930](docs/platform/adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)).
+   Where the reviews are comments, a later commit keeps that review when the current head still contains the reviewed commit, that commit is after the pull request base, and every file changed between it and the current head ends with `.md`.
+   Where they are records, as here, a Markdown file changed without a conflict needs its reviews again, and a later commit keeps both review runs only in the cases below.
+   It keeps them when it only takes the base branch in and the hub proved that the pull request's own change is as it was reviewed ([ADR-2930](docs/platform/adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)).
    The same holds when the merge conflicted in nothing but Markdown and CSV files, and when the later commits change nothing but CSV files ([ADR-3588](docs/platform/adr/3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
    It also keeps both review runs when every file changed after the reviewed commit is an approved screenshot baseline and a visual review of exactly the current head approved each ([docs/a38.md](docs/a38.md#visual-review-of-screenshot-baselines), ADR-1525).
    Quality/conformance reads this file and `REVIEW.md` first.
@@ -1058,7 +1059,7 @@ Ready for review requires all of:
 4. Zero findings only after an explicit complete pass.
    Empty, partial, timeout, or unavailable output is not zero findings.
    Iterate until the first review run is approved.
-   A later commit keeps that review when the current head still contains the reviewed commit, that commit is after the pull request base, and every file changed between it and the current head ends with `.md`.
+   A later commit keeps that review only as point 2 says.
    Two review runs are required.
    The first review run is required, and so is the second.
    One review is enough only when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch.
@@ -1090,7 +1091,8 @@ Ready for review requires all of:
    An entry that exists only on the pull request head does not count.
    That one-review rule is for Ready only: `one_review_authors` does not waive Review 2 for a merge (point 8, [ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)).
    Then one comment whose lanes are the first review run, and a later comment whose lanes are the second review run.
-   That first comment stays valid for a later commit that still contains its head when that head is after the pull request base and every file changed between it and the current head ends with `.md`.
+   Where the reviews are comments, that first comment stays valid for a later commit that still contains its head when that head is after the pull request base and every file changed between it and the current head ends with `.md`.
+   A review record stays valid for a later commit only as point 2 says.
    Then mark the GitHub pull request ready for review (`isDraft=false`).
    The platform never takes that step without both reviews ([ADR-1298](docs/platform/adr/1298-no-ready-before-review-1-and-review-2.md)): `github.update_pull_request` with `draft` false, every path of the platform and `web.request` are refused with `rights_denied` and `ready_rule=<code>` unless a valid Review 1 and a clean Review 2 comment of exactly the current head exist.
    A Review 1 and a Review 2 of a head the visual baseline carry keeps for the current head, or that the hub carried over to it, count as such (ADR-1525 and ADR-2930, point 2).
