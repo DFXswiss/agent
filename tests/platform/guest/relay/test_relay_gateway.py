@@ -18,15 +18,18 @@ import threading
 import time
 from collections.abc import Iterator
 from dataclasses import replace
+from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, Self
 
 import pytest
 
-from agent_guest import relay_gateway
+from agent_guest import relay_gateway, responses_usage
 from agent_guest.api_routes import model as model_routes
 from agent_guest.apisock import ApiSockError, AuthLimited
 from agent_guest.gateway_credentials import SUBSCRIPTION_HEADER, Credential, parse_credential
+from agent_guest.responses_usage import MAX_ANSWER_BYTES, ResponsesMeter
 from agent_guest.routing import Request, Response, json_response
 from agent_guest.state import Session
 from agent_guest.wires import wire_for
@@ -272,14 +275,20 @@ def test_the_gemini_wire_forwards_only_alt_and_never_its_key_header(
 def test_without_a_relay_provisioning_both_routes_are_combination_unavailable_relay(
     api_port: int, session: Session, relayed: Relayed, monkeypatch: pytest.MonkeyPatch, credential: str
 ) -> None:
-    """No provisioning, or one that is not the relay form: nothing leaves the VM - there is no other upstream."""
-    gateway(monkeypatch, None if credential == "none" else provisioning(relayed.port, "openai-responses", relay=False))
+    """No provisioning, or one that is not the relay form: nothing leaves the VM - there is no other upstream. The
+    second program's request is journaled as the gateway's own refusal, as the first program's is."""
+    held = None if credential == "none" else provisioning(relayed.port, "openai-responses", relay=False)
+    found = gateway(monkeypatch, held)
     for target, body in ((OPENAI, RESPONSES), (GOOGLE, {"contents": []})):
         status, raw = post(api_port, target, body)
         assert status == 503
         assert error(raw)["code"] == "combination_unavailable"
         assert error(raw)["detail"] == "relay"
     assert relayed.seen == []
+    [(kind, usage, sid)] = found.journaled  # the relay-only program's is not (known gap, issue #1398)
+    assert (kind, sid, usage["status"], usage["gateway_refusal"]) == ("usage", SESSION_ID, 503, True)
+    assert (usage["model"], usage["context_window_tokens"]) == (RESPONSES["model"], 0)
+    assert "subscription_id" not in usage
 
 
 def test_a_model_outside_the_provisioning_never_reaches_the_relay(
@@ -607,8 +616,8 @@ def test_the_usage_is_read_whatever_content_type_the_answer_names(
     form: str,
     named: str | None,
 ) -> None:
-    """The provider's endpoint for a subscription login streams its events without a ``Content-Type``: the tokens count
-    all the same, and the program is told the form it asked for."""
+    """A stream that names no ``Content-Type`` (inferred of the provider's endpoint for a subscription login) or a wrong
+    one: the tokens count all the same, and the program is told the form it asked for when none was named."""
     relayed.content_type = named
     relayed.answer = (
         b"event: response.completed\ndata: "
@@ -759,12 +768,10 @@ def test_the_relay_form_of_the_second_program_refuses_a_spent_budget(
 
 
 def test_the_meter_of_a_responses_answer() -> None:
-    from agent_guest.responses_usage import MAX_ANSWER_BYTES, ResponsesMeter  # noqa: PLC0415
-
     stream = ResponsesMeter(status=200)
     data = json.dumps({"type": "response.incomplete", "response": {"usage": USAGE}}).encode()
     # white space first, split anywhere, lines ending in \r\n, no final newline
-    for chunk in (b"\r\n", b" \n", b"event: x\r\ndata: {bad\r\n", b"data: " + data[:10], data[10:]):
+    for chunk in (b"\r\n", b" \n", b"event: x\r\ndata: {bad\r\n\r\n", b"data: " + data[:10], data[10:]):
         stream.feed(chunk)
     stream.finish()
     assert stream.tokens() == {
@@ -811,13 +818,248 @@ def test_the_meter_of_a_responses_answer() -> None:
         assert (odd.usage, odd.refusal) == (None, None)
 
 
+MARK = b"\xef\xbb\xbf"
+"""A UTF-8 byte order mark."""
+ENDED = json.dumps({"type": "response.completed", "response": {"usage": USAGE}}).encode()
+SPREAD = json.dumps(json.loads(ENDED), indent=1).encode().split(b"\n")
+"""The same event as the lines of a readable JSON text."""
+READ = {"input_tokens": 100, "output_tokens": 30, "cache_read_tokens": 20, "cache_write_tokens": 0}
+NONE_READ = dict.fromkeys(READ, 0)
+
+
+class Pieces:
+    """The connection to an upstream and its answer in one, whose body arrives in exactly these pieces."""
+
+    def __init__(self, pieces: list[bytes], status: int, named: dict[str, str]) -> None:
+        self.pieces = [piece for piece in pieces if piece]
+        self.status = status
+        self.named = named
+
+    def putrequest(self, *_args: Any, **_options: Any) -> None:
+        return None
+
+    putheader = endheaders = close = putrequest
+
+    def getresponse(self) -> Pieces:
+        return self
+
+    def getheader(self, name: str) -> str | None:
+        return self.named.get(name)
+
+    def getheaders(self) -> list[tuple[str, str]]:
+        return list(self.named.items())
+
+    def read1(self, _size: int) -> bytes:
+        return self.pieces.pop(0) if self.pieces else b""
+
+
+class Through:
+    """Sends answers through the gateway in one form (`direct`, `relay`)."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, form: str) -> None:
+        direct_form = form == "direct"
+        self.found = gateway(
+            monkeypatch, direct(9, "subscription") if direct_form else provisioning(9, "openai-responses")
+        )
+        self.upstream: Pieces | None = None
+        self.records: list[dict[str, Any]] = []
+        self.fails: Exception | None = None
+        """What the journal raises."""
+        monkeypatch.setattr(relay_gateway, "_connect", lambda _credential: self.upstream)
+
+    def append(self, _kind: str, body: dict[str, Any], _session_id: str) -> int:
+        if self.fails is not None:
+            raise self.fails
+        self.records.append(body)
+        return len(self.records)
+
+    def send(self, pieces: list[bytes], status: int = 200, named: dict[str, str] | None = None) -> bytes:
+        """What the program receives of the answer; the slot came back."""
+        self.upstream = Pieces(pieces, status, named or {})
+        raw = json.dumps(RESPONSES).encode()
+        wire = wire_for("openai")
+        request: Any = SimpleNamespace(headers=Message(), query={})
+        control: Any = self
+        path = "/v1/responses"
+        call = relay_gateway.RelayCall(SESSION_ID, wire, wire.request(path, raw), request, path, raw, control)
+        answer = relay_gateway.through_relay(call)
+        assert not isinstance(answer.body, bytes)
+        got = b"".join(answer.body)
+        assert self.found.slots.free == 4
+        return got
+
+    def record(self, pieces: list[bytes], status: int = 200) -> dict[str, Any]:
+        """The one record of an answer that reached the program unchanged."""
+        self.records.clear()
+        assert self.send(pieces, status) == b"".join(pieces)
+        [body] = self.records
+        assert (body["response_bytes"], body["status"]) == (len(b"".join(pieces)), status)
+        return body
+
+
+def tokens_of(record: dict[str, Any]) -> dict[str, int]:
+    return {name: record[name] for name in READ}
+
+
+@pytest.fixture(params=["direct", "relay"])
+def through(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Through:
+    return Through(monkeypatch, request.param)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        pytest.param(b'data: {"type": ["response.completed"]}\n\ndata: ' + ENDED + b"\n\n", id="type-is-an-array"),
+        pytest.param(b'data: {"type": {"a": 1}}\n\ndata: ' + ENDED + b"\n\n", id="type-is-an-object"),
+        pytest.param(MARK + b"data: " + ENDED + b"\n\n", id="mark-before-a-stream"),
+        pytest.param(MARK + json.dumps({"usage": USAGE}).encode(), id="mark-before-json"),
+        pytest.param(MARK + b"\r\n {" + json.dumps({"usage": USAGE}).encode()[1:], id="mark-and-space-before-json"),
+        pytest.param(b"event: response.completed\ndata: " + ENDED + b"\n\n", id="lf"),
+        pytest.param(b"event: response.completed\rdata: " + ENDED + b"\r\r", id="cr"),
+        pytest.param(b"event: response.completed\r\ndata: " + ENDED + b"\r\n\r\n", id="crlf"),
+        pytest.param(b": x\r\ndata: {}\r\n\rdata:" + ENDED + b"\r\n\n", id="mixed-line-ends"),
+        pytest.param(b"".join(b"data: " + line + b"\r\n" for line in SPREAD) + b"\r\n", id="several-data-lines"),
+        pytest.param(b'data: {"type": "x"}\n\ndata: ' + ENDED, id="no-line-end-at-the-end"),
+    ],
+)
+def test_the_usage_is_read_wherever_the_answer_is_split(through: Through, answer: bytes) -> None:
+    """In both forms, split at every byte and into single bytes: the program receives every byte unchanged, the one
+    record is written and holds the usage."""
+    splits = [[answer[:at], answer[at:]] for at in range(len(answer))]
+    for pieces in (*splits, [answer[at : at + 1] for at in range(len(answer))]):
+        assert tokens_of(through.record(pieces)) == READ, pieces[0]
+
+
+def test_a_refusal_behind_a_byte_order_mark_is_read_wherever_it_is_split(through: Through) -> None:
+    answer = MARK + json.dumps({"error": {"message": "This model is not available for your plan."}}).encode()
+    for at in range(len(answer)):
+        record = through.record([answer[:at], answer[at:]], 403)
+        assert (record["refusal"], tokens_of(record)) == ("model_not_in_plan", NONE_READ)
+
+
+DEEP = b"[" * 200_000
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        pytest.param(b"data: " + DEEP + b"\n\ndata: " + ENDED + b"\n\n", READ, id="an-event-before-the-last"),
+        pytest.param(b'data: {"type": "response.completed", "response": ' + DEEP + b"\n\n", NONE_READ, id="the-last"),
+        pytest.param(b"data: " + DEEP, NONE_READ, id="an-event-without-its-end"),
+        pytest.param(b'{"usage": ' + DEEP, NONE_READ, id="json"),
+    ],
+)
+def test_json_nested_too_deeply_never_interrupts_the_answer(
+    through: Through, answer: bytes, expected: dict[str, int]
+) -> None:
+    for at in (0, 1, 7, len(answer) // 2, len(answer) - 1):
+        assert tokens_of(through.record([answer[:at], answer[at:]])) == expected
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        pytest.param(b"data: " + ENDED + b"\n\n: more after it\n\n", id="stream"),
+        pytest.param(json.dumps({"usage": USAGE}).encode(), id="json"),
+    ],
+)
+def test_a_meter_that_fails_never_interrupts_the_answer(
+    through: Through, monkeypatch: pytest.MonkeyPatch, answer: bytes
+) -> None:
+    """Whatever fails while the answer is read (an event) or at its end (JSON): every byte arrives, the record is
+    written with zero tokens and the size of the answer, and a line without any of its content says so."""
+
+    def fails(_data: bytes) -> None:
+        raise RuntimeError("some of the content")
+
+    monkeypatch.setattr(responses_usage, "json", SimpleNamespace(loads=fails))
+    errors = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", errors)
+    for at in range(len(answer)):
+        assert tokens_of(through.record([answer[:at], answer[at:]])) == NONE_READ
+    lines = errors.getvalue().splitlines()
+    assert lines.count("agent-guest-api: reading the usage of an answer failed: RuntimeError") == len(answer)
+    assert "content" not in errors.getvalue().replace("content_type", "").replace("Content-Type", "")
+    closed = io.StringIO()
+    closed.close()
+    monkeypatch.setattr(sys, "stderr", closed)  # nor does a line that cannot be written
+    assert tokens_of(through.record([answer])) == NONE_READ
+
+
+def test_a_journal_that_fails_never_interrupts_the_answer(through: Through, monkeypatch: pytest.MonkeyPatch) -> None:
+    errors = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", errors)
+    through.fails = RuntimeError("unexpected")
+    assert through.send([ENDED]) == ENDED
+    assert errors.getvalue() == "agent-guest-api: journaling the usage of an answer failed: RuntimeError\n"
+
+
+def test_a_wait_that_is_no_ascii_number_costs_no_record(through: Through) -> None:
+    """``"²".isdigit()`` is true and ``int`` refuses it: the record is written without the wait."""
+    assert through.send([b"{}"], 429, {"Retry-After": "\u00b2"}) == b"{}"
+    [record] = through.records
+    assert (record["status"], "retry_after" in record) == (429, False)
+
+
+def test_what_the_meter_keeps_of_an_answer_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """At the limit all of it is read, one byte above nothing: a JSON answer with the white space before it, an event
+    without its line ends. The buffer never grows beyond the limit, and the next event is read again."""
+
+    class Watched(bytearray):
+        largest = 0
+
+        def __iadd__(self, more: Any) -> Self:  # type: ignore[misc]
+            self.extend(more)
+            self.largest = max(self.largest, len(self))
+            return self
+
+    def read(limit: int, *chunks: bytes) -> ResponsesMeter:
+        monkeypatch.setattr(responses_usage, "MAX_ANSWER_BYTES", limit)
+        meter = ResponsesMeter(status=200)
+        kept = Watched()
+        meter._buffer = kept
+        for chunk in chunks:
+            meter.feed(chunk)
+        meter.finish()
+        assert kept.largest <= limit
+        return meter
+
+    plain = b" \r\n " + json.dumps({"usage": USAGE}).encode()
+    line = b"data: " + ENDED
+    parts = [b"data: " + part + b"\n" for part in SPREAD]
+    joined = sum(len(part) - len(b"data:\n") + 1 for part in parts)  # each value and the `\n` that joins the next
+    for limit, whole in (
+        (len(plain), [plain]),
+        (len(plain), [plain[:3], plain[3:]]),
+        (len(line), [line + b"\r\n\r\n"]),
+        (len(line), [line + b"\r", b"\n\r\n"]),
+        (joined + len(b"data:"), [*parts, b"\n"]),
+    ):
+        found = read(limit, *whole)
+        assert (found.unread, found.usage) == (False, USAGE), whole
+    for limit, whole in (
+        (len(plain) - 1, [plain]),
+        (len(plain) - 1, [plain[:3], plain[3:]]),
+        (len(line) - 1, [line + b"\r\n\r\n"]),
+        (len(line) - 1, [line[:9], line[9:], b"\n\n"]),
+        (joined // 2, [*parts, b"\n"]),
+    ):
+        found = read(limit, *whole)
+        assert (found.unread, found.usage) == (True, None), whole
+    after = read(len(line), line + b"x", b"y\r", b"\nid: 1\r\n\r", b"\n" + line + b"\n\n")
+    assert (after.unread, after.usage) == (True, USAGE)
+
+
+def test_a_count_too_large_for_a_record_is_no_count() -> None:
+    meter = ResponsesMeter(status=200)
+    meter.feed(json.dumps({"usage": {**USAGE, "output_tokens": 10**400}}).encode())
+    meter.finish()
+    assert (meter.tokens()["output_tokens"], meter.tokens()["input_tokens"]) == (0, 100)
+
+
 def test_the_usage_record_of_a_refused_or_unjournaled_answer(monkeypatch: pytest.MonkeyPatch) -> None:
     """A refusal the answer names is kept with a status from 400 on, the provider's wait in whole seconds; a journal
     the control process does not take is reported on stderr, never raised into the answer."""
-    from types import SimpleNamespace  # noqa: PLC0415
-
-    from agent_guest.responses_usage import ResponsesMeter  # noqa: PLC0415
-
     credential = direct(9, "api_key")
     appended: list[tuple[str, dict[str, Any], str]] = []
 
@@ -853,12 +1095,49 @@ def test_the_usage_record_of_a_refused_or_unjournaled_answer(monkeypatch: pytest
     errors = io.StringIO()
     monkeypatch.setattr(sys, "stderr", errors)
     relay_gateway._journal(call, credential, calm)(meter)  # type: ignore[arg-type]
-    unnamed = "agent-guest-api: an answered model request named no usage\n"
+    unnamed = "agent-guest-api: an answered model request named no usage content_type=malformed\n"
     failed = "agent-guest-api: journal usage failed: journal_full\n"
-    assert errors.getvalue() == unnamed + failed
+    assert errors.getvalue() == failed + unnamed  # the record first
     meter.usage = dict(USAGE)  # an answer whose usage was read says nothing
     relay_gateway._journal(call, credential, calm)(meter)  # type: ignore[arg-type]
-    assert errors.getvalue() == unnamed + failed + failed
+    assert errors.getvalue() == failed + unnamed + failed
+
+
+@pytest.mark.parametrize(
+    ("named", "kind"),
+    [
+        (None, "absent"),
+        ("text/event-stream; charset=utf-8", "text/event-stream"),
+        ("Application/JSON", "application/json"),
+        (f"text/plain {ACCESS_TOKEN}", "malformed"),
+    ],
+)
+def test_an_answer_without_a_readable_usage_says_which_content_type_it_named(
+    monkeypatch: pytest.MonkeyPatch, named: str | None, kind: str
+) -> None:
+    """The line names the media type or that there was none, never another value of the header. An answer without a
+    ``Content-Type`` leaves a line of its own once per process, also when its usage was read."""
+    monkeypatch.setattr(relay_gateway, "_UNTYPED", threading.Event())
+    errors = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", errors)
+    appended: list[str] = []
+    call = SimpleNamespace(
+        checked=SimpleNamespace(model="gpt-6-codex"),
+        raw=b"{}",
+        control=SimpleNamespace(append=lambda record, _body, _session: appended.append(record)),
+        session_id=SESSION_ID,
+    )
+    upstream = SimpleNamespace(status=200, getheader=lambda name: named if name == "Content-Type" else None)
+    journal = relay_gateway._journal(call, direct(9, "subscription"), upstream)  # type: ignore[arg-type]
+    read = ResponsesMeter(status=200)
+    read.usage = dict(USAGE)
+    untyped = "agent-guest-api: an answered model request came without a Content-Type\n" if named is None else ""
+    journal(read)
+    assert errors.getvalue() == untyped
+    journal(ResponsesMeter(status=200))
+    line = f"agent-guest-api: an answered model request named no usage content_type={kind}\n"
+    assert errors.getvalue() == untyped + line
+    assert appended == ["usage", "usage"]
 
 
 @pytest.mark.parametrize(

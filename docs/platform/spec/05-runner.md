@@ -3605,6 +3605,7 @@ What stays on the runner is execution, its own check, measurement and reporting:
   finishes that answer instead of stopping it).
   The request keeps its model-request slot until the answer ended,
   also while the rest is read on, and its `usage` record is taken also when the session stopped meanwhile.
+  An answer on a person's own subscription or key is not read on when the session stops reading it, for the first and the second program alike: the budget is not charged for it, and reading on would use up the quota or the money of a person who just stopped it, for a count alone.
   An
   error
   answer of the provider whose message says the subscription does not cover the requested model ("Usage credits are
@@ -3871,11 +3872,22 @@ Otherwise the runner provisions the direct form:
   `gateway.Gateway._usage`), the direct path journals one per request from the Responses answer
   (`agent_guest.responses_usage`): `input_tokens` without the cached part, `cache_read_tokens`, `output_tokens`,
   `thinking_tokens` (reasoning), `status`, `refusal`, `retry_after`.
-  Whether the answer is an event stream or JSON is read from the answer itself, never from its `Content-Type`: the provider's endpoint for a subscription login streams without naming one.
+  Whether the answer is an event stream or JSON is read from the answer itself, never from its `Content-Type`; a UTF-8 byte order mark and white space before it are passed over.
+  A line of an event stream ends at CR LF, CR or LF, and the `data` lines of one event are joined, wherever the answer is split.
+  What the meter keeps is bounded before it is kept (`responses_usage.MAX_ANSWER_BYTES`): a JSON answer by all its bytes, an event by its data and the line being read, without line ends; what is above it is not read.
+  Reading the usage never interrupts an answer of either program (`gateway.guarded`): should the meter fail, every byte still reaches the program and the record is still written with what was read before, else with zero tokens, and a line on the guest API's error output names the kind of the failure and nothing of the answer.
+  An answer in the compaction window whose reading fails is refused as one that cannot be read (§10.2).
+  That the provider's endpoint for a subscription login streams without naming one is inferred from reports of other projects, not captured in the platform's own traffic.
   The program then gets `text/event-stream` for an answered request, the form it asked for.
-  An answered request whose usage the gateway could not read counts with zero tokens and leaves a line on the guest API's error output.
+  An answered request whose usage the gateway could not read counts with zero tokens and leaves a line on the guest API's error output, with the answer's media type or that it named none (`content_type=absent`), and nothing else of the answer.
+  The first answered request that came without a `Content-Type` since the API process started leaves a line of its own, also when its usage was read.
+  Decided difference to the first program: an answer broken off before its last event, by the program or by the provider's connection, counts with zero tokens, because the Responses wire names the usage only in that event.
+  The first program's record keeps the input tokens, which its wire names in the first event.
+  The missing tokens are never estimated.
+  Neither the record nor the hub's `usage` item has a field for a usage that is not known, so the figures do not tell such a request from one that used nothing (a refused one).
+  The session's context fill keeps its last figures (`model.usage`).
   An answer the direct path gives itself - `400 model_not_allowed`, `403 turn_unconfirmed`, `429 budget_exceeded`,
-  `502 unavailable` for a provider it could not reach - is journaled with `gateway_refusal: true`
+  `502 unavailable` for a provider it could not reach, `503 combination_unavailable` without a credential this route can use - is journaled with `gateway_refusal: true`
   (`relay_gateway._own_refusal`), as the first program's gateway marks every answer it gives itself
   (`gateway.Gateway._refuse`): the runner sends no `access_observation` for it and starts no quota read
   (`model.orders.observation`, `model.usage.handle`).

@@ -148,7 +148,7 @@ def test_steps_run_in_order_side_requests_and_a_closing_text() -> None:
         variables={"marker": "M"},
     )
     status, kind, data = double.answer("/v1/responses", {}, json.dumps(body()).encode())
-    assert (status, kind) == (200, "text/event-stream")
+    assert (status, kind) == (200, None)
     first = parsed(data)[2]["item"]
     assert first["input"] == f"*** Begin Patch\n*** Add File: {WORK}/x\n+M\n*** End Patch\n"
     side = parsed(double.answer("/v1/responses", {}, json.dumps(body(tools=[])).encode())[2])[2]["item"]
@@ -234,10 +234,11 @@ def test_it_serves_over_http() -> None:
         connection = http.client.HTTPConnection(host, int(port), timeout=10)
         connection.request("POST", "/relay/openai-responses/v1/responses", body=json.dumps(body()))
         answer = connection.getresponse()
-        assert (answer.status, answer.getheader("Content-Type")) == (200, "text/event-stream")
+        assert (answer.status, answer.getheader("Content-Type")) == (200, None)
         assert parsed(answer.read())[2]["item"]["content"][0]["text"] == "served"
         connection.request("GET", "/v1/responses")
-        assert connection.getresponse().status == 400  # a GET has no body
+        refused = connection.getresponse()
+        assert (refused.status, refused.getheader("Content-Type")) == (400, "application/json")  # a GET has no body
         connection.close()
     finally:
         double.stop()
