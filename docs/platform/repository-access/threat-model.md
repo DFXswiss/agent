@@ -21,7 +21,7 @@ The word "closed" means: after the named package the platform refuses it, and a 
 | T1 | A task of another workgroup names the repository | passes when its sealed list is empty or names it; only the device checks | RA-05: ask before GitHub and binding registration |
 | T2 | A person's own GitHub account, released to a workgroup, reaches more than the workgroup may | the device checks the same sealed list | RA-05: the same decision for every identity |
 | T3 | A token minted for the whole installation | runner: metadata only; reader App and CI controller: not narrowed | RA-05 for tasks, RA-11 for the rest |
-| T4 | An operation that names a second repository (`upstream`, a fork) | both fields are checked on the device | RA-05: every named repository is decided |
+| T4 | An operation reaches a second repository: `upstream`, or a fork it writes through | the named fields are checked on the device, the fork is not | RA-05: both are decided (below) |
 | T5 | An old name that GitHub redirects, or a new repository under a released name | the list compares names | RA-01 and RA-05: decision and token by repository ID |
 | T6 | A subagent, or a session of another workgroup, asks for it | a subagent has the workgroup of its task | RA-05: workgroup from the session, never from the request |
 | T7 | A session of an organization admin reads with the admin's reach | the session acts for its owner on organization routes | RA-05 for operations, RA-07 for reads: a session has the reach of its workgroup |
@@ -35,15 +35,19 @@ The word "closed" means: after the named package the platform refuses it, and a 
 | T15 | A repository of its own contains the other one (submodule, copied code, vendored package) | possible | cannot be closed: the content then is content of the released repository |
 | T16 | A workflow in a released repository checks out another one with a secret, and its log or artifact shows it | possible | cannot be closed by the platform; RA-06 bounds where a task may start workflows (below) |
 | T17 | A task that reaches two repositories copies contents from one to the other | possible | cannot be closed: both are released to the same people; the target's other workgroups then see the copy |
-| T67 | A key or token from the agent vault, released to the task, opens a repository without the hub's decision | possible from the work VM and by `web.request` | RA-05 for `web.request`; **cannot be closed** for the work VM (below) |
+| T67 | A key or token from the agent vault, released to the task, opens a repository without the hub's decision | possible from the work VM, a test VM and by `web.request` | RA-05 for `web.request`; **cannot be closed** for the VMs (below) |
 | T68 | An operation that is not of GitHub names a repository (`review.verdict`, `security.report`, `pull.note`) | the device checks the sealed list | RA-05: every type that names a repository is decided (section 4.2 of the specification) |
 
+- **T4:** the runner finds the fork only in the pre-check, and the session never names it.
+  From RA-05 on it reports fork ID, parent ID, owner and account after the routing and in the registration (section 4.2 of the specification).
+  The fork passes only when its parent is assigned and the writing account owns it.
+  The hub cannot read a person's private fork, so a manipulated device could report wrong IDs; section 6, point 6, covers it.
 - **T10:** the kept answers are kept per installation and repository, for all workgroups of the device.
 - **T16:** the secret was given to that repository at GitHub, so the platform cannot take it back.
-- **T67:** an item can be a personal token, a deploy key or an SSH key (ADR-101; `vault` and `ssh_keys` of `workvm_exec`).
+- **T67:** an item can be a personal token, a deploy key or an SSH key (ADR-101; `vault` and `ssh_keys` of `workvm_exec`, `vault` of `test.run`).
   Such a credential is outside the identities of GitHub the hub controls.
   - **What the platform cannot do.**
-    The work VM has open internet, and the hub sees neither the command nor the host it reaches.
+    The work VM and the test VM of `test.run` have open internet, and the hub sees neither the command nor the host it reaches.
     It also cannot tell what a key opens, because the item is sealed.
     So no decision about a repository can stand before that use.
   - **What the rule of the vault does.**
@@ -104,7 +108,7 @@ All of these are closed by RA-07 unless another package is named; until then the
 | T40 | Review records, notes, to-dos, results of auto-fix, CI logs and check names | reach of the repository |
 | T41 | Lists of test runs and response times of a repository | reach of the repository |
 | T42 | Merge grants, ignored entries and other settings that name repositories | entries within the reach |
-| T43 | The preview of an admission shows names | only to organization admins, who reach everything |
+| T43 | The gain shown before an admission holds names | only to organization admins, who reach everything |
 | T44 | A request shows a member whether a private repository exists | RA-08: the requester's own text comes back, whatever exists; only admins see the record |
 | T45 | A held task shows it by waiting | RA-05: a missing name waits in the same way |
 | T46 | Two workgroups share a repository, and one sees the other through it | a member sees only workgroups they read; people and all workgroups are for admins (RA-02) |
@@ -114,6 +118,7 @@ All of these are closed by RA-07 unless another package is named; until then the
 | T64 | A milestone counts pull requests of a hidden repository, or its state depends on one | state and figures are those of the reader's reach (below) |
 | T65 | An entry on the whiteboard of the organization names it | sealed free text people wrote: **cannot be closed** by a filter (below) |
 | T66 | An admin asks for the mapping of a GitHub owner and learns from the refusal that another organization has it | always accepted as "not confirmed"; only the platform operator sees the conflict (below) |
+| T73 | A task query by `overview` or `situation` tells the state of a hidden pull request | the attention rests on the repositories assigned to the task's workgroup (below) |
 
 - **T31:** a figure is stored per set of repositories, so a number that counts a removed repository is never sent (section 2.17 of the specification).
   A withheld figure says that some membership or assignment of the organization changed in the last seconds, and not which one.
@@ -124,6 +129,10 @@ All of these are closed by RA-07 unless another package is named; until then the
 - **T49:** whether a session can query the hub's own log today could not be verified.
 - **T65:** sessions get the rule not to name such a repository there.
 - **T66:** section 5.7 of the specification describes the request and its confirmation.
+- **T73:** both fields come from the stored attention of a task, which today counts every linked pull request (`src/agent_hub/tasks/query_fields.py`).
+  Whoever filters by "waits for its merge" learns the state although no field of the answer shows it.
+  From RA-07 on task lists, boards, backlog, saved filters, counts and automation rules read an attention without that pull request, and a value from before a removal counts as none (section 2.14 of the specification).
+  Severity until then: low, because it names no repository and the reader already reads the task.
 
 ## 5. Changes over time
 
@@ -182,7 +191,7 @@ All of these are closed by RA-07 unless another package is named; until then the
 9. **An organization admin.**
    Admins reach everything by the owner's decision.
    Their assignments, decisions and removals are audited.
-10. **A key or token from the agent vault in a work VM.**
+10. **A key or token from the agent vault in a work VM or a test VM.**
     Its owner released it to one task for a limited time; what it opens at GitHub is not decided by the hub (T67).
     Severity: medium, because it needs a person's own credential and their own release, and it reaches only what that credential reaches at GitHub.
 
@@ -194,6 +203,8 @@ Each line is a test of the named package, beside its acceptance criteria.
 - RA-02: a person who reads the workgroup with the assignment and writes in another one asks for a write; it is refused.
 - RA-02: assignment, access, membership and admin role are removed one by one between the decision and the commit; nothing commits after the removal.
 - RA-05: a member of another workgroup, with a personal account that reaches the private repository, tries every `github.*` type with its name, its old name, its name in capitals, as `upstream` and as the head of a pull request; no request with an able credential leaves the device.
+- RA-05: an account that may only read writes through a fork whose parent is not assigned, a fork of another account, a fork made during the operation and a record of the connection reported as a fork.
+- RA-05: the registration names another fork than the ask did, one that is not allowed; it is refused.
 - RA-05: an assignment is removed at every point between the decision and the commit of a registration; no registration commits after the removal.
 - RA-05: for every type that names a repository, a device registers the operation without `repositories`, with a wrong list, with a foreign session and with a foreign ID.
 - RA-05: `web.request` with a released vault item names each host of GitHub, also in capitals, with a port and by a redirect; the item is never sent.
@@ -202,6 +213,7 @@ Each line is a test of the named package, beside its acceptance criteria.
 - RA-06: the assignment is removed between the order of a person's act and the question before the write; nothing is written.
 - RA-07: the same member reads the page of the acts for a hidden and for an unknown repository; the answers are the same bytes.
 - RA-06: after a revert on a database with an `off` set since the deployment, also on a link made later, auto-merge merges nothing of it.
+- RA-07: every value of `overview` and `situation`, alone and negated, in the query of tasks, a board, a saved filter and an automation rule, with and without a hidden pull request; the answers are the same.
 - RA-07: an assignment is removed while the job of the figures is stopped; no answer holds a number that counts the repository.
 - RA-07: two databases that differ only in one hidden private repository; every answer of every route, every notification and every frame for a member is the same in both, except the missing notification of a milestone (T64).
 - RA-07: an admin asks for an owner nobody has and for one another organization has; the two answers differ only in the ID and the name asked for.

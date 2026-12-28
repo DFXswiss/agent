@@ -50,13 +50,17 @@ The number is a name, not the place in the order: RA-08 is deployed before RA-05
 | 3 | RA-03 Cutover proposal | RA-01, RA-02 | admins check the proposal |
 | 4 | RA-04 Repository rules at repository level | RA-03 | nothing |
 | 5 | RA-08 Access requests | RA-02 | members can ask for a repository |
-| 6 | RA-05 The cutover and the hub's access decision | RA-03, RA-04, RA-08, runner release of RA-02 on every device | new repositories are closed until they are assigned |
-| 7 | RA-06 The hub's own readers and executors | RA-05 | merge grants count per repository |
+| 6 | RA-05 The cutover and the hub's access decision | RA-03, RA-04, RA-08, runner release of RA-02 on every active device (1) | new repositories are closed until they are assigned (2) |
+| 7 | RA-06 The hub's own readers and executors | RA-05 | merge grants count per repository; own acts need the reach (3) |
 | 8 | RA-07 The read routes and every other way out | RA-05, RA-06 | members see only their repositories |
 | 9 | RA-09 Deploy targets at repository level | RA-05 | admins make new targets |
 | 10 | RA-10 Clean-up | RA-05 to RA-09, and a cutover verified in production | nothing |
 | 11 | RA-11 Narrow the wide tokens | RA-01; may run earlier | nothing |
 | 12 | RA-12 The decision at the source of tokens | RA-05, ADR-538 P4 to P6 | nothing |
+
+1. An active device is one that served a session in the last 7 days.
+2. `web.request` no longer sends a vault item to GitHub, and `repos allow` and `repos disallow` end.
+3. A person's own act on GitHub needs that person's reach, and a merge request in person needs their own write access to the repository.
 
 No package before RA-05 refuses anything, and RA-05 assigns what every workgroup reaches today, so no step locks anybody out.
 There is no feature switch: each package is active where it is deployed.
