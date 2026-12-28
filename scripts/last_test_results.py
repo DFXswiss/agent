@@ -231,11 +231,11 @@ text): the run judges no time, so such a case is no missing result of its run bu
 
 def skip_result(skipped: ET.Element | None) -> str | None:
     """The result of a skipped JUnit case: `pass` for a test marked `timing` that its run skipped because a test run
-    judges no time (`TIME_BOUND_SKIP`), since nothing of the software failed and nothing of it was left out; `""` (no
+    judges no time (its message is exactly `TIME_BOUND_SKIP`), since nothing of the software failed and nothing of it was left out; `""` (no
     result) for every other skip; None for a case that was not skipped."""
     if skipped is None:
         return None
-    return "pass" if skipped.get("message", "").startswith(TIME_BOUND_SKIP) else ""
+    return "pass" if skipped.get("message", "") == TIME_BOUND_SKIP else ""
 
 
 def junit(text: str, cores: str, root: Path) -> Cases:

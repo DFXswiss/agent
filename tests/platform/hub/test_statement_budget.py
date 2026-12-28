@@ -1149,6 +1149,7 @@ def test_an_in_process_hub_outside_the_hub_tests():
 
 def _probe_run(tmp_path: Path, *extra: str) -> subprocess.CompletedProcess[str]:
     """The probe in a platform run of its own with the platform's root conftest; `extra` adds options."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
     probe = tmp_path / "test_probe.py"
     probe.write_text(PROBE)
     root = statement_budget.HUB_TESTS.parents[2]

@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import threading
+import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
@@ -641,6 +642,8 @@ def test_a_timing_test_its_run_skips_holds_and_another_skip_is_no_result(
     assert enter(root, case(), case("test_d", '<skipped message="needs a device"/>')) == 0
     assert capsys.readouterr().out == f"{OLD}: no result, tests/test_old.py::test_d is missing or skipped\n"
     assert results.skip_result(None) is None
+    longer = ET.fromstring(f'<skipped message="{results.TIME_BOUND_SKIP} and more"/>')
+    assert results.skip_result(longer) == ""
 
 
 def test_the_reason_of_a_skipped_timing_test_is_the_one_of_the_guard() -> None:
