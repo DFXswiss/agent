@@ -267,7 +267,7 @@ def test_the_task_of_the_run_that_counts_is_found_however_its_times_are_written(
     writer: psycopg.Connection[Any], scene: Scene, ends: str
 ) -> None:
     """The base failed at the time the entry writes in another form, and a later entry names a task for an older run.
-    Red on the old state: the task of the older run was judged in its place."""
+    Red on the old state with the first form of the end: the task of the older run was judged in its place."""
     develop(writer, scene, datetime(2026, 12, 29, 12, tzinfo=UTC))
     for own, other, found in (("idle", "closed", []), ("closed", "idle", [[ROW, ignores.CLOSED]])):
         spelled = entry(ends, task_of(writer, scene, own), run=("2026-12-27T10:00:00+00:00", *FAILED[1:]))
@@ -278,12 +278,13 @@ def test_the_task_of_the_run_that_counts_is_found_however_its_times_are_written(
 def test_a_far_time_of_the_run_of_the_base_is_no_newer_run_in_another_form(
     writer: psycopg.Connection[Any], scene: Scene
 ) -> None:
-    """Red on the old state: the time the base has was judged as one of a newer run."""
+    """The base has the run as a pass, so the failure of the entry stands. Red on the old state: the time the base has
+    was judged as one of a newer run."""
     develop(writer, scene, datetime(2027, 1, 26, 12, tzinfo=UTC))
+    writer.execute("UPDATE hub.core_list_row SET result = 'pass'")
     task = task_of(writer, scene)
     for ran in ("2026-12-27T10:00:00Z", "2026-12-27T10:00:00+00:00", "2026-12-27T11:00:00+01:00"):
-        far = entry("2027-01-26T12:00:00Z", task, run=(ran, *FAILED[1:]))
-        assert judge(writer, scene, far, entry("", run=(ran, "2.000", "4", "fail"))) is None
+        assert judge(writer, scene, entry("2027-01-26T12:00:00Z", task, run=(ran, *FAILED[1:]))) is None
 
 
 def test_only_what_the_entries_say_together_counts(writer: psycopg.Connection[Any], scene: Scene) -> None:
