@@ -92,7 +92,7 @@ function useOpenForms(): { readonly open: ReadonlySet<string>; readonly onOpen: 
 
 type Matches = (entry: Managed, values: Readonly<Record<string, string>>) => boolean;
 
-/** The rows a full list shows at first and at most (the defaults of `FullListPage`). */
+/** The rows a full list shows of one answer at first, and at most (the defaults of `FullListPage`). */
 const FIRST_ROWS = 50;
 const MOST_ROWS = 200;
 

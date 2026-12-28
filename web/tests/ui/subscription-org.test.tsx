@@ -378,6 +378,36 @@ describe('while the list of the organization is read again', () => {
     await waitFor(() => expect(count()).toHaveTextContent(/^6 of 8 entries$/));
     expect(rows('orgmanage.all.rows')).not.toContain(id);
   });
+
+  it.each([
+    { provider: 'ChatGPT', content: programBody({ name: 'Open' }), program: true },
+    { provider: 'Claude', content: body({ name: 'Open' }), program: false },
+  ])('keeps an open $provider card that falls behind the first fifty', async ({ content, program }) => {
+    const open = '0190f000-0000-7000-8000-000000000001';
+    const beside = '0190f000-0000-7000-8000-000000000199';
+    const w = await page(
+      {},
+      (org) => `/subscriptions/manage/all?org=${org}`,
+      async (world) => {
+        for (let index = 49; index < 100; index += 1)
+          await world.put(`0190f000-0000-7000-8000-0000000001${index}`, body({ name: `Seat ${index}` }));
+        await world.put(open, content, { program });
+        world.needs.set(open, { cause: 'token_refused', blocker: 'manual', since: '2026-01-01T00:00:00.000Z' });
+      },
+    );
+    // the list arrives in one answer, so it starts with its first fifty rows
+    expect(await screen.findByTestId('orgmanage.all.rows')).toHaveAttribute('data-shown', '50');
+    expect(screen.getByTestId('orgmanage.all.count')).toHaveTextContent(/^52 entries$/);
+    expect(rows('orgmanage.all.rows')[0]).toBe(open);
+    const card = await act(open, 'edit');
+    fireEvent.change(card.getByTestId('subcard.name'), { target: { value: 'Half typed' } });
+    // it needs no login any more: the next read puts it last
+    w.needs.clear();
+    fireEvent.click((await act(beside, 'edit')).getByTestId('subcard.save'));
+    await waitFor(() => expect(rows('orgmanage.all.rows').at(-1)).toBe(open));
+    expect(rows('orgmanage.all.rows')).toHaveLength(52);
+    expect(card.getByTestId('subcard.name')).toHaveValue('Half typed');
+  });
 });
 
 describe('the full list of the organization', () => {
