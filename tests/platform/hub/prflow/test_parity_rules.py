@@ -2481,6 +2481,17 @@ def test_one_job_answers_the_intent_of_one_pull_request_of_the_task(name: str) -
     assert _judged("review_1", alone) == without
 
 
+@pytest.mark.parametrize(
+    ("job", "expected"), [(-25, {NOTHING, ("not_judged", "jobs_cut")}), (1, {("not_judged", "jobs_cut")})]
+)
+def test_a_job_of_an_unclear_owner_counts_in_its_own_stay_alone(job: float, expected: set[tuple[str, str]]) -> None:
+    """The head was left and returned to before the intent: a job of the first stay answers it for no owner."""
+    away: Rows = {"changes": (Change("head", _at(-15), A, B), Change("head", _at(-5), B, A))}
+    drive = replace(DRIVEN, unclear=(("review_1", A, _at(job)),))
+    history = _history("review_1", _intent("review_1"), away, drives=(drive,))
+    assert set(_judged("review_1", history)) == expected
+
+
 def test_the_state_of_a_re_run_ends_with_the_next_light_run() -> None:
     waits = _drive((-5, "observe", "other_job"), (70, "observe", None))
     anew: Rows = {"runs": tuple(replace(run, id=run.id + 10) for run in _both(70, 95))}

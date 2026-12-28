@@ -982,7 +982,11 @@ def _orders(history: History, kind: str) -> list[Case]:
                 elif copy is not None:
                     carried.remove(copy)
                     result = EXPLAINED_RESULT, "review_carried"
-                elif any(_answers(history, intent, fact, until) for fact in _unclear(history, kind, head)):
+                elif any(
+                    _answers(history, intent, fact, until)
+                    for fact in _unclear(history, kind, head)
+                    if _stay_of(history, head, fact[0]) == stay  # as a job whose owner is known (`_grouped`)
+                ):
                     result = NOT_JUDGED_RESULT, "jobs_cut"
                 else:
                     result = _unanswered(history, intent, free, end)
