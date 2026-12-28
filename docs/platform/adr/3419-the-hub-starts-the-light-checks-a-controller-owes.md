@@ -1,6 +1,8 @@
 # ADR-3419: The hub starts the light checks a CI controller owes a reviewed head
 
-Status: Accepted (2026-12-27), on the owner's order of 2026-12-27 that no open pull request may rest; points 2 to 7 made exact on the same day (DFXswiss/agent#3539), point 6 on 2026-12-28 (DFXswiss/agent#3596, DFXswiss/agent#3607), and points 5 and 6 once more on that day; points 6 and 7 changed on 2026-12-28 (DFXswiss/agent#3704), and point 6 once more on that day (DFXswiss/agent#3728).
+Status: Accepted (2026-12-27), on the owner's order of 2026-12-27 that no open pull request may rest.
+Points 2 to 7 made exact on the same day (DFXswiss/agent#3539), point 6 on 2026-12-28 (DFXswiss/agent#3596, DFXswiss/agent#3607), and points 5 and 6 once more on that day.
+Points 6 and 7 changed on 2026-12-28 (DFXswiss/agent#3704), and point 6 twice more on that day (DFXswiss/agent#3728, DFXswiss/agent#3706).
 It extends [ADR-889](889-one-ci-start-rule.md) and [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md).
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-66](../KONZEPT.md#e-66)
@@ -58,6 +60,9 @@ It extends [ADR-889](889-one-ci-start-rule.md) and [ADR-1417](1417-coordinator-m
    It then becomes one for the light checks as well, whatever names it was saved with.
    While the answer does not say it, because the hub or the runner is older, such a start starts nothing and its end is asked again.
    When the hub had recorded that `taken`, it confirms it again also after the hour of the expiry, and the checks start if the pull request is still open at that head.
+   A check name the definition does not hold refuses a start only once the hub's list says that a member asked for it.
+   Until then the start waits, at most until the hub no longer lists it, because the names an older hub gave its own order may have been renamed since.
+   A refusal an older controller saved for such a name is not sent again after the update: the start is judged anew while the hub lists it, else it is dropped.
    Members' starts stay as they are, and an open order of the hub makes none of them a duplicate.
    They come first in the device's page of 20 entries, and the hub's orders fill the places that are left, two entries each.
    When more of the hub's orders wait than fit, they take turns every five minutes, so ten orders no controller takes no longer hide an eleventh until it expires.

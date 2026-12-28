@@ -669,6 +669,7 @@ core_pull_ignore: corepulls | id:uuid org_id:uuid user_id:uuid core_pull_id:uuid
 core_pull_intent: corepulls | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code kind:code key:code mode:code
   detail:clear recorded_at:time
 core_pull_intent_run: corepulls | id:uuid org_id:uuid key:code outcome:code ran_at:time
+core_pull_next: corepulls | pull_id:uuid org_id:uuid wgs:uuids work:json outside:json changed_at:time
 core_pull_open_person: corepulls | snapshot_id:uuid org_id:uuid slot:time person_id:uuid wg_id:uuid open:number
   older_24h:number older_3d:number older_7d:number
 core_pull_open_snapshot: corepulls | id:uuid org_id:uuid slot:time at:time repos:codes total:number uncounted:number
@@ -1055,6 +1056,7 @@ subscription_usage_hour: metrics | credential_id:uuid hour:time user_id:uuid ses
   requests:number input_tokens:number output_tokens:number cache_read_tokens:number cache_write_tokens:number
 subscription_usage_hour_fill: metrics | id:number filled_from:time filled_to:time
 task_combination: tasks | task_id:uuid agent_program:code provider_family:code access_kind:code created_at:time
+  by_hub:flag
 task_count: tasks | wg_id:uuid state:code status:code urgency:code category:code reason:code tasks:number
 task_count_by: tasks | wg_id:uuid dim:code value:code state:code status:code urgency:code category:code reason:code
   tasks:number

@@ -890,6 +890,10 @@ EXCLUDED: Mapping[str, str] = {
         "the sums of subscription_usage per UTC hour (migration 20261225031248_subscription_usage_hour), derived: the"
         " trigger of subscription_usage fills them again from the restored rows"
     ),
+    "core_pull_next": (
+        "the next step of every open pull request as the list shows it (migration 20261228113748_core_pull_next),"
+        " derived: the restored hub's job coordinator.next_steps works it out again within seconds"
+    ),
     "fleet_answer": (
         "the newest answer of the platform overview the hub built (migration 20261226085904_fleet_answer), derived:"
         " the restored hub builds it again for its first reader"

@@ -467,9 +467,12 @@ CORE_PULL_TABLES = (
     # ADR-2915 (migration `20261226132046_core_head_light`): the state of the light checks the hub posted last on a head
     # of a pull request of a listed core repository (`repo_id` references `hub.core_repo`, `org_id` set)
     "core_head_light",
+    # ADR-3368, KONZEPT E-101 (migration `20261228113748_core_pull_next`): what happens next on an open pull request, as
+    # the list shows it, by its row of `hub.core_pull` (`org_id` set)
+    "core_pull_next",
 )
 """The only plaintext pull request tables of the hub: those of ADR-1137 (2026-12-14) and its follow-ups."""
-BOUND_BY_PULL = frozenset({"core_pull_ignore"})
+BOUND_BY_PULL = frozenset({"core_pull_ignore", "core_pull_next"})
 """The tables of `CORE_PULL_TABLES` that reference `hub.core_pull` instead of `hub.core_repo`."""
 CORE_REPO_REFERRERS = (
     # ADR-1153 (migration `20261214132141_merge_obligation`): the obligation a merge without complete and clean reviews

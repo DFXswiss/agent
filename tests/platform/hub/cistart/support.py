@@ -60,6 +60,37 @@ def reviewed(checkpoints: Checkpoints, number: int, *, head: str = HEAD) -> str:
     return task
 
 
+def release(
+    checkpoints: Checkpoints, number: int, head: str, base: str, *, fork: bool | None, branch: str | None
+) -> None:
+    """Pull request `number` from the branch `head` into `base` at `HEAD`, without a review, as the reader keeps it;
+    with what proves whose branch it is: `fork` of its facts (None: no facts) and the commit the repository's own
+    branch `head` stands at (None: no such branch)."""
+    desk = checkpoints.outbox.desk
+    pull(checkpoints, number, base=base)
+    set_pull(checkpoints, number, head=head, release=head in ("develop", "staging"))
+    repo = repo_id(checkpoints)
+    if branch is not None:
+        desk.execute(
+            "INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, head_sha)"
+            " VALUES (gen_random_uuid(), %s, %s, %s, now(), %s)",
+            str(desk.org),
+            repo,
+            head,
+            branch,
+        )
+    if fork is not None:
+        desk.execute(
+            "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
+            " built_at, source_read_at) SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base,"
+            " jsonb_build_object('fork', %s::boolean), true, now(), now() FROM hub.core_pull p"
+            " WHERE p.repo_id = %s AND p.number = %s",
+            fork,
+            repo,
+            number,
+        )
+
+
 def ask(checkpoints: Checkpoints, actor: Any, number: int, **extra: Any) -> tuple[int, Any]:
     """`POST .../ci-starts` by `actor` (an actor of the scene or an agent client) for the head `HEAD`."""
     checkpoints.outbox.hub.clock.advance(1)  # no two signed requests carry the same time
