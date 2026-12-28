@@ -548,10 +548,10 @@ def other_mover(
     the announcement `load.with_runtime` asks; none for a task without a pin) and, for a child of its own program,
     that program's `runtime`, what its access `needs` and one of its `devices` (`device_for`) - online or not, closed
     for new sessions or not, fresh or not, with room or not: the sweep places the child once it can. With none (a
-    workgroup of one device, no other current runner, only devices the sweep's candidates never hold, such as an M5 for a session VM of 12 cores,
-    or only devices the sweep removes for the program) the child would wait for good while its parent's
-    `subagent.request` waits for it, so the request is denied instead (Review 2 of #1845, and of #2046 at 99402563 and
-    at 76f27565), or a reviewer of its own program falls back (`startable`)."""
+    workgroup of one device, no other current runner, only devices the sweep's candidates never hold, such as an M5 for
+    a session VM of 12 cores, or only devices the sweep removes for the program) the child would wait for good while its
+    parent's `subagent.request` waits for it, so the request is denied instead (Review 2 of #1845, and of #2046 at
+    99402563 and at 76f27565), or a reviewer of its own program falls back (`startable`)."""
     asked = (CAPACITY_MOVE, load.runtime_of(connection, task_id), runtime, needs)
     features = [item for item in asked if item is not None]
     return load.other_structural(connection, wg_id, parent_device, features, devices)

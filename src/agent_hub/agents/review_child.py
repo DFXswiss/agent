@@ -59,11 +59,11 @@ the parent's family and copies no credential: its access is the one the walk of 
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import cache
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import psycopg
@@ -75,6 +75,9 @@ from agent_hub.agents.review2_fallback import Fallback
 from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, Switches
 from agent_hub.log.platform import PlatformState
+
+if TYPE_CHECKING:  # its imports reach this package
+    from agent_hub.subscriptions.opening import Opening
 
 Connection = psycopg.Connection[Any]
 PROFILE = "review"
@@ -343,45 +346,10 @@ def _access(
         if barred and yields.devices:
             barred, within = False, yields.devices
 
-    def of_holder(holder: UUID, primary: UUID | None, records: Iterable[UUID]) -> dict[UUID, opening.Opening]:
-        needs = {record: None if record == primary else PROGRAM_RECORDS for record in records}
-        return {record: opening.Opening(str(holder), feature) for record, feature in needs.items()}
-
-    def holders() -> Iterator[tuple[UUID, UUID | None, dict[UUID, opening.Opening], str]]:
-        """The organizations whose subscriptions of the family serve the reviewer, lazily, each with the record every
-        runner opens, its verified ones among that and the further ones (while `takes`), each with what opens it, and
-        the feature a device needs for the further ones: the task's own, then - for an admin's private organization,
-        while `admin_on` - each it is served for, then what persons released for any of these; each read only when the
-        ones before are missing or not usable."""
-        if org is None or barred or not subscribed:
-            return
-        primary = access.org_record(connection, org, kind)
-        further = shared.org_further(connection, org, kind)
-        held = {org: _records(primary, further if further and takes(PROGRAM_RECORDS) else ())}
-        yield org, primary, of_holder(org, primary, _verified(connection, held, kind)[org]), PROGRAM_RECORDS
-        admin = shared.admin_orgs(connection, org, owner, on=admin_on)  # no statement while it is off
-        if admin:
-            # the records and the volume bound from one statement, failing closed (ADR-1907 section 7a)
-            records = shared.admin_records(connection, org, admin, kind)
-            others = shared.admin_further(connection, org, admin, kind) if takes(PROGRAM_RECORDS) else {}
-            held = {UUID(served): _records(records.get(served), others.get(served, ())) for served in admin}
-            verified = _verified(connection, held, kind)
-            for served in admin:
-                holder, named = UUID(served), records.get(served)
-                yield holder, named, of_holder(holder, named, verified[holder]), PROGRAM_RECORDS
-        if takes(PROGRAM_PERSONAL):
-            # all of them as one: none has marks beside its own ID's, so whose they are makes no difference
-            released: dict[UUID, list[UUID]] = {}
-            opens: dict[UUID, opening.Opening] = {}
-            lent = shared.lent(connection, [org, *admin], _platform(connection), kind, private=org)
-            for item in shared.startable(connection, org, lent):
-                released.setdefault(item.owner, []).append(item.id)
-                opens[item.id] = opening.Opening.of(item)
-            verified = _verified(connection, released, kind)
-            usable = [record for records in verified.values() for record in records]
-            yield org, None, {record: opens[record] for record in usable}, PROGRAM_PERSONAL
-
-    for holder, primary, found, needs in holders():
+    holders: Iterable[tuple[UUID, UUID | None, dict[UUID, Opening], str]] = ()
+    if org is not None and subscribed and not barred:
+        holders = _holders(connection, org, owner=owner, kind=kind, admin_on=admin_on, takes=takes)
+    for holder, primary, found, needs in holders:
         if not found:
             continue
         free = set(found)
@@ -402,6 +370,48 @@ def _access(
     if only in (None, combinations.API_KEY) and access.has_record(connection, owner, api_key.credential_kind):
         return api_key, None
     return None, review2_fallback.QUOTA if quota else review2_fallback.CREDENTIAL
+
+
+def _holders(
+    connection: Connection, org: UUID, *, owner: UUID, kind: str, admin_on: bool, takes: Callable[[str], bool]
+) -> Iterator[tuple[UUID, UUID | None, dict[UUID, Opening], str]]:
+    """The organizations whose subscriptions of the kind `kind` serve a reviewer in `org`, lazily, each with the record
+    every runner opens, its verified ones among that and the further ones (while `takes`), each with what opens it, and
+    the feature a device needs for the further ones: the task's own, then - for an admin's private organization, while
+    `admin_on` - each it is served for, then what persons released for any of these; each read only when the ones before
+    are missing or not usable."""
+    from agent_hub.models import access  # noqa: PLC0415 - as in `_access`
+    from agent_hub.subscriptions import opening, shared  # noqa: PLC0415 - the same
+
+    def of_holder(holder: UUID, primary: UUID | None, records: Iterable[UUID]) -> dict[UUID, Opening]:
+        needs = {record: None if record == primary else PROGRAM_RECORDS for record in records}
+        return {record: opening.Opening(str(holder), feature) for record, feature in needs.items()}
+
+    primary = access.org_record(connection, org, kind)
+    further = shared.org_further(connection, org, kind)
+    held = {org: _records(primary, further if further and takes(PROGRAM_RECORDS) else ())}
+    yield org, primary, of_holder(org, primary, _verified(connection, held, kind)[org]), PROGRAM_RECORDS
+    admin = shared.admin_orgs(connection, org, owner, on=admin_on)  # no statement while it is off
+    if admin:
+        # the records and the volume bound from one statement, failing closed (ADR-1907 section 7a)
+        records = shared.admin_records(connection, org, admin, kind)
+        others = shared.admin_further(connection, org, admin, kind) if takes(PROGRAM_RECORDS) else {}
+        held = {UUID(served): _records(records.get(served), others.get(served, ())) for served in admin}
+        verified = _verified(connection, held, kind)
+        for served in admin:
+            holder, named = UUID(served), records.get(served)
+            yield holder, named, of_holder(holder, named, verified[holder]), PROGRAM_RECORDS
+    if takes(PROGRAM_PERSONAL):
+        # all of them as one: none has marks beside its own ID's, so whose they are makes no difference
+        released: dict[UUID, list[UUID]] = {}
+        opens: dict[UUID, Opening] = {}
+        lent = shared.lent(connection, [org, *admin], _platform(connection), kind, private=org)
+        for item in shared.startable(connection, org, lent):
+            released.setdefault(item.owner, []).append(item.id)
+            opens[item.id] = opening.Opening.of(item)
+        verified = _verified(connection, released, kind)
+        usable = [record for records in verified.values() for record in records]
+        yield org, None, {record: opens[record] for record in usable}, PROGRAM_PERSONAL
 
 
 def _records(primary: UUID | None, further: Iterable[UUID]) -> list[UUID]:
