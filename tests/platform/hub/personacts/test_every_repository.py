@@ -458,6 +458,25 @@ def test_a_request_no_identity_of_the_person_signed_is_refused(checkpoints: Chec
     assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]
 
 
+def test_a_used_confirmation_gives_its_request_to_no_later_one(checkpoints: Checkpoints) -> None:
+    """The hub refused the act of a used confirmation, here for a head that moved: the signed request is spent with it,
+    also when the old head is back and the gate asks for no confirmation, because the account lost its passkey."""
+    acts = Outside(checkpoints)
+    owner = Person(acts.hub, acts.writer.id, acts.writer.browser)
+    agent = local_client(checkpoints, acts.writer.id)
+    acts.seen()
+    ident = required_of(acts, agent)
+    assert confirmed(owner, ident, acts.sealed()).status_code == 200
+    acts.hub.clock.advance(outside.AGAIN.total_seconds() + 1)
+    acts.seen(GitHub(pull(head={"ref": "feature/example", "sha": "4" * 40})))
+    assert reason(acts.merge(actor=agent, request=None)) == (409, "conflict", "stale_head")
+    acts.hub.clock.advance(outside.AGAIN.total_seconds() + 1)
+    acts.seen()
+    acts.desk.execute("UPDATE hub.passkey SET removed_at = %s WHERE removed_at IS NULL", acts.hub.clock())
+    assert reason(acts.merge(actor=agent, request=None)) == (403, "forbidden", "human_only")
+    assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]
+
+
 def test_an_agent_without_a_confirmation_and_a_session_order_nothing(checkpoints: Checkpoints) -> None:
     acts = Outside(checkpoints)
     acts.seen()

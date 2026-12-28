@@ -66,7 +66,7 @@ async def get_person_acts(
     return await asyncio.to_thread(_page, context, cast(UUID, principal.principal_id), path_id(org), repo, number)
 
 
-def _sealed(connection: Any, principal: Principal, body: PersonActBody, target: str, raw: bytes) -> dict[str, Any]:
+def _sealed(connection: Any, principal: Principal, body: PersonActBody, used: UUID | None) -> dict[str, Any]:
     """The request the person's own identity signed: the browser's own, or that of the confirmation an agent used."""
     if principal.kind != "agent":
         if body.request is None:
@@ -74,21 +74,20 @@ def _sealed(connection: Any, principal: Principal, body: PersonActBody, target: 
         return body.request
     if session_agent(connection, principal):
         raise HubError("mode_needs_instruction")
-    agent = cast(UUID, principal.attributes["agent_id"])
-    found = gate.envelope_of(connection, cast(UUID, principal.principal_id), agent, target, raw)
+    found = gate.envelope_of(connection, cast(UUID, principal.principal_id), used)
     if found is None:
         raise HubError("forbidden", detail={"reason": "human_only"})
     return found
 
 
 def _create(
-    context: HubContext, principal: Principal, org: UUID, body: PersonActBody, target: str, raw: bytes
+    context: HubContext, principal: Principal, org: UUID, body: PersonActBody, used: UUID | None
 ) -> dict[str, Any]:
     fields = body.model_dump(exclude=set(COMMON) - {"act"})
     asked = store.Asked(**{**fields, "repo": body.repo.lower()})
     with context.pool.connection() as connection, connection.transaction():
         org_rights.require(connection, cast(UUID, principal.principal_id), org_rights.ORG_MEMBER, org_id=org)
-        envelope = _sealed(connection, principal, body, target, raw)
+        envelope = _sealed(connection, principal, body, used)
         made, request = store.create(
             connection,
             _scope(context, cast(UUID, principal.principal_id), org),
@@ -105,9 +104,8 @@ def _create(
 async def post_person_act(
     context: Context, principal: CurrentPrincipal, org: str, body: PersonActBody, request: Request
 ) -> dict[str, Any]:
-    raw = bytes(request.scope.get(gate.BODY_KEY) or b"")
-    target = gate.raw_path(request.scope).decode("ascii")
-    return await asyncio.to_thread(_create, context, principal, path_id(org), body, target, raw)
+    used = request.scope.get(gate.USED_KEY)
+    return await asyncio.to_thread(_create, context, principal, path_id(org), body, used)
 
 
 def _ask_read(context: HubContext, principal: Principal, org: UUID, body: PullBody) -> dict[str, Any]:

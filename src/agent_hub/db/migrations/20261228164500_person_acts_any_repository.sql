@@ -57,9 +57,6 @@ ALTER TABLE hub.step_confirmation ADD CONSTRAINT step_confirmation_act
 ALTER TABLE hub.step_confirmation ADD CONSTRAINT step_confirmation_envelope
   CHECK (envelope IS NULL OR (jsonb_typeof(envelope) = 'object' AND act IS NOT NULL
     AND outcome IS NOT DISTINCT FROM 'confirmed'));
--- the used confirmation of an act, whose envelope the route sends on
-CREATE INDEX step_confirmation_used_act ON hub.step_confirmation (user_id, agent_id, request_sha256, used_at DESC)
-  WHERE envelope IS NOT NULL;
 
 REVOKE ALL ON hub.person_pull FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.person_pull TO {writer};

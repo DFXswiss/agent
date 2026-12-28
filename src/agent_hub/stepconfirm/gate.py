@@ -49,7 +49,7 @@ import enum
 import hashlib
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
@@ -81,6 +81,8 @@ BODY_KEY = "agent_hub.request_body"
 """The scope key under which the pipeline keeps the exact body it read (`agent_hub.http.pipeline`), for the steps
 whose handler decides them by the body's content (the trust entry of `POST /v1/orgs/{org}/log`, an entry that makes an
 admin there and at `POST /v1/orgs/{org}/invites`)."""
+USED_KEY = "agent_hub.step_confirmation"
+"""The scope key under which the pipeline keeps the confirmation this very request used (`admit`), for `ACT`."""
 FIELDS_MAX = 16
 """The decisive fields of one body the person is shown at most (`decisive`); the gated bodies carry three at most."""
 SAFE_INTEGER = 2**53 - 1
@@ -151,11 +153,10 @@ _INSERT = (
     " created_at, expires_at, act) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
 )
 _ENVELOPE = (
-    "SELECT envelope FROM hub.step_confirmation WHERE user_id = %s AND agent_id = %s AND request_sha256 = %s"
-    " AND target = %s AND envelope IS NOT NULL AND used_at IS NOT NULL ORDER BY used_at DESC LIMIT 1"
+    "SELECT envelope FROM hub.step_confirmation WHERE id = %s AND user_id = %s AND envelope IS NOT NULL"
+    " AND used_at IS NOT NULL"
 )
-"""The request the person's browser sealed with the newest used confirmation of exactly this request (index
-`step_confirmation_used_act`). An older one names a device request the hub holds already, which is refused."""
+"""The request the person's browser sealed with the confirmation this request used, by its primary key."""
 
 
 class Outcome(enum.Enum):
@@ -204,10 +205,12 @@ def _asked(body: bytes) -> dict[str, Any]:
     return asked(body)
 
 
-def envelope_of(connection: Connection, user: UUID, agent: UUID, target: str, body: bytes) -> dict[str, Any] | None:
-    """The person's sealed request of the confirmation this request of the agent just used, None without one."""
-    digest = hashlib.sha256(body).digest()
-    row = connection.execute(_ENVELOPE, (user, agent, digest, target)).fetchone()
+def envelope_of(connection: Connection, user: UUID, used: UUID | None) -> dict[str, Any] | None:
+    """The person's sealed request of the confirmation this request of the agent used (`USED_KEY`), None without one: a
+    confirmation an earlier request used gives nothing, also when the hub refused that request afterwards."""
+    if used is None:
+        return None
+    row = connection.execute(_ENVELOPE, (used, user)).fetchone()
     return None if row is None else dict(row[0])
 
 
@@ -249,10 +252,13 @@ def audit(
     )
 
 
-def admit(context: HubContext, user: UUID, agent: UUID, step: Step) -> Outcome:
+def admit(
+    context: HubContext, user: UUID, agent: UUID, step: Step, keep: Callable[[UUID], None] | None = None
+) -> Outcome:
     """The gate for one request of an agent on a step of the person (module docstring): `Outcome.ADMITTED` after it
     consumed the person's confirmation, `Outcome.NO_PASSKEY` for an account without a passkey; else it refuses with
-    `403 confirmation_required` (a stored or named open confirmation) or `403 forbidden` (a declined one)."""
+    `403 confirmation_required` (a stored or named open confirmation) or `403 forbidden` (a declined one). `keep`
+    takes the confirmation this request used."""
     now = context.clock()
     refusal: HubError
     with transaction(context.pool) as connection:
@@ -273,6 +279,8 @@ def admit(context: HubContext, user: UUID, agent: UUID, step: Step) -> Outcome:
                 now=now,
                 acting=True,
             )
+            if keep is not None:
+                keep(used[0])
             return Outcome.ADMITTED
         found = connection.execute(_PENDING, (*request, now)).fetchone()
         if found is not None and found[2] == "declined":
