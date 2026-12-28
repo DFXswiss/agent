@@ -23,11 +23,12 @@ import { modelName } from '../../../core/chat/claude';
 import { OPERATION_KINDS } from '../../../core/operations/load';
 import { pullOnce } from '../../../core/tasks/pull';
 import { formatMoney, formatNumber, type I18n } from '../../../core/i18n';
+import type { Locale } from '../../../core/i18n/locale';
 import { parseTime } from '../../../core/encoding/time';
 import { formatDuration } from '../../../core/monitoring/units';
 import { runtimeRuns, runtimeSeconds } from '../../../core/sessions/runtime';
 import { nodeFacts, nodeHandle, selectSessionIndex, sessionMeta, type SessionNode } from '../../../core/sessions/tree';
-import { loadTaskSessions, SESSIONS_FIRST, TASK_SESSIONS_COUNTED } from '../../../core/tasks/sessions';
+import { loadTaskSessions, SESSIONS_FIRST, STARTED_COUNTED, TASK_SESSIONS_COUNTED } from '../../../core/tasks/sessions';
 import type { SessionEntry, SessionRow, TaskRow, TasksState } from '../../../core/store/slices/tasks';
 import type { SessionUsage } from '../../../core/store/slices/usage';
 import type { StoreState } from '../../../core/store/store';
@@ -257,13 +258,19 @@ export function StartedAt({ item }: { readonly item: SessionItem }) {
   );
 }
 
+/** How many subagents a session started, in words: the hub counts them up to a bound (`STARTED_COUNTED`). */
+export const startedText = (t: I18n['t'], count: number, locale: Locale): string =>
+  count > STARTED_COUNTED
+    ? t('task.sessions.started-count.over', { count: formatNumber(STARTED_COUNTED, locale) })
+    : t('task.sessions.started-count', { count: formatNumber(count, locale) });
+
 /** How many subagents a session started, in the words of "Who started whom" (the sheet of the row). */
 function StartedCount({ count }: { readonly count: number | null }) {
   const { t, locale } = useI18n();
   if (count === null || count === 0) return null;
   return (
     <span className="text-xs text-gray-600" data-testid="sessions.started-count" data-count={count}>
-      {t('task.sessions.started-count', { count: formatNumber(count, locale) })}
+      {startedText(t, count, locale)}
     </span>
   );
 }

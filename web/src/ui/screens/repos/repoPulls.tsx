@@ -1,4 +1,4 @@
-// What the page of one core repository (`RepoScreen`, its first ten pull requests) and the list page of all of them
+// What the page of one core repository (`RepoScreen`, its first five pull requests) and the list page of all of them
 // (`RepoListScreen`) share (ADR-1035 section 7 as ADR-1137 section 9 keeps it): one pull request with its task and the
 // user's own "Ignore", the filters of the address, which are the hub's, and the two switches for the release and the
 // ignored pull requests.
@@ -151,8 +151,9 @@ const FILTER_KEYS = ['class', 'task', 'author', 'counted'] as const;
 const KEYS: readonly string[] = [...FILTER_KEYS, 'release', 'ignored'];
 /** What "Reset" of the filter bar clears beside the filters of the bar itself. */
 const RESET = { author: null };
-/** The form of an author the hub takes (`agent_hub.pulls.routes.AUTHOR_RE`). */
-const AUTHOR = '[A-Za-z0-9][A-Za-z0-9._\\[\\]\\-]{0,99}';
+/** The form of an author the hub takes (`agent_hub.pulls.routes.AUTHOR_RE`), with spaces around it: a pasted name often
+ *  brings them, and they are taken off before the hub is asked. */
+const AUTHOR = '\\s*[A-Za-z0-9][A-Za-z0-9._\\[\\]\\-]{0,99}\\s*';
 
 /** The author to filter by, typed and set with Enter or the button: the hub filters by the whole name, and the page
  *  cannot offer the names to choose from, because it has read only a part of the pull requests. */

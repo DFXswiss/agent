@@ -1229,7 +1229,7 @@ describe('agent tree', () => {
     ]);
     const all = screen.getByTestId('attention.tree.all.show-all');
     expect(all).toHaveTextContent('Show all 151');
-    expect(all).toHaveAttribute('href', `/o/${t.org}/t/w?tab=sessions`);
+    expect(all).toHaveAttribute('href', `/o/${t.org}/t/w/sessions`);
     fireEvent.click(toggle);
     expect(screen.queryByTestId('attention.tree')).toBeNull();
   });
@@ -1544,9 +1544,17 @@ describe('the one overview of all tasks', () => {
       t.client.on(`GET /v1/scopes/${org}/events`, () => ({ events: [], next_after: null, head: 0 }));
     // before the numbers are known the page never says that there is none
     mount(t, `/o/${t.org}/situation/organizations?show=working`);
-    expect(await screen.findByTestId('home.elsewhere.empty')).toHaveTextContent(/^Loading/);
-    cleanupAll();
+    expect(screen.getByTestId('home.elsewhere.loading')).toHaveTextContent(/^Loading/);
+    // a first read that failed is no loading: its reason and a way to read again
+    const failed = await screen.findByTestId('home.elsewhere.failed');
+    expect(failed).toHaveTextContent('The numbers of the other organizations could not be read');
+    expect(screen.queryByTestId('home.elsewhere.loading')).toBeNull();
+    expect(screen.queryByTestId('home.elsewhere.empty')).toBeNull();
     known = true;
+    fireEvent.click(screen.getByTestId('home.elsewhere.reload'));
+    await waitFor(() => expect(screen.getAllByTestId('overview.elsewhere.org')).toHaveLength(12), { timeout: 4000 });
+    expect(screen.queryByTestId('home.elsewhere.failed')).toBeNull();
+    cleanupAll();
     const router = mount(t, `/o/${t.org}/situation?show=working`);
     const all = await screen.findByTestId('overview.elsewhere', {}, { timeout: 4000 });
     expect(all).toHaveTextContent(/^In other organizations \(12\)$/);
