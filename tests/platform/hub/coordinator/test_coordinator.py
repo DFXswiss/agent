@@ -27,6 +27,7 @@ from agent_hub.coordinator import carry, jobs, light, machine, store, texts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.notices import coordinator as coordinator_notices
+from agent_hub.notices import routes as notice_routes
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.openpulls import store as openpulls
 from agent_hub.prflow import live
@@ -38,6 +39,7 @@ from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.supervision.rules import DELIVERY_BOUND
 from agent_hub.tasks.service import PROMPT_LOCK
 from tests.platform.contracts.harness import CONTRACTS
+from tests.platform.hub.monitorops.test_notices import _insert, _orchestrator, _put
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -2700,3 +2702,40 @@ def test_the_sweep_takes_every_task_in_turn(ops: Ops) -> None:
     jobs._after[0] = tasks[1]
     _sweep(ops, _now(ops))
     assert jobs._after[0] == tasks[1]  # taken as tasks[2], tasks[0], tasks[1]: the next pass starts after the last one
+
+
+def test_the_jobs_take_the_room_the_monitor_notices_leave_in_one_answer(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One answer of `GET /v1/device/notices` holds at most `LIST_MAX` notices (`routes._listed`): the monitor's prompt
+    first, then as many jobs as still fit, the oldest first; the rest come with a later fetch, once these are
+    delivered. Both jobs are of one device and wait for idle sessions, so only the room keeps one back."""
+    now = _now(ops)
+    first, one = _on(ops)
+    second, two = _on(ops)
+    repo = _pull(ops, first)
+    _another(ops, second, repo, NUMBER + 1, "d" * 40)
+    _session(ops, one, "idle")
+    _session(ops, two, "working")  # its job is ordered a pass later: the newer one
+    assert _sweep(ops, now) == 1
+    _session(ops, two, "idle")
+    assert _sweep(ops, now + timedelta(minutes=1)) == 1
+    _orchestrator(ops)
+    notice = _insert(ops, first, "degraded", now)
+
+    def listed() -> list[tuple[str, str]]:
+        answer = ops.fleet.client(ops.device).get("/v1/device/notices")
+        assert answer.status_code == 200, answer.text
+        return [(item["kind"], item["id"]) for item in answer.json()["notices"]]
+
+    monitor, older, newer = listed()
+    assert monitor == ("monitor", notice)
+    assert [item["session_id"] for item in _jobs(ops)] == [one, two]
+    monkeypatch.setattr(notice_routes, "LIST_MAX", 2)
+    assert listed() == [monitor, older]
+    assert _post(ops, older[1], one).json() == {"state": "delivered"}
+    assert listed() == [monitor, newer]
+    monkeypatch.setattr(notice_routes, "LIST_MAX", 1)
+    assert listed() == [monitor]  # no room left for a job
+    assert _put(ops, notice).status_code == 200
+    assert listed() == [newer]
