@@ -17,10 +17,8 @@ import {
 } from '../../../../core/vault/items';
 import { CopyButton } from '../../../calm/CopyButton';
 import { Info } from '../../../calm/Info';
-import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../../calm/Overview';
 import { useI18n } from '../../../i18n';
 import { CheckPicker } from '../../../lists/CheckPicker';
-import type { RowProps } from '../../../lists/WindowedList';
 import { useOrgView } from '../../../screens/tasks/hooks';
 import { useAppEnv } from '../../../shell/context';
 import {
@@ -32,7 +30,6 @@ import {
 } from '../../ReleaseChoice';
 import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
 import { useReason } from '../github/reason';
-import { WORKGROUPS_PATH } from './paths';
 
 /** The task IDs of their text: one per line (or separated by spaces or commas). */
 export const idsOf = (text: string): string[] => text.split(/[\s,]+/).filter((id) => id !== '');
@@ -97,77 +94,6 @@ export function policyChoices(
 ): string[] {
   const allowed = meta.scope === WG ? [meta.scopeId] : meta.scope === ORG ? orgWorkgroups : releasable;
   return [...new Set([...allowed, ...meta.policy.wgs])];
-}
-
-/** A workgroup of a policy with what its label needs. */
-interface PolicyWorkgroupItem {
-  readonly wg: string;
-  readonly org: string | undefined;
-  readonly format: WorkgroupFormat;
-  readonly unknown: UnknownNames;
-}
-
-const workgroupKey = (item: PolicyWorkgroupItem): string => item.wg;
-
-function PolicyWorkgroup({ item }: RowProps<PolicyWorkgroupItem>) {
-  return <WorkgroupLabel org={item.org} wg={item.wg} format={item.format} unknown={item.unknown} />;
-}
-
-/** The policy in words (the first ten workgroups by name with a link to all of them, the named tasks by their IDs on
- *  demand, the tools by name). An empty list is no list to show: the hub lets no workgroup, no task or no tool use the
- *  item (03-api), and the summary says so. */
-export function PolicySummary({ meta }: { readonly meta: Pick<Meta, 'id' | 'org' | 'policy'> }) {
-  const { t } = useI18n();
-  const orgOf = useOrgOf(meta);
-  const texts = useWorkgroupTexts();
-  const { policy } = meta;
-  return (
-    <div className="flex flex-col gap-1" data-testid="vault.policy.summary">
-      {policy.wgs.length === 0 ? (
-        <p>{t('vault-view.policy.nowhere')}</p>
-      ) : (
-        <Overview
-          more={policy.wgs.length > OVERVIEW_LIMIT}
-          allTo={WORKGROUPS_PATH}
-          filters={{ item: meta.id }}
-          testId="vault.policy.workgroups"
-        >
-          <div>
-            <p>{t('vault-view.policy.wgs')}</p>
-            <OverviewList
-              items={policy.wgs.map((wg) => ({ wg, org: orgOf(wg), ...texts }))}
-              getKey={workgroupKey}
-              Row={PolicyWorkgroup}
-              label={t('vault-view.policy.wgs')}
-              framed={false}
-              testId="vault.policy.workgroups.list"
-            />
-          </div>
-        </Overview>
-      )}
-      {policy.tasks === null ? (
-        <p>{t('vault-view.policy.every-task')}</p>
-      ) : policy.tasks.length === 0 ? (
-        <p data-testid="vault.policy.no-task">{t('vault-view.policy.no-task')}</p>
-      ) : (
-        <div className="flex flex-wrap items-center gap-2">
-          <p>{t('vault-view.policy.tasks')}</p>
-          <CopyIds ids={policy.tasks} label={t('vault-view.policy.tasks.copy')} testId="vault.policy.task-ids" />
-        </div>
-      )}
-      {policy.tools?.length === 0 ? (
-        <p data-testid="vault.policy.no-tool">{t('vault-view.policy.no-tool')}</p>
-      ) : (
-        <p>
-          {policy.tools === null
-            ? t('vault-view.policy.every-tool')
-            : t('vault-view.policy.tools', {
-                tools: policy.tools.map((tool) => t(`vault-view.tool.${tool}`)).join(', '),
-              })}
-        </p>
-      )}
-    </div>
-  );
 }
 
 export function VaultPolicy({

@@ -123,6 +123,21 @@ def seed(board: Board, owner: psycopg.Connection[Any]) -> str:
     return filled
 
 
+def among_unreadable(
+    board: Board, owner: psycopg.Connection[Any], migrated_db: HubDatabase, call: Callable[..., dict[str, Any]]
+) -> dict[str, Callable[[], object]]:
+    """The `HIDDEN` lists for `writer`, after a workgroup this person does not read got `UNREADABLE` ended milestones."""
+    writer = board.scene.writer
+    readable = {name: call(given, writer) for name, given in HIDDEN.items()}
+    ended = call(QUERIES["ended"])["counts"]["ended"]
+    board.ended_elsewhere(owner, board.second_wg(), UNREADABLE)
+    quiet(migrated_db, "hub.milestone")
+    assert call(QUERIES["ended"])["counts"]["ended"] == ended + UNREADABLE
+    # what the person does not read is in no row and in no number
+    assert {name: call(given, writer) for name, given in HIDDEN.items()} == readable
+    return {name: partial(call, given, writer) for name, given in HIDDEN.items()}
+
+
 @pytest.mark.timing
 def test_the_list_at_its_upper_limit_answers_every_call_within_100_ms(
     board: Board, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -187,12 +202,5 @@ def test_the_list_at_its_upper_limit_answers_every_call_within_100_ms(
         assert (len(page[part]), page["total"]) == (service.PAGE_MAX, total)
     assert len(page["item_texts"]) == ITEMS
     measure({f"{part}, {limit} rows": partial(read, part, limit) for part in PARTS for limit in PART_PAGES})
-    writer = board.scene.writer
-    readable = {name: call(given, writer) for name, given in HIDDEN.items()}
-    board.ended_elsewhere(owner, board.second_wg(), UNREADABLE)
-    quiet(migrated_db, "hub.milestone")
-    assert call(QUERIES["ended"])["counts"]["ended"] == ended + UNREADABLE
-    # what the person does not read is in no row and in no number
-    assert {name: call(given, writer) for name, given in HIDDEN.items()} == readable
-    measure({name: partial(call, given, writer) for name, given in HIDDEN.items()})
+    measure(among_unreadable(board, owner, migrated_db, call))
     assert not any(over.values()), over

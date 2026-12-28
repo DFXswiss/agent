@@ -23,6 +23,7 @@ import { Link } from 'react-router-dom';
 import { meOrgs } from '../../core/account/session';
 import { formatNumber } from '../../core/i18n';
 import type { PullRef } from '../../core/pulls/address';
+import { deepLinkPath } from '../../core/pulls/deeplink';
 import {
   loadReport,
   loadReviews,
@@ -43,7 +44,7 @@ import type { RowProps } from '../lists/WindowedList';
 import { BUTTON as KIT_BUTTON } from '../screens/members/ActionDialog';
 import { useDirectory } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
-import '../../core/i18n/lazy/lists';
+import { LIST_KEY, REVIEWS_LIST } from './ReleaseSection';
 import '../../core/i18n/lazy/pulls';
 import '../../core/i18n/lazy/release';
 
@@ -195,22 +196,12 @@ export function useGrantPlaces(pull: PullRef): {
   return { places, failed: (reads ?? NO_READS).filter((read) => read.answer === null).length };
 }
 
-/** The section of the reviews (module comment); nothing for a pull request that is no open release. `release` says that
- *  the hub's row names the pull request as `staging` -> `main`; `onPlaces` takes the workgroups of the person's grants
- *  (one function for the life of the page). */
-export function ReleaseReviews({
-  pull,
-  release,
-  onPlaces,
-}: {
-  readonly pull: PullRef;
-  readonly release: boolean;
-  readonly onPlaces?: (places: readonly GrantPlace[]) => void;
-}) {
+/** The reviews of the release per organization that shows them, null before every organization answered once; `unread`:
+ *  a read of an organization that keeps the release failed. `release` says that the hub's row names the pull request as
+ *  `staging` -> `main`. */
+export function useReleaseReviews(pull: PullRef, release: boolean) {
   const { app } = useAppEnv();
-  const { t } = useI18n();
   const { reads: answered, reload, actions, setActions } = useReviews(pull, useOrgIds());
-  usePlaces(answered, onPlaces);
   const reads = answered ?? NO_READS;
   const start = async (org: string, answer: Answer, review: ReleaseReview, target: ReviewTarget) => {
     const key = actionKey(org, review);
@@ -230,7 +221,7 @@ export function ReleaseReviews({
   const unread = known && reads.some((read) => read.answer === null);
   // a closed pull request has no reviews to start or to wait for; only a start that still runs or was refused is said,
   // so the section stays in place between the read after a refusal and its reason
-  const shown = reads.flatMap(({ org, answer }) => {
+  const shown = reads.flatMap(({ org, answer }): OrgRows[] => {
     if (answer === null) return [];
     const rows = answer.reviews.map((review): Row => {
       const target = startTarget(answer, review);
@@ -245,12 +236,56 @@ export function ReleaseReviews({
     });
     return answer.open || rows.some((row) => row.action !== undefined) ? [{ org, answer, rows }] : [];
   });
+  return { reads: answered, shown, unread };
+}
+
+/** The section of the reviews (module comment); nothing for a pull request that is no open release. `onPlaces` takes the
+ *  workgroups of the person's grants (one function for the life of the page). */
+export function ReleaseReviews({
+  pull,
+  release,
+  onPlaces,
+}: {
+  readonly pull: PullRef;
+  readonly release: boolean;
+  readonly onPlaces?: (places: readonly GrantPlace[]) => void;
+}) {
+  const { t } = useI18n();
+  const { reads, shown, unread } = useReleaseReviews(pull, release);
+  usePlaces(reads, onPlaces);
   if (!unread && shown.length === 0) return null;
   return (
     <section className={CARD_SECTION} aria-label={t('release.reviews.title')} data-testid="release.reviews">
       <h2 className={CARD_TITLE}>{t('release.reviews.title')}</h2>
       {shown.length === 1 && <OrgReviews {...shown[0]!} />}
-      {shown.length > 1 && <Orgs items={shown} />}
+      {/* several organizations told apart by their name, the first ten; the list page shows every one */}
+      {shown.length > 1 && (
+        <Overview
+          more={shown.length > OVERVIEW_LIMIT}
+          allTo={`${deepLinkPath(pull)}/all`}
+          filters={{ [LIST_KEY]: REVIEWS_LIST }}
+          testId="release.reviews.orgs"
+        >
+          <OverviewList
+            items={shown}
+            getKey={orgKey}
+            Row={OrgItem}
+            label={t('release.reviews.title')}
+            framed={false}
+            testId="release.reviews.orgs.list"
+          />
+        </Overview>
+      )}
+      <ReviewNotes shown={shown} unread={unread} />
+    </section>
+  );
+}
+
+/** What holds for the reviews shown: a read that failed, a base nobody knows yet, and what the release gate counts. */
+export function ReviewNotes({ shown, unread }: { readonly shown: readonly OrgRows[]; readonly unread: boolean }) {
+  const { t } = useI18n();
+  return (
+    <>
       {unread && (
         <p role="alert" className="m-0 text-sm text-red-800" data-testid="release.reviews.unread">
           {t('release.reviews.unread')}
@@ -266,22 +301,25 @@ export function ReleaseReviews({
           {t('release.reviews.gate')}
         </p>
       )}
-    </section>
+    </>
   );
 }
 
 /** One organization that keeps the release, with its two reviews. */
-interface OrgRows {
+export interface OrgRows {
   readonly org: string;
+  readonly answer: Answer;
   readonly rows: readonly Row[];
 }
 
-const orgKey = (item: OrgRows): string => item.org;
+export const orgKey = (item: OrgRows): string => item.org;
 
-function OrgReviews({ org, rows }: OrgRows) {
+/** The reviews of one organization; `named` with its name, where there are several. */
+function OrgReviews({ org, rows, named = false }: OrgRows & { readonly named?: boolean }) {
   const { t } = useI18n();
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="release.reviews.org" data-org={org}>
+      {named && <OrgName org={org} />}
       <OverviewList
         items={rows}
         getKey={rowKey}
@@ -293,40 +331,8 @@ function OrgReviews({ org, rows }: OrgRows) {
   );
 }
 
-function OrgItem({ item }: RowProps<OrgRows>) {
-  return (
-    <div className="flex min-w-0 flex-col gap-2">
-      <OrgName org={item.org} />
-      <OrgReviews {...item} />
-    </div>
-  );
-}
-
-/** Several organizations told apart by their name, the first ten; the others open below them, ten at a time: each is
- *  one of the reader's own organizations with a start of its own, so there is no other page to lead to. */
-function Orgs({ items }: { readonly items: readonly OrgRows[] }) {
-  const { t, locale } = useI18n();
-  const rest = items.slice(OVERVIEW_LIMIT);
-  return (
-    <Overview
-      testId="release.reviews.orgs"
-      {...(rest.length > 0 && {
-        remainder: {
-          label: t('lists.older', { count: formatNumber(rest.length, locale) }),
-          content: <Orgs items={rest} />,
-        },
-      })}
-    >
-      <OverviewList
-        items={items}
-        getKey={orgKey}
-        Row={OrgItem}
-        label={t('release.reviews.title')}
-        framed={false}
-        testId="release.reviews.orgs.list"
-      />
-    </Overview>
-  );
+export function OrgItem({ item }: RowProps<OrgRows>) {
+  return <OrgReviews {...item} named />;
 }
 
 function OrgName({ org }: { readonly org: string }) {
