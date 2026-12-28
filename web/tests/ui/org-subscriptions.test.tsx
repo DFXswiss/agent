@@ -502,7 +502,7 @@ describe('a read that fails while a mailbox is saved', () => {
     return { ...world, key, connection, kept };
   }
 
-  it.each(PROVIDERS)('keeps the row, the draft and its message, and a second try stores it ($provider)', async (one) => {
+  it.each(PROVIDERS)('keeps the row, the draft and the message; a second try stores it ($provider)', async (one) => {
     const { hub, key, connection, kept } = await lost(one.provider);
     await waitFor(kept);
     // what is said of the organization as a whole stays too
@@ -530,7 +530,7 @@ describe('a read that fails while a mailbox is saved', () => {
     kept();
   });
 
-  it.each(PROVIDERS)('keeps nothing once the hub refuses the read, and opens no form later ($provider)', async (one) => {
+  it.each(PROVIDERS)('keeps nothing once the hub refuses the read; no form opens later ($provider)', async (one) => {
     const { key, connection, kept } = await lost(one.provider);
     await waitFor(kept);
     connection.fails = new HubError('forbidden', 403);

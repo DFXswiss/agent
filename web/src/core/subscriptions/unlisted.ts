@@ -58,8 +58,7 @@ export async function unlistedLogin(context: RequestsContext, id: string): Promi
   const own = body !== null && isMailbox(body.mailbox);
   // the plain login is the organization's primary one's, which only the second provider has, without a name, a note
   // and a mailbox; one that does not open is named by its ID, as every further one is
-  const plain =
-    primary && body !== null && [body.name, body.note, body.mailbox].every((value) => value === undefined);
+  const plain = primary && body !== null && [body.name, body.note, body.mailbox].every((value) => value === undefined);
   return {
     kind: 'link',
     name: nameOf(body),

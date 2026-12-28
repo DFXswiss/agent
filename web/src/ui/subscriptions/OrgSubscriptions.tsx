@@ -214,10 +214,7 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
 }
 
 /** The rows of one organization's answer: the hub's waiting ones. */
-const entriesOf = (
-  found: Loaded,
-  rest: Pick<OrgEntry, 'onOpen' | 'onChanged'> & { readonly open: Open },
-): OrgEntry[] =>
+const entriesOf = (found: Loaded, rest: Pick<OrgEntry, 'onOpen' | 'onChanged'> & { readonly open: Open }): OrgEntry[] =>
   orgWaiting(found).map((row) => ({ ...rest, row, open: rest.open?.key === row.key ? rest.open : null }));
 
 /** What the page has of the organizations the user is an active admin of. */

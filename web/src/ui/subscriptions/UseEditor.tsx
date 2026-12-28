@@ -239,14 +239,7 @@ export function UseEditor({
         {t('subscription-login.use.shared')}
       </label>
       {shared && (
-        <Choices
-          showPool={showPool}
-          pool={pool}
-          onPool={togglePool}
-          orgs={orgs}
-          chosen={chosen}
-          onToggle={toggle}
-        />
+        <Choices showPool={showPool} pool={pool} onPool={togglePool} orgs={orgs} chosen={chosen} onToggle={toggle} />
       )}
       <InDoubt
         doubt={{

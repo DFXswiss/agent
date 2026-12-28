@@ -81,11 +81,9 @@ function dropped(node: ts.Node): boolean {
   const chosen =
     (ts.isBinaryExpression(parent) &&
       parent.right === node &&
-      [
-        ts.SyntaxKind.AmpersandAmpersandToken,
-        ts.SyntaxKind.BarBarToken,
-        ts.SyntaxKind.QuestionQuestionToken,
-      ].includes(parent.operatorToken.kind)) ||
+      [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(
+        parent.operatorToken.kind,
+      )) ||
     (ts.isConditionalExpression(parent) && parent.condition !== node);
   if (chosen) return dropped(parent);
   const callback = ts.isReturnStatement(parent) ? ts.findAncestor(parent, ts.isFunctionLike) : parent;

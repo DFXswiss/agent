@@ -36,7 +36,11 @@ const CASES = ['answer lost', 'never sent'] as const;
 const LISTS = ['fails', 'late'] as const;
 /** The change whose save fails; B is released before and after it. */
 const CHANGES = {
-  'A withdrawn': (A: string) => ({ choice: A, before: { pool: false, orgs: [A, B] }, after: { pool: false, orgs: [B] } }),
+  'A withdrawn': (A: string) => ({
+    choice: A,
+    before: { pool: false, orgs: [A, B] },
+    after: { pool: false, orgs: [B] },
+  }),
   'A given': (A: string) => ({ choice: A, before: { pool: false, orgs: [B] }, after: { pool: false, orgs: [A, B] } }),
   'the pool withdrawn': () => ({
     choice: 'pool',
@@ -93,7 +97,7 @@ async function reopened(one: One, how: (typeof CASES)[number], lists: (typeof LI
   expect(await card.findByTestId('subuse.failed')).toHaveAttribute('data-code', 'unavailable');
   expect(hub.puts).toHaveLength(how === 'answer lost' ? 1 : 0);
   if (how === 'never sent') await store(w, one, after);
-  const held = (await w.opened(one.id)).use!;
+  const held = (await w.opened(one.id)).use as Use;
   expect({ ...held, orgs: [...held.orgs].sort() }).toEqual({ ...after, orgs: [...after.orgs].sort() });
   await settle();
   fireEvent.click(card.getByTestId('subcard.use.close'));
@@ -137,7 +141,7 @@ describe('a release that was withdrawn', () => {
   });
 
   // once a later read of the list is there before the form opens, nothing is in doubt
-  it.each(BOTH)('is shown unticked after a later read, and stays withdrawn ($provider, $how)', async ({ how, ...one }) => {
+  it.each(BOTH)('is unticked after a later read, and stays withdrawn ($provider, $how)', async ({ how, ...one }) => {
     const { w, router, again, A } = await reopened(one, how, 'late', 'A withdrawn');
     await again();
     await flush(() => router.navigate('/elsewhere'));
@@ -179,7 +183,9 @@ describe('a release that was given without an answer', () => {
 });
 
 describe('the form "Use" after a save that failed', () => {
-  it.each(FURTHER.flatMap((one) => (['A withdrawn', 'the pool withdrawn'] as const).map((change) => ({ ...one, change }))))(
+  it.each(
+    FURTHER.flatMap((one) => (['A withdrawn', 'the pool withdrawn'] as const).map((change) => ({ ...one, change }))),
+  )(
     'names $change as in doubt when its answer was lost, until the person changes it ($provider)',
     async ({ change, ...one }) => {
       const { card, box, choice } = await reopened(one, 'answer lost', 'fails', change);
