@@ -1177,7 +1177,7 @@ def test_a_turn_that_ends_while_the_restart_stops_its_unit_leaves_no_session_wit
         real_stop_unit(name)
 
     monkeypatch.setattr(again.system, "stop_unit", turn_ends)
-    again.reattach()
+    assert again.reattach() == {SESSION: "failed"}
     assert (state_of(context), failures(context)) == ("failed", ["agent_exited"])
     assert (again._reloading, again._codex) == ({}, {})
     assert len(launcher.processes) == 1
@@ -1644,30 +1644,233 @@ def test_the_start_up_hook_leaves_a_reload_of_this_process_alone(
     assert state_of(context) == "idle"
 
 
+@pytest.mark.parametrize("during", ["the stop", "the reads"])
 def test_the_start_up_hook_touches_nothing_of_a_worker_that_came_meanwhile(
-    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch, during: str
 ) -> None:
-    """While the hook stops the former unit the session is suspended and started again: that worker stays."""
+    """While the hook stops the former unit, or reads what it left, the session is suspended and started again: that
+    worker stays, with its pane and its turn."""
     launcher = started(manager, context)
     again = restarted(manager, launcher)
-    stop_unit = again.system.stop_unit
+    stop_unit, resumes = again.system.stop_unit, again._codex_resumes
     kept = Path(again.paths.launch_dir, f"{SESSION}.kept")
 
-    def meanwhile(name: str) -> None:
-        monkeypatch.setattr(again.system, "stop_unit", stop_unit)
-        stop_unit(name)
+    def wake() -> None:
         again.stop(SESSION, "suspended")
         again.create(codex_request(resume_claude_session_id=THREAD, initial_prompt=None))
         assert again.start(SESSION) is True
         kept.touch()
+        again._turn_file_write(SESSION, "Its turn.", None)
 
-    monkeypatch.setattr(again.system, "stop_unit", meanwhile)
-    again.reattach()
+    def stopping(name: str) -> None:
+        monkeypatch.setattr(again.system, "stop_unit", stop_unit)
+        stop_unit(name)
+        wake()
+
+    def reading(session: Session) -> bool:
+        monkeypatch.setattr(again, "_codex_resumes", resumes)
+        wake()
+        return resumes(session)
+
+    if during == "the stop":
+        monkeypatch.setattr(again.system, "stop_unit", stopping)
+    else:
+        monkeypatch.setattr(again, "_codex_resumes", reading)
+    assert again.reattach() == {}
     wait_for(partial(opened_again, launcher, 2))
     assert kept.exists()
+    assert Path(again._turn_file(SESSION)).exists()
     assert again._reloading == {}
     assert again._codex[SESSION].stop.is_set() is False
     wait_for(lambda: state_of(context) == "idle")
+
+
+def test_the_start_up_hook_clears_what_the_former_process_left_under_the_lock(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No request starts the session anew between the hook's last look and the end of its clean-up."""
+    launcher = started(manager, context)
+    again = restarted(manager, launcher)
+    close_pane, free = again._close_pane, list[bool]()
+
+    def try_lock() -> None:
+        free.append(again._lock.acquire(blocking=False))
+        if free[-1]:
+            again._lock.release()
+
+    def probed(session_id: str) -> None:
+        probe = threading.Thread(target=try_lock)
+        probe.start()
+        probe.join(5)
+        close_pane(session_id)
+
+    monkeypatch.setattr(again, "_close_pane", probed)
+    assert again.reattach() == {SESSION: "resumed"}
+    assert free == [False]
+    wait_for(partial(opened_again, launcher, 2))
+
+
+def test_a_resumed_session_takes_no_prompt_for_the_worker_of_the_former_process(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The start-up hook meets a suspend that runs and leaves the session to it. After the resume a prompt that comes
+    before the start is refused, as before every start: the stand-in it waited with would never run it."""
+    launcher = started(manager, context)
+    again = restarted(manager, launcher)
+    register(context, (FOLLOW_UP, "Early."), (QUEUED, "Between."))
+    assert again.submit_codex(SESSION, FOLLOW_UP, "Early.") is True
+    stop_unit, found = again.system.stop_unit, list[dict[str, str]]()
+
+    def meanwhile(name: str) -> None:
+        monkeypatch.setattr(again.system, "stop_unit", stop_unit)
+        found.append(again.reattach())
+        stop_unit(name)
+
+    monkeypatch.setattr(again.system, "stop_unit", meanwhile)
+    again.stop(SESSION, "suspended")
+    assert found == [{}]
+    again.create(codex_request(resume_claude_session_id=THREAD, initial_prompt=None))
+    with pytest.raises(sessions.SessionError) as raised:
+        again.submit_codex(SESSION, QUEUED, "Between.")
+    assert (raised.value.code, again._reloading) == ("state_conflict", {})
+    assert again.start(SESSION) is True
+    wait_for(partial(opened_again, launcher, 2))
+    wait_for(lambda: state_of(context) == "idle")
+
+
+def test_a_session_resumed_during_its_reload_takes_no_prompt_for_the_worker_before(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launcher = started(manager, context)
+    register(context, (QUEUED, "Between."))
+    stop_unit = manager.system.stop_unit
+
+    def meanwhile(name: str) -> None:
+        monkeypatch.setattr(manager.system, "stop_unit", stop_unit)
+        stop_unit(name)
+        manager.stop(SESSION, "suspended")
+        manager.create(codex_request(resume_claude_session_id=THREAD, initial_prompt=None))
+        with pytest.raises(sessions.SessionError) as raised:
+            manager.submit_codex(SESSION, QUEUED, "Between.")
+        assert raised.value.code == "state_conflict"
+
+    monkeypatch.setattr(manager.system, "stop_unit", meanwhile)
+    assert manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE) is False
+    assert (state_of(context), manager._reloading) == ("sandbox_ready", {})
+    assert manager.start(SESSION) is True
+    wait_for(partial(opened_again, launcher, 2))
+    wait_for(lambda: state_of(context) == "idle")
+
+
+# -- threads that cannot start, for both programs ---------------------------------------------------------------------
+
+
+WORKER, WATCHER = "agent-guest-codex", "agent-guest-session"
+"""The names of a piped session's worker and of the one thread that watches the sessions of both programs."""
+
+
+def refuse_thread(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """The system has no room for a thread of that name (``RuntimeError``, as Python raises it)."""
+    start = threading.Thread.start
+
+    def refused(thread: threading.Thread) -> None:
+        if thread.name == name:
+            raise RuntimeError("can't start new thread")
+        start(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", refused)
+
+
+def ended_without_an_agent(manager: sessions.SessionManager, context: ControlContext) -> None:
+    """The session failed as one whose agent is gone, and nothing counts as its agent any more."""
+    assert (state_of(context), failures(context)) == ("failed", ["agent_exited"])
+    assert (manager._running, manager._codex, manager._reloading) == ({}, {}, {})
+    assert manager._rerunning == set()
+
+
+@pytest.mark.parametrize(("program", "thread"), [("claude", WATCHER), ("codex", WATCHER), ("codex", WORKER)])
+def test_a_start_without_its_thread_ends_the_session(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_system: Any,
+    program: str,
+    thread: str,
+) -> None:
+    launcher = ThreadLauncher()
+    enable(manager, launcher)
+    manager.create(codex_request() if program == "codex" else request())
+    with monkeypatch.context() as patched:
+        refuse_thread(patched, thread)
+        with pytest.raises(RuntimeError, match="new thread"):
+            manager.start(SESSION)
+    ended_without_an_agent(manager, context)
+    assert f"{unit.UNIT_PREFIX}{SESSION}" in fake_system.stopped
+    assert launcher.processes == []
+    manager.create(request(session_id=OTHER, initial_prompt=None))
+    assert manager.start(OTHER) is True  # the next session is watched again
+    assert set(manager._running) == {OTHER}
+
+
+@pytest.mark.parametrize("program", ["claude", "codex"])
+def test_a_reload_without_its_thread_ends_the_session(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch, program: str
+) -> None:
+    def refused(*_args: Any) -> None:
+        raise RuntimeError("can't start new thread")
+
+    if program == "codex":
+        started(manager, context)
+        refuse_thread(monkeypatch, WORKER)
+    else:
+        manager.create(request())
+        assert manager.start(SESSION) is True
+        session = context.state.session(SESSION)
+        assert session is not None
+        context.state.save_session(replace(session, state="idle", claude_session_id=THREAD))
+        monkeypatch.setattr(manager, "_watch_in", refused)  # the watchers' thread runs already
+    with pytest.raises(RuntimeError, match="new thread"):
+        manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE)
+    ended_without_an_agent(manager, context)
+
+
+@pytest.mark.parametrize("program", ["claude", "codex"])
+def test_a_session_without_its_thread_after_a_restart_ends(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch, program: str
+) -> None:
+    launcher = ThreadLauncher()
+    if program == "codex":
+        launcher = started(manager, context)
+    else:
+        manager.create(request())
+        assert manager.start(SESSION) is True
+    again = restarted(manager, launcher)
+    refuse_thread(monkeypatch, WORKER if program == "codex" else WATCHER)
+    assert again.reattach() == {SESSION: "failed"}
+    ended_without_an_agent(again, context)
+
+
+def test_a_reload_that_cannot_be_prepared_leaves_the_worker_as_it_was(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`test_reload.test_a_replacement_that_cannot_be_prepared_leaves_the_agent_as_it_was` for the second program."""
+    launcher = started(manager, context)
+    running = manager._codex[SESSION]
+
+    def broken() -> str:
+        raise OSError("no random")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(sessions, "new_token", broken)
+        with pytest.raises(OSError, match="no random"):
+            manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE)
+    assert manager._codex[SESSION] is running
+    assert (running.stop.is_set(), manager._reloading, state_of(context)) == (False, {}, "idle")
+    register(context, (FOLLOW_UP, "Go on."))
+    assert manager.submit_codex(SESSION, FOLLOW_UP, "Go on.") is True
+    wait_for(lambda: len(records(context, "session.output")) == 2)  # the same worker still runs prompts
+    assert len(launcher.processes) == 1
+    manager.stop(SESSION)
 
 
 def test_a_pane_that_cannot_be_removed_does_not_end_the_session(

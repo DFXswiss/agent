@@ -32,7 +32,8 @@ and the account the polls report) and its log lines are those of the regular pol
   `quota`) once per `CHECK_S`, until a poller got an answer for the access (`settled`) or `REPEAT_S` passed since
   the first `429`.
 
-Tokens stay inside the pollers. `settle(context)` waits for the running tasks (tests, shutdown).
+Tokens stay inside the pollers. `end(context)` ends the running tasks, those of `after_login` as well, when the task
+`quota` ends; `settle(context)` waits for them (tests).
 """
 
 from __future__ import annotations
@@ -114,6 +115,18 @@ def schedule(context: Any, work: Any) -> None:
             _line(context, f"read_after_limit_failed error={type(finished.exception()).__name__}")
 
     task.add_done_callback(done)
+
+
+async def end(context: Any) -> None:
+    """Cancel the running tasks and wait for them: a round ends at once, unless its request for a renewal is under way,
+    which is carried to its end first (`renewal.to_end`). The supervisor knows none of these tasks, so the task `quota`
+    waits for them within the time of the stop (`quota.tasks.run`)."""
+    running = watch_for(context).tasks
+    while running:
+        tasks = list(running)
+        for task in tasks:
+            task.cancel()
+        await asyncio.wait(tasks)
 
 
 async def settle(context: Any) -> None:

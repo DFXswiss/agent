@@ -40,28 +40,27 @@ owner that is due:
   one without a token is reported `unavailable` with it, before its failure `no_login`. A record whose login never
   completed carries `login_incomplete` instead. A version the address round has not judged yet is measured after the
   next one (`need.waits`).
-- **renewal** (`renewal.Renewer`, its steps 5a and 7): only a central executor (`central.role.acting`; KONZEPT E-62,
-  E-95) and only towards a hub that takes the write (`accepts_renewal`); a full login with a refresh token is renewed
-  `renewal.RENEW_BEFORE_S` before its end and once after a `401`, before anything is reported, exactly as the further
-  records and the second program's logins. While that renewal fails for a passing reason no refusal is reported, only
-  the cause of the missing reading (`quota.outcome`), and what was reported stays; the record is read again after
-  `renewal.EARLY_RETRY_S`, once until a reading settles, then with its round. A login without a refresh token, and
-  every login on an ordinary runner or towards an older hub, is reported at its first `401`. A renewal this device
-  stored is written whatever its role is now, and also after the hub named another device for the owner
-  (`write_moved`): the row is the only copy of the rotated refresh token. A record the provider refused to renew holds
-  no token any more: it is reported `unavailable` with its need, before its failure `no_login`.
+- **renewal** (`renewal.Renewer`, its steps 5a and 7): by this device, the one the hub names - only a central executor
+  once one is eligible for the owner (KONZEPT E-62, E-95) -, and only towards a hub that takes the write
+  (`accepts_renewal`); a full login with a refresh token is renewed `renewal.RENEW_BEFORE_S` before its end and once
+  after a `401`, before anything is reported, exactly as the further records and the second program's logins. While that
+  renewal fails for a passing reason no refusal is reported, only the cause of the missing reading (`quota.outcome`),
+  and what was reported stays; the record is read again after `renewal.EARLY_RETRY_S`, once until a reading settles,
+  then with its round. A login without a refresh token, and every login towards an older hub, is reported at its first
+  `401`. A renewal this device stored is written also after the hub named another device for the owner (`write_moved`):
+  the row is the only copy of the rotated refresh token. A record the provider refused to renew holds no token any more:
+  it is reported `unavailable` with its need, before its failure `no_login`.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
 
-from agent_runner.central import role
 from agent_runner.credentials import cache
 from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.model.provision import owner_secret
@@ -146,8 +145,6 @@ class SubscriptionPoller:
     facts: dict[str, tuple[int, str, need.Facts]] = field(default_factory=dict)
     """Owner -> (record version, record ID, what the judgement of its need reads)."""
     renewer: renewal.Renewer | None = None
-    central: Callable[[Any, Mapping[str, Any] | None], bool] = role.acting
-    """Whether this installation is a central executor now, the only device that renews (module docstring)."""
 
     def line(self, text: str) -> None:
         self.context.log.write(f"runner.quota {text}\n")
@@ -263,7 +260,7 @@ class SubscriptionPoller:
 
     async def renewable(self, owner: str, version: int) -> tuple[Subscription, need.Facts] | None:
         """The owner's record at `version` with its facts when this device may renew it (module docstring)."""
-        if not accepts_renewal(self.desired) or not self.central(self.context, self.desired):
+        if not accepts_renewal(self.desired):
             return None
         known = await self.facts_of(owner, version)
         if known is None or known[0] != version or not known[2].renewable:

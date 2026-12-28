@@ -8,11 +8,13 @@ agent program (`quota.renewal`, `quota.program_renewal`), ask `allowed` right be
 
 - a hub that announces `subscriptions.renewal_claims` decides: the device claims the renewal of exactly the version it
   opened (`POST /v1/device/renewal-claims`, `agent_hub.credentials.claims`). The hub gives the claim to the elected
-  device alone and to no other one for 15 minutes, also when the election moves. A claim is used within `USE_S`: a
-  device that slept in between asks again;
+  device alone and to no other one while this device may hold a renewal it could not write yet, also when the election
+  moves. A claim is used within `USE_S`: a device that slept in between asks again. When the request brought no new
+  login, or was not made, the device gives the claim back (`give_back`), so the next elected one need not wait;
 - an older hub has no claims. There the device reads its state from the hub anew and renews only while that answer names
   it for the owner, never on what an earlier state said (`named_now`). Two devices can still renew at once there when
-  the election moves during the request itself.
+  the election moves during the request itself. When that answer announces the claims - the hub was replaced since the
+  round began - the hub decides as above.
 
 Whatever is unclear - a refusal, a transport error - is a passing failure: the provider is not asked, nothing is
 reported of the login, and the renewal is tried again.
@@ -48,15 +50,21 @@ def _line(context: Any, text: str) -> None:
     context.log.flush()
 
 
-async def named_now(context: Any, owner: str) -> bool:
-    """The hub names this device for the owner in the state it answers now (`quota_poll_owners`)."""
+async def named_now(context: Any, owner: str) -> Mapping[str, Any] | None:
+    """The state the hub answers now, None unless it names this device for the owner (`quota_poll_owners`)."""
     sync = runtime(context)
     if sync is None:
-        return False
+        return None
     run = Run(context=context, sync=sync, book=book_for(context))
     await state.fetch_state(run)
-    listed = None if run.halted is not None or run.desired is None else run.desired.get("quota_poll_owners")
-    return isinstance(listed, list) and owner in listed
+    if run.halted is not None or run.desired is None:
+        return None
+    listed = run.desired.get("quota_poll_owners")
+    return run.desired if isinstance(listed, list) and owner in listed else None
+
+
+def _body(owner: str, record_id: str, version: int) -> dict[str, Any]:
+    return {"owner_id": owner, "subscription_id": record_id, "version": version}
 
 
 async def _claimed(context: Any, owner: str, record_id: str, version: int) -> bool:
@@ -64,9 +72,32 @@ async def _claimed(context: Any, owner: str, record_id: str, version: int) -> bo
     if sync is None:
         return False
     asked = sync.wall()
-    body = {"owner_id": owner, "subscription_id": record_id, "version": version}
-    answer = await sync.client.request("POST", TARGET, body)
-    return answer.get("claimed") is True and 0 <= sync.wall() - asked < USE_S
+    answer = await sync.client.request("POST", TARGET, _body(owner, record_id, version))
+    if answer.get("claimed") is not True:
+        return False
+    if 0 <= sync.wall() - asked < USE_S:
+        return True
+    await _give_back(context, owner, record_id, version)
+    return False
+
+
+async def _give_back(context: Any, owner: str, record_id: str, version: int) -> None:
+    sync = runtime(context)
+    if sync is None:
+        return
+    try:
+        await sync.client.request("POST", TARGET, {**_body(owner, record_id, version), "returned": True})
+    except (HubRefusal, HubTransportError, ResponseInvalid) as exc:
+        _line(context, f"claim_not_returned id={record_id} version={version} error={type(exc).__name__}")
+
+
+async def give_back(
+    context: Any, desired: Mapping[str, Any] | None, *, owner: str, record_id: str, version: int
+) -> None:
+    """The request to the provider ended without a new login, so no other device need wait for this one. A failure only
+    logs: the claim then ends by its time, and a hub that takes no returned claim refuses it."""
+    if announced(desired):
+        await _give_back(context, owner, record_id, version)
 
 
 def _stops(context: Any) -> bool:
@@ -78,10 +109,9 @@ def _stops(context: Any) -> bool:
 async def allowed(context: Any, desired: Mapping[str, Any] | None, *, owner: str, record_id: str, version: int) -> bool:
     """This device may ask the provider now for the renewal of the record at `version` (module docstring)."""
     try:
-        if announced(desired):
-            found = await _claimed(context, owner, record_id, version)
-        else:
-            found = await named_now(context, owner)
+        known = desired if announced(desired) else await named_now(context, owner)
+        asks = announced(known)
+        found = await _claimed(context, owner, record_id, version) if asks else known is not None
     except (HubRefusal, HubTransportError, ResponseInvalid) as exc:
         _line(context, f"renewal_not_claimed id={record_id} version={version} error={type(exc).__name__}")
         return False
@@ -89,5 +119,6 @@ async def allowed(context: Any, desired: Mapping[str, Any] | None, *, owner: str
         _line(context, f"renewal_not_claimed id={record_id} version={version}")
     elif _stops(context):
         _line(context, f"renewal_not_begun id={record_id} version={version} reason=stopping")
+        await give_back(context, known, owner=owner, record_id=record_id, version=version)
         return False
     return found

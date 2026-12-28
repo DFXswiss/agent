@@ -67,10 +67,10 @@ def _no_wait_for_the_next_order(monkeypatch: pytest.MonkeyPatch) -> None:
 def _elected_at_an_older_hub(monkeypatch: pytest.MonkeyPatch) -> None:
     """Towards a hub without `subscriptions.renewal_claims` a device renews a subscription login only while the state it
     reads right before names it (`quota.claims`). The suites give a poller its state by hand, so that hub names the
-    device here; `quota/test_renewal_claims.py` sets the real reading."""
+    device here; `quota/test_passing_renewal_failures.py` sets the real reading."""
 
-    async def named(_context: Any, _owner: str) -> bool:
-        return True
+    async def named(_context: Any, _owner: str) -> dict[str, Any]:
+        return {}
 
     monkeypatch.setattr(claims, "named_now", named)
 

@@ -214,6 +214,7 @@ class ClaimBody(BaseModel):
     owner_id: Uuid
     subscription_id: Uuid
     version: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
+    returned: Literal[True] | None = None
 
 
 async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
@@ -1276,6 +1277,7 @@ async def put_device_subscription(
                 required=(owner_id,) if account and org else (),
             )
             if found is not None and not account:
+                claims.carry(connection, [record_id], writer=device)
                 accounts.login_renewed(
                     connection, record_id, version=found.version, stored_at=found.updated_at, now=now
                 )
@@ -1296,7 +1298,8 @@ async def put_device_subscription(
 async def post_renewal_claim(context: Context, principal: ActiveDevice, body: ClaimBody) -> dict[str, Any]:
     """The device claims the renewal of a stored subscription login, primary or further, of either program, before it
     asks the provider (`agent_hub.credentials.claims`). `claimed` false: it is not the elected device, the record is
-    gone or has another version, or another device holds the claim; the device then asks the provider for nothing."""
+    gone or has another version, or another device holds the claim; the device then asks the provider for nothing. With
+    `returned` it gives its claim back instead: its request ended without a new login."""
     device, owner, now = device_id(principal), UUID(body.owner_id), context.clock()
     record, root = UUID(body.subscription_id), context.config.platform_root_key
     window, kinds = context.config.device_online_seconds, polling.subscription_kinds(context.config.features)
@@ -1307,6 +1310,9 @@ async def post_renewal_claim(context: Context, principal: ActiveDevice, body: Cl
         if not writes_for(connection, device, owner, root, share=False):
             raise HubError("forbidden")
         records.lock_owner(connection, owner, records.ORG if is_org(connection, owner) else records.USER)
+        if body.returned:
+            claims.give_back(connection, record=record, device=device)
+            return {"claimed": False}
         found = records.load_subscription(connection, record)
         elected = polling.polls_for(
             connection, device, owner, now, window, central=measuring(connection, root), kinds=kinds
