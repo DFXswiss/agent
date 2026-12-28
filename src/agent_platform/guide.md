@@ -113,7 +113,8 @@ page on without `--limit`).
 `audit --limit N` reads only N rows (at most 100) and names `next_before` for the next ones; while `next_before` is
 set, more may follow, even after a page with fewer rows or none.
 A command that fails with `hub_timeout` reached the hub, which did not answer in time: run a read again, and check
-whether a write took effect before you repeat it. `hub_unreachable` means there was no connection, or it broke.
+whether a write took effect before you repeat it.
+`hub_unreachable` means there was no connection, or it broke.
 A mistyped command answers with its `usage` and `did_you_mean`; `search` with an error
 code (`search no_device`) also gives that error's next step.
 

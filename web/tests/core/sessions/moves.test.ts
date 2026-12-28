@@ -79,4 +79,22 @@ describe('task moves', () => {
     rows = [moveRow(3, { reason: 'later' }), moveRow(2, { cut: true }), moveRow(1)];
     expect(await loadTaskMove(t.context, t.org, TASK)).toMatchObject({ cut: true });
   });
+
+  it('reads on after a page without a move that names a next one, up to the end', async () => {
+    const t = await credWorld();
+    const path = `GET /v1/orgs/${t.org}/audit`;
+    let last: Record<string, unknown> = { rows: [moveRow(1, { cut: true })], next_before: 'c3' };
+    t.client.on(path, (_body, target) => {
+      const before = new URL(target, 'https://hub.test').searchParams.get('before');
+      if (before === null) return { rows: [], next_before: 'c1' };
+      return before === 'c1' ? { rows: [moveRow(2, { reason: 'later' })], next_before: 'c2' } : last;
+    });
+    expect(await loadTaskMove(t.context, t.org, TASK)).toMatchObject({ cut: true });
+    expect(t.client.of(path)).toHaveLength(3);
+    last = { rows: [], next_before: null };
+    expect(await loadTaskMove(t.context, t.org, TASK)).toBeNull();
+    // a hub that names a page twice ends the read as a failure, never as "no move"
+    last = { rows: [], next_before: 'c1' };
+    await expect(loadTaskMove(t.context, t.org, TASK)).rejects.toThrow('unavailable');
+  });
 });
