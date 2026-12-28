@@ -70,16 +70,20 @@ def of(connection: Connection, wg: UUID) -> tuple[Combination | None, str | None
 
 
 def _pooled(connection: Connection, org: UUID, user: UUID, root_key: bytes, *, admin_on: bool) -> bool:
-    """The organization's subscriptions serve its sessions now: the one rule releases one for it, the operator's pool
+    """The organization's subscriptions serve its sessions now: the one rule releases one for it whose record the hub's
+    verdict verifies, as the access decision asks (`agent_hub.subscriptions.verdict.of_records`), the operator's pool
     included while the verified platform log grants it (ADR-818 section 3, the candidates of
-    `agent_hub.models.access`) - for an
-    admin's private organization also through the organizations its owner `user` is an active admin of (ADR-1907,
-    `shared.serving`), as the decision places its sessions; `admin_on`: the switch `admin_private_accesses` of the
-    caller's configuration."""
+    `agent_hub.models.access`) - for an admin's private organization also through the organizations its owner `user` is
+    an active admin of (ADR-1907, `shared.serving`), as the decision places its sessions; `admin_on`: the switch
+    `admin_private_accesses` of the caller's configuration."""
+    from agent_hub.subscriptions import verdict  # noqa: PLC0415 - the records it reads import this module
+
     platform = platform_state(connection, root_key)
     served = serving(connection, org, user, on=admin_on)
     # the read holds the volume bound itself for an admin's private organization (ADR-1907 section 7a)
-    return bool(released_in(connection, served, platform, private=str(org) if len(served) > 1 else None))
+    releases = released_in(connection, served, platform, private=str(org) if len(served) > 1 else None)
+    records = [(release.id, release.owner) for release in releases]
+    return bool(records) and verdict.VERIFIED in verdict.of_records(connection, records, platform).values()
 
 
 def for_creator(connection: Connection, wg: UUID, user: UUID, root_key: bytes) -> tuple[Combination, str | None]:

@@ -24,6 +24,7 @@ which subscription a session runs on is the access decision's, made anew for eve
   operator's pool while the platform log grants it) and the organization's logins of the second program, each also of
   the organizations an admin's private organization is served for (ADR-1907). A token file of a device is no
   subscription (ADR-538).
+  One counts only when the hub's verdict verifies its record, for either program, as in the walk (`_verified`).
   Each is judged by the limits the hub keeps, its newest reading and its need of a login (`_judged`), like the access
   decision judges it. The free one with the highest selection figure wins, then the fewest placements, then the ID
   (`access.choose`); one without a reading comes after every measured one, whatever its program. An own free one yields
@@ -76,7 +77,7 @@ from agent_hub.scheduler import load, settings
 from agent_hub.subscriptions import shared
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.store import readings_for, readings_of
-from agent_hub.subscriptions.verdict import VERIFIED
+from agent_hub.subscriptions.verdict import VERIFIED, of_records
 from agent_hub.usage import binding
 
 Connection = psycopg.Connection[Any]
@@ -396,7 +397,7 @@ def _chosen(
     logins, served = [], [str(asked.org)]
     if preference != combinations.API_KEY:
         served = shared.serving(connection, asked.org, asked.user, on=asked.admin_on)
-        logins = [*ahead.logins, *_admin_logins(connection, asked, served[1:])]
+        logins = _verified(connection, asked, [*ahead.logins, *_admin_logins(connection, asked, served[1:])])
     if alone and not (logins or own or keys):
         return _first_kind(connection, asked, facts, preference), first
     devices = ahead.devices
@@ -444,6 +445,17 @@ def _admin_logins(connection: Connection, asked: Asked, admin: list[str]) -> lis
     return found
 
 
+def _verified(connection: Connection, asked: Asked, logins: list[Access]) -> list[Access]:
+    """Those of `logins` whose record the hub's one verdict verifies (`verdict.of_records`), asked for all at once: the
+    access decision places no session on another one, as `_organization` counts no other released subscription. Without
+    a login no statement runs."""
+    if not logins:
+        return []
+    platform = platform_state(connection, asked.root_key)
+    judged = of_records(connection, [(item.record, item.owner) for item in logins], platform, kinds=LOGINS)
+    return [item for item in logins if judged[item.record] == VERIFIED]
+
+
 def _login(record: UUID, org: UUID, kind: str, primary: bool) -> Access:
     entry = subscription_kinds.BY_KIND[kind]
     marks = (limits.own_key(org, entry.family),) if primary else ()
@@ -471,7 +483,7 @@ class Shared:
     served: Sequence[str]
     """The organization and those an admin's private one is served for (`shared.serving`)."""
     logins: Sequence[Access]
-    """The logins of the second program some device opens."""
+    """The verified logins of the second program some device opens."""
     seen: Seen
 
 

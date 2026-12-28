@@ -36,7 +36,17 @@ from agent_hub.scheduler import settings
 from agent_hub.tasks import requests
 from agent_runner.github import a38_models
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import LATER, T0, _file, _files, _further, _kind, _read, _settings
+from tests.platform.hub.models.test_access import (
+    LATER,
+    T0,
+    _file,
+    _files,
+    _further,
+    _kind,
+    _read,
+    _settings,
+    org_further,
+)
 from tests.platform.hub.models.test_binding import _dfx
 from tests.platform.hub.models.test_org_program_records import _further as _login
 from tests.platform.hub.models.test_org_program_records import _mark, _needs_login
@@ -105,6 +115,11 @@ def _shared(keys: Keys, kind: str, used: float) -> str:
     record = _login(keys)
     _reading(keys, record, _desk(keys).org, used)
     return record
+
+
+def _unverified(keys: Keys, kind: str) -> str:
+    """An unused subscription of `kind` the organization owns, which a stranger's key signed in its admin's name."""
+    return org_further(keys, keys.bill.scene.admin, 0, kind, forged=True)
 
 
 def _own(keys: Keys, kind: str, used: float) -> str:
@@ -199,6 +214,28 @@ def test_a_new_task_takes_the_program_of_the_best_free_subscription(keys: Keys, 
     task, session = _new(keys)
     assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
     assert _order(keys, session)[:3] == ("subscription", SHARED, best)
+
+
+@both
+@pytest.mark.parametrize("dfx", [False, True])
+def test_an_unverified_subscription_alone_takes_no_part(keys: Keys, kind: str, dfx: bool) -> None:
+    """A record the hub's verdict does not verify serves no session, so it decides neither the program nor the access
+    kind: DFX access stays where the organization has nothing else."""
+    if dfx:
+        _dfx(keys)
+        _features(keys, keys.device, *RUNS)
+    _unverified(keys, kind)
+    task, _session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[FIRST], "platform" if dfx else "subscription", True)
+
+
+@both
+def test_an_unverified_subscription_never_wins_over_a_valid_one_of_the_other_program(keys: Keys, kind: str) -> None:
+    _unverified(keys, kind)
+    valid = _shared(keys, OTHER[kind], 90)
+    task, session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[OTHER[kind]], "subscription", True)
+    assert _order(keys, session)[:3] == ("subscription", SHARED, valid)
 
 
 def test_equal_subscriptions_of_both_programs_share_the_tasks(keys: Keys) -> None:
