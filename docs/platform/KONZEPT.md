@@ -4740,9 +4740,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     A shown count follows the same bound: the hub computes it in the background for each reach and stores it ([E-101](#e-101)).
   - Rules that belong to a repository, such as its protected branches and merge criteria, are kept once per repository, carried over with today's values and, where several workgroups differ, with the strictest.
     Where no value is the stricter one, or the strictest would stop the merges of a workgroup, an admin settles it before the cutover.
-  - At the cutover a workgroup with an empty list gets what the installations reach and what it verifiably used, and one with a list gets that list.
+  - Before the cutover the hub builds a proposal per workgroup: with an empty list it contains what the installations reach and what the workgroup verifiably used, and with a list exactly that list.
     The hub cannot read the sealed list, so a person who holds the workgroup's key publishes it; a list nobody published counts as unknown, never as empty, and holds the cutover back.
-    An admin of the organization confirms the resulting list, and only confirmed entries become assignments.
+    An admin of the organization confirms the proposal, and only confirmed entries become assignments.
     The cutover applies the newest confirmation of each workgroup, without what an admin excluded since and what the newest published list no longer names.
     What is new since the confirmation is reported to the admins and not assigned, so a later change of the settings takes no other confirmed repository away.
 - **What stays with the workgroup:** its members and keys, tasks and their contents, the session VM, the releases of sensitive access (production data, logs, mailboxes, vault, host bridge, support), whiteboard, milestones, reports and costs.

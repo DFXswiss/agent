@@ -1518,8 +1518,14 @@ The condition for releasing RA-05 to an environment is a query with the result 0
 It runs in one transaction of the deployment of RA-05:
 
 1. **It locks before it reads.**
-   Per workgroup it locks the row of `hub.repository_cutover_count` first, as every writer does, then its published list, its confirmation, its proposal entries and with them the exclusions.
-   Checking and assigning happen under these locks and commit together, so a publication, an exclusion or a confirmation is either complete before the cutover or finds it done (`409 applied`).
+   Before the first assignment is inserted, it takes all locks in this order:
+   - the advisory locks for requests of all workgroups, in the order of the workgroup IDs, because an assignment ends open requests and that lock comes before every other one (section 4.5);
+   - then the rows of `hub.repository_cutover_count` of all workgroups, in the same order;
+   - then the published lists, the confirmations and the proposal entries with their exclusions.
+
+   Checking and assigning happen under these locks and commit together, so a publication, an exclusion or a confirmation is either complete before the cutover or comes after it.
+   An exclusion or a confirmation after the cutover gets `409 applied`.
+   A later publication only changes the stored list and assigns nothing.
 2. **It applies the newest confirmation of each workgroup, and only narrows it.**
    It inserts one assignment with `origin = 'cutover'` per ID in `repository_ids`, and sets `applied_at` on confirmation and entry.
    Left out are:
@@ -1555,6 +1561,8 @@ Its first use after the cutover is held and can be released in one step.
   - a publication that no longer names a confirmed repository, and an exclusion by an admin: that one is not assigned, all others are;
   - a second publication that makes the list disputed, and a save nobody published yet: the confirmed entries are assigned;
   - a workgroup that was never confirmed gets nothing, the admins are told, and the other workgroups get theirs.
+- **Test of the lock order:** while the migration works on a first workgroup, R4 and R18 each assign a repository to a second one that has an open request, in both orders: the migration first, and the route first.
+  No run ends in a deadlock; the one that comes second waits, the assignment exists exactly once, and the request and its holds end as `assigned`.
 - **Query before:** `repository_ids` of the confirmations, per workgroup the sorted IDs and their number, kept in the release note.
 - **Query after:** the active assignments per workgroup.
   Both must be equal, apart from what section 10.3 leaves out and what admins assigned in between, which the query names.
