@@ -284,13 +284,13 @@ describe('changing a managed subscription', () => {
     const further = '0190f000-0000-7000-8000-0000000000fb';
     await w.put(further, programBody({ email: 'further@example.com' }), { program: true, own: true });
     const use = { pool: false, orgs: [w.t.org] };
+    const nobody = { pool: false, orgs: [] };
     for (const id of [SEAT, further]) {
       await setSubscriptionUse(w.t.context, id, use);
       expect((await w.opened(id)).use).toEqual(use);
       await setSubscriptionUse(w.t.context, id, null);
-      expect(await w.opened(id)).not.toHaveProperty('use');
+      expect((await w.opened(id)).use).toEqual(nobody);
     }
-    const nobody = { pool: false, orgs: [] };
     expect(w.hub.puts.map((put) => [put.id, put.body.use])).toEqual([
       [SEAT, use],
       [SEAT, nobody],

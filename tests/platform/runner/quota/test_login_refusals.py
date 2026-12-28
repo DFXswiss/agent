@@ -21,7 +21,17 @@ from ..credentials.identity_kit import ORG_A
 from ..credentials.kit import ALICE
 from ..credentials.subscription_kit import KIND, PROGRAM_KIND
 from .test_need import MAILBOX, settled
-from .test_passing_renewal_failures import DAY, EVERY_LOGIN, NOW, PRIMARY, Provider, Scene, login_of, run
+from .test_passing_renewal_failures import (
+    DAY,
+    EVERY_LOGIN,
+    NOW,
+    PRIMARY,
+    PROGRAM_FURTHER,
+    Provider,
+    Scene,
+    login_of,
+    run,
+)
 from .test_program_quota import quota_items
 
 DENIED = httpx.Response(401, json={"error": "refresh_token_reused"})
@@ -189,6 +199,7 @@ def test_a_restart_renews_a_login_that_stays_refused_no_second_time_within_a_day
         (KIND, ORG_A, 10),
         (PROGRAM_KIND, ALICE, 10),
         (PROGRAM_KIND, ORG_A, 10),
+        (PROGRAM_FURTHER, ALICE, 11),
     ],
 )
 def test_only_a_reading_withdraws_a_need_after_a_restart(store_dsn: str, kind: str, owner: str, api: int) -> None:
@@ -291,7 +302,7 @@ def test_a_login_is_renewed_before_its_end(store_dsn: str, kind: str, owner: str
         await scene.tick(NOW + 1)
         assert (provider.reads, provider.asked) == (["access-1"], 1)
         # the second program's renewer says once by an item of its own that a record needs nothing
-        nothing = [(False, None)] if kind == PROGRAM_KIND else []
+        nothing = [(False, None)] if scene.record_kind == PROGRAM_KIND else []
         assert await scene.items() == [(True, None), *nothing]
         assert await scene.env.rows("SELECT id FROM runner.login_refusal") == []  # no `401` led to it
 

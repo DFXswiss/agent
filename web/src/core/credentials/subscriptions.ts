@@ -1039,7 +1039,8 @@ export function setSubscriptionMailbox(
   );
 }
 
-/** The use of a further subscription; `null` or nothing allowed = measure only. */
+/** The use of a further subscription; `null` or nothing allowed = measure only, sealed as the empty use (as the tool's
+ *  `subscriptions use --measure`): a record without any use would serve the organization it moves to. */
 export function setSubscriptionUse(context: RequestsContext, id: string, use: SubscriptionUse | null): Promise<void> {
   const orgs = [...new Set(use?.orgs ?? [])].sort();
   const wanted = { pool: use?.pool ?? false, orgs };
@@ -1047,8 +1048,7 @@ export function setSubscriptionUse(context: RequestsContext, id: string, use: Su
   return changeSubscription(context, id, (body, _provider, primary) => {
     // a person's primary one of either provider serves its owner's sessions alone
     if (primary) refuse('invalid_argument');
-    delete body.use;
-    if (wanted.pool || wanted.orgs.length > 0) body.use = wanted;
+    body.use = wanted;
   });
 }
 
