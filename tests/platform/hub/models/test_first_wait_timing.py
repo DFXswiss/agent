@@ -6,7 +6,7 @@ and each of them answers within 100 ms, every statement as well (`tests/platform
 - `POST /v1/device/outbox` with a device's refusal of a main session for lack of capacity: the hub places the next
   attempt in the same transaction (`agent_hub.sessions.transitions` -> `agent_hub.sessions.retry.start`), on the volume
   of `test_review_child_timing.estate` (sessions of many owners, a long log of decisions, limits and observations), with
-  an audit history of each measured task and the model switches of many other tasks added;
+  long task histories and the model switches of many other tasks added to the audit;
 - `POST /v1/me/telegram/test` in its branch that places the owner's ended hosted orchestrator again
   (`agent_hub.monitorops.orchestrator.place`), on the volume of `test_notices_timing._seed`.
 
@@ -57,7 +57,8 @@ BOUND_MS = 100.0
 TRIES = 10
 """Measured requests of each route."""
 HISTORY = 20_000
-"""Audit rows of other actions of each measured task of the refusal (production's long task histories)."""
+"""Audit rows of other actions per measured task of the refusal (production's long task histories; outside the partial
+index `audit_task_rare` the read `NEWEST_SWITCH` uses, so they count by the table's size, whichever task they name)."""
 SWITCHES = 200_000
 """Model switches of other tasks (`session.model_switched`, the rows of `audit_task_rare`)."""
 HUB_LINE = re.compile(
@@ -167,6 +168,25 @@ def _reset(keys: Keys, owner: psycopg.Connection[Any], task: str, now: datetime)
             moves._row(connection, row, moves.Session(UUID(session_id), device, model, model), detail, now)
 
 
+def _why(keys: Keys, caplog: pytest.LogCaptureFixture) -> str:
+    """What the scheduler saw of the scene devices when an attempt stayed unplaced: their live sessions, presence,
+    capacity, newest refusal, and the hub's last log lines other than the request lines."""
+    devices = [keys.device.id, keys.issuer.id]
+    live = keys.rows(
+        "SELECT device_id::text, state, count(*) FROM hub.session WHERE device_id = ANY(%s::uuid[])"
+        " AND state NOT IN ('stopped', 'failed') GROUP BY 1, 2",
+        devices,
+    )
+    seen = keys.rows(
+        "SELECT p.device_id::text, p.connected_at, p.last_heartbeat_at, d.capacity, d.features,"
+        " (SELECT max(r.ended_at) FROM hub.session r WHERE r.device_id = d.id"
+        " AND r.state_reason = 'capacity_exhausted') FROM hub.device_presence p JOIN hub.device d ON d.id = p.device_id WHERE p.device_id = ANY(%s::uuid[])",
+        devices,
+    )
+    lines = [r.getMessage()[:200] for r in caplog.records if r.name != timing.LOGGER][-12:]
+    return f"live={live} presence={seen} clock={keys.hub.clock()} log={lines}"
+
+
 def _unavailable(keys: Keys, session: str) -> int:
     [(count,)] = keys.rows(
         "SELECT count(*) FROM hub.audit WHERE action = %s AND session_id = %s AND detail->>'cause' = %s",
@@ -208,17 +228,13 @@ def test_the_refusal_whose_attempt_waits_on_a_refused_model_answers_within_100_m
     for lack of capacity, while that subscription refuses the session's model (a `refused_model` limit the session's
     own decision did not read). The attempt is placed in the request and waits on the refused subscription as its
     first order, so the request writes the task's event `model_unavailable` (`access._first_wait`)."""
-    caplog.set_level(logging.INFO, logger=timing.LOGGER)
+    caplog.set_level(logging.INFO, logger="agent_hub")
     desk = keys.bill.meter.desk
     writer = keys.bill.scene.writer.id
     key = limits.own_key(writer, "openai")
     _devices(keys)
     _history(owner, keys, keys.org, SWITCHES, switches=True)
-    started: list[tuple[str, str]] = []
-    for _ in range(TRIES):
-        task, session = desk.started(program=CODEX)
-        _history(owner, keys, task, HISTORY)
-        started.append((str(task), str(session)))
+    _history(owner, keys, keys.org, TRIES * HISTORY)
     owner.execute("ANALYZE hub.audit")
     quiet(migrated_db, "hub.audit")
     by_id = {keys.device.id: keys.device, keys.issuer.id: keys.issuer}
@@ -226,7 +242,9 @@ def test_the_refusal_whose_attempt_waits_on_a_refused_model_answers_within_100_m
     gc.collect()  # the garbage of the seeding, as `test_autofix_timing` collects it before its loop
     caplog.clear()
     attempts: list[tuple[str, str | None, str, str, bool, int]] = []
-    for number, (task, session) in enumerate(started):
+    for number in range(TRIES):
+        # one task at a time: its sessions end after its request, so no device fills up with waiting sessions
+        task, session = (str(value) for value in desk.started(program=CODEX))
         monkeypatch.setattr(timing, "TIMINGS", cold if number == 0 else statements)
         [(device,)] = keys.rows("SELECT device_id::text FROM hub.session WHERE id = %s", session)
         reporter = by_id[device]
@@ -250,7 +268,8 @@ def test_the_refusal_whose_attempt_waits_on_a_refused_model_answers_within_100_m
             session,
         )
         waits = placed is not None and _current(keys, attempt)[4] is not None
-        attempts.append((attempt, placed, device, state, waits, _unavailable(keys, attempt)))
+        seen = state if placed is not None else f"{state} {_why(keys, caplog)}"
+        attempts.append((attempt, placed, device, seen, waits, _unavailable(keys, attempt)))
         # the next task's session is placed while no refusal holds: its own placement writes nothing; the task's
         # sessions end and both devices report again, so each is free for the next attempt (`agent_hub.scheduler.load`)
         keys.execute("UPDATE hub.access_limit SET ended_at = at WHERE access_key = %s AND ended_at IS NULL", key)
