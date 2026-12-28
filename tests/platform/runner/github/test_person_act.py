@@ -332,12 +332,33 @@ def test_another_act_than_the_hub_judged_writes_nothing(store_dsn: str, other: J
         ("right_unread", "act_no_access"),
         ("rights_lost", "act_no_access"),
         ("account_unknown", "act_no_access"),
+        ("account_unconfirmed", "act_no_access"),
+        ("release_base", "act_stale"),
+        ("method_not_allowed", "act_stale"),
         ("written", "act_unclear"),
     ],
 )
 def test_an_act_the_hub_ended_writes_nothing(store_dsn: str, reason: str, outcome: str) -> None:
     github = GitHub()
     ends(run(store_dsn, github, sealed(act_of("merge")), ended(reason)), outcome)
+    assert github.calls == []
+
+
+def test_the_hub_is_asked_again_while_it_reads_the_pull_request_anew(
+    store_dsn: str, patched: pytest.MonkeyPatch
+) -> None:
+    patched.setattr(person_act, "AGAIN_S", 0.01)
+    act, asked, github = act_of("merge"), list[Any](), GitHub()
+    answers = [ended(person_act.AWAITED), ended(person_act.AWAITED), write(act)]
+    assert run(store_dsn, github, sealed(act), lambda: (200, answers.pop(0)), asked=asked)[1] == "done"
+    assert (len(asked), len(github.calls)) == (3, 1)
+
+
+def test_a_read_that_does_not_come_ends_the_act_unwritten(store_dsn: str, patched: pytest.MonkeyPatch) -> None:
+    patched.setattr(person_act, "AGAIN_S", 0.01)
+    patched.setattr(person_act, "READ_WAIT_S", 0.03)
+    github = GitHub()
+    ends(run(store_dsn, github, sealed(act_of("merge")), ended(person_act.AWAITED)), "act_stale")
     assert github.calls == []
 
 

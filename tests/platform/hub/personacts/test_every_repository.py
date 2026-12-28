@@ -1,6 +1,6 @@
-"""U-HUB-personacts (ADR-3726, "Every repository" and "The command line"): a person acts on a pull request of a
-repository the hub does not keep, from what the hub read in the background for them alone; and an agent of the person
-only asks for an act, which the person confirms and their browser signs.
+"""U-HUB-personacts (ADR-3819): a person acts on a pull request of a repository the hub does not keep, from what the
+hub read in the background for them alone and only for the account GitHub itself named as theirs; and an agent of the
+person only asks for an act, which the person confirms and their browser signs.
 
 Red on the old state: such a pull request was `not_found`, `failed_only` an unknown field, and every agent was refused
 the act for good.
@@ -11,7 +11,7 @@ own request, signed with the person's key."""
 from __future__ import annotations
 
 import asyncio
-from datetime import timedelta
+from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -19,7 +19,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub import github_access
-from agent_hub.personacts import jobs, outside, rights
+from agent_hub.personacts import jobs, outside, rights, store
 from agent_hub.pulls.github_app import GitHubAppError
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import HEAD, hosted_client, local_client, session_client
@@ -53,17 +53,28 @@ def collaborator(account: int = ACCOUNT, **permissions: bool) -> dict[str, Any]:
 
 
 ADMIN = [collaborator(push=True, admin=True)]
+SETTINGS = {"allow_merge_commit": True, "allow_squash_merge": True, "allow_rebase_merge": False}
+"""What GitHub says of the merge methods of the repository."""
+READS = [f"/repos/{OTHERS}/pulls/{PULL}", f"/repos/{OTHERS}/collaborators", f"/repos/{OTHERS}"]
 
 
 class GitHub:
-    """The App's reads: the pull request and the collaborators of its repository."""
+    """The App's reads: the pull request, its repository's collaborators and settings, the rules of its base."""
 
-    def __init__(self, found: Any = None, people: Any = None) -> None:
+    def __init__(self, found: Any = None, people: Any = None, settings: Any = None, rules: Any = ()) -> None:
         self.found, self.people = pull() if found is None else found, ADMIN if people is None else people
+        self.settings, self.rules = SETTINGS if settings is None else settings, list(rules)
         self.asked: list[str] = []
+        self.meanwhile: Callable[[], Any] = lambda: None
+        """What happens while GitHub answers."""
+
+    async def get(self, path: str, params: Any = None) -> Any:
+        self.asked.append(path)
+        return self.rules if "/rules/" in path else self.settings
 
     async def fresh(self, path: str) -> Any:
         self.asked.append(path)
+        self.meanwhile()
         if isinstance(self.found, Exception):
             raise self.found
         return self.found
@@ -84,10 +95,12 @@ class Guard:
 
 
 class Outside(Acts):
-    """The scene's writer with a named account, and the pull request `PULL` of a repository the hub does not keep."""
+    """The scene's writer with an account GitHub named as theirs unless it is not `proven`, and the pull request `PULL`
+    of a repository the hub does not keep."""
 
-    def __init__(self, checkpoints: Checkpoints) -> None:
+    def __init__(self, checkpoints: Checkpoints, *, proven: bool = True) -> None:
         super().__init__(checkpoints)
+        named(checkpoints, self.writer.id, confirmed=proven)
 
     def name(self, actor: Any = None, **body: Any) -> tuple[int, Any]:
         client = getattr(actor or self.writer, "browser", actor)
@@ -104,7 +117,19 @@ class Outside(Acts):
             github or GitHub(),
             permitted=lambda _org, _repo: permitted,
             run=run,
+            judge=store.offered_outside,
         )
+
+    def refresh(self) -> int:
+        """The pass of the job that stores what time alone changes."""
+        return outside.refresh(self.hub.pool, self.hub.clock(), store.offered_outside)
+
+    def ordered_merge(self, *over: str, **body: Any) -> str:
+        """An ordered merge of `PULL`; the ID of its device request."""
+        envelope = self.sealed()
+        status, answer = self.merge(*over, sealed=envelope, **body)
+        assert status == 200, answer
+        return str(envelope["header"]["id"])
 
     def seen(self, github: GitHub | None = None) -> dict[str, Any]:
         """The page after the person named the pull request and the hub read it."""
@@ -134,14 +159,15 @@ def test_a_named_pull_request_is_read_in_the_background_and_shown(checkpoints: C
     assert (first["state"], first["head_sha"], first["acts"], first["newest"]) == (None, None, [], [])
     github = GitHub()
     assert acts.read(github) == 1
-    assert github.asked == [f"/repos/{OTHERS}/pulls/{PULL}", f"/repos/{OTHERS}/collaborators"]
+    assert github.asked == [*READS, f"/repos/{OTHERS}/rules/branches/develop"]
     page = acts.page(repo=OTHER, number=PULL)[1]
-    assert (page["state"], page["draft"], page["base"], page["head"], page["head_sha"]) == (
+    assert (page["state"], page["draft"], page["base"], page["head"], page["head_sha"], page["node_id"]) == (
         "open",
         False,
         "develop",
         "feature/example",
         HEAD,
+        NODE,
     )
     assert (page["outside"]["outcome"], page["outside"]["waiting"]) == ("read", False)
     assert (page["right"]["account_id"], page["right"]["role"], page["right"]["reason"]) == (ACCOUNT, "admin", None)
@@ -210,6 +236,7 @@ def test_nobody_reads_for_ever(checkpoints: Checkpoints) -> None:
     acts = Outside(checkpoints)
     acts.name()
     acts.hub.clock.advance(outside.WAITS.total_seconds() + 1)
+    acts.refresh()
     shown = acts.page(repo=OTHER, number=PULL)[1]["outside"]
     assert (shown["outcome"], shown["waiting"], shown["read_at"]) == ("unread", False, None)
     assert acts.read() == 0
@@ -237,23 +264,119 @@ def test_a_person_has_a_bounded_number_of_waiting_reads(checkpoints: Checkpoints
     assert acts.name()[0] == 429
 
 
-def test_another_account_is_read_again(checkpoints: Checkpoints) -> None:
-    acts = Outside(checkpoints)
-    acts.seen()
-    acts.hub.clock.advance(1)
-    assert acts.writer.browser.put("/v1/me/github-account", json={"account_id": 303}).status_code == 200
-    page = acts.page(repo=OTHER, number=PULL)[1]
-    assert (page["outside"]["waiting"], page["right"]["reason"]) == (True, "right_unread")
-    assert acts.read(GitHub(people=[collaborator(303, push=True)])) == 1
-    assert acts.page(repo=OTHER, number=PULL)[1]["right"]["role"] == "write"
-
-
 def test_an_old_right_counts_no_more(checkpoints: Checkpoints) -> None:
     acts = Outside(checkpoints)
     acts.seen()
     acts.hub.clock.advance(rights.MAX_AGE.total_seconds() + 1)
-    assert acts.page(repo=OTHER, number=PULL)[1]["right"]["reason"] == "right_unread"
+    assert acts.refresh() == 1
+    assert acts.refresh() == 0  # it is stored, and the next pass has nothing to judge
+    page = acts.page(repo=OTHER, number=PULL)[1]
+    assert (page["right"]["reason"], offered(page, "merge")[0]) == ("right_unread", "right_unread")
     assert reason(acts.merge()) == (409, "conflict", "right_unread")
+
+
+def test_the_page_shows_what_is_stored_and_the_order_is_judged_now(checkpoints: Checkpoints) -> None:
+    """Rule E-101: the page selects the acts the job judged; the order itself is judged at once."""
+    acts = Outside(checkpoints)
+    acts.seen()
+    freeze(checkpoints)
+    assert offered(acts.page(repo=OTHER, number=PULL)[1], "merge") == (None, [])
+    assert acts.merge()[1]["detail"]["open_conditions"] == ["frozen"]
+    assert acts.refresh() == 1
+    assert offered(acts.page(repo=OTHER, number=PULL)[1], "merge") == (None, ["frozen"])
+
+
+# --- whose account it is ---------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "github",
+    [
+        GitHub(),
+        GitHub(pull(base={"ref": "develop", "repo": {"private": True}})),
+        GitHub(GitHubAppError("not_found")),
+    ],
+    ids=["public", "private", "absent"],
+)
+def test_naming_somebody_elses_account_reveals_nothing(checkpoints: Checkpoints, github: GitHub) -> None:
+    """The number of anybody's account is public. An administrator's, named by another person, brings no read and one
+    and the same answer, whether the repository exists or not."""
+    acts = Outside(checkpoints, proven=False)
+    assert acts.writer.browser.put("/v1/me/github-account", json={"account_id": 909}).status_code == 200
+    assert acts.name()[0] == 200
+    assert acts.read(github) == 0
+    assert github.asked == []
+    page = acts.page(repo=OTHER, number=PULL)[1]
+    assert page["right"] == {"account_id": 909, "role": None, "read_at": None, "reason": "account_unconfirmed"}
+    assert {field: value for field, value in page["outside"].items() if field != "asked_at"} == {
+        "outcome": None,
+        "waiting": True,
+        "read_at": None,
+        "methods": None,
+        "method": None,
+    }
+    fields = ("state", "draft", "base", "head", "head_sha", "node_id")
+    assert [page[name] for name in fields] == [None] * len(fields)
+    assert (page["acts"], page["newest"]) == ([], [])
+    assert reason(acts.merge()) == (409, "conflict", "account_unconfirmed")
+
+
+def test_another_name_hides_what_was_read_for_the_account_before(checkpoints: Checkpoints) -> None:
+    acts = Outside(checkpoints)
+    whole = acts.seen()
+    acts.hub.clock.advance(1)
+    assert acts.writer.browser.put("/v1/me/github-account", json={"account_id": 303}).status_code == 200
+    page = acts.page(repo=OTHER, number=PULL)[1]
+    assert (page["outside"]["outcome"], page["outside"]["waiting"], page["outside"]["methods"]) == (None, True, None)
+    assert (page["state"], page["head_sha"], page["acts"], page["right"]["role"]) == (None, None, [], None)
+    assert page["right"]["reason"] == "account_unconfirmed"
+    assert acts.read() == 0
+    # GitHub names the other account for the person's token: it is read for that one
+    assert acts.prove(acts.check(), 303) == (200, {})
+    assert acts.page(repo=OTHER, number=PULL)[1]["state"] is None  # still nothing of the account before
+    assert acts.read(GitHub(people=[collaborator(303, push=True)])) == 1
+    now = acts.page(repo=OTHER, number=PULL)[1]
+    assert (now["state"], now["right"]["role"], whole["right"]["role"]) == ("open", "write", "admin")
+
+
+def test_the_account_github_named_opens_the_read(checkpoints: Checkpoints) -> None:
+    acts = Outside(checkpoints, proven=False)
+    acts.name()
+    assert acts.read() == 0
+    assert acts.prove(acts.check()) == (200, {})
+    assert acts.read() == 1
+    assert offered(acts.page(repo=OTHER, number=PULL)[1], "merge") == (None, [])
+
+
+def test_the_account_github_named_takes_the_place_of_the_named_one(checkpoints: Checkpoints) -> None:
+    acts = Outside(checkpoints, proven=False)
+    assert acts.prove(acts.check(), 303) == (200, {})
+    assert acts.desk.rows("SELECT account_id, proven_account FROM hub.github_account") == [(303, 303)]
+    acts.name()
+    assert acts.page(repo=OTHER, number=PULL)[1]["right"]["account_id"] == 303
+
+
+def test_only_the_executor_of_the_persons_own_check_names_the_account(checkpoints: Checkpoints) -> None:
+    acts = Outside(checkpoints, proven=False)
+    runner = checkpoints.outbox.device
+    acts.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", ["central.requests"], runner.id)
+    check = acts.check()
+    assert acts.prove(check, device=runner)[0] == 404  # addressed to another device
+    assert acts.prove(acts.check(device=runner), device=runner)[0] == 403  # addressed to it, and no central executor
+    assert acts.prove(acts.check(kind="github.connect"))[0] == 403  # a request of another kind
+    for name, value in (("account_id", 0), ("account_id", "101"), ("account", 101)):
+        path = f"/v1/device/requests/{check}/github-account"
+        assert checkpoints.client(acts.device).post(path, json={name: value}).status_code == 400
+    assert acts.desk.rows("SELECT proven_account FROM hub.github_account") == [(None,)]
+
+
+def test_a_write_with_the_record_alone_proves_no_account(checkpoints: Checkpoints) -> None:
+    """The person writes the record themselves, so the number the executor finds in it is a claim too."""
+    acts = Outside(checkpoints, proven=False)
+    assert acts.may(acts.ordered("merge"))[1]["state"] == "write"  # in a kept repository GitHub judges the write
+    acts.name()
+    assert acts.read() == 0
+    assert acts.page(repo=OTHER, number=PULL)[1]["right"]["reason"] == "account_unconfirmed"
 
 
 # --- the act ---------------------------------------------------------------------------------------------------------
@@ -274,9 +397,13 @@ def test_an_administrator_merges_past_a_required_approval(checkpoints: Checkpoin
     assert (after["newest"][0]["state"], after["outside"]["waiting"]) == ("done", True)  # what came of it is read
 
 
-def test_without_the_administrators_right_githubs_rule_holds(checkpoints: Checkpoints) -> None:
-    github = GitHub(pull(mergeable_state="blocked"), [collaborator(push=True)])
-    assert offered(Outside(checkpoints).seen(github), "merge") == ("right_missing", ["github_blocked"])
+def test_githubs_rule_is_named_and_github_says_who_passes_it(checkpoints: Checkpoints) -> None:
+    """An account on the bypass list of a ruleset needs no role `admin`, and only GitHub knows that list."""
+    acts = Outside(checkpoints)
+    page = acts.seen(GitHub(pull(mergeable_state="blocked"), [collaborator(push=True)]))
+    assert offered(page, "merge") == (None, ["github_blocked"])
+    assert reason(acts.merge()) == (409, "conflict", "conditions_changed")
+    assert acts.merge("github_blocked")[0] == 200
 
 
 def test_a_draft_is_marked_ready_and_what_github_did_not_say_is_named(checkpoints: Checkpoints) -> None:
@@ -293,8 +420,10 @@ def test_a_draft_is_marked_ready_and_what_github_did_not_say_is_named(checkpoint
 def test_a_release_base_stays_refused(checkpoints: Checkpoints, base: str) -> None:
     acts = Outside(checkpoints)
     page = acts.seen(GitHub(pull(base={"ref": base, "repo": {"private": False}})))
-    assert offered(page, "merge") == (outside.RELEASE_BASE, [])
-    assert reason(acts.merge(base=base)) == (409, "conflict", outside.RELEASE_BASE)
+    for act in ("merge", "ready", "approve", "close"):
+        assert offered(page, act) == (outside.RELEASE_BASE, [])
+        refused = acts.ask(act, repo=OTHER, number=PULL, base=base)
+        assert reason(refused) == (409, "conflict", outside.RELEASE_BASE)
 
 
 def test_the_freeze_of_the_organization_is_a_condition_there_too(checkpoints: Checkpoints) -> None:
@@ -326,12 +455,165 @@ def test_what_a_newer_read_shows_ends_an_ordered_act(
 
 
 def test_the_executors_account_is_the_one_whose_right_counts(checkpoints: Checkpoints) -> None:
-    """The client named an administrator's account; the record holds another one, whose right nobody read there."""
+    """The record now holds another account than the proven one: nothing is known of its right there."""
     acts = Outside(checkpoints)
     acts.seen()
-    envelope = acts.sealed()
-    assert acts.merge(sealed=envelope)[0] == 200
-    assert acts.may(str(envelope["header"]["id"]), account=303)[1]["reason"] == "right_unread"
+    assert acts.may(acts.ordered_merge(), account=303)[1]["reason"] == "account_unconfirmed"
+    assert acts.page(repo=OTHER, number=PULL)[1]["state"] is None
+
+
+# --- the write is judged from a new read -----------------------------------------------------------------------------
+
+
+def _older(acts: Outside) -> None:
+    acts.hub.clock.advance(outside.FRESH.total_seconds() + 1)
+
+
+def test_the_write_waits_for_a_new_read(checkpoints: Checkpoints) -> None:
+    acts = Outside(checkpoints)
+    acts.seen()
+    request = acts.ordered_merge()
+    _older(acts)
+    ended = {"state": "ended", "reason": "read_awaited", "act": None, "node_id": None}
+    assert acts.may(request)[1] == ended
+    assert acts.may(request)[1] == ended  # asked again before the read: still the same one is awaited
+    assert acts.desk.rows("SELECT written_at FROM hub.person_act") == [(None,)]
+    assert acts.read() == 1
+    assert acts.may(request)[1]["state"] == "write"
+    assert acts.may(request)[1]["reason"] == "written"
+
+
+@pytest.mark.parametrize(
+    ("base", "wanted"),
+    [
+        ("release/1", "base_mismatch"),
+        ("main", "release_base"),
+        ("master", "release_base"),
+        ("staging", "release_base"),
+        ("Staging", "release_base"),
+    ],
+)
+def test_a_base_changed_after_the_order_is_never_written(checkpoints: Checkpoints, base: str, wanted: str) -> None:
+    acts = Outside(checkpoints)
+    acts.seen()
+    request = acts.ordered_merge()
+    _older(acts)
+    assert acts.may(request)[1]["reason"] == "read_awaited"
+    assert acts.read(GitHub(pull(base={"ref": base, "repo": {"private": False}}))) == 1
+    assert acts.may(request)[1]["reason"] == wanted
+    assert acts.desk.rows("SELECT written_at FROM hub.person_act") == [(None,)]
+
+
+def test_a_new_read_that_fails_writes_nothing(checkpoints: Checkpoints) -> None:
+    acts = Outside(checkpoints)
+    acts.seen()
+    request = acts.ordered_merge()
+    _older(acts)
+    acts.may(request)
+    assert acts.read(GitHub(GitHubAppError("server"))) == 1
+    assert acts.may(request)[1]["reason"] == "pull_unknown"
+
+
+def test_a_kept_repository_awaits_no_read(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints)
+    request = acts.ordered("merge")
+    acts.hub.clock.advance(outside.FRESH.total_seconds() + 1)
+    assert acts.may(request)[1]["state"] == "write"
+
+
+# --- the merge method ------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("settings", "rules", "allowed", "chosen"),
+    [
+        (SETTINGS, [], ["merge", "squash"], "merge"),
+        ({**SETTINGS, "allow_merge_commit": False}, [], ["squash"], "squash"),
+        (dict.fromkeys(SETTINGS, False) | {"allow_rebase_merge": True}, [], ["rebase"], "rebase"),
+        (
+            SETTINGS,
+            [{"type": "pull_request", "parameters": {"allowed_merge_methods": ["squash"]}}],
+            ["squash"],
+            "squash",
+        ),
+        (SETTINGS, [{"type": "merge_queue"}], None, None),
+        ({}, [], None, None),
+    ],
+    ids=["the hub's order", "squash alone", "rebase alone", "a rule of the base", "a merge queue", "not said"],
+)
+def test_the_methods_github_allows_are_read_with_the_pull_request(
+    checkpoints: Checkpoints, settings: Any, rules: Any, allowed: Any, chosen: Any
+) -> None:
+    read = Outside(checkpoints).seen(GitHub(settings=settings, rules=rules))["outside"]
+    assert (read["methods"], read["method"]) == (allowed, chosen)
+
+
+def test_a_method_github_does_not_allow_is_refused_with_the_ones_it_does(checkpoints: Checkpoints) -> None:
+    acts = Outside(checkpoints)
+    acts.seen()
+    status, body = acts.merge(method="rebase")
+    assert (status, body["detail"]) == (
+        409,
+        {"reason": "method_not_allowed", "allowed_methods": ["merge", "squash"]},
+    )
+    request = acts.ordered_merge(method="squash")
+    acts.hub.clock.advance(outside.AGAIN.total_seconds() + 1)
+    acts.seen(GitHub(settings={**SETTINGS, "allow_squash_merge": False}))
+    assert acts.may(request)[1]["reason"] == "method_not_allowed"
+
+
+def test_while_github_does_not_say_the_methods_it_judges_the_one_named(checkpoints: Checkpoints) -> None:
+    acts = Outside(checkpoints)
+    acts.seen(GitHub(settings={}))
+    assert acts.merge(method="rebase")[0] == 200
+
+
+# --- a re-run where the hub knows no run -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("failed_only", [True, None])
+def test_a_rerun_in_a_repository_the_hub_does_not_keep(checkpoints: Checkpoints, failed_only: Any) -> None:
+    """The person names the run, and GitHub judges run and right at the write: the hub reads neither, so its answer is
+    the same for a repository that does not exist."""
+    acts = Acts(checkpoints)
+    for repo in (OTHER, "DFXswiss/no-such-repository"):
+        status, body = acts.ask("rerun", repo=repo, run_id=99, failed_only=failed_only)
+        assert (status, body["detail"]) == (
+            409,
+            {"reason": "conditions_changed", "open_conditions": [store.RUN_UNREAD]},
+        )
+    request = acts.ordered("rerun", store.RUN_UNREAD, repo=OTHER, run_id=99, failed_only=failed_only)
+    answer = acts.may(request)[1]
+    assert (answer["state"], answer["act"]["repo"], answer["act"]["run_id"]) == ("write", OTHERS, 99)
+    assert answer["act"].get("failed_only") == failed_only
+    assert acts.desk.rows("SELECT repo, role, passed_over FROM hub.person_act") == [(OTHERS, None, [store.RUN_UNREAD])]
+    assert acts.may(request)[1]["reason"] == "written"
+
+
+def test_such_a_rerun_needs_a_named_account_and_a_start_stays_with_kept_repositories(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints, role=None)
+    assert reason(acts.ask("rerun", store.RUN_UNREAD, repo=OTHER, run_id=99)) == (409, "conflict", "account_unknown")
+    named(checkpoints, acts.writer.id)
+    sent = acts.ask("dispatch", repo=OTHER, workflow="ci.yaml", branch="develop")
+    assert sent[0] == 409
+    assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]
+
+
+# --- one act of the person -------------------------------------------------------------------------------------------
+
+
+def test_the_person_alone_reads_what_came_of_their_act(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints)
+    request = acts.ordered("rerun", store.RUN_UNREAD, repo=OTHER, run_id=99)
+    [(ident,)] = acts.desk.rows("SELECT id FROM hub.person_act")
+    path = f"{acts.path}/{ident}"
+    shown = acts.writer.browser.get(path).json()["act"]
+    assert (shown["id"], shown["act"], shown["state"], shown["role"]) == (str(ident), "rerun", "waiting", None)
+    acts.may(request)
+    assert acts.answer(request, "act_refused") == (200, {})
+    assert acts.writer.browser.get(path).json()["act"]["outcome"] == "act_refused"
+    assert checkpoints.scene.reader.browser.get(path).status_code == 404
+    assert acts.writer.browser.get(f"{acts.path}/{UUID(int=7)}").status_code == 404
 
 
 # --- a re-run of the failed jobs -------------------------------------------------------------------------------------
@@ -387,12 +669,13 @@ def test_an_agent_asks_and_the_persons_browser_signs(checkpoints: Checkpoints, s
         "workflow": None,
         "branch": None,
         "failed_only": False,
+        "node_id": NODE,
         "passed_over": [],
     }
     assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]
     envelope = acts.sealed()
     assert confirmed(owner, ident, envelope).status_code == 200
-    status, answer = acts.merge(actor=agent, request=None)
+    status, answer = acts.merge(actor=agent, request=None, node_id=NODE)
     assert (status, answer["act"]["state"]) == (200, "waiting"), answer
     assert acts.may(str(envelope["header"]["id"]))[1]["state"] == "write"
     # single use: the same request again is a new step of the person
@@ -408,6 +691,7 @@ def required_of(acts: Outside, agent: Any, **body: Any) -> str:
         "base": "develop",
         "head_sha": HEAD,
         "method": "squash",
+        "node_id": NODE,
         "passed_over": [],
         "request": None,
         **body,
@@ -442,8 +726,24 @@ def test_a_confirmation_admits_no_other_act(checkpoints: Checkpoints) -> None:
         {"base": "release"},
         {"method": "merge"},
         {"passed_over": ["frozen"]},
+        {"node_id": "PR_another"},
+        {"node_id": None},
     ]
     assert ident not in {required_of(acts, agent, **change) for change in changes}
+    assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]
+
+
+def test_an_agent_that_names_another_node_orders_nothing(checkpoints: Checkpoints) -> None:
+    """GitHub marks ready what the node ID names, so the one the person confirms and signs is the pull request's own."""
+    acts = Outside(checkpoints)
+    owner = Person(acts.hub, acts.writer.id, acts.writer.browser)
+    agent = local_client(checkpoints, acts.writer.id)
+    acts.seen(GitHub(pull(draft=True, mergeable_state="draft")))
+    sent = {"act": "ready", "method": None, "node_id": "PR_another"}
+    ident = required_of(acts, agent, **sent)
+    assert confirmed(owner, ident, acts.sealed()).status_code == 200
+    asked = acts.ask("ready", actor=agent, repo=OTHER, number=PULL, node_id="PR_another", request=None)
+    assert reason(asked) == (409, "conflict", "node_mismatch")
     assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]
 
 
@@ -454,7 +754,7 @@ def test_a_request_no_identity_of_the_person_signed_is_refused(checkpoints: Chec
     acts.seen()
     forged = {**acts.sealed(), "sig": acts.sealed()["sig"]}  # the signature of another request
     assert confirmed(owner, required_of(acts, agent), forged).status_code == 200
-    assert acts.merge(actor=agent, request=None)[0] in (400, 401, 403)
+    assert acts.merge(actor=agent, request=None, node_id=NODE)[0] in (400, 401, 403)
     assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]
 
 
@@ -469,11 +769,11 @@ def test_a_used_confirmation_gives_its_request_to_no_later_one(checkpoints: Chec
     assert confirmed(owner, ident, acts.sealed()).status_code == 200
     acts.hub.clock.advance(outside.AGAIN.total_seconds() + 1)
     acts.seen(GitHub(pull(head={"ref": "feature/example", "sha": "4" * 40})))
-    assert reason(acts.merge(actor=agent, request=None)) == (409, "conflict", "stale_head")
+    assert reason(acts.merge(actor=agent, request=None, node_id=NODE)) == (409, "conflict", "stale_head")
     acts.hub.clock.advance(outside.AGAIN.total_seconds() + 1)
     acts.seen()
     acts.desk.execute("UPDATE hub.passkey SET removed_at = %s WHERE removed_at IS NULL", acts.hub.clock())
-    assert reason(acts.merge(actor=agent, request=None)) == (403, "forbidden", "human_only")
+    assert reason(acts.merge(actor=agent, request=None, node_id=NODE)) == (403, "forbidden", "human_only")
     assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]
 
 
@@ -482,7 +782,7 @@ def test_an_agent_without_a_confirmation_and_a_session_order_nothing(checkpoints
     acts.seen()
     # an account without a passkey: no confirmation is possible, so nobody signed the act
     agent = local_client(checkpoints, acts.writer.id)
-    assert reason(acts.merge(actor=agent, request=None)) == (403, "forbidden", "human_only")
+    assert reason(acts.merge(actor=agent, request=None, node_id=NODE)) == (403, "forbidden", "human_only")
     # an agent never brings a request of its own
     assert acts.merge(actor=agent)[0] == 400
     assert acts.merge(actor=session_client(checkpoints, acts.writer.id), request=None)[0] == 403
@@ -563,16 +863,24 @@ def test_the_connection_of_one_organization_reads_for_no_other() -> None:
 
 def test_a_read_that_began_before_the_newest_ask_leaves_it_waiting(checkpoints: Checkpoints) -> None:
     acts = Outside(checkpoints)
-    acts.seen()
-    acts.hub.clock.advance(outside.AGAIN.total_seconds() + 1)
     acts.name()
-    acts.desk.execute("UPDATE hub.person_pull SET read_at = asked_at - %s", timedelta(seconds=1))
-    assert acts.page(repo=OTHER, number=PULL)[1]["outside"]["waiting"] is True
+    github = GitHub()
+
+    def asked_again() -> None:
+        acts.hub.clock.advance(outside.AGAIN.total_seconds() + 1)
+        assert acts.name()[0] == 200
+
+    github.meanwhile = asked_again
+    assert acts.read(github) == 1
+    shown = acts.page(repo=OTHER, number=PULL)[1]["outside"]
+    assert (shown["outcome"], shown["waiting"]) == ("read", True)
+    assert acts.read() == 1
+    assert acts.page(repo=OTHER, number=PULL)[1]["outside"]["waiting"] is False
 
 
 def test_an_account_github_lists_nowhere_has_no_right(checkpoints: Checkpoints) -> None:
     acts = Outside(checkpoints)
-    named(checkpoints, acts.writer.id, 404)
+    named(checkpoints, acts.writer.id, 404, confirmed=True)
     page = acts.seen(GitHub(people=ADMIN))
     assert page["right"]["role"] == "none"
     assert offered(page, "merge")[0] == "right_missing"

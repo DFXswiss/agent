@@ -1,5 +1,5 @@
 {
-  "description": "Endpoints added by ADR-3819 (contracts/changes/ADR-3819.md): a person's own act on GitHub in every repository.",
+  "description": "Endpoints added by ADR-3819 (contracts/changes/ADR-3726-ANY-REPOSITORY.md): a person's own act on GitHub in every repository.",
   "rights": [
     "device_addressed",
     "org:member"
