@@ -20,6 +20,7 @@ import pytest
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.http import readlog, timing
 from agent_hub.subscriptions import hours, orders, tokens
 from tests.platform.hub.feed_reads import feed_reads
 from tests.platform.hub.models.test_subscription_orders import WAIT, _Held
@@ -381,6 +382,116 @@ def test_a_failure_of_the_work_is_the_answer_of_the_request_that_fetches_it(
     assert _fetched(writer, path, order, **asked).json()["error"] == "unavailable"
     monkeypatch.undo()
     assert writer.browser.get(path, params=asked).json()["prepared"] is True
+
+
+def _repeated(actor: Actor, path: str, **params: str) -> httpx.Response:
+    """The request of a page that names no order, repeated unchanged while the hub tells it to (`429`)."""
+    until = time.monotonic() + WAIT
+    while True:
+        response = _first(actor, path, **params)
+        if response.status_code != 429:
+            return response
+        assert response.headers["retry-after"] == "1"
+        assert time.monotonic() < until
+        time.sleep(0.005)
+
+
+def _figures(response: httpx.Response, fields: tuple[str, ...]) -> dict[str, Any]:
+    """An answer that holds every figure and names no order."""
+    assert response.status_code == 200, response.text
+    found: dict[str, Any] = response.json()
+    assert "order" not in found
+    assert all(found[name] is not None for name in fields), found
+    return found
+
+
+def test_a_page_that_names_no_order_gets_its_figures(meter: Meter, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PR-3672: a page from before SUB-HOURS-ORDER asks with `partial` and without `order`, and reads null figures as a
+    malformed answer, which it showed as `unavailable`. It is never answered with null figures: it is told to repeat
+    its read until they are made, and its next read a minute later, with a new end, takes them at once. A span whose end
+    lies further away is another read, and so is a read after the answer is no longer kept."""
+    writer = meter.scene.writer
+    _row(meter, slot=meter.hub.clock() - timedelta(hours=1), person=writer, access="pool", tokens=50)
+    meter.sum_hours()
+    for path, fields in ((_org(meter), ("total", "hours")), (ME, ("hours", "lines"))):
+        start = meter.hub.clock()
+        asked = {**_since(meter), "until": format_time(start), "minute": "0", "partial": "true"}
+        told = _first(writer, path, **asked)
+        assert (told.status_code, told.json(), told.headers["retry-after"]) == (429, {"error": "rate_limited"}, "1")
+        found = _figures(_repeated(writer, path, **asked), fields)
+        assert (found["since"], found["until"]) == (asked["since"], asked["until"])
+        if path == ME:
+            assert [hour["tokens"] for hour in found["hours"]] == [0, 0, 0, 0]
+        else:
+            assert found["total"] == 50
+        # the next read of the page, a minute later
+        meter.hub.clock.advance(60)
+        later = _first(writer, path, **{**asked, "until": format_time(meter.hub.clock())})
+        assert _figures(later, fields)["until"] == asked["until"]
+        # and the one after it, which takes the answer of the read before or the one before that
+        meter.hub.clock.advance(60)
+        third = _first(writer, path, **{**asked, "until": format_time(meter.hub.clock())})
+        assert _figures(third, fields)["until"] in (asked["until"], format_time(start + timedelta(seconds=60)))
+        # an end ten minutes before the first one is another span
+        other = _first(writer, path, **{**asked, "until": format_time(start - timedelta(minutes=10))})
+        assert other.status_code == 429
+        # without an order and without `partial` the request is the first one of a current client, as before
+        current = _first(writer, path, **{name: value for name, value in asked.items() if name != "partial"}).json()
+        assert current["hours"] is None
+        assert current["order"]["state"] in ("waiting", "working")
+    # once no answer is kept any more, the page is told to repeat again
+    kept = orders.monotonic
+    monkeypatch.setattr(orders, "monotonic", lambda: kept() + orders.UNNAMED_KEPT_SECONDS + 1)
+    asked = {**_since(meter), "until": format_time(meter.hub.clock()), "minute": "0", "partial": "true"}
+    assert _first(writer, ME, **asked).status_code == 429
+
+
+def test_a_page_that_names_no_order_is_checked_as_a_fetch(meter: Meter) -> None:
+    """The membership is checked before such a page takes an answer, as at a fetch."""
+    reader = meter.scene.reader
+    asked = {**_since(meter), "until": format_time(meter.hub.clock()), "minute": "0", "partial": "true"}
+    assert _repeated(reader, _org(meter), **asked).status_code == 200
+    meter.execute(LEFT, meter.desk.org, reader.id)
+    refused = _first(reader, _org(meter), **asked)
+    assert (refused.status_code, refused.json()) == (404, {"error": "not_found"})
+
+
+def test_no_figure_leaves_before_the_reads_of_its_order_are_on_the_disk(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-063 section 3, amendment of 2026-12-28: the first request of an order commits its audit row without waiting
+    for the disk, and the made answer is handed out only once the log is on the disk past that row. While it is not,
+    the answer is that of an order being made, also for the summary and for a page that names no order."""
+    writer, hub = meter.scene.writer, meter.hub.app.state.hub
+    found = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", found)
+    monkeypatch.setattr(orders, "FLUSHED", "SELECT '0/0'::text")  # the log stands still
+    scopes = {
+        ME: orders.Scope("me.subscriptions.usage.hours"),
+        _org(meter): orders.Scope("org.usage.hours", UUID(meter.desk.org)),
+        SUMMARY: orders.SUMMARY,
+    }
+    placed = {}
+    for path, scope in scopes.items():
+        asked = {} if path == SUMMARY else _since(meter)
+        order = _first(writer, path, **asked).json()["order"]["id"]
+        made = orders.find(hub, UUID(writer.id), order, scope=scope)
+        assert made is not None
+        made.answer.result(WAIT)
+        again = _first(writer, path, **asked, order=order).json()
+        assert again["order"] == {"id": order, "state": "working"}, path
+        placed[path] = (asked, order)
+    texts = [entry.shape.text for entry in found.snapshot().statements]
+    assert any(text.startswith(readlog.NO_WAIT) for text in texts)
+    assert any(text.startswith(readlog.LAZY_MARK[:40]) for text in texts)
+    told = {**_since(meter), "until": format_time(meter.hub.clock()), "minute": "0", "partial": "true"}
+    assert _first(writer, ME, **told).status_code == 429
+    monkeypatch.undo()
+    for path, (asked, order) in placed.items():
+        answer = _fetched(writer, path, order, **asked)
+        assert answer.status_code == 200, path
+        assert "order" not in answer.json(), path
+    assert _repeated(writer, ME, **told).status_code == 200
 
 
 def test_an_order_the_hub_does_not_keep_ends_in_figures(meter: Meter) -> None:

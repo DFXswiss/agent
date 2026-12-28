@@ -656,6 +656,34 @@ def test_a_repeat_of_a_recorded_read_is_counted_from_memory(hub_pool: Connection
     assert [(item.action, item.detail.get("repeats")) for item in rows] == [("read.org", None), ("audit.repeat", 2)]
 
 
+def test_a_read_without_figures_is_recorded_without_waiting_for_the_disk(hub_pool: ConnectionPool[Any]) -> None:
+    """ADR-063 section 3, amendment of 2026-12-28: a lazy read's first row commits without waiting for the disk and
+    names the position after it in the log, which its repeats name as well; once the log is on the disk there, so is
+    the row. A read of the same key that is not lazy has a window and a committed row of its own."""
+    log = ReadLog(hub_pool, monotonic=lambda: 0.0, clock=lambda: FIXED_NOW)
+    row = AuditRow(at=FIXED_NOW, actor_kind="user", actor_id=uuid7(), action="read.org", result="ok")
+    first = log.admit(row, lazy=True)
+    assert first.mark is not None
+    assert first.mark > 0
+    repeat = log.repeated(row, lazy=True)
+    assert repeat is not None
+    assert repeat.mark == first.mark
+    assert log.repeated(row) is None
+    assert log.admit(row).mark is None
+    with hub_pool.connection() as connection:
+        connection.autocommit = True
+        until = time.monotonic() + 10
+        while True:
+            ((flushed,),) = connection.execute("SELECT pg_current_wal_flush_lsn()::text").fetchall()
+            if readlog.wal_position(flushed) >= first.mark:
+                break
+            assert time.monotonic() < until, "the log never reached the disk past the row"
+            time.sleep(0.01)
+        rows = [stored.row for stored in read_audit(connection)]
+    assert [(item.action, item.result) for item in rows] == [("read.org", "ok"), ("read.org", "ok")]
+    assert readlog.wal_position("1/2A") == (1 << 32) + 0x2A
+
+
 def test_a_repeated_read_over_http_takes_no_worker_thread(reads: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
     client, org = reads.browser(), uuid7()
     assert client.get(f"/v1/test/orgs/{org}").status_code == 200

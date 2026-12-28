@@ -173,6 +173,19 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   Every order has a new name, so every one of them was a key of its own: a second row that said the same, whose commit the fetch waited for the disk with.
   They declare `order` as `read_cursor`: a fetch counts as a repeat of the read that left the order.
   The first row of a read is committed before its answer leaves as before, and every other parameter (the span, the course) stays part of the key.
+- Amendment of 2026-12-28 (PR-3672, ADR-1191): the first answer of an ordered read waits for no disk, and no figure leaves before its read is on the disk.
+  The first request of `GET /v1/me/subscriptions/summary`, `GET /v1/me/subscriptions/usage/hours` and `GET /v1/orgs/{org}/usage/hours` committed its row with a commit that waited for the flush of the write-ahead log before its answer left.
+  On a disk that stalls, that one wait put single requests far over 100 ms; ADR-2880 measured stalls of up to 2.9 s.
+  That first answer names an order and holds no figure, so the durability this section asks for is not needed before it leaves; it is needed before the figures leave.
+  The route says so for its request (`agent_hub.http.readlog.Deferred`): for an answer with status 200, and for the `429 rate_limited` by which a page of the hours that names no order is told to repeat its read, the first row of the key commits with `synchronous_commit` off for its transaction only, as the nonce does (`agent_hub.http.nonces`).
+  The request learns the position in the log after its row (a record that changes nothing, written after the commit and committed without waiting, as `agent_hub.orgs.jobs.until_durable` writes one), and a repeat learns the one of its window's first row.
+  The order counts the requests that left or shared it until their reads are recorded, and keeps these positions (`agent_hub.subscriptions.orders`).
+  A request hands out the order's answer only once every such read is recorded and the log is on the disk past the last of these positions, which one short statement reads (`pg_current_wal_flush_lsn`); until then it answers like an order being made, and the client asks again.
+  So no figure leaves the hub before the row of the read that ordered it is on the disk, and neither a request nor a statement waits for the disk: PostgreSQL's WAL writer flushes such a commit within three times `wal_writer_delay`, and any synchronous commit of the hub flushes it sooner.
+  The same holds for a fetch whose window is not open any more or never was, and for a page of the hours that takes the answer of an order its request before left: each hands out the figures of an order whose reads are on the disk, so its own row commits without waiting too, as a fetch is otherwise only counted in memory.
+  Such rows have windows of their own, so a read of the same key that waits for the disk as before never counts as a repeat of a row that may not be on the disk yet.
+  What changes: a crash of the database within that span loses the rows of such answers, which held no figure, and with them the order, whose answer lies only in memory; the chain stays gapless, because the log is written in order and every later synchronous commit flushes these rows first.
+  What holds as before: every read is recorded before its answer leaves, a failed record is `503 unavailable`, and a refusal (`400`, `403`, `404`) and every read of any other route commits and waits for the disk as before.
 - Addendum of 2026-12-27 (pull request #3069, ADR-2032): the six session reads of the GitHub mirror (`GET /v1/device/github-mirror/...`) leave `right_age` out of the read key.
   It is the number of seconds since GitHub last answered the read to the operation's identity, so it differs in every call and names no other content.
   Every other parameter stays part of the key, also `after` and `page`: reading many pages is many rows, as section 3 asks.

@@ -28,6 +28,17 @@ a chosen span and for every request with `order`.
   (`repeated`): the order is found by what it asks for, and its answer is given once. The repetition belongs to the
   request that left the order, so it also takes an answer whose work began before it. Such an order is never shared
   with a client that names its orders.
+- **A page of the hours from before SUB-HOURS-ORDER** names no order either, but repeats its read every minute with a
+  new end (`unnamed`, PR-3672): its order is found by the start and the minute of its span, and by an end at most
+  `UNNAMED_KEPT_SECONDS` away from the one it was left for. Its answer is kept `UNNAMED_KEPT_SECONDS`, longer than such
+  a page waits between two reads, and stays for every repetition while it is the newest made one; each repetition that
+  takes it leaves the order of its own span for the next one.
+- **No figure leaves before its read is on the disk** (ADR-063 section 3 as amended on 2026-12-28). The read that
+  leaves or shares an order holds no figure, so its audit row commits without waiting for the disk
+  (`agent_hub.http.readlog.Deferred`); the order counts such reads (`leaving`) and keeps, for each, the position in the
+  write-ahead log after its row (`marks`). A request hands out the order's answer only once every such read is recorded
+  and the log is on the disk up to the last of these positions (`durable`, one short read, never a wait); until then
+  the order answers like one being made.
 - A failure of the work is the answer of the request that fetches it.
 - A hub that stops waits for the order being made, before its pool closes, and drops the others (`stop`)."""
 
@@ -46,6 +57,7 @@ from uuid import UUID
 
 from agent_hub.errors import HubError
 from agent_hub.http import timing
+from agent_hub.http.readlog import Deferred, wal_position
 
 OWNER = "me.subscriptions.summary"
 """The owner of the statements of a summary's order (`Scope.owner`)."""
@@ -54,6 +66,12 @@ WORKERS = 1
 from the requests beside them."""
 KEPT_SECONDS = 60.0
 KEPT = 64
+UNNAMED_KEPT_SECONDS = 300.0
+"""How long the answer of an order of a page that names no order is kept (`unnamed`): such a page reads every 60 s, a
+little later when its timer is late and once a minute when its tab is in the background, so an answer kept only 60 s
+after it was made could be gone at the next read. It is also the farthest end of a repetition that still takes it."""
+UNNAMED_KEPT = 64
+"""The answers of such orders kept at most, beside the `KEPT` of the clients that name their orders."""
 WAITING = 8
 ORDER_RE = re.compile(r"^[A-Za-z0-9_-]{22}$")
 FETCH = ("order",)
@@ -95,6 +113,19 @@ class Order:
     """What the read that left the order keeps with it for the requests that fetch the answer (`place`)."""
     answer: Future[bytes] = field(default_factory=Future)
     ended: float | None = None
+    leaving: int = 0
+    """The requests that left or shared the order whose read is not recorded yet (`place` with `leaving`)."""
+    recorded: bool = False
+    """A request that left or shared it has its read recorded."""
+    marks: list[int] = field(default_factory=list)
+    """The positions in the write-ahead log after the rows of those reads committed without waiting for the disk."""
+    flushed: int = 0
+    """The position up to which the log was found on the disk (`durable`)."""
+
+    @property
+    def unnamed(self) -> bool:
+        """Left by a client that names no order (`repeated`, `unnamed`)."""
+        return isinstance(self.asked, tuple) and bool(self.asked) and self.asked[0] == UNNAMED
 
     @property
     def waiting(self) -> bool:
@@ -128,11 +159,12 @@ def _drop(order: Order) -> None:
 def _tidy() -> None:
     """Under the lock: drop the answers that are no longer kept (module docstring)."""
     clock = monotonic()
-    ended = [order for order in _ORDERS.values() if order.ended is not None]
-    for position, order in enumerate(ended):
-        late = order.ended is not None and clock - order.ended > KEPT_SECONDS
-        if late or position < len(ended) - KEPT:
-            _drop(order)
+    for unnamed, seconds, most in ((False, KEPT_SECONDS, KEPT), (True, UNNAMED_KEPT_SECONDS, UNNAMED_KEPT)):
+        ended = [order for order in _ORDERS.values() if order.ended is not None and order.unnamed is unnamed]
+        for position, order in enumerate(ended):
+            late = order.ended is not None and clock - order.ended > seconds
+            if late or position < len(ended) - most:
+                _drop(order)
 
 
 def _work_off() -> None:
@@ -172,20 +204,23 @@ def place(
     *,
     scope: Scope = SUMMARY,
     about: Any = None,
+    leaving: bool = False,
 ) -> Order:
     """The order of `user` for the figures `asked` of `scope`: one that waits already, else a new one, whose `work`
-    makes the answer after this request and which keeps `about`. It never waits for an order."""
+    makes the answer after this request and which keeps `about`. It never waits for an order. `leaving`: the request
+    records its read with `recording` (module docstring, "No figure leaves before its read is on the disk")."""
     with _LOCK:
         _tidy()
         waiting = [order for order in _WAITING if order.context is context and order.user == user]
         for order in waiting:
             if (order.scope, order.asked) == (scope, asked):
+                order.leaving += int(leaving)
                 return order
         for order in waiting[: max(0, len(waiting) - WAITING + 1)]:
             _drop(order)
         # the thread carries no context: its statements count under the read's own name and not under this request
         owned = timing.owned("task", scope.owner, work)
-        order = Order(secrets.token_urlsafe(16), context, user, scope, asked, owned, about)
+        order = Order(secrets.token_urlsafe(16), context, user, scope, asked, owned, about, leaving=int(leaving))
         _ORDERS[order.id] = order
         _WAITING.append(order)
         if not _busy[0]:
@@ -226,6 +261,78 @@ def repeated(
                 return _ORDERS.pop(order.id).answer
     place(context, user, asked, leave(), scope=scope)
     return None
+
+
+def unnamed(
+    context: Any, user: UUID, start: tuple[Any, ...], *, scope: Scope, fits: Callable[[Order], bool]
+) -> Order | None:
+    """For a page of the hours that names no order (module docstring): the newest made answer of `user` for `scope`
+    that a request without an order left (`asked` begins with `UNNAMED` and `start`) and that `fits` the span of this
+    request; None while there is none. It stays kept for further repetitions: the page may be open in several tabs, and
+    each repetition that takes it leaves the order of its own span (`place` with `(UNNAMED, *start, ...)`)."""
+    with _LOCK:
+        _tidy()
+        made = [
+            order
+            for order in _ORDERS.values()
+            if order.context is context
+            and (order.user, order.scope) == (user, scope)
+            and order.unnamed
+            and isinstance(order.asked, tuple)
+            and order.asked[1 : 1 + len(start)] == start
+            and order.answer.done()
+            and order.ended is not None
+        ]
+    found = [order for order in sorted(made, key=lambda order: order.ended or 0.0, reverse=True) if fits(order)]
+    return found[0] if found else None
+
+
+def forget(order: Order) -> None:
+    """Drop a made answer no request may take any more (its route found that it shows what the caller may no longer
+    see)."""
+    with _LOCK:
+        if order.answer.done():
+            _ORDERS.pop(order.id, None)
+
+
+def recording(order: Order, statuses: frozenset[int]) -> Deferred:
+    """The read of a request that left or shared `order` (`place` with `leaving`), recorded without waiting for the disk
+    when its answer has one of `statuses`: the position after its row joins the order's `marks`. A request whose read is
+    not recorded (its answer failed, or has another status) leaves none."""
+
+    def recorded(mark: int | None) -> None:
+        with _LOCK:
+            order.leaving -= 1
+            order.recorded = True
+            if mark is not None:
+                order.marks.append(mark)
+
+    def abandoned() -> None:
+        with _LOCK:
+            order.leaving -= 1
+
+    return Deferred(statuses, recorded, abandoned)
+
+
+FLUSHED = "SELECT pg_catalog.pg_current_wal_flush_lsn()::text"
+"""The position up to which the write-ahead log is on the disk."""
+
+
+def durable(connection: Any, order: Order) -> bool:
+    """Whether the order's answer may leave (module docstring): every request that left or shared it has its read
+    recorded, at least one did, and the log is on the disk past each of their rows. One short read while that is not
+    known yet, none afterwards; never a wait for the disk."""
+    with _LOCK:
+        if order.leaving or not order.recorded:
+            return False
+        wanted = max(order.marks, default=0)
+        if wanted <= order.flushed:
+            return True
+    ((text,),) = connection.execute(FLUSHED).fetchall()
+    flushed = wal_position(text)
+    with _LOCK:
+        order.flushed = max(order.flushed, flushed)
+    return flushed >= wanted
 
 
 def stop(context: Any) -> None:

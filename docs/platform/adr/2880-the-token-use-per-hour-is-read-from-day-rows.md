@@ -4,6 +4,7 @@ Status: Accepted (2026-12-26), on the owner's order that the endpoint of the bar
 It amends [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) §6 and §8 in how the figures are read; the figures stay the same.
 Amended by #3097 (2026-12-27): the first pass tries again what is held, beside requests a step sums one hour of the past, use reported long after its time is summed as well, and a request that asks for it gets an answer from a bounded read, which says when hours are missing.
 Amended by #3305 (2026-12-27): the figures are ordered and fetched (point 9), every answer comes from bounded statements, and only a past that is not summed is left out (point 5).
+Amended by PR-3672 (2026-12-28): a page from before point 9 gets its figures with a repetition, and the first request of an order waits for no disk (point 10).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
@@ -89,7 +90,24 @@ Amended by #3305 (2026-12-27): the figures are ordered and fetched (point 9), ev
    - A web page from before this change reads the null figures as an unreadable answer and shows its error with "reload"; an agent tool from before it reports `response_invalid`.
      Such a page may keep the bars it already shows beside the error.
      Neither shows an empty chart, and neither waits.
+     Point 10 replaces this for the page: it is never answered with null figures again.
    - The kept answers lie in the memory of the hub: at most 64, over 90 days of 40 people about 1 MB each.
+10. **A page from before point 9 gets its figures, and no first request waits for the disk** (PR-3672, 2026-12-28).
+   - On 2026-12-28 the owner saw the bars replaced by the error `unavailable` while the course above them was drawn: a page loaded before point 9 asks with `partial=true` and without `order`, and reads every answer with null figures as malformed, on every read until it is loaded again.
+     Point 9 accepted that; it is repaired as SUB-USAGE-ORDER repairs it for the agent tool.
+   - A request with `partial=true` and without `order` comes only from such a page; the current web client and agent tool never send `partial`.
+     It is told to repeat its read (`429 rate_limited` with `Retry-After`) and leaves an order for its span; its repetition takes the made answer (`routes._unnamed`, `orders.unnamed`).
+     Such a page shows the refusal as its error until its next read, a minute later, and draws the bars from then on.
+   - The page repeats its read every 60 s, or on "reload", with a new `until`, while `since` and `minute` stay the same within the hour.
+     So the repetition finds the order by the user, the route, the organization, `since` and `minute`, and by an `until` at most 300 s from its own (`orders.UNNAMED_KEPT_SECONDS`); a span that differs more is another read.
+     The answer names its own `until`, so it stays true; each repetition that takes an answer leaves the order of its own span, so the next read gets figures of at most about a minute before.
+   - Such an answer is kept 300 s after it was made, not the 60 s of point 9: a page whose timer is a little late, or whose tab is in the background, would otherwise come after it is gone, and every second read would be refused.
+     It stays for every repetition while it is the newest made one, so a page open in two tabs gets figures in both; at most 64 of them are kept beside the 64 of point 9.
+   - The membership, and for the caller's route `hours.still_shown`, are checked before such an answer is handed out, as at a fetch; an answer that fails it is no longer kept, and the request leaves a new order.
+     A failure of the work is the answer of the repetition that takes it; that repetition has left the next order before.
+   - The first answer of an order holds no figure, so its audit row commits without waiting for the disk, and the order hands out its figures only once the log is on the disk past the rows of the reads that ordered them ([ADR-063](063-audit-completeness-and-volume.md) §3, amendment of 2026-12-28).
+     The same holds for the summary.
+     That repairs what the seventh measurement names as not repaired: the one commit of the first request that waited for the disk.
 
 ## Rejected
 

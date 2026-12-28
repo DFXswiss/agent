@@ -22,7 +22,10 @@ While the switch `urgency_quota_pause` is on, the summary also names `urgency_ho
 the rule is not asked. The request itself reads and computes no figure: it leaves an order or fetches the answer of one
 (`agent_hub.subscriptions.orders`). So do the two reads of the token use per hour (`_hours`), of which the workspace's
 checks the membership in every request, and the caller's own, before it hands out an answer, that the caller may still
-see all it shows.
+see all it shows. A page of the hours from before SUB-HOURS-ORDER, which names no order but `partial`, is told to repeat
+its request (`429 rate_limited`) and gets the figures with its repetition (`_unnamed`, PR-3672). None of these three
+reads waits for the disk: an answer holds no figure whose read is not on the disk yet, so its audit row commits without
+waiting (`ANSWERED`, ADR-063 section 3 as amended on 2026-12-28).
 While the switch `multi_agent` is on, the summary also has a row of the caller's own subscription login of the second
 agent program (`summary.program_rows`); switched off it is not read.
 
@@ -78,7 +81,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import Response
+from fastapi import Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.background import BackgroundTask
 
@@ -101,6 +104,7 @@ from agent_hub.features import (
     WORKSPACE_USAGE,
 )
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
+from agent_hub.http.readlog import DEFERRED_KEY, Deferred
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.models import candidate_rows, pending
 from agent_hub.notifications.rules import Notification, publish_rows_async
@@ -139,6 +143,17 @@ ORDER_NEW = "new"
 """`order` of the first request of who used how much (SUB-USAGE-ORDER): the client fetches the figures later."""
 REPEAT_AFTER_S = 1
 """How soon a client that names no order repeats its request for a chosen span."""
+ANSWERED = frozenset({200})
+"""The statuses of an ordered read whose row commits without waiting for the disk: its answer names an order and no
+figure, or hands out an answer whose order's reads are on the disk (`agent_hub.http.readlog.Deferred`). A refusal
+(`403`, `404`, `400`) commits as before."""
+TOLD_TO_REPEAT = frozenset({200, 429})
+"""The same for a page of the hours that names no order: its `429 rate_limited` holds no figure either."""
+
+
+def _defer(request: Request, deferred: Deferred) -> None:
+    """The request's read holds no figure that is not on the disk yet (`ANSWERED`): the pipeline records it so."""
+    request.scope[DEFERRED_KEY] = deferred
 
 
 class UseBody(BaseModel):
@@ -446,6 +461,7 @@ async def get_subscriptions_usage(
 async def get_subscriptions_usage_hours(
     context: Context,
     principal: CurrentPrincipal,
+    request: Request,
     *,
     since: str | None = None,
     until: str | None = None,
@@ -473,7 +489,7 @@ async def get_subscriptions_usage_hours(
 
     if asked.made and not await _checked(context, still):
         asked = asked.anew()
-    return _hours(context, user, asked, read)
+    return await _hours(context, request, user, asked, read)
 
 
 @dataclass(eq=False)
@@ -499,11 +515,68 @@ class Asked:
     order: orders.Order | None
     kept: Kept
     made: bool = False
+    unnamed: Kept | None = None
+    """A request of a page from before SUB-HOURS-ORDER (`partial` without `order`, `_unnamed`): its own span as checked
+    now. It is told to repeat its request (`429`) until an answer is made, and then gets that one."""
 
     def anew(self) -> Asked:
         """The same read with an order of its own instead of the kept one. It keeps the span as it was checked for that
-        one: the longest span would be too long now, and the client asked for no other."""
+        one: the longest span would be too long now, and the client asked for no other. A request of a page that names
+        no order takes its own span, and the answer it may not take is no longer kept for its next repetition."""
+        if self.unnamed is not None:
+            if self.order is not None:
+                orders.forget(self.order)
+            return replace(self, order=None, kept=Kept(self.unnamed.query), made=False)
         return replace(self, order=None, kept=Kept(self.kept.query), made=False)
+
+    @property
+    def statuses(self) -> frozenset[int]:
+        """The statuses whose read holds no figure that is not on the disk yet (`ANSWERED`)."""
+        return ANSWERED if self.unnamed is None else TOLD_TO_REPEAT
+
+    def key(self) -> tuple[str | None, ...]:
+        """What its order is left for (`orders.place`): the span as named, by a page that names no order behind
+        `orders.UNNAMED` (`_unnamed`)."""
+        return self.named if self.unnamed is None else (orders.UNNAMED, *_start(self.named), self.named[1])
+
+
+def _start(named: tuple[str | None, ...]) -> tuple[str | None, str | None]:
+    """The start and the minute of a named span (`since`, `until`, `minute`), by which a page that names no order finds
+    the order of its request before."""
+    return named[0], named[2]
+
+
+def _near(kept: Kept, query: hours.Query) -> bool:
+    """Whether an order of a page that names no order answers a request of the span `query` (`_unnamed`): both end now,
+    or both name an end and these lie at most `orders.UNNAMED_KEPT_SECONDS` apart. The start and the minute are the same
+    (`orders.unnamed`); a span that differs more is another read."""
+    before = kept.query
+    if before.opened or query.opened:
+        return before.opened == query.opened
+    return abs((query.until - before.until).total_seconds()) <= orders.UNNAMED_KEPT_SECONDS
+
+
+def _unnamed(
+    context: HubContext,
+    user: UUID,
+    *,
+    scope: orders.Scope,
+    named: tuple[str | None, str | None, str | None],
+    figures: tuple[str, ...],
+) -> Asked:
+    """A request with `partial` and without `order`: a page from before SUB-HOURS-ORDER, which reads `hours: null` as a
+    malformed answer and so showed `unavailable` (PR-3672). Its span is checked now. It takes the newest made answer of
+    such an order of the same start and minute whose end is near its own (`_near`), else it is told to repeat its
+    request; it repeats it with a new end, at the latest with its next read a minute later."""
+    query = hours.checked(*named, context.clock())
+
+    def fits(order: orders.Order) -> bool:
+        return isinstance(order.about, Kept) and _near(order.about, query)
+
+    found = orders.unnamed(context, user, _start(named), scope=scope, fits=fits)
+    if found is None:
+        return Asked(scope, named, figures, None, Kept(query), unnamed=Kept(query))
+    return Asked(scope, named, figures, found, found.about, True, unnamed=Kept(query))
 
 
 def _asked(
@@ -519,32 +592,66 @@ def _asked(
     """The checked request. One that names a kept order with the span the order was left for goes by that span as it was
     checked then, also for the order that replaces it (`Asked.anew`): the clock moved since, so the longest span would
     be too long now. Every other request leaves a new order, and its span is checked. `partial` of older clients is
-    refused but for its one value and changes nothing: every answer names `prepared` (ADR-2880)."""
+    refused but for its one value and changes nothing else: every answer names `prepared` (ADR-2880). Without `order`
+    it is the request of a page that knows no orders of the hours (`_unnamed`); the current clients never send it."""
     if partial not in (None, "true"):
         raise HubError("request_invalid", detail={"pointers": ["/partial"]})
+    if partial is not None and order is None:
+        return _unnamed(context, user, scope=scope, named=named, figures=figures)
     found = orders.find(context, user, order, scope=scope)
     if found is not None and found.asked == named:
         return Asked(scope, named, figures, found, found.about, found.answer.done())
     return Asked(scope, named, figures, None, Kept(hours.checked(*named, context.clock())))
 
 
-def _hours(context: HubContext, user: UUID, asked: Asked, read: Callable[[Any, hours.Query, Kept], bytes]) -> Response:
-    """The answer of the order the request names, once it is made, else the state of that order or of the new one the
-    request leaves (`agent_hub.subscriptions.orders`, SUB-HOURS-ORDER). Its route has checked in this request that the
-    caller may see the answer. The figures are those of the time the work begins, so also a request that shares a
-    waiting order gets none older than itself."""
+def _leave(
+    context: HubContext, user: UUID, asked: Asked, kept: Kept, read: Callable[[Any, hours.Query, Kept], bytes]
+) -> orders.Order:
+    """The order of `asked` for the span `kept`, left or shared by this request, whose read the pipeline records for it
+    (`orders.recording`)."""
+
+    def work() -> bytes:
+        begun = kept.query.begun(context.clock())
+        with context.pool.connection() as connection, connection.transaction():
+            connection.execute(usagedays.SNAPSHOT)
+            return read(connection, begun, kept)
+
+    return orders.place(context, user, asked.key(), work, scope=asked.scope, about=kept, leaving=True)
+
+
+async def _hours(
+    context: HubContext,
+    request: Request,
+    user: UUID,
+    asked: Asked,
+    read: Callable[[Any, hours.Query, Kept], bytes],
+) -> Response:
+    """The answer of the order the request names, once it is made and its reads are on the disk (`orders.durable`),
+    else the state of that order or of the new one the request leaves (`agent_hub.subscriptions.orders`,
+    SUB-HOURS-ORDER). Its route has checked in this request that the caller may see the answer. The figures are those
+    of the time the work begins, so also a request that shares a waiting order gets none older than itself. A page that
+    names no order (`Asked.unnamed`) gets `429 rate_limited` instead of the state, and with an answer it takes, the
+    order of its own span is left for its next read. No answer of these holds a figure whose read is not on the disk,
+    so none waits for the disk (`ANSWERED`)."""
     found, kept = asked.order, asked.kept
-    if found is None:
-
-        def work() -> bytes:
-            begun = kept.query.begun(context.clock())
-            with context.pool.connection() as connection, connection.transaction():
-                connection.execute(usagedays.SNAPSHOT)
-                return read(connection, begun, kept)
-
-        found = orders.place(context, user, asked.named, work, scope=asked.scope, about=kept)
-    elif asked.made:
+    if found is not None and asked.made:
+        made = found
+        if not await _checked(context, lambda connection: orders.durable(connection, made)):
+            asked = replace(asked, made=False)
+    if found is not None and asked.made:
+        if asked.unnamed is not None:
+            # the next read of the page takes the answer of this one's span
+            _defer(request, orders.recording(_leave(context, user, asked, asked.unnamed, read), asked.statuses))
+        else:
+            _defer(request, Deferred(asked.statuses))
         return Response(found.answer.result(), media_type="application/json")
+    if found is None:
+        found = _leave(context, user, asked, kept, read)
+        _defer(request, orders.recording(found, asked.statuses))
+    else:
+        _defer(request, Deferred(asked.statuses))
+    if asked.unnamed is not None:
+        raise HubError("rate_limited", headers={"Retry-After": str(REPEAT_AFTER_S)})
     query = kept.query
     body = {
         "since": format_time(query.since),
@@ -567,6 +674,7 @@ def _hours(context: HubContext, user: UUID, asked: Asked, read: Callable[[Any, h
 async def get_workspace_usage_hours(
     context: Context,
     principal: CurrentPrincipal,
+    request: Request,
     org: str,
     *,
     since: str | None = None,
@@ -583,7 +691,9 @@ async def get_workspace_usage_hours(
     scope = orders.Scope("org.usage.hours", found)
     asked = _asked(context, user, order, partial, scope=scope, named=(since, until, minute), figures=tokens.FIGURES)
     await _checked(context, lambda c: rights.require(c, user, rights.ORG_MEMBER, org_id=found))
-    return _hours(context, user, asked, lambda connection, begun, _kept: tokens.answer(connection, found, begun))
+    return await _hours(
+        context, request, user, asked, lambda connection, begun, _kept: tokens.answer(connection, found, begun)
+    )
 
 
 @router.get(
@@ -596,6 +706,7 @@ async def get_workspace_usage_hours(
 async def get_subscriptions_summary(
     context: Context,
     principal: CurrentPrincipal,
+    request: Request,
     *,
     skip: str | None = None,
     unloaded: str | None = None,
@@ -626,8 +737,13 @@ async def get_subscriptions_summary(
         params |= {"limit": limit, "sort": sort, "before": before}
         params |= {"part": part, "section": section, "provider": provider}
         found = _ordered(context, user, summary.checked(params, now), (*params.values(), list), one=one)
-    elif found.answer.done():
-        return Response(found.answer.result(), media_type="application/json")
+        _defer(request, orders.recording(found, ANSWERED))
+    else:
+        # the answer is handed out once the reads of its order are on the disk; until then it is one being made
+        _defer(request, Deferred(ANSWERED))
+        made = found.answer.done()
+        if made and await _checked(context, lambda c: orders.durable(c, found)):
+            return Response(found.answer.result(), media_type="application/json")
     placed = {"id": found.id, "state": found.state}
     return Response(
         _json({"at": format_time(now), "general": None, "fable": None, "order": placed}), media_type="application/json"
@@ -667,7 +783,7 @@ def _ordered(
             body["urgency_holds"] = holds
         return _json(body)
 
-    return orders.place(context, user, asked, answer)
+    return orders.place(context, user, asked, answer, leaving=True)
 
 
 def _org_on(context: HubContext) -> bool:

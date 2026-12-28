@@ -973,7 +973,8 @@ ORDER_WAIT_SECONDS = 60.0
 class SignedClient:
     """Requests of one key (or anonymous) through the hub's test client. A read of `ORDERED_PATHS` follows its order as
     the clients do and returns the answer with the figures (or the refusal), and one of `USAGE_PATH` without an order
-    is repeated while the hub asks for it (`429`), as the agent tool does; with `one_answer` in the request's
+    is repeated while the hub asks for it (`429`), as the agent tool does, as is one of the hours with `partial` and
+    without an order, as a page from before SUB-HOURS-ORDER does; with `one_answer` in the request's
     `extensions` it returns the first answer. So a time taken around it is that of all its requests together, never less
     than the slowest of them."""
 
@@ -992,7 +993,9 @@ class SignedClient:
         if method != "GET" or (kwargs.get("extensions") or {}).get("one_answer"):
             return response
         until = time.monotonic() + ORDER_WAIT_SECONDS
-        while url.partition("?")[0] == USAGE_PATH and response.status_code == 429:
+        # a page of the hours that names no order is told to repeat its read as well (PR-3672)
+        repeats = url.partition("?")[0] == USAGE_PATH or ORDERED_PATHS.match(url) is not None
+        while repeats and response.status_code == 429:
             assert time.monotonic() < until, "the figures were not made in time"
             time.sleep(0.005)
             response = self.base.request(method, url, **kwargs)
