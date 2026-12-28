@@ -185,6 +185,49 @@ def test_a_state_of_before_the_requests_had_their_ids_orders_nothing_twice() -> 
     assert stored.changes == (machine.UNNAMED,)
     unnamed = ended(machine.CHANGES_REQUESTED, requests=(machine.UNNAMED,))
     assert step(unnamed, stored, HOUR).wait_reason == "person_merge"
+    # the first facts that name the request name the one a session got, so it gets no second job
+    named = step(ended(machine.CHANGES_REQUESTED), stored, HOUR)
+    assert (named.order, named.wait_reason, named.changes) == (None, "person_merge", (11,))
+
+
+def test_a_job_of_before_the_ids_that_no_session_got_is_not_booked() -> None:
+    """Review 2 of #3652. Red before: a new head dropped the job and kept its request as one a session had got."""
+    asked = step(ended(machine.CHANGES_REQUESTED), DONE)
+    old = {**asked.json(NOW), "changes_asked": True}
+    old["order"] = {name: value for name, value in old["order"].items() if name != "requests"}
+    stored = State.of(old)
+    assert (stored.changes, order_of(stored).requests) == ((), (machine.UNNAMED,))
+    new = ended(machine.CHANGES_REQUESTED, head=OTHER, review1=None, review2=None, ci="none")
+    assert step(new, stored, MINUTE).changes == ()
+    # the same job once a session got it, also when it was offered again since
+    taken = step(ended(machine.CHANGES_REQUESTED), delivered(stored), MINUTE)
+    assert (taken.changes, order_of(taken).requests) == ((11,), (11,))
+    for again in ({"rested": 1}, {"reoffered": 1}):
+        assert State.of({**old, "order": {**old["order"], **again}}).changes == (machine.UNNAMED,)
+
+
+def test_a_request_without_an_id_is_ordered_again_once_it_was_gone() -> None:
+    """Review 2 of #3652. Red before: the job the finished head still held booked the request again in every pass."""
+    unnamed = ended(machine.CHANGES_REQUESTED, requests=(machine.UNNAMED,))
+    first = delivered(step(unnamed, DONE))
+    freed = step(ended(), first, MINUTE)
+    assert (freed.wait_reason, freed.changes) == ("ready_pending", ())
+    again = step(unnamed, freed, 2 * MINUTE)
+    assert (order_of(again).reason, order_of(again).delivered_at) == (machine.CHANGES_REQUESTED, None)
+
+
+def test_a_job_whose_own_request_was_taken_back_ends_beside_a_handled_one() -> None:
+    """Review 2 of #3652. Red before: the handled request still held the merge, so the job for the other one stayed."""
+    hold = machine.CHANGES_REQUESTED
+    asked = step(ended(hold, requests=(11, 12)), replace(DONE, changes=(11,)), HOUR)
+    assert order_of(asked).requests == (12,)
+    for state in (asked, delivered(asked)):
+        over = step(ended(hold), state, HOUR + MINUTE)
+        assert (over.step, over.waiting, over.wait_reason, over.changes) == ("done", False, "person_merge", (11,))
+    # of two, the one that still stands keeps the job
+    both = step(ended(hold, requests=(12, 13)), DONE)
+    left = step(ended(hold, requests=(13,)), both, MINUTE)
+    assert (order_of(left).id, order_of(left).requests) == (order_of(both).id, (13,))
 
 
 @pytest.mark.parametrize(

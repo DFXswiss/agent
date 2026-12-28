@@ -9,9 +9,10 @@
 // search, order, filters by provider, use and state), which reads every one. The list
 // is the one of `loadOwnManaged`, read again after every change; the rows stay while it is read, so an open dialog and
 // its outcome stay visible. A card with an open form keeps its place among the shown rows until the form is closed,
-// whichever rows come before it now (`useShortList`). Each row is shown as soon as it is read; while the list is read,
-// at first and again, and when it could not be read, the page states no number of it. ADR-1882 as amended on
-// 2026-12-25: an active admin of an organization manages its subscriptions below the own ones (`OrgManager`), with the
+// whichever rows come before it now (`useShortList`), and in the full list also when its state or use no longer passes
+// the filter or its place is behind the first rows (`useFullList`). Each row is shown as soon as it is read; while the
+// list is read, at first and again, and when it could not be read, the page states no number of it. ADR-1882 as amended
+// on 2026-12-25: an active admin of an organization manages its subscriptions below the own ones (`OrgManager`), with the
 // same rows; their full list is the same sub-page with the organization in its address (`?org=`). The page keeps the
 // height of a calm page with both lists: beside that section they show at most `ROWS_TOGETHER` rows together, the own
 // ones first.
@@ -33,7 +34,6 @@ import { AddSubscription } from './AddSubscription';
 import { useParallel } from './fields';
 import {
   compactRow,
-  foundOf,
   type Loaded,
   LoadState,
   type Managed,
@@ -42,6 +42,7 @@ import {
   managedText,
   MoreLine,
   sameManaged,
+  useFullList,
   useLoaded,
   useShortList,
 } from './managed';
@@ -51,7 +52,8 @@ import { OrgName } from './UseEditor';
 import '../../core/i18n/lazy/subscription-login';
 
 /** The user's own subscriptions, or with `first` the first ones, each as soon as it is read. `ended`: a read has ended
- *  before or a part of one held every row, so what is shown is no longer the first read's beginning. */
+ *  before or a part of one held every row (`useLoaded`), so what is shown is no longer the first read's
+ *  beginning. */
 function useManaged(first: boolean): {
   readonly state: Loaded<OwnManaged>;
   readonly reload: () => void;
@@ -59,10 +61,7 @@ function useManaged(first: boolean): {
 } {
   const { app } = useAppEnv();
   const load = useCallback((reading: Reading<OwnManaged>) => loadOwnManaged(app.tasks, reading, first), [app, first]);
-  const { state, reload, ended } = useLoaded<OwnManaged>(load);
-  const [every, setEvery] = useState(false);
-  if (!every && foundOf(state)?.whole === true) setEvery(true); // state derived during render
-  return { state, reload, ended: ended || every };
+  return useLoaded<OwnManaged>(load);
 }
 
 /** The full list of an organization's subscriptions: the page of the own ones with the organization in its address. */
@@ -87,11 +86,11 @@ export function SubscriptionManager() {
     reload();
     setRound((value) => value + 1);
   }, [reload]);
-  const own = foundOf(state);
+  const own = state.found;
   const items = own?.items;
   const room = useAdminOrgs().length > 0 ? ROWS_TOGETHER : OVERVIEW_LIMIT;
   const { count: listed, shown, limit } = useShortList(items, room, reload, moved);
-  const whole = own?.whole === true;
+  const whole = state.kind === 'ready' && state.found.whole;
   // what the own list leaves; none until the first read has every row, so no row goes away again: what an older hub
   // still has to say of a login's need changes no number of rows. While the list is read again its rows stay, and so
   // does what they leave
@@ -131,10 +130,8 @@ export function SubscriptionManager() {
           )}
         </div>
       )}
-      <LoadState state={state} reload={reload} part={own} />
-      {state.kind === 'ready' && whole && listed === 0 && (
-        <p data-testid="submanage.empty">{t('subscription-login.empty')}</p>
-      )}
+      <LoadState state={state} reload={reload} part={own} rows={listed} />
+      {whole && listed === 0 && <p data-testid="submanage.empty">{t('subscription-login.empty')}</p>}
       {listed > 0 && (
         <Overview
           figures={figures}
@@ -186,15 +183,16 @@ export function SubscriptionManagerAll() {
 function OwnAll() {
   const { t, locale } = useI18n();
   const { state, reload } = useManaged(false);
-  const own = foundOf(state);
+  const own = state.found;
   const items = own?.items;
   // a list some of which is not read shows its rows, but neither their number nor "no subscription"
-  const whole = own?.whole === true;
+  const whole = state.kind === 'ready' && state.found.whole;
   // a row that could not be read stands in the list with its number; the way to try again stands above it
   const unread = own !== null && unreadCode(own) !== null;
+  const { onOpen, rows: shownRows } = useFullList(matchesManaged);
   const rows = useMemo(
-    () => (items ?? []).map((item): Managed => ({ item, onChanged: reload, onMoved: reload })),
-    [items, reload],
+    () => (items ?? []).map((item): Managed => ({ item, onChanged: reload, onMoved: reload, onOpen })),
+    [items, reload, onOpen],
   );
   const sorts = useMemo<readonly SortDef<Managed>[]>(
     () => [
@@ -239,8 +237,11 @@ function OwnAll() {
       localSearch
       sorts={sorts}
       filters={filters}
-      matches={matchesManaged}
-      {...((!whole || unread) && rows.length > 0 && { intro: <LoadState state={state} reload={reload} part={own} /> })}
+      {...shownRows}
+      {...((!whole || unread) &&
+        rows.length > 0 && {
+          intro: <LoadState state={state} reload={reload} part={own} rows={rows.length} />,
+        })}
       hasMore={!whole}
       ready={whole || rows.length > 0}
       empty={
@@ -282,10 +283,13 @@ function OrgAll({ org }: { readonly org: string }) {
 function OrgAllList({ org }: { readonly org: string }) {
   const { t, locale } = useI18n();
   const { state, reload } = useOrgManaged(org, false);
-  const found = foundOf(state);
+  const { found } = state;
+  // no number of a list that is being read or could not be read, as for the own one
+  const whole = state.kind === 'ready';
+  const { onOpen, rows: shownRows } = useFullList(matchesOrg);
   const rows = useMemo(
-    () => (found?.items ?? []).map((item): Managed => ({ item, onChanged: reload, onMoved: reload })),
-    [found, reload],
+    () => (found?.items ?? []).map((item): Managed => ({ item, onChanged: reload, onMoved: reload, onOpen })),
+    [found, reload, onOpen],
   );
   const sorts = useMemo<readonly SortDef<Managed>[]>(
     () => [
@@ -324,11 +328,17 @@ function OrgAllList({ org }: { readonly org: string }) {
       localSearch
       sorts={sorts}
       filters={filters}
-      matches={matchesOrg}
-      intro={<OrgName org={org} />}
-      ready={found !== null}
+      {...shownRows}
+      intro={
+        <>
+          <OrgName org={org} />
+          {rows.length > 0 && <LoadState state={state} reload={reload} testId="orgmanage" rows={rows.length} />}
+        </>
+      }
+      hasMore={!whole}
+      ready={whole || rows.length > 0}
       empty={
-        found === null ? (
+        !whole ? (
           <LoadState state={state} reload={reload} testId="orgmanage" />
         ) : (
           <p data-testid="orgmanage.empty">{t('subscription-login.org.empty')}</p>

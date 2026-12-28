@@ -71,8 +71,6 @@ export interface OrgManaged {
   readonly items: readonly Subscription[];
   /** Only for the first ones: the hub's numbers of all. */
   readonly numbers?: FirstNumbers;
-  /** The organization holds its primary subscription of the second provider. */
-  readonly primaryHeld: boolean;
   /** A former holder still has the organization's key: an admin rotates it. */
   readonly rotationDue: boolean;
 }
@@ -132,11 +130,6 @@ export async function loadOrgManaged(context: RequestsContext, org: string, firs
     org,
     items,
     ...(page !== null && { numbers: { total: page.total, waiting: page.waiting } }),
-    // the first rows need not name the primary one, so the hub says it beside them
-    primaryHeld:
-      typeof body.primary_held === 'boolean'
-        ? body.primary_held
-        : rows.some((row) => row.provider === 'openai' && row.primary),
     rotationDue: body.rotation_due,
   };
 }

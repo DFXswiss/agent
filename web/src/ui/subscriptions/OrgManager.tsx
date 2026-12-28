@@ -19,7 +19,6 @@ import { useAppEnv } from '../shell/context';
 import { AddOrgSubscription } from './AddOrgSubscription';
 import {
   compactRow,
-  foundOf,
   type Loaded,
   LoadState,
   managedKey,
@@ -88,13 +87,16 @@ function OrgList({
   const { t } = useI18n();
   const { state, reload } = useOrgManaged(org, true, round);
   const [adding, setAdding] = useState(false);
-  const found = foundOf(state);
+  const { found } = state;
   const { count, shown, limit } = useShortList(found?.items, room, reload, onMoved);
+  // the hub's numbers of all; none of a list that is being read or could not be read, as for the own one
+  const whole = state.kind === 'ready';
   const total = found?.numbers?.total ?? null;
-  const waiting = found?.numbers?.waiting ?? null;
+  const waiting = whole ? (found?.numbers?.waiting ?? null) : null;
+  const more = total !== null && total > limit;
   return (
     <div className="flex min-w-0 flex-col gap-4" data-testid="orgmanage.org" data-org={org}>
-      {/* what the organization holds decides how the second provider's login is named, so the form waits for the list */}
+      {/* once the list was read; an adding never relies on it, so it is there beside a failed read, too */}
       {found !== null && !adding && (
         <button
           type="button"
@@ -108,7 +110,6 @@ function OrgList({
       {found !== null && adding && (
         <AddOrgSubscription
           org={org}
-          primaryHeld={found.primaryHeld}
           onAdded={() => {
             setAdding(false);
             reload();
@@ -117,10 +118,10 @@ function OrgList({
         />
       )}
       {found !== null && found.rotationDue && <RotationDue org={org} />}
-      <LoadState state={state} reload={reload} testId="orgmanage" />
-      {found !== null && count === 0 && <p data-testid="orgmanage.empty">{t('subscription-login.org.empty')}</p>}
+      <LoadState state={state} reload={reload} testId="orgmanage" rows={count} />
+      {whole && count === 0 && <p data-testid="orgmanage.empty">{t('subscription-login.org.empty')}</p>}
       {count > 0 && (
-        <Overview total={total} limit={limit} allTo={allTo} testId="orgmanage.overview">
+        <Overview total={whole ? total : null} more={more} limit={limit} allTo={allTo} testId="orgmanage.overview">
           {limit > 0 && (
             <OverviewList
               items={shown}
@@ -131,7 +132,7 @@ function OrgList({
               testId="orgmanage.list"
             />
           )}
-          {total !== null && total > limit && <MoreLine waiting={waiting} testId="orgmanage.order" />}
+          {more && <MoreLine waiting={waiting} testId="orgmanage.order" />}
         </Overview>
       )}
     </div>

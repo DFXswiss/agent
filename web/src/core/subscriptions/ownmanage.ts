@@ -23,7 +23,8 @@ import { RequestError, type RequestsContext, requestErrorCode } from '../request
 export interface Reading<T> {
   /** What the page shows from an earlier read, null at the first one. */
   readonly shown: T | null;
-  readonly onPart: (part: T) => void;
+  /** `whole`: the list is all there and the page states its numbers, although the read goes on (module comment). */
+  readonly onPart: (part: T, whole?: boolean) => void;
   /** Whether the page still waits for this read: false once it is left or reads again. */
   readonly live: () => boolean;
 }
@@ -70,7 +71,7 @@ export async function loadOwnManaged(
     failed,
     ...(numbers !== undefined && { numbers }),
   });
-  const part = (whole = false) => onPart(now(whole, null));
+  const part = (whole = false) => onPart(now(whole, null), whole);
   const onRows = (rows: readonly Subscription[], all: boolean) => {
     items = rows;
     part(all);

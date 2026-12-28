@@ -4964,7 +4964,8 @@ The check of the record comes before that need, for either provider: one that do
 The records are read side by side and each row appears as soon as it is read, so none waits for another; a record that cannot be read is a row "Not checked yet", never "Logged in", beside the others, with "Try again" above the list as soon as that failure is known, also while another read still runs.
 When the list itself cannot be read again, the rows shown before stay below "Not all subscriptions could be loaded" with "Try again".
 Until every row that the page asked for is read, and after such a failure, the figures read "–" and the full list states no number.
-The same holds while the list is read again after a change: its rows stay, and the numbers come back when that read has ended.
+The same holds while the list is read again after a change: its rows stay, and the numbers come back when every row is read again.
+All of this holds for the list of an organization as well: its rows stay while it is read again and beside a failure, and no number of it is stated until it is read.
 A subscription is one line: its name and address, its provider, its state in one word
 with a tone (the long explanation, the code of a record that does not verify, the note and the own mailbox are a
 detail that opens below the line on request) and its use in one word (own sessions, shared with sessions, only
@@ -4978,7 +4979,14 @@ The Claude one is changed there only, so its link reads "Log in now" and opens t
 Every form opens below the line and works
 as before; while one is open the actions are away.
 A subscription with an open form stays among the rows of the landing page until the form is closed, also when others come before it meanwhile; the last row without an open form makes way.
-"Name and note" opens with what the record holds now, and saving writes only the field the person changed there.
+In the full list it stays as well when a read changes its name, its state, its use or its place in the order: it passes the search and the filters "State" and "Use", and while a form is open the list shows every row, wherever its window stood; closed, the window is there again.
+"Name and note" opens with what the record holds now, or with what was just written until the record is read again, and saving writes only the field the person changed there.
+A name that was written stays written when the note could not be saved; the form then compares with that name.
+A save whose form was closed goes on and changes no form opened after it; the same holds for a mailbox that is stored.
+The saves of one subscription's name and note run one after the other, so an older one never writes over a later one; while its save runs or waits, a form sends no second one.
+A failure names what was not done, of a save the name and the note that are not stored, because it can appear below a form opened after it.
+A mailbox that could not be stored or removed is said in its form, and on the row when that form was closed before.
+The form "Use" stays open with what the person chose there when the record cannot be read again; the row says "Not checked yet" until it is read.
 German addresses the person as "du" and says "Session".
 
 - Preference (`auto`, `subscription`, `api_key`, `platform`) and model choice (`PUT /v1/me/settings`).
@@ -5203,7 +5211,8 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
 - A row is the row of an own subscription (`SubscriptionCard`), which names its provider in both lists ("Provider not reported" for one the web does not know, whose record does not open here).
   A subscription without a name is titled by its address; a second login of one account says whose quota it shares ("Same account as {title}"), among the rows the page has read: the landing page compares its ten, the full list every one.
 - "Add a subscription" asks for the provider, a name (optional for the second program) and a note, and logs it in on an online device that holds the organization's key.
-  The first subscription of the second program without a name and note is the primary one and takes a plain `program.login`; every other one is logged in by its new record ID.
+  Every new one is logged in by its new record ID, also the first one of the second program without a name and note: a login without an ID would replace a subscription this page does not know yet, after a failed read of the list or when another admin added one meanwhile.
+  A device that does not keep the records of the second program by their ID is refused with its reason before anybody signs in.
   After a login of the second program the page checks whether the organization already has that account.
   If so it takes the login back and names the other subscription and the place to end the login; a check that failed is said, with "Try again" and never as a success (ADR-1882).
   Subscriptions that do not open in this browser could not be compared: the page names the first ten with their short ID and reason, and the number of all when there are more, after the login and after a move of the own login to the organization, until the admin closes the message.
@@ -7464,6 +7473,7 @@ Every list of the client is the shared windowed list (`ui/lists/WindowedList.tsx
 `tests/scripts/list-markup.test.ts`, allows other list markup only for fixed small lists named there): only a window
 of at most `maxRows` rows is rendered (chat 150, tables 200, heavy rows fewer), in follow mode at the newest end or
 anchored after a move away from it.
+While a person works in a row, a caller can have every row rendered (`every`), so no read takes that row away: the full lists of "Manage subscriptions" do so while a form is open.
 On a list page the window moves by itself while scrolling: near either end of the window the next rows are shown and the
 rows at the other end are dropped, so the number of rows in the document stays bounded.
 In a capped table the rows at the edges of its frame stand for the ends, also after the table was ordered anew or a row that was kept for its focus is gone.

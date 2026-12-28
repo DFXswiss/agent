@@ -50,7 +50,7 @@ describe("the organization's subscriptions of both providers", () => {
     expect(w.t.client.of(list(w.t.org)).map((call) => call.target)).toEqual([
       `/v1/orgs/${w.t.org}/subscriptions?records=sealed&list=one`,
     ]);
-    expect(found).toMatchObject({ org: w.t.org, primaryHeld: true, rotationDue: false });
+    expect(found).toMatchObject({ org: w.t.org, rotationDue: false });
     expect(found.items.map((item) => [item.id, item.provider, item.primary, item.name, item.email])).toEqual([
       [P3, 'openai', false, null, 'First@example.com'],
       [P2, 'openai', false, 'Second', 'second@example.com'],
@@ -75,17 +75,14 @@ describe("the organization's subscriptions of both providers", () => {
       await fill(w);
       const found = await loadOrgManaged(w.t.context, w.t.org);
       // in the same order, so the same row is marked as the later login of one account
-      listed.push({
-        items: found.items.map(({ owned, ...item }) => ({ ...item, sameAs: owned!.sameAs })),
-        primaryHeld: found.primaryHeld,
-      });
+      listed.push(found.items.map(({ owned, ...item }) => ({ ...item, sameAs: owned!.sameAs })));
     }
     expect(listed[1]).toEqual(listed[0]);
     const path = `/v1/orgs/${older.t.org}/subscriptions?records=sealed`;
     expect(older.t.client.of(list(older.t.org)).map((call) => call.target)).toEqual([`${path}&list=one`, path]);
   });
 
-  it('reads the first ones alone for the landing page, with the numbers of all and the primary one held', async () => {
+  it('reads the first ones alone for the landing page, with the numbers of all', async () => {
     const [now, older] = [await manageWorld(), await manageWorld({ older: true })];
     const seat = (index: number) => `0190f000-0000-7000-8000-0000000008${String(index).padStart(2, '0')}`;
     for (const w of [now, older]) {
@@ -97,7 +94,7 @@ describe("the organization's subscriptions of both providers", () => {
     const path = `/v1/orgs/${now.t.org}/subscriptions?records=sealed&list=one`;
     const found = await loadOrgManaged(now.t.context, now.t.org, true);
     expect(found.items.map((item) => item.id)).toEqual([2, 10, 9, 8, 7, 6, 5, 4, 3, 1].map(seat));
-    expect(found).toMatchObject({ primaryHeld: true, numbers: { total: 12, waiting: 1 } });
+    expect(found).toMatchObject({ numbers: { total: 12, waiting: 1 } });
     expect(now.t.client.of(list(now.t.org)).map((call) => call.target)).toEqual([`${path}&sort=attention&limit=10`]);
     // a hub without the pages names every one, and the first ones of its list are shown
     const before = await loadOrgManaged(older.t.context, older.t.org, true);
@@ -179,15 +176,11 @@ describe("the organization's subscriptions of both providers", () => {
       records: [{ id: P1, record }],
     });
     const found = await loadOrgManaged(w.t.context, w.t.org);
-    expect([found.items.map((item) => [item.id, item.primary]), found.primaryHeld, found.rotationDue]).toEqual([
-      [[P1, true]],
-      true,
-      true,
-    ]);
+    expect([found.items.map((item) => [item.id, item.primary]), found.rotationDue]).toEqual([[[P1, true]], true]);
     // nothing to open: no key is read
     on({ subscriptions: [], rotation_due: true });
     const wraps = w.t.client.of('GET /v1/wraps').length;
-    expect(await loadOrgManaged(w.t.context, w.t.org)).toMatchObject({ items: [], primaryHeld: false });
+    expect(await loadOrgManaged(w.t.context, w.t.org)).toMatchObject({ items: [] });
     expect(w.t.client.of('GET /v1/wraps')).toHaveLength(wraps);
     for (const wrong of [null, { subscriptions: 'x', rotation_due: true }, { subscriptions: [] }]) {
       on(wrong);

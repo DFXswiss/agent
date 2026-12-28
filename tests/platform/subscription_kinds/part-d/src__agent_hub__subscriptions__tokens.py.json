@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_hub/subscriptions/tokens.py",
+  "why": "The record that served a request is accepted by the kind of its program.",
+  "found": {
+    "alias": 1
+  }
+}

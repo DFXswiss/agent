@@ -62,11 +62,11 @@ def _load_docs_module() -> ModuleType:
 DOCS_RULES = _load_docs_module()
 
 DASH = "\N{EN DASH}"
-RULE_HEADING_RE = re.compile(r"^### (E-(\d{2})) " + DASH + r" \S", re.MULTILINE)
+RULE_HEADING_RE = re.compile(r"^### (E-(\d{2,3})) " + DASH + r" \S", re.MULTILINE)
 DATE_RE = re.compile(r"^- \*\*Datum:\*\* (\d{4}-\d{2}-\d{2})\b", re.MULTILINE)
 KONZEPT_LINK_RE = re.compile(r"(?:^|/)KONZEPT\.md(?:#(.*))?$")
 # A requirement ID (R-, K-, E-; not the R-P guardrails) of the requirement lists (one entry per row, ADR-1040).
-ROW_RE = re.compile(r"R-\d+\.\d+|K-[\d.]+|E-\d{2}")
+ROW_RE = re.compile(r"R-\d+\.\d+|K-[\d.]+|E-\d{2,3}")
 # "KONZEPT §3", "KONZEPT §14.6", "KONZEPT Grundprinzip"; further numbers of the same list ("§3, §7, §14.6").
 SHORT_REF_RE = re.compile(r"KONZEPT (Grundprinzip|§\d+(?:\.\d+)?(?:, §\d+(?:\.\d+)?)*)")
 BARE_KONZEPT_RE = re.compile(r"\bKONZEPT\b(?!\.md)")
@@ -243,7 +243,7 @@ def test_requirements_cite_existing_anchors() -> None:
     offered = DOCS_RULES.anchors(konzept_text())
     assert link_problems(REQUIREMENTS, text, offered) == []
     assert row_problems(text) == []
-    listed = {entry["ID"] for entry in doc_rows.entries(text, "ID") if re.fullmatch(r"E-\d{2}", entry["ID"])}
+    listed = {entry["ID"] for entry in doc_rows.entries(text, "ID") if re.fullmatch(r"E-\d{2,3}", entry["ID"])}
     assert {rule_id for rule_id, _ in rules(konzept_text())} <= listed
 
 

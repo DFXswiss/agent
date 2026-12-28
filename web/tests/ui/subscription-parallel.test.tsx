@@ -593,6 +593,26 @@ describe('the own mailbox on the card', () => {
     expect(screen.queryByTestId('submailbox')).toBeNull();
   });
 
+  it.each([
+    { later: 'edit', field: 'subcard.name' },
+    { later: 'mailbox.open', field: 'submailbox.fields.host' },
+  ])('closes no form opened after the one whose write it answers ($later)', async ({ later, field }) => {
+    const { hub } = await page({ seed });
+    const card = await screen.findByTestId(`subcard.${A}`);
+    choose(card, 'mailbox.open');
+    let release: () => void = () => undefined;
+    hub.heldGet.set(A, new Promise<void>((resolve) => (release = resolve)));
+    fireEvent.click(screen.getByTestId('submailbox.remove'));
+    fireEvent.click(screen.getByTestId('submailbox.close'));
+    choose(card, later);
+    type(field, 'half typed');
+    release();
+    // the mailbox is removed and the list read again, which the row shows
+    await waitFor(() => expect(within(card).queryByTestId('subcard.details')).toBeNull());
+    expect('mailbox' in (await hub.opened(A))).toBe(false);
+    expect(within(card).getByTestId(field)).toHaveValue('half typed');
+  });
+
   it('sets a mailbox on a subscription without one', async () => {
     const { hub } = await page({ seed: (seeded) => seeded.add(A, body({ name: 'Team' })) });
     const card = await screen.findByTestId(`subcard.${A}`);

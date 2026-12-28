@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_hub/loki/service.py",
+  "why": "The refusal names the second program instead of what the session lacks.",
+  "found": {
+    "text": 1
+  }
+}
