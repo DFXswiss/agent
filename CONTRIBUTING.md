@@ -576,7 +576,7 @@ Where it does not today, that is a bug.
 - The hub asks no other system while it answers a request: not GitHub, not a log store, not any other service.
   It fetches such data in the background and stores it with the time and the outcome of the fetch.
   A page shows that stored state, also when the last fetch failed or none has run yet; it never waits for a fetch and never starts one to have something to show.
-- What stays in the client is only the display of a stored value: layout, the format of a number or a time, and the language.
+- Only what [E-58](docs/platform/KONZEPT.md#e-58) already leaves there stays in the client: the display of a stored value (layout, the format of a number or a time, the language), the decryption of a stored end-to-end-encrypted field, and the client's own check of the verified log.
 - The client computes no figure, total, count or state of its own, keeps no copy of a hub answer across loads (no module-level or `WeakMap` cache, no "kept answer" reused by version), and reloads everything it shows with the data, also what it loaded once before.
 - The client never changes what the hub counts: no query parameter carries a verdict, a count or what the client could open or load.
   The hub decides such states itself from stored data.

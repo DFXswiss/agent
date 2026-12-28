@@ -4642,9 +4642,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      A page shows that stored state, also when the last fetch failed or none has run yet.
   4. **No exception.**
      What the built state does differently is a defect of priority 1 and stands under [Offene Abweichungen](#d-offen), never as an exception and never as a permission.
-     An older text that lets the hub compute a shown value per request is superseded as far as it contradicts this rule.
+     An older text that lets the client or the hub compute a shown value, or fetch it from another system, when a page asks for it is superseded as far as it contradicts this rule.
 - **Wortlaut:** Anweisung des Auftraggebers vom 2026-12-28: „die website agent.dfx.swiss darf ausschliesslich daten anzeigen welche zentral im agent hub in der datenbank exakt so vorliegen.
-  dass etwas zuerst noch berechnet werden muss oder dass es extern abgefragt werden muss, darf niemals der fall sein.“
+  dass etwas zuerst noch berechnet werden muss oder dass es extern abgefragt werden muss, darf niemals der fall sein.
+  stelle sicher dass diese regel im agent repo zentral unmissverständlich klar dokumentiert ist“
 - **Bezug:** Sharpens [E-58](#e-58): the hub no longer computes a shown value while it answers, it computes it beforehand and stores it.
   Extends [E-93](#e-93) from GitHub data to every piece of data a page shows.
   Keeps [E-87](#e-87) (every call within 100 ms) and [E-50](#e-50) (everything is stored centrally).
