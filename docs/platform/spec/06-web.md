@@ -1158,6 +1158,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   Its rows are exactly the subscriptions the hub names in `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, the cases the tile "Needs a decision" adds for the admin.
   A row is titled with the address its record names, else with the one stored for the organization, and shows its own name, its provider, its organization, what it needs, since when and its actions (`OrgEntryRow` of `ui/subscriptions/OrgSubscriptions.tsx`).
   What concerns the records of an organization as a whole stands above the list as a notice per organization that has something to say (`OrgNotices`): a failed read of its subscriptions with its reason, a rotation that is due and open signature checks.
+  When a read fails in passing (no answer to trust, a failure of the hub, too many requests), the rows read before stay beside its notice with an open form, what is typed in it and its message, and the notice offers "Read again".
+  Nothing stays after any other failure, once the reader is no admin of the organization any more, or once the identity changed.
   The page says that none waits only once every organization is read and none has an open signature check.
   Opening it, like every other page, stores no address: the write that stores a record stores its address ("The address of a subscription", §8.2).
   `/subscriptions/manage/all?org=<id>` stays another list: every subscription of one organization to manage it, without the hub's set of the waiting ones and without these notices.
