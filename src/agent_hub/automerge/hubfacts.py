@@ -199,6 +199,7 @@ from agent_hub.automerge import (
 from agent_hub.automerge.conditions import Conditions, Facts
 from agent_hub.automerge.rules import checks, database_notice, guard_config, methods, migrations, paths, reviews
 from agent_hub.automerge.rules.read import Params, is_holding
+from agent_hub.automerge.rules.visual_copy import APP_LOGINS
 from agent_hub.coordinator import basemerge
 from agent_hub.coordinator import checks as coordinator_checks
 from agent_hub.coordinator import light as platform_light
@@ -1571,7 +1572,7 @@ async def _check_facts(
             both = both[0], checks.without_rows(both[1])
         still_open = checks.lifecycle_open(workflows, names, runs, runs=both[0], statuses=both[1])
         unread = bool(workflows) and runs is None
-        light_missing = runs is not None and any(all(run["path"] != path for run in runs) for path in workflows)
+        light_missing = runs is not None and bool(checks.not_run(workflows, runs))
         required, required_workflows = _required(workflows, names, runs, *both)
         ignored = _ignored_suites(ignored_names, runs)
         if ignored is not None:
@@ -1635,17 +1636,22 @@ def _changes_by(raws: Iterable[Any]) -> dict[str, Any]:
     return {CHANGES_BY: found} if found else {}
 
 
-async def _approvals(read: Any, repo: str, number: int, head: str) -> dict[str, Any]:
+async def _approvals(
+    read: Any, repo: str, number: int, head: str, *, apps: frozenset[str] = frozenset()
+) -> dict[str, Any]:
     """`changes_requested` and `approvals` (`automerge._review_facts` without `criteria`): the approvers who may write
     the repository, at most `MAX_APPROVALS`. The merge account's own login is sealed for the hub, so no GitHub App
-    (`[bot]`) counts as an approver; unread: true and 0, with `CHANGES_UNREAD`. `CHANGES_BY` names who requests."""
+    (`[bot]`) counts as an approver but those of `apps`: of the governed release the platform's own, which writes the
+    review a person's passkey approval ordered (ADR-1821 section 7). Unread: true and 0, with `CHANGES_UNREAD`.
+    `CHANGES_BY` names who requests."""
     try:
         raws = list(await read.items(f"/repos/{repo}/pulls/{number}/reviews"))
         found = [reviews.review_of(raw) for raw in raws]
         kept = [review for review in found if review is not None]
         requested = reviews.changes_requested(kept)
-        approvers = sorted(login for login in reviews.approvals_of(kept, head) if not login.endswith("[bot]"))
-        counted = 0
+        approving = reviews.approvals_of(kept, head)
+        approvers = sorted(login for login in approving if not login.endswith("[bot]"))
+        counted = len(apps & set(approving))
         for login in approvers[:MAX_APPROVALS]:
             try:
                 permission = await read.get(f"/repos/{repo}/collaborators/{login}/permission")
@@ -1957,6 +1963,12 @@ def _github_merge(repo: str, base_ref: str, pull: Mapping[str, Any]) -> dict[str
     }
 
 
+def _apps(facts: Mapping[str, Any]) -> frozenset[str]:
+    """The Apps whose approval counts: the platform's App for its own release alone (ADR-1821 section 7), never for the
+    `staging` of a fork."""
+    return APP_LOGINS if GITHUB_MERGE in facts and not facts["fork"] else frozenset()
+
+
 async def _pull_of(read: Any, path: str) -> dict[str, Any]:
     """GitHub's answer of the pull request a build begins with; the merge state of one that is no draft is waited for
     (`computed`), in the reader's builds and the event lane's alike (ADR-3487)."""
@@ -2045,7 +2057,7 @@ async def build(
         read, repo, number, pull, head, **_named(fell_back=fell_back, classes=classes, records=review_columns.records())
     )
     facts.update(_guarded_facts(guarded, facts.get(FORK_APPROVAL)), **review_columns.mark())
-    facts.update(await _approvals(read, repo, number, head))
+    facts.update(await _approvals(read, repo, number, head, apps=_apps(facts)))
     # ADR-1821 section 7: whether only the missing review holds a release
     facts.update(await release_hold.fact(read, repo, number, pull, head, base=base_ref, facts=facts, now=now))
     wording, facts[SUMMARY_BOTH] = await rules["text"].wording(read, repo, number, pull)
@@ -2685,6 +2697,9 @@ class _Pass:
     missing: list[tuple[UUID, int]] = field(default_factory=list)
     """The pull requests whose build failed, kept facts nothing can be decided on (`_unread`) or met a failure that
     passes (`PASSING`): built once more (`agent_hub.pulls.told.again`), since no event would do it."""
+    uncomputed: set[tuple[UUID, int]] = field(default_factory=set)
+    """Those of `missing` whose merge state GitHub still computes (`MERGEABLE_UNREAD`): GitHub sends no event when it
+    has computed it, so they are built again at a steady pace (`told.again` with `steady`, `told.STEADY_S`)."""
     renewals: bool = True
     """Whether renewals take their turns (`_RENEW_TURN`): in the reader's builds not while the guard is slow; the job
     `pulls.ready` always renews."""
@@ -2782,12 +2797,22 @@ def _step(context: Any, job: _Job, *, repaired: bool) -> None:
         coordinator_jobs.step_pull(context, (job.pull.repo_id, job.pull.number))
 
 
+def _note_uncomputed(state: _Pass, key: tuple[UUID, int], built: Built | None) -> None:
+    """A build whose facts say that GitHub still computes the merge state (`MERGEABLE_UNREAD`) asks for steady builds
+    (`_Pass.uncomputed`, `_missed`)."""
+    if built is not None and built.facts.get(MERGEABLE_UNREAD) is True:
+        state.uncomputed.add(key)
+
+
 def _missed(state: _Pass, key: tuple[UUID, int]) -> bool:
-    """Whether the build left facts missing, which are then asked for once more (`agent_hub.pulls.told.again`)."""
+    """Whether the build left facts missing, which are then asked for once more (`agent_hub.pulls.told.again`), at a
+    steady pace while GitHub still computes the merge state (`_Pass.uncomputed`)."""
     if key not in state.missing:
         return False
     state.missing.remove(key)
-    again(key)
+    steady = key in state.uncomputed
+    state.uncomputed.discard(key)
+    again(key, steady=steady)
     return True
 
 
@@ -3280,6 +3305,7 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
     _remember(context, read, job, None if faults else built, asks, finished=finished, used=used)
     if built is None or _unread(built) or not PASSING.isdisjoint(faults):
         state.missing.append((pull.repo_id, pull.number))
+        _note_uncomputed(state, (pull.repo_id, pull.number), built)
     if waited:
         wake(requests.EXECUTE_JOB)  # a live merge request waited for these facts
     state.kept += 1

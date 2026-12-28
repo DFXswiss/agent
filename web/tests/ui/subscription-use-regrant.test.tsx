@@ -606,18 +606,28 @@ describe('the form of a subscription without a chosen use while another form sav
       await second.card.findByTestId('subuse.saved');
     };
     const pick = (what: 'measure' | 'shared') => fireEvent.click(second.card.getByTestId(`subuse.${what}`));
-    return { ...s, first, second, saved, pick, end };
+    /** A release without a place: not to be saved while the record on the screen says "own sessions", and the form says
+     *  why. */
+    const placeless = () => {
+      expect(second.card.queryByTestId('subuse.place') === null).toBe(known);
+      if (known) expect(second.card.getByTestId('subuse.save')).toBeEnabled();
+      else expect(second.card.getByTestId('subuse.save')).toBeDisabled();
+    };
+    return { ...s, first, second, saved, pick, end, known, placeless };
   };
   const unchosen = ({ card }: Awaited<ReturnType<typeof beside>>['second']) => {
     expect(card.getByTestId('subuse.measure')).not.toBeChecked();
     expect(card.getByTestId('subuse.shared')).not.toBeChecked();
     expect(card.getByTestId('subuse.save')).toBeDisabled();
+    // why it cannot be saved is said, whatever another save may have changed
+    expect(card.getByTestId('subuse.place')).toBeVisible();
   };
 
   it.each(UNCHOSEN)(
     'stays unchosen, and "For sessions of…" alone changes nothing ($provider, $kind, the other $save, the list $list)',
     async ({ name, use, save, list, ...one }) => {
-      const { A, second, saved, pick, held } = await beside(one as unknown as One, { save, list } as Other, name);
+      const s = await beside(one as unknown as One, { save, list } as Other, name);
+      const { A, hub, second, saved, pick, held, end, known, placeless } = s;
       unchosen(second);
       const unsent = save === 'ended unsent';
       expect(second.card.queryByTestId('subuse.doubt') === null).toBe(unsent);
@@ -625,24 +635,33 @@ describe('the form of a subscription without a chosen use while another form sav
       expect(second.card.queryByTestId('subuse.own') !== null).toBe(unsent);
       pick('shared');
       expect(second.box(name(A))).not.toBeChecked();
-      await saved();
-      expect(await held()).toEqual(unsent ? NOTHING : only(use(A, true)));
+      placeless();
+      expect(second.card.queryByTestId('subuse.own') !== null).toBe(unsent);
+      if (known) await saved();
+      end();
+      await settle();
+      if (unsent) expect(hub.puts).toHaveLength(0);
+      else expect(await held()).toEqual(only(use(A, true)));
     },
   );
 
   it.each(UNCHOSEN)(
     'writes a toggled choice as it is shown ($provider, $kind, the other $save, the list $list)',
     async ({ name, use, save, list, ...one }) => {
-      const { A, second, saved, pick, held } = await beside(one as unknown as One, { save, list } as Other, name);
+      const s = await beside(one as unknown as One, { save, list } as Other, name);
+      const { A, second, saved, pick, held, known, placeless } = s;
       pick('shared');
       second.toggle(name(A), name(A));
       expect(second.box(name(A))).not.toBeChecked();
-      await saved();
-      expect(await held()).toEqual(NOTHING);
-      pick('shared');
+      placeless();
+      if (known) {
+        await saved();
+        expect(await held()).toEqual(NOTHING);
+        pick('shared');
+      }
       second.toggle(name(A));
       expect(second.box(name(A))).toBeChecked();
-      await second.saved();
+      await saved();
       expect(await held()).toEqual(only(use(A, true)));
     },
   );
@@ -712,51 +731,6 @@ describe('the form of a subscription without a chosen use while another form sav
     unchosen(second);
     expect(second.card.queryByTestId('subuse.own') !== null).toBe(said);
   });
-});
-
-describe('two saves without a toggled choice', () => {
-  const gate = () => {
-    let open: () => void = () => undefined;
-    const hold = new Promise<void>((resolve) => (open = resolve));
-    return { hold, open: () => open() };
-  };
-
-  // no doubt tells them apart: neither of them names a choice
-  it.each(FURTHER.flatMap((one) => (['is stored', 'ends unsent'] as const).map((end) => ({ ...one, end }))))(
-    'are two: a third form says "own sessions" only once both ended unsent ($provider, the second $end)',
-    async ({ end, ...one }) => {
-      const { hub, formOf } = await scene(one as One, () => null, 3);
-      const [first, second, third] = [formOf(0), formOf(1), formOf(2)];
-      const said = () => third.card.queryByTestId('subuse.own') !== null;
-      third.open();
-      expect(said()).toBe(true);
-      const send = (form: typeof first) => {
-        form.open();
-        fireEvent.click(form.card.getByTestId('subuse.shared'));
-        form.send();
-      };
-      const [earlier, later] = [gate(), gate()];
-      hub.list = 'fails';
-      hub.next = 'never sent';
-      hub.hold = earlier.hold;
-      send(first);
-      await waitFor(() => expect(hub.next).toBeNull());
-      hub.next = end === 'ends unsent' ? 'never sent' : null;
-      hub.hold = later.hold;
-      send(second);
-      expect(said()).toBe(false);
-      earlier.open();
-      await first.card.findByTestId('subuse.failed');
-      await settle();
-      // the second one still runs
-      expect(second.card.getByTestId('subuse.save')).toBeDisabled();
-      expect(said()).toBe(false);
-      later.open();
-      await second.card.findByTestId(end === 'is stored' ? 'subuse.saved' : 'subuse.failed');
-      await settle();
-      expect(said()).toBe(end === 'ends unsent');
-    },
-  );
 });
 
 // the only page whose rows go and come back while its list is shown

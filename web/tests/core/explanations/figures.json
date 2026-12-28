@@ -265,6 +265,7 @@
     "subscription-login.status.unverifiable": "error",
     "subscription-login.use.doubt": "state",
     "subscription-login.use.own": "warning",
+    "subscription-login.use.place": "state",
     "subscription-login.use.renewing": "error",
     "subscription-login.use.too-many": "error",
     "subscriptions.empty": "empty",
