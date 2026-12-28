@@ -41,6 +41,78 @@ const east =
   () =>
     -minutes;
 
+describe('every answer the hub gives for a range', () => {
+  /** The hub's answer of a request of the hours (`agent_hub.subscriptions.hours.answer`): first the order it leaves,
+   *  with its figures null, then the hours of the span the request named, every hour, a line per category and provider
+   *  of both providers and the user's use of others. */
+  function hub(prepared: boolean) {
+    const asked: string[] = [];
+    const request = async (_method: string, target: string) => {
+      asked.push(target);
+      const query = new URL(target, 'https://hub.invalid').searchParams;
+      const since = Date.parse(query.get('since')!);
+      const until = Date.parse(query.get('until')!);
+      const head = { since: iso(since), until: iso(until), minute: Number(query.get('minute')) };
+      if (!query.has('order'))
+        return { ...head, hours: null, lines: null, order: { id: 'o'.repeat(22), state: 'waiting' } };
+      const count = Math.ceil((until - since) / HOUR_MS);
+      const tokens = (seed: number) => Array.from({ length: count }, (_, index) => (index * seed) % 7);
+      const lines = [
+        { category: 'workspace', provider: 'claude', tokens: tokens(1) },
+        { category: 'workspace', provider: 'openai', tokens: tokens(2) },
+        { category: 'view', provider: 'claude', tokens: tokens(3) },
+        { category: OTHER, provider: 'openai', tokens: tokens(4) },
+      ];
+      const hours = Array.from({ length: count }, (_, index) => ({
+        start: iso(since + index * HOUR_MS),
+        tokens: lines.reduce((sum, line) => sum + line.tokens[index]!, 0),
+      }));
+      return { ...head, hours, lines, prepared };
+    };
+    return { asked, context: { client: { request } } as never };
+  }
+
+  const ranges = ['1h', '5h', '24h', '7d', '30d', '90d'];
+  // UTC, a zone of half and of three quarters of an hour east, one of half an hour west, and one a whole hour west
+  const zones = [0, 330, 345, -210, -60];
+
+  it.each(ranges.flatMap((range) => zones.flatMap((zone) => [true, false].map((prepared) => [range, zone, prepared]))))(
+    'reads the bars of %s in a zone %i minutes east (prepared %s) without a failure',
+    async (range, zone, prepared) => {
+      vi.useFakeTimers({ now: T });
+      const { asked, context } = hub(prepared as boolean);
+      const read = loadHours(context, historyRange(range as string), T, () => true, east(zone as number));
+      await vi.advanceTimersByTimeAsync(100);
+      const found = await read;
+      const window = hoursWindow(historyRange(range as string), T, zoneMinute(T, east(zone as number)));
+      const count = Math.ceil((window.until - window.since) / HOUR_MS);
+      expect(asked).toEqual([hoursTarget(window), `${hoursTarget(window)}&order=${'o'.repeat(22)}`]);
+      expect(found.hours).toHaveLength(count);
+      expect(found.prepared).toBe(prepared);
+      expect(found.lines.map((line) => hoursLineOf(line.category, line.provider))).toEqual([
+        'workspace:claude',
+        'workspace:openai',
+        'view:claude',
+        'other:openai',
+      ]);
+      const course = ['view:openai', 'workspace:claude'];
+      expect(hoursChart(found, course).series.map((series) => series.metric)).toEqual([
+        'view:openai',
+        'workspace:claude',
+        'workspace:openai',
+        'view:claude',
+        'other:openai',
+      ]);
+    },
+  );
+
+  it('reads an answer without an hour as the empty state', () => {
+    const found = parseHours({ since: iso(T), until: iso(T), minute: 0, hours: [], lines: [], prepared: true });
+    expect(found).toEqual({ hours: [], lines: [], prepared: true });
+    expect(hoursChart(found)).toEqual({ x: [], series: [] });
+  });
+});
+
 describe('the span of the bars', () => {
   it('begins at the hour of the viewer that holds now minus the range and ends now', () => {
     expect(hourStart(T, 0)).toBe(at('2026-12-02T12:00:00.000Z'));

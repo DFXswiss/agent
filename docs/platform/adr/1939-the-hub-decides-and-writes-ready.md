@@ -3,6 +3,8 @@
 Status: Accepted (2026-12-21), work package WP-29b (item RG-01) of [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md).
 Moves the Ready rule of [ADR-1298](1298-no-ready-before-review-1-and-review-2.md) from the runner to the hub; builds on [ADR-538](538-a-runner-is-only-hardware.md), [ADR-820](820-a-device-decides-nothing.md), [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) and [ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md).
 Amended on 2026-12-27 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): a review record the hub carried over to a head is that head's own Review 1 or Review 2 here.
+Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): a person's own Ready in the browser is written by the central executor with the person's GitHub account, and a missing review is a condition the person names.
+The hub's rule and its writer stay as they are for every session and for auto-merge.
 
 - [KONZEPT](../KONZEPT.md): [E-78](../KONZEPT.md#e-78), [E-76](../KONZEPT.md#e-76), [E-80](../KONZEPT.md#e-80)
 - Deviates from DESIGN.md: no

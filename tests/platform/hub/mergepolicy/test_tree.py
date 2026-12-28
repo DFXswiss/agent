@@ -25,6 +25,7 @@ from agent_hub.evaluation import decide
 from agent_hub.mergepolicy import assess, constraints, tree
 from agent_hub.merging.policy import REVIEW_PENDING
 from agent_hub.merging.requests import REASON_TEXTS
+from agent_hub.personacts.outcomes import REFUSALS
 from agent_hub.release import exception, merge_word, review
 from tests.platform.hub.mergepolicy.corpus import HEAD, NOW
 
@@ -198,8 +199,8 @@ def test_what_holds_a_merge_beside_the_rules_opens_its_entry(code: str, changes:
 
 
 @pytest.mark.parametrize("stage", [tree.STAGING, tree.MAIN])
-@pytest.mark.parametrize("reason", sorted(review.FAILURES | {review.UNANSWERED}))
-def test_a_release_whose_github_approval_failed_opens_its_last_attempt(stage: str, reason: str) -> None:
+@pytest.mark.parametrize("reason", sorted(review.FAILURES | REFUSALS | {review.UNANSWERED}))
+def test_a_release_whose_approval_or_own_merge_failed_at_github_opens_its_last_attempt(stage: str, reason: str) -> None:
     found = answer(source(stage, attempt=tree.Attempt(HEAD, "release", "refused", reason, NOW)))
     assert_shape(found)
     assert {node["state"] for node in path_of(found, tree.PLACES[reason])} == {tree.OPEN}

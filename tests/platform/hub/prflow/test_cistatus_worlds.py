@@ -235,7 +235,7 @@ class World:
         row += [False, 70, "invented-org"]
         newest = [start for start in self.starts if (start.number, start.head) == (number, sha)][-1:]
         row += [newest[0].at, newest[0].at, list(newest[0].outcomes)] if newest else [None, None, None]
-        return [*row, *self._entry(sha), bool(newest), False, "no_defect", True, None, None, None, None, None]
+        return [*row, *self._entry(sha), bool(newest), False, None, "no_defect", True, None, None, None, None, None]
 
     def _behind(self, statement: str, params: Mapping[str, Any]) -> list[list[Any]]:
         opened = {pull.head for pull in self.pulls.values() if pull.closed_at is None}

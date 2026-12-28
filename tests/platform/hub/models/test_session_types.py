@@ -37,6 +37,7 @@ from agent_hub.sessions import model_kinds, model_retry, recovery, retry
 from agent_hub.sessions.taskstate import lock_task
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
+    CATALOG,
     DEEPSEEK,
     LATER,
     T0,
@@ -73,6 +74,8 @@ from tests.platform.hub.usage.support import window
 
 CLAUDE_LOGIN = {"agent_program": "claude-code", "provider_family": "claude", "access_kind": "subscription"}
 BOTH = pytest.mark.parametrize("named", [CLAUDE_LOGIN, CODEX_LOGIN], ids=["first", "second"])
+CLAUDE_MODEL = CATALOG["access"]["subscription"]["allowed"][0]
+"""A model of the first program that a subscription runs."""
 
 
 def _window(keys: Keys, **extra: Any) -> Any:
@@ -284,8 +287,13 @@ def test_a_hosted_orchestrator_takes_a_default_of_either_program_and_the_program
     model = ASTRA if second else None
     assert _put(keys, {**named, "model_id": model} if second else named).status_code == 200
     assert _hosted(keys) == (combinations.find(*named.values()), model)
+    # a model of the other program decides the program also against such a default, in both directions
+    # (`pinning.of_model`, ADR-1027 amendment of 2026-12-28)
+    crossed, other = (CLAUDE_MODEL, CLAUDE_LOGIN) if second else (ASTRA, CODEX_LOGIN)
+    assert _hosted(keys, model=crossed) == (combinations.find(*other.values()), crossed)
+    # a model no subscription runs is still refused
     with pytest.raises(HubError) as error:
-        _hosted(keys, model=DEEPSEEK if second else ASTRA)
+        _hosted(keys, model=DEEPSEEK)
     assert (error.value.code, error.value.detail) == ("request_invalid", {"pointers": ["/model_id"]})
 
 

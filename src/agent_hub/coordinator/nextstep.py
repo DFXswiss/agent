@@ -152,6 +152,9 @@ class Live:
     by: str
     id: UUID
     since: datetime | None
+    beside: bool = False
+    """The state still says that a review holds its first job (`Kept.held`), but none that does is left: this is other
+    work on the pull request, not what the machine waits for (`Task.tied`)."""
 
 
 @dataclass(frozen=True)
@@ -380,16 +383,19 @@ def _owners(pull: Pull) -> bool:
 
 
 def _working(live: Live, kept: Kept | None) -> Next:
-    """Somebody works on it: the machine's step where the state is of this head, with the machine's bound of it."""
+    """Somebody works on it: the machine's step where the state is of this head, with the machine's bound of it. While
+    the machine waits for a re-run, with or without a job of the step, it acts again after that wait (`_rerun`), whoever
+    works."""
     if kept is None or kept.step in (machine.START, machine.CLOSED):
         return Next(RUNNING, WORK, live.by, live.id, live.since)
+    rerun = _rerun(kept).until if kept.reason == machine.RERUN_PENDING else None
     if kept.job is not None:
-        return Next(RUNNING, kept.job, live.by, live.id, live.since, _bound(kept))
-    operates = live.by in (OPERATION, TEST_RUN)
-    if kept.reason in WORK_BOUNDS and not (kept.held and operates):  # an operation is no review that runs already
+        until = rerun if kept.reason == machine.RERUN_PENDING else _bound(kept)
+        return Next(RUNNING, kept.job, live.by, live.id, live.since, until)
+    if kept.reason in WORK_BOUNDS and not live.beside:
         return Next(RUNNING, kept.reason, live.by, live.id, live.since, _bound(kept))
     step = WORK if kept.step in machine.STEPS else kept.step
-    return Next(RUNNING, step, live.by, live.id, live.since)
+    return Next(RUNNING, step, live.by, live.id, live.since, rerun)
 
 
 WORK_BOUNDS: Mapping[str | None, timedelta] = {
@@ -802,12 +808,14 @@ class Task:
 
     def tied(self, kept: Kept | None, key: str, lives: Sequence[Work]) -> Live | None:
         """The most telling running work tied to the pull request `key`. While a review holds its first job
-        (`holder`), that one or none: nothing else is what the machine waits for."""
-        here = {key, *([None] if self.alone() else [])}
-        holder = self.holder(kept, key) if kept is not None and kept.held else None
+        (`holder`), that one or none: nothing else is what the machine waits for. Once it ended, until the machine's
+        next pass, other work is `beside` it."""
+        here, held = {key, *([None] if self.alone() else [])}, kept is not None and kept.held
+        holder = self.holder(kept, key) if kept is not None and held else None
         if holder is not None:
             return holder[1] if holder[0] in here else None
-        return next((live for pull, live, _reviewer in lives if pull in here), None)
+        found = next((live for pull, live, _reviewer in lives if pull in here), None)
+        return replace(found, beside=True) if found is not None and held else found
 
     def lives(self) -> list[Work]:
         """The task's running work, each with the pull request the machine ties it to, the most telling first: a test

@@ -13446,6 +13446,10 @@
               "type": "null"
             }
           ]
+        },
+        "own_act": {
+          "type": "boolean",
+          "description": "the merge request is the approving person's own act on GitHub (ADR-3726): their account merges the pull request, or merged it before the approval, so no GitHub approval is waited for; absent from older hubs"
         }
       },
       "required": [
@@ -14347,6 +14351,190 @@
         "last"
       ],
       "additionalProperties": false
+    },
+    "github_right": {
+      "type": "object",
+      "properties": {
+        "account_id": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "role": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "none",
+                "read",
+                "triage",
+                "write",
+                "maintain",
+                "admin"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "read_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "account_unknown",
+                "right_unread"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "account_id",
+        "role",
+        "read_at",
+        "reason"
+      ],
+      "additionalProperties": false,
+      "description": "ADR-3726: the right GitHub gives the caller's connected account in the repository as the hub read it in the background within the last 15 minutes; role null with reason while the hub knows none"
+    },
+    "person_act": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "act": {
+          "type": "string",
+          "enum": [
+            "merge",
+            "ready",
+            "approve",
+            "close",
+            "reopen",
+            "rerun",
+            "dispatch",
+            "rollout"
+          ]
+        },
+        "person_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "head_sha": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "passed_over": {
+          "type": "array",
+          "maxItems": 80,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2112
+          }
+        },
+        "role": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "none",
+                "read",
+                "triage",
+                "write",
+                "maintain",
+                "admin"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "waiting",
+            "done",
+            "failed"
+          ]
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "done",
+                "act_not_connected",
+                "act_no_access",
+                "act_refused",
+                "act_stale",
+                "act_invalid",
+                "act_unclear",
+                "act_unanswered"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "outcome_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "act",
+        "person_id",
+        "head_sha",
+        "passed_over",
+        "role",
+        "created_at",
+        "state",
+        "outcome",
+        "outcome_at"
+      ],
+      "additionalProperties": false,
+      "description": "ADR-3726: one act of a person on GitHub through their own account, with every condition of the platform the person passed over; act_unanswered: no executor answered in time (outcome_at null)"
     }
   }
 }

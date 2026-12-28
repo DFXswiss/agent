@@ -525,10 +525,10 @@ def test_sustained_queued_writers_never_wait_for_the_read_log(
 ) -> None:
     """Four writers keep the lock's queue full for the whole test, each holding it 8 ms, so each waits about 24 ms in
     the queue (Review of #1807: waits above 20 ms in all). Beside them reads come, windows end, regular sweeps run and
-    the final flush of a stop runs: none of it waits for the lock or takes a place in its queue, each piece of work
-    ends at once (measured whole, every retry included - there is none), every statement of it stays far below 100 ms,
-    and the writers' waits stay those of their own queue. Nothing is lost: once the writers stop, one pass appends
-    every waiting row, every count exact."""
+    the final flush of a stop runs beside them, and the writers' waits stay those of their own queue. The time of each
+    piece of work (measured whole, every retry included - there is none) and of its slowest statement is printed and
+    judged by no test (ADR-3753). Nothing is lost: once the writers stop, one pass appends every waiting row, every
+    count exact."""
     measured = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", measured)
     log = ReadLog(hub_pool, window=1.0, monotonic=lambda: time.monotonic() * 20)
@@ -562,8 +562,6 @@ def test_sustained_queued_writers_never_wait_for_the_read_log(
         f" {work['final flush'][0] * 1000:.1f} ms, slowest statement {slowest * 1000:.1f} ms"
     )
     assert queue_wait > 0.020, "the writers' queue was not long enough to prove anything"
-    assert slowest < timing.BUDGET_SECONDS
-    assert max(max(found) for found in work.values()) < timing.BUDGET_SECONDS
     # the writers have stopped: one pass appends everything the read log stored to wait
     readwait.chain_all(hub_pool)
     firsts = [item for item in stored(hub_pool) if item.row.action != "audit.repeat"]

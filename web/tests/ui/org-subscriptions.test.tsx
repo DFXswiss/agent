@@ -194,6 +194,31 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     await waitFor(() => expect(screen.queryByTestId('sublogin.flow')).toBeNull());
   });
 
+  // the plain login keeps nothing of the primary record, also not a mailbox the list on the screen does not name yet
+  it('logs a primary one of the second provider in by its ID after a mailbox save without an answer', async () => {
+    const world = await orgWorld();
+    const { t } = world;
+    const { plain } = await orgPrograms(world);
+    const d = device(t);
+    orgDevices(t, t.device.id, ['program_login']);
+    open(t);
+    await screen.findAllByTestId('orgsubs.row');
+    const request = t.client.request.bind(t.client);
+    t.client.request = async (...sent: Parameters<typeof request>) => {
+      if (sent[1].endsWith(`/subscriptions/${plain}`)) throw new HubError('unavailable', 0);
+      return request(...sent);
+    };
+    fireEvent.click(within(row(plain)).getByTestId('orgsubs.row.mailbox'));
+    for (const [name, value] of Object.entries({ host: 'imap.example.org', user: 'box', password: 'not-real' }))
+      fireEvent.change(await screen.findByTestId(`submailbox.fields.${name}`), { target: { value } });
+    fireEvent.change(screen.getByTestId('submailbox.fields.email'), { target: { value: 'box@example.org' } });
+    fireEvent.click(screen.getByTestId('submailbox.save'));
+    expect(await screen.findByTestId('submailbox.failed')).toHaveAttribute('data-code', 'unavailable');
+    fireEvent.click(within(row(plain)).getByTestId('orgsubs.row.login'));
+    await waitFor(() => expect(d.sent).toHaveLength(1));
+    expect(await d.opened(0)).toMatchObject({ kind: 'openai_subscription', owner: t.org, subscription_id: plain });
+  });
+
   it('logs one without a mailbox in by hand, and a second click closes it again', async () => {
     const { t } = await orgWorld();
     const d = device(t);

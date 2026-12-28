@@ -477,7 +477,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: user (the status of the target: wg:read)
 - Route: `/github/:owner/:repo/pull/:number/release-sign/:org/:wg`
   - Screen: the page a release is approved on: every line of the release text with the approval's one button, and as steps (`?step=`) every open check to confirm (`checks`), every check GitHub requires (`required`) and every approval given (`approvals`), without search and sort (the exception of C4, §12.3c) (§5.6b, ADR-1821); only while the hub has `merge_requests` on
-  - Right: user (the overview and the approvals: wg:read; the approval: a live release grant)
+  - Right: user (the overview and the approvals: wg:read; the approval: a live release grant, or wg:write with the person's own act of ADR-3726)
 - Route: `/github/:owner`
   - Screen: the overview page of a GitHub owner: its maintained repositories with their pull requests, branches, release pull requests, test runs and endpoints (§5.6c, ADR-2895); outside the navigation tree, reached by its address
   - Right: user (every repository: org:member)
@@ -4135,6 +4135,12 @@ Until the setting names a task no run can start, and the page says so.
   A message, an answer, a whiteboard entry or its edit, a new to-do or a working mode the hub refuses because the task is a running review (`409 conflict`, `release_review_running`) is said in a sentence of its own: in the chat, in the input of "Claude Code", at the next step of the situation view, in the editor of the whiteboard, in the form of the to-dos and at the working modes.
 - Test IDs of the release reviews: `release.reviews` (`.org` with `data-org`, `.list`, `.unread` with `.retry`, `.no_base`, `.gate`), `release.reviews.row` (`data-type`, `data-state`), `release.reviews.state`, `release.reviews.findings` (`data-count`), `release.reviews.at`, `release.reviews.head`,
   `release.reviews.task`, `release.reviews.report`, `release.reviews.start` (`data-step`), `release.reviews.failed` (`data-code`, `data-reason`).
+- The person's own act ([ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)): the page offers what the hub says the person's GitHub account may do on this pull request (`GET /v1/orgs/{org}/person-acts`): merge, mark ready, approve, close, reopen, re-run a run or start a workflow.
+  It names every open condition of the platform and of GitHub as the hub lists them, and the person confirms them all before the act is sent; a lock names its reason and offers nothing.
+  After `conditions_changed` the page shows the new list, and nothing was sent to GitHub.
+  The request is sealed to the central executor in the browser; while none is online, nothing is sent and the page says so.
+  The page shows the outcome and, after a lost answer, that the hub's facts will show what came of it.
+  On the page of the release the same act goes beside the approval with the passkey, before the merge or after one made on GitHub (ADR-1821 section 16).
 - A pull request no task of a readable workgroup touched and one the user cannot read show the same sentence, so the page never tells whether an inaccessible workgroup knows it.
 - Readable workgroups without any key of the browser yet are counted in one line ("still being unlocked") and not searched.
 - Each of these lines says a count of one in the singular.
@@ -5007,16 +5013,31 @@ Every form opens below the line and works
 as before; while one is open the actions are away.
 A subscription with an open form stays among the rows of the landing page until the form is closed, also when others come before it meanwhile; the last row without an open form makes way.
 In the full list it stays as well when a read changes its name, its state, its use or its place in the order, and when the person searches, filters or scrolls: only such a row is rendered beside the window (`kept`, §12.4), so the rows in the document stay bounded by the window and the open forms.
-"Name and note" opens with what the record holds now, or with what was just written until the record is read again, and saving writes only the field the person changed there.
-A name that was written stays written when the note could not be saved; the form then compares with that name.
+"Name and note" opens with what the record holds now, or with what was just written until the record is read again.
+Saving writes a field that differs from what its form opened with; a field the person did not touch is never written.
+A field typed back to what its form opened with is written only when an own save of it, sent in this browser, may have changed it since: one that runs or waits, one that ended since the form opened, or one nobody knew the end of when it opened.
+A save that was refused changed nothing and does not count.
+In every other case the field is left out, whatever a newer record says, so what somebody else stored meanwhile stays; the lock of "Save" for an empty name follows the same decision.
+Name and note are one write: both are stored, or neither is.
 A save whose form was closed goes on and changes no form opened after it; the same holds for a mailbox that is stored.
 The saves of one subscription's name and note, use and mailbox run one after the other, so an older one never writes over a later one; while its save runs or waits, a form is locked but for its way out, so nothing typed there is lost with it.
 That order and what failed belong to the subscription and its owner, not to the row on the screen (`ui/subscriptions/writes.ts`): both hold when a search, a filter or another page took the row away meanwhile, until the browser is locked.
-Only that is kept: once no row shows the subscription, none of its saves runs or waits and none has failed, nothing of it is left.
+Only that is kept: once no row shows the subscription, none of its saves runs or waits and none has failed, nothing of it is left but, while a list of its owner is shown, what its last write left.
 Once the keys change nothing at all is left: the save that runs is aborted and the ones that wait end with it, at once.
 An opened subscription is never kept beside the list it stands in.
-A save that is not done within 45 s, the time after which the client counts the hub's connection as gone, is aborted and has failed as "unavailable", so it never holds the later ones back; the hub may have stored it all the same, so the list is read again and the next save reads the record anew.
-A logout and a removal have the same time, and the list is read again after it as well.
+A save that is not done within 45 s, the time after which the client counts the hub's connection as gone, is aborted and has failed as "unavailable", so it never holds the later ones back; the hub may have stored it all the same, and the next save reads the record anew.
+A save that was given up changes nothing any more, however late its answer is checked: no name or note the form opens with, no open form and no message.
+A logout and a removal have the same time.
+After every write that was done, and after every one that ended without an answer that verifies (given up, or the connection was dropped), the lists that are shown and hold the subscriptions of its owner are read again, also when no row shows the subscription any more; a list that is gone is neither read nor kept.
+A record says something about a write only when its read was started after that write had ended (`core/subscriptions/order.ts`): the list read after a write can hang or fail, and the row then still shows the record of before; the refresh of the page every minute is such a later read as well.
+Until such a record is there, the forms start from what the last write left and the message of a write that failed stays, also when no row showed the subscription as it failed.
+A write that got no answer but whose name, note or logout such a record holds is no failure: nothing says that it failed, and after a logout the row says where to revoke the token; the name and the note are judged each by itself, and only the one that is not stored is named.
+A name or note whose save got no answer is written again when it is typed back in the same form, or in one opened before a record says what the hub holds.
+What a save has to write is decided once, when it is sent, from what its form opened with and the own saves since.
+At its turn it leaves nothing out and reads no row, because the row it was sent from may be gone or show an older record than another one.
+An organization's primary subscription of the second provider logs in without its ID, which keeps nothing of its record, only when it surely has no name, no note and no mailbox: while a save of one of them runs, waits or got no answer, it logs in by its ID.
+A save with nothing to write closes its form, sends nothing and leaves the messages of what failed before.
+A choice of the form "Use" whose save got no answer is written as the form shows it, so a release that was stored without an answer is withdrawn when the person takes it back; when several saves of the use got none, this holds for the choices of all of them.
 A save that still waits when the browser is locked or unlocked with other keys is not sent.
 After a save that failed, the focus is where it was when the save was sent.
 A failure names what was not done, of a save the name and the note that are not stored, because it can appear below a form opened after it.
@@ -6226,10 +6247,10 @@ The long-task monitor
   Until the implementation of ADR-3757, from 861 px that timeline still opens in its cell with a least width of 18 rem (288 px, `inCell` of `OpenJobMemory`); that is open work of ADR-3757 point 11, never a placement the rule allows.
   `web/tests/ui/charts-span-their-card.test.ts` reads the text of `web/src` and fails on uPlot or a part of the shared chart imported outside `web/src/ui/charts` (also lazily and with `.tsx`) and on another chart library anywhere.
   Outside the shared charts it fails on a polyline, a polygon, `points={…}`, a `<rect>` sized from values, a `Path2D`, a 2D canvas and the commands of an SVG path built from values (the forms of ADR-3670 point 11).
-  From the parsed tree of each file, with every value it may have (a constant of its own scope, both sides of a condition, every object or class string it may be, also returned by an arrow function constant of the file; an expression it cannot judge so is reported),
+  From the parsed tree of each file, with every value it may have (an expression it cannot judge so is reported),
   it also fails on a `<Chart>` or `<LineChart>` given a lower `height` than above or standing in an element of the same file with a fixed width or a maximum width below 18 rem in one of its class strings or its styles (ADR-3670 point 13);
   `w-0` beside `flex-1`, `grow` or `flex-grow` of the same variant in the same class string fills the rest of its line and passes.
-  These lists of what it fails on are complete and exact; every other form is for the review, among them a relative path command alone in its template, bars of `<div>`s sized in a style, a path built by a helper of another name and the caller's forms ADR-3670 point 13 names (a wrapper in another component, a computed key, a `function` declaration …);
+  ADR-3670 points 11 and 13 hold the complete lists of what it fails on; every other form is for the review, among them a relative path command alone in its template, bars of `<div>`s sized in a style and a path built by a helper of another name;
   the two arrows of the timeline screen are accepted by their exact code, not by their file.
 - Every chart fills the full width ([ADR-3757](../adr/3757-every-chart-fills-the-full-width.md), CONTRIBUTING.md "Every chart fills the full width").
   At every viewport width every chart (every use of the shared `Chart` or `LineChart`, every component that renders one, and anything else that draws a series of values) fills the full width of its content area: the content box of the page's content column, or of the innermost container it stands in that itself spans the full width up to the content column.
@@ -6910,6 +6931,7 @@ The backlog and the sprints are the hub's (`core/work/sprints.ts`, [03-api.md](0
 Initial JS ≤ 300 KiB gzip (route-level code splitting: every screen except sign-in, the start redirect and not-found,
 the terminal, charts and Markdown load lazily); time to interactive ≤ 3 s on a mid-range phone profile (Playwright CPU throttling ×4,
 "Fast 3G"); measured in the E2E suite (median of three loads, no tolerance).
+The E2E suite reports a time over that budget and fails no test on it ([ADR-3753](../adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)).
 
 The build enforces a tighter guard than the ceiling: `INITIAL_JS_BUDGET` in `web/build/budget.ts` is the measured first
 load plus 10 % (HOT-16: 199.3 KiB measured, guard 219 KiB), raised to 220 KiB by KOR-57: every client verifies the
@@ -7021,7 +7043,8 @@ The first screen measured 2620 to 2661 ms against 2868 to 2875 ms for develop ee
 ### 12.2a Page budget: 100 ms
 
 Owner order of 2026-12-14: "alle seiten auf agent sollen innert 100 ms geladen werden".
-The budget has three parts; a page held to it that exceeds a bound fails its check.
+The budget has three parts.
+A page held to it is measured against each bound, and a time over one is reported and fails no test ([ADR-3753](../adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)).
 
 1. **In-app visit.**
    The person is signed in and opens a page inside the app (a link, back or forward).
@@ -7044,10 +7067,11 @@ The volume gate (`web/e2e/volume/page-budget.ts`) holds the pages of `HELD`, eac
 The id is a route (`route:/community`) or, for a page whose tabs are measured one by one, a tab (`tab:details`, the tab "Details" of the task page); the visit opens the path the spec measured, the tab's included.
 After that measurement it opens the page a second time inside the app: from `/settings` (or `/notifications` for a page of the settings) through the app's router, as a link or back and forward do.
 It times the visit in the page, to the frame, until the selector is visible, and reads the hub's time of every API request that started and ended within it from `Server-Timing`.
-A held page fails when the visit took longer than its bound or a request took longer than 50 ms at the hub, both scaled by the calibrated slowdown of the test device like every time bound of the gate (`speed.ts`).
+A visit that took longer than its bound, and a request that took longer than 50 ms at the hub, both scaled by the calibrated slowdown of the test device like every time bound of the gate (`speed.ts`), are reported and fail no test ([ADR-3753](../adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)).
 Each visit is printed (`PAGE-BUDGET <project> <page>: in-app <ms> ms (bound <ms>), hub [...]`).
+A time over its bound is also printed as `TIME-OVER-BOUND …` and attached to its test as the annotation `time over bound` (`web/e2e/helpers/time-report.ts`).
 A page enters `HELD` with the pull request that brings it under the bound, with its numbers before and after; the pages not yet held are measured with the same visit by that pull request.
-A held page reads what it shows at the visit: a visit that reads nothing from the hub, and a request whose answer names no hub time, fail the check, so the hub's bound is never passed blindly.
+A held page reads what it shows at the visit: a visit that reads nothing from the hub, and a request whose answer names no hub time, fail the check, so the hub's time is never measured blindly.
 `/community` is held: a visit of its running client reads `GET /v1/community` and the newest page of messages again, side by side, and the check waits for `data-read` of the screen, set once that read is back (`14-community.md` §6).
 The full list of a task's children (`route:/o/:org/t/:task/children`) is held with work management on (WM-08): each visit reads the children by rank again, and the check waits for a child of the list.
 The list of topics, its full list and the shell of a topic (`route:/o/:org/topics`, `route:/o/:org/topics/all`, `route:/o/:org/topics/:topic`) are held with work management on (WM-18): each visit reads the topics and their key prefixes again, side by side, and the check waits for the page's mark `data-read` and a topic (§12.1a).

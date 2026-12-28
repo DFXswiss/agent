@@ -77,8 +77,13 @@ REFUSAL_PARTS = (
     "model is not available",
     "not available for your plan",
     "permission denied on resource project",
+    "model is not supported when using",
+    "model requires a newer version of",
 )
-"""Parts of a provider's error message (lower case) that say the access does not cover the requested model."""
+"""Parts of a provider's error message (lower case) that say the access does not cover the requested model; the last
+two are the subscription endpoint's answers for a model the provider retired for its own sign-in and for one that needs
+a newer version of the program than the pinned one, as the guest's direct path reads them
+(``agent_guest.responses_usage.REFUSAL_PARTS``)."""
 UPSTREAM_OPENAI = "MODEL_UPSTREAM_OPENAI"
 UPSTREAM_OPENAI_SUBSCRIPTION = "MODEL_UPSTREAM_OPENAI_SUBSCRIPTION"
 OWN_UPSTREAMS = {UPSTREAM_OPENAI: "api_key", UPSTREAM_OPENAI_SUBSCRIPTION: "subscription"}
@@ -107,9 +112,13 @@ def _json(body: bytes) -> object:
 
 
 def _message(body: bytes) -> str | None:
+    """The message of an error answer: ``error.message``, else a top-level ``detail`` text (the subscription
+    endpoint's form)."""
     data = _json(body)
     error = data.get("error") if isinstance(data, dict) else None
     message = error.get("message") if isinstance(error, dict) else None
+    if not isinstance(message, str) and isinstance(data, dict):
+        message = data.get("detail")
     return message if isinstance(message, str) else None
 
 

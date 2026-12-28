@@ -12,23 +12,23 @@
 //   it names the records it was not compared with (`NotCompared`).
 // - A subscription whose first measurement has no outcome yet (ADR-1892 section 6d) and one without an address (section
 //   6e, `entryFrom`) is in no list.
-// - `renameManaged`, `noteManaged`, `mailboxManaged` and `logoutManaged` change an own subscription and an organization's
-//   of either provider alike (`changeSubscription` of `credentials/subscriptions.ts`).
+// - `labelManaged`, `mailboxManaged` and `logoutManaged` change an own subscription and an organization's of either
+//   provider alike (`changeSubscription` of `credentials/subscriptions.ts`).
 import { orgKeys } from '../credentials/orgkeys';
 import {
   changeSubscription,
   emailOf,
   entryFrom,
+  type Labels,
+  labelSubscription,
   listedProvider,
   loggedOut,
   logoutSubscription,
   type Mailbox,
   type Meta,
-  noteSubscription,
   openSubscription,
   type Program,
   removeSubscription,
-  renameSubscription,
   REVOKE_URL,
   setSubscriptionMailbox,
   type Subscription,
@@ -117,8 +117,9 @@ export function orgRows(body: Record<string, unknown>): OrgRow[] {
   );
 }
 
-/** The organization's subscriptions of both providers as its admin manages them (module comment). */
-export async function loadOrgManaged(context: RequestsContext, org: string): Promise<OrgManaged> {
+/** The organization's subscriptions of both providers as its admin manages them (module comment); `readAt`: when this
+ *  read was started (`Subscription.readAt`). */
+export async function loadOrgManaged(context: RequestsContext, org: string, readAt?: number): Promise<OrgManaged> {
   const body = await orgList(context, org);
   if (!isRecord(body) || !Array.isArray(body.subscriptions) || typeof body.rotation_due !== 'boolean')
     throw new HubError('unavailable', 200);
@@ -143,7 +144,7 @@ export async function loadOrgManaged(context: RequestsContext, org: string): Pro
       const own = emailOf(provider, opened);
       if (own !== null) accounts.push({ provider, title: accountTitle(own, item.name), account });
     }
-    items.push({ ...item, owned: { org, sameAs } });
+    items.push({ ...item, owned: { org, sameAs }, ...(readAt !== undefined && { readAt }) });
   }
   return { org, items, rotationDue: body.rotation_due };
 }
@@ -153,12 +154,9 @@ export async function loadOrgManaged(context: RequestsContext, org: string): Pro
 /** A subscription of the page: an own one, or one of an organization (`owned`), of either provider. */
 export type Managed = Pick<Subscription, 'id' | 'owned'>;
 
-export const renameManaged = (context: RequestsContext, item: Managed, name: string): Promise<void> =>
-  renameSubscription(context, item.id, name, item.owned?.org);
-
-/** Sets the note, or removes it for an empty text. */
-export const noteManaged = (context: RequestsContext, item: Managed, note: string): Promise<void> =>
-  noteSubscription(context, item.id, note, item.owned?.org);
+/** Writes the name, the note (removed for an empty text) or both at once. */
+export const labelManaged = (context: RequestsContext, item: Managed, labels: Partial<Labels>): Promise<void> =>
+  labelSubscription(context, item.id, labels, item.owned?.org);
 
 /** Sets the own mailbox, or removes it (`null`). */
 export function mailboxManaged(context: RequestsContext, item: Managed, mailbox: Mailbox | null): Promise<void> {

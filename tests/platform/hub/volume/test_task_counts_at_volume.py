@@ -10,8 +10,8 @@ and a task key for every task with a topic - the side tables the counters' and t
 test process (`kept.run` until the workgroup is `ready`), timed per pass and per step, with task writes and reads of the
 kept counts beside it (`_Waits`); then `FOLDED` tasks change their person, topic and owner at once and the job folds
 them, each step timed, and the drift check runs; then the job starts the counts again with every kept table filled
-and counts the workgroup anew (`_rebuild`, Review 1 of #2239), each step timed. Every step stays within `STEP_MS`,
-asserted: one step is one
+and counts the workgroup anew (`_rebuild`, Review 1 of #2239), each step timed. Every step over `STEP_MS` is
+reported, and no time fails the test (ADR-3753, `judge` of `test_fields_subtasks_at_volume.py`): one step is one
 transaction, so this is also the longest time the job holds its row locks; no request statement waits for them (the
 kept counts are read without a lock, and only the job writes them), which `_Waits` shows as the longest lock wait.
 
@@ -21,13 +21,14 @@ the hub's own figures (`agent_hub.http.timing`). With the jobs of the served hub
 worker thread while a burst of jobs holds them all (inventory M-PR2196: 155.6 ms of a 170.5 ms request); that wait is
 the job runner's, not the counters', and not part of this test.
 
-**The cells**, each `FIRST` requests on the fresh hub and then `WARM` warm ones, asserted: the counters without a
+**The cells**, each `FIRST` requests on the fresh hub and then `WARM` warm ones, every request and statement over
+100 ms reported (a failure of the hub's measurement fails the test): the counters without a
 filter, with `work_state=done`, with `state=closed&urgency=high`, with `tz=Europe/Zurich`, `GET /v1/me/tasks/counts`,
 the status route, and (part 2, inventory V67) with `assignee=<person>`, `assignee=none`, `topic=<topic>`,
 `mine=1`, `people=1`, `people=1&status=todo`, `people=1` with the `members` of a page of a table, and
 `GET /v1/me/tasks/counts` with `mine=1` and with `people=1`. Then
 the known limit of a long transaction (`_pinned`): the status route and the drift check while `PINNED` tasks stay
-marked, asserted the same way. No cell reads every task: the present read (a query, a group, two of `assignee`,
+marked, measured the same way. No cell reads every task: the present read (a query, a group, two of `assignee`,
 `topic`, `mine` and `people`) is the violation V67 (a counter request past `READ_PENDING_MAX` marked tasks answers
 `counting` instead, the third test), which
 the statement budget of the suite counts in every test (`tests/platform/hub/statement_budget.py`); their figures are
@@ -69,7 +70,14 @@ from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks import query_cost_scene as large
 from tests.platform.hub.tasks.conftest import desk, fresh_state, published, world
 from tests.platform.hub.tasks.support import Desk
-from tests.platform.hub.volume.test_fields_subtasks_at_volume import FIRST, SESSION_REQUESTS, Cell, quiet_whole, served
+from tests.platform.hub.volume.test_fields_subtasks_at_volume import (
+    FIRST,
+    SESSION_REQUESTS,
+    Cell,
+    judge,
+    quiet_whole,
+    served,
+)
 
 __all__ = ["desk", "fresh_state", "published", "world"]
 
@@ -170,7 +178,8 @@ def _people(database: HubDatabase, desk: Desk) -> None:
 
 
 STEP_MS = 100.0
-"""The bound of one step of the job: one transaction, so also the longest time it holds its row locks."""
+"""The bound of one step of the job (one transaction, so also the longest time it holds its row locks) that the report
+names the steps over; it fails nothing (ADR-3753)."""
 FOLDED = 1000
 """The tasks written at once for the timed fold steps (`_fold`)."""
 
@@ -363,7 +372,7 @@ def _pinned(desk: Desk, database: HubDatabase, client: httpx.Client, monkeypatch
     round cannot end past it, so the tasks written meanwhile stay marked. With more than `READ_PENDING_MAX` of them a
     counter request answers `counting`, not the present read (the third test measures it); the status
     route counts them up to its bound; the drift check of a due workgroup gives up and is tried again on the next pass.
-    The status route's cell, asserted with the others."""
+    The status route's cell, reported with the others."""
     context = desk.hub.app.state.hub
     with psycopg.connect(database.writer_url) as holder:
         holder.execute("SELECT pg_current_xact_id()")  # a transaction with a number, left open
@@ -457,9 +466,7 @@ def test_the_kept_counters_answer_within_100_ms(
         pinned = _pinned(desk, migrated_db, client, monkeypatch)
         print(pinned.line(), flush=True)
         found.append(pinned)
-    broken = [cell.line() for cell in found if cell.broken]
-    assert not broken, "requests or statements over 100 ms:\n" + "\n".join(broken)
-    assert not slow_steps, f"steps of the job over {STEP_MS:.0f} ms: {slow_steps}"
+    judge(found, [f"steps of the job over {STEP_MS:.0f} ms: {slow_steps}"] if slow_steps else [])
 
 
 COUNTING_CELLS = (
@@ -517,7 +524,8 @@ def test_the_counters_answer_counting_within_100_ms_while_the_kept_counts_cannot
     kept counts cannot answer them exactly - before the job's first pass (`building`), and while a long transaction
     holds the watermark back and `MARKED` tasks stay marked (`marked`). Each answers `counting` and no figure, and
     reads no task (the present read of the scene took up to 185.1 ms, V67). Then, the job having folded them, the
-    finding 3 cell: `mine=1` of a reader with `AGENTS` agents. Every request and statement within 100 ms, asserted."""
+    finding 3 cell: `mine=1` of a reader with `AGENTS` agents. Every request and statement over 100 ms is reported,
+    never a failure (ADR-3753)."""
     monkeypatch.setitem(limits.PER_MINUTE, "session", SESSION_REQUESTS)
     _scene(desk, migrated_db)
     context = desk.hub.app.state.hub
@@ -560,8 +568,7 @@ def test_the_counters_answer_counting_within_100_ms_while_the_kept_counts_cannot
             cell = _measure(client, path, route, warm=WARM_FIGURES, monkeypatch=monkeypatch, name=name)
             print(cell.line(), flush=True)
             found.append(cell)
-    broken = [cell.line() for cell in found if cell.broken]
-    assert not broken, "requests or statements over 100 ms:\n" + "\n".join(broken)
+    judge(found)
 
 
 def _spread(database: HubDatabase, desk: Desk) -> list[str]:
@@ -659,7 +666,8 @@ def test_the_status_route_answers_within_100_ms_over_many_workgroups(
     `catch_rounds` among its columns - measured through the served hub for a reader of `kept.WORKGROUPS_MAX`
     workgroups (`_spread`), while the scene's workgroup counts again and has ended `CATCH_ROUNDS` rounds of its
     catch-up without `ready` and more of its tasks are marked than the route counts (`_catching`); and for the writer
-    of the scene's workgroups. Every request and statement within 100 ms, asserted, and the answer is that state."""
+    of the scene's workgroups. The answer is that state, asserted; every request and statement over 100 ms is
+    reported, never a failure (ADR-3753)."""
     monkeypatch.setitem(limits.PER_MINUTE, "session", SESSION_REQUESTS)
     _scene(desk, migrated_db, spread=True)
     steps = _timed_steps(monkeypatch)
@@ -695,5 +703,4 @@ def test_the_status_route_answers_within_100_ms_over_many_workgroups(
                 cell = _measure(client, path, STATUS, warm=WARM, monkeypatch=monkeypatch, name=name)
             print(cell.line(), flush=True)
             found.append(cell)
-    broken = [cell.line() for cell in found if cell.broken]
-    assert not broken, "requests or statements over 100 ms:\n" + "\n".join(broken)
+    judge(found)

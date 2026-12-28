@@ -1,0 +1,12 @@
+{
+  "act": "dispatch",
+  "repo": "dfxswiss/services",
+  "number": null,
+  "base": null,
+  "head_sha": null,
+  "method": null,
+  "run_id": null,
+  "workflow": "ci.yaml",
+  "branch": "feature",
+  "approval": null
+}
