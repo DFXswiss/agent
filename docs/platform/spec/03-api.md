@@ -5948,6 +5948,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     a runner sends the items and fields of ADR-081 only to a hub whose state carries `model_fallback.api >= 1` and the cause `renewed` of `session.model_switched` (HOT-26) only with `model_fallback.api >= 2` and the cause `github_quota` of `session_wait` (HOT-52) only with `model_fallback.api >= 3` and its cause `model_retry` (FIX-02 amendment 2026-12-11) only with `model_fallback.api >= 4`;
     a runner sends `record_version` of a `401`, `403` or `402` in `access_observation` (ADR-818 §6 amendment 2026-12-14) only with `model_fallback.api >= 5`;
     `quota_poll_owners` = subscription owners whose quota this device polls (the eligible online device with the newest runner, among equals the one with the smallest ID; among the central executors that take the measurement only, for every owner one of them is eligible for, §4.16a, ADR-538 step P2).
+    Among these candidates the one with the fewest of the owner's records it could not open in the last hour comes first (`quota.unopened` below, ADR-1027).
     After a local store wipe the runner continues its outbox at `last_origin_seq + 1` and never re-delivers the prompts in `delivered_prompt_event_ids`.
     `resume_from` and `context` only on main sessions (§4.6.3).
     `task_closed: true` while the session's task is closed (KOR-43: the runner deletes the task's work VMs at once).
@@ -5992,6 +5993,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `subscriptions.usage_unknown` (ADR-103 §1) is the constant true, sent by every hub that accepts `usage.subscription_unknown`; absent from an older hub.
     `subscriptions.primary_renewal` is the constant true, sent by every hub that accepts the renewal of a person's `claude_subscription` without a request (`renewal: true` of `PUT /v1/device/credentials/{owner}/claude_subscription` below); absent from an older hub, and a runner then renews no such login.
     A runner renews it only as a central executor (05-runner.md §10.6a).
+    `subscriptions.renewal_claims` is the constant true, sent by every hub that serves `POST /v1/device/renewal-claims` and takes `quota.unopened`; absent from an older hub, and a runner then reads this state anew right before a renewal and renews only while the answer names it.
     `subscriptions.admin_private` (ADR-1907) is the constant true, named only while the switch `admin_private_accesses` is on.
     While it is named, the runner and the central relay admit an order of a session of an admin's private organization on a subscription the row releases for an organization its owner is an active admin of in their verified logs, while the sealed use allows that organization (`agent_runner.model.hosted.admin_orgs`).
     Absent (the switch off, or an older hub), they check as before.
@@ -6212,6 +6214,14 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - A login never creates a removed record again, of either program and also when it was open at the removal: `403 forbidden`.
   - A further `openai_subscription` record of an organization or of a person is written by the same rules (ADR-1882 as amended on 2026-12-24 and 2026-12-27): while answering a `program.login` whose `slot` is its ID, or without a request as a re-seal or renewal.
     Only the login creates one, once per request, an organization's while the switch `org_program_subscriptions` is on, else `403 forbidden`; while `multi_agent` is off every such write is `403 forbidden`.
+  - A device that claimed a renewal of the record in the last 7 days writes it whatever the election says by then (`renewal.may_renew`, rule 5; the same for `PUT /v1/device/credentials/{owner}/{kind}`).
+- Endpoint: `POST /v1/device/renewal-claims`
+  - Right: device eligible for the owner's CK (else `403 forbidden`)
+  - Request → Response: `{owner_id,subscription_id,version}` → `{claimed}`: the device claims the renewal of a stored subscription login of either agent program, primary or further, right before it asks the provider (ADR-092 §2, `agent_hub.credentials.claims`).
+    `claimed: true` only for the device `quota_poll_owners` names, on exactly the stored version, while no other device holds a claim of the last 15 minutes on the record; the same device may claim again.
+    `claimed: false` changes nothing, and the device asks the provider for nothing.
+    No release: a claim ends by its time.
+    Audit: the generic row of the request
 - Endpoint: `GET /v1/device/requests/{id}` / `POST /v1/device/requests/{id}/responses`
   - Right: device addressed
   - Request → Response: → envelope / `{envelope,outcome?}` → `{}`; `outcome` only with the final response to a `github.release_review` (§4.10), `400 request_invalid` at `/outcome` otherwise

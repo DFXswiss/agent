@@ -6,6 +6,9 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   the registration ceremony; the recovery itself is audited when that registration finishes, `auth.recovery finish`),
   and `POST /v1/vnc/{request}/passes` (a pass to one screen, valid for one minute and one use; its use is audited as
   `vnc.connect` and `vnc.close`, ADR-106 section 3a);
+* it takes a short-lived claim: `POST /v1/device/renewal-claims`, a device's word before it renews a subscription login
+  at the provider, good for 15 minutes and asked for about once per renewal (ADR-092 section 2); the renewal itself is a
+  new version of the record and writes `credential.put`;
 * it carries data whose own records are their trace: `POST /v1/device/outbox` (telemetry items - usage, metrics,
   quotas, VM states - stored with the outbox receipt; events, transitions and audit items write their own rows) and
   `POST /v1/device/requests/{id}/responses` (encrypted response parts; the state changes write `device_request.*`), and
@@ -107,6 +110,7 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/recovery/finish"),
         ("POST", "/v1/vnc/{request}/passes"),
         ("POST", "/v1/device/outbox"),
+        ("POST", "/v1/device/renewal-claims"),
         ("POST", "/v1/device/work-start"),
         ("POST", "/v1/device/launcher/report"),
         ("POST", "/v1/device/work-placements/report"),

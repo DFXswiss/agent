@@ -4078,6 +4078,9 @@ An entry under `models` opens no access: the second program's models are listed 
   until the hub confirmed it, the record is gone (after `403` or `404` the owner's list does not name it;
   the hub answers a write with `403` and a read by ID with `404` also to a device that lost the owner's key, so without a list the row stays) or a newer login replaced it (after a `version_conflict` the
   current record decides: still the replaced refresh token, or marked `relogin` → merged into it; else dropped).
+  Right before the request the device claims the renewal at the hub (`quota/claims.py`, `POST /v1/device/renewal-claims`, 03-api.md §6.1), for the version it opened; the second program's renewer does the same, for primary and further records alike.
+  It asks the provider only within 60 s of a granted claim; without one it reports nothing of the login and tries again after 60 s (log `runner.renewal renewal_not_claimed`).
+  Towards a hub without `subscriptions.renewal_claims` it reads its device state anew instead and renews only while that answer names it for the owner.
   `invalid_grant` → the next version without `token` and `refresh_token`, with `relogin: "renewal_refused"` (only
   while the same record still holds the refused refresh token); any other failure → again after 60 s. Rows of owners the
   device no longer measures are still written (the hub accepts the device that wrote the stored version) - unless
@@ -4112,6 +4115,9 @@ An entry under `models` opens no access: the second program's models are listed 
   the hub keeps them with the record and decides from them under the record's own access keys (03-api.md §6.1); while its feature `multi_agent` is off it drops them like an item it ignores.
   After a `401` the login is renewed once before the refusal counts (§10.6a).
   After a `429` of a session on such a subscription, a person's own or an organization's, its record is read at once (`quota/after_limit.py`, `key_of`).
+- A record of either program the elected device cannot open is tried again with its rounds (`quota/unopened.py`).
+  When it still does not open 300 s after its first failure, the device reports it once per hour towards a hub with `subscriptions.renewal_claims`: `quota {owner_id, subscription_id, unopened: <version>, fetched_at}`, no reading.
+  The hub then elects a candidate that opens it (03-api.md §6.1, ADR-1027); the failures are forgotten when the record opens or has a new version.
   The hub refuses an item of either program from a device it did not elect with `403 forbidden` and keeps nothing of it (03-api.md §6.1).
 - A login is measured at once (`quota/after_login.py`; amendment of 2026-12-27 of ADR-1882): when the owner's records were read again on the hub's change notice, and when this device stored a login itself, one round of the task `quota` runs without waiting for the next tick, for both programs.
   A central executor whose last desired state does not name it for the owner yet - the first subscription of an owner - fetches the state first; a device the hub does not name reads nothing.
@@ -4354,6 +4360,7 @@ what the runner does: it carries the order out and reports facts.
   after its own `429` (`max(Retry-After, 300 s)`) and none for a record whose token the endpoint refused; a read
   the endpoint did not answer is asked for again every 60 s until it answered, a request of the access succeeded or
   900 s passed since the `429` (log `runner.quota read_after_limit key=…`).
+  The access is the subscription that served that very request (`model.served.of_request`, ADR-103 §1), for either program: a late answer of a request from before a change of the subscription hastens or ends no read of the one the session runs on by now, and a request whose subscription is not known changes nothing.
   The gateway's own `429` of the daily budget (`gateway_refusal`) is no limit of the provider and brings no read forward.
 - **Wait.**
   An order with `wait {until, dfx_choice}`: a new main session starts on the access the order names and is

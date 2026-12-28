@@ -396,6 +396,8 @@ subscription_use: credentials | credential_id:uuid owner_id:uuid pool:flag orgs:
 subscription_account: credentials | credential_id:uuid owner_id:uuid account_ref:code seen_at:time source:code
 subscription_need: metrics | credential_id:uuid owner_id:uuid cause:code blocker:code since:time fetched_at:time
   device_id:uuid
+renewal_claim: credentials | credential_id:uuid device_id:uuid version:number claimed_at:time
+quota_unopened: metrics | credential_id:uuid device_id:uuid version:number failed_at:time
 mailbox_use: credentials | credential_id:uuid owner_id:uuid wgs:json set_at:time
 personal_rules_use: credentials | credential_id:uuid owner_id:uuid wg_id:uuid set_at:time
 telegram_bot_use: credentials | id:uuid credential_id:uuid owner_id:uuid bot_id:number state:code refused:number

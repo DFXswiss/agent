@@ -112,6 +112,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "duplicates": duplicates,
         "usage_unknown": True,
         "primary_renewal": True,
+        "renewal_claims": True,
     }
     if request.config.features.enabled(ADMIN_PRIVATE_ACCESSES):
         # named only while the switch is on: while it is off the section is the former one (ADR-1907)

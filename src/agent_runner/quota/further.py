@@ -69,7 +69,7 @@ from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.login import unattended
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import account, need, refusals, renewal
+from agent_runner.quota import account, need, refusals, renewal, unopened
 from agent_runner.quota.parsers import UsageInvalid, windows_snapshot
 from agent_runner.quota.reader import ClientFactory, default_client
 from agent_runner.quota.subscription import (
@@ -182,7 +182,7 @@ class FurtherPoller:
     def renewals(self) -> renewal.Renewer:
         if self.renewer is None:
             self.renewer = renewal.Renewer(context=self.context)
-        self.renewer.client = self.client
+        self.renewer.client, self.renewer.desired = self.client, self.desired
         return self.renewer
 
     async def renew_due(self, item: subscriptions.Subscription, now: float, *, force: bool = False) -> bool:
@@ -408,7 +408,7 @@ class FurtherPoller:
                 return
         await self.poll(item, state, now)
 
-    async def _token(self, item: subscriptions.Subscription) -> str | None:
+    async def _token(self, item: subscriptions.Subscription, now: float) -> str | None:
         """The record's token, None without one; the version counts as measured once the record opened (a new version
         that does not open yet, e.g. its key not synced, is tried again at the next tick and logged once)."""
         try:
@@ -418,7 +418,11 @@ class FurtherPoller:
             if self.unopened.get(item.id) != item.version:
                 self.line(f"subscription_unusable id={item.id} reason={exc.reason}")
             self.unopened[item.id] = item.version
+            await unopened.failed(
+                self.context, self.desired, owner=item.owner, record_id=item.id, version=item.version, now=now
+            )
             return None
+        unopened.opened(self.context, item.id)
         self.polled[item.id] = item.version
         if not isinstance(token, str) or not token:
             self.over(item)  # settled: a record without token is not read
@@ -452,7 +456,7 @@ class FurtherPoller:
         state.unavailable_version = None
         if self.polled.get(item.id) != item.version:
             self.early[item.id] = (item.version, 0)  # the early reading of a new version (module docstring)
-        token = await self._token(item)
+        token = await self._token(item, now)
         if token is None:
             return
         headers = {"Authorization": f"Bearer {token}", "anthropic-beta": OAUTH_BETA, "Accept": "application/json"}

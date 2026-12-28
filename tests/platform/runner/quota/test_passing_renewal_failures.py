@@ -119,6 +119,8 @@ class Scene:
     """This device is a central executor."""
     named: bool = True
     """The hub names this device for the owner in `quota_poll_owners`."""
+    claims: bool = False
+    """The hub gives the claims of the renewals and takes the records a device could not open."""
     first: SubscriptionPoller = field(init=False)
     further: FurtherPoller = field(init=False)
     renewing: program_renewal.ProgramRenewer = field(init=False)
@@ -168,7 +170,9 @@ class Scene:
             await subscriptions.fetch(self.env.context, self.id, self.record_kind)
 
     async def tick(self, at: float) -> None:
-        section = {"api": self.api, **({"primary_renewal": True} if self.takes else {})}
+        section: dict[str, object] = {"api": self.api, **({"primary_renewal": True} if self.takes else {})}
+        if self.claims:
+            section["renewal_claims"] = True
         desired = {"quota_poll_owners": [self.owner] if self.named else [], "subscriptions": section}
         if self.kind == PRIMARY:
             await self.first.tick(desired, at)

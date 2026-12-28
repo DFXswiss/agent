@@ -17,9 +17,12 @@ A device may re-seal or renew the stored record of the owner when
      executor that takes the measurement (it writes a renewal handed to it, or finishes its own after the duty moved),
      or
   4. otherwise the device wrote the stored version itself (it finishes a renewal it started before the measuring duty
-     moved).
+     moved), or
+  5. whatever the election, the device claimed a renewal of this record in the last days
+     (`agent_hub.credentials.claims`: it finishes the renewal it claimed, also after another device took the claim over
+     and marked the record).
 
-Rule 4 keeps a login alive when the election moves between the renewal at the provider and its write: the provider
+Rules 4 and 5 keep a login alive when the election moves between the renewal at the provider and its write: the provider
 has rotated the refresh token, and the former device holds its only copy. `expected_version` keeps a stale write out.
 
 The caller checks the rest: that a stored record exists and belongs to the owner, the device's eligibility for the
@@ -34,6 +37,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.central.store import is_platform_device, measuring
+from agent_hub.credentials import claims
 from agent_hub.usage import binding
 from agent_hub.usage.polling import central_for, polls_for
 from agent_hub.wraps.rules import cred_epoch
@@ -43,7 +47,7 @@ def may_renew(
     connection: Any, *, owner: UUID, device: UUID, epoch: int, header_text: str, now: datetime, root_key: bytes
 ) -> bool:
     """The device may re-seal or renew the owner's stored subscription login, of `epoch` and header `header_text`,
-    without a request (rules 1 to 4 of the module docstring)."""
+    without a request (rules 1 to 5 of the module docstring)."""
     current = cred_epoch(connection, str(owner))
     if current is not None and epoch < current:
         return True
@@ -51,6 +55,9 @@ def may_renew(
     window = binding.online_window()
     if polls_for(connection, device, owner, now, window, central=central):
         return True
+    header = json.loads(header_text)
+    if claims.may_finish(connection, UUID(str(header["id"])), device, now):
+        return True
     if is_platform_device(connection, device) and central_for(connection, owner, now, window, central):
         return device in central
-    return bool(json.loads(header_text).get("author") == str(device))
+    return bool(header.get("author") == str(device))

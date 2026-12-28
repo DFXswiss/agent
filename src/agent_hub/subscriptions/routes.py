@@ -16,6 +16,7 @@
 | `GET /v1/device/subscriptions?owner_id=&kind=` | `device_eligible`: the metadata of the owner's subscriptions |
 | `GET /v1/device/subscriptions/{id}` | `device_eligible`: the device holds the owner's `CK` |
 | `PUT /v1/device/subscriptions/{id}` | `device_eligible`: a `claude.login` of the owner, a re-seal or a renewal |
+| `POST /v1/device/renewal-claims` | `device_eligible`: the elected device claims a renewal |
 
 While the switch `urgency_quota_pause` is on, the summary also names `urgency_holds` (ADR-1148 section 7 point 3,
 `agent_hub.urgency.store.summary_holds`), read in the transaction of the answer; switched off the field is absent and
@@ -86,7 +87,8 @@ from starlette.background import BackgroundTask
 
 from agent_hub.agents.notify import account_change
 from agent_hub.agents.scope import session_paired
-from agent_hub.credentials import notices, orgkas, records, renewal
+from agent_hub.central.store import measuring
+from agent_hub.credentials import claims, notices, orgkas, records, renewal
 from agent_hub.credentials.eligibility import holds, is_org, writes_for
 from agent_hub.credentials.routes import user_author
 from agent_hub.crypto.encoding import b64u_decode, format_time
@@ -128,6 +130,7 @@ from agent_hub.subscriptions import (
     usagedays,
 )
 from agent_hub.urgency import store as urgency
+from agent_hub.usage import polling
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -172,6 +175,15 @@ class DevicePutBody(BaseModel):
     record: dict[str, Any]
     expected_version: Version
     request_id: Uuid | None = None
+
+
+class ClaimBody(BaseModel):
+    """Body of `POST /v1/device/renewal-claims`."""
+
+    model_config = ConfigDict(extra="forbid")
+    owner_id: Uuid
+    subscription_id: Uuid
+    version: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
 
 
 async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
@@ -912,7 +924,7 @@ def _device_write_allowed(
     the stored version."""
     if found is None:
         return False
-    # rules 1 to 4 of a write without a request (`renewal.may_renew`), the one rule of every subscription
+    # rules 1 to 5 of a write without a request (`renewal.may_renew`), the one rule of every subscription
     # login of either program
     return renewal.may_renew(
         connection,
@@ -1014,6 +1026,35 @@ async def put_device_subscription(
     await _after(context, change, owner_id, [])
     effects.flush()
     return {"version": change.version}
+
+
+@router.post("/v1/device/renewal-claims", auth="device", right="device_eligible")
+async def post_renewal_claim(context: Context, principal: ActiveDevice, body: ClaimBody) -> dict[str, Any]:
+    """The device claims the renewal of a stored subscription login, primary or further, of either program, before it
+    asks the provider (`agent_hub.credentials.claims`). `claimed` false: it is not the elected device, the record is
+    gone or has another version, or another device holds the claim; the device then asks the provider for nothing."""
+    device, owner, now = device_id(principal), UUID(body.owner_id), context.clock()
+    record, root = UUID(body.subscription_id), context.config.platform_root_key
+    window, kinds = context.config.device_online_seconds, polling.subscription_kinds(context.config.features)
+
+    def work(connection: Any) -> dict[str, Any]:
+        # the writer first without a lock, then the owner's lock, as `put_device_subscription`: the claim and every
+        # write of the record are decided one after the other, on the record and the election of that moment
+        if not writes_for(connection, device, owner, root, share=False):
+            raise HubError("forbidden")
+        records.lock_owner(connection, owner, records.ORG if is_org(connection, owner) else records.USER)
+        found = records.load_subscription(connection, record)
+        elected = polling.polls_for(
+            connection, device, owner, now, window, central=measuring(connection, root), kinds=kinds
+        )
+        if not elected or found is None or found.owner.id != owner or found.kind not in kinds:
+            return {"claimed": False}
+        claimed = found.version == body.version and claims.take(
+            connection, record=record, device=device, version=body.version, now=now
+        )
+        return {"claimed": claimed}
+
+    return await _in_transaction(context, work)
 
 
 # --- an organization's subscriptions (ADR-1892), behind the switch `org_subscriptions` -----------------------------

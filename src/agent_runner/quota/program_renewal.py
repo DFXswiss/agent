@@ -110,7 +110,7 @@ from agent_runner.config import PROGRAM_OAUTH_CLIENT_ID, PROGRAM_TOKEN_URL
 from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.login.program_login import KIND, PROGRAM_REFRESH_AGE, TOKEN_RE, claims
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import need, refusals, renewal
+from agent_runner.quota import claims, need, refusals, renewal
 from agent_runner.quota.further import owners
 from agent_runner.quota.program_quota import here
 from agent_runner.quota.reader import ClientFactory, default_client
@@ -338,6 +338,8 @@ class ProgramRenewer:
     """Whether this device reads the quota of the owners the hub names it for (`program_quota.here`)."""
     measures: int = 0
     """`subscriptions.api` of the last tick while this device reads the quota of these records, else 0 (`_reads`)."""
+    desired: Mapping[str, Any] | None = None
+    """The desired state of the last tick: how this device asks for a renewal (`claims.allowed`)."""
     by_id: bool = False
     """The hub of the last tick lists the records of this kind (`program_records.API`), so its list can prove one gone
     (`_kept`)."""
@@ -346,6 +348,7 @@ class ProgramRenewer:
         if not accepted(desired):
             need.watch_for(self.context, WATCH).keep(set())
             return  # no write path: never rotate at the provider (module docstring)
+        self.desired = desired
         by_id = self.by_id = program_records.api(desired)
         self.measures = _level(desired) if self.central(self.context, desired) else 0
         if self.unread and not self.central(self.context, desired):
@@ -634,6 +637,9 @@ class ProgramRenewer:
     ) -> bool:
         version = int(record["header"]["version"])
         login, url = (_record_id(record), version), PROGRAM_TOKEN_URL
+        if not await claims.allowed(self.context, self.desired, owner=slot.owner, record_id=login[0], version=version):
+            self._hold(slot, now, login)  # a passing failure: nothing is known of the login
+            return False
         request = {
             "grant_type": "refresh_token",
             "client_id": PROGRAM_OAUTH_CLIENT_ID,

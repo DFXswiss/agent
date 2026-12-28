@@ -68,7 +68,7 @@ from agent_runner.credentials import cache, subscriptions
 from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.model import provision
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import program_account
+from agent_runner.quota import program_account, unopened
 from agent_runner.quota.further import owners
 from agent_runner.quota.parsers import UsageInvalid, program_windows
 from agent_runner.quota.reader import ClientFactory, backoff, default_client
@@ -259,6 +259,8 @@ class ProgramQuotaPoller:
     client: ClientFactory = default_client
     records: dict[str, RecordState] = field(default_factory=dict)
     """Record ID -> its schedule."""
+    desired: Mapping[str, Any] | None = None
+    """The desired state of the last `tick`."""
     named: bool = False
     """The hub takes the reading of a record by its ID (`by_id` of the last `tick`)."""
     accounts: bool = False
@@ -291,7 +293,7 @@ class ProgramQuotaPoller:
             self.records.clear()  # no read here: neither a login is opened nor the endpoint asked (module docstring)
             self.fetched.clear()
             return
-        self.named, self.accounts = by_id(desired), by_account(desired)
+        self.desired, self.named, self.accounts = desired, by_id(desired), by_account(desired)
         polled = owners(desired)
         for owner in [name for name in self.fetched if name not in polled]:
             del self.fetched[owner]
@@ -350,7 +352,7 @@ class ProgramQuotaPoller:
             return
         await self.poll(item, state, now)
 
-    async def _login(self, item: Subscription, state: RecordState) -> Login | None:
+    async def _login(self, item: Subscription, state: RecordState, now: float) -> Login | None:
         """The record's access token and account, opened for this read only; None when the record does not open (tried
         again at the next tick, logged once per version) or is no login that can be read (no token or no account)."""
         try:
@@ -362,8 +364,12 @@ class ProgramQuotaPoller:
             if state.unopened != item.version:
                 self.line(f"program_credential_unusable owner={item.owner} reason={exc.reason} id={item.id}")
             state.unopened = item.version
+            await unopened.failed(
+                self.context, self.desired, owner=item.owner, record_id=item.id, version=item.version, now=now
+            )
             return None
         state.unopened = None
+        unopened.opened(self.context, item.id)
         if state.read != item.version:
             state.read, state.failures = item.version, 0
         if token is None or account is None:
@@ -389,7 +395,7 @@ class ProgramQuotaPoller:
     async def poll(self, item: Subscription, state: RecordState, now: float) -> None:
         state.next_at = now + POLL_S
         state.unavailable_version = None
-        login = await self._login(item, state)
+        login = await self._login(item, state, now)
         if login is None:
             if state.unopened is None:
                 await self._settled(item, now, None)  # it opened in this read, but it is no login that is read

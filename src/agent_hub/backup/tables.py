@@ -851,6 +851,14 @@ _MIRROR_EXCLUDED = (
 EXCLUDED: Mapping[str, str] = {
     "schema_version": "the target is migrated by `agent-hub migrate`; the header names the applied migrations",
     "browser_watch": "runtime state: watch leases end within 30 s and the open streams write them again (KOR-44)",
+    "renewal_claim": (
+        "runtime state: a device's claim on a renewal at the provider, good for 15 min (ADR-092 section 2); a device"
+        " claims anew before its next renewal"
+    ),
+    "quota_unopened": (
+        "runtime state: a record a device could not open for its reading, counted for an hour (ADR-1027 section 2); the"
+        " device reports it again"
+    ),
     "browser_live": "runtime state: the latest live frame of a watched browser, replaced by the next one (KOR-44)",
     "request_picture": (
         "runtime state: the newest picture of a check for humans of an active login, relayed only; the hub stores no"

@@ -304,6 +304,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " next response or the request's end (ADR-100 amendment of 2026-12-12)",
         ),
         "browser_watch": ("retention", "watch leases end within 30 s"),
+        "renewal_claim": ("latest", "one row per subscription record and device that renewed it (ADR-092)"),
+        "quota_unopened": ("latest", "one row per subscription record and device that could not open it (ADR-1027)"),
         "dedupe_slot": ("retention", "duplicate slots expire with their operation type's window"),
         "ui_health_daily": (
             "record",

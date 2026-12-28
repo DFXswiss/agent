@@ -724,6 +724,8 @@ only; the third program (`antigravity-cli`, family `google`) keeps every section
    That second case is the open gap of [KONZEPT part D](../KONZEPT.md#d-offen), which both programs share and leave together; no device gets a key or a right for it that it does not hold for the first program.
    Among those devices the hub elects the one with the newest runner, among equals the one with the smallest ID.
    A runner from before this reading reads the first program alone and has a lower version, so the second program is unread at most until one runner of the owner is updated.
+   A device that repeatedly could not open a record of the owner comes after every candidate that opens them all (added by #3714, `hub.quota_unopened`): a failure counts for one hour and only for the version that did not open.
+   It moves the duty among the candidates and changes none: with an eligible central executor only central executors are asked, and an owner whose candidates all fail keeps the order of before.
    *Amended 2026-12-27:* this replaces the rule of 2026-12-22 that only a central executor reads the second program's quota.
    Reason: both programs are treated the same everywhere, and condition 4 of decision A below bounds what a runner device does beyond the first program's path, which this reading does not leave.
    *Amended 2026-12-21 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of 2026-12-21: the organization's subscription"):

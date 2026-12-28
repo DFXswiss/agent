@@ -59,7 +59,7 @@ from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.model.provision import owner_secret
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import account, need, refusals, renewal
+from agent_runner.quota import account, need, refusals, renewal, unopened
 from agent_runner.quota.parsers import UsageInvalid, windows_snapshot
 from agent_runner.quota.reader import (
     MAX_RETRY_AFTER_S,
@@ -153,6 +153,10 @@ class SubscriptionPoller:
         not poll the owner or a wait holds (`OwnerState.hasten`)."""
         state = self.owners.get(owner)
         return state is not None and state.hasten(now)
+
+    def owner_of(self, record_id: str) -> str | None:
+        """The owner whose primary record this poller reads now, None for a record it does not read."""
+        return next((owner for owner, state in self.owners.items() if state.record_id == record_id), None)
 
     def settled(self, owner: str) -> float:
         """The time of the owner's last read the usage endpoint answered, `-inf` without one."""
@@ -249,7 +253,7 @@ class SubscriptionPoller:
     def renewals(self) -> renewal.Renewer:
         if self.renewer is None:
             self.renewer = renewal.Renewer(context=self.context)
-        self.renewer.client = self.client
+        self.renewer.client, self.renewer.desired = self.client, self.desired
         return self.renewer
 
     async def renewable(self, owner: str, version: int) -> tuple[Subscription, need.Facts] | None:
@@ -285,20 +289,27 @@ class SubscriptionPoller:
         """Another version or record than `item` is cached now (the renewal read it at the hub)."""
         return await self._login(item.owner) != (item.id, item.version)
 
-    async def _token(self, owner: str) -> str | None:
+    async def _token(self, owner: str, record_id: str | None, version: int, now: float) -> str | None:
         try:
             async with cache.opened(self.context, owner, KIND) as body:
-                return owner_secret(KIND, body)
+                token = owner_secret(KIND, body)
         except cache.CredentialUnavailable as exc:
             self.line(f"credential_unusable owner={owner} reason={exc.reason}")
+            if record_id is not None:
+                await unopened.failed(
+                    self.context, self.desired, owner=owner, record_id=record_id, version=version, now=now
+                )
             return None
+        if record_id is not None:
+            unopened.opened(self.context, record_id)
+        return token
 
     async def poll(self, owner: str, state: OwnerState, now: float, version: int) -> None:
         state.next_at = now + POLL_S
         if state.polled_version != version:
             state.polled_version, state.tries = version, 0
         state.unavailable_version = None
-        token = await self._token(owner)
+        token = await self._token(owner, state.record_id, version, now)
         if token is None:
             await self.signed_out(owner, state, now, version)
             return

@@ -1076,6 +1076,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the counts of the removed terminal and browser events and of the stored event contents of before"
             " 2026-12-14 (class event-contents-2026-12, owner's decision of 2026-12-15); only grows",
         ),
+        "renewal_claim": (
+            "3c",
+            "a claim of 15 min on the renewal of a subscription login, replaced by the device's next one; what it"
+            " renewed is a version of the record, kept in credential's own history (migration"
+            " 20261228114003_renewal_claim)",
+        ),
+        "quota_unopened": (
+            "3c",
+            "the newest version of a record a device could not open, counted for an hour by the election of the"
+            " measuring device alone (migration 20261228114003_renewal_claim)",
+        ),
         "browser_watch": ("3c", "watch leases of 30 s; who watched is in the audit (read.stream.browser)"),
         "access_pending": (
             "3c",

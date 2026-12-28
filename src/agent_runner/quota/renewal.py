@@ -90,7 +90,7 @@ from agent_runner.credentials.cache import PUT_ATTEMPTS, CredentialUnavailable, 
 from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.model import gateways
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import refusals
+from agent_runner.quota import claims, refusals
 from agent_runner.quota.reader import ClientFactory, default_client
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -405,6 +405,8 @@ class Renewer:
 
     context: Any
     client: ClientFactory = default_client
+    desired: Mapping[str, Any] | None = None
+    """The desired state of the poller's round: how this device asks for a renewal (`claims.allowed`)."""
     retry_at: dict[str, float] = field(default_factory=dict)
     """Record ID -> when a failed renewal may be tried again."""
     tried: dict[str, int] = field(default_factory=dict)
@@ -489,6 +491,11 @@ class Renewer:
         return False
 
     async def _exchange(self, current: Subscription, body: dict[str, Any], now: float, *, forced: bool) -> bool:
+        if not await claims.allowed(
+            self.context, self.desired, owner=current.owner, record_id=current.id, version=current.version
+        ):
+            self._hold(current.id, now, current.version)  # a passing failure: nothing is known of the login
+            return False
         config = self.context.config
         request = {
             "grant_type": "refresh_token",

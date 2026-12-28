@@ -124,6 +124,12 @@ Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, p
   A device of an organization keeps this rule.)
 - **Log out** (`subscriptions logout`) drops `token` **and** `refresh_token` (and `relogin`), so no device renews a
   logged-out subscription.
+- **One claim per renewal** (added by #3714): the election can move while a device asks the provider, or between its reading and its renewal, and two requests with the same refresh token can end the login.
+  So the elected device claims the renewal at the hub right before the request (`POST /v1/device/renewal-claims`, `agent_hub.credentials.claims`), for the version it opened and for either agent program, primary and further records alike.
+  Nobody else gets a claim on the record for 15 minutes, also not on a version that was only sealed again; then the elected device may take over.
+  The device of a claim may write its renewal for 7 days whatever the election says by then, so a renewal that waited for the hub wins over the mark `relogin` of the device that took over.
+  Without a claim the provider is not asked, and nothing is reported of the login.
+  Towards a hub without claims the runner reads its state anew right before the request and renews only while that answer names it.
 - **Never** is a login of another computer read, copied or renewed: the runner renews only records created by a
   login on a platform device (kind `oauth_login`).
 
