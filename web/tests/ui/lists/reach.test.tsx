@@ -2,12 +2,12 @@
 // screen and React has not run their effects yet, as on a slow machine. No test of this file clicks before it: in its
 // development build React sets `window.event` after a click, where it stays, and then takes every later change for one
 // of a click, whose effects it runs at once.
-import { act, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { WindowedList } from '../../../src/ui/lists/WindowedList';
-import { readOn, watched } from '../reach';
+import { readOn, toEnd, watched } from '../reach';
 
 const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
 const Row = ({ item }: { readonly item: string }) => <span data-testid="row">{item}</span>;
@@ -71,4 +71,17 @@ it('takes a step at an end whose effects have not run yet', async () => {
   expect(watched(screen.getByTestId('list.older'))).toBe(true);
   readOn('list');
   expect(onLoadMore).toHaveBeenCalledTimes(2);
+});
+
+// the last test of the file, because it clicks
+it('names a list that does not reach its end', () => {
+  const onStep = vi.fn();
+  render(
+    <>
+      <ul data-testid="list" data-total="2" />
+      <button data-testid="list.older" onClick={onStep} />
+    </>,
+  );
+  expect(() => toEnd('list')).toThrow('list does not reach its end');
+  expect(onStep).toHaveBeenCalledTimes(60);
 });
