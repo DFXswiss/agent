@@ -5,7 +5,8 @@
 //   that cannot be read is its row's (`unchecked`), and when the list or the keys cannot be read, the rows shown before
 //   stay and the list says that it is not whole (`failed`).
 // - The landing page reads the first ones alone (`first`): at most ten in the hub's order, what waits for a person
-//   first, with the hub's numbers of all of them. The list page reads every one, most room first.
+//   first, with the hub's numbers of all of them. One whose card has an open form (`open`) and which they no longer name
+//   is read again by its ID and stands last. The list page reads every one, most room first.
 // - No part is whole before the read has ended, also when the list is read again: the rows shown before stay, but
 //   nobody knows yet whether they still hold. A row whose read failed before loses that failure until its next answer.
 // - What the own login of the second provider needs an older hub says later than the list (`needIn` of `onelist.ts`):
@@ -16,6 +17,8 @@ import {
   type FirstNumbers,
   loadFirstSubscriptions,
   loadSubscriptions,
+  NO_FORMS,
+  type OpenForms,
   type Subscription,
 } from '../credentials/subscriptions';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
@@ -52,12 +55,13 @@ export const unreadCode = (found: OwnManaged): string | null => found.items.find
 
 const ONCE: Reading<OwnManaged> = { shown: null, onPart: () => undefined, live: () => true };
 
-/** Every own subscription of both providers (module comment), most room first, or with `first` the first ones;
- *  `unauthorized` without an identity. */
+/** Every own subscription of both providers (module comment), most room first, or with `first` the first ones and those
+ *  with an open form (`open`); `unauthorized` without an identity. */
 export async function loadOwnManaged(
   context: RequestsContext,
   { shown, onPart, live }: Reading<OwnManaged> = ONCE,
   first = false,
+  open: OpenForms = NO_FORMS,
 ): Promise<OwnManaged> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) throw new RequestError('unauthorized');
@@ -81,7 +85,7 @@ export async function loadOwnManaged(
   if (shown !== null) part();
   try {
     items = first
-      ? await loadFirstSubscriptions(context, (found) => void (numbers = found), onRows, items, live)
+      ? await loadFirstSubscriptions(context, (found) => void (numbers = found), onRows, items, live, open)
       : await loadSubscriptions(context, onRows, items, live);
     return now(true, null);
   } catch (error) {

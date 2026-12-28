@@ -113,18 +113,21 @@ const NO_HUB: readonly HubDevice[] = [];
 
 /** The device `id` of the verified log with what the hub's list says of it (null: the organization has none), and why
  *  the last read failed. The hub has no read of one device, and one enrolled long ago stands on a further page of its
- *  list: the list is read on until it names the device. */
+ *  list: the list is read on until it names the device. Nothing is read while `active` is false (no row then). */
 export function useOneDevice(
   view: DeviceOrg,
   id: string,
+  active = true,
 ): { readonly row: DeviceRow | null; readonly code: string | null } {
   const { org, state, verified, labels } = view;
-  const hub = useHubDevices(org, view.head, EVERY, true);
+  const hub = useHubDevices(org, active ? view.head : null, EVERY, active);
   const hubRows = hub.rows ?? NO_HUB;
   const row = useMemo(
     () =>
-      state === null ? null : (deviceRows(state, verified, hubRows, labels).find((found) => found.id === id) ?? null),
-    [state, verified, hubRows, labels, id],
+      state === null || !active
+        ? null
+        : (deviceRows(state, verified, hubRows, labels).find((found) => found.id === id) ?? null),
+    [state, verified, hubRows, labels, id, active],
   );
   const { hasMore, loading, failed, loadMore } = hub.paging;
   const missing = row !== null && row.hub === null;

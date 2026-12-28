@@ -8,7 +8,9 @@
 // (`useAdminOrgs`); with several organizations one is chosen first, in a line that opens on request, and only that one
 // is read.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { OpenForms } from '../../core/credentials/subscriptions';
 import { loadOrgManaged, type OrgManaged } from '../../core/subscriptions/orgmanage';
+import type { Reading } from '../../core/subscriptions/ownmanage';
 import { CopyButton } from '../calm/CopyButton';
 import { Disclosure } from '../calm/Disclosure';
 import { COPIED_MS } from '../calm/NameWithId';
@@ -25,6 +27,7 @@ import {
   ManagedRow,
   MoreLine,
   useLoaded,
+  useOpenForms,
   useShortList,
 } from './managed';
 import { useAdminOrgs } from './orgNames';
@@ -33,15 +36,19 @@ import { OrgName } from './UseEditor';
 import '../../core/i18n/lazy/calm';
 import '../../core/i18n/lazy/subscription-login';
 
-/** The organization's subscriptions, or with `first` the first ones, read when shown, on `reload` and after every move
- *  (`round`). */
+/** The organization's subscriptions, or with `first` the first ones and those with an open form (`open`), read when
+ *  shown, on `reload` and after every move (`round`). */
 export function useOrgManaged(
   org: string,
   first: boolean,
   round = 0,
+  open?: OpenForms,
 ): { readonly state: Loaded<OrgManaged>; readonly reload: () => void } {
   const { app } = useAppEnv();
-  const load = useCallback(() => loadOrgManaged(app.tasks, org, first), [app, org, first]);
+  const load = useCallback(
+    (reading: Reading<OrgManaged>) => loadOrgManaged(app.tasks, org, first, reading, open),
+    [app, org, first, open],
+  );
   const { state, reload } = useLoaded(load);
   const read = useRef(round);
   useEffect(() => {
@@ -85,10 +92,11 @@ function OrgList({
   readonly onMoved: () => void;
 }) {
   const { t } = useI18n();
-  const { state, reload } = useOrgManaged(org, true, round);
+  const forms = useOpenForms();
+  const { state, reload } = useOrgManaged(org, true, round, forms.now);
   const [adding, setAdding] = useState(false);
   const { found } = state;
-  const { count, shown, limit } = useShortList(found?.items, room, reload, onMoved);
+  const { count, shown, limit } = useShortList(found?.items, forms, room, reload, onMoved);
   // the hub's numbers of all; none of a list that is being read or could not be read, as for the own one
   const whole = state.kind === 'ready';
   const total = found?.numbers?.total ?? null;

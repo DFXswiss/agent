@@ -17,7 +17,7 @@
 // height of a calm page with both lists: beside that section they show at most `ROWS_TOGETHER` rows together, the own
 // ones first.
 import { useCallback, useMemo, useState } from 'react';
-import { PROGRAMS } from '../../core/credentials/subscriptions';
+import { type OpenForms, PROGRAMS } from '../../core/credentials/subscriptions';
 import { formatNumber } from '../../core/i18n';
 import { attention, MANAGE_STATUSES, USE_KINDS, kindOfUse } from '../../core/subscriptions/manage-view';
 import { loadOwnManaged, type OwnManaged, type Reading, unreadCode } from '../../core/subscriptions/ownmanage';
@@ -44,6 +44,7 @@ import {
   sameManaged,
   useFullList,
   useLoaded,
+  useOpenForms,
   useShortList,
 } from './managed';
 import { useAdminOrgs } from './orgNames';
@@ -53,14 +54,20 @@ import '../../core/i18n/lazy/subscription-login';
 
 /** The user's own subscriptions, or with `first` the first ones, each as soon as it is read. `ended`: a read has ended
  *  before or a part of one held every row (`useLoaded`), so what is shown is no longer the first read's
- *  beginning. */
-function useManaged(first: boolean): {
+ *  beginning. `open`: the cards with an open form, which the first ones hold as well. */
+function useManaged(
+  first: boolean,
+  open?: OpenForms,
+): {
   readonly state: Loaded<OwnManaged>;
   readonly reload: () => void;
   readonly ended: boolean;
 } {
   const { app } = useAppEnv();
-  const load = useCallback((reading: Reading<OwnManaged>) => loadOwnManaged(app.tasks, reading, first), [app, first]);
+  const load = useCallback(
+    (reading: Reading<OwnManaged>) => loadOwnManaged(app.tasks, reading, first, open),
+    [app, first, open],
+  );
   return useLoaded<OwnManaged>(load);
 }
 
@@ -73,7 +80,8 @@ const ROWS_TOGETHER = 7;
 
 export function SubscriptionManager() {
   const { t, locale } = useI18n();
-  const { state, reload, ended } = useManaged(true);
+  const forms = useOpenForms();
+  const { state, reload, ended } = useManaged(true, forms.now);
   const [adding, setAdding] = useState<'none' | 'one' | 'several'>('none');
   const parallel = useParallel();
   const added = useCallback(() => {
@@ -89,7 +97,7 @@ export function SubscriptionManager() {
   const own = state.found;
   const items = own?.items;
   const room = useAdminOrgs().length > 0 ? ROWS_TOGETHER : OVERVIEW_LIMIT;
-  const { count: listed, shown, limit } = useShortList(items, room, reload, moved);
+  const { count: listed, shown, limit } = useShortList(items, forms, room, reload, moved);
   const whole = state.kind === 'ready' && state.found.whole;
   // what the own list leaves; none until the first read has every row, so no row goes away again: what an older hub
   // still has to say of a login's need changes no number of rows. While the list is read again its rows stay, and so

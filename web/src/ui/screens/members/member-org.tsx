@@ -69,9 +69,16 @@ export function useMemberOrg(org: string, everyone: AccessReader | null = null) 
   const member = state !== null && userId !== null && state.member(userId) !== null;
   const admin = member && canManage(state, userId);
   const [shown, setShown] = useState<readonly string[]>(NONE);
+  // the member whose access is open is asked for as well once the table no longer shows them, so the dialog never shows
+  // what an earlier read said
+  const opened = open?.kind === 'access' ? open.member.id : null;
+  const asked = useMemo(
+    () => (opened === null || shown.includes(opened) ? shown : [...shown, opened]),
+    [shown, opened],
+  );
   const ofShown = useMemo<AccessReader | null>(
-    () => (shown.length === 0 ? null : (context, id) => loadAccess(context, id, shown)),
-    [shown],
+    () => (asked.length === 0 ? null : (context, id) => loadAccess(context, id, asked)),
+    [asked],
   );
   const access = useAccess(org, admin ? (everyone ?? ofShown) : null, state);
   const now = useNow(admin, CLOCK_MS);
@@ -202,6 +209,8 @@ export function MemberDialogs({ view }: { readonly view: MemberOrg }) {
     submitBatch(app.tasks, org, planner, progress);
   if (open === null || view.state === null) return null;
   const { state } = view;
+  // the hub's newest figures of the member whose access is open
+  const info = view.access.value?.members.get(open.kind === 'access' ? open.member.id : '');
   return (
     <>
       {open.kind === 'role' && (
@@ -252,15 +261,8 @@ export function MemberDialogs({ view }: { readonly view: MemberOrg }) {
         <GrantDialog org={org} member={open.member} state={state} directory={directory} onClose={close} />
       )}
       {/* after a failed read the page shows no figures, so none here either */}
-      {open.kind === 'access' && view.access.value !== null && state.member(open.member.id) !== null && (
-        <AccessDialog
-          org={org}
-          // the hub's newest figures of the member while the page reads them, else those the dialog was opened with
-          info={view.access.value.members.get(open.member.id) ?? open.info}
-          name={memberName(t, open.member)}
-          now={now}
-          onClose={close}
-        />
+      {info !== undefined && open.kind === 'access' && state.member(open.member.id) !== null && (
+        <AccessDialog org={org} info={info} name={memberName(t, open.member)} now={now} onClose={close} />
       )}
       {open.kind === 'leave' && (
         <ActionDialog

@@ -9,7 +9,7 @@ import '../../../core/i18n/lazy/names';
 import { type ReactNode, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
-import type { AccessOverview, MemberAccessInfo } from '../../../core/org/access';
+import type { AccessOverview } from '../../../core/org/access';
 import type { MemberRow } from '../../../core/org/members';
 import type { Directory } from '../../../core/tasks/directory';
 import type { PeopleCounts } from '../../../core/tasks/people';
@@ -32,9 +32,7 @@ export type Open =
   | { readonly kind: 'name'; readonly member: MemberRow }
   | { readonly kind: 'leave' }
   | { readonly kind: 'add' }
-  /** `info`: the member's figures when the dialog was opened, shown while the page no longer reads them (the member
-   *  left the first ten rows). */
-  | { readonly kind: 'access'; readonly member: MemberRow; readonly info: MemberAccessInfo };
+  | { readonly kind: 'access'; readonly member: MemberRow };
 
 /** A member's name as text: the own name, "<name> (provisional)", or "Name not known yet" (never an ID). */
 export function memberName(
@@ -256,12 +254,11 @@ export function useMemberColumns(props: MemberColumnProps): readonly Column<Memb
             });
           }
           // the person's accounts and access (ADR-1811), for an admin, when the hub sent the person
-          const info = access?.members.get(row.id);
-          if (info !== undefined) {
+          if (access?.members.has(row.id) === true) {
             items.push({
               id: 'access',
               label: t('members.accounts.show'),
-              onSelect: () => onOpen({ kind: 'access', member: row, info }),
+              onSelect: () => onOpen({ kind: 'access', member: row }),
               testId: 'members.item.access-open',
             });
           }

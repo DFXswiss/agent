@@ -485,20 +485,65 @@ export async function loadSubscriptions(
 /** The numbers the hub names of the whole list beside its first rows. */
 export type FirstNumbers = Pick<FirstRows, 'total' | 'waiting'>;
 
+/** The IDs of the subscriptions whose card has an open form now, asked for whenever a read needs them. */
+export type OpenForms = () => ReadonlySet<string>;
+export const NO_FORMS: OpenForms = () => new Set();
+
+/** Whether the first rows of a list hold every one that waits for a person: they stand first, so one the hub does not
+ *  name there waits for nobody. Not known from a hub that names no such number. */
+export const holdsWaiting = (waiting: number | null, listed: number): boolean => waiting !== null && waiting <= listed;
+
+/** The subscription `before` of an earlier read, which has an open form and which the first rows no longer name: read
+ *  again by its ID, so the page never keeps what the hub said before. That answer names no reading and no need:
+ *  `settled` (`holdsWaiting`) says that it waits for nobody, else its need is not known. Null when it is gone or
+ *  belongs to somebody else now (a move). */
+export async function readBeyond(
+  context: RequestsContext,
+  before: Subscription,
+  keys: readonly { readonly epoch: number; readonly key: OwnKey['key'] }[],
+  incomplete: boolean,
+  settled: boolean,
+  org?: string,
+): Promise<Awaited<ReturnType<typeof entryFrom>> | null> {
+  const { id, provider, primary } = before;
+  const meta: Meta = { id, provider, primary, reading: null, ...(!settled && { need_code: 'unavailable' }) };
+  let answer: unknown;
+  try {
+    answer = await fetchSubscription(context, id, org === undefined && provider === 'openai');
+  } catch (error) {
+    return { item: { ...baseOf(meta), ...BLANK, status: 'unchecked', code: requestErrorCode(error) }, body: null };
+  }
+  const owner = org ?? context.store.getState().me.userId;
+  if (!isRecord(answer) || answer.owner_id !== owner) return null;
+  return entryFrom(context, meta, answer, keys, incomplete, org);
+}
+
 /** The first own subscriptions in the hub's order, what waits for a person first (`ownFirst`); `onNumbers` gets the
- *  hub's numbers of all of them before a record is read. */
+ *  hub's numbers of all of them before a record is read. One of `shown` with an open form (`open`) that they no longer
+ *  name stands behind them (`readBeyond`). */
 export async function loadFirstSubscriptions(
   context: RequestsContext,
   onNumbers: (numbers: FirstNumbers) => void,
   onPart: (rows: readonly Subscription[], all: boolean) => void,
   shown: readonly Subscription[],
   live: () => boolean,
+  open: OpenForms = NO_FORMS,
 ): Promise<Subscription[]> {
   const { body, total, waiting } = await ownFirst(context);
   const listed = metasOf(body);
   onNumbers({ total, waiting });
-  return openListed(context, listed, onPart, shown, () => 0, live);
+  return openListed(context, listed, onPart, shown, () => 0, live, open, holdsWaiting(waiting, listed.length));
 }
+
+/** The rows of `shown` with an open form that the list just read does not name (`listed`). */
+export const beyondList = (
+  shown: readonly Subscription[],
+  listed: readonly { readonly id: string }[],
+  open: OpenForms,
+): Subscription[] => {
+  const ids = open();
+  return shown.filter((item) => ids.has(item.id) && listed.every((row) => row.id !== item.id));
+};
 
 /** The subscriptions of `listed` in the order of `compare`, the records read side by side (at most `RECORD_READS` at
  *  once), so one that is slow holds back no other. `onPart` gets the rows read so far after each record, with the ones
@@ -506,7 +551,8 @@ export async function loadFirstSubscriptions(
  *  own (`unchecked` with the code), only a list or keys that cannot be read fail the whole. What a login needs that an
  *  older hub names in its figures alone (`needIn`) is read beside the records and holds back none: until it is there
  *  that login is opened and has the verdict of `shown` (`keptNeed`) or none (`needCode`), and `all` says that every
- *  record is read and only such a need was still to come. The figures are asked for only while `live`. */
+ *  record is read and only such a need was still to come. The figures are asked for only while `live`. A row of `shown`
+ *  with an open form (`open`) that `listed` does not name stands last, as shown until it is read again by its ID. */
 async function openListed(
   context: RequestsContext,
   listed: readonly Meta[],
@@ -514,10 +560,14 @@ async function openListed(
   shown: readonly Subscription[],
   compare: (a: Subscription, b: Subscription) => number,
   live: () => boolean,
+  open: OpenForms = NO_FORMS,
+  settled = false,
 ): Promise<Subscription[]> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
-  const keys = listed.length === 0 ? [] : await ownKeys(context, userId, identity);
+  // asked for each time: a form opens and closes while the list is read
+  const beyond = () => beyondList(shown, listed, open);
+  const keys = listed.length === 0 && beyond().length === 0 ? [] : await ownKeys(context, userId, identity);
   const { me, orgs } = context.store.getState();
   const incomplete = logsIncomplete(
     orgs,
@@ -526,8 +576,8 @@ async function openListed(
   const before = new Map(shown.map((item) => [item.id, item]));
   const known = new Map<string, Subscription | null>(before);
   const rows = () =>
-    listed
-      .map((meta) => known.get(meta.id) ?? null)
+    [...listed, ...beyond()]
+      .map(({ id }) => known.get(id) ?? null)
       .filter((item) => item !== null)
       .sort(compare);
   const read = async (meta: Meta): Promise<Subscription | null> => {
@@ -563,6 +613,12 @@ async function openListed(
       if (item !== undefined) keep(id, item);
     }),
   ]);
+  const again = new Set<string>();
+  const next = () => (live() ? beyond().find(({ id }) => !again.has(id)) : undefined);
+  for (let item = next(); item !== undefined; item = next()) {
+    again.add(item.id);
+    known.set(item.id, (await readBeyond(context, item, keys, incomplete, settled))?.item ?? null);
+  }
   return rows();
 }
 

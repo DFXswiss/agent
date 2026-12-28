@@ -103,6 +103,28 @@ describe("the organization's subscriptions of both providers", () => {
     expect(before.numbers).toEqual({ total: 12, waiting: null });
   });
 
+  it('holds one with an open form that the first ones no longer name, read again by its ID', async () => {
+    const w = await manageWorld();
+    const seat = (index: number) => `0190f000-0000-7000-8000-0000000008${String(index).padStart(2, '0')}`;
+    for (let index = 1; index <= 10; index += 1) await w.put(seat(index), body({ name: `Seat ${index}` }));
+    const shown = await loadOrgManaged(w.t.context, w.t.org, true);
+    await w.put(seat(11), body());
+    await w.put(seat(1), body({ name: 'Anew' }));
+    const read = (open: readonly string[]) =>
+      loadOrgManaged(w.t.context, w.t.org, true, { shown, live: () => true }, () => new Set(open));
+    const found = await read([seat(1), seat(5)]);
+    expect(found.items.map((item) => item.id)).toEqual([11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(seat));
+    expect(found.items.at(-1)).toMatchObject({
+      name: 'Anew',
+      status: 'logged_in',
+      owned: { org: w.t.org, sameAs: null },
+    });
+    expect((await read([])).items).toHaveLength(10);
+    // moved to the user meanwhile: it is none of the organization's any more
+    await w.put(seat(1), body(), { own: true });
+    expect((await read([seat(1)])).items).toHaveLength(10);
+  });
+
   it('names a login of the same account by its name, and compares none without an address', async () => {
     const w = await manageWorld();
     await w.put(P1, programBody({ email: 'x@example.com' }), { program: true, primary: true });

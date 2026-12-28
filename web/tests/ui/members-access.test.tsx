@@ -15,7 +15,7 @@ import { MembersScreen } from '../../src/ui/screens/members/MembersScreen';
 import { COUNTING_MS, useAccess } from '../../src/ui/screens/members/AccessParts';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { appStandIn } from './app-stand-in';
-import { idOf } from '../core/log/world';
+import { actor, idOf } from '../core/log/world';
 import { orgWorld, type OrgWorld } from '../core/org/world';
 import { mount, names } from './org-world';
 import { readOn } from './reach';
@@ -24,7 +24,8 @@ afterEach(() => vi.useRealTimers());
 
 const T = '2026-01-05T09:00:00.000Z';
 
-async function accessWorld(as: 'ada' | 'bob' = 'ada') {
+/** `further`: members by name beside the three. */
+async function accessWorld(as: 'ada' | 'bob' = 'ada', further: readonly string[] = []) {
   const one = await idOf('wg one');
   const w = await orgWorld({
     as,
@@ -32,6 +33,7 @@ async function accessWorld(as: 'ada' | 'bob' = 'ada') {
       await world.batch(a.ada, [{ type: 'wg_create', wg: one, epoch: 1 }]);
       await world.admitUser(a.ada, a.bob, 'member', { [one]: 'read' });
       await world.admitUser(a.ada, a.cy, 'admin', {});
+      for (const name of further) await world.admitUser(a.ada, await actor(name), 'member', {});
     },
   });
   w.client.on(`GET /v1/scopes/${w.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
@@ -644,21 +646,32 @@ describe('accounts and access', () => {
     await waitFor(() => expect(w.client.of(ROUTE(w)).length).toBeGreaterThan(before));
   });
 
-  it('keeps the open access of a member the page no longer reads, until the member leaves the organization', async () => {
-    const w = await accessWorld();
+  it('reads the open access of a member who left the first ten on, until the member leaves the organization', async () => {
+    const further = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8'];
+    const w = await accessWorld('ada', further);
+    const { ada, bob, cy } = w.others;
+    const named = await Promise.all(further.map(async (name) => [await idOf(name), `A ${name}`] as const));
+    names(w, { ...Object.fromEntries(named), [ada.id]: 'Ada', [bob.id]: 'Bob', [cy.id]: 'Zoe' });
     let options: Options = {};
-    w.client.on(ROUTE(w), () => answer(w, options));
+    w.client.on(ROUTE(w), (_body, target) => {
+      const found = answer(w, options);
+      const asked = new URL(`https://hub.invalid${target}`).searchParams.get('members')!.split(',');
+      return { ...found, members: found.members.filter((member) => asked.includes(member.user_id)) };
+    });
     mount(w, at, `/o/${w.org}/members`);
     await screen.findAllByTestId('members.item.permanent');
+    const summary = () => screen.getByTestId('members.accounts.dialog.summary');
     openAccess(row(w, 'cy'));
-    // the member leaves the first ten: the next read of the page is without them
-    options = { withoutCy: true };
+    expect(summary()).toHaveTextContent('account disabled');
+    // no admin any more, Zoe is the last one of eleven members, and the hub says something else of the account now
+    options = { cyBare: true };
     await act(async () => {
-      await w.world.batch(w.others.ada, [{ type: 'role', subject: w.others.bob.id, role: 'admin' }]);
+      await w.world.batch(ada, [{ type: 'role', subject: cy.id, role: 'member' }]);
       await w.sync();
     });
-    await waitFor(() => expect(within(row(w, 'cy')).getByTestId('members.item.permanent')).toHaveTextContent('–'));
-    expect(screen.getByTestId('members.accounts.dialog.summary')).toHaveTextContent('account disabled');
+    await waitFor(() => expect(row(w, 'cy')).toBeUndefined());
+    expect(screen.getAllByTestId('members.item')).toHaveLength(10);
+    await waitFor(() => expect(summary()).not.toHaveTextContent('account disabled'));
     await act(async () => {
       await w.world.batch(w.others.ada, [{ type: 'remove', subject: w.others.cy.id }]);
       await w.sync();

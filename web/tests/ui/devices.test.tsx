@@ -442,14 +442,18 @@ describe('the open detail', () => {
     const { w, devices } = await deviceWorld();
     const { dev1, dev2 } = w.others;
     let first = devices;
-    w.client.on(`GET /v1/orgs/${w.org}/devices`, (_body, target) =>
-      String(target).includes('retired=only')
-        ? { devices: [], next_before: null, total: 0 }
-        : { devices: [...first], next_before: 'c1', total: 137 },
-    );
+    const list = `GET /v1/orgs/${w.org}/devices`;
+    w.client.on(list, (_body, target) => {
+      if (target.includes('retired=only')) return { devices: [], next_before: null, total: 0 };
+      if (target.includes('retired=none')) return { devices: [...first], next_before: 'c1', total: 137 };
+      return { devices: [hubRow(dev1.id, { agent_version: '0.2.0' })], next_before: null, total: 138 };
+    });
+    /** The reads of the list of every device, which ends once it names the open one. */
+    const whole = () => w.client.of(list).filter((call) => !call.target.includes('retired=')).length;
     label(w, dev1.id, 'Studio');
     mount(w, at, `/o/${w.org}/devices`);
     await waitFor(() => expect(within(item(dev1.id)).getByTestId('devices.item.version')).toBeVisible());
+    expect(whole()).toBe(0);
     // newer devices push it out of the first ten
     first = [devices[1]!];
     await act(async () => {
@@ -459,8 +463,9 @@ describe('the open detail', () => {
     expect(deviceRow(dev2.id)).toBeDefined();
     const detail = screen.getByTestId('devices.detail');
     expect(within(detail).getByRole('heading', { level: 2 })).toHaveTextContent('Studio');
-    // with what the hub said of it last
-    expect(within(detail).getByTestId('devices.item.version')).toHaveTextContent('Version 0.1.0');
+    // with what the hub says of it now, never what the list said before
+    await waitFor(() => expect(within(detail).getByTestId('devices.item.version')).toHaveTextContent('Version 0.2.0'));
+    expect(whole()).toBe(1);
     await act(async () => {
       await w.world.batch(w.others.ada, [{ type: 'remove', subject: dev1.id }]);
       await w.sync();

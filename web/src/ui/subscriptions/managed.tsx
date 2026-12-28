@@ -4,7 +4,7 @@
 // once), a card with an open form that stays in the short list and in the full one, one row
 // (`SubscriptionCard`), and "Loading" or the failure with "Try again".
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Subscription } from '../../core/credentials/subscriptions';
+import type { OpenForms, Subscription } from '../../core/credentials/subscriptions';
 import { formatNumber } from '../../core/i18n';
 import { requestErrorCode } from '../../core/requests/client';
 import { shortList } from '../../core/subscriptions/manage-view';
@@ -83,18 +83,26 @@ export function ManagedRow({ item: { item, ...told } }: RowProps<Managed>) {
   return <SubscriptionCard item={item} {...told} />;
 }
 
-/** The subscriptions whose card has an open form, by ID, as the cards tell it. */
-function useOpenForms(): { readonly open: ReadonlyMap<string, Subscription>; readonly onOpen: OnOpen } {
-  const [open, setOpen] = useState<ReadonlyMap<string, Subscription>>(() => new Map());
-  const onOpen = useCallback<OnOpen>((item, opened) => {
-    setOpen((before) => {
-      const next = new Map(before);
-      if (opened) next.set(item.id, item);
-      else next.delete(item.id);
-      return next;
-    });
+/** The cards with an open form as they tell it: their IDs alone, never what they show. */
+export interface Forms {
+  readonly open: ReadonlySet<string>;
+  readonly onOpen: OnOpen;
+  /** The IDs at the time it is called, for a read that runs while forms open and close; it never changes. */
+  readonly now: OpenForms;
+}
+
+export function useOpenForms(): Forms {
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  const latest = useRef(open);
+  const now = useCallback(() => latest.current, []);
+  const onOpen = useCallback<OnOpen>((id, opened) => {
+    const next = new Set(latest.current);
+    if (opened) next.add(id);
+    else next.delete(id);
+    latest.current = next;
+    setOpen(next);
   }, []);
-  return { open, onOpen };
+  return { open, onOpen, now };
 }
 
 /** What a full list does for a card with an open form: neither a read that changes the name, the state or the use of
@@ -108,21 +116,21 @@ export function useFullList(): { readonly onOpen: OnOpen; readonly held: (entry:
 
 /** The short list of `items` on the landing page, the first ones in the hub's order: as many as there is `room` for.
  *  A card with an open form stays in it until the form is closed (`shortList`), so a row that arrives late or changes
- *  its state never takes an edit or a login in progress away, also when the hub's first ones no longer name it: then it
- *  stands last, as it was when its form opened. `count` is the number of the rows that were read. */
+ *  its state never takes an edit or a login in progress away, also when the hub's first ones no longer name it: then
+ *  the read of `items` asks for it by its ID and it stands last (`forms`, which that read was given). `count` is the
+ *  number of the rows that were read. */
 export function useShortList(
   items: readonly Subscription[] | undefined,
+  { open, onOpen }: Forms,
   room: number,
   onChanged: () => void,
   onMoved: () => void,
 ): { readonly count: number; readonly shown: readonly Managed[]; readonly limit: number } {
-  const { open, onOpen } = useOpenForms();
-  const rows = useMemo(() => {
-    const read = new Set((items ?? []).map((item) => item.id));
-    const kept = [...open.values()].filter((item) => !read.has(item.id));
-    return [...(items ?? []), ...kept].map((item): Managed => ({ item, onChanged, onMoved, onOpen }));
-  }, [items, open, onChanged, onMoved, onOpen]);
-  return { count: items?.length ?? 0, ...shortList(rows, open, room) };
+  const rows = useMemo(
+    () => (items ?? []).map((item): Managed => ({ item, onChanged, onMoved, onOpen })),
+    [items, onChanged, onMoved, onOpen],
+  );
+  return { count: rows.length, ...shortList(rows, open, room) };
 }
 
 /** The text a search of a full list matches. */

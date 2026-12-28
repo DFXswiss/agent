@@ -312,14 +312,35 @@ describe('Manage subscriptions: while the list is read', () => {
     expect(cards('submanage.list')).toEqual(ids(10, 9, 8, 7, 6, 5, 4, 3, 2, 1));
     const last = choose(1, 'edit');
     fireEvent.change(last.getByTestId('subcard.name'), { target: { value: 'Half typed' } });
-    // another one arrives, so the hub's first ten no longer name the one with the open form
+    // another one arrives, so the hub's first ten no longer name the one with the open form, whose record another
+    // device has changed: the card shows what the hub holds now, not what it held when the form was opened
     await hub.add(id(11), body({ name: 'Seat 11' }));
+    await hub.add(id(1), body({ name: 'Seat 1', email: 'anew@example.com' }));
     fireEvent.click(choose(5, 'edit').getByTestId('subcard.save'));
     await counted(11);
     expect(cards('submanage.list')).toEqual(ids(11, 10, 9, 8, 7, 6, 5, 4, 3, 1));
+    expect(last.getByTestId('subcard.title')).toHaveTextContent('anew@example.com');
+    expect(last.getByTestId('subcard.state')).toHaveTextContent(/^Logged in$/);
     expect(last.getByTestId('subcard.name')).toHaveValue('Half typed');
     fireEvent.click(last.getByTestId('subcard.cancel'));
     expect(cards('submanage.list')).toEqual(ids(11, 10, 9, 8, 7, 6, 5, 4, 3, 2));
+  });
+
+  it('takes a card with an open form away once the hub holds its subscription no more', async () => {
+    const { hub } = await page('/subscriptions/manage', async (first) => {
+      for (let index = 1; index <= 11; index += 1) await first.add(id(index), body({ name: `Seat ${index}` }));
+    });
+    await screen.findByTestId('submanage.list');
+    await counted(11);
+    choose(2, 'edit');
+    await hub.add(id(12), body({ name: 'Seat 12' }));
+    fireEvent.click(choose(5, 'edit').getByTestId('subcard.save'));
+    await counted(12);
+    expect(cards('submanage.list')).toContain(id(2));
+    hub.rows.delete(id(2));
+    fireEvent.click(choose(5, 'edit').getByTestId('subcard.save'));
+    await counted(11);
+    expect(cards('submanage.list')).toEqual([12, 11, 10, 9, 8, 7, 6, 5, 4, 3].map(id));
   });
 
   it.each([

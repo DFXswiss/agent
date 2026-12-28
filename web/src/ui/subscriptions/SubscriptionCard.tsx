@@ -77,8 +77,8 @@ function CardFailure({ code, what }: Failure) {
   );
 }
 
-/** Whether the card of the subscription `item` has an open form now. */
-export type OnOpen = (item: Subscription, open: boolean) => void;
+/** Whether the card of the subscription `id` has an open form now. */
+export type OnOpen = (id: string, open: boolean) => void;
 
 /** The tone of a state's word. */
 export const STATUS_TONE: Readonly<Record<SubscriptionStatus, Tone>> = {
@@ -193,9 +193,9 @@ export function SubscriptionCard({
   const busy = open !== 'none';
   useEffect(() => {
     if (!busy || onOpen === undefined) return undefined;
-    onOpen(item, true);
-    return () => onOpen(item, false);
-  }, [busy, item, onOpen]);
+    onOpen(id, true);
+    return () => onOpen(id, false);
+  }, [busy, id, onOpen]);
   // the labels the edit form opened with: only a field changed against what the person saw there is written, also when
   // the record is read again below the open form
   const [seen, setSeen] = useState<Labels>({ name: '', note: '' });
