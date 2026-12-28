@@ -773,6 +773,11 @@ def _audit_lock_held(database: HubDatabase) -> Iterator[None]:
         yield
 
 
+def _ok(response: Any) -> dict[str, Any]:
+    assert response.status_code == 200, response.text
+    return dict(response.json())
+
+
 @pytest.mark.parametrize("free", ["off", "on"])
 def test_every_route_answers_while_another_transaction_holds_the_audit_lock(
     scene: Moves, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, free: str
@@ -789,32 +794,33 @@ def test_every_route_answers_while_another_transaction_holds_the_audit_lock(
     devices = {scene.room.id: scene.room, extra.id: extra}
     client = scene.fleet.client(scene.short)
     with _audit_lock_held(migrated_db):
-        assert client.post(BASE + "/room", json={"session_id": session, "cpus": 2}).json() == {"room": True}
-        stored = [place(scene, session, ticket).json() for ticket in (1, 2, 3)]
+        assert _ok(client.post(BASE + "/room", json={"session_id": session, "cpus": 2})) == {"room": True}
+        stored = [_ok(place(scene, session, ticket)) for ticket in (1, 2, 3)]
         assert [item["state"] for item in stored] == ["requested"] * 3
-        assert place(scene, session, 1).json()["id"] == stored[0]["id"]  # the same ticket again: its row
+        assert _ok(place(scene, session, 1))["id"] == stored[0]["id"]  # the same ticket again: its row
     ended, unsealed, refused = (item["id"] for item in stored)
     assert decided(scene) == 3
     with _audit_lock_held(migrated_db):
         targets = {ident: devices[poll(scene, ident)["target_id"]] for ident in (ended, unsealed, refused)}
         for ident in (ended, unsealed):
-            claimed = report(scene, targets[ident], ident, "running").json()
+            claimed = _ok(report(scene, targets[ident], ident, "running"))
             assert claimed == {"state": "running", "cancel": None, "claimed": True}
-        assert report(scene, targets[ended], ended, "ended", RESULT).json()["state"] == "ended"
-        gone = report(scene, targets[unsealed], unsealed, "gone").json()
+        assert _ok(report(scene, targets[ended], ended, "ended", RESULT))["state"] == "ended"
+        gone = _ok(report(scene, targets[unsealed], unsealed, "gone"))
         assert gone == {"state": "gone", "cancel": None, "claimed": False}
-        again = report(scene, targets[refused], refused, "refused").json()
+        again = _ok(report(scene, targets[refused], refused, "refused"))
         assert again == {"state": "requested", "cancel": None, "claimed": False}
     assert decided(scene) == 1
     with _audit_lock_held(migrated_db):
         moved = poll(scene, refused)
         assert (moved["state"], moved["target_id"] in devices) == ("placed", True)
         assert moved["target_id"] != targets[refused].id
-        requested = place(scene, session, 4).json()["id"]
-        for ident, reason in ((refused, "superseded"), (requested, "closed")):
-            assert client.post(BASE + "/cancel", json={"id": ident, "reason": reason}).json()["state"] == "ended"
+        requested = _ok(place(scene, session, 4))["id"]
+        assert _ok(client.post(BASE + "/cancel", json={"id": refused, "reason": "superseded"}))["state"] == "ended"
+        cancelled = _ok(client.post(BASE + "/cancel", json={"id": requested, "reason": "closed"}))
+        assert (cancelled["state"], cancelled["reason"]) == ("ended", "cancelled")
         assert (poll(scene, requested)["state"], poll(scene, requested)["reason"]) == ("ended", "cancelled")
-        last = place(scene, session, 5).json()["id"]
+        last = _ok(place(scene, session, 5))["id"]
         _switched(scene, monkeypatch, on=False)
         assert decided(scene) == 1  # the job ends a request without the lock too
         assert (poll(scene, last)["state"], poll(scene, last)["reason"]) == ("gone", store.UNPLACED)
