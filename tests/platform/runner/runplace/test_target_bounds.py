@@ -558,9 +558,13 @@ def test_a_result_of_this_daemon_is_never_taken_for_one_of_the_daemon_before(tmp
             offered.append(placement)
 
         made._kept_results, made._resumed = results, offers  # type: ignore[method-assign]
-        await made.resume()
+        made.resumed = asyncio.ensure_future(made.resume())
+        await made.resumed
         await asyncio.gather(*made.tasks.values())
         assert (made.tasks[OWN], made.before) == (own, {PLACEMENT})
+        await made._keep({**ORDER, "placement_id": SOURCE}, b"", "", "passed")  # no later run is remembered either
+        made.kept.remove(SOURCE)
+        assert made.own == set()
         assert made.kept == ({PLACEMENT} if taken else {OWN, PLACEMENT})
 
     asyncio.run(body())

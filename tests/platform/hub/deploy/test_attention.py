@@ -72,6 +72,8 @@ def _mine(bench: Bench, person: Actor) -> tuple[int, int]:
     response = person.browser.get(f"/v1/orgs/{bench.desk.scene.org}/attention/summary")
     assert response.status_code == 200, response.text
     body = response.json()
+    # no task waits in these scenes: the deploy requests are never part of the tasks alone (LISTS-WAITING-TASKS)
+    assert body["needs_decision_mine_tasks"] == 0
     return body["needs_decision"], body["needs_decision_mine"]
 
 

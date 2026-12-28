@@ -141,8 +141,8 @@ class Target:
     kept: set[str] = field(default_factory=set)
     """The attempts whose sealed result this device keeps (`runner.placed_result`): never carried out again."""
     own: set[str] = field(default_factory=set)
-    """The attempts whose sealed result this daemon kept itself, also once it was taken: their own tasks offer them, so
-    `resume` never does, however old the list it read is."""
+    """The attempts whose sealed result this daemon kept itself until `resume` was over, also once it was taken: their
+    own tasks offer them, so `resume` never does, however old the list it read is. Nobody asks for them afterwards."""
     before: set[str] = field(default_factory=set)
     """The attempts whose sealed result the daemon before this one kept (`resume`), also once it was taken: `kept` no
     longer names one the source took before `_take_up` looked."""
@@ -762,7 +762,8 @@ class Target:
     async def _keep(self, order: Mapping[str, Any], sealed: bytes, sig: str, outcome: str) -> None:
         placement = str(order["placement_id"])
         self.kept.add(placement)
-        self.own.add(placement)
+        if self.resumed is None or not self.resumed.done():
+            self.own.add(placement)
         async with self.runs.store.db.connection() as conn:
             await conn.execute(
                 "INSERT INTO runner.placed_result (placement_id, operation_id, session_id, source, sealed, sig,"
@@ -828,6 +829,7 @@ class Target:
             self.before.add(placement)
             work = self._drop(placement) if passed else self._resumed(placement, bytes(sealed), sig, outcome)
             self.tasks[placement] = asyncio.ensure_future(work)
+        self.own.clear()
 
     async def _kept_results(self) -> list[Any]:
         """The kept results of `resume`: placement, sealed result, signature, outcome, whether its time passed."""

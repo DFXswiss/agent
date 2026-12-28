@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/subscription-limits.request.json",
   "title": "GET /v1/subscriptions/{id}/limits request",
-  "description": "query parameters (03-api.md section 4.8, SUB-LIMITS): `cursor` (optional) the `next_cursor` of the page before; without it the newest limits come first.",
+  "description": "query parameters (03-api.md section 4.8, SUB-LIMITS): `cursor` (optional) the `next_cursor` of the page before; without it the newest limits come first. `limit` (1 to 200) the size of the page, which then names `total` (LISTS-ADMIN)",
   "type": "object",
   "properties": {
     "cursor": {
@@ -10,6 +10,9 @@
       "minLength": 1,
       "maxLength": 256,
       "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_list"
     }
   },
   "required": [],

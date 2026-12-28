@@ -21,7 +21,8 @@ The hub is untrusted (00-overview.md section 3): it can only make the device giv
 
 Reconcile step `work_placements` (order 77, after the sessions and the placed test runs): the device carries out the
 work VMs the hub placed on it and ends those it no longer lists (`agent_runner.workvm.placed_target`, ML-18, rule E-92).
-A desired state without the section ends the placements that live here; on a device without any it changes nothing.
+A desired state without the section ends the placements that live here, also one whose stopped VM a restart left
+(`WorkVms.placed_left`); on a device without any it changes nothing.
 """
 
 from __future__ import annotations
@@ -87,7 +88,9 @@ async def placements_step(run: Run) -> None:
     if run.desired is None:
         return
     orders = run.desired.get(SECTION) or []
-    target = placed_target_for(run.context) if orders else existing_placed_target(run.context)
+    workvms = existing(run.context)
+    judged = orders or (workvms is not None and workvms.placed_left)
+    target = placed_target_for(run.context) if judged else existing_placed_target(run.context)
     if target is not None:
         target.follow(orders)
 

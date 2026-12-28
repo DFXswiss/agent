@@ -86,6 +86,7 @@
     "(join_vm_id, ended_at) WHERE ((state = 'failed'::text) AND (join_vm_id IS NOT NULL))",
     "(wg_id, created_at DESC, id DESC)",
     "(wg_id, active_at DESC, id DESC) WHERE (ended_at IS NULL)",
+    "(wg_id, COALESCE(vm_id, ''::text), active_at DESC, id DESC) WHERE (ended_at IS NULL)",
     "(wg_id, ended_at) WHERE (ended_at IS NOT NULL)",
     "(release_target) WHERE ((release_requested_at IS NOT NULL) AND (release_closed_at IS NULL))",
     "(id) WHERE (state <> ALL (ARRAY['stopped'::text, 'failed'::text]))",

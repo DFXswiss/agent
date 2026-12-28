@@ -16,7 +16,7 @@ Every subscription is named by its e-mail address, never by its owner's member n
 
 Where no address can be shown the entry says exactly that with the subscription's ID and the step that repairs it
 (`missing`: the reason of the hub - `admins`, `owner`, `admins_login`, `owner_login`, `outside`, `absent` - or of the
-reader - `unopened`, `unloaded`, `none`, `unverifiable`, `file`, `gone`) and carries `address_missing` with
+reader - `unopened`, `unloaded`, `none`, `unverifiable`, `gone`) and carries `address_missing` with
 the reason. The steps name the tool's own command where the page names a visit of “All subscriptions” or, for an
 organization's subscription, of “Organization subscriptions that need action”.
 
@@ -110,20 +110,16 @@ MISSING = {
         "No address stored (subscription {id}) - log the subscription in again, which stores its account's address."
     ),
     "unverifiable": "Address cannot be read: the subscription does not verify (subscription {id}) - log it in again.",
-    "file": (
-        "Token file {label} (subscription {id}) - it has no address; add the subscription under “Add subscription” to"
-        " show its address."
-    ),
     "gone": "Subscription {id} is no longer in your list - it was removed or is no longer shared with you.",
 }
 """The sentence of each reason no address can be shown (the web's `subscriptions.address.missing.*`, English), with
 the tool's command beside the page's step."""
 
 
-def missing(reason: str, record_id: str, *, org: str | None = None, label: str | None = None) -> dict[str, Any]:
+def missing(reason: str, record_id: str, *, org: str | None = None) -> dict[str, Any]:
     """The title of a subscription without an address to show: the sentence with its ID and repair, and the reason;
-    `org` names the organization in the step of an admin (`<org_id>` without one), `label` a token file."""
-    text = MISSING[reason].format(id=record_id, org=org or "<org_id>", label=label or record_id)
+    `org` names the organization in the step of an admin (`<org_id>` without one)."""
+    text = MISSING[reason].format(id=record_id, org=org or "<org_id>")
     return {"title": text, "address_missing": reason}
 
 

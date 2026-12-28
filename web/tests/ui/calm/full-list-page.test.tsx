@@ -8,7 +8,6 @@ import {
   type FullListBodyProps,
   FullListPage,
   type FullListPageProps,
-  FullListSection,
   type ListView,
   type SortDef,
 } from '../../../src/ui/calm/FullListPage';
@@ -100,7 +99,7 @@ describe('FullListPage', () => {
     expect(order.slice(0, 3)).toEqual(['HEADER', 'calm.list.intro', 'calm.filter']);
   });
 
-  it('sets the (i) of the caller beside the heading, of a page and of a section', () => {
+  it('sets the (i) of the caller beside the heading', () => {
     const info = (
       <Info topic="All subscriptions" testId="list.info">
         Every subscription you may see.
@@ -115,26 +114,6 @@ describe('FullListPage', () => {
     expect(screen.getByTestId('list.info.text')).toHaveTextContent('Every subscription you may see.');
     fireEvent.click(screen.getByTestId('list.info.close'));
     view.update(page());
-    expect(screen.queryByRole('button', { name })).toBeNull();
-    const section = (props: { readonly info?: typeof info }) => (
-      <FullListSection<Sub>
-        id="subs"
-        title="All subscriptions"
-        listId="tasks.list"
-        items={SUBS}
-        getKey={getKey}
-        Row={Row}
-        text={text}
-        empty={null}
-        {...props}
-      />
-    );
-    view.update(section({ info }));
-    // the (i) stands beside the heading, so the name of the section stays the heading's
-    expect(screen.getByRole('region', { name: 'All subscriptions' })).toBe(screen.getByTestId('calm.list'));
-    const second = screen.getByRole('heading', { level: 2, name: 'All subscriptions' });
-    expect(second.parentElement).toContainElement(screen.getByRole('button', { name }));
-    view.update(section({}));
     expect(screen.queryByRole('button', { name })).toBeNull();
   });
 
@@ -400,6 +379,26 @@ describe('FullListPage', () => {
       // of items the hub filtered only their own number is known
       view.update(page({ items: SUBS.slice(0, 2), filteredByHub: true, custom: { controls, chips } }));
       expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^2 entries$/);
+    });
+
+    it('says "x of y" of items the hub filtered only while the search narrows them', () => {
+      const chips = [{ key: 'repo', label: 'Repository', value: 'web', onRemove: vi.fn() }];
+      const count = () => screen.getByTestId('calm.list.count');
+      mount(
+        page({ text, filters: FILTERS, filteredByHub: true, custom: { controls, chips } }),
+        'en',
+        '/all?state=active',
+      );
+      // both filters are the hub's: the number of the items alone
+      expect(count()).toHaveTextContent(/^3 entries$/);
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zen' } });
+      expect(names()).toEqual(['Zentrale']);
+      expect(count()).toHaveTextContent(/^1 of 3 entries$/);
+      expect(count()).toHaveAttribute('data-count', '1');
+      // blanks search nothing
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: ' ' } });
+      expect(names()).toHaveLength(3);
+      expect(count()).toHaveTextContent(/^3 entries$/);
     });
 
     it('keeps the open state of "More filters" in the address under the key of the page', () => {

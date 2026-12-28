@@ -125,7 +125,12 @@
         "additionalProperties": false
       },
       "minItems": 0,
-      "maxItems": 100
+      "maxItems": 200
+    },
+    "passkeys_total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only with the query `passkeys`: every active passkey of the user, exact"
     },
     "cred_holders": {
       "description": "The user's current credential-key epoch (null before the first) and the devices holding a wrap of it, without the user's own self-wrap (KOR-04).",
@@ -177,7 +182,7 @@
           "$ref": "../common.json#/$defs/count"
         },
         "platform": {
-          "description": "For a user with a platform role: the same of the decisions after the readings of the platform's token files, which concern no single person.",
+          "description": "For a user with a platform role: the same of the decisions after the readings of the platform's token files, which concern no single person; no new one is made since 2026-12-27.",
           "type": "object",
           "properties": {
             "pending": {

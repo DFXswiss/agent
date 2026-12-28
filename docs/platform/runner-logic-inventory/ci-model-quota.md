@@ -47,7 +47,6 @@
 - `src/agent_runner/quota/further.py` | MQ-47, MQ-49, MQ-50, MQ-51, MQ-52
 - `src/agent_runner/quota/need.py` | MQ-49
 - `src/agent_runner/quota/openrouter.py` | MQ-47
-- `src/agent_runner/quota/operator.py` | MQ-48
 - `src/agent_runner/quota/parsers.py` | none - parsing only
 - `src/agent_runner/quota/reader.py` | MQ-47
 - `src/agent_runner/quota/refusals.py` | MQ-49, MQ-51
@@ -361,13 +360,13 @@
 - where: `src/agent_runner/model/operator.py` `Pool.allows` (346), `Pool.allowed` (294), `Pool._sealed` (314), `Pool._listed` (310), `Pool.former` (303), `Pool.ended` (323), `Pool.unsettled` (336), `configured` (578)
 - names: `agent_runner.model.operator:Pool.allows`, `agent_runner.model.operator:Pool.allowed`, `agent_runner.model.operator:Pool._sealed`, `agent_runner.model.operator:Pool.former`, `agent_runner.model.operator:Pool.ended`, `agent_runner.model.operator:Pool.unsettled`, `agent_runner.model.operator:configured`, `agent_runner.model.operator:OPERATOR_ROLE`
 - kind: admit, policy-check, local-state
-- decides: an organization gets token files by the verified platform log, else by the device's `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS`; a shared subscription by the hub's `orgs` row and the record's sealed `use`; when a release has ended.
+- decides: an organization gets the pool by the verified platform log (until 2026-12-27 its token files else by the device's `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS`); a shared subscription by the hub's `orgs` row and the record's sealed `use`; when a release has ended.
 - inputs: device settings, the verified platform log, `subscriptions.shared`, the opened record.
 - hub knows today: it decides the `orgs` rows (the "one rule" of ADR-788) and shows the same in `src/agent_hub/models/choice.py` `shared_with`; it does not know the environment list.
-- two devices differ: the environment list grants the pool on one device only: a rights and cost difference.
+- two devices differ: no longer (until 2026-12-27 the environment list granted the pool on one device only: a rights and cost difference).
 - verdict: moves
 - why: the grant is central data; the check of the sealed use against the verified log is a zero-trust check that moves with the record to the central executor.
-- adr538: P3 (pool), P6 (`OPERATOR_SUBSCRIPTION_ORGS` refused)
+- adr538: P3 (pool); `OPERATOR_SUBSCRIPTION_ORGS` is ignored since 2026-12-27 (section 5a)
 - risk: high
 
 ### MQ-25  Which subscription of the pool a session is bound to (load estimate)
@@ -376,8 +375,8 @@
   `agent_runner.model.operator:Pool.bindings`
 - kind: choose, rank, estimate, local-state
 - decides: the usable entry with the lowest estimated load: last `used_percent` plus 10 points per session bound since the reading and 2 per older one, then fewest bindings, longest unused, name.
-- inputs: this device's readings (`quota.operator`), this device's bindings (`runner.operator_binding`) and monotonic clock.
-- hub knows today: the `operator_quota` snapshot of token files and the readings of shared records; it chooses nothing and does not get the bindings.
+- inputs: this device's readings (until 2026-12-27 also those of its token files), this device's bindings (`runner.operator_binding`) and monotonic clock.
+- hub knows today: the readings of shared records (the `operator_quota` snapshot of token files ended on 2026-12-27); it chooses nothing and does not get the bindings.
 - two devices differ: each counts only its own sessions, so several devices put their new sessions on the same subscription and fill it; readings are per device.
 - verdict: moves
 - why: only a central chooser sees all sessions on all devices.
@@ -390,7 +389,7 @@
 - kind: measure-decide, threshold, local-state
 - decides: `401`/`403` blocks an entry until its content changes, `429` defers it 300 s for new sessions; one session may act on one entry per 600 s; nothing within 60 s of a provisioning.
 - inputs: `usage` records of an untrusted guest, memory, `runner.access_limit`.
-- hub knows today: the state word per token file in `operator_quota`; nothing for shared entries.
+- hub knows today: every block and limit (ADR-818); the state word per token file ended with the item `operator_quota` on 2026-12-27.
 - two devices differ: one device stops using an entry, the others go on handing out the refused token.
 - verdict: moves
 - why: the relay sees every answer of every session centrally and can block once.
@@ -402,7 +401,7 @@
 - names: `agent_runner.model.operator:Pool.scan`, `agent_runner.model.operator:_stale`, `agent_runner.model.operator:_fetch`, `agent_runner.model.operator:FETCH_RETRY_S`, `agent_runner.model.operator:EXPIRY_MARGIN_S`, `agent_runner.model.operator:refresh_shared`, `agent_runner.model.operator:ensure`, `agent_runner.model.access:upstream_anthropic`,
   `agent_runner.model.access:DEFAULT_UPSTREAM_ANTHROPIC`
 - kind: local-state, threshold, retry-policy, fallback
-- decides: which files are tokens, when the device's copy of a shared record is too old to hand out (60 s margin, one fetch per 60 s), and to which upstream URL the credential goes (the device's upstream setting, else the default).
+- decides: when the device's copy of a shared record is too old to hand out (60 s margin, one fetch per 60 s), and to which upstream URL the credential goes (the device's upstream setting, else the default); until 2026-12-27 also which files are tokens.
 - inputs: the operator directory, the record cache, device settings.
 - hub knows today: the record versions; not the files, not the upstream setting.
 - two devices differ: a device with a stale copy hands out an expired token; a device with another upstream setting sends the token elsewhere.
@@ -439,7 +438,7 @@
 - risk: high
 
 ### MQ-30  Which model runs, and what the gateway allows
-- where: `src/agent_runner/model/selection.py` `choose_model` (88), `platform_env` (94); `src/agent_runner/model/access.py` `serves` (474), `refusal` (483); `src/agent_runner/model/catalog.py` `load_catalog` (166); `src/agent_runner/model/provision.py` `platform_credential` (99), `_models` (118)
+- where: `src/agent_runner/model/selection.py` `choose_model` (88), `platform_env` (94); `src/agent_runner/model/access.py` `serves` (474), `refusal` (483); `src/agent_runner/model/catalog.py` `load_catalog` (202); `src/agent_runner/model/provision.py` `platform_credential` (99), `_models` (118)
 - names: `agent_runner.model.selection:choose_model`, `agent_runner.model.selection:platform_env`, `agent_runner.model.selection:CONTEXT_ASSUMED`, `agent_runner.model.selection:OUTPUT_ASSUMED`, `agent_runner.model.access:serves`, `agent_runner.model.access:refusal`, `agent_runner.model.catalog:load_catalog`, `agent_runner.model.catalog:PACKAGED`, `agent_runner.model.provision:platform_credential`
 - kind: choose, fallback, local-state, policy-check
 - decides: the owner's model when the device's catalog allows it for the access kind, else silently the kind's default; the allowed models, context limits and provider allow-list given to the gateway.
@@ -452,7 +451,7 @@
 - risk: high
 
 ### MQ-31  Pricing of usage
-- where: `src/agent_runner/model/usage.py` `usage_item` (154), `COST_BASIS` (85); `src/agent_runner/model/catalog.py` `Catalog.list_cost_micro_usd` (88)
+- where: `src/agent_runner/model/usage.py` `usage_item` (158), `COST_BASIS` (89); `src/agent_runner/model/catalog.py` `Catalog.list_cost_micro_usd` (112)
 - names: `agent_runner.model.usage:usage_item`, `agent_runner.model.usage:COST_BASIS`, `agent_runner.model.catalog:Catalog.list_cost_micro_usd`, `agent_runner.model.catalog:PRICED_TOKENS`
 - kind: estimate
 - decides: `cost_micro_usd` of every request: the provider's cost for `platform`, else tokens times the list price of the device's catalog; a model without price costs 0.
@@ -676,8 +675,8 @@
 - risk: medium
 
 ### MQ-48  Every device with a pool measures every pool entry and marks it for itself
-- where: `src/agent_runner/quota/operator.py` `OperatorPoller.tick` (41)
-- names: `agent_runner.quota.operator:OperatorPoller.tick`, `agent_runner.quota.operator:POLL_S`, `agent_runner.model.exhaustion:note_quota`
+- where: gone since 2026-12-27 with `quota/operator.py`: a token file is no subscription (ADR-538 section 5a), and the entries of the pool are measured like every further subscription (MQ-47); the lines below describe the time before.
+- names: `agent_runner.quota.operator:OperatorPoller.tick`, `agent_runner.quota.operator:POLL_S` (both gone), `agent_runner.model.exhaustion:note_quota`
 - kind: schedule, measure-decide, local-state
 - decides: reads the usage endpoint of each token file and shared entry every 900 s and uses the reading locally for exhaustion (MQ-28) and the choice (MQ-25).
 - inputs: the pool's tokens.
@@ -695,7 +694,7 @@
 - decides: the cause and blocker shown to the person (expiring within 6 h, expired, refused, renewal failed; mailbox missing, human check, login failed, manual).
 - inputs: the opened record, the endpoint's answer, the outcome of the device's own login.
 - hub knows today: the result in `quota.need`.
-- two devices differ: the blocker of a failed login is memory of one device; after an election move it is gone and the login is tried again.
+- two devices differ: the blocker of a failed login is kept by one device (`runner.login_refusal`); after an election move it is gone and the login is tried again.
 - verdict: moves
 - why: needs the opened record, so the central executor judges.
 - adr538: P2
@@ -706,7 +705,7 @@
 - names: `agent_runner.quota.further:FurtherPoller.attend`, `agent_runner.quota.further:FurtherPoller.harvest`, `agent_runner.quota.further:FurtherPoller.can_sign_in`, `agent_runner.quota.further:RETRY_S`, `agent_runner.quota.further:FurtherPoller.logins`
 - kind: schedule, retry-policy, choose
 - decides: logs a subscription in again without a person when it has a need and a mailbox, one login per record, again after 1 h or 6 h by blocker.
-- inputs: MQ-49, the mailbox record, memory.
+- inputs: MQ-49, the mailbox record, memory, the failure kept in `runner.login_refusal`.
 - hub knows today: nothing until the need is reported.
 - two devices differ: "never two devices at once" rests only on the hub's election; a move during a login starts a second one, and repeated logins can trigger the provider's human check.
 - verdict: moves
@@ -766,7 +765,7 @@
 - **Local tables that hold decision state** and need a central home or a hand-over on a move: `runner.access_limit`, `runner.operator_binding`, `runner.operator_origin`, `runner.model_pause`, `runner.turn_retry`, `runner.subscription_renewal`, `runner.login_refusal`, `runner.usage_pending`, `runner.dfx_key`, `runner.session.model_label`/`model_key`.
   Memory-only state lost at every restart: the pool's readings and deferrals, the model refusals, the revocation marks, `Provisions`, all quota schedules, the whole CI controller and CI area.
 - **Device settings met in this group** that change behaviour per device:
-  - runner settings: `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR`, `_OPERATOR_SUBSCRIPTION_ORGS`, `_MODEL_CATALOG`, `_MODEL_UPSTREAM_ANTHROPIC`, `_MODEL_UPSTREAM_OPENROUTER`, `_OPENROUTER_KEY_FILE`, `_ANTHROPIC_USAGE_URL`, `_CLAUDE_TOKEN_URL`, `_CLAUDE_OAUTH_CLIENT_ID`;
+  - runner settings: `AGENT_RUNNER_MODEL_CATALOG`, `_MODEL_UPSTREAM_ANTHROPIC`, `_MODEL_UPSTREAM_OPENROUTER`, `_OPENROUTER_KEY_FILE`, `_ANTHROPIC_USAGE_URL`, `_CLAUDE_TOKEN_URL`, `_CLAUDE_OAUTH_CLIENT_ID` (until 2026-12-27 also `_OPERATOR_SUBSCRIPTION_DIR` and `_OPERATOR_SUBSCRIPTION_ORGS`, which are ignored now);
   - the files `<home>/ci/area.json` and the controller's configuration.
     ADR-538 section 6 refuses most of the runner settings after the strip, but not `AGENT_RUNNER_MODEL_CATALOG` and neither CI file.
 - **Stays without an item:**
@@ -774,7 +773,6 @@
   - `ci/area.py`: the formal checks of the local controller's requests and the unpack script;
   - `ci/controller.py` `sweep_spool` with `ARCHIVE_KEEP_S`, and `ci/github.py` `ARCHIVE_MAX`: housekeeping of the device's own disk;
   - `model/policy.py` `api`/`renewed_api`, `model/served.py` `api`, `quota/account.py` `api`, `quota/need.py` `api`, `quota/further.py` `api`: wire compatibility with an older hub;
-  - `quota/operator.py` `snapshot`/`report` (`REPORT_S`, `MAX_FILES`, `MAX_WINDOWS`): reporting bounds;
   - `quota/parsers.py`: the window mapping is parsing.
 - **Credential functions without a decision item** (they move with ADR-538 as credentials, not as decisions): the App JWT and the installation-token cache of `ci/github.py` (P4), the profile read of `quota/account.py` (P2), `model/provision.py` `read_platform_key` (P3/P6).
 - **Not verified:** `src/agent_hub` was not searched exhaustively for a CI hold, a merge-gate setting or a migration notice.

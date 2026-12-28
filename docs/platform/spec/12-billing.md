@@ -252,6 +252,9 @@ When an org's `exhausted` changes the hub sends `reconcile {}` to the devices as
   whose instruction caused it); the booking to the organization does not change.
   The web shows the breakdown on the
   page "Credit and usage" of the organization and the task's Costs tab.
+- Pages of a task's charges (LISTS-HUB-PARTS): every page of `GET /v1/tasks/{task_id}/charges` also carries `total`, the sessions with charges, and `people_total`, the rows of `people`, each counted up to 10001 (that many or more).
+  With `?people=<n>` (1 to 200; the answer is then a page) `people` holds at most the first `n` rows of the next route; without it `people` stays whole.
+- `GET /v1/tasks/{task_id}/charges/people` (browser, `wg:read` of the task's workgroup; read log `read.task.charges.people`): `{people, next_before, total}`, the rows of `people` page by page (`?before=&limit=`), largest `total_micro_usd` first, then by `user_id`, the row without a person last.
 - Amounts in these answers are charges; `tokens` = input + output + cache read + cache write of charged requests.
 - Errors: `credit_exhausted` (task/session reason, operation code).
 

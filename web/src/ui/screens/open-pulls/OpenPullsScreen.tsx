@@ -71,7 +71,8 @@ import { personName } from '../../names/names';
 import { AGE_KEY } from '../../../core/pulls/age';
 import { ALL, MINE, PERSON_KEY } from '../../../core/pulls/filters';
 import { pullsOnePageOn } from '../../../core/work/features';
-import { useNamedChoices, usePersonChoice } from './filters';
+import { AgeFilter } from './age';
+import { useAgeChoice, useNamedChoices, usePersonChoice } from './filters';
 
 /** `path` with the chosen person's query and the chosen age (ADR-1516 section 11) as `useNamedChoices` names them, so a
  *  link keeps the choices ('' adds nothing). */
@@ -223,15 +224,16 @@ interface ReadControl<T> {
 /** The counts of `org`, read again on every live frame, on "Reload" and as the visible-only fallback, one read at a
  *  time with at most one follow-up (module comment). A failed read drops the rows it replaced, so no figure looks
  *  current that is not; the time of the newest answer stays. With `ready` false (the chosen person is not known yet,
- *  `usePersonChoice`) nothing is read. */
+ *  `usePersonChoice`) nothing is read; with `limit` only the first repositories of the setting are. */
 export function useOpenCounts(
   org: string,
   person: string | null,
   age: string | null = null,
   ready = true,
+  limit: number | null = null,
 ): OpenCountsRead {
-  const load = (tasks: TasksContext) => loadOpenCounts(tasks, org, person, age);
-  return useOrgRead(org, `${person ?? ''} ${age ?? ''}`, ready ? load : null);
+  const load = (tasks: TasksContext) => loadOpenCounts(tasks, org, person, age, limit);
+  return useOrgRead(org, `${person ?? ''} ${age ?? ''} ${limit ?? ''}`, ready ? load : null);
 }
 
 /** A read of `org` under `key` (what else it depends on, for example a repository and a page), run as the module
@@ -501,7 +503,7 @@ export function useColumns(org: string): Column<OpenCount>[] {
 function Landing({ org }: { readonly org: string }) {
   const { t, locale } = useI18n();
   const { choice, person } = usePersonChoice();
-  const read = useOpenCounts(org, person);
+  const read = useOpenCounts(org, person, null, true, OVERVIEW_LIMIT);
   const answer = read.answer;
   const columns = useColumns(org);
   // the summary (C14): the hub's two figures as they are (E-58)
@@ -535,7 +537,7 @@ function Landing({ org }: { readonly org: string }) {
         <Overview
           figures={answer !== null && answer.repos.length > 0 ? figures(answer) : []}
           inline
-          total={answer?.repos.length ?? 0}
+          total={answer?.reposTotal ?? 0}
           limit={OVERVIEW_LIMIT}
           allTo={allReposPath(org, choice)}
           testId="open-pulls.overview"
@@ -652,15 +654,19 @@ function OpenPullLine({ item }: RowProps<OpenCount>) {
 
 function All({ org }: { readonly org: string }) {
   const { t } = useI18n();
-  const { choice, person } = usePersonChoice();
-  const read = useOpenCounts(org, person);
+  const { person, ready } = usePersonChoice();
+  const { age } = useAgeChoice();
+  const named = useNamedChoices();
+  const read = useOpenCounts(org, person, age, ready);
   const filter = usePersonFilter(org);
   const filters = useMemo(() => [filter], [filter]);
   return (
     <FullListPage<OpenCount>
       title={t('repos.open.all.title')}
-      back={{ to: openPullsPath(org, choice), label: t('repos.open.title') }}
+      back={{ to: openPullsPath(org, named.person, named.age), label: t('repos.open.title') }}
+      intro={<AgeFilter />}
       filters={filters}
+      filteredByHub
       listId="open-pulls.all"
       items={read.answer?.repos ?? []}
       getKey={(item) => item.repo}

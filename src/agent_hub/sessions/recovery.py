@@ -12,14 +12,16 @@ not help either does the task count as stuck (it stays `failed` with the reason,
 decides; `start(...)` creates the attempt after the failure is stored:
 
 - **When.** The failed session is the newest main session of an open task, and no user stopped it (audit
-  `session.control` `stop`) and it was not `stopping`. `model_access_unavailable` counts only when the owner holds a
-  model credential (then the platform could not use it: a lost or unreadable model sign-in); without one the owner
+  `session.control` `stop`) and it was not `stopping`. `model_access_unavailable`, and `combination_unavailable` with
+  the detail `credential`, count only when the owner holds a model credential that serves the session, of the agent
+  program and kind its task runs on (`agent_hub.sessions.model_kinds`; then the platform could not use it: a lost or
+  unreadable model sign-in); without one the owner
   must connect one first and the existing attempt after the owner's credential write applies
   (`agent_hub.sessions.model_retry`, ADR-079). A start that got no model access because of its device
   (`model_access_unavailable` or `combination_unavailable` whose access decision excluded a subscription for a reason
   of the device, `agent_hub.scheduler.health.device_access`; task 01a29cae, 2026-12-22) counts whatever the owner
-  holds: the attempt goes to another device (`health.avoided`), so the task does not end `failed` because one device
-  cannot open the organization's subscriptions.
+  holds: the attempt avoids the device while another one is eligible (`health.avoided`), so the task does not end
+  `failed` because one device cannot open the organization's subscriptions.
 - **What it takes** (like the successor after a device failure, `agent_hub.sessions.failover`): the failed session's
   undelivered prompts in event order and, when its turn was running (`working`, not interrupted by a user), its last
   accepted prompt again first - also when that turn was broken off before the failure (`cut_by_platform`: the runner
@@ -89,7 +91,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.scheduler import health, settings
 from agent_hub.scheduler.core import NoPlacement
-from agent_hub.sessions import failover, prompts, rows
+from agent_hub.sessions import failover, model_kinds, prompts, rows
 from agent_hub.sessions.derive import RESTS, STOPPING, WORKING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import Continues, create_main_session
@@ -102,7 +104,6 @@ WAITING = "recovering"
 """The task's scheduling reason while the attempt waits for its time (`task-states.json`, category `interrupted`)."""
 STALLED = "stalled"
 """The failure reason of a session the hub's watchdog ended in a transitional state (`agent_hub.failover.watchdog`)."""
-MODEL_ACCESS = "model_access_unavailable"
 CAUSES = frozenset(
     {
         "vm_start_failed",
@@ -115,7 +116,7 @@ CAUSES = frozenset(
         "device_shutdown",
         "hook_unavailable",
         "vm_set_aside",
-        MODEL_ACCESS,
+        *model_kinds.REASONS,
         STALLED,
         CONTEXT_OVERFLOW,
     }
@@ -138,7 +139,6 @@ BACKOFF_SECONDS = (30, 120, 600)
 """The wait before attempt n (index n - 1): a short outage of the runner is over, a lasting one is not hammered."""
 RECOVERED = "session.recovered"
 EXHAUSTED = "session.recovery_exhausted"
-MODEL_KINDS = ("claude_subscription", "anthropic_api_key")
 
 
 @dataclass(frozen=True)
@@ -182,9 +182,14 @@ def _eligible(connection: Connection, session_id: UUID) -> bool:
     return bool(row[0])
 
 
-def _model_credential(connection: Connection, owner: UUID) -> bool:
+def _model_credential(connection: Connection, owner: UUID, session_id: UUID, cause: str | None) -> bool:
+    """The owner holds a credential that gives the session its access (`model_kinds.of_session`: of the agent program
+    and kind its task runs on), so the platform could not use it."""
+    kinds = model_kinds.of_session(connection, session_id, cause)
+    if not kinds:
+        return False
     found = connection.execute(
-        "SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = ANY(%s)", (owner, list(MODEL_KINDS))
+        "SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = ANY(%s)", (owner, sorted(kinds))
     ).fetchone()
     return found is not None
 
@@ -197,21 +202,22 @@ def _applies(connection: Connection, task: TaskRow, session_id: UUID, cause: str
     return applies_on(
         cause,
         device=lambda: health.device_access(connection, session_id),
-        credential=lambda: _model_credential(connection, task.owner_id),
+        credential=lambda: _model_credential(connection, task.owner_id, session_id, cause),
     )
 
 
 def applies_on(cause: str | None, *, device: Callable[[], bool], credential: Callable[[], bool]) -> bool:
     """`_applies` of an eligible session of an open task on its facts, each read only when the rule needs it: whether
-    its start got no model access because of its device (`health.device_access`) and whether the owner holds a model
-    credential (`_model_credential`). The pr-watch decides it on facts it read for a whole report at once
+    its start got no model access because of its device (`health.device_access`) and whether the owner holds a
+    credential that serves it (`_model_credential`). The pr-watch decides it on facts it read for a whole report at once
     (`agent_hub.contexts.watch._startable`), by this same rule."""
     if cause in health.ACCESS_CAUSES and device():
-        # no access because of the device (task 01a29cae): the attempt goes to another device (`health.avoided`)
+        # no access because of the device (task 01a29cae): the attempt avoids it while another one is eligible
+        # (`health.avoided`)
         return True
     if cause not in CAUSES:
         return False
-    return cause != MODEL_ACCESS or credential()
+    return cause not in model_kinds.REASONS or credential()
 
 
 BROKEN_OFF = frozenset({"resuming", "suspended"})

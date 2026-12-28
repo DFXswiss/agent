@@ -127,20 +127,68 @@ def test_a_subscription_takes_the_plans_of_its_provider_only(ai: Value, kind: st
         assert [(row["subscription_id"], row["tier"]) for row in body["assignments"]] == [(record, choice)]
 
 
+@pytest.mark.parametrize("served", [False, True], ids=["owned only", "owned and served"])
+@pytest.mark.parametrize("used", [False, True], ids=["no use", "a use names it"])
 @pytest.mark.parametrize("kind", value.PLANS)
-def test_an_organization_counts_the_records_it_owns_and_no_others(ai: Value, kind: str) -> None:
+def test_an_organization_counts_the_records_it_owns_and_no_others(
+    ai: Value, kind: str, used: bool, served: bool
+) -> None:
+    """The ownership counts with and without a use that names the organization, also beside served sessions, and the
+    answer is the same; `owner_id` names it to a client."""
     top = ai.hour()
     own, foreign = ai.record(kind, top - 12 * H), ai.record(kind, top - 12 * H)
+    if used:
+        ai.use(own, ai.org)
+    if served:
+        _task, session = ai.costs.session()
+        ai.served(own, session, top - 2 * H)
     ai.costs.execute("UPDATE hub.credential SET owner_id = %s WHERE id = %s", new_id(), foreign)
     # a member's primary record that never served the organization is the member's alone
     private = ai.record(kind, top - 12 * H, ai.scene.writer)
     body = ai.read(**_span(ai, 24))
-    assert [(row["subscription_id"], row["counted_by"]) for row in body["subscriptions"]] == [(own, "use")]
+    named = ("subscription_id", "counted_by", "owner_id", "pool")
+    assert [tuple(row[name] for name in named) for row in body["subscriptions"]] == [
+        (own, "both" if served else "use", ai.org, False)
+    ]
     assert body["unassigned"]["subscriptions"] == 1
     plan = value.PLANS[kind][0]
     for other in (foreign, private):
         assert _assign(ai, (own, plan), (other, plan)) == _refused("/assignments/1/subscription_id")
     assert _assign(ai, (own, plan))[0] == 200
+
+
+def test_the_shared_example_of_a_settings_write_is_one_exchange(ai: Value) -> None:
+    """The request `both-programs.json` with records of this database gets the answers of that name: the same rows
+    written, prices, tiers and owners, a first price of none among them, in the write's answer and in the read after
+    it. The first record belongs to the admin and counts by a served session, the second to the organization."""
+    fixtures = CONTRACTS / "fixtures" / "api"
+    sent, written, stored = (
+        json.loads((fixtures / f"org-costs-value-{name}" / "valid" / "both-programs.json").read_text())
+        for name in ("settings-put.request", "settings-put.response", "settings.response")
+    )
+    top = ai.hour()
+    _task, session = ai.costs.session()
+    private, own = ai.record(FIRST, top - 12 * H, ai.scene.admin), ai.record(SECOND, top - 12 * H)
+    ai.served(private, session, top - 2 * H)
+    first, second = (row["subscription_id"] for row in sent["assignments"])
+    # the IDs of the example and those of this database
+    ids = {first: private, second: own, written["org_id"]: ai.org, written["prices"][0]["set_by"]: ai.scene.admin.id}
+    entries = [{**row, "subscription_id": ids[row["subscription_id"]]} for row in sent["assignments"]]
+    answer = ai.settings({"prices": sent["prices"], "assignments": entries})
+    assert answer["written"] == written["written"] == {"prices": 3, "assignments": 2}
+
+    def prices(settings: dict[str, Any]) -> list[Any]:
+        return [(row["tier"], row["monthly_price_micro_usd"]) for row in settings["prices"]]
+
+    for got, example in ((answer, written), (ai.stored().json(), stored)):
+        assert prices(got) == prices(example) == prices(sent)
+        assert {
+            row["subscription_id"]: (row["provider"], row["tier"], row["owner_id"]) for row in got["assignments"]
+        } == {
+            ids[row["subscription_id"]]: (row["provider"], row["tier"], ids[row["owner_id"]])
+            for row in example["assignments"]
+        }
+        assert {row["owner_id"] for row in got["assignments"]} == {ai.scene.admin.id, ai.org}
 
 
 def test_the_records_of_an_organization_are_found_by_an_index(ai: Value) -> None:

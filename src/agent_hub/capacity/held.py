@@ -38,13 +38,29 @@ TEXTS = {
 """What each reason of `starts.REASONS` (and `moving`) means for the session; an unknown reason is named as it is."""
 
 ANYWHERE = {
-    "busy": "each device of the workgroup holding its disk is held back by its granted starts, its CPU or its memory",
-    "disk": "no device of the workgroup holds its disk now",
-    "refused": "only a device that refused it a short while ago could take it",
+    "busy": (
+        "each device of the workgroup that may take it and holds its disk now is offline, on an old runner, unpaid,"
+        " without a fresh load score, failing its starts or held back by its open grants, its CPU or its memory"
+    ),
+    "disk": "no device of the workgroup that may take it has reported room for its disk now",
+    "refused": (
+        "only a device that a short while ago refused its placement or let its placement lease expire before the VM"
+        " started could take it"
+    ),
+    "ineligible": "no device of the workgroup takes part in placed work VMs of this size, or this device takes no part",
 }
-"""What a reason means for a work VM placed on any device (`agent_hub.workplace.store.admit`): the hub judged every
-eligible device of the workgroup, so the sentence of the caller's device alone (`TEXTS`) would misname it; `turn` and
-`ineligible` read the same on both paths."""
+"""What a reason means for a work VM placed on any device (`agent_hub.workplace.store.admit`), true to how it judges:
+`busy` - a device that may take it holds the disk (`disk.judge` FITS), but each such device is left out by the order of
+a decision (`store.ranked`: offline or paused, below the minimum runner version, an unpaid platform device, no fresh
+load score, repeated start failures beside a device without) or by `starts._offering`, `cpu_short` or `room.has_room`;
+`disk` - no device that may take it holds the disk now by its reported figures, missing or incomplete ones included;
+`refused` - only a device left out within `store.REFUSAL_HOLD` after it refused the ticket's placement or the
+placement's lease expired before the VM started (`store.settle` ends it `lost` and gives the open ticket's grant back;
+a running VM that is lost leaves its ticket closed, which `admit` never judges) could;
+`ineligible` - no device of the workgroup that takes part (`store.eligible`: the organization, `work.placed`, a known
+class) offers the size, or the caller itself takes no part, which leaves every device out. The sentence of the
+caller's device alone (`TEXTS`) would misname each of them; `turn` (an older due start of the caller) reads the same on
+both paths."""
 
 NEVER_HERE = "the VM needs more disk than this device ever gives a work VM, so it waits for a device that can hold it"
 """The reason `disk` where the caller's device can never hold the disk (`disk.NEVER`: the need above its `MAX`) and the

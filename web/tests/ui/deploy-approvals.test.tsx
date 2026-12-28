@@ -34,18 +34,18 @@ const item = (index: number) => {
   };
 };
 
-function show(count: number, answer?: () => Promise<unknown>, total?: number) {
-  const items = Array.from({ length: count }, (_, index) => item(index));
-  // the hub answers one page of the limit asked for, with the size of the whole list
-  const page = (_method: string, target: string) => {
+const asked: string[] = [];
+
+/** The list of a hub with `count` requests, which answers as many as it is asked for. */
+function show(count: number, answer?: () => Promise<unknown>) {
+  asked.length = 0;
+  const hub = (_method: string, target: string) => {
+    asked.push(target);
     const limit = Number(new URLSearchParams(target.split('?')[1]).get('limit'));
-    return Promise.resolve({
-      items: items.slice(0, limit),
-      next_before: items.length > limit ? 'cursor' : null,
-      total: Math.min(total ?? count, 10_001),
-    });
+    const items = Array.from({ length: Math.min(count, limit) }, (_, index) => item(index));
+    return Promise.resolve({ items, next_before: count > limit ? 'c1' : null, total: count });
   };
-  const client = { request: answer ?? page };
+  const client = { request: answer ?? hub };
   const store = createStore();
   // a notice of a deploy request among other notices: the list reads its requests again on each new one
   putPage(store, [notification('n1'), notification('n2', { kind: 'deploy.attention' })], null);
@@ -71,13 +71,8 @@ describe('the open deploy requests of the user', () => {
     const all = screen.getByTestId('home.deploys.show-all');
     expect(all).toHaveAttribute('href', `/o/${ORG}/deploys`);
     expect(all).toHaveAttribute('data-total', '12');
-  });
-
-  it('names no number while the hub counts more than it names', async () => {
-    show(12, undefined, 20_000);
-    const all = await screen.findByTestId('home.deploys.show-all');
-    expect(all).toHaveTextContent(/^Show all$/);
-    expect(all).not.toHaveAttribute('data-total');
+    // ten are shown, so ten are read
+    expect(asked).toEqual([`/v1/orgs/${ORG}/deploy-attention?limit=10`]);
   });
 
   it('needs no way to all of them while they fit', async () => {

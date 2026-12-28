@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-history.response.json",
+  "title": "GET /v1/tasks/{task}/history response",
+  "description": "Body of a successful response to GET /v1/tasks/{task}/history (03-api.md section 4.6, LISTS-HUB-PARTS): one page of the history of the task, newest first: its audit rows task.create, task.fields (when it names status, status_id, urgency, assignee_id or topic_id), task.close, task.link and task.unlink with the values before them, and its sealed events task.meta and task.fields with the event before them. A page holds at most 1 MiB of stored events beyond its first entry, so it may be shorter than `limit` while next_before goes on.",
+  "type": "object",
+  "properties": {
+    "entries": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^a[1-9][0-9]{0,15}$",
+                "description": "`a` and the seq of the row"
+              },
+              "at": {
+                "$ref": "../common.json#/$defs/time"
+              },
+              "source": {
+                "type": "string",
+                "const": "audit"
+              },
+              "row": {
+                "$ref": "org-audit.response.json#/$defs/audit_row"
+              },
+              "old": {
+                "type": "object",
+                "description": "the values before the row of the fields it changes, `status` and `status_id` both when it changes one of them; null is a recorded empty value, and a field no earlier row names is absent",
+                "properties": {
+                  "status": {
+                    "$ref": "../common.json#/$defs/task_status"
+                  },
+                  "status_id": {
+                    "anyOf": [
+                      {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "urgency": {
+                    "$ref": "../common.json#/$defs/task_urgency"
+                  },
+                  "assignee_id": {
+                    "anyOf": [
+                      {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "topic_id": {
+                    "anyOf": [
+                      {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "id",
+              "at",
+              "source",
+              "row",
+              "old"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^e[1-9][0-9]{0,15}$",
+                "description": "`e` and the scope_seq of the event"
+              },
+              "at": {
+                "$ref": "../common.json#/$defs/time"
+              },
+              "source": {
+                "type": "string",
+                "const": "event"
+              },
+              "event": {
+                "$ref": "../common.json#/$defs/stored_event"
+              },
+              "previous": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/stored_event"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "the event of the same kind and task before it, null for the first"
+              }
+            },
+            "required": [
+              "id",
+              "at",
+              "source",
+              "event",
+              "previous"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "minItems": 0,
+      "maxItems": 200,
+      "description": "by time, then the event before the audit row, then the number, all descending"
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10001,
+      "description": "the entries of the whole list, the same on every page; counted up to 10001, which means that many or more"
+    }
+  },
+  "required": [
+    "entries",
+    "next_before",
+    "total"
+  ],
+  "additionalProperties": false
+}

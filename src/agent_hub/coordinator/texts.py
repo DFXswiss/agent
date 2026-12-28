@@ -171,7 +171,30 @@ REASON_TEXT = {
     " fix job",
     machine.CHECKS_REASON: "the checks of the head did not finish within"
     f" {int(machine.CHECKS_WAIT.total_seconds() // 3600)} hours",
+    machine.PR_TEXT: "its title or text does not keep the repository's rules",
+    machine.SUMMARY_MISSING: "its text lacks a summary block the repository requires",
+    machine.MIGRATIONS: "its migrations do not fit the tip of the base branch",
+    machine.CHANGES_REQUESTED: "a reviewer on GitHub requests changes",
+    machine.NOT_MERGED: "nothing the hub knows holds it, yet it was not marked ready or merged within"
+    f" {int(machine.HUB_WAIT.total_seconds() // 60)} minutes",
 }
+HOLD_REPAIR = {
+    machine.PR_TEXT: "Compare the title and the text with CONTRIBUTING.md (section Pull request text) and the documents"
+    " it names, and correct them with github.update_pull_request.",
+    machine.SUMMARY_MISSING: "Add the missing summary with github.update_pull_request: CONTRIBUTING.md (section Pull"
+    " request text) names every block the text needs.",
+    machine.MIGRATIONS: "Bring the base in with github.merge_base, give each migration of the branch its place behind"
+    " those of the base as the repository's rules say, commit and push.",
+    machine.CHANGES_REQUESTED: "Read the review that requests changes, make every change it asks for, run the targeted"
+    " tests, commit and push. When the branch already has a change, answer with github.comment where it is. Only the"
+    " reviewer takes the request back.",
+    machine.NOT_MERGED: "Find what holds it with github.get_pull_request and github.get_checks: a draft, a check that"
+    " never ended, a status that is not green, a queue. Remove it. A finished draft you mark ready yourself with"
+    " github.update_pull_request. When the hub's own step failed, bring the base in with github.merge_base, commit"
+    " with merge: true and push (commit with allow_empty: true instead when it answers up_to_date), so the new head"
+    " goes through the steps again, and record the cause in the pull request.",
+}
+"""The step of the job `ask` of a finished head (`machine.SESSION_HOLDS`, `machine.NOT_MERGED`; ADR-3371)."""
 
 
 def _short(sha: str) -> str:
@@ -265,6 +288,12 @@ HAND_BACK_STEPS = (
     "4. While the hub drives no other pull request of this task, it also answers an early end of your turn as for a"
     " task without the mode; while it drives one, its jobs for that one continue the task.",
 )
+HAND_BACK_STEP_AGAIN = (
+    "3. Wait for what you start inside your turn (a subagent's answer, an operation, checks with github.get_checks and"
+    " wait_seconds): the pull request stays yours until it is merged or closed or the hub can lead it. The hub reminds"
+    " this task of it while nobody works on it, and once it can lead the pull request its own jobs follow."
+)
+"""Step 3 of a hand-back while the hub leads (ADR-3398)."""
 HAND_BACK_END = (
     "Never open another pull request for it; decide an open point yourself, consistent with what exists and"
     " professionally, and record it in the pull request; ask nothing and hand nothing to a person: what is"
@@ -367,8 +396,11 @@ def hand_back(order: Order, repo: str | None, number: int | None, *, outside: bo
     reason = cast(str, order.reason)
     first = HAND_BACK_STEPS[0].format(reason=reason, why=HAND_BACK_REASON.get(reason, reason))
     head = HAND_BACK_HEAD.format(what=what, id=order.id)
-    steps = (*_outside_steps(hub), *HAND_BACK_STEPS[2:]) if outside else HAND_BACK_STEPS[1:]
-    return "\n".join((head, first, *steps, HAND_BACK_END))
+    steps: tuple[str, ...] = (*_outside_steps(hub), *HAND_BACK_STEPS[2:]) if outside else HAND_BACK_STEPS[1:]
+    if order.leads:  # the job comes again and ends (ADR-3398)
+        steps = tuple(HAND_BACK_STEP_AGAIN if step == HAND_BACK_STEPS[2] else step for step in steps)
+    again = (AGAIN,) if order.leads and order.reoffered else ()
+    return "\n".join((head, *again, first, *steps, HAND_BACK_END))
 
 
 FIX_REVIEW_STEPS = (
@@ -398,14 +430,24 @@ BASE_STEP = (
 )
 """Step 1b of a `fix_checks` job (test (a) of 2026-12-23, gap 7): a failure a red base caused is not fixed in the pull
 request, and a base that turned green is brought into a pull request whose checks are red from the old base."""
+ROWS_REPORT = "python3 -I scripts/list_checks.py --hold own --rows"
+"""The command whose report names every row the check asks for, in full; it starts no test and measures nothing."""
 ROWS_STEP = (
-    f"1c. When {HEAVY_ROWS} is the only red check, no job failed and the hub refused no ignored test run (step 1):"
-    " every light check of this head is green, so its heavy test runs may start now, once Review 1 of"
-    " this head has no defect. The status names"
-    " the runs; start each once with test.run, enter its row and commit all rows in one push. The new head starts with"
-    " Review 1 again."
+    f"1c. When {HEAVY_ROWS} is the only red check, no job failed, the hub refused no ignored test run (step 1) and"
+    " there is no code to fix: every light check of this head is green, so its heavy test runs may start now, once"
+    " Review 1 of this head has no defect. While that status"
+    " is pending or missing, nobody has judged the rows yet: start nothing and wait once with github.get_checks and"
+    " wait_seconds 1800. When it is red, read the whole report in your checkout of this head, because GitHub cuts the"
+    f" status after 140 characters and github.get_checks leaves its text out: {ROWS_REPORT}; a repository without"
+    " that script names its own check of the heavy runs in its CONTRIBUTING.md. It names two kinds. For"
+    " each run without a row that passed or is ignored, start that run once with test.run and enter its row. For each"
+    " ignored_until that may not stand there, start no run: correct the entry through the script of the list as your"
+    " rules say, or take the ignored time back. Push all of it in one commit that changes nothing but these CSV files,"
+    " and go no further below. The new head keeps its reviews and needs only its light checks again: order no Review 1"
+    " for it."
 )
-"""Step 1c of a `fix_checks` job: the check of the rows of the heavy runs (ADR-3478) asks for runs, not for a fix."""
+"""Step 1c of a `fix_checks` job: the check of the rows of the heavy runs (ADR-3478) asks for runs or for an edit of an
+entry, not for a fix of the code."""
 FIX_CHECKS_STEPS = (
     "1. A check of this head failed: read the failed jobs with github.get_job_logs for the pull request. When no check"
     f" on GitHub is red, or {HEAVY_ROWS} alone, look first at the test runs this change ignores: the hub refuses one"
@@ -916,8 +958,19 @@ def _ask(order: Order, repo: str, number: int) -> list[str]:
     """The steps of the job `ask`: the coordinator is stuck, and the session finds the cause and repairs it itself
     (ADR-2911: no session asks a question). A new head starts the head's steps again with the rounds at zero
     (`machine._observed`). While the hub leads, the job comes again until there is one (ADR-3364), so the same cause
-    asks for another way, and only what is technically impossible for the session ends with a report."""
+    asks for another way, and only what is technically impossible for the session ends with a report. A finished head
+    gets the one step that removes what holds it instead (`HOLD_REPAIR`, ADR-3371)."""
     reason = REASON_TEXT[cast(str, order.reason)].format(run=order.run, tries=machine.REVIEW_TRIES)
+    repair = HOLD_REPAIR.get(cast(str, order.reason))
+    if repair is not None:
+        return [
+            f"1. The reviews and the checks of this head are done; one thing keeps it from its merge: {reason}. Ask"
+            " nothing and decide yourself how it goes on.",
+            f"2. {repair}",
+            "3. Do nothing else to a finished head: a change of the text needs no new commit, and every new commit"
+            " starts the reviews again. The hub reads the result itself and goes on with Ready and the merge; request"
+            " no merge unless your task's instructions ask for it.",
+        ]
     return [
         f"1. The coordinator stopped at this head: {reason}. Ask nothing and decide yourself how it goes on.",
         "2. Find the cause: read the pull request with its review findings, checks and conflicts, and what the earlier"

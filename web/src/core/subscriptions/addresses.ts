@@ -92,10 +92,9 @@ export type HubMissing = (typeof HUB_MISSING)[number];
 /** Why a subscription shows no address (`subscriptions.address.missing.*`): the hub's reasons (`HubMissing`),
  *  `unopened` a sealed address that does not open here, `unloaded` an answer without the address or a key of the
  *  organization the browser has not loaded, and the reasons of an own row: `none` an own record that names none,
- *  `unverifiable` one that does not verify, `file` a token
- *  file, `gone` a subscription no longer in the reader's list; `loading` while it is opened. */
-export type MissingReason =
-  HubMissing | 'unopened' | 'unloaded' | 'loading' | 'none' | 'unverifiable' | 'file' | 'gone';
+ *  `unverifiable` one that does not verify, `gone` a subscription no longer in the reader's list; `loading` while it
+ *  is opened. */
+export type MissingReason = HubMissing | 'unopened' | 'unloaded' | 'loading' | 'none' | 'unverifiable' | 'gone';
 
 /** A sealed address as the hub returns it. */
 export interface SealedAddress {

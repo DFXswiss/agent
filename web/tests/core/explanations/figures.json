@@ -24,6 +24,8 @@
   "texts": {
     "attention.assign.hint": "action",
     "attention.credit.hint": "state",
+    "attention.overview.elsewhere.empty": "empty",
+    "attention.overview.empty.decision": "empty",
     "attention.overview.empty.done": "empty",
     "attention.overview.empty.merge": "empty",
     "attention.overview.empty.person": "empty",
@@ -253,7 +255,6 @@
     "subscriptions.address.missing.absent": "error",
     "subscriptions.address.missing.admins": "error",
     "subscriptions.address.missing.admins_login": "error",
-    "subscriptions.address.missing.file": "error",
     "subscriptions.address.missing.gone": "error",
     "subscriptions.address.missing.none": "empty",
     "subscriptions.address.missing.outside": "error",
