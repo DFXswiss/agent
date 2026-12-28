@@ -63,6 +63,8 @@ CALLS = 20
 HELD_SECONDS = 60.0
 PLANNED_CALLS = 2
 """`HOLD_SECONDS` and `CALLS` in the test of every run: one hold for a whole phase, one save to nine and one back."""
+CHAIN_SECONDS = 10.0
+"""How long the waiting rows may take to reach the chain once the locks are free."""
 ROUTE = "/v1/orgs/{org}/pull-overview"
 OWNER = f"PUT {ROUTE}"
 BACKGROUND = ("job pulls.sync_overview", "task read_log")
@@ -263,10 +265,19 @@ def _caught_up(desk: Desk, start: int) -> None:
     pool = desk.hub.pool
     hub: Any = desk.hub.app.state.hub
     sync.sync_overview(hub)
-    hub.read_log.flush(all_windows=True)  # the sweeps: the windows end, the waiting rows are appended
-    readwait.chain_all(pool)
+    # the sweeps: the windows end, the waiting rows are appended. The hub's own sweeper takes the free lock too, and a
+    # pass that meets it held appends nothing and waits for nothing, so the passes go on until nothing waits
+    deadline = time.monotonic() + CHAIN_SECONDS
+    while True:
+        hub.read_log.flush(all_windows=True)
+        readwait.chain_all(pool)
+        with pool.connection() as connection:
+            waiting = readwait.status(connection)["waiting"]
+        if waiting == 0 or time.monotonic() > deadline:
+            break
+        time.sleep(0.01)
     with pool.connection() as connection:
-        assert readwait.status(connection)["waiting"] == 0
+        assert waiting == 0
         assert verify_chain(connection, from_seq=start + 1).ok
         write_log = dict(
             connection.execute(
