@@ -18,9 +18,9 @@ The kinds (`KINDS`), each a module of this package with `listed` and `outcome`:
 - `monitor` (`monitor`): the notices of monitors to their owner's hosted orchestrator (ADR-940 section 7, stored in
   `hub.monitor_notice` by `agent_hub.monitorops.notices`), one prompt per orchestrator session; before P4 the device
   wrote their text (`agent_runner.monitor.notices`).
-- `coordinator` (`coordinator`): the jobs of the working mode `coordinator` to the task's own main session once its
-  turn has ended (ADR-1417 section 5, stored in `hub.task_mode.driver_state` by `agent_hub.coordinator.store`), one
-  prompt per job.
+- `coordinator` (`coordinator`): the jobs of the working mode `coordinator` to the task's own main session, also
+  in its running turn (ADR-1417 section 5, ADR-3486, stored in `hub.task_mode.driver_state` by
+  `agent_hub.coordinator.store`), one prompt per session with every due job.
 - `pull` (`pull`): the notices of the guard of open pull requests to the newest main session of the responsible task
   once its turn has ended (ADR-1517, stored in `hub.core_pull_order` by `agent_hub.openpulls.store`), one prompt per
   order; listed only while the switch `open_pull_guard` is on.

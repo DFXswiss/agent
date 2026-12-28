@@ -13,7 +13,7 @@ Line numbers are those of `develop` at `4ef743ad6`.
   - a task's model (`PUT /v1/tasks/{task}/model`, `POST /v1/tasks`): offered by the catalog for some access kind or by a relayed family's table (`src/agent_hub/models/allowed.py:27-32`), then the task's pin:
     for `PUT` `pinning.check_model` (`src/agent_hub/agents/pinning.py:188-198`, `409 combination_fixed`), for `POST` `pinning.for_new_task` (`pinning.py:142`, `:146-147`; `defaults.checked`, `src/agent_hub/agents/defaults.py:175-176`; `400 request_invalid` at `/model_id`);
   - a person's settings: allowed for the person's access kind, any offered model for `auto` (`src/agent_hub/me/routes.py:360-371`);
-  - an organization's task-handling models: offered by the catalog (`src/agent_hub/handling/settings.py:87-91`);
+  - an organization's task-handling models: offered by the catalog (`src/agent_hub/handling/settings.py:98-102`);
   - a workgroup default: a model of its combination (`src/agent_hub/agents/defaults.py:165-177`; `model_allowed`, `src/agent_hub/agents/combinations.py:190-198`).
 - A removal rewrites no stored row: every value that named the model keeps naming it, and sections 4 to 7 say what each of them does then.
 - A merge is no release of production: an operator releases a commit of `main` by hand after its approval ([platform-release.md](platform-release.md), section 0).
@@ -89,7 +89,7 @@ ORDER BY seq;
 
    The audit cannot establish everything:
    - `task.create` records no model (`src/agent_hub/tasks/service.py:348-367`; its schema, `detail_schemas.py:4417-4435`): the model a task was created with, chosen or inherited from a workgroup default, appears in no audit row; a task created with the model and changed later is found by neither query.
-   - `org.task_handling` records only the fields that changed (`handling/settings.py:112-137`).
+   - `org.task_handling` records only the fields that changed (`handling/settings.py:124-156`).
    - `settings.put` records `subagent_model_id` only while one is set or the request named the field (`me/routes.py:455-463`).
    - The model a `subagent.request` named is in no audit row of these actions.
    The counts of step 2 are the authority for what is stored now; the audit only helps to date it.
@@ -215,9 +215,9 @@ Sections 4 to 7 correct the other four points; each holds for every later remova
 - Test: `test_a_default_whose_model_left_the_catalog_refuses_new_tasks_until_an_admin_resets_it` in `test_pinned.py`.
 - The personal default, `hub.user_settings.model_id` (read for `GET /v1/orgs/{org}/models` at `src/agent_hub/models/choice.py:529-533`), is a preference and never required (`REQUIRED_MODEL` names only the request's, the setting's and the task's model), so the decision falls back to the default of the access kind.
 - A write of the personal settings that names the removed `model_id` again is refused at `/model_id` (`me/routes.py:360-371`).
-- The organization's task-handling models (`hub.org_task_handling`, answered by `GET /v1/orgs/{org}/task-handling`, `handling/settings.py:76-84`) are role models.
-- A role model is stored on a task as a preference (`model_by_role` true): for a pinned task only where its combination allows it (`fits`, `handling/settings.py:150-156`), for a task without an effective pin unchecked; as a preference it blocks no session.
-- A write of the task-handling setting checks all three models (`handling/settings.py:87-91`): while one names a removed model, an admin changes no field without replacing it.
+- The organization's task-handling models (`hub.org_task_handling`, answered by `GET /v1/orgs/{org}/task-handling`, `handling/settings.py:86-95`) are role models.
+- A role model is stored on a task as a preference (`model_by_role` true): for a pinned task only where its combination allows it (`fits`, `handling/settings.py:167-173`), for a task without an effective pin unchecked; as a preference it blocks no session.
+- A write of the task-handling setting checks all three models (`handling/settings.py:98-102`): while one names a removed model, an admin changes no field without replacing it.
 
 ## 7. A running session bound to a removed model
 

@@ -17,7 +17,7 @@ import pytest
 from agent_hub.crypto.encoding import format_time
 from agent_hub.features import Switches
 from agent_hub.models import access, limits, occasions, pending, quotas
-from agent_hub.models.access import FILE, READING, Order, Outage
+from agent_hub.models.access import READING, SHARED, Order, Outage
 from agent_hub.notifications import rules
 from agent_hub.notifications import signals as notification_signals
 from agent_hub.notifications.rules import Notification
@@ -26,6 +26,7 @@ from agent_hub.push import sender
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
 from agent_hub.subscriptions import summary
+from tests.platform.hub.events.support import Json
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.models.candidate_support import PROGRAM, ended, pin
 from tests.platform.hub.models.pending_support import left
@@ -46,10 +47,11 @@ from tests.platform.hub.models.test_access import (
     _task,
     org_further,
 )
+from tests.platform.hub.models.test_access import _read as _reading
 from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_logs_kept import _read
 from tests.platform.hub.models.test_org_program_records import _announce
-from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions, _subscription
+from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.usage.support import window
 
 PROGRAMS = ("claude_subscription", PROGRAM)
@@ -83,18 +85,21 @@ def _held(
     return org_further(keys, author, used, program, primary=not held, windows=windows)
 
 
-def _used_up(keys: Keys, release: datetime) -> None:
-    """The organization's only subscription: a token file of the scene's device (a platform device, `_platform`) at
-    100 % until `release`."""
-    used = window("five_hour", 100, format_time(release))
-    _files(keys, keys.device, _subscription("herni", "usable", windows=[used], fetched_at=format_time(T0)))
+def _only(keys: Keys, *windows: Json) -> str:
+    """The organization's only subscription, a further one of `reader`, with a reading of `windows`: stored at the first
+    call, read anew by each later one; its record ID."""
+    reader = keys.bill.scene.reader.id
+    found = keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND NOT is_primary", reader)
+    if not found:
+        return _further(keys, reader, windows=list(windows))
+    record = str(found[0][0])
+    _reading(keys, record, reader, list(windows), T0)
+    return record
 
 
-def _platform(keys: Keys) -> None:
-    """The scene's device is a platform device, and the platform log grants the organization the operator's files."""
-    keys.bill.platform(keys.device)
-    _grant_operator_subscriptions(keys)
-    _settings(keys, "subscription")
+def _used_up(keys: Keys, release: datetime) -> str:
+    """The organization's only subscription (`_only`) at 100 % until `release`."""
+    return _only(keys, window("five_hour", 100, format_time(release)))
 
 
 def _notices(keys: Keys) -> list[tuple[str, str, str | None]]:
@@ -120,15 +125,14 @@ def test_the_offset_of_a_session_is_its_own_and_bounded() -> None:
     assert all(timedelta(0) <= found <= access.SPREAD for found in offsets)
     assert len(set(offsets)) == len(offsets)
     assert access.offset(sessions[0]) == offsets[0]  # the same session, the same offset
-    order = Order("subscription", FILE, "operator:herni", T0)
-    assert access.spread(sessions[0], order) == Order("subscription", FILE, "operator:herni", T0 + offsets[0])
-    assert access.spread(sessions[0], Order("subscription", FILE, "operator:herni")) == Order(
-        "subscription", FILE, "operator:herni"
-    )
+    order = Order("subscription", SHARED, "record", T0)
+    assert access.spread(sessions[0], order) == Order("subscription", SHARED, "record", T0 + offsets[0])
+    free = Order("subscription", SHARED, "record")
+    assert access.spread(sessions[0], free) == free
 
 
 def test_many_sessions_on_one_used_up_access_resume_spread_after_its_release(keys: Keys) -> None:
-    _platform(keys)
+    _settings(keys, "subscription")
     release = T0 + timedelta(hours=1)
     _used_up(keys, release)
     parent = _session(keys, keys.device)
@@ -153,20 +157,19 @@ def test_many_sessions_on_one_used_up_access_resume_spread_after_its_release(key
 def test_a_time_of_the_next_try_is_spread_and_stands_when_decided_again(keys: Keys) -> None:
     """A subscription used up without a known release: the time of the next try is spread like a release, and a
     decision made again within it keeps the order (the offset is taken off before `recheck` compares)."""
-    _platform(keys)
-    used = window("five_hour", 100, None)
-    _files(keys, keys.device, _subscription("herni", "usable", windows=[used], fetched_at=format_time(T0)))
+    _settings(keys, "subscription")
+    record = _only(keys, window("five_hour", 100, None))
     session = _session(keys, keys.device)
     order = _decide(keys, session, T0, applied=True)
     retry = T0 + limits.PROBE + access.offset(session)
-    assert order == Order("subscription", FILE, "operator:herni", retry)
+    assert order == Order("subscription", SHARED, record, retry)
     seq = _current(keys, session)[0]
     assert _decide(keys, session, T0 + timedelta(minutes=5), again=True) == order
     assert _current(keys, session)[0] == seq
 
 
 def test_the_admins_are_told_once_per_outage(keys: Keys) -> None:
-    _platform(keys)
+    _settings(keys, "subscription")
     release = T0 + timedelta(hours=1)
     _used_up(keys, release)
     admins = _admins(keys)
@@ -189,9 +192,9 @@ def test_the_admins_are_told_once_per_outage(keys: Keys) -> None:
     _decide(keys, _session(keys, keys.device), release + timedelta(minutes=1))
     assert _notices(keys) == first
     # a session runs on the organization's subscription again: the outage has ended, and the next one is told
-    _used_up(keys, T0)
+    record = _used_up(keys, T0)
     free = _decide(keys, _session(keys, keys.device), later + timedelta(minutes=1))
-    assert free == Order("subscription", FILE, "operator:herni")
+    assert free == Order("subscription", SHARED, record)
     assert _notices(keys) == first
     last = later + timedelta(hours=5)
     _used_up(keys, last)
@@ -202,9 +205,8 @@ def test_the_admins_are_told_once_per_outage(keys: Keys) -> None:
 def test_an_unknown_release_is_told_once_and_never_as_a_time(keys: Keys) -> None:
     """2026-12-14, Review 1: the time of the next try is no end of an outage - a subscription used up for a time nobody
     knows is told once, without a release, however many tries pass."""
-    _platform(keys)
-    used = window("five_hour", 100, None)
-    _files(keys, keys.device, _subscription("herni", "usable", windows=[used], fetched_at=format_time(T0)))
+    _settings(keys, "subscription")
+    _only(keys, window("five_hour", 100, None))
     session = _session(keys, keys.device)
     for tries in range(4):
         at = T0 + tries * (limits.PROBE + timedelta(minutes=1))
@@ -218,12 +220,12 @@ def test_a_wait_that_is_no_outage_of_the_organization_tells_nobody(keys: Keys) -
     """The notice concerns the organization's subscriptions, never one session's walk: a member's own subscription
     used up while the organization's are free, a task that read production logs while they are free, and an
     organization without any subscription for the session tell nobody; its subscriptions used up tell once."""
-    _platform(keys)
-    _used_up(keys, T0)  # its reset has passed at every time below: free
+    _settings(keys, "subscription")
+    record = _used_up(keys, T0)  # its reset has passed at every time below: free
     # a task that read production logs, the organization's subscription free: it runs there
     logs = _session(keys, keys.device)
     _read(keys, logs, "ok")
-    assert _decide(keys, logs, T0 + timedelta(minutes=1)) == Order("subscription", FILE, "operator:herni")
+    assert _decide(keys, logs, T0 + timedelta(minutes=1)) == Order("subscription", SHARED, record)
     # the member's own subscription used up: the session waits on it, the organization's subscription is free
     writer = keys.bill.scene.writer.id
     _record(keys, writer, "claude_subscription")
@@ -251,10 +253,10 @@ def test_a_wait_that_is_no_outage_of_the_organization_tells_nobody(keys: Keys) -
 def test_a_deferred_subscription_is_no_outage(keys: Keys) -> None:
     """Review 1 at 5445fcf: a start whose only subscription is deferred waits for the end of the deferral - the
     subscription is usable, so nobody is told."""
-    _platform(keys)
-    _files(keys, keys.device, _file("herni", 5))
+    _settings(keys, "subscription")
+    record = _only(keys, window("five_hour", 5, format_time(LATER)))
     session = _session(keys, keys.device)
-    _limit(keys, limits.operator_key("herni"), "deferred", session, until=T0 + limits.DEFER)
+    _limit(keys, record, "deferred", session, until=T0 + limits.DEFER)
     order = _decide(keys, session, T0)
     assert order is not None
     assert order.wait_until is not None
@@ -262,12 +264,12 @@ def test_a_deferred_subscription_is_no_outage(keys: Keys) -> None:
 
 
 def test_a_used_up_week_of_one_model_is_no_outage(keys: Keys) -> None:
-    """Review 1 at 5445fcf: one file free as a whole (10 % of its five hours) whose week of Fable is used up - a Fable
-    session waits, a session of another model runs on it, again and again: nobody is told, because the organization's
-    subscription is usable."""
-    _platform(keys)
-    windows = [window("five_hour", 10, format_time(LATER)), window("weekly:Fable", 100, format_time(LATER))]
-    _files(keys, keys.device, _subscription("herni", "usable", windows=windows, fetched_at=format_time(T0)))
+    """Review 1 at 5445fcf: one subscription free as a whole (10 % of its five hours) whose week of Fable is used up -
+    a Fable session waits, a session of another model runs on it, again and again: nobody is told, because the
+    organization's subscription is usable."""
+    _settings(keys, "subscription")
+    until = format_time(LATER)
+    record = _only(keys, window("five_hour", 10, until), window("weekly:Fable", 100, until))
     for minutes in range(0, 60, 10):
         fable = _session(keys, keys.device)
         _task(keys, fable, model_id=FABLE)
@@ -275,16 +277,18 @@ def test_a_used_up_week_of_one_model_is_no_outage(keys: Keys) -> None:
         assert waits is not None
         assert waits.wait_until is not None
         assert _decide(keys, _session(keys, keys.device), T0 + timedelta(minutes=minutes + 1)) == Order(
-            "subscription", FILE, "operator:herni"
+            "subscription", SHARED, record
         )
     assert _notices(keys) == []
 
 
 @pytest.mark.parametrize("program", PROGRAMS)
 def test_the_state_of_the_organizations_subscriptions_as_a_whole(keys: Keys, program: str) -> None:
-    """`org_outage`: every further subscription and token file of the organization used up as a whole or exhausted or
-    blocked by a limit the hub keeps; the earliest release when every one has a known release, else none -
-    whichever agent program they are of."""
+    """`org_outage`: every subscription of the organization used up as a whole or exhausted or blocked by a limit the
+    hub keeps; the earliest release when every one has a known release, else none - whichever agent program they are of.
+    Those of the operator's pool count once the organization is granted it, and a leftover snapshot of token files
+    counts for nothing."""
+    writer = keys.bill.scene.writer.id
     session = _session(keys)
     _announce(keys, keys.device)
 
@@ -325,19 +329,18 @@ def test_the_state_of_the_organizations_subscriptions_as_a_whole(keys: Keys, pro
     for record in (*held, first, second):
         ended(keys, program, UUID(record))
     assert outage() is None
-    # the token files the organization is granted: a file its device cannot read is none
-    keys.bill.platform(keys.device)
-    _grant_operator_subscriptions(keys)
-    _files(keys, keys.device, _file("ignored", state="ignored"))
+    # what the operator releases for the pool counts while the organization is granted the pool
+    _grant_operator_subscriptions(keys, writer)
     assert (outage(), outage(granted=True)) == (None, None)
-    _files(keys, keys.device, _file("ignored", state="ignored"), _file("used", 100))
+    pooled = _further(keys, writer, 100, orgs=[], pool=True)
+    assert (outage(), outage(granted=True)) == (None, Outage(LATER))
+    # a snapshot of token files an earlier hub kept: a free one ends no outage, a used-up one makes none
+    keys.bill.platform(keys.device)
+    _files(keys, keys.device, _file("free", 5))
     assert outage(granted=True) == Outage(LATER)
-    _limit(keys, limits.operator_key("blocked"), "blocked", session)
-    _files(keys, keys.device, _file("used", 100), _file("blocked", 5), _file("unknown", state="exhausted"))
-    assert outage(granted=True) == Outage(None)
-    for state in ("usable", "deferred"):
-        _files(keys, keys.device, _file("used", 100), _file("free", 5, state))
-        assert outage(granted=True) is None
+    ended(keys, "claude_subscription", UUID(pooled))
+    _files(keys, keys.device, _file("used", 100))
+    assert outage(granted=True) is None
 
 
 @pytest.mark.parametrize("family_key", [False, True])
@@ -430,7 +433,7 @@ def test_the_periodic_job_frees_the_sessions_of_one_release_at_their_own_times(k
     session without an access in each pass; right after the release it found the subscription free for all of them
     at once. A session whose own offset has not passed keeps its waiting order, so the job frees each at its own
     time, in the order of their offsets."""
-    _platform(keys)
+    _settings(keys, "subscription")
     now = keys.hub.clock()
     release = now + timedelta(hours=1)
     _used_up(keys, release)
@@ -470,7 +473,7 @@ def test_the_notice_of_a_placement_and_of_a_new_child_is_published(keys: Keys, m
     monkeypatch.setattr(rules, "publish_rows", publish_rows)
     monkeypatch.setattr(sender, "deliver", pushed.extend)
     monkeypatch.setitem(notification_signals._context, "hub", keys.hub)
-    _platform(keys)
+    _settings(keys, "subscription")
     _used_up(keys, LATER)
     parent = _session(keys, keys.device)
     admins = _admins(keys)
@@ -540,77 +543,49 @@ def test_an_organization_without_subscriptions_for_the_session_has_no_outage(key
 
 def test_a_sample_stored_before_the_rule_gives_the_same_figure_as_a_new_one() -> None:
     """2026-12-15, Review 2 (REVIEW.md, a new formula and old data): a sample stored before a whole window at 100 %
-    counted as used up holds the state `usable` - for a record in `hub.subscription_sample` (`history.record_reading`)
-    and for a token file in `hub.operator_sample` (`history.record_operator`). The figure "net free" of such a sample is
-    0 % under the old and the new state alike, so the course of "My subscriptions" shows the same; no stored sample
-    is rewritten (E-66)."""
+    counted as used up holds the state `usable` in `hub.subscription_sample` (`history.record_reading`). The figure
+    "net free" of such a sample is 0 % under the old and the new state alike, so the course of "My subscriptions" shows
+    the same; no stored sample is rewritten (E-66)."""
     full = [window("five_hour", 100, None)]
-    now = summary.ms_of(T0)
-    reading = summary.reading_of({"fetched_at": format_time(T0), "unreadable": False, "windows": full})
     old_state = {"usable": True, "binding": "five_hour", "release": None}
     new_state = quotas.subscription_usage(full, T0)
     assert new_state["usable"] is False
-    entry = {
-        "name": "herni",
-        "state": "usable",
-        "readable": True,
-        "windows": full,
-        "limited_at": None,
-        "until": None,
-        "fetched_at": format_time(T0),
-    }
-    old_file = summary.file_row(quotas.operator_entry(entry, T0))
-    new_file = summary.file_row(quotas.operator_entry(quotas.used_up_file(entry, T0), T0))
-    assert new_file.usage is not None
-    assert new_file.usage.state == "exhausted"
-    old_record = replace(old_file, reading=reading, usage=summary.usage_of(old_state), fable_usage=None)
-    new_record = replace(old_file, reading=reading, usage=summary.usage_of(new_state), fable_usage=None)
-    for old, new in ((old_record, new_record), (old_file, new_file)):
-        assert summary.part_free(old, now) == summary.part_free(new, now) == 0.0
 
+    def figure(state: Json) -> float | None:
+        row = summary.Row(
+            key="record",
+            source=SHARED,
+            category=summary.WORKSPACE,
+            verdict=summary.VERIFIED,
+            reading=summary.reading_of({"fetched_at": format_time(T0), "unreadable": False, "windows": full}),
+            usage=summary.usage_of(state),
+            fable_usage=None,
+        )
+        return summary.part_free(row, summary.ms_of(T0))
 
-def test_a_file_on_two_devices_is_judged_by_its_newest_reading(keys: Keys) -> None:
-    """2026-12-15, Review 2: a token file on two platform devices is one subscription, judged by its newest reading
-    as the decision judges it - an older snapshot of the other device that still reads it free is no subscription
-    that serves."""
-    _platform(keys)
-    keys.bill.platform(keys.issuer)
-    release = T0 + timedelta(hours=1)
-    used = window("five_hour", 100, format_time(release))
-    older = window("five_hour", 95, format_time(release))
-    _files(keys, keys.device, _subscription("herni", "usable", windows=[used], fetched_at=format_time(T0)))
-    stale = format_time(T0 - timedelta(minutes=10))
-    _files(keys, keys.issuer, _subscription("herni", "usable", windows=[older], fetched_at=stale))
-    with keys.hub.pool.connection() as connection:
-        platform = platform_state(connection, keys.hub.config.platform_root_key)
-        assert access.org_outage(connection, UUID(keys.org), T0, platform) == Outage(release)
-    order = _decide(keys, _session(keys, keys.device), T0)
-    assert order is not None
-    assert order.wait_until is not None
-    assert _notices(keys) == [(admin, keys.org, format_time(release)) for admin in _admins(keys)]
+    assert figure(old_state) == figure(new_state) == 0.0
 
 
 def test_an_outage_seen_only_later_is_told_by_the_periodic_job(keys: Keys) -> None:
     """2026-12-15, Review 2 and Review 1 at f23a538: the organization's subscriptions run out only after the session's
-    order was made - the other device reports its file used up later. The waiting order stays as it is, so neither a
-    reading nor the periodic job decides again for it; the job's check per organization (`occasions.outage`) tells
-    the admins all the same, once, however many passes follow."""
-    _platform(keys)
-    keys.bill.platform(keys.issuer)
+    order was made - the one the runner of its device refused is read used up later. The waiting order stays as it is,
+    so neither a reading nor the periodic job decides again for it; the job's check per organization
+    (`occasions.outage`) tells the admins all the same, once, however many passes follow."""
+    _settings(keys, "subscription")
     now = keys.hub.clock()
-    release = now + timedelta(hours=1)
-    _used_up(keys, release)
-    _files(keys, keys.issuer, _subscription("max-01", "usable", fetched_at=format_time(now)))
+    release, later = now + timedelta(hours=1), now + timedelta(hours=2)
+    first = _used_up(keys, release)
+    writer = keys.bill.scene.writer.id
+    second = _further(keys, writer, windows=[window("five_hour", 0, format_time(later))])
     session = _session(keys, keys.device)
+    _limit(keys, second, "runner_refused", session, at=now, until=later)
     order = _decide(keys, session, now, applied=True)
-    assert order is not None
-    assert order.wait_until is not None
-    assert _notices(keys) == []  # the organization's other file is free: no outage
+    assert order == Order("subscription", SHARED, first, release + access.offset(session))
+    assert _notices(keys) == []  # the organization's other subscription is free: no outage
     seq = _current(keys, session)[0]
-    full = window("five_hour", 100, format_time(release))
-    _files(keys, keys.issuer, _subscription("max-01", "usable", windows=[full], fetched_at=format_time(now)))
+    _reading(keys, second, writer, [window("five_hour", 100, format_time(later))], now)
     read = keys.hub.clock()
-    left(keys, lambda connection, effects: pending.accesses(connection, effects, ["operator:max-01"], READING, read))
+    left(keys, lambda connection, effects: pending.accesses(connection, effects, [second], READING, read))
     for _ in range(3):
         occasions.review(keys.hub)
         keys.hub.clock.advance(60)
@@ -622,7 +597,7 @@ def test_a_decision_and_the_periodic_check_side_by_side_tell_once(keys: Keys) ->
     """Review 1 at 1e4377c: a decision that writes the notice and the periodic job's check run in two transactions at
     once - the check waits for the decision's lock of the organization (`rules.NOTICE_LOCK`) and then finds its row:
     one row per admin."""
-    _platform(keys)
+    _settings(keys, "subscription")
     release = keys.hub.clock() + timedelta(hours=1)
     _used_up(keys, release)
     assert _decide(keys, _session(keys, keys.device), keys.hub.clock(), applied=True) is not None
@@ -664,7 +639,7 @@ def test_the_notice_takes_the_audit_lock_before_the_lock_of_its_organization(key
     without the lock of the audit chain (a waiting order of the second program's own step walks no `pool`), and a
     placement holds that lock before it reaches the notice. The rule takes the audit lock first, so every
     transaction takes the two in one order and none waits for the other in a cycle; the job's check gets both too."""
-    _platform(keys)
+    _settings(keys, "subscription")
     release = keys.hub.clock() + timedelta(hours=1)
     _used_up(keys, release)
     assert _decide(keys, _session(keys, keys.device), keys.hub.clock(), applied=True) is not None
@@ -686,7 +661,7 @@ def test_the_notice_takes_the_audit_lock_before_the_lock_of_its_organization(key
 def test_a_failed_check_of_one_organization_stops_no_other(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 2 at cdac50d: the pass checks each organization in a short transaction of its own - the check of one
     organization fails (a database error), it is logged, and the next organization is still told."""
-    _platform(keys)
+    _settings(keys, "subscription")
     release = keys.hub.clock() + timedelta(hours=1)
     _used_up(keys, release)
     assert _decide(keys, _session(keys, keys.device), keys.hub.clock(), applied=True) is not None
@@ -709,7 +684,7 @@ def test_an_organization_whose_admins_were_told_takes_no_lock(keys: Keys) -> Non
     """Review 2 at cdac50d: the periodic job asks every organization with a waiting session in every pass; once its
     admins were told of the outage, the rule takes neither the lock of the audit chain nor the organization's - a look
     without locks holds up no placement."""
-    _platform(keys)
+    _settings(keys, "subscription")
     release = keys.hub.clock() + timedelta(hours=1)
     _used_up(keys, release)
     assert _decide(keys, _session(keys, keys.device), keys.hub.clock(), applied=True) is not None

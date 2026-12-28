@@ -78,7 +78,8 @@ one permit that is still set.
 **The release pull requests** (`release_permit`, `release_create`): the CI controller opens the release pull requests
 of a repository's release rules (its configured `releases`, e.g. `develop` -> `staging`, `staging` -> `main`;
 16-ci-runners.md section 18.2) as GitHub opens them, not as drafts: they get no review comments by the repositories'
-rules and keep their own rules (ADR-1153), their checks are the push runs of their head, and a person merges them.
+rules and keep their own rules (ADR-1153), and their checks are the push runs of their head. An agent has the one into
+`staging` merged; only a person merges one into the production branch (docs/a38.md, "Ready and who merges").
 `release_permit` gives a sealed `ReleasePermit` only for a pair the repository's release rules name, from a branch of
 the repository itself (`ci.repos.Repository.release`, the pairs `Controller._releases` opens), and `release_create`
 takes only such a permit; it names exactly the repository, head and base of that one REST create (`release_key`), for

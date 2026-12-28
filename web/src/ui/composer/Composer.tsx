@@ -13,9 +13,9 @@
 // platform chooses. When the user may choose a GitHub identity (ADR-078 section 3: own accounts, company accounts of the
 // organization enabled for the workgroup, ADR-113), a choice "GitHub account" goes with the task (`github_identity`;
 // default automatic).
-// The field "Working modes" (`ModeChoice`, ADR-098 section 3) starts empty with every composer - or, while the hub has
-// `coordinator_default` on and offers the mode, with `coordinator` ticked (ADR-1417 addendum "The chosen default"): the
-// person sees it and may untick it, and the first change makes the field the person's own; the ticked modes go with
+// The field "Working modes" (`ModeChoice`, ADR-098 section 3) starts empty with every composer - or, while the
+// organization's setting names it (`default_modes`, read with the handling, `useHandling`) and the hub offers the mode,
+// with `coordinator` ticked (ADR-1417 addendum "The default is a setting"): the person sees it and may untick it, and the first change makes the field the person's own; the ticked modes go with
 // the task as `modes` (left out when none is ticked), as the person's choice. What is ticked is what is sent
 // (`fieldModes`): after a failed send that may pass, the field shows the kept request's modes until the person
 // changes it, and the request is repeated as it is.
@@ -55,7 +55,7 @@ import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { loadGithub } from '../../core/github/connection';
 import { mentionsGithub } from '../../core/github/mention';
-import { todoMeta } from '../../core/tasks/handling';
+import { COORDINATOR, todoMeta } from '../../core/tasks/handling';
 import { selectable } from '../../core/tasks/models';
 import {
   type AgentTriple,
@@ -90,7 +90,7 @@ import { AUTOMATIC, IdentityChoice } from './IdentityChoice';
 import { DEFAULT_MODEL, ModelChoice, useDefaultModel, useOrgModels } from './ModelChoice';
 import { ModeChoice } from './ModeChoice';
 import { useModeCatalogue } from '../modes/catalogue';
-import { coordinatorDefaultOn, taskTodosOn } from '../../core/work/features';
+import { taskTodosOn } from '../../core/work/features';
 import { orderTodosProblem, sameTodos, withOrderTodos } from '../../core/tasks/orderTodos';
 import { OrderTodos } from './OrderTodos';
 import { AttachButton, attachHandlers, AttachmentList, useAttachments } from './Attachments';
@@ -105,13 +105,13 @@ export function sameObjects(a: readonly AttachmentRef[], b: readonly AttachmentR
 const sameModes = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((name, index) => name === b[index]);
 
-/** The working mode a new task starts with ticked while `coordinator_default` is on (ADR-1417). */
-export const COORDINATOR = 'coordinator';
-
-/** The ticked modes of an untouched field "Working modes": `coordinator` while the switch is on and the hub's catalogue
- *  offers it, else none (ADR-098 section 2: nothing else is ever ticked for the person). */
-export function defaultModes(on: boolean, catalogue: readonly { readonly name: string }[]): readonly string[] {
-  return on && catalogue.some((entry) => entry.name === COORDINATOR) ? [COORDINATOR] : [];
+/** The ticked modes of an untouched field "Working modes": `coordinator` while the organization's setting (`named`) has
+ *  it and the hub's catalogue offers it, else none (ADR-098 section 2: nothing else is ever ticked for the person). */
+export function defaultModes(
+  named: readonly string[],
+  catalogue: readonly { readonly name: string }[],
+): readonly string[] {
+  return named.includes(COORDINATOR) && catalogue.some((entry) => entry.name === COORDINATOR) ? [COORDINATOR] : [];
 }
 
 /** The ticked modes of the field "Working modes", which are what the next send sends (ADR-1417 addendum "The chosen
@@ -165,16 +165,15 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   // else the default
   const [pickedModes, setModes] = useState<readonly string[] | undefined>(undefined);
   const [keptModes, setKeptModes] = useState<readonly string[] | undefined>(undefined);
-  const coordinatorDefault = useStore(coordinatorDefaultOn, app.store);
+  const handling = useHandling(org);
   const { catalogue: modeCatalogue } = useModeCatalogue(true, true);
-  const modes = fieldModes(pickedModes, keptModes, defaultModes(coordinatorDefault, modeCatalogue));
+  const modes = fieldModes(pickedModes, keptModes, defaultModes(handling.defaultModes, modeCatalogue));
   // the agent (ADR-1027, `AgentChoice`): only while the hub has `multi_agent` on. The pick: undefined while the person
   // left the field untouched (it stands on the workgroup's default as the hub lists it), null for "your current
   // access" (the migrated default: no combination is sent), else a row the hub lets be chosen
   const multiAgent = useStore(multiAgentOn, app.store);
   const agentSetup = useAgentSetup(wg, multiAgent);
   const [agentPick, setAgentPick] = useState<AgentTriple | null | undefined>(undefined);
-  const handling = useHandling(org);
   // an orchestrator session runs only the first agent program (ADR-1012 section 7): while "Orchestrator session" is
   // chosen the field offers only its rows, and a default or a pick of another program sends no combination, so the
   // hub's rule of the first program applies (`first_only` of ADR-1027 section 13)

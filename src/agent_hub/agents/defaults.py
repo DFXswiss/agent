@@ -70,15 +70,14 @@ def of(connection: Connection, wg: UUID) -> tuple[Combination | None, str | None
 
 
 def _pooled(connection: Connection, org: UUID, user: UUID, root_key: bytes, *, admin_on: bool) -> bool:
-    """The organization's subscriptions serve its sessions now: the one rule releases one for it, or the verified
-    platform log grants it the operator's (ADR-818 section 3, the candidates of `agent_hub.models.access`) - for an
+    """The organization's subscriptions serve its sessions now: the one rule releases one for it, the operator's pool
+    included while the verified platform log grants it (ADR-818 section 3, the candidates of
+    `agent_hub.models.access`) - for an
     admin's private organization also through the organizations its owner `user` is an active admin of (ADR-1907,
     `shared.serving`), as the decision places its sessions; `admin_on`: the switch `admin_private_accesses` of the
     caller's configuration."""
     platform = platform_state(connection, root_key)
     served = serving(connection, org, user, on=admin_on)
-    if platform is not None and any(platform.operator_subscribed(found) for found in served):
-        return True
     # the read holds the volume bound itself for an admin's private organization (ADR-1907 section 7a)
     return bool(released_in(connection, served, platform, private=str(org) if len(served) > 1 else None))
 

@@ -5,6 +5,21 @@
 - A job names the pull request, its head and the steps, for example a review run, a fix of findings or red checks, a
   conflict or the closing comment.
   Do exactly that on the same pull request and its branch, then end your turn: the hub reads the result itself.
+- The hub drives every open pull request of the task at the same time, so one prompt may hold the jobs of several, and
+  it may come while you work on something else.
+  No job waits for one of another pull request: hand over all jobs of the prompt in that turn.
+  Handing them over is one step, which you finish also when a further instruction waits.
+  - A review job: request its review subagent yourself, as the job says.
+  - A job `conflict`: do its merge yourself and at once, as the job says.
+  - Every other job, when the prompt says so because the task has several open pull requests: give it whole and
+    unchanged to a subagent of its pull request, which does it and pushes.
+    While one already works on that pull request, give it to that one: two never write one branch.
+    Else do it yourself.
+  - Then go on with the work the prompt interrupted.
+- A finished head gets its Review 1 at once: end your turn after the last push, or go on with another pull request.
+  Review 1 waits for no test run, no check and no test VM.
+- At most one test run of the task runs at a time, over all its subagents: do everything else first, and let no review
+  wait for it.
 - When a job asks to remove what holds the pull request, it names the reason: repair the cause yourself.
   When the same cause comes again, take another way.
   When it is technically impossible for you to remove it, finish everything else and name it in your answer.
@@ -25,7 +40,7 @@
 
 ## The job `hand_back`
 
-The hub gives this pull request back to you, names why, and gives no further job for it.
+The hub cannot drive this pull request now, names why, and sends the job again while nobody works on it.
 
 - Run its process yourself as without the mode: the repository's rules, Review 1, the light checks, Review 2 and Ready.
 - Wait for what you start inside your turn.

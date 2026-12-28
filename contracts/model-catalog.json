@@ -110,7 +110,7 @@
     },
     "models": {
       "type": "object",
-      "description": "keyed by model ID (common.json#/$defs/model_id)",
+      "description": "keyed by model ID (common.json#/$defs/model_id); an entry gives a model its limits and list prices and opens no access: a model no access allows, such as those of the second agent program, is listed only to value its use",
       "additionalProperties": {
         "type": "object",
         "properties": {
@@ -146,6 +146,41 @@
               }
             },
             "required": [
+              "input",
+              "output",
+              "cache_read",
+              "cache_write"
+            ],
+            "additionalProperties": false
+          },
+          "long_context_price": {
+            "type": "object",
+            "description": "the list prices in USD per million tokens of a whole request whose input, cached input included, is above above_input_tokens; optional, absent: price_per_mtok holds for every request (decisions/CTR-02.md decision 31a)",
+            "properties": {
+              "above_input_tokens": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100000000
+              },
+              "input": {
+                "type": "number",
+                "minimum": 0
+              },
+              "output": {
+                "type": "number",
+                "minimum": 0
+              },
+              "cache_read": {
+                "type": "number",
+                "minimum": 0
+              },
+              "cache_write": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "above_input_tokens",
               "input",
               "output",
               "cache_read",

@@ -374,6 +374,28 @@ def test_a_pass_carries_out_only_the_marked_live_starts_each_once(
     assert _runs(owner) == {start: "done", recover: "done", unmarked: "done"}
 
 
+QUOTA = DfxAppError("rate_limited", 403)
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "outcome"),
+    [
+        (QUOTA, 204, "refused:limited_github_403"),
+        (DfxAppError("rate_limited", 429), 204, "refused:limited_github_429"),
+        (204, QUOTA, "refused:github_403"),  # one workflow started: never the whole start again
+        (403, 403, "refused:github_403"),  # a missing permission
+        (DfxAppError("timeout"), QUOTA, "refused:timeout"),  # one may have started
+    ],
+)
+def test_the_kept_outcome_tells_the_rate_limit_from_a_missing_permission(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, *, first: Any, second: Any, outcome: str
+) -> None:
+    key = _start(owner, _seed(owner), clock())
+    provider = Provider({_path(REPO, "pr-check.yml"): first, _path(REPO, "static.yml"): second})
+    assert dispatch.run_pass(hub_pool, clock(), _dispatcher(provider), Assessing()) == {outcome: 1}
+    assert _runs(owner) == {key: outcome}
+
+
 def test_prflow_live_running_first_leaves_the_marked_starts_to_this_job(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
 ) -> None:

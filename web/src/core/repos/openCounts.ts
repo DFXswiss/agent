@@ -30,6 +30,8 @@ export interface OpenCounts {
   readonly total: number | null;
   /** The repositories without a current count. */
   readonly uncounted: number;
+  /** The repositories of the whole setting, only in an answer that was asked for its first ones (`limit`). */
+  readonly reposTotal?: number;
 }
 
 export interface OverviewSetting {
@@ -52,27 +54,36 @@ function count(value: unknown): OpenCount {
 
 /** The open pull requests of the setting's repositories (module comment); with `person` (a user ID) only those whose
  *  responsible task, in a workgroup the reader reads, is that person's (ADR-1516 section 6); with `age` (`24h`, `3d`,
- *  `7d`, the feature `pulls_age_filter`) only those older than it (ADR-1516 section 11). */
+ *  `7d`, the feature `pulls_age_filter`) only those older than it (ADR-1516 section 11); with `limit` only the first
+ *  repositories of the setting, while both figures stay those of all of them (ADR-1516 section 12). */
 export async function loadOpenCounts(
   context: TasksContext,
   org: string,
   person: string | null = null,
   age: string | null = null,
+  limit: number | null = null,
 ): Promise<OpenCounts> {
   const params = new URLSearchParams();
   if (person !== null) params.set('person', person);
   if (age !== null) params.set('age', age);
+  if (limit !== null) params.set('limit', String(limit));
   const query = params.size === 0 ? '' : `?${params.toString()}`;
   const body = await context.client.request('GET', `${path(org)}/pulls/open-counts${query}`);
   if (
     !isRecord(body) ||
     !Array.isArray(body.repos) ||
     !(body.total === null || isCount(body.total)) ||
-    !isCount(body.uncounted)
+    !isCount(body.uncounted) ||
+    (limit !== null && !isCount(body.repos_total))
   ) {
     invalid();
   }
-  return { repos: body.repos.map(count), total: body.total, uncounted: body.uncounted };
+  return {
+    repos: body.repos.map(count),
+    total: body.total,
+    uncounted: body.uncounted,
+    ...(limit !== null && { reposTotal: body.repos_total as number }),
+  };
 }
 
 /** One open pull request of a repository of the setting: GitHub's facts as the hub stores them (no task, workgroup or

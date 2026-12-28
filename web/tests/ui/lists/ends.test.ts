@@ -1,7 +1,15 @@
 // U-WEB-lists-ends (ADR-086 section 1): when the reader is near an end of a windowed list - what is watched (the end of
 // the list, or the row at the edge of a box that scrolls inside the list), in which box, and which rows count as near.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { endMark, NEAR_END_MARGIN, nearView, scrollParent, watchEnds, watchReturn } from '../../../src/ui/lists/ends';
+import {
+  endMark,
+  NEAR_END_MARGIN,
+  nearView,
+  scrollParent,
+  watchEdges,
+  watchEnds,
+  watchReturn,
+} from '../../../src/ui/lists/ends';
 
 const box = (top: number, height: number) => () => ({ top, bottom: top + height, height }) as DOMRect;
 
@@ -57,6 +65,36 @@ describe('endMark', () => {
     expect(endMark(null, end, true)).toBe(end);
     list.innerHTML = '';
     expect(endMark(list, end, false)).toBe(end);
+  });
+});
+
+describe('watchEdges', () => {
+  /** The observer reports in a microtask. */
+  const settled = () => Promise.resolve();
+
+  it('says once that another row stands at an edge, and nothing for a change between them', async () => {
+    const { get, row, list } = build('inner');
+    const onChange = vi.fn();
+    watchEdges(list, onChange);
+    row('b').remove();
+    row('a').append('text');
+    await settled();
+    expect(onChange).not.toHaveBeenCalled();
+    get('inner').append(row('a'));
+    await settled();
+    expect(onChange).toHaveBeenCalledTimes(1);
+    row('a').remove();
+    await settled();
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('says nothing after it was ended', async () => {
+    const { row, list } = build('inner');
+    const onChange = vi.fn();
+    watchEdges(list, onChange)();
+    row('a').remove();
+    await settled();
+    expect(onChange).not.toHaveBeenCalled();
   });
 });
 

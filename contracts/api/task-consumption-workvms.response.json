@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-consumption-workvms.response.json",
+  "title": "GET /v1/tasks/{task}/consumption/workvms response",
+  "description": "Body of a successful response to GET /v1/tasks/{task}/consumption/workvms (03-api.md section 4.11, LISTS-HUB-PARTS): one page of the work VMs of GET /v1/tasks/{task}/consumption.",
+  "type": "object",
+  "properties": {
+    "workvms": {
+      "type": "array",
+      "items": {
+        "$ref": "task-consumption.response.json#/$defs/workvm"
+      },
+      "minItems": 0,
+      "maxItems": 200,
+      "description": "by last_at, then workvm_id, both descending"
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10001,
+      "description": "the work VMs of the whole list, the same on every page; counted up to 10001, which means that many or more"
+    }
+  },
+  "required": [
+    "workvms",
+    "next_before",
+    "total"
+  ],
+  "additionalProperties": false
+}

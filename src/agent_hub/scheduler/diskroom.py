@@ -258,9 +258,13 @@ RESERVED_SQL = (
     f" CROSS JOIN LATERAL (SELECT {_sums('x')} FROM hub.run_placement x WHERE x.target = d.id"
     f" AND x.state IN {_LIVE_RUN} AND x.created_at > {_SINCE} AND x.created_at > %(floor)s) r"
     # so does a placed work VM (ML-18, `agent_hub.workplace.store.place`, which sets no `granted_at`): its live
-    # placements on the device since the measurement (`work_placement_target`)
-    f" CROSS JOIN LATERAL (SELECT {_sums('x')} FROM hub.work_placement x WHERE x.target = d.id"
-    f" AND x.state IN {_LIVE_RUN} AND x.created_at > {_SINCE} AND x.created_at > %(floor)s) p"
+    # placements on the device since the measurement (`work_placement_target`); one whose VM is stopped keeps its disk
+    # and holds no RAM, and one that is resumed counts from its resume
+    " CROSS JOIN LATERAL (SELECT"
+    f" coalesce(sum(least(coalesce(x.disk_mib, 0), {START_MIB})), 0) AS disk,"
+    " coalesce(sum(x.memory_mib) FILTER (WHERE x.state <> 'stopped'), 0) AS ram"
+    " FROM hub.work_placement x WHERE x.target = d.id AND x.state IN ('placed','accepted','running','stopped')"
+    f" AND coalesce(x.resumed_at, x.created_at) > {_SINCE} AND coalesce(x.resumed_at, x.created_at) > %(floor)s) p"
     # a VM counts from its first report or from when it got its workgroup - a pool VM a session took (#1855)
     f" CROSS JOIN LATERAL (SELECT coalesce(sum(least(coalesce(x.disk_gib, 0) * 1024, {START_MIB})), 0) AS disk,"
     " coalesce(sum(x.memory_mib), 0) AS ram FROM hub.vm x WHERE x.device_id = d.id"
@@ -272,21 +276,21 @@ RESERVED_SQL = (
 changed (`hub.work_start.granted_at`, index `work_start_granted_at`; a ticket judged again loses its grant time, a
 closed one keeps it), of the live attempts of placed test runs on it placed since then (`hub.run_placement.created_at`
 by `run_placement_target`; an attempt that ended frees its VM's room, ADR-1776), of the live placements of work VMs on
-it placed since then (`hub.work_placement.created_at` by `work_placement_target`, ML-18; the ticket of such a placement
-has no `granted_at`) and of its session VMs created or given a workgroup since then (`taken_at`, the time a pool VM was
-taken by a session, else `created_at`; index `vm_device_counted` of the live rows).
-A device that says when it measured (`MEASURED_AT`, review 2 of #1855) holds what was granted or created before that
-time less `SKEW`; one that does not, what came before the hub received its capacity (`hub.device.updated_at`, which
-moves with every changed capacity, `agent_hub.stream.presence.heartbeat`): a heartbeat measured before a grant but
-received after it never ends that grant's reservation. A VM is counted here until the first measurement that holds it,
-and for at most `SKEW` beside it - on the safe side. Besides, every workgroup with sessions of a program placed on the
-device that need a new VM not known yet (`vm_id` and `join_vm_id` NULL, index `session_vm_awaited`) reserves the
-session VMs of its size on the device's class that hold them, and every stopped VM a session just placed or resumed
-names reserves its restart - each for at most `PENDING`: a session that hangs without a VM longer holds no room
-(ADR-2928), and the hub places it elsewhere. A grant whose start never cloned counts until that next change - on the
-safe side -, but never longer than `WINDOW`: the floor `%(floor)s` is also what keeps the statement within 100 ms
-(ADR-1191) - against the correlated bound alone the planner guessed a thousand grants per device, and at 300 devices
-the plan's JIT compilation took 93 of 99 ms for some 6 ms of index probes."""
+it placed or resumed since then (`hub.work_placement.created_at` and `resumed_at` by `work_placement_target`, ML-18; the
+ticket of such a placement has no `granted_at`; a stopped VM counts its disk without its RAM) and of its session VMs
+created or given a workgroup since then (`taken_at`, the time a pool VM was taken by a session, else `created_at`; index
+`vm_device_counted` of the live rows). A device that says when it measured (`MEASURED_AT`, review 2 of #1855) holds what
+was granted or created before that time less `SKEW`; one that does not, what came before the hub received its capacity
+(`hub.device.updated_at`, which moves with every changed capacity, `agent_hub.stream.presence.heartbeat`): a heartbeat
+measured before a grant but received after it never ends that grant's reservation. A VM is counted here until the first
+measurement that holds it, and for at most `SKEW` beside it - on the safe side. Besides, every workgroup with sessions
+of a program placed on the device that need a new VM not known yet (`vm_id` and `join_vm_id` NULL, index
+`session_vm_awaited`) reserves the session VMs of its size on the device's class that hold them, and every stopped VM a
+session just placed or resumed names reserves its restart - each for at most `PENDING`: a session that hangs without a
+VM longer holds no room (ADR-2928), and the hub places it elsewhere. A grant whose start never cloned counts until that
+next change - on the safe side -, but never longer than `WINDOW`: the floor `%(floor)s` is also what keeps the statement
+within 100 ms (ADR-1191) - against the correlated bound alone the planner guessed a thousand grants per device, and at
+300 devices the plan's JIT compilation took 93 of 99 ms for some 6 ms of index probes."""
 WINDOW = timedelta(minutes=10)
 """How long a grant or a new session VM counts at most (`RESERVED_SQL`): a device reports every 15 seconds, so a VM's
 room is in its measurement within a minute; a grant whose VM never came (refused, lapsed) frees its room then."""
@@ -423,8 +427,11 @@ class Reads:
     session's admission, three on the disk paths, the due poll, a pinned start without a grant and a work VM placed
     anywhere, two for a placed run). Every promise of disk the hub makes - a grant, a placed run, a placed work VM, a
     session placement - is written under that lock, so a read after it already sees each of them, and the read stays
-    the deciding one (#1855, ADR-1452); a later read could only add a device's own report, which moves a promise into
-    its measurement. Each read asks only the devices not read yet, at the one hub clock `now`."""
+    the deciding one (#1855, ADR-1452). The one exception is the resume of a stopped placed work VM
+    (`agent_hub.workplace.store.RESUME_SQL`), which chooses no device and takes no placement lock: its disk is on the
+    target already, and the target's physical check decides about the room. A later read could only add a device's own
+    report, which moves a promise into its measurement. Each read asks only the devices not read yet, at the one hub
+    clock `now`."""
 
     def __init__(self, connection: Any, now: datetime) -> None:
         self._connection = connection

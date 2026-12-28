@@ -14,7 +14,7 @@ Spec: `docs/platform/spec/03-api.md` section 6.1, `docs/platform/spec/13-work-vm
 - On any other kind, and with `refuse` or `close`, the field is `400 request_invalid`, and so is an explicit `null` on every request.
 - A poll left to the hub's worker (`poll_after_ms`) is judged with the `unready` of the ticket's newest poll, and keeps its place.
 - No migration; only the poll answered like a `close` sends one read more, by the ticket's unique key (ADR-1191).
-- The runner sends the field only while its connection announced `work.placed`, which no runner does yet.
+- The runner sends the field only while its connection announced `work.placed`, which every runner does since [ML-18-ANNOUNCED.md](ML-18-ANNOUNCED.md).
   Without it nothing changes: the hub is not asked, and the refusal keeps its code, its message and its wait for the volume.
   When the start gets no VM on another device, its ticket and its placement are ended and the runner's own checks answer: with the true reason, or with a start here by a new ticket if the device can start again.
   - This holds for `closed`, also after a placement that never started, for `impossible`, for a wait the hub or the queue's time ends, and for a grant to this device.

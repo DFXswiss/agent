@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.agents import programs
 from agent_hub.config import (
     DEFAULT_STATIC_DIR,
     GUEST_CHANGES_MAX,
@@ -399,6 +400,16 @@ def test_catalog_refuses_non_finite_prices() -> None:
     document = example_catalog()
     document["models"]["claude-opus-5-5"]["price_per_mtok"]["input"] = float("inf")
     assert not implementation_accepts(document)
+
+
+def test_the_catalog_offers_no_model_of_the_second_program() -> None:
+    """The catalog names the second program's models only with their prices (decisions/CTR-02.md decision 31a): no
+    access allows one, so nothing is offered that the family's table does not offer already."""
+    catalog = parse_model_catalog(example_catalog())
+    priced = [item.model_id for item in programs.FAMILY_MODELS[programs.OPENAI]]
+    assert set(priced) <= set(catalog.models())
+    assert not any(catalog.offered(model) for model in priced)
+    assert not set(priced) & {model for allowed in catalog.allowed.values() for model in allowed}
 
 
 def test_catalog_with_a_subscription_default() -> None:

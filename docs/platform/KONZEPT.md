@@ -529,10 +529,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   **Geschärft durch [E-62](#e-62)** (2026-12-03): Die Abos des Betreibers meldet der zentrale Ausführungsdienst der
   Plattform an und nutzt sie über das zentrale Modell-Relay, nie ein Runner-Gerät
   ([ADR-538](adr/538-a-runner-is-only-hardware.md)).
+  **Geschärft am 2026-12-27:** Ein Eintrag, der als Abo zählt, hat immer eine E-Mail-Adresse, bei jeder Art und jeder Quelle.
+  Eine Token-Datei auf einem Gerät kann keine haben, also ist sie kein Abo und kein Zugang mehr; die weiteren Abos des Betreibers mit der Verwendung `pool` ersetzen sie ([ADR-538](adr/538-a-runner-is-only-hardware.md) Abschnitt 5a).
 - **Wortlaut:** „auch die abos verbinden ich will nicht selber machen, du hast doch alle abos, warum hast du sie
   nicht hinzugefügt?“
 - **Bezug:** ergänzt [§4 Punkt 2](#k-4-b2) und [§4 Punkt 4](#k-4-b4); zur Abrechnung [Idee 46](#k-idee-46).
-- **Umsetzung:** gebaut – [ADR-052](adr/052-operator-subscriptions.md) (KOR-23); ihr Verbrauch wird berechnet –
+- **Umsetzung:** gebaut – [ADR-090](adr/090-every-subscription-logged-in-centrally.md) und [ADR-538](adr/538-a-runner-is-only-hardware.md) (bis 2026-12-27 auch Token-Dateien, [ADR-052](adr/052-operator-subscriptions.md), KOR-23); ihr Verbrauch wird berechnet –
   [ADR-062](adr/062-prepaid-credit-and-usage-billing.md) (KOR-31).
 
 <a id="e-08"></a>
@@ -1053,6 +1055,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Nachtrag (Auftrag des Owners vom 2026-12-24):** Der Hub führt jeden Pull Request selbst vom Veröffentlichen bis zum Merge; keine Person und kein Orchestrator fragt nach einem Schritt.
   Das ändert den Satz „von selbst aktiv wird weiterhin keine Arbeitsweise“ für genau die Arbeitsweise `coordinator`: Solange der Schalter `hub_leads_pulls` an ist (`src/agent_hub/features.json`), schaltet der Hub sie für die verantwortliche Aufgabe jedes offenen Pull Requests eines Kern-Repositorys ein.
   Eine Person schaltet sie wie jede Arbeitsweise aus, und dann bleibt sie aus ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), Nachtrag „The hub leads every pull request“; [ADR-098](adr/098-working-modes.md) §§2-3).
+- **Nachtrag (Auftrag des Owners vom 2026-12-27):** Solange die Arbeitsweise `coordinator` nicht erprobt ist, ist sie keine Voreinstellung, und eine solche Voreinstellung ist eine Einstellung statt eines Schalters.
+  Das ändert den Nachtrag vom 2026-12-21: Der Schalter `coordinator_default` entfällt, und vorausgewählt ist `coordinator` nur, wenn ein Admin der Organisation sie auf der Seite „Task-Bearbeitung“ einstellt (`default_modes`, ohne Einstellung leer).
+  Dass die Person die Vorauswahl sieht und abwählen kann, bleibt ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), Nachtrag „The default is a setting“).
 
 <a id="e-33"></a>
 
@@ -3349,7 +3354,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   `agent-platform subscriptions usage` und `hours`).
   Die Token-Dateien des Operators haben keine Zeilen des Verbrauchs
   und zählen nicht mit (geändert durch ADR-896 §8, 2026-12-12: mit `workspace_usage` zählt das Diagramm jede Session
-  des aktiven Workspace auf jedem Zugang, Token-Dateien als Pool; `agent_hub.subscriptions.tokens`, `WorkspaceHoursChart`,
+  des aktiven Workspace auf jedem Zugang, bis 2026-12-27 auch Token-Dateien als Pool, seither kein Abo mehr; `agent_hub.subscriptions.tokens`, `WorkspaceHoursChart`,
   `agent-platform subscriptions workspace-hours`).
   **Geschärft durch die Entscheidung des Owners vom 2026-12-11** zur Seite „Wer hat wie viel
   genutzt“, Wortlaut: „diese darstellung macht überhaupt keinen sinn, ich will wissen welcher mitarbeiter wieviel
@@ -4983,7 +4988,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Schließt: die Lücken G1 bis G8 von [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 4, je mit einer eigenen Änderung, die keine Bestätigung und keinen hardwaregestützten Nachweis abschwächt; `AGENTS.md` ergänzt eine Person
 - Regel / Stelle: [E-92](#e-92) In sich geschlossene VMs und unabhängige Platzierung
   - Gebauter Stand heute (`develop` 0e570ae): Die VMs einer Session hängen an deren Gerät: die Arbeits-VM (ihr Spiegel kommt vom Gerät der Session), die Browser-VM und, solange es nicht stärker belegt ist, der Subagent; eine Arbeits-VM, die dort nicht passt, kommt nur auf ein anderes Gerät, wenn die ganze Session umzieht, sonst bleibt sie auf dem Gerät der Session.
-    Den `test.run` platziert der Hub auf dem am wenigsten belasteten geeigneten Gerät ([ADR-1776](adr/1776-placed-test-runs.md)), solange der Schalter `placed_test_runs` an ist; er ist in `dev`, `stg` und `prd` aus, und solange er aus ist, läuft der `test.run` wie bisher auf dem Gerät der Session.
+    Den `test.run` platziert der Hub auf dem am wenigsten belasteten geeigneten Gerät ([ADR-1776](adr/1776-placed-test-runs.md)), solange der Schalter `placed_test_runs` an ist (`src/agent_hub/features.json`); solange er aus ist, läuft der `test.run` wie bisher auf dem Gerät der Session.
     Ein CI-Check läuft auf dem Gerät seines Controllers, die Zugangsdaten eines Builds kommen aus dem Secrets-Socket eines Geräts, ein Checkpoint über der Grössengrenze des Hubs bleibt auf seinem Gerät, und nur für den `test.run` vergleicht ein Test einen Lauf auf einem Gerät mit einem auf zwei Geräten (`tests/platform/hub/stream/test_run_placed_end_to_end.py`, ohne echte VMs).
     Nachtrag (ML-17, Lücke V5 teilweise, wieder aufgenommen aus Pull Request #1845, den #2036 zurückgenommen hatte): Solange der Hub-Schalter `child_anywhere` an ist (`src/agent_hub/features.json`), folgt die erste Platzierung eines Subagenten der einen Reihenfolge aller Kandidaten, das Gerät des Elternteils ohne eigenen Vorzug.
     Bedingung, den Schalter dort einzuschalten, wo er aus ist, ist die Abnahme nach ADR-1774 Abschnitt 6.
@@ -4995,7 +5000,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Ob ein bestimmtes anderes Gerät in diesem Moment für die Aufgabe geeignet war und Platz hatte, belegen die Aufzeichnungen nicht; andere Runner führten andere Tests von DFX aus.
     `AGENTS.md` nennt die Regel noch nicht.
   - Schließt: die Lücken V1 bis V10 von [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md) Abschnitt 5, je mit einer eigenen Änderung, die keine Kopie von Code am Hub speichert, keine Zugangsdaten verschiebt und die Abnahme von ADR-1774 Abschnitt 6 zeigt; Paket noch nicht vergeben; `AGENTS.md` ergänzt eine Person.
-    V2, V3 und V9 (`test.run`) schließt [ADR-1776](adr/1776-placed-test-runs.md), sobald sein Schalter `placed_test_runs` an ist (in `dev`, `stg` und `prd` noch aus); offen bleiben V1, V4 bis V8 und V10.
+    V2, V3 und V9 (`test.run`) schließt [ADR-1776](adr/1776-placed-test-runs.md), sobald sein Schalter `placed_test_runs` an ist (`src/agent_hub/features.json`); offen bleiben V1, V4 bis V8 und V10.
 - Regel / Stelle: [E-93](#e-93) Nur die zentrale Synchronisierung liest GitHub
   - Gebauter Stand nach Teil 1 von ADR-1869 (#1869): Die Regel ist teilweise umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
     Die Hintergrundsynchronisierung der Core-Repositories ([E-83](#e-83)) gibt es, aber nicht jede Lesung bei GitHub läuft über sie.
@@ -5182,10 +5187,10 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Das wirkt, sobald ein Plattform-Gerät den `CK` der Person hält; sonst erst mit ADR-470 Schritt b (Browser bzw. Agent-Werkzeug der Person)
   - Schließt: ADR-470 Schritt b
 - Regel / Stelle: [E-50](#e-50) Geheimnisse des Betreibers auf der Platte eines Geräts
-  - Gebauter Stand heute: Die Betreiber-Abos sind Token-Dateien (`OPERATOR_SUBSCRIPTION_DIR`, [ADR-052](adr/052-operator-subscriptions.md);
-    der Umzug auf zentrale Anmeldungen, [ADR-090](adr/090-every-subscription-logged-in-centrally.md) §5, ist nicht abgeschlossen), das Betreiber-GitHub-Token ist eine Datei (`OPERATOR_GITHUB_TOKEN_FILE`, [ADR-053](adr/053-operator-github-account.md), [ADR-078](adr/078-github-identities.md) §7), die Schlüssel des Modell-Zugangs sind Dateien (`OPENROUTER_KEY_FILE`,
+  - Gebauter Stand heute: Die Betreiber-Abos liegen zentral: Eine Token-Datei ist seit 2026-12-27 kein Abo und kein Zugang mehr ([ADR-538](adr/538-a-runner-is-only-hardware.md) Abschnitt 5a); alte Dateien löscht der Betreiber.
+    Das Betreiber-GitHub-Token ist eine Datei (`OPERATOR_GITHUB_TOKEN_FILE`, [ADR-053](adr/053-operator-github-account.md), [ADR-078](adr/078-github-identities.md) §7), die Schlüssel des Modell-Zugangs sind Dateien (`OPENROUTER_KEY_FILE`,
     `AGENT_RUNNER_OPENROUTER_MANAGEMENT_KEY_FILE`, [ADR-081](adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md); [spec/05-runner.md](spec/05-runner.md) §2).
-    Jedes Plattform-Gerät braucht sie von Hand kopiert, und ein Prozess auf einem Rechner des Betreibers erneuert und kopiert die Abo-Dateien.
+    Jedes Plattform-Gerät braucht sie von Hand kopiert.
     Der Plattform-Schlüssel, unter dem sie zentral liegen werden, steht ([ADR-470](adr/470-platform-key.md))
   - Schließt: ADR-470 Schritt c
 - Regel / Stelle: [E-50](#e-50) Kopplung und Schlüssel eines lokalen Agenten
@@ -5216,7 +5221,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Schließt: Die Pull Requests je Bereich in frontend-logic-inventory.md
 - Regel / Stelle: [E-62](#e-62) Ein Runner ist nur Hardware
   - Gebauter Stand heute: Der Runner-Dienst auf jedem Plattform-Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-,
-    Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf;
+    Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf;
     der CI-Controller `agent-ci` eines Pool-Geräts hält den privaten Schlüssel der GitHub App „agent CI“ und ruft GitHub damit auf; er hält die Schlüssel der Organisationen und öffnet damit Prompts und Sitzungsdaten, die er nur weiterleiten soll;
     auch ohne diese Schlüssel liest er in seinem Prozess, was seine Sitzungen durch ihn schicken: die Antworten der Lese-Werkzeuge der Plattform, Parameter und Ergebnisse der Operationen, die er auf seinen VMs ausführt (`workvm.*`, `test.run`, `browser.*` mit dem dort getippten Text, auch Passwörtern, und den Aufzeichnungen `browser.action` und `browser.state`,
     dem Live-Bild des Browsers und dem Bildschirm von `vnc.open` der Art `session`, `subagent.*`), den Text der Aufgaben-Operationen sowie von `review.verdict` und `security.report`, die Protokolle der Testläufe und Work-VM-Jobs, den gespiegelten Workspace und, auf einem dedizierten Mac, Befehle, Ausgabe und Workspace von `mac.*` und dessen Bildschirm.
@@ -5333,7 +5338,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     damit die nächste Hauptsitzung derselben Aufgabe auf demselben Gerät sein Pairing ohne neue Freigabe übernimmt ("sealed under his credential key, the same way a VM switch already works");
     ein Gerät, das vor dem Strip von [ADR-538](adr/538-a-runner-is-only-hardware.md) installiert wurde, trägt mehr als eines danach; die Runner-Software enthält mehr als das Minimum an Logik und hält Schlüssel von Diensten und Personen (dazu die Zeilen zu [E-62](#e-62) und [E-76](#e-76) sowie die zu [E-50](#e-50) über die Geheimnisse des Betreibers auf der Platte eines Geräts);
     ein CI-Check läuft auf dem Gerät seines Controllers, kein anderes Gerät übernimmt ihn, weil der Hub keine Kopie des Arbeitsverzeichnisses mehr speichert (seit c3d31e6, [ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md), Nachtrag vom 2026-12-12); die VM eines `test.run` platziert der Hub selbst, ohne Kopie am Hub,
-    solange der Schalter `placed_test_runs` an ist ([ADR-1776](adr/1776-placed-test-runs.md); in `dev`, `stg` und `prd` noch aus)
+    solange der Schalter `placed_test_runs` an ist ([ADR-1776](adr/1776-placed-test-runs.md); `src/agent_hub/features.json`)
   - Schließt: Weitergabe von Testläufen und CI-Checks an ein Gerät mit Platz: Entscheid des Auftraggebers zwischen einer Weitergabe durch den Hub ohne Speichern und dieser Bindung (offener Punkt 1A/1B des Nachtrags zu ADR-631), danach Paket noch nicht vergeben –
     entschieden am 2026-12-19 durch [E-92](#e-92): die Bindung wird nicht hingenommen, die Weitergabe kommt ohne Kopie am Hub (Lücken V2 und V6 von [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md)); V2 für `test.run`: [ADR-1776](adr/1776-placed-test-runs.md);
     für Arbeits-VM, Testlauf, Browser-VM, CI-Check und Kind-Session die Pakete ML-18, ML-19, ML-20 und ML-17 von [runner-host-inventory.md](runner-host-inventory.md), gleich nach ML-01 vor allen anderen (Schärfung von E-78 vom 2026-12-22),

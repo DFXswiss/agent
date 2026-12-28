@@ -16,7 +16,11 @@ check `heavy test rows` of the repository judges the time and the form of the re
   A line of the CSV file itself can name no task, which `heavy test rows` refuses, so its change is not read here.
   A newer run with a reason of its own is judged as well, also when the base has the same time or a later one:
   that one may be for an overrun of the older run, which the rows of the base do not say (`unrepaired` does).
-  The reason is the one of the run that counts (`list_entries.reason_of`), never one an entry gives another run.
+  So is a task named for the run of the base with a time at most `AHEAD` ahead, because it may take the place of an
+  overrun; further ahead it takes the place of none (`list_entries.later`), and `heavy test rows` judges the time.
+  Where no entry of the pull request has the run and the time of the base, the row is none of the pull request.
+  The reason is the one of the run that counts, and only where that one names none the task of another run, never the
+  overrun of another one (`list_entries.reason_of`).
 - Its task exists in the organization and is not closed. It is no task of this pull request, except one that
   `task.capture` assigned to repair exactly this row (`hub.entry_repair`).
 - What does not hold is kept under `KEY` of the check details as `[row, reason]` (`REASONS`), and the facts `checks`,
@@ -153,8 +157,8 @@ async def entries(read: Any, repo: str, files: Collection[Mapping[str, Any]]) ->
 def _longer(
     connection: Any, repo_id: UUID, base: str, texts: Mapping[str, str], *, now: datetime
 ) -> dict[str, tuple[list_entries.Values, str]]:
-    """The rows the entries `texts` ignore longer than the branch `base` does, or anew for a newer run, with their
-    values and the reason the entries name for them."""
+    """The rows the entries `texts` ignore longer than the branch `base` does, anew for a newer run or for a task in
+    place of what the base says, with their values and the reason the entries name for them."""
     form = list_entries.TESTS
     lines = list_entries.lines(form, texts)
     times = {
@@ -178,7 +182,10 @@ def _longer(
         held = before.get(name, form.never)
         old = list_entries.moment(held[-1])
         why = list_entries.reason_of(form, lines[name], values)
-        if old is None or until > old or (why and values[form.time] != held[form.time]):
+        ran = form.time
+        own = any((line[ran], line[-1]) == (values[ran], values[-1]) for _file, line, _why in lines[name])
+        near = own and until <= now + AHEAD and not list_entries.overrun(why)  # it may take the place of an overrun
+        if old is None or until > old or (why and (near or values[ran] != held[ran])):
             found[name] = values, why
     return found
 
@@ -194,7 +201,8 @@ def judge(
     now: datetime,
 ) -> list[list[str]] | None:
     """What does not hold of the rows the pull request ignores, as `[row, reason]` (module docstring); None when it
-    ignores none longer than its `base` does. At most four statements, each by a key."""
+    has none to judge: none longer than its `base`, for a newer run or for a task (`_longer`). At most four statements,
+    each by a key."""
     longer = _longer(connection, repo_id, base, texts, now=now)
     if not longer:
         return None

@@ -11,11 +11,13 @@ import { createStore } from '../../../src/core/store';
 import { setConfig } from '../../../src/core/store/slices/config';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import {
+  askedAccess,
   automaticModels,
   CLAUDE_CODE,
   combinationBody,
   combinationKey,
   combinationOf,
+  CONNECT_KEY,
   familyModels,
   failureDetail,
   loadAgentSetup,
@@ -243,6 +245,19 @@ describe('the pinned combination of a task', () => {
     expect(taskCombination(row({ ...CODEX, model_id: 'm' }))).toEqual({ ...CODEX, model_id: 'm' });
     expect(taskCombination(row(undefined))).toBeNull();
     expect(taskCombination(row({ agent_program: 'x' }))).toBeNull();
+  });
+
+  it('asks for the access of the pin, without one for what the settings prefer', () => {
+    for (const settings of [null, undefined, {}, { model_access: 'platform' }]) {
+      expect(askedAccess(row(CODEX), settings)).toBe('api_key');
+      expect(askedAccess(row(CLAUDE), settings)).toBe('subscription');
+      expect(askedAccess(row(DFX), settings)).toBe('platform');
+    }
+    for (const access of ['api_key', 'platform', 'subscription'])
+      expect(askedAccess(row(undefined), { model_access: access })).toBe(access);
+    for (const settings of [null, undefined, {}, { model_access: 'auto' }])
+      expect(askedAccess(row(undefined), settings)).toBe('subscription');
+    expect(new Set(Object.values(CONNECT_KEY)).size).toBe(3);
   });
 
   it('names another program than Claude Code only with a combination that says so', () => {

@@ -1,0 +1,37 @@
+{
+  "description": "The passkeys of an account a client reads page by page (03-api.md section 4.1, LISTS-ADMIN).",
+  "rights": [
+    "user",
+    "org:admin",
+    "org:member"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/me/passkeys",
+      "rights": [
+        "user"
+      ],
+      "section": "4.1"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/access/{user}/entries",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.3"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/members/count",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.3"
+    }
+  ]
+}

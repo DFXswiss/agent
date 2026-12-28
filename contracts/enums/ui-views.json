@@ -62,7 +62,9 @@
     "home": [
       "/o/:org",
       "/o/:org/situation",
+      "/o/:org/situation/organizations",
       "/o/:org/people",
+      "/o/:org/people/:person",
       "/o/:org/deploys"
     ],
     "tasks": ["/o/:org/w/:wg", "/o/:org/w/:wg/all"],
@@ -93,6 +95,7 @@
     "workgroups": ["/o/:org/workgroups"],
     "pulls": [
       "/o/:org/pulls",
+      "/o/:org/pulls/open",
       "/o/:org/pulls/repos",
       "/o/:org/pulls/repos/:owner/:name",
       "/o/:org/w/:wg/pulls",
@@ -105,7 +108,13 @@
       "/o/:org/w/:wg/pulls/release-keys"
     ],
     "starts": ["/o/:org/starts"],
-    "wg-settings": ["/o/:org/w/:wg/settings"],
+    "wg-settings": [
+      "/o/:org/w/:wg/settings",
+      "/o/:org/w/:wg/settings/merge-grants",
+      "/o/:org/w/:wg/settings/merge-managers",
+      "/o/:org/w/:wg/settings/deploy-targets",
+      "/o/:org/w/:wg/settings/deploy-targets/:target/people"
+    ],
     "monitoring": ["/o/:org/monitoring"],
     "monitoring.unassigned": ["/o/:org/monitoring/unassigned"],
     "monitoring.runners": ["/o/:org/monitoring/runner-usage"],
@@ -127,6 +136,7 @@
       "/settings/preferences",
       "/settings/connections",
       "/settings/connections/vault",
+      "/settings/connections/vault/workgroups",
       "/subscriptions",
       "/subscriptions/all",
       "/subscriptions/orgs",
@@ -173,6 +183,7 @@
       "/o/:org/open-pulls",
       "/o/:org/open-pulls/all",
       "/o/:org/repos/:owner/:name",
+      "/o/:org/repos/:owner/:name/pulls",
       "/o/:org/repos/:former",
       "/o/:org/messages",
       "/o/:org/messages/all",
@@ -217,10 +228,15 @@
       "/github/:owner/:repo/pull/:number/all",
       "/github/:owner/:repo/pull/:number/ci-starts/:wg",
       "/github/:owner/:repo/pull/:number/notes/:org",
+      "/github/:owner/:repo/pull/:number/merge-history/:org/:wg",
+      "/github/:owner/:repo/pull/:number/release/:org/:wg",
+      "/github/:owner/:repo/pull/:number/release-steps/:org/:wg",
+      "/github/:owner/:repo/pull/:number/release-sign/:org/:wg",
       "/github/:owner",
       "/github/:owner/tests",
       "/github/:owner/endpoints",
       "/github/:owner/ignored",
+      "/github/:owner/ignored/repositories",
       "/deploy/:target/:request",
       "/deploy/:target/:request/keys"
     ]

@@ -8,9 +8,6 @@ import { describe, expect, it } from 'vitest';
 import {
   approvalText,
   badgeText,
-  earlierFrom,
-  groupWindow,
-  laterFrom,
   QUESTION_REASONS,
   questionReason,
   questionReasonKey,
@@ -19,9 +16,6 @@ import {
   selectTaskRows,
   selectNoTask,
   selectQuestion,
-  STEP,
-  WINDOW,
-  windowAt,
 } from '../../../src/core/attention/view';
 import { reasonText } from '../../../src/core/attention/reason-text';
 import { createStore } from '../../../src/core/store';
@@ -225,31 +219,6 @@ describe('question', () => {
       record('t', { ref_id: null }),
     ])
       expect(selectQuestion('w', row)(store.getState())).toEqual({ status: 'missing' });
-  });
-});
-
-describe('window', () => {
-  const ids = Array.from({ length: 120 }, (_, index) => `t${index}`);
-
-  it('shows at most WINDOW entries from the start entry, the top when none', () => {
-    expect(groupWindow(ids, null)).toEqual({ from: 0, to: WINDOW });
-    expect(groupWindow(ids, 't30')).toEqual({ from: 30, to: 30 + WINDOW });
-    // never beyond the last full window
-    expect(groupWindow(ids, 't110')).toEqual({ from: 120 - WINDOW, to: 120 });
-    // an entry that left keeps the window near its old place
-    expect(groupWindow(ids, 'gone', 40)).toEqual({ from: 40, to: 40 + WINDOW });
-    expect(groupWindow(['a'], null)).toEqual({ from: 0, to: 1 });
-    expect(groupWindow([], 'x', 5)).toEqual({ from: 0, to: 0 });
-  });
-
-  it('moves by STEP entries and starts at the top as null', () => {
-    expect(laterFrom(ids, 0)).toBe(STEP);
-    expect(laterFrom(ids, 60)).toBe(120 - WINDOW);
-    expect(laterFrom(ids.slice(0, 10), 0)).toBe(0);
-    expect(earlierFrom(60)).toBe(60 - STEP);
-    expect(earlierFrom(STEP - 1)).toBe(0);
-    expect(windowAt(ids, 0)).toEqual({ start: null, from: 0 });
-    expect(windowAt(ids, 30)).toEqual({ start: 't30', from: 30 });
   });
 });
 
