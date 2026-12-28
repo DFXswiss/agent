@@ -17,6 +17,10 @@
         "lost",
         "cancelled"
       ]
+    },
+    "kept_until": {
+      "description": "Only with the state stopped: until when the target keeps the disk of this placement. It deletes the disk no earlier unless the hub ended the placement. Left out while a newer attempt of the placement runs.",
+      "$ref": "../common.json#/$defs/time"
     }
   },
   "required": [
