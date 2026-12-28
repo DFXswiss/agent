@@ -253,14 +253,14 @@ def test_the_owners_organizations_are_those_of_the_verified_logs_where_the_owner
         env = found.kit.session_env
         book = await setup(found)
         book.logs[POOL_ORG] = log_of(private=False, members={OWNER: "agent"})
-        assert await hosted.of_desired(env, desired()) == {ORG, OTHER_ORG}
+        assert await hosted.of_desired(env, desired()) == {OWN, ORG, OTHER_ORG}
         setattr(found.context, BOOK, None)
         monkeypatch.setattr(found.context, "identity", object(), raising=False)
         monkeypatch.setattr(hosted, "book_for", lambda _context: book)
-        assert await hosted.of_desired(env, desired()) == {ORG, OTHER_ORG}
+        assert await hosted.of_desired(env, desired()) == {OWN, ORG, OTHER_ORG}
         own = await hosted.served_for(
             None, session_id=session_id(1), parent_id=None, depth=0, org_id=ORG, owner_id=OWNER
         )
-        assert own == {ORG}
+        assert own == {OWN, ORG}
 
     case(store_dsn, tmp_path, body)

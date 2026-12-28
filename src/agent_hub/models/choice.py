@@ -347,9 +347,7 @@ def _own_accesses(marked: bool, refused: bool, mine: list[dict[str, Any]]) -> di
     return {"marked": marked, "mine": mine, "subscription": serving, "refused": not serving and (refused or bool(mine))}
 
 
-def _operator(
-    entries: list[dict[str, Any]], model: str, now: datetime, kind: str = "operator"
-) -> dict[str, Any]:
+def _operator(entries: list[dict[str, Any]], model: str, now: datetime, kind: str = "operator") -> dict[str, Any]:
     if not entries:
         return _entry(kind, available=False, reason=NO_ACCESS)
     family = quotas.model_family(model)

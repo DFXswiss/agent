@@ -1574,7 +1574,7 @@ class Facts:
     (`model.program_personal`, ADR-1882): the same for those (`shared.lent`)."""
     takes_own: bool = False
     """The runner of the device, and the central executors that may serve its model traffic, announced that they open a
-    further record its owner uses for the own sessions (`model.own_records`, `shared.TAKES_OWN`): only then those
+    further record its owner uses for the own sessions (`subscriptions.own`, `shared.TAKES_OWN`): only then those
     records are candidates of the step `subscription` (`Reader.owned`)."""
     admin_on: bool = False
     """The switch `admin_private_accesses` of the configuration the decision runs with (`facts_of`: the settings
