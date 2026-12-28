@@ -200,7 +200,8 @@ def _second(connection: Connection, org: UUID, platform: PlatformState | None) -
     entry = BY_PROGRAM[SECOND]
     primary = access.org_record(connection, org, entry.kind)
     records = [*(() if primary is None else (primary,)), *shared.org_further(connection, org, entry.kind)]
-    judged = verdict.of_records(connection, ((record, org) for record in records), platform, kinds=(entry.kind,))    records = [record for record in records if judged[record] == VERIFIED]
+    judged = verdict.of_records(connection, ((record, org) for record in records), platform, kinds=(entry.kind,))
+    records = [record for record in records if judged[record] == VERIFIED]
     readings = readings_of(connection, records)
     family = (limits.own_key(org, entry.family),)
     return Pool(
