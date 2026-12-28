@@ -197,9 +197,9 @@ decision is the one above):
 - The first job of a finished head is `review_1`, at once (ADR-3486): no job comes before it, and no test run, check or
   test VM holds it. Only the head's own author does: the main session while its turn runs and it wrote this pull request
   last (`Facts.turn_ended`), or a subagent that wrote it (`Facts.writing`, the reason `work_running`). An author that
-  waits for a test run or the checks of the pushed head (`Facts.testing`) has finished it, and so has one that pushed
-  nothing for `AUTHOR_WAIT`. Work of the task for another pull request, and work the hub can tie to none, never holds it
-  (`store.work_on`). A stored job `quick_checks` of before is dropped, or counts as done once it was delivered.
+  itself waits for a test run or the checks of the pushed head (`Facts.testing`) has finished it, and so has one that
+  pushed nothing for `AUTHOR_WAIT`. Work of the task for another pull request, and work the hub can tie to none, never
+  holds it (`store.work_on`). A stored job `quick_checks` of before is dropped, or counts as done once it was delivered.
 - The jobs of a task's pull requests are given side by side (`store._one_job`), each at once, also while the session's
   turn runs on another one. A job that writes the head waits for the end of the session's own turn on this pull request
   (`Order.parked`); a review never does.
@@ -688,14 +688,17 @@ class Facts:
     """A subagent that works on this pull request runs, a review or not (`store.work_on`), read only while the hub
     leads."""
     writing: bool = False
-    """A subagent that wrote this pull request runs (`store.work_on`), read only while the hub leads: the first Review 1
-    of the head waits for it (`_authored`)."""
+    """A subagent that wrote this pull request runs and does not only wait for a test run or the checks of the pushed
+    head (`store.work_on`), read only while the hub leads: the first Review 1 of the head waits for it (`_authored`)."""
     mixed: bool = False
-    """The main session's turn runs on several jobs given together, one of them of this pull request
-    (`store.Touches.among`), read only while the hub leads: a job that writes the head waits for its end (`_parked`)."""
+    """The main session's turn runs on several jobs given together, one of them of this pull request, or began with a
+    job of it that another one replaced since (`store.Working.mixed`), read only while the hub leads: a job that writes
+    the head waits for its end (`_parked`)."""
+    rested: datetime | None = None
+    """Since when the task's newest main session rests, None while its turn runs or may go on (`State.taken`)."""
     testing: bool = False
-    """A test run or a wait for the checks that started after the newest push to this pull request has not ended
-    (`store.work_on`), read only while the hub leads: its author finished the head."""
+    """The main session waits for a test run or the checks it started after the newest push to this pull request
+    (`store.work_on`), read only while the hub leads: it finished the head."""
     reviewing_since: datetime | None = None
     """As `helper_busy_since`, but only of a review the hub ties to this pull request (`store.work_on`), read only while
     the hub leads: only such a review holds the first job of a run (`_review_running`)."""
@@ -828,6 +831,8 @@ class Order:
     parked: bool = False
     """No session gets the job while its turn runs: that turn is on this pull request, and the job writes the head
     (`_parked`); kept only while it holds."""
+    waited: bool = False
+    """The job was `parked` once: a session at rest got it, however its turn before ended (`store.delivered`)."""
     mid: bool = False
     """The job reached a session whose turn on other work ran already (`store.delivered`): the session hands it over and
     goes on with that work, so the job does not turn it to this pull request (`store.Touch.mid`)."""
@@ -835,6 +840,7 @@ class Order:
     def json(self) -> dict[str, Any]:
         return {
             **({"parked": True} if self.parked else {}),
+            **({"waited": True} if self.waited else {}),
             **({"mid": True} if self.mid else {}),
             **_overlap_json(self),
             **({"reviewed": list(self.reviewed)} if self.reviewed is not None else {}),
@@ -920,7 +926,8 @@ class Order:
             session_id=None if session is None else UUID(session),
             carried=(carried[0], carried[1]),
             scope=None if scope is None else Scope.of(scope),
-            parked=value.get("parked") is True,  # neither in a job written before ADR-3486
+            parked=value.get("parked") is True,  # none of these in a job written before ADR-3486
+            waited=value.get("waited") is True,
             mid=value.get("mid") is True,
             **_overlap_of(value),
         )
@@ -1111,6 +1118,10 @@ class State:
     late: str | None = None
     """The start is late (module docstring, "A late start is an error"): its cause, one of `LATE_CAUSES`; None while it
     is not."""
+    taken: tuple[UUID, datetime] | None = None
+    """The session whose turn the newest delivered job of the pull request began (not one handed into a turn,
+    `Order.mid`), and when: kept until a pass sees that session at rest after it, also when a further job or a new head
+    took the job's place in that turn (`store.Working.mixed`)."""
     fork_wait: bool = False
     """`checks` waits for light checks the hub never starts (module docstring, "A branch in a fork"), whatever
     `wait_reason` a later pass named; a run of them or a new head clears it."""
@@ -1157,6 +1168,7 @@ class State:
             **({"late_since": format_time(self.late_since)} if self.late_since is not None else {}),
             **({"late": self.late} if self.late is not None else {}),
             **({"fork_wait": True} if self.fork_wait else {}),
+            **({} if self.taken is None else {"taken": [str(self.taken[0]), format_time(self.taken[1])]}),
             "step": self.step,
             "at": format_time(now),
             "repo": self.repo,
@@ -1211,6 +1223,7 @@ class State:
             conflict_given=value.get("conflict_given") is True,
             late_since=None if value.get("late_since") is None else parse_time(value["late_since"]),
             late=value.get("late"),
+            taken=(UUID(value["taken"][0]), parse_time(value["taken"][1])) if value.get("taken") else None,
             # a state stored before the field has the wait where `checks` names it
             fork_wait=value.get("fork_wait") is True
             or (value["step"] == CHECKS and value.get("wait_reason") == FORK_HEAD),
@@ -1260,6 +1273,8 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, wh
     decision ends that error, so it never stays after the hub stopped leading the head."""
     if state.waiting and cast(Order, state.order).kind == QUICK:
         state = _anew(_withdrawn(state), now)  # ordered before ADR-3486: Review 1 waits for no quick checks
+    if facts is not None and facts.rested is not None and state.taken is not None and facts.rested > state.taken[1]:
+        state = replace(state, taken=None)  # the turn the job began is over
     if facts is None or not facts.leads or not facts.open:
         return replace(_decide(facts, state, now, make_id, why), late_since=None, late=None)
     earlier = state.order
@@ -1296,7 +1311,9 @@ def _parked(state: State, may_write: bool) -> State:
     if order is None or order.delivered_at is not None:
         return state
     parked = may_write and order.kind not in (REVIEW_1, REVIEW_2)
-    return state if order.parked == parked else replace(state, order=replace(order, parked=parked))
+    if order.parked == parked:
+        return state
+    return replace(state, order=replace(order, parked=parked, waited=order.waited or parked))
 
 
 def _decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, why: Why) -> State:
@@ -1331,7 +1348,7 @@ def _started(state: State, why: Why) -> State:
     reason, code, read = why
     if state.step == START and (state.start_reason, state.start_code) == (reason, code):
         return state if state.start_read == read else replace(state, start_read=read)
-    return State(rounds=state.rounds, start_reason=reason, start_code=code, start_read=read)
+    return State(rounds=state.rounds, taken=state.taken, start_reason=reason, start_code=code, start_read=read)
 
 
 def _closed(state: State, now: datetime) -> State:
@@ -1355,12 +1372,13 @@ def _closed(state: State, now: datetime) -> State:
 def _observed(facts: Facts, state: State, now: datetime) -> State:
     """The state of the open pull request's current head (module docstring, points 1, 2 and 4a)."""
     if state.step == CLOSED:
-        state = State()  # reopened: the machine starts over
+        state = State(taken=state.taken)  # reopened: the machine starts over
     if facts.head != state.head or facts.repo != state.repo or facts.number != state.number:
         # a head pushed out of the quick checks counts a round as well: they would otherwise repeat without a bound
         pushed = state.step == QUICK and not state.waiting
         rounds = 0 if state.step == ASKED else state.rounds + pushed
-        state = State(step=OBSERVE, repo=facts.repo, number=facts.number, head=facts.head, rounds=rounds, since=now)
+        fresh = State(step=OBSERVE, repo=facts.repo, number=facts.number, head=facts.head, rounds=rounds, since=now)
+        state = replace(fresh, taken=state.taken)
     if facts.stale > state.stale:
         state = replace(state, stale=facts.stale)  # kept for the measurement of ADR-1467, whatever the step
     if facts.mergeable == CLEAN and state.conflict_given:
@@ -1939,9 +1957,8 @@ def _first_review(
 
 def _authored(facts: Facts, state: State, now: datetime) -> bool:
     """While the hub leads, a subagent that wrote the head still works on it (`Facts.writing`), so the head is not
-    finished (module docstring, "The hub leads"): not once it waits for a test run or the checks of the pushed head, and
-    at most `AUTHOR_WAIT` after the step began."""
-    if not facts.leads or not facts.writing or facts.testing:
+    finished (module docstring, "The hub leads"), at most `AUTHOR_WAIT` after the step began."""
+    if not facts.leads or not facts.writing:
         return False
     return now - cast(datetime, state.since) <= AUTHOR_WAIT
 
