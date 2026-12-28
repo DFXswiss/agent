@@ -101,6 +101,13 @@
       "description": "ADR-1417: only on a row of a pull request of the task besides its newest one, also its last row closed once it is merged or closed - that pull request's number (addendum Every open pull request); on a handed_back row only for a pull request the hub ties to a core repository",
       "type": "integer",
       "minimum": 1
+    },
+    "mid": {
+      "description": "ADR-3486: only on a device's row of a job it handed over - the job went into a turn of the session with its own work: one that ran before the job was ordered, or one a person began",
+      "type": "boolean",
+      "enum": [
+        true
+      ]
     }
   },
   "required": [

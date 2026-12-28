@@ -1,5 +1,5 @@
 """The working mode `coordinator` (ADR-1417): the hub runs the pull-request process of a task as a static state machine
-and gives the task's session one bounded job at a time.
+and gives the task's session one bounded job per pull request at a time, those of several pull requests in parallel.
 
 - `machine`: the state machine, a pure function of the hub's facts and the stored driver state.
 - `texts`: the text of every job, written by the hub.

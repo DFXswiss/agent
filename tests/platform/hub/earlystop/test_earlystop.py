@@ -44,6 +44,7 @@ from agent_hub.outbox import bodies
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.coordinator import test_coordinator as coordinated
+from tests.platform.hub.coordinator.test_leads import _wrote
 from tests.platform.hub.movedtarget.test_movedtarget import NUMBER, REPO, _mode, _operation, _pull, _session, _turn
 from tests.platform.hub.operations.support import Ops, open_step
 from tests.platform.hub.tasks.support import audit_rows
@@ -1049,7 +1050,9 @@ def test_a_legitimate_wait_counts_also_without_a_turn_start_the_hub_holds(ops: O
     assert _decide(ops, now) == {"legitimate": 1}
 
 
-def _handed(ops: Ops, task: str, at: datetime, *, mode: str = "coordinator", kind: str = "device") -> None:
+def _handed(
+    ops: Ops, task: str, at: datetime, *, mode: str = "coordinator", kind: str = "device", **detail: Any
+) -> None:
     """The audit row of a job of the mode `mode` at `at`: by the device that handed it to the session
     (`agent_hub.modes.store.keep_hub_driver`, `delivered`), or the hub's own row of a step (`kind` `hub`)."""
     device = UUID(str(ops.device.id)) if kind == "device" else None
@@ -1069,7 +1072,7 @@ def _handed(ops: Ops, task: str, at: datetime, *, mode: str = "coordinator", kin
                 device_id=device,
                 target_kind="task",
                 target_id=task,
-                detail={"mode": mode, "step": "review_1"},
+                detail={"mode": mode, "step": "review_1", **detail},
             ),
         )
 
@@ -1081,9 +1084,10 @@ def _handed(ops: Ops, task: str, at: datetime, *, mode: str = "coordinator", kin
         ({"at": 30}, "ordered"),
         ({"at": -30, "kind": "hub"}, "ordered"),
         ({"at": -30, "mode": "test"}, "ordered"),
+        ({"at": -30, "mid": True}, "ordered"),
         ({"at": -30}, store.UNANSWERED),
     ],
-    ids=["no-job", "job-before-the-instruction", "only-the-hubs-step", "another-modes-driver", "job-since"],
+    ids=["no-job", "before-the-instruction", "only-the-hubs-step", "another-modes-driver", "into-the-turn", "since"],
 )
 def test_a_changed_draft_is_left_to_the_hub_only_after_a_job_since_the_instruction(
     ops: Ops, row: dict[str, Any] | None, outcome: str
@@ -1143,10 +1147,12 @@ def test_a_case_is_pending_until_its_end_its_next_turn_or_the_bound(ops: Ops) ->
 
 def test_the_hubs_next_job_waits_for_the_continuation_of_an_early_stop(ops: Ops) -> None:
     """The device takes a job before a continuation, and either one makes the other obsolete: without the wait the
-    review of a half-finished head was ordered before the session finished it. Without a case, with the switch off or
-    after the continuation's turn the job is ordered as before."""
-    task, session, _ended = _case(ops)
-    coordinated._pull(ops, task)
+    review of a half-finished head was ordered before the session finished it. The hub ties the session to the pull
+    request it wrote (ADR-3486). Without a case, with the switch off or after the continuation's turn the job is
+    ordered as before."""
+    task, session, ended = _case(ops)
+    repo = coordinated._pull(ops, task)
+    _wrote(ops, task, session, repo, number=coordinated.NUMBER, at=ended - timedelta(minutes=1))
     _mode(ops, task, "coordinator")
     now = _now(ops)
     assert coordinated._sweep(ops, now) == 0
@@ -1158,7 +1164,7 @@ def test_the_hubs_next_job_waits_for_the_continuation_of_an_early_stop(ops: Ops)
     assert len(coordinated._jobs(ops)) == 1
 
 
-@pytest.mark.parametrize("kind", ["hand_back", "conflict", "review_2", "quick_checks"])
+@pytest.mark.parametrize("kind", ["hand_back", "conflict", "review_2"])
 @pytest.mark.parametrize("other", [False, True], ids=["own-pull", "other-pull"])
 def test_a_job_that_waits_for_no_turn_end_is_listed_after_the_continuation(ops: Ops, kind: str, other: bool) -> None:
     """Review 1 of #2683: a hand-back, an urgent job and a job ordered before the person's instruction do not wait for
@@ -1186,7 +1192,7 @@ def test_a_job_that_waits_for_no_turn_end_is_listed_after_the_continuation(ops: 
 
     assert kinds() == []  # not decided yet
     with transaction(ops.hub.pool) as connection:
-        assert len(coordinator_notices.listed(connection, device, 10)) == 1  # the switch off: as before
+        assert len(coordinator_notices.listed(connection, device, 10, _now(ops))) == 1  # the switch off: as before
     assert _decide(ops, _now(ops)) == {"ordered": 1}
     assert kinds() == ["early_stop"]
     _continued(ops, session, _now(ops))

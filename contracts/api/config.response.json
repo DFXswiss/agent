@@ -501,7 +501,7 @@
         },
         "hub_leads_pulls": {
           "type": "boolean",
-          "description": "ADR-1417 addendum of 2026-12-24 (contracts/changes/ADR-1417.md): the hub leads every open pull request of a task in the core repositories - it switches the working mode coordinator on for the responsible task (way hub), asks for the quick checks before Review 1, orders conflicts at once and names a reason for every wait; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+          "description": "ADR-1417 addendum of 2026-12-24 (contracts/changes/ADR-1417.md): the hub leads every open pull request of a task in the core repositories - it switches the working mode coordinator on for the responsible task (way hub), orders Review 1 of a finished head and conflicts at once and names a reason for every wait; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
         "org_kas": {
           "type": "boolean",
