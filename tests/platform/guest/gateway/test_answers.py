@@ -126,11 +126,19 @@ def test_the_first_programs_usage_is_read_from_the_answer_itself(answer: bytes) 
         pytest.param(b"\r\n", True, False, id="white-space-stream"),
         pytest.param(b"", False, True, id="empty-json"),
         pytest.param(b"\r\n", False, True, id="white-space-json"),
+        pytest.param(b"<html>\n<body>no\n</body></html>\n", False, True, id="page-for-json"),
+        pytest.param(b"[]\n", False, True, id="list-for-json"),
+        pytest.param(b"upstream error\n", False, True, id="text-for-json"),
+        pytest.param(b": only a comment\n\n", False, True, id="stream-without-an-event-for-json"),
+        pytest.param(b"data: " + START + b"\n\n", False, False, id="stream-for-json"),
+        pytest.param(b"<html>\n<body>no\n</body></html>\n", True, False, id="page-for-a-stream"),
+        pytest.param(b"[]\n", True, False, id="list-for-a-stream"),
+        pytest.param(b"upstream error\n", True, False, id="text-for-a-stream"),
     ],
 )
 def test_a_window_answer_in_no_readable_form_is_refused(answer: bytes, streamed: bool, unread: bool) -> None:
-    """A stream without any event is no such answer: it is passed on empty. One that holds nothing at all is what the
-    request asked for."""
+    """An answer without any event is what the request asked for: refused for JSON, and passed on empty for a stream,
+    also when it holds a text, of which nothing is passed on."""
     for pieces in splits(answer):
         meter = UsageMeter(window=True, streamed=streamed)
         for piece in pieces:

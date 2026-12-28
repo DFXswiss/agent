@@ -29,7 +29,7 @@ import pytest
 from agent_guest import relay_gateway, responses_usage
 from agent_guest.api_routes import model as model_routes
 from agent_guest.apisock import ApiSockError, AuthLimited
-from agent_guest.gateway import guarded
+from agent_guest.gateway import attempted
 from agent_guest.gateway_credentials import SUBSCRIPTION_HEADER, Credential, parse_credential
 from agent_guest.responses_usage import MAX_ANSWER_BYTES, ResponsesMeter
 from agent_guest.routing import Request, Response, json_response
@@ -1153,7 +1153,7 @@ def note_untyped() -> None:
     """The end of an answer without a ``Content-Type`` whose usage was read."""
     meter = ResponsesMeter(status=200)
     meter.usage = dict(USAGE)
-    guarded(meter, partial(relay_gateway._note, meter, "absent"), "journaling")
+    attempted(partial(relay_gateway._note, meter, "absent"), "journaling")
 
 
 def test_two_answers_without_a_content_type_that_end_together_leave_one_line(monkeypatch: pytest.MonkeyPatch) -> None:

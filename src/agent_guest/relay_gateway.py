@@ -62,6 +62,7 @@ from agent_guest.gateway import (
     RESPONSE_DROPPED,
     Gateway,
     append_record,
+    attempted,
     gateway_for,
     guarded,
     provider_wait,
@@ -190,7 +191,7 @@ class _Metered(_Body):
                 super().close()
             if journal is not None:
                 guarded(self._meter, self._meter.finish)
-                guarded(self._meter, partial(journal, self._meter), "journaling")
+                attempted(partial(journal, self._meter), "journaling")
         finally:
             self._slot.give_back()
 

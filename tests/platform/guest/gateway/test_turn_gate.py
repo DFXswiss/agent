@@ -1074,6 +1074,60 @@ def test_a_json_window_answer_is_dumped_again(
     assert len(errors(context)) == errors_before
 
 
+@pytest.mark.parametrize("stream", [False, True], ids=["json", "events"])
+def test_a_page_in_place_of_a_window_answer_never_reaches_the_client(
+    *,
+    scripted: Callable[[bytes, bytes], Scripted],
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    session: Session,
+    stream: bool,
+) -> None:
+    """A text that is neither JSON nor a stream is refused for a request for JSON. For a stream it is one without any
+    event: the client gets it empty and asks again without streaming, and then such a text is refused."""
+    head, body = b"Content-Type: text/html\r\n", b"<html>\nupstream error\n</html>\n"
+    answer = window_request(scripted, provision, api, context, session, head=head, body=body, stream=stream)
+    assert b"upstream" not in answer.body
+    if stream:
+        assert (answer.status, answer.body, errors(context)) == (200, b"", [])
+        assert answer.headers["Content-Type"].startswith("text/event-stream")
+    else:
+        assert (answer.status, errors(context)) == (502, [{"code": "turn_unconfirmed"}])
+
+
+@pytest.mark.parametrize(("step", "what"), [("_charge", "charging"), ("_settle", "journaling")])
+@pytest.mark.parametrize("stream", [False, True], ids=["json", "events"])
+def test_a_failure_after_a_window_answer_was_checked_costs_no_answer(
+    *,
+    scripted: Callable[[bytes, bytes], Scripted],
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    stream: bool,
+    step: str,
+    what: str,
+) -> None:
+    """The answer was read and checked whole when it is charged and journaled: it is passed on, and a line says what
+    failed."""
+
+    def fails(_self: Gateway, _stream: Any) -> None:
+        raise RuntimeError("some of the content")
+
+    monkeypatch.setattr(Gateway, step, fails)
+    whole = b'{"type":"message","content":[{"type":"text","text":"short"}]}'
+    head, body = (SSE_HEAD, framed(b"\n", b"\n\n", START, DELTA)) if stream else (b"", whole)
+    answer = window_request(scripted, provision, api, context, session, head=head, body=body, stream=stream)
+    assert answer.status == 200, answer.body
+    assert answer.body == (window_stream([json.loads(START), json.loads(DELTA)]) if stream else whole)
+    assert errors(context) == []
+    said = [line for line in capfd.readouterr().err.splitlines() if "of an answer failed" in line]
+    assert said == [f"agent-guest-api: {what} the usage of an answer failed: RuntimeError"]
+
+
 def test_an_ordinary_answer_is_forwarded_byte_for_byte(
     *, scripted: Callable[[bytes, bytes], Scripted], provision: Provision, api: Api, context: ControlContext
 ) -> None:

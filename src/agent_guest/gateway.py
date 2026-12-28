@@ -277,18 +277,26 @@ def _say(text: str) -> None:
         sys.stderr.write(f"agent-guest-api: {text}\n")
 
 
-def guarded(meter: Meter, step: Callable[[], None], what: str = "reading", say: Callable[[str], None] = _say) -> None:
-    """One step of reading an answer's usage (``feed``, ``finish``), which never interrupts the answer: should it fail,
-    the meter reads nothing more (``lose``: `unread`), the answer goes on unchanged, its ``usage`` record is still
-    written, and a line without any content of the answer says so (``say``). A window answer is refused then
-    (`unread`). ``what`` names another step in the line: ``charging``, ``journaling``, the end of a request
-    (``Gateway._finish``, ``relay_gateway._Metered.close``). The central relay reads a run's answer by the same rule
-    (``agent_runner.relay.server``)."""
+def attempted(step: Callable[[], None], what: str, say: Callable[[str], None] = _say) -> bool:
+    """One step with an answer's usage, which never interrupts the answer: should it fail, a line without any content
+    of the answer says so (``say``). Alone for the steps after the answer was read, ``charging`` and ``journaling``
+    (``Gateway._finish``, ``relay_gateway._Metered.close``): what was read stays, and a window answer that was checked
+    whole is passed on."""
     try:
         step()
     except Exception as error:
-        meter.lose()
         say(f"{what} the usage of an answer failed: {type(error).__name__}")
+        return False
+    return True
+
+
+def guarded(meter: Meter, step: Callable[[], None], say: Callable[[str], None] = _say) -> None:
+    """One step of reading an answer's usage (``feed``, ``finish``; `attempted`): should it fail, the meter reads
+    nothing more (``lose``: `unread`), the answer goes on unchanged and its ``usage`` record is still written. A window
+    answer is refused then (`unread`). The central relay reads a run's answer by the same rule
+    (``agent_runner.relay.server``)."""
+    if not attempted(step, "reading", say):
+        meter.lose()
 
 
 def append_record(control: ApiClient, kind: str, body: dict[str, Any], session_id: str) -> int | None:
@@ -372,16 +380,17 @@ class UsageMeter:
     def finish(self) -> None:
         """The end of the answer. An ordinary stream's last event counts also without its empty line. A window answer
         is not passed on (`unread`, fail closed) when it ends in such an event or in a line without its end, when it is
-        a JSON answer behind a byte order mark, or when it does not parse, as an empty answer to a request for JSON.
-        A stream without any event is passed on empty: it cannot make the agent act, and the client asks again without
-        streaming at once, where it only repeats the streaming request after a refusal."""
+        a JSON answer behind a byte order mark, or when it does not parse. An answer without any event is refused when
+        the request asked for JSON (empty, or a text such as an error page), and passed on empty when it asked for a
+        stream, whatever else it holds: nothing of it reaches the client, so it cannot make the agent act, and the
+        client asks again without streaming at once, where it only repeats the streaming request after a refusal."""
         if self._lost:
             return
         if self._reader.json:
             if not self._reader.unread:
                 self._json(self._reader.text)
         elif self.window:
-            self.unread = self.unread or self._reader.unfinished or not self.streaming
+            self.unread = self.unread or self._reader.unfinished or not (self.streamed or self.events)
         else:
             self._read(self._reader.finish())
         self._reader.clear()
@@ -896,7 +905,7 @@ class Gateway:
     def _finish(self, stream: _Stream) -> None:
         """Once per forwarded request, however its response ends: read the rest, close, give back the model-request
         slot, charge, journal ``usage``. A failure of any of these ends neither the answer nor the steps after it
-        (``guarded``, ``append_record``: the rule of both programs)."""
+        (``guarded``, ``attempted``, ``append_record``: the rule of both programs)."""
         try:
             with contextlib.suppress(Exception):
                 if not stream.ended and stream.credential.policy.access == "platform":
@@ -906,8 +915,8 @@ class Gateway:
         finally:
             stream.slot.give_back()
         guarded(stream.meter, stream.meter.finish)
-        guarded(stream.meter, partial(self._charge, stream), "charging")
-        guarded(stream.meter, partial(self._settle, stream), "journaling")
+        attempted(partial(self._charge, stream), "charging")
+        attempted(partial(self._settle, stream), "journaling")
 
     def _charge(self, stream: _Stream) -> None:
         if stream.meter.cost is not None:
