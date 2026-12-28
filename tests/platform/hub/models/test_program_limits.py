@@ -436,7 +436,10 @@ def _started(keys: Keys, program: kinds.Program) -> tuple[str, str]:
     desk.offline(keys.issuer)
     desk.online(keys.device)
     agent, family = PINS[program.kind]
-    return desk.started(program={"agent_program": agent, "provider_family": family, "access_kind": "subscription"})
+    task, session = desk.started(
+        program={"agent_program": agent, "provider_family": family, "access_kind": "subscription"}
+    )
+    return str(task), str(session)
 
 
 def _attempt(keys: Keys, failed: str) -> str:
