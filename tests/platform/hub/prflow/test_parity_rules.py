@@ -300,6 +300,15 @@ def test_a_start_sent_in_part_is_completed_by_the_next_one(between: str) -> None
         assert found[-1] == expected, records
 
 
+@pytest.mark.parametrize(("records", "expected"), [("true", "agree"), ("false", "unexplained")])
+def test_a_start_of_the_records_leaves_out_the_workflow_that_ran_before(records: str, expected: str) -> None:
+    """`live._ran`: the other workflow had its run of the head, so the start is whole without it."""
+    ran = {"runs": (_run(50, ONE, -20, -10, dispatched=True), _run(51, TWO, 1, 5, dispatched=True))}
+    start = Intent("ci_dispatch", A, AT, "live", {"cycle": "0", "records": records}, frozenset({"done"}))
+    found = _judged("ci_dispatch", _history("ci_dispatch", {"intents": (start,)}, ran))
+    assert found[0][0] == expected
+
+
 @pytest.mark.parametrize("name", KINDS)
 def test_a_fact_of_another_head_is_no_agreement(name: str) -> None:
     found = _judged(name, _history(name, _intent(name), KINDS[name].fact(5, C)))

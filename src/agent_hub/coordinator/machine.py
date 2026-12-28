@@ -44,7 +44,9 @@ The order of the steps is today's process of the harness rules, moved unchanged 
    red runs the hub may re-run gets the job `rerun` first, once per head (`State.reran`); while the same attempts are
    still red the machine waits up to `RERUN_WAIT`, then - or when the re-run failed again - `fix_checks`. While the
    hub's writer re-runs red checks itself (`Facts.hub_reruns`, ADR-1661 step 5) it alone does: the machine orders no
-   job `rerun`, waits as long for that re-run and then orders the fix (`_hub_retries`).
+   job `rerun`, waits as long for that re-run and then orders the fix (`_hub_retries`). Rows of the list of test runs
+   the hub refuses (`Facts.refused`, ADR-3374) are such a failure too: the job `fix_checks` names them, and a row
+   refused only after the job of the head, or for another reason, gives a new job (one round more).
 
 With the light checks on push of ADR-1478 (`Facts.light`, the switch `coordinator_light_on_push`): the first job
 `review_1` of a head names the dispatch of its light checks, after a Review 1 without a defect; a red check of the
@@ -808,6 +810,9 @@ class Facts:
     requests: tuple[int, ...] | None = None
     """The requests for changes that stand, by GitHub's ID of the review (`finish.requests_of`); `UNNAMED` for one of a
     build that names none, None while the hub does not know."""
+    refused: tuple[tuple[str, str], ...] = ()
+    """The rows of the list of test runs the pull request may not ignore, each with its reason
+    (`agent_hub.automerge.ignores.refused`, ADR-3374): no check on GitHub is red for them."""
 
     @property
     def labelled(self) -> bool:
@@ -909,9 +914,12 @@ class Order:
     requests: tuple[int, ...] = ()
     """The requests for changes the job `changes_requested` came for (`Facts.requests`) as far as they stand; stored
     also when none does any more, since a job without the field is one of before the IDs (`State.of`)."""
+    refused: tuple[tuple[str, str], ...] = ()
+    """The refused rows a `fix_checks` job names (`Facts.refused`); kept only when there are any."""
 
     def json(self) -> dict[str, Any]:
         return {
+            **({"refused": [list(item) for item in self.refused]} if self.refused else {}),
             **({"requests": list(self.requests)} if self.requests or self.reason == CHANGES_REQUESTED else {}),
             **({"parked": True} if self.parked else {}),
             **({"waited": True} if self.waited else {}),
@@ -1006,6 +1014,7 @@ class Order:
             waited=value.get("waited") is True,
             mid=value.get("mid") is True,
             requests=tuple(int(item) for item in value.get("requests") or ()),
+            refused=tuple((str(item[0]), str(item[1])) for item in value.get("refused") or ()),
             **_overlap_of(value),
         )
 
@@ -2449,9 +2458,12 @@ def _red(
     (`Order.findings`), whose review row names no comment; `left`: the review run whose subagent may
     still run and the start of its wait (ADR-1478) - kept with its tries (`State.running`) and named in the job `rerun`,
     whose session acts on that review's result; the fix job with run 1 ends Review 1. While the hub leads, a fix job
-    nobody works on comes again on the same head (`_rested`, ADR-3364)."""
+    nobody works on comes again on the same head (`_rested`, ADR-3364). The job names the refused rows of the head
+    (`Facts.refused`); a row refused only after that job, or for another reason, gives a new one at once."""
     if _fixing(state, FIX_CHECKS, comment_id, findings=findings):
-        return _unpushed(facts, state, now, make_id)
+        if set(facts.refused) <= set(cast(Order, state.order).refused):
+            return _unpushed(facts, state, now, make_id)
+        review = review or cast(Order, state.order).run == 1  # the job before may not have ended Review 1 yet
     if facts.timed_out and not review and state.limited in ((), facts.timed_out):
         # the hub starts a light run that only its time limit ended once more, after a clean Review 1 of the head
         # (`agent_hub.prflow.plan`)
@@ -2477,9 +2489,8 @@ def _red(
     if review and running == 1:
         running, since = None, None  # the fix job ends Review 1 (`texts.STOP_REVIEW`)
     run, records = 1 if review else None, facts.records
-    fixed = _round(
-        state, FIX_CHECKS, now, make_id, run=run, comment_id=comment_id, records=records, findings=findings, **kept
-    )
+    named = {"records": records, "findings": findings, "refused": facts.refused}
+    fixed = _round(state, FIX_CHECKS, now, make_id, run=run, comment_id=comment_id, **named, **kept)
     return replace(fixed, running=running, running_since=since)
 
 

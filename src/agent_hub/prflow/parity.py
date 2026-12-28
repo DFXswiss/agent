@@ -1458,8 +1458,8 @@ def _began(run: Run) -> datetime:
 def _since(intents: Sequence[Intent], intent: Intent) -> datetime:
     """Since when a run of a start can belong to `intent`: since the first earlier attempt of the head and cycle GitHub
     may have carried out in part, since the hub then starts only the workflows without a run since that one
-    (`live._restarted`). A start marked `records` always sends every workflow. As the hub itself does (`runs.begun`), a
-    run from before the claim of a write belongs to somebody else's start."""
+    (`live._restarted`). A start marked `records` sends every workflow without a run of the head (`live._ran`, `_ran`).
+    As the hub itself does (`runs.begun`), a run from before the claim of a write belongs to somebody else's start."""
     parts = [i for i in intents if i.sent < intent.sent and any(o.startswith("refused:again") for o in i.outcomes)]
     tried = [intent] if intent.detail.get("records") == "true" else [*parts, intent]
     return min(i.sent - (CLOCKS if i.claimed is None else CLAIM_CLOCKS) for i in tried)
@@ -1506,7 +1506,8 @@ def _starts(history: History, runs: Sequence[Run]) -> list[Case]:
             free = [run for run in free if run not in own.values()]
             # while the review records decide, the marked intent of the same start is the one that counts
             if own or not marked or intent.detail.get("records") == "true":
-                results[id(intent)] = _start(history, intent, own.keys(), whole=whole)
+                files = own.keys() | _ran(runs, intent, since) if own else own.keys()
+                results[id(intent)] = _start(history, intent, files, whole=whole)
         for intent in intents:
             lost = _lost(intent)
             # no start of anybody else says anything of it, and one that failed is no mere record, marked or not
@@ -1526,9 +1527,18 @@ def _starts(history: History, runs: Sequence[Run]) -> list[Case]:
     return cases
 
 
+def _ran(runs: Iterable[Run], intent: Intent, since: datetime) -> set[str]:
+    """The light workflows with a run of the head from before `since`, which a start marked `records` leaves out
+    (`live._ran`); none for any other start, nor for the second one after a time limit, which sends every workflow."""
+    if intent.detail.get("records") != "true" or _reason(intent) is not None:
+        return set()
+    return {run.file for run in runs if run.head == intent.head and _began(run) < since}
+
+
 def _start(history: History, intent: Intent, files: Set[str], *, whole: bool) -> tuple[str, str]:
     """The result of a start whose write did not fail: `files` are the light workflows dispatched in its time
-    (`_spans`), `whole`: with runs whose event or time the mirror does not keep they may be every one (`_act`)."""
+    (`_spans`) with those it left out (`_ran`), `whole`: with runs whose event or time the mirror does not keep they may
+    be every one (`_act`)."""
     if files >= set(history.light):
         return AGREE, _own(intent)
     result = (UNEXPLAINED, PARTLY_FOLLOWED) if files else _unfollowed(history, intent)

@@ -2860,7 +2860,8 @@
    "SEEN_MAX": "size"
   },
   "src/agent_hub/automerge/ignores.py": {
-   "READ_MAX": "size"
+   "READ_MAX": "size",
+   "ROW_MAX": "size"
   },
   "src/agent_hub/automerge/standing.py": {
    "ANSWERS_MAX": "size",
@@ -2948,9 +2949,6 @@
   },
   "src/agent_hub/automerge/rules/text_read.py": {
    "LISTING_MAX": "external"
-  },
-  "src/agent_hub/notices/pull.py": {
-   "ROW_MAX": "size"
   },
   "src/agent_hub/notices/routes.py": {
    "CODE_MAX": "size"
