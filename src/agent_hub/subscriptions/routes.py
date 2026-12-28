@@ -65,7 +65,9 @@ for (`claude_subscription` without one) up to the time it read (it shows every r
 After a committed change the noticed devices get `credentials {owner_id}`; a write or delete by the caller's agent
 writes the account notification `credential_changed` (target: the kind of the record). A stored or removed further
 subscription keeps, in its transaction, the open decision of the sessions it concerns, which the hub makes right after
-the answer (`_decide_again`, `agent_hub.models.pending`, ADR-1191 section 4).
+the answer (`_decide_again`, `agent_hub.models.pending`, ADR-1191 section 4). A new version of an organization's
+subscription by a browser or by a device's login continues the hosted orchestrators of its members that wait for an
+access (`agent_hub.sessions.model_retry.after_org_credential`, ADR-079); a device's renewal or re-seal continues none.
 """
 
 from __future__ import annotations
@@ -86,7 +88,7 @@ from agent_hub.agents.notify import account_change
 from agent_hub.agents.scope import session_paired
 from agent_hub.credentials import notices, orgkas, records, renewal
 from agent_hub.credentials.eligibility import holds, is_org, writes_for
-from agent_hub.credentials.routes import user_author
+from agent_hub.credentials.routes import bind_scheduler, user_author
 from agent_hub.crypto.encoding import b64u_decode, format_time
 from agent_hub.db import snapshot
 from agent_hub.db.pool import single
@@ -108,6 +110,7 @@ from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write, bind_record, bound_record, login_record
+from agent_hub.sessions import model_retry
 from agent_hub.sessions.effects import Effects
 from agent_hub.subscriptions import (
     addresses,
@@ -743,6 +746,7 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
         raise HubError("request_invalid", detail={"pointers": ["/org_id"]})
     kind = _written_kind(context, body.record)
     create = kind == KIND or _creates_program(context)
+    bind_scheduler(context)
     if kind != KIND and body.use is not None:
         # the sealed use is the first program's own way to lend a person's record (ADR-090 section 3); an organization's
         # subscription of the second program serves its organization alone
@@ -767,6 +771,8 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
             store.set_use(connection, record_id, owner.id, pool=body.use.pool, orgs=list(body.use.orgs), now=now)
         account = account_change(connection, user, "credential_changed", now, target=kind)
         _decide_again(connection, effects, owner.id, record_id, now, kind=kind)
+        if owner.kind == records.ORG and change.stored:
+            model_retry.after_org_credential(connection, owner.id, kind, now, effects)
         return change, account, owner.id
 
     change, account, owner_id = await _in_transaction(context, work)
@@ -914,6 +920,7 @@ async def put_device_subscription(
     owner_id, enabled, root = UUID(body.owner_id), _org_on(context), context.config.platform_root_key
     kind, effects = _written_kind(context, body.record), Effects()
     program = kind in PROGRAM_KINDS
+    bind_scheduler(context)
 
     def admitted(connection: Any, found: records.Identity | None) -> bool:
         """The write is one of the module docstring: without a request a re-seal or a renewal, else the login the
@@ -981,6 +988,8 @@ async def put_device_subscription(
             # idempotent repeat of a login whose version is stored already (an address written since stays)
             addresses.clear_for_login(connection, record_id, now)
         _decide_again(connection, effects, owner_id, record_id, now, kind=kind)
+        if org and body.request_id is not None and change.stored:
+            model_retry.after_org_credential(connection, owner_id, kind, now, effects)
         return change
 
     change = await _in_transaction(context, work)

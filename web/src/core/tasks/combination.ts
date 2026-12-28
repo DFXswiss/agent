@@ -210,6 +210,7 @@ const LOGIN_KINDS: readonly string[] = ['subscription', 'api_key'];
 export function missesAccess(task: TaskRow, main: Parameters<typeof sessionDetail>[0]): boolean {
   if (main.state_reason === MODEL_ACCESS_UNAVAILABLE) return true;
   const pinned = taskCombination(task);
+  if (sessionDetail(main) === 'credential' && typeof task.serving_org_id === 'string') return true;
   return (
     sessionDetail(main) === 'credential' &&
     pinned !== null &&
@@ -218,12 +219,15 @@ export function missesAccess(task: TaskRow, main: Parameters<typeof sessionDetai
   );
 }
 
-/** What continues a task without model access: a login of the kind, or for `platform` (DFX access) no login at all. */
-export type AskedAccess = 'subscription' | 'api_key' | 'platform';
+/** What continues a task without model access: a login of the kind, for `platform` (DFX access) no login at all, for
+ *  `organization` only a login of a subscription of the organization that serves the task. */
+export type AskedAccess = 'subscription' | 'api_key' | 'platform' | 'organization';
 
-/** The access to ask for: the kind of the task's pin, without a pin what `settings` prefer (those of its owner; `null`
- *  for a viewer who does not own the task, as the hub tells nobody else the owner's preference). */
+/** The access to ask for: the subscriptions of the organization the hub names (`serving_org_id`), else the kind of the
+ *  task's pin, without a pin what `settings` prefer (those of its owner; `null` for a viewer who does not own the task,
+ *  as the hub tells nobody else the owner's preference). */
 export function askedAccess(task: TaskRow, settings: unknown): AskedAccess {
+  if (typeof task.serving_org_id === 'string') return 'organization';
   const pinned = taskCombination(task);
   const kind = pinned === null ? isRecord(settings) && settings.model_access : pinned.access_kind;
   return kind === 'api_key' || kind === 'platform' ? kind : 'subscription';
@@ -234,7 +238,12 @@ export const CONNECT_KEY: Readonly<Record<AskedAccess, string>> = {
   subscription: 'task.chat.model-access.connect',
   api_key: 'task.chat.model-access.connect.key',
   platform: 'task.chat.model-access.connect.platform',
+  organization: 'task.chat.model-access.connect.organization',
 };
+
+/** The page that link opens: the owner's model access, for an organization's subscriptions the list that shows them. */
+export const accessPage = (asked: AskedAccess): string =>
+  asked === 'organization' ? '/subscriptions' : '/subscriptions/access';
 
 /** The provider families of the model list of a hub that names no family per model (before ADR-1027). */
 export const LEGACY_FAMILIES: readonly string[] = ['claude', 'openrouter'];

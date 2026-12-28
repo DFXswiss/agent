@@ -27,7 +27,7 @@ from agent_hub.models import access
 from agent_hub.models.access import SHARED, Order
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import load, reschedule
-from agent_hub.sessions import model_kinds, model_retry, recovery
+from agent_hub.sessions import model_kinds, model_retry, recovery, rows
 from agent_hub.sessions.taskstate import lock_task
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
@@ -464,7 +464,11 @@ def test_a_hosted_orchestrator_without_an_access_counts_the_subscriptions_that_s
                 model_kinds.pooled(connection, {failed: facts}),
                 recovery._model_credential(connection, row, failed, case.reason),
                 model_retry.planned(connection, row, failed, case.reason, keys.hub.clock()) is attempt,
-                model_retry._takes(connection, failed, facts, frozenset({case.kind})),
+                model_retry._takes(
+                    facts,
+                    frozenset({case.kind}),
+                    model_kinds.pooled(connection, {failed: facts}, since_start=True).get(failed),
+                ),
             )
 
     def stored(record: str, minutes: int) -> None:
@@ -483,3 +487,43 @@ def test_a_hosted_orchestrator_without_an_access_counts_the_subscriptions_that_s
     keys.execute("DELETE FROM hub.credential WHERE id = %s", own)
     stored(record, 1)
     assert judged() == ({failed: True}, True, True, True)
+
+
+@BOTH
+def test_the_row_of_a_hosted_orchestrator_without_an_access_names_the_organization_that_serves_it(
+    keys: Keys, named: dict[str, str]
+) -> None:
+    """The access decision keeps the organization for the hub alone: the task row tells it while the task failed for
+    want of an access, and the order of the runner never names it."""
+    writer, second = keys.bill.scene.writer.id, named is CODEX_LOGIN
+    device, case = keys.bill.platform(keys.device), access_cases.SECOND if second else access_cases.FIRST_SUBSCRIPTION
+    private = _private_org(keys, device)
+    session = _session(keys, device, org_id=private)
+    _task(keys, session, org_id=private, agent_profile=json.dumps(BUILTIN[ORCHESTRATOR].as_json()))
+    [(task,)] = keys.rows("SELECT task_id FROM hub.session WHERE id = %s", session)
+    if second:
+        with keys.hub.pool.connection() as connection:
+            pinning.store(connection, task, pinning.SECOND, T0)
+
+    def told(state: str, reason: str | None) -> str | None:
+        _task(keys, session, state=state, state_reason=reason)
+        with keys.hub.pool.connection() as connection:
+            [order] = access.orders(connection, [session]).values()
+            assert access.POOL not in order["cause"]
+            row = rows.task_json(connection, task)
+        assert row is not None
+        return row.get("serving_org_id")
+
+    _decide(keys, session, T0)
+    assert told("failed", case.reason) is None  # no organization serves it
+    if second:
+        _org_record(keys)
+        _holds_key(keys)
+    else:
+        _further(keys, writer, 20)
+    _decide(keys, session, T0)
+    assert told("failed", case.reason) == _desk(keys).org
+    assert told("failed", "oom") is None
+    assert told("working", None) is None
+    _task(keys, session, agent_profile=json.dumps({**BUILTIN[ORCHESTRATOR].as_json(), "name": "review"}))
+    assert told("failed", case.reason) is None

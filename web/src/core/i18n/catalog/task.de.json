@@ -62,6 +62,8 @@
   "chat.model-access.connect.key": "API-Schlüssel verbinden",
   "chat.model-access.owner.platform": "Diese Aufgabe braucht Zugang zu einem KI-Modell, und deine Einstellungen erlauben nur die DFX-Plattform, die für sie nicht verfügbar ist. Wähle einen anderen Zugang und schreibe dann der Aufgabe, damit sie weiterläuft.",
   "chat.model-access.connect.platform": "Anderen Zugang wählen",
+  "chat.model-access.owner.organization": "Diese Aufgabe läuft auf den Abos einer deiner Organisationen, und keines davon gibt ihr gerade Zugang. Die Aufgabe läuft von selbst weiter, sobald ein Admin dieser Organisation eines davon neu anmeldet oder ein weiteres verbindet.",
+  "chat.model-access.connect.organization": "Abos ansehen",
   "chat.send.shortcut": "Strg+Enter zum Senden",
   "chat.send.failed": "Nicht gesendet: {reason}",
   "review_running": "Diese Aufgabe ist ein Review eines Releases, das noch läuft. Bis es endet, nimmt sie keine Nachrichten, Whiteboard-Einträge, To-dos oder Arbeitsweisen an.",

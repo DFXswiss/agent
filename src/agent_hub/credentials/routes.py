@@ -54,7 +54,9 @@ continue (`agent_hub.sessions.model_retry`, ADR-079; the attempts are created wa
 scheduler's worker places them right after the answer, ADR-2431); a renewal continues no task that already waits, and
 counts, like every newer record, for a start it landed in (`model_retry.planned`). A stored or removed record
 of a model access keeps, in its transaction, the open decision of the owner's live sessions, which the hub makes right
-after the answer (`agent_hub.models.pending`, ADR-818 section 6, ADR-1191 section 4).
+after the answer (`agent_hub.models.pending`, ADR-818 section 6, ADR-1191 section 4). A login of an organization's own
+subscription continues the hosted orchestrators of its members that wait for an access
+(`model_retry.after_org_credential`).
 
 The owner's `claude_subscription` write may name the account behind the sealed token (`account_ref`, HOT-39, ADR-081
 section 8; any other kind with it is `400 params_invalid`): when that account is already a subscription of one of the
@@ -314,7 +316,7 @@ async def get_credential(context: Context, principal: CurrentPrincipal, kind: st
     return {"record": record}
 
 
-def _bind_scheduler(context: HubContext) -> None:
+def bind_scheduler(context: HubContext) -> None:
     """Bind the hub context of the scheduler's worker, which places the attempts of a stored model credential right
     after the answer (`model_retry.after_credential`, ADR-2431), as `PUT /v1/tasks/{task}/placement` binds it."""
     scheduler_signals.bind(context)
@@ -333,7 +335,7 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
     if found_kind == records.KAS and org_kas_on(context):
         # the KAS login is the organization's (module docstring): no user stores or replaces one any more
         raise HubError("forbidden", detail={"reason": "org_owned"})
-    _bind_scheduler(context)
+    bind_scheduler(context)
 
     def work(connection: Any) -> tuple[records.Change, list[Notification], Effects]:
         # the effects of this attempt only: an attempt aborted as a deadlock victim sends none (`_in_transaction`)
@@ -507,7 +509,7 @@ async def put_device_credential(
         raise HubError("forbidden")
     if (body.request_id is None) == (body.renewal is None):
         raise HubError("request_invalid", detail={"pointers": ["/renewal"]})
-    _bind_scheduler(context)
+    bind_scheduler(context)
 
     def allowed(connection: Any, owner_kind: str) -> bool:
         if body.request_id is not None:
@@ -604,6 +606,9 @@ async def put_device_credential(
             # after the answer (`agent_hub.models.pending`), at the time of the write; an organization's record is
             # read by the next decision of its sessions (the periodic job, `agent_hub.models.occasions`)
             pending.credential(connection, effects, owner_id, kind, written)
+        elif body.renewal is None and change.stored:
+            # the hosted orchestrators of its members run on the organization's subscriptions: the same continuation
+            model_retry.after_org_credential(connection, owner_id, kind, written, effects)
         return change, effects
 
     change, effects = await _in_transaction(context, work, once_more=True)

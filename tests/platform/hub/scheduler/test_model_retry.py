@@ -12,16 +12,20 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions import model_kinds, model_retry, recovery
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.scheduler.access_cases import (
     CASES,
     FIRST,
     FIRST_PINNED,
+    FIRST_SUBSCRIPTION,
     PROGRAMS,
     RELEASES,
     SECOND,
@@ -300,6 +304,55 @@ def test_a_login_continues_a_hosted_orchestrator_only_with_a_subscription_that_s
         monkeypatch.setattr(model_kinds, "pooled", lambda *_a, serves=serves, **_k: {UUID(first): serves})
         _store(desk, desk.scene.writer.id, case.kind)
         assert len(mains(desk, task)) == sessions
+
+
+@both_programs
+def test_a_login_that_does_not_serve_a_hosted_orchestrator_leaves_the_mark_of_the_one_that_does(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, case: Case
+) -> None:
+    """The refused task waits for another login, which the open mark may name: the mark is not closed too early."""
+    task, first = _failed(desk, case)
+    writer, now = desk.scene.writer.id, desk.hub.clock.advance(1)
+    named = model_retry.ORG_KIND + case.kind
+    desk.execute(model_retry.MARK_SQL, writer, now, named, now)
+    monkeypatch.setattr(model_kinds, "pooled", lambda *_args, **_options: {UUID(first): False})
+    assert _store(desk, writer, case.kind) == 0
+    assert desk.rows("SELECT done_at IS NULL FROM hub.model_retry_due") == [(True,)]
+    assert (_kinds(desk), len(mains(desk, task))) == ([named], 1)
+
+
+@pytest.mark.parametrize("case", [FIRST_SUBSCRIPTION, FIRST_PINNED, SECOND], ids=["first", "first, pinned", "second"])
+def test_a_login_of_an_organization_continues_the_hosted_orchestrators_of_its_members(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, case: Case
+) -> None:
+    """The write marks a member with a waiting hosted orchestrator and creates nothing itself; the worker continues that
+    task and no other one of the member. A credential that is no subscription and a login of an organization the owner
+    is no member of mark nobody."""
+    hosted, _first = _failed(desk, case)
+    other, _second = _failed(desk, case)
+    profile = Jsonb(BUILTIN[ORCHESTRATOR].as_json())
+
+    def login(org: str, kind: str) -> list[tuple[Any, ...]]:
+        """The marks right after the write, then the worker's pass."""
+        now, effects = desk.hub.clock.advance(1), Effects()
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            model_retry.after_org_credential(connection, UUID(org), kind, now, effects)
+        found = desk.rows("SELECT owner_id::text, kinds FROM hub.model_retry_due WHERE done_at IS NULL")
+        scheduler_signals.bind(desk.hub.app.state.hub)
+        effects.flush()
+        scheduler_signals.wait()
+        return [(owner, set(kinds)) for owner, kinds in found]
+
+    def pooled(_connection: Any, failed: Any, **_options: Any) -> dict[UUID, bool]:
+        return {session: True for session, facts in failed.items() if facts["hosted"]}
+
+    monkeypatch.setattr(model_kinds, "pooled", pooled)
+    assert login(desk.org, case.kind) == []  # no hosted orchestrator waits
+    desk.execute("UPDATE hub.task SET agent_profile = %s WHERE id = %s", profile, hosted)
+    assert login(desk.org, "anthropic_api_key") == login(new_id(), case.kind) == []
+    assert login(desk.org, case.kind) == [(desk.scene.writer.id, {model_retry.ORG_KIND + case.kind})]
+    assert (len(mains(desk, hosted)), len(mains(desk, other))) == (2, 1)
+    assert desk.rows("SELECT done_at IS NULL, kinds FROM hub.model_retry_due") == [(False, {})]
 
 
 @pytest.mark.parametrize("written", ["its own", "the other program's"])

@@ -3315,6 +3315,7 @@ The other task of a link row that the browser has not loaded is looked up once p
   that says that the task needs access to an AI model and continues by itself once a subscription its agent can use is connected, with the button "Connect a subscription", which leads to the connection (§8.2).
   Others see that the owner was asked.
   A task pinned to an API key, and one without a pin whose owner prefers the API key (`settings.model_access`), asks for an API key instead, as no subscription continues it.
+  For a hosted orchestrator that an organization serves (`serving_org_id` of the task row, 03-api.md) the card says instead that none of that organization's subscriptions gives it access now, and its button "Show the subscriptions" leads to `/subscriptions`, as no login of the owner continues it.
   An owner without a pin whose preference is `platform` is asked to choose another access and then to write to the task, as no login continues it.
   The start page's button for `model_access_missing` (§4.0) names the same access as the card.
   The hub continues the task when a model credential that serves it is stored (ADR-079 §4, E-05).
