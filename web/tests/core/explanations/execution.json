@@ -74,6 +74,7 @@
     "acts.reason.inputs_unknown": "state",
     "acts.reason.merged_on_github": "state",
     "acts.reason.method_not_allowed": "error",
+    "acts.reason.method_ruled": "state",
     "acts.reason.mode_needs_instruction": "state",
     "acts.reason.no_device": "state",
     "acts.reason.no_open_pull": "state",

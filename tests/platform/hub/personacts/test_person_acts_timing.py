@@ -26,6 +26,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.http import limits
 from agent_hub.personacts import outside, rights, settle
 from agent_hub.personacts.store import KIND, RUN_UNREAD
+from agent_hub.stepconfirm.person import LIST_LIMIT
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
@@ -301,6 +302,59 @@ def test_every_request_of_an_act_outside_the_kept_repositories_stays_below_100_m
             "POST person-act (outside, a new read)": _measure(timer, ask_new, lambda: ordered_read("1 second")),
             "POST person-act (outside, awaits a read)": _measure(timer, ask_old, lambda: ordered_read("1 minute")),
             "POST person-acts (a re-run outside)": _measure(timer, again, seal),
+        }
+    )
+
+
+@pytest.mark.timing
+def test_the_open_confirmations_of_acts_stay_below_100_ms(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The person's list full of acts, each as long as the contract lets it be: as the browser reads it and as one
+    page with its total, and the refusal of one of them."""
+    acts = Acts(checkpoints)
+    Person(acts.hub, acts.writer.id, acts.writer.browser)
+    agent = local_client(checkpoints, acts.writer.id)
+    _seed(checkpoints, owner, migrated_db, acts.device)
+    timer = _timer(checkpoints, monkeypatch)
+    numbers = itertools.count(1)
+    held = [f"failed: {number:03d} {'x' * 100}" for number in range(73)]  # just below `ASKED_CHARS`
+    current: dict[str, Any] = {}
+
+    def opened() -> None:
+        body = {
+            "act": "merge",
+            "repo": "DFXswiss/example",
+            "number": next(numbers),
+            "base": "b" * 200,
+            "head_sha": "b" * 40,
+            "method": "squash",
+            "account_id": ACCOUNT,
+            "passed_over": held,
+            "request": None,
+        }
+        current["id"] = required(agent.post(f"/v1/orgs/{acts.org}/person-acts", json=body))
+
+    def listed() -> None:
+        found = acts.writer.browser.get("/v1/me/step-confirmations").json()
+        assert (len(found["confirmations"]), found["cut"]) == (LIST_LIMIT, True)
+        assert all(item["act"]["passed_over"] == held for item in found["confirmations"])
+
+    def paged() -> None:
+        found = acts.writer.browser.get("/v1/me/step-confirmations", params={"limit": LIST_LIMIT}).json()
+        assert (len(found["confirmations"]), found["total"]) == (LIST_LIMIT, LIST_LIMIT + 1)
+
+    def decline() -> None:
+        sent = acts.writer.browser.post(f"/v1/me/step-confirmations/{current['id']}/decline", json={})
+        assert (sent.status_code, sent.json()["outcome"]) == (200, "declined")
+
+    for _ in range(LIST_LIMIT + 1):
+        opened()
+    _within(
+        {
+            "GET step-confirmations (acts alone)": _measure(timer, listed),
+            "GET step-confirmations (a page of acts)": _measure(timer, paged),
+            "POST step-confirmation decline (an act)": _measure(timer, decline, opened),
         }
     )
 

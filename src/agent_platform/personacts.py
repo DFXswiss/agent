@@ -9,14 +9,15 @@ The tool never calls GitHub, signs no act and decides nothing (KONZEPT E-58):
   each act (`GET /v1/orgs/{org}/person-acts`). A repository the hub does not keep it reads once in the background after
   `POST /v1/orgs/{org}/person-pulls`; the tool waits for that read at most `READ_WAIT_S`.
 - **The account.** While the hub does not know the person's GitHub account, the tool names its number from the person's
-  own sealed record (`PUT /v1/me/github-account`); the operator's account kept there is not theirs, so it is not named
-  and the person is told to connect their own. The number gives no right and proves nothing. For a repository the
-  hub does not keep it reads and shows nothing until GitHub itself named the account: the tool then asks the central
-  executor to check the connection (`credential.check` of the kind `github`), which hands the hub GitHub's answer
-  (`prove`).
+  own sealed record (`PUT /v1/me/github-account`); the operator's account kept there is not theirs, so it is not named,
+  the person is told to connect their own, and no act is ordered, also where the hub still holds a number. The number
+  gives no right and proves nothing. For a repository the hub does not keep it reads and shows nothing until GitHub
+  itself named the account for the record connected now: the tool then asks the central executor to check the connection
+  (`credential.check` of the kind `github`), which hands the hub GitHub's answer (`prove`), and names the pull request
+  again.
 - **The order** (`give`): the act with the account, the base, the head and every open condition the page names
   (`POST /v1/orgs/{org}/person-acts` with `request` null), for a merge also its method: the one named, else the one the
-  hub proposes. It is a step of the person: the hub shows them exactly this act, their browser signs it with the
+  hub proposes; one that only a rule of the base excludes is a condition more (`METHOD_RULED`): GitHub judges it. It is a step of the person: the hub shows them exactly this act, their browser signs it with the
   confirmation, and only then the same request goes through. A local agent and the hosted orchestrator ask alike; an
   agent acting as a session is refused (`mode_needs_instruction`).
 - **The outcome.** The tool reads the page until the act ended. A merge or a Ready that GitHub took is `verified` once
@@ -44,6 +45,8 @@ UNPROVEN = frozenset({"account_unknown", "account_unconfirmed"})
 METHOD = "squash"
 """The method of a merge while the hub does not know what GitHub allows there."""
 METHOD_REFUSED = "method_not_allowed"
+METHOD_RULED = "method_ruled"
+"""The condition of a merge with a method the repository allows and a rule of the base excludes."""
 RUN_UNREAD = "run_unread"
 """The condition of a re-run in a repository the hub does not keep."""
 PROVE_WAIT_S = 60
@@ -167,10 +170,10 @@ def _until(
     return page
 
 
-def name_account(account: Account) -> int | None:
-    """Tell the hub the number of the person's GitHub account from their sealed record; that number, None without a
-    record of an account they connected themselves: the operator's account is not theirs, and the executor opens it for
-    no act (`credentials.acting.opened_for_approval`)."""
+def own_number(account: Account) -> int | None:
+    """The number of the person's GitHub account in their sealed record, None without a record of an account they
+    connected themselves: the operator's account is not theirs, and the executor opens it for no act
+    (`credentials.acting.opened_for_approval`)."""
     record = creds.fetch_record(account, "github")
     if record is None:
         return None
@@ -181,9 +184,14 @@ def name_account(account: Account) -> int | None:
     if body.get("source") == "operator":
         return None
     number = body.get("user_id")
-    if not isinstance(number, int) or isinstance(number, bool):
-        return None
-    account.call("PUT", ACCOUNT, {"account_id": number})
+    return number if isinstance(number, int) and not isinstance(number, bool) else None
+
+
+def name_account(account: Account) -> int | None:
+    """Tell the hub that number (`own_number`); None where there is none, and nothing is named."""
+    number = own_number(account)
+    if number is not None:
+        account.call("PUT", ACCOUNT, {"account_id": number})
     return number
 
 
@@ -202,14 +210,15 @@ def prove(account: Account) -> bool:
 
 
 def _proven(account: Account, asked: list[tuple[str, dict[str, Any]]]) -> tuple[bool, list[tuple[str, dict[str, Any]]]]:
-    """Whether the hub reads for this person, and the pages after the proof where it needed one."""
+    """Whether the hub reads for this person, and the pages after the proof where it needed one: each pull request is
+    named again then, so it waits for its read at once."""
     if not any(item["right"].get("reason") in UNPROVEN for _org, item in asked):
         return True, asked
     if name_account(account) is None:
         return False, [(org, {**item, "right": {**item["right"], "reason": "account_unknown"}}) for org, item in asked]
     if not prove(account):
         return False, asked
-    return True, [(org, _read(account, org, str(item["repo"]), int(item["number"])) or item) for org, item in asked]
+    return True, [(org, _ask_read(account, org, str(item["repo"]), int(item["number"])) or item) for org, item in asked]
 
 
 def page(account: Account, orgs: Iterable[str], repo: str, number: int) -> tuple[str, dict[str, Any]] | None:
@@ -234,10 +243,14 @@ def page(account: Account, orgs: Iterable[str], repo: str, number: int) -> tuple
 
 def _with_right(account: Account, org: str, found: dict[str, Any]) -> dict[str, Any]:
     """The page of a kept pull request once the hub knows the person's account and its right, as far as that comes in
-    time."""
-    if found["right"].get("reason") == "account_unknown":
-        if name_account(account) is None:
-            return found
+    time. Without an account of their own every act is refused here, whatever number the hub still holds: the executor
+    would refuse it after the person confirmed it."""
+    number = own_number(account)
+    if number is None:
+        acts = [{**item, "refusal": "account_unknown"} for item in found["acts"] if isinstance(item, dict)]
+        return {**found, "right": {**found["right"], "reason": "account_unknown"}, "acts": acts}
+    if found["right"].get("account_id") != number:
+        account.call("PUT", ACCOUNT, {"account_id": number})
         found = _read(account, org, str(found["repo"]), int(found["number"])) or found
     return _until(account, org, found, lambda now: now["right"].get("reason") != "right_unread", RIGHT_WAIT_S)
 
@@ -329,6 +342,8 @@ def give(
         if outside.get("methods") and method not in outside["methods"]:
             return _shown(_methods(_result(ref, "blocked", METHOD_REFUSED), outside["methods"]))
     given = [str(code) for code in offered.get("conditions") or []]
+    if act == "merge" and method in (outside.get("ruled") or []):  # a hub from before names none
+        given.append(METHOD_RULED)
     head = str(found["head_sha"])
     try:
         made = _order(account, org, found, act, given, method=method)
