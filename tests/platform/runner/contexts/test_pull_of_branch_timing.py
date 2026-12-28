@@ -14,10 +14,12 @@ So the probe of the reads of #9001 walks every newer read without `state`, and #
 Measured, `ROUNDS` times each: the statement of `pull_of_branch` with `open_only` that names the new pull request for
 the measured task, and the one with `others` that finds only the closed #9001 of the other task, each call at most
 `BOUND_MS`. The plan of both reads the newest observation of each candidate number by the two indexes of runner
-migration `20261224091000_operation_pull_state`. Marked `timing`: CI runs it without coverage tracing."""
+migration `20261224091000_operation_pull_state`. The test marked `timing` holds the bound. The test of every run
+(ADR-3753) judges the same answers and plans on the smaller volume `PLANNED`, no time."""
 
 from __future__ import annotations
 
+import sys
 import time
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -38,6 +40,8 @@ NUMBERS = 2_000
 READS = 900
 STATED = 300
 ROUNDS = 20
+PLANNED = {"ROWS": 20_000, "NUMBERS": 400, "READS": 180, "STATED": 60, "ROUNDS": 1}
+"""The volume of the test of every run: the planner takes the two indexes as at the volume above."""
 BOUND_MS = 100.0
 BRANCH = "measured/reused"
 SEED = (
@@ -125,22 +129,41 @@ async def plans(ck: Any, now: datetime) -> list[str]:
     return explaining.plans
 
 
-@pytest.mark.timing
-def test_the_pull_request_of_a_reused_branch_stays_within_the_statement_budget(rig: Rig) -> None:
+def _found(rig: Rig) -> dict[str, list[float]]:
+    """The measured branch's pull request for the task and for another one, by their answers and their plans; the ms of
+    every call of both."""
+    times: dict[str, list[float]] = {}
+
     async def body(env: Any) -> None:
         ck = await ckit(env)
         now = ck.contexts.now()
         await seed(ck, now)
-        own, own_took = await measure(ck, now, others=False)
+        own, times["own"] = await measure(ck, now, others=False)
         assert own == 9002
-        other, other_took = await measure(ck, now, others=True)
+        other, times["others"] = await measure(ck, now, others=True)
         assert other is None
-        for plan in await plans(ck, now):
+        found = await plans(ck, now)
+        assert found
+        for plan in found:
             for index in INDEXES:
                 assert index in plan, (index, plan)
-        print(f"pull_of_branch open_only: {ROUNDS} calls each, slowest {max(own_took):.1f} ms")
-        print(f"pull_of_branch others, open_only: slowest {max(other_took):.1f} ms")
-        assert max(own_took) <= BOUND_MS, own_took
-        assert max(other_took) <= BOUND_MS, other_took
 
     run(rig, body)
+    return times
+
+
+def test_the_pull_request_of_a_reused_branch_is_the_open_one_and_read_by_its_indexes(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name, small in PLANNED.items():
+        monkeypatch.setattr(sys.modules[__name__], name, small)
+    _found(rig)
+
+
+@pytest.mark.timing
+def test_the_pull_request_of_a_reused_branch_stays_within_the_statement_budget(rig: Rig) -> None:
+    times = _found(rig)
+    print(f"pull_of_branch open_only: {ROUNDS} calls each, slowest {max(times['own']):.1f} ms")
+    print(f"pull_of_branch others, open_only: slowest {max(times['others']):.1f} ms")
+    assert max(times["own"]) <= BOUND_MS, times["own"]
+    assert max(times["others"]) <= BOUND_MS, times["others"]
