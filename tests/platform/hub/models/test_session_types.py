@@ -159,7 +159,7 @@ def test_a_window_is_placed_only_where_its_program_has_a_terminal(keys: Keys, na
         assert reschedule.reschedule(desk.hub.app.state.hub, [UUID(desk.wg)]) == 1
         assert _changes(keys)[ordinary] is None
     else:
-        assert [item.device_id for item in found.candidates] == [keys.device.id]
+        assert [item.device_id for item in found.candidates if item.online] == [keys.device.id]
     assert keys.rows(where, session) == [(keys.device.id,)]
     assert _changes(keys)[session] == (session_types.CHANGE if second else None)
     assert desk.prompt(keys.bill.scene.writer, task).status_code == 200
@@ -173,7 +173,7 @@ def test_only_a_main_session_of_the_second_program_is_asked_for_its_type(keys: K
     _obeying(keys)
     desk.offline(keys.issuer)
     with keys.hub.pool.connection() as connection:
-        found = load.candidates(connection, desk.wg, keys.hub.clock(), 60)
+        found = [item for item in load.candidates(connection, desk.wg, keys.hub.clock(), 60) if item.online]
         assert [item.device_id for item in found] == [keys.device.id]
         assert load.with_type(connection, [], AGENT_CODEX, new_id()) == ([], None)
         assert load.with_type(connection, found, AGENT_CODEX, new_id()) == ([], AGENT_CODEX)
@@ -181,7 +181,9 @@ def test_only_a_main_session_of_the_second_program_is_asked_for_its_type(keys: K
         connection.execute(
             "UPDATE hub.device SET features = %s WHERE id = %s", ([MODEL_ACCESS_ORDER, AGENT_CODEX], keys.device.id)
         )
-        assert load.with_type(connection, found, AGENT_CODEX, None) == (found, None)
+        kept = load.with_runtime(connection, found, AGENT_CODEX)
+        assert [item.device_id for item in kept] == [keys.device.id]
+        assert load.with_type(connection, found, AGENT_CODEX, None) == (kept, None)
         assert session_types.types(connection, []) == {}
 
 
@@ -300,7 +302,7 @@ def test_while_no_subscription_is_free_the_one_released_first_serves_a_hosted_or
     session = _session(keys)
     _limit(keys, sooner, "exhausted", session)
     assert _hosted(keys) == CHOSEN[not second]
-    keys.execute("DELETE FROM hub.access_limit")
+    keys.execute("UPDATE hub.access_limit SET ended_at = at")
     keys.execute("UPDATE hub.subscription_quota SET windows = %s", json.dumps([USED_UP]))
     assert _hosted(keys) == CHOSEN[False]
     for record in (sooner, later):
@@ -398,7 +400,7 @@ def test_the_hosted_orchestrator_walks_its_programs_subscriptions_of_an_organiza
     waiting = _decide(keys, session, at)
     assert waiting is not None
     assert (waiting.source, waiting.wait_until is not None) == (SHARED, True)
-    keys.execute("DELETE FROM hub.access_limit WHERE access_key = %s", record)
+    keys.execute("UPDATE hub.access_limit SET ended_at = at WHERE access_key = %s", record)
     # another profile of the same task is no hosted orchestrator
     other = json.dumps({**BUILTIN[ORCHESTRATOR].as_json(), "name": "review"})
     _task(keys, session, agent_profile=other)
