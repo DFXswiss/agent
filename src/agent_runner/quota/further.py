@@ -309,7 +309,7 @@ class FurtherPoller:
     async def own_login(self, item: subscriptions.Subscription, now: float, began: float) -> Ended:
         """The platform's own login of the record, started in the round of `now`, which began at `began` of `clock`. A
         failure is kept before the task ends, so a restart before the next round (`harvest`) starts no second login. Its
-        next try counts from the end of this one and is set here alone."""
+        next try counts from the end of this one and is set once: here, or by `login_ended` without an outcome."""
         try:
             outcome = str(await self.login(self.context, item))
         except Exception:
