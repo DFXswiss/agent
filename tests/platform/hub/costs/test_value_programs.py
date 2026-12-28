@@ -130,7 +130,7 @@ def test_a_subscription_takes_the_plans_of_its_provider_only(ai: Value, kind: st
 @pytest.mark.parametrize("served", [False, True], ids=["owned only", "owned and served"])
 @pytest.mark.parametrize("kind", value.PLANS)
 def test_an_organization_counts_the_records_it_owns_and_no_others(ai: Value, kind: str, served: bool) -> None:
-    """The ownership counts without a use assignment, also beside served sessions; `owner_id` names it to the clients."""
+    """The ownership counts without a use assignment, also beside served sessions; `owner_id` names it to a client."""
     top = ai.hour()
     own, foreign = ai.record(kind, top - 12 * H), ai.record(kind, top - 12 * H)
     if served:
