@@ -190,11 +190,7 @@ def test_a_renewal_by_a_device_carries_the_account_on(desk: Desk, subscription_k
 
 def test_a_renewal_of_the_organizations_primary_login_carries_its_account_on(desk: Desk) -> None:
     studio = _studio(desk)
-    record, device, now = _primary(studio), studio.scene.device, desk.hub.clock()
-    studio.execute(
-        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, false, %s, %s)",
-        *(record, studio.org, Jsonb([studio.org]), now),
-    )
+    record, device = _primary(studio), studio.scene.device
     _measured(desk, studio.org, record, PROGRAM)
     desk.hub.clock.advance(60)
     _online(studio, device)

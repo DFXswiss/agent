@@ -61,8 +61,8 @@ FIRST = walk_kinds()[0]
 """The kind a caller means that names none: the one the walk of the access decision reads."""
 
 SETTLED = "interval '1 minute'"
-"""How long after a new version of a record a reading may still come from the token of the former one: a device reads the
-changed record at its next pass, every 30 seconds. Such a reading names no account of the new version (`NAME`)."""
+"""How long after a new version of a record a reading may still come from the token of the former one: a device reads
+the changed record at its next pass, every 30 seconds. Such a reading names no account of the new version (`NAME`)."""
 NAMED_NOW = "(hc.version = 1 OR h.seen_at >= hc.updated_at)"
 """SQL over a naming `h` of the record `hc`: it names the login of the record's current version. A first version was
 never logged out, so every naming is of its login, also one by a device whose clock is behind the hub's."""
@@ -104,8 +104,8 @@ NAME = (
 )
 """A measurement that names the account an upload named already leaves that naming as it is while the record is a
 person's primary one (`same` reads it); one that names another account replaces it, the newer time winning. A primary
-record that moved to an organization is named by its measurements as every other one (`NAMED_NOW`). A reading of a record
-that can be an organization's subscription names nothing within `SETTLED` of a new version."""
+record that moved to an organization is named by its measurements as every other one (`NAMED_NOW`). A reading of a
+record that can be an organization's subscription names nothing within `SETTLED` of a new version."""
 
 
 def org_holds(connection: Connection, user: UUID, ref: str, kind: str = FIRST) -> bool:
