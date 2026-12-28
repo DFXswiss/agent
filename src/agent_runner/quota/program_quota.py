@@ -439,14 +439,14 @@ class ProgramQuotaPoller:
         return Outcome.SETTLED if self.settle is None else await self.settle(item, now, refusal)
 
     async def enqueue(self, item: Subscription, reading: dict[str, Any]) -> bool:
-        """One `quota` outbox item; False without a sync runtime (not enrolled). A `reading` without a record ID (an
-        older hub) counts there for the login the hub holds: nothing is sent once `item` was replaced."""
+        """One `quota` outbox item; False without a sync runtime (not enrolled). The hub counts it for the login the
+        record holds, or without a record ID (an older hub) for the one the owner holds: nothing is sent once another
+        login took the place of `item`, under its ID or another one."""
         sync = runtime(self.context)
         if sync is None:
             return False
         async with store_session(self.context.pool) as conn, conn.transaction():
-            read = (item.id, item.version)
-            if "subscription_id" not in reading and await cache.login_of(conn, item.owner, item.kind) != read:
+            if not await subscriptions.stands(conn, item.owner, item.id, item.version):
                 self.line(f"program_item_dropped owner={item.owner} id={item.id}")
                 return False
             await sync.enqueue(conn, "quota", reading)

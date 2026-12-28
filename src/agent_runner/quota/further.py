@@ -386,8 +386,8 @@ class FurtherPoller:
         self.sent[item.id] = (item.version, wanted)
         if wanted is not None:
             base = {"owner_id": item.owner, "subscription_id": item.id, "unavailable": True}
-            await self.enqueue({**base, "fetched_at": time_text(now), "need": wanted.body()})
-            self.line(f"need_reported id={item.id} cause={wanted.cause} blocker={wanted.blocker}")
+            if await self.enqueue(item, {**base, "fetched_at": time_text(now), "need": wanted.body()}):
+                self.line(f"need_reported id={item.id} cause={wanted.cause} blocker={wanted.blocker}")
 
     async def stop(self) -> None:
         """Cancel every running own login (daemon shutdown)."""
@@ -516,8 +516,8 @@ class FurtherPoller:
         known = self.refs.get(item.id)
         if known is not None and known[0] == item.version and account.api(self.desired):
             reading["account_ref"] = known[1]
-        await self.enqueue(await self.with_need(item, reading, now, refused=False, read=True))
-        self.line(f"reported id={item.id} windows={len(windows)}")
+        if await self.enqueue(item, await self.with_need(item, reading, now, refused=False, read=True)):
+            self.line(f"reported id={item.id} windows={len(windows)}")
 
     async def refused(self, item: subscriptions.Subscription, state: OwnerState, status: int, now: float) -> None:
         """The endpoint refused the token (`401`) or its reading (`403`; module docstring, "renewal" and "need")."""
@@ -525,6 +525,11 @@ class FurtherPoller:
         if status == 401 and not await self.renewals().refused(item, now):
             if await self.renew_due(item, now, force=True):
                 state.next_at = now  # measured again at the next tick, with the new token
+                return
+            async with store_session(self.context.pool) as conn:
+                stands = await subscriptions.stands(conn, item.owner, item.id, item.version)
+            if not stands:  # a new login under the same ID meanwhile: measured at once at the next tick
+                self.line(f"answer_dropped id={item.id} status={status}")
                 return
             if self.renewal_waits(item, now):
                 self.line(f"renewal_waits id={item.id}")
@@ -543,7 +548,7 @@ class FurtherPoller:
         state.settled_at = now
         self.line(f"quota_unavailable id={item.id} status={status}")
         reading = {"owner_id": item.owner, "subscription_id": item.id, "unavailable": True}
-        await self.enqueue(await self.with_need(item, reading, now, refused=refused, read=False))
+        await self.enqueue(item, await self.with_need(item, reading, now, refused=refused, read=False))
 
     async def with_need(
         self, item: subscriptions.Subscription, reading: dict[str, Any], now: float, *, refused: bool, read: bool
@@ -564,9 +569,15 @@ class FurtherPoller:
             self.line(f"need id={item.id} cause={wanted.cause} blocker={wanted.blocker}")
         return found
 
-    async def enqueue(self, item: dict[str, Any]) -> None:
+    async def enqueue(self, item: subscriptions.Subscription, reading: dict[str, Any]) -> bool:
+        """One `quota` outbox item about the login `item`; False once another login took its place: the hub would count
+        it for that one, since it names the record alone."""
         sync = runtime(self.context)
         assert sync is not None  # the task runs on an enrolled device only
         async with store_session(self.context.pool) as conn, conn.transaction():
-            await sync.enqueue(conn, "quota", item)
+            if not await subscriptions.stands(conn, item.owner, item.id, item.version):
+                self.line(f"item_dropped id={item.id}")
+                return False
+            await sync.enqueue(conn, "quota", reading)
         sync.pusher.notify()
+        return True

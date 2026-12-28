@@ -157,6 +157,18 @@ async def cached_of(conn: AsyncConnection[Any], owner: str, kind: str = KIND) ->
     return [_row(row) for row in await cur.fetchall()]
 
 
+async def stands(conn: AsyncConnection[Any], owner: str, record_id: str, version: int) -> bool:
+    """The record `record_id` of `owner` is still cached at `version`, by its ID or as the owner's primary one: what
+    was judged of that version is about the login the record holds."""
+    cur = await conn.execute(
+        "SELECT 1 FROM runner.subscription_cache WHERE id = %s AND owner_id = %s AND version = %s"
+        " UNION ALL SELECT 1 FROM runner.credential_cache"
+        " WHERE owner_id = %s AND record->'header'->>'id' = %s AND version = %s",
+        (record_id, owner, version, owner, record_id, version),
+    )
+    return await cur.fetchone() is not None
+
+
 async def _store(conn: AsyncConnection[Any], found: Subscription) -> None:
     await conn.execute(
         "INSERT INTO runner.subscription_cache (id, owner_id, is_primary, version, record)"

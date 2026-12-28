@@ -884,7 +884,7 @@ def answer_with(scene: Scene, handler: Callable[[httpx.Request], Coroutine[None,
     def client() -> httpx.AsyncClient:
         return httpx.AsyncClient(transport=httpx.MockTransport(handler))
 
-    scene.first.client = scene.renewing.client = scene.program.client = client
+    scene.first.client = scene.further.client = scene.renewing.client = scene.program.client = client
 
 
 @PRIMARY_LOGIN
@@ -958,6 +958,41 @@ def test_a_refused_renewal_says_nothing_about_the_login_that_took_its_place_mean
     run(store_dsn, kind, ALICE, body)
 
 
+@EVERY_LOGIN
+@pytest.mark.parametrize("answer", ["401", "403", "windows"])
+def test_an_answer_for_a_login_says_nothing_about_a_new_one_under_the_same_record_id(
+    store_dsn: str, kind: str, owner: str, answer: str
+) -> None:
+    """The owner logs in again under the same record ID, and the device caches the new version while the provider
+    refuses the renewal of the old login (`401`) or while the old one is read. Nothing is sent of the old login, and the
+    new one is read at the next tick."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.refused = {"access-0"} if answer == "401" else set()
+        provider.forbidden = {"access-0"} if answer == "403" else set()
+        provider.renewals.append(DENIED)
+        at, replaced = "POST" if answer == "401" else "GET", []
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            if request.method == at and not replaced:
+                replaced.append(True)
+                scene.store_login(login_of(kind, "new"), 2)
+                await scene.notice()
+            return provider.handler(request)
+
+        answer_with(scene, handler)
+        await scene.tick(NOW)
+        asked = 1 if answer == "401" else 0
+        assert (provider.reads, provider.asked, await scene.items()) == (["access-0"], asked, [])
+        await scene.tick(NOW + 1)
+        assert (provider.reads, provider.asked) == (["access-0", "access-new"], asked)
+        assert (True, None) in await scene.items()
+        assert await scene.causes() == []
+        assert at_hub(scene)["header"]["version"] == 2  # never written by the device
+
+    run(store_dsn, kind, owner, body)
+
+
 def test_a_401_without_a_renewal_says_nothing_about_the_login_that_took_its_place_meanwhile(store_dsn: str) -> None:
     """The first program's primary login: its answer is judged by the owner, the second program's by the record. The
     refused login has no refresh token, and another one is cached after its answer was compared with the cache."""
@@ -989,7 +1024,7 @@ def test_a_401_without_a_renewal_says_nothing_about_the_login_that_took_its_plac
     [(PRIMARY, RECORDS_API), (PROGRAM_KIND, RECORDS_API), (PROGRAM_KIND, program_records.API - 1)],
     ids=["first", "second", "second-older-hub"],
 )
-@pytest.mark.parametrize("answer", ["403", "windows"])
+@pytest.mark.parametrize("answer", ["401", "403", "windows"])
 def test_a_reading_is_not_sent_for_the_login_that_takes_its_place_while_it_settles(
     store_dsn: str, kind: str, api: int, answer: str
 ) -> None:
@@ -1000,7 +1035,9 @@ def test_a_reading_is_not_sent_for_the_login_that_takes_its_place_while_it_settl
     async def body(scene: Scene, provider: Provider) -> None:
         old, stores, marks = scene.id, refusals.settled, api == RECORDS_API
         scene.api = api
-        provider.refused, provider.forbidden = set(), {"access-0"} if answer == "403" else set()
+        provider.refused = {"access-0"} if answer == "401" else set()
+        provider.forbidden = {"access-0"} if answer == "403" else set()
+        provider.renewals.append(DENIED)
 
         async def replaced(context: Any, record_id: str, version: int, now: float, *, refused: bool) -> None:
             if scene.id == old:
@@ -1122,7 +1159,11 @@ def test_a_waiting_renewal_never_goes_into_the_record_that_took_its_place(
         await scene.tick(NOW + 2 * RETRY_S)
         [dropped] = [line for line in scene.env.log().splitlines() if "pending_dropped" in line and "gone" in line]
         assert dropped.endswith("reason=gone")
-        # the refused login gets a renewal of its own, any other one is left as it is
-        assert at_hub(scene) == placed or scene.hub.opened(scene.id)["refresh_token"] == "refresh-2"
+        await ticks(scene, NOW + 2 * RETRY_S + 1, 120)
+        if place == "same-refresh-token":  # its access token is refused as well: it gets a renewal of its own
+            renewed = scene.hub.opened(scene.id)
+            assert (renewed["token"], renewed["refresh_token"], provider.asked) == ("access-2", "refresh-2", 2)
+        else:  # a login that works, and one that waits for its owner: left as they are
+            assert (at_hub(scene), provider.asked) == (placed, 1)
 
     run(store_dsn, kind, ALICE, body)

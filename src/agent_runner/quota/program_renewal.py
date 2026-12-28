@@ -490,7 +490,8 @@ class ProgramRenewer:
             item["fetched_at"] = time_text(now)
             if wanted is not None:
                 item["need"] = wanted.body()
-            await self._enqueue(item)
+            if not await self._enqueue(item, version):
+                continue  # judged of a login that was replaced meanwhile: the new one is judged at the next tick
             self.sent[record_id] = (version, wanted)
             if wanted is not None:
                 _line(self.context, f"program_need_reported id={record_id} cause={wanted.cause}")
@@ -558,12 +559,19 @@ class ProgramRenewer:
             return await self._renew(slot, now, refused=(item.id, item.version))
         return item.primary and await self._flush(waiting, now)
 
-    async def _enqueue(self, item: dict[str, Any]) -> None:
+    async def _enqueue(self, item: dict[str, Any], version: int) -> bool:
+        """One `quota` outbox item; False when it was judged of another `version` than the cached one: the item names the
+        record alone, so the hub would count it for the login that took the place of the judged one."""
         sync = runtime(self.context)
         assert sync is not None  # the task runs on an enrolled device only
+        owner, record_id = str(item["owner_id"]), str(item["subscription_id"])
         async with store_session(self.context.pool) as conn, conn.transaction():
+            if not await subscriptions.stands(conn, owner, record_id, version):
+                _line(self.context, f"program_need_dropped id={record_id}")
+                return False
             await sync.enqueue(conn, "quota", item)
         sync.pusher.notify()
+        return True
 
     async def _fetch(self, slot: Slot) -> Mapping[str, Any] | None:
         """The current record of the slot at the hub, None when it is gone."""

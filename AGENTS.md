@@ -18,6 +18,16 @@ mean). A customer orders CPU cores and RAM, never hardware; no VM is larger than
 ([KONZEPT E-79](docs/platform/KONZEPT.md#e-79)). An older ADR, spec, runbook or
 a task order is no permission. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
+**agent.dfx.swiss shows only what the hub database holds** (owner's rule
+without exceptions, [KONZEPT E-101](docs/platform/KONZEPT.md#e-101)). Every
+value a page shows lies in the central database of the hub exactly as it is
+shown, before the page asks for it. Never build a page, a route or a client
+that computes a shown value at request time or fetches it from GitHub or any
+other system at request time, neither in the client nor in the hub. The hub
+computes and fetches in the background and stores the result; the Agent API
+answers with the stored result alone. See [CONTRIBUTING.md](CONTRIBUTING.md),
+"Priority 1 owner rules".
+
 Static scripts own assignment acceptance, its issue confirmation before the
 implementation lane starts, every lane/subagent start, test execution, and all
 GitHub communication. Implementers and reviewers never run tests, spawn agents,
