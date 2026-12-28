@@ -103,6 +103,7 @@ from agent_hub.crypto.errors import CryptoError, fail
 from agent_hub.crypto.keys import ed25519_verify
 from agent_hub.errors import ERROR_STATUSES, HubError
 from agent_hub.features import MULTI_AGENT, Switches
+from agent_hub.subscription_kinds import BY_FAMILY
 from agent_hub.subscriptions import ownuse
 from agent_hub.telegram import store as telegram
 from agent_hub.wraps.rules import cred_epoch, org_cred_reader_sets, store_wraps
@@ -169,6 +170,14 @@ an organization stays behind the routes of its own area. Those routes name no re
 SUBSCRIPTION_KINDS = frozenset({SUBSCRIPTION}) | ORG_PROGRAM_KINDS
 """The kinds the routes by record ID of `agent_hub.subscriptions.routes` serve (`load_subscription`), one per agent
 program, each with its own limit of `MAX_SUBSCRIPTIONS`."""
+
+
+def subscription_kind(family: str | None) -> str:
+    """The kind of the subscriptions of a provider's `family`. A form from before the families names none and means the
+    first one: a quota item, `GET /v1/me/quotas`, the own windows of `GET /v1/orgs/{org}/quotas`."""
+    return SUBSCRIPTION if family is None else BY_FAMILY[family].kind
+
+
 PROGRAM_FULL = {SUBSCRIPTION: "first_program_full", PROGRAM_SUBSCRIPTION: "second_program_full"}
 """The reason of `program_full` per kind of `SUBSCRIPTION_KINDS`."""
 ORG_SINGLE_KINDS = frozenset({KAS})

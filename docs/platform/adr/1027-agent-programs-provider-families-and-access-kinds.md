@@ -667,6 +667,7 @@ only; the third program (`antigravity-cli`, family `google`) keeps every section
    records and its access exactly as those of the first program.
    A difference that the implementation finds is a
    defect to be fixed, not a rule.
+   *Amended 2026-12-27:* [ADR-3383](3383-one-registry-names-the-subscription-kinds.md) names the subscription kinds in one registry and finds such differences by a check; a sentence of this record that keeps one is superseded.
 2. **Credentials: owner records under `CK`, the first program's dual path.**
    `openai_api_key` and
    `openai_subscription` are records of the owner sealed under the owner's credential key `CK`, exactly like

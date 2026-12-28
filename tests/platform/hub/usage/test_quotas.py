@@ -24,6 +24,7 @@ from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import Meter, window
 from tests.platform.hub.walking import refused, walk
+from tests.platform.kind_cases import each_kind
 
 
 def _expected_owners(meter: Meter, device: str, owners: list[str]) -> list[str]:
@@ -37,7 +38,9 @@ def _expected_owners(meter: Meter, device: str, owners: list[str]) -> list[str]:
     return sorted(found)
 
 
-def test_the_smallest_online_eligible_device_polls(meter: Meter) -> None:
+@each_kind()
+def test_the_smallest_online_eligible_device_polls(meter: Meter, subscription_kind: str) -> None:
+    meter.kind = subscription_kind
     scene = meter.scene
     # no stored subscription: nobody polls
     assert meter.poll_owners(meter.low) == []
@@ -56,7 +59,9 @@ def test_the_smallest_online_eligible_device_polls(meter: Meter) -> None:
     assert meter.poll_owners(meter.low) == [scene.writer.id]
 
 
-def test_the_duty_moves_when_the_polling_device_goes_offline(meter: Meter) -> None:
+@each_kind()
+def test_the_duty_moves_when_the_polling_device_goes_offline(meter: Meter, subscription_kind: str) -> None:
+    meter.kind = subscription_kind
     writer = meter.scene.writer
     meter.subscribe(writer)
     assert (meter.poll_owners(meter.low), meter.poll_owners(meter.high)) == ([writer.id], [])
@@ -79,7 +84,9 @@ def test_the_duty_moves_when_the_polling_device_goes_offline(meter: Meter) -> No
     assert meter.reading(meter.record(writer)) == ([("five_hour", 30)], meter.high.id)
 
 
-def test_unassigned_or_disabled_devices_do_not_poll(meter: Meter) -> None:
+@each_kind()
+def test_unassigned_or_disabled_devices_do_not_poll(meter: Meter, subscription_kind: str) -> None:
+    meter.kind = subscription_kind
     writer = meter.scene.writer
     meter.subscribe(writer)
     meter.execute("UPDATE hub.principal SET disabled_at = %s WHERE id = %s", meter.hub.clock(), meter.low.id)
@@ -200,7 +207,9 @@ def test_the_newest_fetch_of_a_record_is_kept(meter: Meter) -> None:
     assert meter.rows("SELECT count(*) FROM hub.quota_snapshot") == [(0,)]
 
 
-def test_a_quota_of_the_wrong_device_or_owner_is_rejected_and_audited(meter: Meter) -> None:
+@each_kind()
+def test_a_quota_of_the_wrong_device_or_owner_is_rejected_and_audited(meter: Meter, subscription_kind: str) -> None:
+    meter.kind = subscription_kind
     scene = meter.scene
     for owner in (scene.writer, scene.stranger):
         meter.subscribe(owner)

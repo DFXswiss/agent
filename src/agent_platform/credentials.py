@@ -27,12 +27,13 @@ from typing import Any
 
 from agent_platform.account import Account, unverified
 from agent_platform.errors import PlatformError
-from agent_runner.credentials.kept import KEPT, kept_fields
+from agent_runner.credentials.kept import kept_fields
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
 from agent_runner.crypto.encoding import body_json, format_time, parse_json, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.github.app_form import app_of, is_app
+from agent_runner.subscription_kinds import SUBSCRIPTION_KINDS
 from agent_runner.telegram.forms import BOT_KIND, MAX_ACCOUNTS, MAX_BOT_ID, TOKEN_PATTERN
 
 KINDS = (
@@ -474,7 +475,6 @@ def valid_program_subscription(body: dict[str, Any]) -> bool:
 
 BODY_CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "anthropic_api_key": _api_key,
-    "claude_subscription": _subscription,
     "openai_api_key": _api_key,
     "openai_subscription": valid_program_subscription,
     "github": valid_github,
@@ -489,12 +489,12 @@ BODY_CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "orchestrator_instructions": _instructions,
     "orchestrator_state": _words_body(STATE_MAX_CHARS),
 }
-"""The body check of each kind (`KINDS`)."""
+"""The body check of each kind (`KINDS`); one without a check of its own has that of `agent_platform.subscriptions`."""
 
 
 def valid_body(kind: str, body: object) -> bool:
     """Whether `body` is exactly what `contracts/credentials/<kind>.json` allows for a record of `kind`."""
-    return isinstance(body, dict) and BODY_CHECKS[kind](body)
+    return isinstance(body, dict) and BODY_CHECKS.get(kind, _subscription)(body)
 
 
 # --- records ---
@@ -595,7 +595,7 @@ def _with_kept(
     from agent_platform import subscriptions  # noqa: PLC0415 - subscriptions imports this module
 
     if current is not None:
-        return {**kept_fields(kind, current, body), **body}
+        return {**kept_fields(current, body), **body}
     answer = {"owner_id": account.user_id, "record": record}
     try:
         _, previous = subscriptions.open_own(
@@ -604,7 +604,7 @@ def _with_kept(
     except subscriptions.Unverifiable as error:
         raise unverified(error.code) from None
     try:
-        return {**kept_fields(kind, previous, body), **body}
+        return {**kept_fields(previous, body), **body}
     finally:
         previous.clear()
 
@@ -630,7 +630,7 @@ def _put(
     if skipped is not None:
         return skipped
     extra = {} if plain is None else dict(plain())
-    if kind in KEPT and record is not None:
+    if kind in SUBSCRIPTION_KINDS and record is not None:
         body = _with_kept(account, kind, body, record, current)
     header = record.get("header") if record is not None else None
     version = int(header["version"]) if isinstance(header, dict) else 0

@@ -50,13 +50,14 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.credentials.records import subscription_kind
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.events import ordered
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.subscriptions import ownuse
 from agent_hub.subscriptions.shared import ADMIN_PRIVATE_LIMIT, admin_reading
-from agent_hub.usage.routes import SUBSCRIPTION, quota_state
+from agent_hub.usage.routes import quota_state
 
 Connection = psycopg.Connection[Any]
 WHOLE = ("five_hour", "seven_day")
@@ -266,7 +267,7 @@ def unopened(value: dict[str, Any] | None) -> dict[str, Any]:
 
 def _own(connection: Connection, user: UUID) -> dict[str, Any]:
     """The `own` part: the windows, since when it is not readable and the latest observed limit."""
-    record = ownuse.unnamed(connection, user, SUBSCRIPTION)
+    record = ownuse.unnamed(connection, user, subscription_kind(None))
     windows, unreadable = quota_state(connection, record)
     limit = connection.execute(
         "SELECT at, until, readable FROM hub.subscription_limit WHERE credential_id = %s", (record,)

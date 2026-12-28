@@ -265,11 +265,13 @@ def rows_for(
     return found
 
 
+_MEASURED = " WHERE c.id = %(id)s AND c.owner_id = %(owner)s AND c.kind = 'claude_subscription'"
+"""The record of an item without a family (`agent_hub.usage.outbox`)."""
 UPSERT_READING = (
     "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)"
     " SELECT c.id, c.owner_id, %(windows)s, %(unreadable)s, %(fetched)s, %(device)s FROM hub.credential c"
-    " WHERE c.id = %(id)s AND c.owner_id = %(owner)s AND c.kind = 'claude_subscription'"
-    " ON CONFLICT (credential_id) DO UPDATE SET windows = EXCLUDED.windows, unreadable = EXCLUDED.unreadable,"
+    + _MEASURED
+    + " ON CONFLICT (credential_id) DO UPDATE SET windows = EXCLUDED.windows, unreadable = EXCLUDED.unreadable,"
     " fetched_at = EXCLUDED.fetched_at, device_id = EXCLUDED.device_id"
     " WHERE hub.subscription_quota.fetched_at <= EXCLUDED.fetched_at"
 )
@@ -311,8 +313,8 @@ class Observed:
 UPSERT_LIMIT = (
     "INSERT INTO hub.subscription_limit (credential_id, owner_id, at, until, readable, device_id, fetched_at)"
     " SELECT c.id, c.owner_id, %(at)s, %(until)s, %(readable)s, %(device)s, %(fetched)s FROM hub.credential c"
-    " WHERE c.id = %(id)s AND c.owner_id = %(owner)s AND c.kind = 'claude_subscription'"
-    " ON CONFLICT (credential_id) DO UPDATE SET at = EXCLUDED.at, until = EXCLUDED.until,"
+    + _MEASURED
+    + " ON CONFLICT (credential_id) DO UPDATE SET at = EXCLUDED.at, until = EXCLUDED.until,"
     " readable = EXCLUDED.readable, device_id = EXCLUDED.device_id, fetched_at = EXCLUDED.fetched_at"
     " WHERE hub.subscription_limit.at <= EXCLUDED.at"
 )

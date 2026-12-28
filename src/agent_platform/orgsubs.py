@@ -257,7 +257,7 @@ def losing_record(account: Account, org: str) -> str | None:
     for record_id, _version, body in _org_programs(account, org, rows):
         if isinstance(body, str):
             return record_id if is_uuid7(record_id) else None
-        lost = subscriptions.loses(PROGRAM_KIND, body)
+        lost = subscriptions.loses(body)
         body.clear()
         return record_id if lost else None
     return None

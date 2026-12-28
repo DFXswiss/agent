@@ -136,9 +136,12 @@ of the uses that name the organization or the pool, with the number and newest `
 subscriptions the organization holds, whose ownership is their release) and the stored ones (`stored_...`, none without
 a list row) with the number of rows the list was written with and its MAC (`list_mac_of`). `n`: the one row's place, by
 which it joins the first candidate (`READ`)."""
-UNNAMED = f"CASE WHEN {ORG_HELD} THEN c.id = hub.subscription_unnamed(c.owner_id, c.kind) ELSE false END"
-"""SQL over a record `c`: whether it is the further program's subscription of the organization that a form without a
-record ID means (`shared.Shared.unnamed`)."""
+UNNAMED = (
+    "CASE WHEN c.owner_kind = 'org' THEN (c.id = hub.subscription_unnamed(c.owner_id, c.kind)) IS TRUE"
+    " ELSE false END"
+)
+"""SQL over a record `c`: whether it is the subscription of an organization that a form without a record ID means
+(`shared.Shared.unnamed`)."""
 VERSIONS = ("log_seq", "platform_seq", "uses", "uses_set_at")
 """The list's versions by their names in `HEAD`; the stored ones are `stored_<name>`."""
 ROWS = (

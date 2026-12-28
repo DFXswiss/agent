@@ -64,12 +64,17 @@ _ORG_HOLDS = (
     + OWNER_IN_ORG.format(owner="hc.owner_id", org="o.value")
     + ")"
 )
-UNNAMED = "hub.subscription_unnamed({owner}, 'claude_subscription')"
-THE_RECORD = "COALESCE(%(record)s::uuid, " + UNNAMED.format(owner="%(owner)s") + ")"
-"""The record a statement concerns: the named one, else the one a form without an ID means."""
-HOLDS = f"SELECT EXISTS ({_ORG_HOLDS.format(ref='%(ref)s', user='%(owner)s', record=THE_RECORD)})"
+UNNAMED = "hub.subscription_unnamed({owner}, {kind})"
+THE_RECORD = "COALESCE(%(record)s::uuid, " + UNNAMED.format(owner="%(owner)s", kind="{kind}") + ")"
+"""The record a statement concerns: the named one, else the one a form without an ID means, of the kind the statement
+reads (`kind`, its column)."""
+HOLDS = (
+    "SELECT EXISTS ("
+    + _ORG_HOLDS.format(ref="%(ref)s", user="%(owner)s", record=THE_RECORD.format(kind="hc.kind"))
+    + ")"
+)
 DUPLICATES = (
-    f"SELECT p.credential_id, p.owner_id, p.credential_id = {UNNAMED.format(owner='p.owner_id')}"
+    f"SELECT p.credential_id, p.owner_id, p.credential_id = {UNNAMED.format(owner='p.owner_id', kind='o.kind')}"
     " FROM hub.subscription_account p JOIN hub.subscription_own_use o ON o.credential_id = p.credential_id"
     " AND o.kind = 'claude_subscription'"
     " WHERE p.account_ref IS NOT NULL AND (%(owners)s::uuid[] IS NULL OR p.owner_id = ANY(%(owners)s::uuid[]))"
@@ -80,7 +85,7 @@ NAME = (
     "INSERT INTO hub.subscription_account (credential_id, owner_id, account_ref, seen_at, source)"
     " SELECT c.id, c.owner_id, %(ref)s, %(at)s, %(source)s FROM hub.credential c"
     " WHERE c.owner_id = %(owner)s AND c.kind = 'claude_subscription' AND c.id = "
-    + THE_RECORD
+    + THE_RECORD.format(kind="c.kind")
     + " ON CONFLICT (credential_id) DO UPDATE SET account_ref = EXCLUDED.account_ref, seen_at = EXCLUDED.seen_at,"
     " source = EXCLUDED.source WHERE hub.subscription_account.seen_at <= EXCLUDED.seen_at"
     " AND NOT (hub.subscription_account.source = 'upload'"
@@ -111,7 +116,7 @@ UPLOADED = (
     "INSERT INTO hub.subscription_account (credential_id, owner_id, account_ref, seen_at, source)"
     " SELECT c.id, c.owner_id, %(ref)s, %(at)s, 'upload' FROM hub.credential c"
     " WHERE c.owner_id = %(owner)s AND c.kind = 'claude_subscription' AND c.id = "
-    + THE_RECORD
+    + THE_RECORD.format(kind="c.kind")
     + " ON CONFLICT (credential_id) DO UPDATE SET account_ref = EXCLUDED.account_ref,"
     " seen_at = EXCLUDED.seen_at, source = EXCLUDED.source"
 )
@@ -132,7 +137,9 @@ def measured(connection: Connection, owner: UUID, subscription: UUID | None, ref
 SAME = (
     "SELECT 1 FROM hub.subscription_account p"
     " JOIN hub.credential c ON c.id = p.credential_id AND c.kind = 'claude_subscription'"
-    " WHERE p.credential_id = " + THE_RECORD + " AND p.owner_id = %(owner)s AND p.account_ref = %(ref)s"
+    " WHERE p.credential_id = "
+    + THE_RECORD.format(kind="c.kind")
+    + " AND p.owner_id = %(owner)s AND p.account_ref = %(ref)s"
     " AND p.source = 'upload' AND p.seen_at >= c.updated_at"
     " FOR UPDATE OF p"
 )

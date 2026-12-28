@@ -1886,6 +1886,11 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     The rollout was carried out on 2026-12-24 (#2367), and `claude-opus-5-6` is the default.
   - Status: built
   - Where: [decisions/CLI-355.md](../decisions/CLI-355.md) decision 9, amendment of 2026-12-23; [ADR-1012](../adr/1012-task-handling-to-do-session-or-orchestrator.md) (amendment of 2026-12-23); `agent_hub.handling.settings.DEFAULTS`, `agent_hub.config.ModelCatalog.guest_changes`, `agent_hub.models.decisions`, `agent_runner.sessions.start.known_model`
+- ID: E-100
+  - Ref: [E-100](../KONZEPT.md#e-100)
+  - Rule (short): The subscriptions of all agent programs are treated the same in every part of the platform: no path, right, limit, state, text or figure exists for one program only, and a technical difference of a provider stays behind the same commands, routes, states and screens.
+  - Status: offen
+  - Where: [ADR-3383](../adr/3383-one-registry-names-the-subscription-kinds.md): `contracts/subscriptions/kinds.json`, `scripts/subscription_kinds.py`; what is still to be repaired stands in `tests/platform/subscription_kinds/`
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

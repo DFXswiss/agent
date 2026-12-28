@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
+from agent_hub.credentials.records import subscription_kind
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.events import ordered, paging
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -22,14 +23,13 @@ from agent_hub.subscriptions import ownuse
 from agent_hub.usage import binding
 
 router = HubRouter()
-SUBSCRIPTION = "claude_subscription"
 READING = "SELECT windows, unreadable, fetched_at, device_id FROM hub.subscription_quota WHERE credential_id = %s"
 
 
 def my_quotas_state(context: HubContext, user_id: UUID) -> tuple[list[dict[str, Any]], datetime | None]:
     """The quota windows of the user and since when its subscription refuses the read (KOR-40), None if it does not."""
     with context.pool.connection() as connection:
-        return quota_state(connection, ownuse.unnamed(connection, user_id, SUBSCRIPTION))
+        return quota_state(connection, ownuse.unnamed(connection, user_id, subscription_kind(None)))
 
 
 def quota_state(connection: Any, record: UUID | None) -> tuple[list[dict[str, Any]], datetime | None]:

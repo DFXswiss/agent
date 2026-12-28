@@ -447,11 +447,12 @@ async def _store(flow: Flow, login: str | FullLogin, email: str | None, target: 
                 fields.clear()
         else:
             # name, note, uses and mailbox of the record it replaces stay; one that does not open is not replaced
-            slot = functools.partial(subscriptions.login_slot, flow.context, flow.user, subscriptions.KIND, body)
+            kind = "claude_subscription"
+            slot = functools.partial(subscriptions.login_slot, flow.context, flow.user, kind, body)
             await put(
                 flow.context,
                 flow.user,
-                subscriptions.KIND,
+                kind,
                 body,
                 flow.id,
                 delays=RESPOND_DELAYS,

@@ -26,7 +26,13 @@ import type { Identity } from '../crypto/keys';
 import type { Secret } from '../crypto/secret';
 import { ensureOrgKey, orgKeys } from '../credentials/orgkeys';
 import { currentKey, ownKeys } from '../credentials/records';
-import { fetchSubscription, kindOfProvider, openSubscription, type Program } from '../credentials/subscriptions';
+import {
+  fetchSubscription,
+  hasUse,
+  kindOfProvider,
+  openSubscription,
+  type Program,
+} from '../credentials/subscriptions';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
@@ -171,7 +177,7 @@ async function targetKey(context: RequestsContext, move: Move): Promise<{ epoch:
  *  them, so it says no (the twin of `_ended_own` of `agent_platform.orgsubs`). */
 function movedBody(move: Move, body: Readonly<Record<string, unknown>>): Record<string, unknown> {
   const moved = { ...body };
-  if (move.provider === 'openai') return moved;
+  if (!hasUse(move.provider)) return moved;
   delete moved.own_sessions;
   if (!('name' in moved || 'note' in moved || 'use' in moved)) moved.own_sessions = false;
   return moved;

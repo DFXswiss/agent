@@ -18,8 +18,10 @@ from typing import Any, cast
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
-KINDS = ("claude_subscription", "openai_subscription")
-"""The subscription kinds of both agent programs."""
+from agent_runner.subscription_kinds import SUBSCRIPTION_KINDS
+
+KINDS = SUBSCRIPTION_KINDS
+"""Every registered subscription kind (ADR-3383)."""
 
 
 async def cached(conn: AsyncConnection[Any], owner: str, kind: str) -> tuple[int, dict[str, Any]] | None:

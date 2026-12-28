@@ -157,6 +157,7 @@
     "tests/core/notifications/fixture.test.ts",
     "tests/core/registrations.test.ts",
     "tests/core/requests/bodies.test.ts",
+    "tests/core/subscriptions/kinds.test.ts",
     "tests/core/tasks/handling-contract.test.ts",
     "tests/core/vmsize.test.ts",
     "tests/core/work/catalog.test.ts",

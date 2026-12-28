@@ -90,7 +90,7 @@ from uuid import UUID
 from agent_hub.central import runs
 from agent_hub.costs import record as cost_record
 from agent_hub.costs.periods import hour_of
-from agent_hub.credentials.records import SUBSCRIPTION
+from agent_hub.credentials.records import subscription_kind
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import Handler, ItemContext, PushContext, moment, session_facts
 from agent_hub.outbox.bodies import QuotaBody, RunUsageBody, UsageBody
@@ -291,7 +291,7 @@ def _store_measured(item: ItemContext, body: QuotaBody) -> None:
     docstring)."""
     connection, owner, fetched = item.connection, UUID(body.owner_id), moment(body.fetched_at)
     named = body.subscription_id
-    record = ownuse.unnamed(connection, owner, SUBSCRIPTION) if named is None else UUID(named)
+    record = ownuse.unnamed(connection, owner, subscription_kind(body.family)) if named is None else UUID(named)
     if record is None:
         return  # the owner holds no such record any more
     if body.account_ref is not None:

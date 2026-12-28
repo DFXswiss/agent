@@ -444,7 +444,7 @@ def test_a_record_is_logged_in_again_by_its_id(
     plain = routes.hold(_body("first@example.com"), unnamed=True)
     assert _run(found, "login", "--id", plain)["subscription_id"] == plain
     assert sent.pop() == ({"kind": PROGRAM, "owner": found.org}, found.org, None)
-    answer: Json = {"devices": [{"device_id": "d1", "can": [], "features": ["model.program_records"]}]}
+    answer: Json = {"devices": [{"device_id": "d1", "can": [], "features": ["model.own_records"]}]}
     asked: list[str] = []
 
     def call(method: str, path: str, body: Any = None) -> Json:

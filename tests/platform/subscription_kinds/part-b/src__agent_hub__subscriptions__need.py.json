@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_hub/subscriptions/need.py",
+  "why": "A need without a record's ID means the record of one kind.",
+  "found": {
+    "kind": 3
+  }
+}

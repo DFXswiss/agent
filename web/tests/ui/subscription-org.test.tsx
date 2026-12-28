@@ -6,7 +6,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { OWN_RECORDS, PROGRAM_RECORDS, type Subscription } from '../../src/core/credentials/subscriptions';
+import { OWN_RECORDS, type Subscription } from '../../src/core/credentials/subscriptions';
 import { Secret } from '../../src/core/crypto/secret';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setProfile } from '../../src/core/store/slices/me';
@@ -605,7 +605,7 @@ describe("the actions of the organization's subscriptions", () => {
 
   it('logs every one in by its ID on a device that keeps the records by it, also an own one', async () => {
     const w = await page();
-    manageDevices(w, undefined, [OWN_RECORDS, PROGRAM_RECORDS]);
+    manageDevices(w, undefined, [OWN_RECORDS]);
     for (const [index, id] of [P1, P2, MINE].entries()) {
       const found = await act(id, 'login');
       await waitFor(() => expect(w.d.sent).toHaveLength(index + 1));

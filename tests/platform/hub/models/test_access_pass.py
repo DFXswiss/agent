@@ -17,8 +17,8 @@ from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import OPUS, _decide, _further, _session
+from tests.platform.kind_cases import each_kind
 
-SUBSCRIPTION = "claude_subscription"
 API_KEY = "anthropic_api_key"
 
 
@@ -80,7 +80,8 @@ def test_the_owners_a_device_may_open_are_those_it_is_eligible_for(keys: Keys) -
         assert eligible_owners(connection, device, []) == set()
 
 
-def test_a_pass_answers_an_owners_record_from_what_it_read(keys: Keys) -> None:
+@each_kind()
+def test_a_pass_answers_an_owners_record_from_what_it_read(keys: Keys, subscription_kind: str) -> None:
     """The API key by whether there is one, a subscription by the records that serve the owner's own sessions."""
     owner = UUID(keys.bill.scene.writer.id)
     kept: dict[Any, Any] = {}
@@ -91,25 +92,25 @@ def test_a_pass_answers_an_owners_record_from_what_it_read(keys: Keys) -> None:
         kept[("record", owner, API_KEY)] = not first
         assert access.has_record(connection, owner, API_KEY, kept) is (not first)
         assert access.has_record(connection, owner, API_KEY) is first
-        records = access.own_records(connection, owner, SUBSCRIPTION)
-        assert access.has_record(connection, owner, SUBSCRIPTION, kept) is bool(records)
-        kept[("own_records", owner, SUBSCRIPTION)] = [] if records else [uuid4()]
-        assert access.has_record(connection, owner, SUBSCRIPTION, kept) is (not records)
+        records = access.own_records(connection, owner, subscription_kind)
+        assert access.has_record(connection, owner, subscription_kind, kept) is bool(records)
+        kept[("own_records", owner, subscription_kind)] = [] if records else [uuid4()]
+        assert access.has_record(connection, owner, subscription_kind, kept) is (not records)
 
 
-def test_a_pass_answers_an_organizations_records_from_what_it_read(keys: Keys) -> None:
+@each_kind()
+def test_a_pass_answers_an_organizations_records_from_what_it_read(keys: Keys, subscription_kind: str) -> None:
     """`access.own_records` (ADR-1882 as amended): within a pass the organization's records of a kind are read once and
     then answered from what the pass kept, also when it has none; without a pass they are read every time."""
     org = UUID(keys.org)
-    kind = "openai_subscription"
     kept: dict[Any, Any] = {}
     with keys.hub.pool.connection() as connection:
-        assert access.own_records(connection, org, kind, kept) == []
-        assert kept == {("own_records", org, kind): []}
+        assert access.own_records(connection, org, subscription_kind, kept) == []
+        assert kept == {("own_records", org, subscription_kind): []}
         held = [uuid4()]
-        kept[("own_records", org, kind)] = held  # the pass reads it no more: what it kept is the answer
-        assert access.own_records(connection, org, kind, kept) == held
-        assert access.own_records(connection, org, kind) == []
+        kept[("own_records", org, subscription_kind)] = held  # the pass reads it no more: what it kept is the answer
+        assert access.own_records(connection, org, subscription_kind, kept) == held
+        assert access.own_records(connection, org, subscription_kind) == []
 
 
 def test_a_pass_that_fails_keeps_nothing_it_read(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:

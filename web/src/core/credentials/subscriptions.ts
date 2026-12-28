@@ -65,7 +65,6 @@ import {
   type OwnKey,
   ownKeys,
   sealingKey,
-  type SubscriptionKind,
 } from './records';
 import { type OrgKey, orgAuthorKey, orgDeviceKeys, orgKeys } from './orgkeys';
 import { HOST_RE, IMAP_USER_RE, isSubscriptionRecord, MAX_ORGS } from './subscription-body';
@@ -88,6 +87,7 @@ import { logsIncomplete } from '../store/slices/orgs';
 import type { TasksContext } from '../tasks/pull';
 import { meOrgs } from '../account/session';
 import { PROGRAM_KIND, programEmail } from '../subscriptions/addresses';
+import { type SubscriptionKind, SUBSCRIPTIONS } from '../subscriptions/kinds';
 import {
   NEED_LOADING,
   type NeedFound,
@@ -242,7 +242,7 @@ export const servesOwn = (meta: { readonly own_use?: unknown; readonly primary?:
 /** Whether an older device may log a record in without its ID (module comment): the one the forms without an ID
  *  mean (`unnamed`, the hub's `primary`) while such a login loses nothing of it (`losesWithoutId`). */
 export const loginIsPlain = (unnamed: boolean, body: Readonly<Record<string, unknown>>, provider: Program): boolean =>
-  unnamed && !losesWithoutId(kindOfProvider(provider), body);
+  unnamed && !losesWithoutId(body);
 
 const numberOr = (value: unknown): number | null => (typeof value === 'number' ? value : null);
 const textOr = (value: unknown): string | null => (typeof value === 'string' ? value : null);
@@ -294,8 +294,12 @@ export const listedProvider = (value: unknown): Program | null =>
   value === undefined ? 'claude' : (PROGRAMS.find((known) => known === value) ?? null);
 
 /** The record kind of a provider's subscriptions. */
-export const kindOfProvider = (provider: Program): typeof KIND | typeof PROGRAM_KIND =>
-  provider === 'openai' ? PROGRAM_KIND : KIND;
+export const kindOfProvider = (provider: Program): SubscriptionKind =>
+  SUBSCRIPTIONS.find((entry) => entry.family === provider)!.kind;
+
+/** Whether the contract of a provider's records names their use (`use`, `own_sessions`); a record without one serves
+ *  its owner's own sessions. */
+export const hasUse = (provider: Program): boolean => provider === 'claude';
 
 /** Whether `body` passes the contract of its provider's records. */
 export const isBodyOf = (provider: Program, body: unknown): body is Record<string, unknown> =>
@@ -400,7 +404,7 @@ export async function entryFrom(
     note: textOr(body.note),
     email: emailOf(opened.provider, body),
     // an organization's subscription serves its own sessions, the second provider's one the user's own alone
-    use: org !== undefined || opened.provider === 'openai' ? null : use,
+    use: org !== undefined || !hasUse(opened.provider) ? null : use,
     mailbox: isMailbox(body.mailbox) ? body.mailbox.email : null,
   };
   return { item, body };
@@ -577,7 +581,7 @@ export async function plainLoginDevices(context: TasksContext): Promise<Offer> {
 
 /** The devices of `programLoginDevices` for the own login, which names no record (`keepingOnly`). */
 export async function plainProgramLoginDevices(context: TasksContext): Promise<Offer> {
-  return keepingOnly(context, 'openai_subscription', PROGRAM_LOGIN, await programLoginDevices(context));
+  return keepingOnly(context, PROGRAM_KIND, PROGRAM_LOGIN, await programLoginDevices(context));
 }
 
 /** Devices for a login, the preselected one and why there is none. */
@@ -737,7 +741,8 @@ export async function orgLoginDevices(
   return { devices, preselected, ...abilities(chosen), cause };
 }
 
-/** What a device program announces that keeps every own subscription by its ID (`agent_hub.device.features`). */
+/** What a device program announces that keeps every subscription by its ID, an own one and an organization's
+ *  (`agent_hub.device.features`). */
 export const OWN_RECORDS = 'model.own_records';
 
 const keepsOwnRecords = async (context: RequestsContext, device: string): Promise<boolean> =>
@@ -783,10 +788,6 @@ export async function startSubscriptionLogin(
   return prepared;
 }
 
-/** What a device program announces that keeps an organization's subscriptions of the second provider by their ID
- *  (`agent_hub.device.features`). */
-export const PROGRAM_RECORDS = 'model.program_records';
-
 /** Seals and posts the login of a subscription of the second provider (`startProgramLogin`) by its ID. Only a `plain`
  *  one goes without it to a device that takes no ID, an organization's record as the user's own (`_login_program` of
  *  the agent tool). */
@@ -801,7 +802,7 @@ export async function startRecordLogin(
     org === undefined
       ? await keepsOwnRecords(context, device)
       : (await devicesFor(context, PROGRAM_LOGIN, { org })).devices.some(
-          (item) => item.device_id === device && item.features?.includes(PROGRAM_RECORDS) === true,
+          (item) => item.device_id === device && item.features?.includes(OWN_RECORDS) === true,
         );
   return startProgramLogin(context, device, takesId ? target : { ...(org !== undefined && { org }) });
 }
@@ -948,7 +949,7 @@ function keepOwn(
   org: string | undefined,
 ): void {
   const worded = () => OWNER_WORDS.some((key) => Object.hasOwn(body, key));
-  const consented = org === undefined && provider === 'claude' && !Object.hasOwn(body, 'own_sessions') && !worded();
+  const consented = org === undefined && hasUse(provider) && !Object.hasOwn(body, 'own_sessions') && !worded();
   edit(body, provider);
   if (own !== undefined) body.own_sessions = own;
   else if (consented && worded()) body.own_sessions = true;
@@ -985,7 +986,7 @@ async function changeOnce(
   const record = await sealCredential(latest.key, header, bodyJson(body), identity.sig.privateKey);
   // the mirror of the sealed use, which the second provider's records do not have
   const wanted = isUse(body.use) ? body.use : { pool: false, orgs: [] };
-  const use = provider === 'openai' ? {} : { use: own === undefined ? wanted : { ...wanted, own } };
+  const use = hasUse(provider) ? { use: own === undefined ? wanted : { ...wanted, own } } : {};
   const put = { record, expected_version: version, ...use };
   try {
     if (org === undefined && provider === 'openai' && unnamed)

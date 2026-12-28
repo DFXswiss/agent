@@ -255,6 +255,7 @@ from agent_hub.scheduler import settings as bound
 from agent_hub.sessions import rows as session_rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task, refresh_task
+from agent_hub.subscription_kinds import SUBSCRIPTION_KINDS
 from agent_hub.subscriptions import ownuse, summary
 from agent_hub.subscriptions import shared as shared_rule
 from agent_hub.subscriptions.accounts import duplicate_records
@@ -285,7 +286,7 @@ upstream into a running gateway in place - the model stays -, and can only suspe
 of another upstream. A child session is never suspended for its access, so a running one is never ordered onto
 another upstream (`Reader.gateway`)."""
 CREDENTIAL = {"subscription": "claude_subscription", "api_key": "anthropic_api_key"}
-"""The credential kind of the owner's own record of each own step."""
+"""The credential kind of the owner's own record of each own step (`_own_kind`)."""
 
 OWN, SHARED, FILE = "own", "shared", "file"
 MISSING, UNUSABLE, FREE, USED_UP = "missing", "unusable", "free", "used_up"
@@ -1642,11 +1643,6 @@ def relay_online(now: datetime) -> central_relay.Online:
     return central_relay.Online(now, online_window())
 
 
-SUBSCRIPTION_KINDS = frozenset({"claude_subscription", "openai_subscription"})
-"""The kinds whose records are equal, none a primary one: what an owner's own sessions run on is a use of the record
-(`agent_hub.subscriptions.ownuse`)."""
-
-
 def own_records(connection: Connection, owner: UUID, kind: str, kept: dict[Any, Any] | None = None) -> list[UUID]:
     """The owner's records of a subscription kind that serve the owner's own sessions, in the order of the rule
     (`ownuse`: the one a form without an ID means first) - for an organization every record of the second program it
@@ -1917,6 +1913,13 @@ def _duplicates(connection: Connection, facts: Facts) -> set[UUID]:
     return found
 
 
+def _own_kind(facts: Facts, step: str = "subscription") -> str:
+    """The credential kind of the owner's own record the session takes at `step`: the one of the further program it is
+    pinned to, else the one of the walk (`CREDENTIAL`)."""
+    pinned = facts.pinned
+    return CREDENTIAL[step] if pinned is None or not pinned.further else pinned.credential_kind
+
+
 def _own_records(connection: Connection, facts: Facts, kind: str) -> list[UUID]:
     """The owner's own subscriptions of `kind` an order on the session's device can name, in the order of the rule: all
     of them where the runner opens the record an order names (`Facts.opens_own`), else the one a form without an ID
@@ -2049,13 +2052,13 @@ def own_step(
     model for the owner's own subscriptions and for the organization's (`Scope.model`)."""
     if step == "api_key":
         kept = None if facts.verified is None else facts.verified.shared
-        found = _closed(connection, facts, has_record(connection, facts.owner, CREDENTIAL[step], kept))
+        found = _closed(connection, facts, has_record(connection, facts.owner, _own_kind(facts, step), kept))
         if found is not None:
             return found
         own = limits.own_api_key(facts.owner)
         barred_until = limits.refused(connection, own, facts.device, facts.now, facts.session)
         return Step(FREE) if barred_until is None else Step(UNUSABLE, until=barred_until)
-    records = _own_records(connection, facts, CREDENTIAL[step])
+    records = _own_records(connection, facts, _own_kind(facts, step))
     if records:
         duplicates = _duplicates(connection, facts)
         records = [record for record in records if record not in duplicates]
@@ -3116,7 +3119,7 @@ def _walked(
     if hosted is not None:
         out = pooled(reader.serves, reader.look)
     else:
-        own = _own_records(connection, facts, CREDENTIAL["subscription"])
+        own = _own_records(connection, facts, _own_kind(facts))
         duplicate = bool(own) and _duplicates(connection, facts).issuperset(own)
         out = _staying(reader, runs, duplicate) or walk(
             facts.preference,
@@ -3227,7 +3230,7 @@ def _running(
     served = _latest(connection, facts.session)
     if served is not None:
         record = served["subscription_id"]
-        own = UUID(record) in own_records(connection, facts.owner, CREDENTIAL["subscription"])
+        own = UUID(record) in own_records(connection, facts.owner, _own_kind(facts))
         return (kind, OWN if own else SHARED, record, None, True), since
     if current is not None and current[1] == FILE:
         return (kind, FILE, current[2], None, True), since
@@ -3390,7 +3393,7 @@ def _current(connection: Connection, facts: Facts) -> Sequence[Any] | None:
     row = connection.execute(CURRENT, (facts.session,)).fetchone()
     if row is None or (row[0], row[1]) != ("subscription", OWN) or row[2] is not None:
         return row
-    kind = CREDENTIAL["subscription"] if facts.pinned is None else facts.pinned.credential_kind
+    kind = _own_kind(facts)
     kept = None if facts.verified is None else facts.verified.shared
     named = own_records(connection, facts.owner, kind, kept)[:1] if kind in SUBSCRIPTION_KINDS else []
     return (*row[:2], str(named[0]) if named else None, *row[3:])

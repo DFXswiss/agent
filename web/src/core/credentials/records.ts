@@ -48,6 +48,7 @@ import { type CredentialEntry, setCredentials } from '../store/slices/credential
 import { logsIncomplete } from '../store/slices/orgs';
 import type { Store } from '../store/store';
 import { programEmail } from '../subscriptions/addresses';
+import { isSubscriptionKind, type SubscriptionKind } from '../subscriptions/kinds';
 import { isInstructionsBody, isMissionBody, isRepositoriesBody, isStateBody, missionEntries } from './mission-body';
 import {
   HOST_RE,
@@ -75,8 +76,6 @@ export type CredentialKind =
   | 'orchestrator_repositories'
   | 'orchestrator_instructions'
   | 'orchestrator_state';
-/** The subscription kinds of the two agent programs. */
-export type SubscriptionKind = Extract<CredentialKind, 'claude_subscription' | 'openai_subscription'>;
 export const CREDENTIAL_KINDS = KINDS as readonly CredentialKind[];
 
 export const isCredentialKind = (value: unknown): value is CredentialKind =>
@@ -725,25 +724,22 @@ export async function loadCredentials(context: RequestsContext): Promise<readonl
   return entries;
 }
 
-/** Body fields a new login of a subscription keeps from the record it replaces, by kind (the twin of
- *  `agent_runner.credentials.kept`): what the person set on it. */
-const KEPT: Readonly<Partial<Record<CredentialKind, readonly string[]>>> = {
-  claude_subscription: ['name', 'note', 'use', 'own_sessions', 'mailbox'],
-  openai_subscription: ['name', 'note', 'use'],
-};
+/** Body fields a new login of a subscription keeps from the record it replaces (the twin of
+ *  `agent_runner.credentials.kept`): what the person set on it. One rule for every kind: a body holds only the fields
+ *  its contract names. */
+const KEPT: readonly string[] = ['name', 'note', 'use', 'own_sessions', 'mailbox'];
 
-/** What a login with `body` keeps from the body it replaces: `KEPT`, and for the second program the account's address
- *  while the login is of the same account (`kept_fields` of the twin). */
-function keptFields(kind: CredentialKind, previous: Fields, body: Fields): Fields {
+/** What a login with `body` keeps from the body it replaces: `KEPT`, and the account's address while both bodies name
+ *  the same account (`kept_fields` of the twin). */
+function keptFields(previous: Fields, body: Fields): Fields {
   const same = previous.account_id !== undefined && previous.account_id === body.account_id;
-  const kept = [...(KEPT[kind] ?? []), ...(kind === 'openai_subscription' && same ? ['email'] : [])];
+  const kept = same ? [...KEPT, 'email'] : KEPT;
   return Object.fromEntries(Object.entries(previous).filter(([name]) => kept.includes(name)));
 }
 
 /** Whether a login without the record's ID on an older device, which writes the whole record anew, would lose something
  *  of `body` that this version keeps: everything a login of the same account keeps. */
-export const losesWithoutId = (kind: SubscriptionKind, body: Fields): boolean =>
-  Object.keys(keptFields(kind, body, body)).length > 0;
+export const losesWithoutId = (body: Fields): boolean => Object.keys(keptFields(body, body)).length > 0;
 
 /** `losesWithoutId` of the user's stored record of `kind`, the one a login without an ID writes; false without a
  *  record. One that does not open here loses something as far as anybody knows. */
@@ -759,7 +755,7 @@ export async function loginLoses(context: RequestsContext, kind: SubscriptionKin
   } catch {
     return true;
   }
-  return losesWithoutId(kind, body);
+  return losesWithoutId(body);
 }
 
 /** `body` with what the `stored` record of a subscription keeps (`keptFields`). A record that does not open is not
@@ -771,9 +767,9 @@ async function withKept(
   stored: unknown,
   keys: readonly OwnKey[],
 ): Promise<unknown> {
-  if (KEPT[kind] === undefined || stored === null || !isRecord(body)) return body;
+  if (!isSubscriptionKind(kind) || stored === null || !isRecord(body)) return body;
   const previous = (await openRecord(context, kind, stored, keys)).body as Fields;
-  return { ...keptFields(kind, previous, body), ...body };
+  return { ...keptFields(previous, body), ...body };
 }
 
 async function putOnce(context: RequestsContext, kind: CredentialKind, body: unknown): Promise<number> {

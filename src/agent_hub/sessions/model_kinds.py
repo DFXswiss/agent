@@ -29,6 +29,7 @@ from agent_hub.agents import combinations, pinning
 from agent_hub.features import OFF
 from agent_hub.models import access
 from agent_hub.scheduler import settings
+from agent_hub.subscription_kinds import SUBSCRIPTION_KINDS
 
 Connection = psycopg.Connection[Any]
 REASONS = (access.UNAVAILABLE, combinations.UNAVAILABLE)
@@ -53,8 +54,9 @@ column, each fact one read by a primary key. A read selects it instead of filter
 OF_SESSION = "SELECT " + FACTS + " FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s"
 
 
+_KINDS = ", ".join(f"'{kind}'" for kind in sorted(SUBSCRIPTION_KINDS))
 SERVES = (
-    "(NOT c.kind = ANY(ARRAY['claude_subscription', 'openai_subscription'])"
+    f"(NOT c.kind = ANY(ARRAY[{_KINDS}])"
     " OR (SELECT u.since FROM hub.subscription_own_use u WHERE u.credential_id = c.id) IS NOT NULL)"
 )
 """SQL over a credential `c` of a person: it gives the person's own sessions access. A subscription does only while it

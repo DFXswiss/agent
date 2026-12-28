@@ -82,8 +82,8 @@ from agent_runner.orgs.db import session
 from agent_runner.reconcile import wire
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
-KIND = keeping.KIND
-PROGRAM_KIND = keeping.PROGRAM_KIND
+KIND = "claude_subscription"
+PROGRAM_KIND = "openai_subscription"
 """The second agent program's subscription kind (module docstring)."""
 LIST_TARGET = "/v1/device/subscriptions"
 STATE_TARGET = "/v1/device/state"
@@ -121,7 +121,7 @@ async def login_slot(
         return 0, uuid7(), dict(fields)
     previous = await cache.open_record(context, owner, kind, record)
     try:
-        kept = keeping.kept_fields(kind, previous, fields)
+        kept = keeping.kept_fields(previous, fields)
     finally:
         previous.clear()
     header = cast(Mapping[str, Any], record["header"])
@@ -477,7 +477,7 @@ async def store_login(
             if current.unnamed and kind != KIND:
                 raise CredentialUnavailable("refused", UNNAMED)
             async with opened(context, current) as previous:
-                kept = keeping.kept_fields(kind, previous, fields)
+                kept = keeping.kept_fields(previous, fields)
             version = current.version
         body = {**kept, **fields}
         try:

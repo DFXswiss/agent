@@ -65,7 +65,7 @@ async def mailbox_of(context: Any, item: Subscription) -> Plan | None:
         box = body.get("mailbox")
         own = mailbox_fields(box) if isinstance(box, dict) else None
         email = body.get("email")
-        serves_own = not provision.further(subscriptions.KIND, body)
+        serves_own = not provision.further(item.kind, body)
     hint = email if isinstance(email, str) and automation.EMAIL_RE.fullmatch(email) else None
     if own is None and hint is None and serves_own:
         return None  # nothing says that the owner's mailbox is of this account (module docstring)

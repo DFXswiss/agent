@@ -123,8 +123,7 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.resign import Resigner
-from agent_platform.subscriptions import KIND as SUBSCRIPTION_KIND
-from agent_platform.subscriptions import OWN_RECORDS, PROGRAM_RECORDS, explain_login, loses_unnamed
+from agent_platform.subscriptions import OWN_RECORDS, explain_login, loses_unnamed
 from agent_runner.crypto.credential import open_credential, verify_credential
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.errors import CryptoError
@@ -621,7 +620,7 @@ def claude_login(account: Account, args: Any, context: Context) -> dict[str, Any
         raise PlatformError("invalid_argument")
     # only a device whose login program is there (`subscription_login`, as the web chooses it), never any device
     # and only one that keeps the record's own fields while it holds any (`loses_unnamed`)
-    feature = OWN_RECORDS if loses_unnamed(account, SUBSCRIPTION_KIND) else None
+    feature = OWN_RECORDS if loses_unnamed(account) else None
     device, keys, _can = serving_device(account, args.device, SUBSCRIPTION_LOGIN, assign=True, feature=feature)
     prepared = submit(account, (device, keys), "claude.login", {"mode": args.mode})
     found = wait(account, prepared, args.wait, frozenset({"authorize", "done", "failed"}))
@@ -704,14 +703,14 @@ def run_program_login(
     An older runner writes the record of a login without an ID anew. `lost` says that this loses something of the record
     (`subscriptions.loses`; None: it is read here). Then a user's own login goes only to a device that announced
     `model.own_records` (else `no_device`, `device_outdated`), and an organization's names its record. An older
-    runner takes no ID of a record (`model.own_records`, an organization's `model.program_records`), so a login that
-    loses nothing (`lost` False) goes there without it."""
+    runner (one without `model.own_records`) may take no ID of a record, so a login that loses nothing (`lost` False)
+    goes there without it."""
     if not multi_agent_on(account):
         raise PlatformError("hub_refused", reason="multi_agent_off")
     body: dict[str, Any] = {"kind": PROGRAM_KIND}
     if org is None:
         if lost is None:
-            lost = loses_unnamed(account, PROGRAM_KIND)
+            lost = loses_unnamed(account, body["kind"])
         # only a device that runs this login (`program_login`: its runner announced `login.program`), as the web
         # chooses it
         feature = OWN_RECORDS if lost else None
@@ -723,8 +722,7 @@ def run_program_login(
             record_id = orgsubs.losing_record(account, org)
         chosen, keys, _can = org_serving_device(account, org, device, PROGRAM_LOGIN_PURPOSE)
         body["owner"] = org
-    by_id = OWN_RECORDS if org is None else PROGRAM_RECORDS
-    if record_id is not None and lost is False and not announces(account, chosen, by_id, org=org):
+    if record_id is not None and lost is False and not announces(account, chosen, OWN_RECORDS, org=org):
         record_id = None
     if record_id is not None:
         body.update(words or {}, subscription_id=record_id)

@@ -1284,7 +1284,7 @@ def _login_program(account: Account, args: Any, context: Context, record_id: str
         except Unverifiable:
             lost = True  # what it holds is unknown: only a login by its ID is certain to keep it
         else:
-            lost = loses(PROGRAM_KIND, body)
+            lost = loses(body)
             body.clear()
     found = _run_program_login(account, args, context, org, record_id, known=True, lost=lost)
     return {"subscription_id": record_id, **found}
@@ -1314,18 +1314,17 @@ def login(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 
 OWN_RECORDS = "model.own_records"
-"""What a runner announces that keeps every own subscription by its ID (`agent_hub.device.features.OWN_RECORDS`)."""
-PROGRAM_RECORDS = "model.program_records"
-"""The same for an organization's subscriptions of the second provider (`agent_hub.device.features.PROGRAM_RECORDS`)."""
+"""What a runner announces that keeps every subscription by its ID, an own one and an organization's
+(`agent_hub.device.features.OWN_RECORDS`)."""
 
 
-def loses(kind: str, body: dict[str, Any]) -> bool:
+def loses(body: dict[str, Any]) -> bool:
     """Whether a login without the record's ID would lose something of `body` on an older device, which writes the
     record anew: it holds a field a login keeps (`agent_runner.credentials.kept`)."""
-    return bool(kept_fields(kind, body, body))
+    return bool(kept_fields(body, body))
 
 
-def loses_unnamed(account: Account, kind: str) -> bool:
+def loses_unnamed(account: Account, kind: str = KIND) -> bool:
     """`loses` for the user's own record the forms without an ID mean, False without one. A record that does not open
     here may hold such a field, so it counts as holding one."""
     try:
@@ -1342,7 +1341,7 @@ def loses_unnamed(account: Account, kind: str) -> bool:
         _header, body = open_own(account, record_id, found, account.cred_keys(), kind=kind)
     except Unverifiable:
         return True
-    lost = loses(kind, body)
+    lost = loses(body)
     body.pop("mailbox", {}).clear()
     body.clear()
     return lost
@@ -1361,7 +1360,7 @@ def _login_form(account: Account, record_id: str) -> tuple[bool, bool]:
     except Unverifiable as error:
         raise unverified(error.code) from None
     found = "mailbox" in body
-    plain = answer.get("primary") is True and not loses(KIND, body)
+    plain = answer.get("primary") is True and not loses(body)
     body.clear()
     return found, plain
 
