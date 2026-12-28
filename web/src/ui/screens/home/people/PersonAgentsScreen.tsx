@@ -54,8 +54,8 @@ function PersonAgents(props: Omit<AgentsProps, 'now'>) {
       back={{ to: `/o/${encodeURIComponent(org)}/people`, label: t('mainagent.people.title') }}
       testId="home.person"
       {...(list.code !== null && {
-        // without a further page the first read failed, over rows an earlier visit left
-        intro: <AgentsError code={list.code} onReload={() => load(items.length > 0 && list.nextBefore !== null)} />,
+        // a failed first read is read again itself, also over rows an earlier visit left (`loadMainAgents`)
+        intro: <AgentsError code={list.code} onReload={loadMore} />,
       })}
       listId="home.people.agents"
       items={items}

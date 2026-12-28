@@ -350,7 +350,7 @@ function AskChange({
           onClick={() => void open()}
           data-testid="release.targets.ask.change"
         >
-          {t('release.targets.ask.change')}
+          {t(failed === null ? 'release.targets.ask.change' : 'release.targets.retry')}
         </button>
         {failed !== null && (
           <p

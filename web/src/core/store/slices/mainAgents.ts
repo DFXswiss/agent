@@ -28,6 +28,8 @@ export interface PeopleList {
   readonly nextAfter: string | null;
   /** The number of the read the list started over with (`core/agents/state.ts` `nextRead`), 0 before the first one. */
   readonly read: number;
+  /** The read that starts the list over failed: the rows held are those of an earlier one. */
+  readonly stale: boolean;
   readonly status: ListStatus;
   readonly code: string | null;
 }
@@ -38,6 +40,8 @@ export interface AgentList {
   readonly nextBefore: string | null;
   /** As in `PeopleList`. */
   readonly read: number;
+  /** The read that starts the list over failed: the rows held are those of an earlier one. */
+  readonly stale: boolean;
   readonly status: ListStatus;
   readonly code: string | null;
 }

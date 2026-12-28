@@ -296,6 +296,24 @@ describe('the reviews of a release', () => {
     expect(row).toHaveAttribute('data-state', 'passed');
   });
 
+  it('keeps asking an organization whose older read answers late that it keeps no release', async () => {
+    const { t, given } = await section((w) => answer(w.wg));
+    const [row] = await rows();
+    let late: (error: HubError) => void = () => undefined;
+    given.now = () => new Promise((_, reject) => (late = reject));
+    again();
+    await settled(t, 2);
+    given.now = () => answer(t.wg, {}, { state: 'running', can_start: false });
+    again();
+    await waitFor(() => expect(row).toHaveAttribute('data-state', 'running'));
+    await act(async () => late(new HubError('not_found', 404)));
+    given.now = () => answer(t.wg, {}, { state: 'passed', findings: 0 });
+    again();
+    await settled(t, 4);
+    await waitFor(() => expect(row).toHaveAttribute('data-state', 'passed'));
+    expect(row).toBeInTheDocument();
+  });
+
   it('shows nothing for a closed pull request, without an organization, and where no organization keeps it', async () => {
     const closed = await section((t) => answer(t.wg, { open: false }));
     await settled(closed.t, 1);
@@ -381,7 +399,7 @@ describe('the reviews of a release', () => {
     expect(screen.queryByTestId('release.reviews.unread')).toBeNull();
   });
 
-  it('names no number on the list page while the read of an organization failed', async () => {
+  it('names no number on the list page, and speaks of what was read while the read of an organization failed', async () => {
     const others = Array.from({ length: 10 }, (_, n) => `0190f000-0000-7000-8000-00000000f${100 + n}`);
     const { t, given } = await section((w) => answer(w.wg));
     await rows();
@@ -403,8 +421,11 @@ describe('the reviews of a release', () => {
     given.now = () => answer(t.wg);
     fireEvent.click(screen.getByTestId('release.reviews.unread.retry'));
     await waitFor(() => expect(shown()).toHaveLength(11));
-    expect(screen.getByTestId('release.reviews.all.count')).toHaveTextContent(/^11 entries$/);
     expect(screen.queryByTestId('release.reviews.unread')).toBeNull();
+    // every organization is read: the page still names no number, because the hub holds none
+    expect(screen.queryByTestId('release.reviews.all.count')).toBeNull();
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'no such organization' } });
+    expect(await screen.findByTestId('release.reviews.all.none')).toBeInTheDocument();
   });
 
   it('hands on the workgroups of the grants when they change, and keeps them after a failed read', async () => {

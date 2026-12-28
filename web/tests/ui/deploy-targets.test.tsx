@@ -191,6 +191,7 @@ describe('the deploy targets section', () => {
     });
     fireEvent.click(first.getByTestId('release.targets.ask.change'));
     expect(await first.findByTestId('release.targets.ask.unread')).toBeVisible();
+    expect(first.getByTestId('release.targets.ask.change')).toHaveTextContent('Try again');
     t.client.on(whole, served);
     fireEvent.click(first.getByTestId('release.targets.ask.change'));
     fireEvent.click(await first.findByTestId('release.targets.ask.save'));

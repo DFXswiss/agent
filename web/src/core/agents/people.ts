@@ -56,13 +56,20 @@ async function readPage(context: TasksContext, org: string, after: string | null
 }
 
 /**
- * Loads the first page (`more` false) or the next page of the person rows, or with `refresh` every page the list holds
- * again; returns the number of rows the read brought.
+ * Loads the first page (`further` false) or the next page of the person rows, or with `refresh` every page the list holds
+ * again; returns the number of rows the read brought. After a failed first read there is no next page: the rows held are
+ * older than that read, so the first page is read instead.
  */
-export async function loadPeople(context: TasksContext, org: string, more = false, refresh = false): Promise<number> {
+export async function loadPeople(
+  context: TasksContext,
+  org: string,
+  further = false,
+  refresh = false,
+): Promise<number> {
   const { store } = context;
   const held = () => peopleList(store.getState().mainAgents, org);
   const list = held();
+  const more = further && !list.stale;
   if (!refresh && (list.status === 'loading' || (more && list.nextAfter === null))) return 0;
   const generation = store.generation;
   const read = more ? list.read : nextRead();
@@ -86,7 +93,7 @@ export async function loadPeople(context: TasksContext, org: string, more = fals
     peoplePage(store, { org, rows, nextAfter: next, first: !more, read });
     return rows.length;
   } catch (error) {
-    if (!refresh && !replaced()) peopleFailed(store, org, sendErrorCode(error));
+    if (!refresh && !replaced()) peopleFailed(store, org, sendErrorCode(error), !more);
     return 0;
   }
 }

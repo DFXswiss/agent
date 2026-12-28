@@ -7,8 +7,9 @@ import type { Store } from '../store/store';
 
 export const agentsKey = (org: string, owner: string): string => `${org} ${owner}`;
 
-const IDLE_PEOPLE: PeopleList = { owners: [], rows: {}, nextAfter: null, read: 0, status: 'idle', code: null };
-const IDLE_AGENTS: AgentList = { ids: [], nextBefore: null, read: 0, status: 'idle', code: null };
+const IDLE = { read: 0, stale: false, status: 'idle', code: null } as const;
+const IDLE_PEOPLE: PeopleList = { owners: [], rows: {}, nextAfter: null, ...IDLE };
+const IDLE_AGENTS: AgentList = { ids: [], nextBefore: null, ...IDLE };
 
 let reads = 0;
 
@@ -57,8 +58,9 @@ export function peopleLoading(store: Store, org: string): void {
   setPeople(store, org, (list) => ({ ...list, status: 'loading', code: null }));
 }
 
-export function peopleFailed(store: Store, org: string, code: string): void {
-  setPeople(store, org, (list) => ({ ...list, status: 'error', code }));
+/** A failed read of person rows (`stale`: the one that starts the list over). */
+export function peopleFailed(store: Store, org: string, code: string, stale: boolean): void {
+  setPeople(store, org, (list) => ({ ...list, stale, status: 'error', code }));
 }
 
 /** A page of person rows (`first`: the list starts over with it, the read number `read`; a person already listed is
@@ -72,7 +74,7 @@ export function peoplePage(
     const owners = [...new Set([...kept, ...page.rows.map((row) => row.owner_id)])];
     const base = page.first ? {} : list.rows;
     const rows = { ...base, ...Object.fromEntries(page.rows.map((row) => [row.owner_id, row])) };
-    return { owners, rows, nextAfter: page.nextAfter, read: page.read, status: 'ready', code: null };
+    return { owners, rows, nextAfter: page.nextAfter, read: page.read, stale: false, status: 'ready', code: null };
   });
 }
 
@@ -80,8 +82,9 @@ export function agentsLoading(store: Store, org: string, owner: string): void {
   setAgents(store, org, owner, (list) => ({ ...list, status: 'loading', code: null }));
 }
 
-export function agentsFailed(store: Store, org: string, owner: string, code: string): void {
-  setAgents(store, org, owner, (list) => ({ ...list, status: 'error', code }));
+/** As `peopleFailed`, for the main agents of `owner`. */
+export function agentsFailed(store: Store, org: string, owner: string, code: string, stale: boolean): void {
+  setAgents(store, org, owner, (list) => ({ ...list, stale, status: 'error', code }));
 }
 
 /** A page of a person's main agents with the attention records it brought (`first`: the list starts over with it, the
@@ -101,7 +104,8 @@ export function agentsPage(
   store.update('mainAgents', (state) => {
     const list = agentList(state, page.org, page.owner);
     const ids = [...new Set([...(page.first ? [] : list.ids), ...page.ids])];
-    const updated: AgentList = { ids, nextBefore: page.nextBefore, read: page.read, status: 'ready', code: null };
+    const { nextBefore, read } = page;
+    const updated: AgentList = { ids, nextBefore, read, stale: false, status: 'ready', code: null };
     const attention = { ...state.attention, ...Object.fromEntries(page.attention.map((row) => [row.task_id, row])) };
     return { ...state, lists: { ...state.lists, [agentsKey(page.org, page.owner)]: updated }, attention };
   });

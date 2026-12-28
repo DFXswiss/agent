@@ -4000,9 +4000,9 @@ Until the setting names a task no run can start, and the page says so.
   That view of the sub-page lists every one in the shared sub-page shell, those of a grant first or by name (`?sort=name`), with a search over the names of organization and workgroup.
   An organization that answers `404` shows nothing and is not asked again until the page is opened anew, and several that keep the release are told apart by their name.
   The page shows the first ten of them (`release.reviews.orgs`), and with more "Show all" to the sub-page `…/all?list=reviews` (`release.reviews.all`), without a number, because the hub names no total of them.
-  Only the drawing is limited: the page reads every organization each time, because no other answer of the hub names the workgroups of the user's grants together with whether the organization keeps the release, and none answers across organizations.
+  Only the drawing is limited: the page reads every organization that did not answer `404`, because no other answer of the hub names the workgroups of the user's grants together with whether the organization keeps the release, and none answers across organizations.
   That view of the sub-page lists every one in the shared sub-page shell, in the order of the person's organizations or by name (`?sort=name`), with a search over their names.
-  While the read of an organization failed, that view names no number of entries and does not say that there is none.
+  It names no number of entries, because the hub holds none, and while the read of an organization failed it does not say that there is none.
   The hub derives each state for exactly the present head: not started, running, passed, not passed, not finished, or outdated (a result exists only for an older head); the page counts nothing itself and refuses an answer of another form as a whole.
   The result may be of a review another release pull request with the same head has; its task and its report are linked all the same.
   A row shows the state in words with its ring, the number of blocking findings, the time, the older head of an outdated result, and the links to the task and the report; a finding itself is never shown.

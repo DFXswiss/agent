@@ -18,9 +18,9 @@
 //   it answers the failure for good, for example after an answer that was lost.
 // - The same answer names the workgroups where the person holds a live release grant (`start_in`). The page hands them to
 //   the release action (`onPlaces`, `ReleaseSection.tsx`), which so needs no task that links the pull request.
-// - Because of that the section draws ten organizations but reads every one, each time: no other answer of the hub names
-//   those workgroups together with whether the organization keeps the release, and none answers across organizations. An
-//   organization left out would lose its grants for the release action.
+// - Because of that the section draws ten organizations but reads every one that did not answer `404`: no other answer of
+//   the hub names those workgroups together with whether the organization keeps the release, and none answers across
+//   organizations. An organization left out would lose its grants for the release action.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { meOrgs } from '../../core/account/session';
@@ -121,8 +121,10 @@ function useReviews(pull: PullRef, orgs: string) {
         if (org === '' || absent.current.has(org)) return;
         try {
           const answer = await loadReviews(app.tasks, org, pull);
-          if (answer === null) absent.current.add(org);
-          else {
+          if (answer === null) {
+            // a late `404` of an older read says nothing about an organization a newer one asks
+            if (mine === newest.current) absent.current.add(org);
+          } else {
             kept.current.add(org);
             found.push({ org, answer, kept: true });
           }

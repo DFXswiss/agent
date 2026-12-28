@@ -2,7 +2,8 @@
 // 12.3c C3): every organization of the user that keeps the release with its two reviews, in the shared sub-page shell,
 // in the order of the person's organizations or by name, with a search over the names. The reads and the starts are
 // those of the section on the page of the pull request (`ReleaseReviews.tsx`). While the read of an organization failed
-// the list is not known to be whole: the page says so with "Try again", and names no number and no "none".
+// the list is not known to be whole: the page says so with "Try again" and never that there is none. It names no number
+// of entries, because the hub holds none.
 import { useCallback, useMemo } from 'react';
 import { type PullRef, pullLabel } from '../../core/pulls/address';
 import { deepLinkPath } from '../../core/pulls/deeplink';
@@ -43,6 +44,7 @@ export function ReleaseReviewsAll({ pull }: { readonly pull: PullRef }) {
       ready={reads !== null && (shown.length > 0 || !failed)}
       // an organization that did not answer may keep the release too: "Try again" reads it, scrolling does not
       hasMore={failed}
+      uncounted
       testId="release.reviews.all"
       intro={<ReviewNotes shown={shown} unread={failed} onRetry={() => void reload()} />}
       empty={

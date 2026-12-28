@@ -358,6 +358,29 @@ describe.each(LISTS)('late answers of the list of $name', ({ route, read, page, 
     }
   });
 
+  it('reads the first page again after a failed first read, and the further page after a failed further one', async () => {
+    const { t, ask } = await asked();
+    const target = () => t.client.calls.at(-1)!.target;
+    const failed = await ask(false);
+    failed.reject(new HubError('unavailable', 503));
+    await failed.done;
+    expect(list(t)).toEqual({ ids: ['a', 'b'], next: 'b', status: 'error', code: 'unavailable' });
+    // the rows held are older than the failed read: their further page is not asked for
+    const again = await ask(true);
+    expect(target()).not.toMatch(/(after|before)=/);
+    again.resolve(page(t, ['new', 'a'], 'a'));
+    await again.done;
+    expect(list(t)).toEqual({ ids: ['new', 'a'], next: 'a', status: 'ready', code: null });
+    const further = await ask(true);
+    further.reject(new HubError('unavailable', 503));
+    await further.done;
+    const retried = await ask(true);
+    expect(target()).toMatch(/(after|before)=a/);
+    retried.resolve(page(t, ['b'], null));
+    await retried.done;
+    expect(list(t)).toEqual({ ids: ['new', 'a', 'b'], next: null, status: 'ready', code: null });
+  });
+
   it('keeps the later of two reads that start the list over', async () => {
     const { t, ask } = await asked();
     const older = await ask(false, true);

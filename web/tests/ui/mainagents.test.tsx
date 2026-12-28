@@ -715,6 +715,18 @@ describe('windows', () => {
       await waitFor(() => expect(screen.getAllByTestId(shown)).toHaveLength(1));
       cleanup();
       const answers = t.client.routes.get(route)!;
+      // the rows held have a further page: "Try again" reads the first one all the same
+      act(() =>
+        t.store.update('mainAgents', (state) => ({
+          ...state,
+          people: Object.fromEntries(
+            Object.entries(state.people).map(([key, held]) => [key, { ...held, nextAfter: ANNA }]),
+          ),
+          lists: Object.fromEntries(
+            Object.entries(state.lists).map(([key, held]) => [key, { ...held, nextBefore: 'further' }]),
+          ),
+        })),
+      );
       t.client.on(route, () => {
         throw new HubError('unavailable', 503);
       });
@@ -725,6 +737,7 @@ describe('windows', () => {
       fireEvent.click(screen.getByTestId(reload));
       await waitFor(() => expect(screen.queryByTestId(error)).toBeNull());
       expect(t.client.of(route)).toHaveLength(3);
+      expect(t.client.of(route)[2]!.target).not.toMatch(/(after|before)=/);
       cleanup();
     }
   });

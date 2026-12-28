@@ -70,20 +70,22 @@ async function readPage(
 }
 
 /**
- * Loads the first page (`more` false) or the next page of the main agents of `owner`, `limit` per page, or with
- * `refresh` what the list holds again; returns the number of agents the read brought.
+ * Loads the first page (`further` false) or the next page of the main agents of `owner`, `limit` per page, or with
+ * `refresh` what the list holds again; returns the number of agents the read brought. After a failed first read the
+ * first page is read instead of the next one, as in `loadPeople`.
  */
 export async function loadMainAgents(
   context: TasksContext,
   org: string,
   owner: string,
   limit: number,
-  more = false,
+  further = false,
   refresh: Refresh | null = null,
 ): Promise<number> {
   const { store } = context;
   const held = () => agentList(store.getState().mainAgents, org, owner);
   const list = held();
+  const more = further && !list.stale;
   if (refresh === null && (list.status === 'loading' || (more && list.nextBefore === null))) return 0;
   const generation = store.generation;
   const read = more ? list.read : nextRead();
@@ -118,7 +120,7 @@ export async function loadMainAgents(
     });
     return items.length;
   } catch (error) {
-    if (refresh === null && !replaced()) agentsFailed(store, org, owner, sendErrorCode(error));
+    if (refresh === null && !replaced()) agentsFailed(store, org, owner, sendErrorCode(error), !more);
     return 0;
   }
 }
