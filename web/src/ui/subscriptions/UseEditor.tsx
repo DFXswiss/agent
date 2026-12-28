@@ -1,20 +1,20 @@
 // The use of a further subscription (KOR-69, ADR-090 section 3): "only measure" (the default) or "for sessions of"
 // the organizations of the user (and, for a user with the platform role `operator`, the operator's pool). Saved as the
-// sealed use of the record (`setSubscriptionUse`); nobody else's session uses the subscription otherwise.
-import { useState } from 'react';
+// sealed use of the record (`setSubscriptionUse`); nobody else's session uses the subscription otherwise. Only what the
+// person changed is written: what another device set while the form was open stays, and the form shows it after a save.
+import { useEffect, useRef, useState } from 'react';
 import { meOrgs } from '../../core/account/session';
-import { type SubscriptionUse, setSubscriptionUse } from '../../core/credentials/subscriptions';
+import { type SubscriptionUse, setSubscriptionUse, UseChanged } from '../../core/credentials/subscriptions';
 import { isPlatformOperator } from '../../core/platform/admin';
-import { requestErrorCode } from '../../core/requests/client';
 import { orgEntry } from '../../core/store/slices/orgs';
 import { ADMIN_PRIVATE_ACCESSES, featureOn } from '../../core/work/features';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useDirectory } from '../screens/tasks/hooks';
 import { PRIMARY } from '../settings/sections/credentials/DevicePicker';
-import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
 import { OrgChecks } from './OrgChecks';
+import { failureCode, useRefusal } from './refusal';
 import '../../core/i18n/lazy/subscription-login';
 
 export function OrgName({ org }: { readonly org: string }) {
@@ -85,22 +85,32 @@ function Choices({
 export function UseEditor({
   id,
   use,
+  onWrite,
+  onLateFailure,
   onSaved,
 }: {
   readonly id: string;
+  /** The use the form opens with; a later one changes nothing the person sees or chose. */
   readonly use: SubscriptionUse;
+  /** Told when a write is started. */
+  readonly onWrite: () => void;
+  /** Told of a write that failed after the form was closed, which the form itself can say no more. */
+  readonly onLateFailure: (error: unknown) => void;
+  /** Told when the record holds another use than before: a saved one, or one another device set meanwhile. */
   readonly onSaved: () => void;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const reason = useReason();
+  const reason = useRefusal();
   const profile = useStore((state) => state.me.profile, app.store);
   const platform = useStore((state) => (state.orgs.platform === null ? null : state.orgs.platform.state), app.store);
   const userId = useStore((state) => state.me.userId, app.store);
   const operator = isPlatformOperator(platform, userId);
+  // what the choices started from: only a choice changed against it is written (`setSubscriptionUse`)
+  const [seen, setSeen] = useState(use);
   // an organization the user left, or the pool after losing the role, stays visible so it can be switched off
-  const orgs = [...new Set([...meOrgs(profile).map((item) => item.org_id), ...use.orgs])];
-  const showPool = operator || use.pool;
+  const orgs = [...new Set([...meOrgs(profile).map((item) => item.org_id), ...seen.orgs])];
+  const showPool = operator || seen.pool;
   const [shared, setShared] = useState(use.pool || use.orgs.length > 0);
   const [pool, setPool] = useState(use.pool);
   const [chosen, setChosen] = useState<readonly string[]>(use.orgs);
@@ -109,18 +119,39 @@ export function UseEditor({
   });
   const toggle = (org: string) =>
     setChosen((current) => (current.includes(org) ? current.filter((item) => item !== org) : [...current, org]));
+  /** Starts the choices anew from what the record holds now. */
+  const start = (now: SubscriptionUse) => {
+    setSeen(now);
+    setShared(now.pool || now.orgs.length > 0);
+    setPool(now.pool);
+    setChosen(now.orgs);
+  };
+  // a write goes on when the form is closed; its failure is the card's to say then
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
   const save = async () => {
     setState({ kind: 'saving' });
+    onWrite();
     try {
-      await setSubscriptionUse(app.tasks, id, shared ? { pool, orgs: chosen } : null);
+      start(await setSubscriptionUse(app.tasks, id, seen, shared ? { pool, orgs: chosen } : null));
       setState({ kind: 'saved' });
       onSaved();
     } catch (error) {
-      setState({ kind: 'error', code: requestErrorCode(error) });
+      if (shown.current) setState({ kind: 'error', code: failureCode(error) });
+      else onLateFailure(error);
+      if (!(error instanceof UseChanged)) return;
+      start(error.use);
+      onSaved();
     }
   };
   return (
-    <fieldset className="flex flex-col gap-1" data-testid="subuse">
+    // no choice changes while it is written
+    <fieldset className="flex flex-col gap-1" disabled={state.kind === 'saving'} data-testid="subuse">
       <legend>{t('subscription-login.use.label')}</legend>
       <label className="flex min-h-11 items-center gap-2">
         <input
@@ -152,13 +183,7 @@ export function UseEditor({
           onToggle={toggle}
         />
       )}
-      <button
-        type="button"
-        className={PRIMARY}
-        disabled={state.kind === 'saving'}
-        onClick={() => void save()}
-        data-testid="subuse.save"
-      >
+      <button type="button" className={PRIMARY} onClick={() => void save()} data-testid="subuse.save">
         {t('subscription-login.use.save')}
       </button>
       {state.kind === 'saved' && (

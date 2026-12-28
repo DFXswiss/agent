@@ -4891,6 +4891,9 @@ The saves of one subscription's name and note run one after the other, so an old
 A failure names what was not done, of a save the name and the note that are not stored, because it can appear below a form opened after it.
 A mailbox that could not be stored or removed is said in its form, and on the row when that form was closed before.
 The form "Use" stays open with what the person chose there when the record cannot be read again; the row says "Not checked yet" until it is read.
+Saving it writes only what the person changed there onto the use the record holds then: a release another device withdrew meanwhile is not given again, and one it added stays; the form then shows the result.
+"Only measure" is refused with its reason when another device released the subscription further meanwhile; nothing is written, and the form shows the current use.
+A use that could not be saved is said in its form, and on the row when that form was closed before.
 German addresses the person as "du" and says "Session".
 
 - Preference (`auto`, `subscription`, `api_key`, `platform`) and model choice (`PUT /v1/me/settings`).
