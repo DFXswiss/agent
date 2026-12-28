@@ -126,7 +126,7 @@ SELECT %(org)s, array_agg('dfxswiss/reached-' || lpad(n::text, 5, '0') ORDER BY 
   FROM generate_series(1, %(reached)s) n;
 INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived, default_ref,
   fact_digest, seq, as_of, written_at, source)
-SELECT CASE WHEN n = 0 THEN %(outside)s ELSE 700000 + n END, 'dfxswiss', 70, 'DFXswiss',
+SELECT CASE WHEN n = 0 THEN %(outside)s ELSE 700000 + n END, 'dfxswiss', 70, 'dfxswiss',
   CASE WHEN n = 0 THEN '{OUTSIDE}' ELSE 'dfxswiss/reached-' || lpad(n::text, 5, '0') END, false, false, false,
   'develop', sha256('a'), 1, %(now)s, %(now)s, 'delivery' FROM generate_series(0, %(reached)s) n;
 INSERT INTO hub.workflow_run_request (id, org_id, repo, action, workflow, branch, head_sha, heavy, actor_id,

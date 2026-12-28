@@ -69,7 +69,7 @@ class Estate:
         if mirrored:
             self.desk.execute(
                 "INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived,"
-                " default_ref, fact_digest, seq, as_of, written_at, source) VALUES (%s, 'dfxswiss', 70, 'DFXswiss', %s,"
+                " default_ref, fact_digest, seq, as_of, written_at, source) VALUES (%s, 'dfxswiss', 70, 'dfxswiss', %s,"
                 " false, false, false, 'develop', sha256('a'), 1, now(), now(), 'delivery')",
                 IDS[OUTSIDE],
                 OUTSIDE,
