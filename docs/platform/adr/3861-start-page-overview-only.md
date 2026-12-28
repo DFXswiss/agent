@@ -80,7 +80,13 @@ It also amends [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md
    - The counts: `GET /v1/orgs/{org}/tasks/counts` 27.5 ms, `GET /v1/orgs/{org}/deploy-attention` 6.0 ms, `GET /v1/me/attention/summary` 2.3 ms and `GET /v1/me/open-steps` 1.9 ms.
    - The names of the organization: `GET /v1/scopes/{scope_id}/events` 2.5 ms.
    - The reader's subscriptions: the list `GET /v1/me/subscriptions` 4.7 ms, and to open its records `GET /v1/subscriptions/{id}` 0.8 ms, `GET /v1/wraps` 1.7 ms, `GET /v1/orgs/{org}/log` 2.6 ms and `GET /v1/platform/log` 2.2 ms.
-     Reading that log also starts the client's background jobs, which run at sign-in and every ten minutes as well: `GET /v1/orgs/{org}/catch-up` 40.2 ms, `GET /v1/orgs/{org}` 5.5 ms, `GET /v1/me/agents` 2.6 ms and `GET /v1/me` 2.0 ms, and `GET /v1/vault/items` 3.4 ms only when the person's credential key was replaced.
+     Reading that log also starts the client's background jobs for its organization, which run at sign-in and every ten minutes as well (`web/src/core/jobs/`).
+     They read only with the person's keys unlocked and the organization's log verified and not blocked; "the first organization" below is the first one by ID among the person's organizations with such a log:
+     - `GET /v1/orgs/{org}/catch-up` 40.2 ms: on every run, and again in the same run when it offered missing keys and the verified log of the organization or of the platform changed meanwhile.
+     - `GET /v1/me/agents` 2.6 ms: on every run.
+     - `GET /v1/me` 2.0 ms: on every run for the first organization, and again in the same run after a version conflict.
+     - `GET /v1/orgs/{org}` 5.5 ms: only when the verified platform log names a former support person and the organization has a workgroup released to support, not archived, whose key the reader may rotate.
+     - `GET /v1/vault/items` 3.4 ms: in the run that reading the log starts, only right after the person's credential key was replaced; at sign-in and every ten minutes, on every run for the first organization.
    - The line of the milestones, only with `start_net_free` off: `GET /v1/orgs/{org}/milestones` 3.3 ms.
    - The composer, only with `start_net_free` off and while it is open: `GET /v1/orgs/{org}/models` 8.8 ms, `GET /v1/me/github-identities` 5.6 ms and for each identity in it `GET /v1/github-identities/{id}` 2.3 ms, `GET /v1/workgroups/{wg}` 4.4 ms (with `multi_agent` on, and when a task is sent), `GET /v1/modes` 4.1 ms and `GET /v1/orgs/{org}/task-handling` 1.9 ms (only with `task_handling` on).
      Once its text names GitHub or its GitHub suggestion is used it also reads `GET /v1/me/credentials` and `GET /v1/me/credentials/{kind}`, 1.1 ms each, and without a GitHub connection `GET /v1/me/devices` 1.6 ms; connecting there follows its request with `GET /v1/device-requests/{id}` 1.0 ms.
