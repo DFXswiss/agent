@@ -772,6 +772,35 @@ describe('the protocol opens at its newest line and follows it (pull request #10
   });
 
   it.each([
+    ['the header wholly in view', LINE / 2],
+    ['the header partly in view', LINE * 1.5],
+    ['the run as the first line in view', LINE * 2],
+    ['the run over the top edge', LINE * 2.5],
+  ])('opens a run that older calls just joined in its place: %s', async (_name, place) => {
+    const t = await taskWorld();
+    await taskPage(t);
+    await screen.findByTestId('terminal.input');
+    const protocol = screen.getByTestId('task.terminal.protocol');
+    const call = (options: { seq?: number }) =>
+      verified(t, 'session.tool', { name: 'Read', input_summary: 'a.ts' }, { session: MAIN, ...options });
+    act(() => putEvents(t.store, t.wg, [call({}), ...outputs(t, 20)]));
+    await waitFor(() => expect(atEnd(protocol)).toBe(true));
+    scrollTo(protocol, place);
+    // the new row is as high as the old one: the box does not move, and no scroll event comes
+    act(() => putEvents(t.store, t.wg, [call({ seq: 1 })]));
+    await settle();
+    const run = itemsOf(protocol)[1]!;
+    expect(run.dataset.key).toBe('te1');
+    expect(protocol.scrollTop).toBe(place);
+    const top = run.getBoundingClientRect().top;
+    fireEvent.click(run);
+    heights.set('te1', LINE * 5);
+    act(() => resized());
+    expect(run.getBoundingClientRect().top).toBe(top);
+    expect(protocol.scrollTop).toBe(place);
+  });
+
+  it.each([
     [
       'an answer above a prompt written during its turn',
       (t: TaskWorld) => [

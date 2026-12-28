@@ -71,17 +71,21 @@ function ownChanges(records: readonly MutationRecord[]): Node[] {
 
 /** Scrolls `node` so that the line of `anchor` is again at its distance from the top edge (when one is still shown): the
  *  line below the older ones once those came in between two lines in view, else the held one or, when that one is gone (a
- *  run of tool calls that older ones joined is a new row), the first one below it that stays. */
-function keep(node: Element, anchor: Anchor): void {
+ *  run of tool calls that older ones joined is a new row), the first one below it that stays. The anchor from then on:
+ *  after another line than the held one was kept, or the one over the top edge went, the view as it stands now. A scroll
+ *  event may not come then (the box did not have to move), and the line that is kept would go on being held when the
+ *  person opens the new row above it. */
+function keep(node: Element, anchor: Anchor): Anchor | null {
   const rows = rowsOf(node);
   const now = new Map(rows.map((row, index) => [row.dataset.key!, index]));
-  const { held, view } = anchor;
+  const { held, over, view } = anchor;
   const line =
     rowBelowInserted(view, (key) => now.get(key)) ??
     view.rows.find((row) => row.index >= held.index && now.has(row.key));
-  if (line === undefined) return;
+  if (line === undefined) return anchor;
   const row = rows[now.get(line.key)!]!;
   node.scrollTop += row.getBoundingClientRect().top - node.getBoundingClientRect().top - line.offset;
+  return line === held && (over === null || now.has(over.key)) ? anchor : firstInView(node);
 }
 
 /** The protocol counts as "at the end" within this many CSS pixels. */
@@ -131,7 +135,7 @@ export function useFollowEnd(): {
     // at the end: to the end again; away: the line that is held back to its place
     const pin = () => {
       if (follow.current) scrollToEnd(node);
-      else if (anchor.current !== null) keep(node, anchor.current);
+      else if (anchor.current !== null) anchor.current = keep(node, anchor.current);
     };
     const onScroll = () => {
       follow.current = atEnd(node);
