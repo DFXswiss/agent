@@ -110,7 +110,7 @@ ORCHESTRATOR_EXCEPTIONS: Mapping[tuple[str, str], str] = {
     "mail: switching the person's approval off is the person's",
     ("POST", "/v1/sessions/{session}/orchestrator"): "makes a session a main orchestrator: the person's passkey "
     "approval (ADR-082 section 6.4)",
-    ("POST", "/v1/orgs/{org}/person-acts"): "acts on GitHub as the person past the platform's conditions (ADR-3726): "
+    ("POST", "/v1/orgs/{org}/person-acts"): "acts on GitHub as the person past the platform's conditions (ADR-3819): "
     "the person confirms exactly this act, and their browser signs it; no agent signs one",
     ("POST", "/v1/agent-pairings/{pairing_id}/orchestrator-handover"): "hands a session's orchestrator the user's "
     "identity: the person's passkey approval (ADR-082 section 6.4)",

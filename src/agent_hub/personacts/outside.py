@@ -1,4 +1,4 @@
-"""The pull requests of repositories the hub does not keep, for the acts of a person (ADR-3726, "Every repository").
+"""The pull requests of repositories the hub does not keep, for the acts of a person (ADR-3819, "Every repository").
 
 The hub's reader keeps the pull requests of the coordinated repositories only. For any other repository the platform's
 GitHub connection reaches, a person names the pull request, and the hub reads it once in the background:

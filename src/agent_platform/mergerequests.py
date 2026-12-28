@@ -14,7 +14,7 @@ hub answered (KONZEPT E-58).
   `hub_refused` with `reason` `stale_head` or `base_mismatch` and the hub's `base` and `head_sha`), when the pull
   request is open, and when a release base (`RELEASE_BASES`) is confirmed with `--release` and only then. The hub checks
   all of it again and pins the request to that head: a request never follows a new head.
-- **A repository the hub does not keep** (ADR-3726, `personacts`): `merge target` shows the pull request as the hub read
+- **A repository the hub does not keep** (ADR-3819, `personacts`): `merge target` shows the pull request as the hub read
   it for this person (`kept` false), and `merge request` has the person merge exactly that head into exactly that
   base with their own GitHub account, confirmed with their passkey; `--key` and `--release` change nothing there.
 - **Replays.** Every request carries an `idempotency_key` (`--key`, else a new one): the same person with the same key

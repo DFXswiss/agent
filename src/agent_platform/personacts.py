@@ -1,4 +1,4 @@
-"""An act of the person on GitHub through their own account, from the command line (ADR-3726; the twin of
+"""An act of the person on GitHub through their own account, from the command line (ADR-3819; the twin of
 `web/src/core/personacts/acts.ts`): `pr ready`, `pr merge`, `merge target` and `merge request` use it for a repository
 the hub does not keep, and `pr ready` and `pr merge` with `--own-account` for every other one. `workflow-run rerun
 --own-account` re-runs a run with it in every repository (`rerun`).

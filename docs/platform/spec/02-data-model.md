@@ -1925,7 +1925,7 @@ The backup exports none of them: a restored hub projects its audit again.
     Ending a manager ends no grant the manager set; ended, never deleted (rule E-66), every update kept in `row_history`
 - Table: `step_confirmation`
   - Columns: `id` PK, `user_id`, `agent_id`, `method`, `route`, `target`, `request_sha256` bytea (32 bytes), `fields` jsonb (an object, default empty), `created_at`, `expires_at`, `decided_at` NULL, `outcome` NULL (`confirmed` or `declined`, with `decided_at`), `proven_by` NULL (the confirming passkey), `used_at` NULL,
-    `act` jsonb NULL (the act of the person on GitHub the request asks for, ADR-3726) and `envelope` jsonb NULL (the request the person signed for it, only with an `act` that was confirmed);
+    `act` jsonb NULL (the act of the person on GitHub the request asks for, ADR-3819) and `envelope` jsonb NULL (the request the person signed for it, only with an `act` that was confirmed);
     partial index of the gate (`user_id`, `agent_id`, `method`, `target`, `request_sha256`) WHERE `used_at` IS NULL, partial index of the open list (`user_id`, `expires_at` DESC, `id` DESC) WHERE `outcome` IS NULL
   - Notes: the person's single-use confirmation of one request of an agent on a step of the person (ADR-1750 gap G1, hub migration `20261219174500_step_confirmation`, `agent_hub.stepconfirm`, feature `step_confirmation`).
     The gate stores a pending row for the agent's refused request and consumes a confirmed one once for the identical request within five minutes; the person confirms with a passkey assertion or declines.
@@ -2597,17 +2597,19 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: one act of a person on GitHub through that person's own account (`agent_hub.personacts.store`), or the approval of a release that was merged on GitHub (`rollout`, which writes nothing there).
     A request that has a `written_at` gets no second permission; the outcome is set once; never deleted (E-66), every update kept in `row_history`
 - Table: `github_account` (ADR-3726, migration `20261228123000_person_acts`)
-  - Columns: `user_id` PK, `account_id` bigint, `named_at`, `confirmed_at` timestamptz NULL; index (`account_id`)
+  - Columns: `user_id` PK, `account_id` bigint, `named_at`, `confirmed_at` timestamptz NULL, `proven_account` bigint NULL; index (`account_id`)
   - Notes: the GitHub account of a person: named by the person's own client from the sealed `github` record, and confirmed by the central executor, which opens that record before a write (`agent_hub.personacts.rights`).
-    A name proves nothing and decides only what the page offers; another account named later clears `confirmed_at`; every update kept in `row_history`
+    A name proves nothing and decides only what the page offers; another account named later clears `confirmed_at`; every update kept in `row_history`.
+    `proven_account` (ADR-3819) is the account GitHub named for the person's token to the central executor; it counts only while it equals `account_id`
 - Table: `github_right` (ADR-3726, migration `20261228123000_person_acts`)
   - Columns: (`repo_id` → `core_repo`, `account_id`) PK, `org_id`, `role` (as in `person_act`), `read_at` (a bump column of its row history)
   - Notes: the right GitHub gives a named account in a coordinated repository, read by the job `personacts.rights` every two minutes; it counts for 15 minutes after its read (`rights.MAX_AGE`), and an account GitHub does not list has the role `none`
-- Table: `person_pull` (ADR-3726, migration `20261228164500_person_acts_any_repository`)
+- Table: `person_pull` (ADR-3819, migration `20261228164500_person_acts_any_repository`)
   - Columns: (`person_id`, `org_id`, `repo`, `number`) PK, `asked_at`, `read_at` NULL (both bump columns of its row history), `outcome` NULL (`read`, `unread`, `unknown`), `account_id` bigint NULL and `role` NULL (as in `person_act`; the account the read judged),
-    `state`, `draft`, `base`, `head`, `head_sha`, `node_id`, `conflict`, `word` (GitHub's `mergeable_state`) and `author_id`, null unless the outcome is `read`; partial index of the rows that wait for a read
+    `state`, `draft`, `base`, `head`, `head_sha`, `node_id`, `conflict`, `word` (GitHub's `mergeable_state`), `author_id`, `methods` (the merge methods allowed there) and `method` (the proposed one), null unless the outcome is `read`,
+    `waiting`, `stale`, `frozen` and `acts` jsonb (the state the page shows, as the job judged it); partial indexes of the rows that wait for a read and of those that count
   - Notes: a pull request of a repository the hub does not keep, as the hub last read it for the person who named it (`agent_hub.personacts.outside`, job `personacts.pulls`).
-    Only that person's acts are judged from it, and never one in a kept repository; never deleted (E-66), every update kept in `row_history`
+    Read and shown only for the person's proven account; only that person's acts are judged from it, and never one in a kept repository; never deleted (E-66), every update kept in `row_history`
 - Table: `release_approval_again` (ADR-1821 section 7, migration `20261224102037_release_review`)
   - Columns: `id` PK, `release_id` → `release_request`, `org_id`, `wg_id`, `person_id`, `credential_id` bytea, `fingerprint`, `signature`, `at`
   - Notes: append-only; the gesture of an approval given again with a key that approved the release before; it counts nothing and only answers a retry whose reply was lost.

@@ -733,7 +733,7 @@ Requests from a user to one device (GitHub connect, Claude login, credential and
 `{"header":{"v":1,"id","user","device","kind","follows","ts","enc_alg":"HPKE-X25519-A256GCM"},"ct":b64u(enc‖ct),"sig"}`
 with HPKE to the device X25519 key, `info = P‖"request-wrap\0"‖canonical(header)`, signature by the user
 identity over `P‖"request-sig\0"‖canonical(header)‖ct_raw`.
-A person's own act on GitHub, `github.person_act` of ADR-3726, is such a request as well: it goes to a central executor only, and the person's own identity signs it, never an agent.
+A person's own act on GitHub, `github.person_act` of ADR-3726 and ADR-3819, is such a request as well: it goes to a central executor only, and the person's own identity signs it, never an agent.
 When an agent asks for the act, the person's browser seals and signs it for the act its confirmation shows, and the hub keeps the envelope with that confirmation until the agent repeats its request.
 Responses use the same format, encrypted to the user
 identity X25519 key and signed by the device, with the exact header key set
@@ -2455,9 +2455,9 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: routing of device requests
 - Data: Device request kind `github.person_act` (ADR-3726): who asked for which act, the repository, pull request, base and head, run or workflow and branch, the conditions the person passed over, the GitHub account and the role GitHub gives it, when, and the outcome; the request's body and the answer are HPKE end to end, and the account's token never reaches the hub
   - Purpose: judging the act and its conditions, the one permission to write, audit `pr.person_act`
-- Data: A pull request a person named outside the kept repositories (`hub.person_pull`, ADR-3726): who named it, the repository, number, state, draft, base and head branch, head commit, GitHub's node ID, conflict, its word on the merge, the author's account number, the role of the person's account, and when it was asked and read; never a title, a text or a file name
+- Data: A pull request a person named outside the kept repositories (`hub.person_pull`, ADR-3819): who named it, the repository, number, state, draft, base and head branch, head commit, GitHub's node ID, conflict, its word on the merge, the author's account number, the role of the person's account, the allowed merge methods, and when it was asked and read; never a title, a text or a file name
   - Purpose: judging that person's act there; shown to that person alone
-- Data: An act on GitHub an agent asks its person for (`act` and `envelope` of `hub.step_confirmation`, ADR-3726): the act as the person sees it, and the HPKE request the person signed for it
+- Data: An act on GitHub an agent asks its person for (`act` and `envelope` of `hub.step_confirmation`, ADR-3819): the act as the person sees it, and the HPKE request the person signed for it
   - Purpose: the person confirms exactly this act; the envelope is never answered
 - Data: The Telegram bot of a user's hosted orchestrator (ADR-706): the record's metadata as for every credential, the columns of `hub.telegram_bot_use` beside its row ID `id`, `credential_id` and `owner_id`:
   `bot_id` (the bot's numeric ID, the token's public prefix), `state` (`unchecked`, `ok`, `token_revoked`, `conflict`, `unreachable`, `mismatch`), `state_at` (when the state was last set), the counters `refused` and `blocked`, `device_id` (the reporting device), `removed_at` (when the record was deleted or replaced by another bot:

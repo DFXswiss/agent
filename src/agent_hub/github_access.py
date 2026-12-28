@@ -458,7 +458,7 @@ class Scope:
         only the hub's read and Ready of the pull requests outside the core repositories take it
         (`agent_hub.records.outside_read`, switch `pull_records_outside_hub`), the read of linked pull requests
         (ADR-1316 D-2, `linked_client_for`), which reads only their state, and the read of a pull request a person named
-        for an act of their own (`agent_hub.personacts.jobs`, ADR-3726); it widens neither `covers` nor
+        for an act of their own (`agent_hub.personacts.jobs`, ADR-3819); it widens neither `covers` nor
         `permits`, and the provider still refuses a repository outside the installation's account."""
         return self.seen().reaches(repo)
 

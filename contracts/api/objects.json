@@ -14561,7 +14561,7 @@
     },
     "person_act_asked": {
       "type": "object",
-      "description": "ADR-3726: the act of a person on GitHub an agent asks its person for (POST /v1/orgs/{org}/person-acts with request null), as the person sees it and as their browser seals it; every field that is not of the act is null; node_id is the pull request's node ID a merge or ready signs",
+      "description": "ADR-3819: the act of a person on GitHub an agent asks its person for (POST /v1/orgs/{org}/person-acts with request null), as the person sees it and as their browser seals it; every field that is not of the act is null; node_id is the pull request's node ID a merge or ready signs",
       "properties": {
         "act": {
           "type": "string",

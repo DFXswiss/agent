@@ -461,10 +461,11 @@ The client end of a VNC tunnel
 (`GET /v1/vnc/{request}`) is admitted and decided by its handler: the key that acts as the signer of the request holds it, so an agent with its own identity holds the screens it asked for itself for its user (ADR-106 section 3b).
 Every other key of the user is closed before anything is relayed unless it presents the person's unused one-time pass to that one screen (ADR-106 section 3a), and an agent paired to a platform session, also the hosted orchestrator's, gets none (`human_only`).
 `POST /v1/vnc/{request}/passes` (the pass for the helper on the person's computer, ADR-106 section 3a) is refused to an agent like every other exception of this list.
-A person's own act on GitHub ([ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)) is never an agent's own.
+A person's own act on GitHub ([ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md), [ADR-3819](../adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)) is never an agent's own.
 An agent of the person asks for one (`POST /v1/orgs/{org}/person-acts` with `request` null, an entry of `ORCHESTRATOR_EXCEPTIONS`), the person confirms exactly it, and their browser signs the device request `github.person_act`; without that confirmation the hub answers `403 forbidden` (`human_only`).
-`POST /v1/orgs/{org}/person-pulls` and `PUT /v1/me/github-account` are admitted to the person's own agents.
-All three refuse an agent paired to a session (`mode_needs_instruction`).
+`POST /v1/orgs/{org}/person-pulls`, `GET /v1/orgs/{org}/person-acts/{act}` and `PUT /v1/me/github-account` are admitted to the person's own agents.
+An agent's name of an account proves nothing: for a repository the hub does not keep, GitHub names the account to the central executor before anything is read or shown.
+The three that change something refuse an agent paired to a session (`mode_needs_instruction`).
 `POST /v1/me/agents` is admitted and decided by
 its handler (KOR-62): an agent of an account with a passkey gets `403 forbidden` (the concept requires the person's
 passkey approval of every new orchestrator, idea 34, ADR-056 §4a and E-49; the agent tool's `pair` opens the pairing
@@ -520,7 +521,7 @@ An event stays open meanwhile and goes with the first pass afterwards.
 
 **The person's step confirmation** (ADR-1750 gap G1, feature `step_confirmation` of `src/agent_hub/features.json`).
 While the switch is on, an active agent of an account with a passkey - a local agent and the hosted orchestrator alike - takes a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` and the trust entry of an organization only with the person's single-use confirmation of exactly that request.
-These steps are removing a passkey or an approval key, confirming or revoking agents, a key bundle, the rotation of the credential key, the owner's confirmations and their settings, making a session a main orchestrator with its handover, and an act of the person on GitHub (ADR-3726).
+These steps are removing a passkey or an approval key, confirming or revoking agents, a key bundle, the rotation of the credential key, the owner's confirmations and their settings, making a session a main orchestrator with its handover, and an act of the person on GitHub (ADR-3819).
 The first request is refused `403 confirmation_required` with `{confirmation_id, expires_at}`; the person confirms it in the web client with a fresh passkey assertion (`POST /v1/me/step-confirmations/{confirmation_id}/confirm`, which no agent calls) or declines it; the agent's identical request (method, path with query, SHA-256 of the body) within five minutes is admitted once.
 Before confirming, the person sees the step, its target and the decisive fields of its body (`fields`: the top-level booleans, integers, nulls and UUIDs, for example `allow` or `confirm`, and the defaults the handler fills in for a field the body leaves out), because for several steps the body is the decision itself.
 For an act on GitHub the person sees the act whole (`act`), and the confirmation carries the request their browser signed for it, which only the hub uses.

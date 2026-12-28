@@ -276,7 +276,7 @@ The reader builds the facts of a pull request a live request names first (ADR-69
 
 ## Amendment (2026-12-28): a person's own act beside the merge request
 
-[ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md) (rule [E-102](../KONZEPT.md#e-102)) amends sections 1, 2, 4, 5, 6 and 7 for one case: a person who merges through their own connected GitHub account, in the browser or with a confirmed request of their own agent.
+[ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md) (rule [E-102](../KONZEPT.md#e-102)) amends sections 1, 2, 4, 5, 6 and 7 for one case: a person who merges through their own connected GitHub account, in the browser or with a confirmed request of their own agent ([ADR-3819](3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)).
 A merge request of the hub, whoever asked for it, keeps every condition of this decision.
 
 - Section 1: such an act needs no merge grant.

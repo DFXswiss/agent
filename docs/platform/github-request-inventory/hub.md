@@ -284,7 +284,7 @@ One row per distinct call site: one endpoint in one function.
 | H-114 | src/agent_hub/measuring/sources.py | `SourceReader.link` | REST | `GET /repos/{o}/{r}/tarball/{sha}`, redirect not followed | `measuring.source` 5 s, a VM that waits (#3205) | Once per repository and group of waiting VMs | DFX Agent App `measuring.source` | The download links the VM gets | Seconds: a link ends after minutes |
 | H-115 | src/agent_hub/automerge/hubfacts.py | `AppRead.merge_settings` | GraphQL | `repository { mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed }` | Facts build, only when H-52 names no merge setting (a token without contents write, #3336) | Once per repository and `standing.STANDS_S` 300 s | Reader, graphql bucket | Fact `merge_methods` | Hours |
 | H-116 | src/agent_hub/personacts/rights.py | `read` | REST | `GET /repos/{o}/{r}/collaborators?per_page=100&page=` | `personacts.rights` 120 s, named accounts only (ADR-3726) | Once per repository × pages ≤ `PAGES` 10, ≤ `REPOS_PER_PASS` 50 repositories per pass | Reader, core bucket, 304 free (note 1) | The role of each named account (`hub.github_right`) | ≤ `MAX_AGE` 15 min |
-| H-117 | src/agent_hub/personacts/outside.py | `read` | REST | `GET /repos/{o}/{r}/pulls/{n}`, then the list of H-116 | `personacts.pulls` 3 s, only pull requests a person named (ADR-3726) | Once per named read, ≤ `PER_PASS` 10 per pass, pull request again while GitHub computes the merge | Reader, core bucket | The facts and the role (`hub.person_pull`) | ≤ `MAX_AGE` 15 min |
+| H-117 | src/agent_hub/personacts/outside.py | `read` | REST, GraphQL | `GET /repos/{o}/{r}/pulls/{n}`, the list of H-116, the merge methods (`hubfacts.merge_methods`) | `personacts.pulls` 3 s, only pull requests a person with a proven account named (ADR-3819) | Per named read and per write with a read over 30 s old, ≤ `PER_PASS` 10 per pass, again while GitHub computes | Reader, core bucket | The facts, the methods and the role (`hub.person_pull`) | ≤ `MAX_AGE` 15 min |
 
 Notes:
 
@@ -560,7 +560,7 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-114 | ≤ 1 per measuring VM and repository it needs |
 | H-115 | About 12 per hour and repository that hides its settings, no bound (note 24) |
 | H-116 | 30 per hour × repositories × pages, at most 1,500 repository reads per hour; unchanged pages answer `304` |
-| H-117 | One per named read, ≤ 1 per person and pull request in 10 s, ≤ 10 per pass; the pages of H-116 with it |
+| H-117 | One per named read, ≤ 1 per person and pull request in 10 s, ≤ 10 per pass; with it the pages of H-116 and the merge methods |
 
 Notes to the formulas:
 

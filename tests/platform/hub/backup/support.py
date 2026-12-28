@@ -344,7 +344,7 @@ class Estate:
                 (secrets.token_bytes(16), writer.id, b"\x04" + secrets.token_bytes(64), now),
             ),
             # a used step confirmation of an agent's request, an act of the person, every column filled (ADR-1750 gap
-            # G1, ADR-3726)
+            # G1, ADR-3819)
             (
                 "INSERT INTO hub.step_confirmation (id, user_id, agent_id, method, route, target, request_sha256,"
                 " created_at, expires_at, decided_at, outcome, proven_by, used_at, act, envelope)"

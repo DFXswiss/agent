@@ -4692,7 +4692,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Changes [E-60](#e-60) as far as it binds the owner: the merge grant, and the forks, protected paths and releases it leaves to a merge outside the hub.
   Changes [E-59](#e-59) as far as its order of reviews and checks holds a merge the owner orders.
   Any other older text that refuses the owner on the platform what GitHub allows is superseded as far as it contradicts this rule.
-- **Umsetzung:** built – [ADR-3726](adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md), pull request #3726; the rule text is `CONTRIBUTING.md` ("Priority 1 owner rules", "A person's own act").
+- **Umsetzung:** built – [ADR-3726](adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md) and [ADR-3819](adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md), pull requests #3726 and #3819; the rule text is `CONTRIBUTING.md` ("Priority 1 owner rules", "A person's own act").
   A person merges, marks ready, approves, closes, reopens, re-runs a run and starts a workflow through their own GitHub account, past every open condition of the platform they name; GitHub judges the right at the write.
   They do it on the pull request's page or with a request of their own agent they confirm with the passkey, also in a repository the hub does not keep.
   A release into `main` goes the same way beside its approval, and a release merged on GitHub is rolled out by an approval given after the merge ([ADR-1821](adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 16).

@@ -22,7 +22,7 @@ that base (`POST /v1/workgroups/{wg}/merge-requests`, ADR-1660 section 2), follo
   instruction that asks for it), and the task's own instructions stay binding. `pr ready` decides nothing and never
   calls GitHub; it refuses a pull request that is not open, is a release, is no draft or has no task, and `--all` never
   takes a draft out of draft.
-- **The person's own account** (ADR-3726, `personacts`). What the hub refuses, and every pull request of a repository it
+- **The person's own account** (ADR-3819, `personacts`). What the hub refuses, and every pull request of a repository it
   does not keep, a person may merge or take out of draft as they may on github.com: the act goes to the hub with every
   open condition, the person confirms exactly it with their passkey, and the central executor writes it with their
   GitHub account. For a repository the hub does not keep `pr merge` and `pr ready` do so by themselves; for every other
@@ -503,7 +503,7 @@ def _offered(result: dict[str, Any], command: str) -> dict[str, Any]:
     if result["outcome"] != "blocked" or not codes or codes & NOT_LIFTED:
         return result
     way = {
-        "who": "a person whose GitHub account may do it there confirms it with their passkey (ADR-3726)",
+        "who": "a person whose GitHub account may do it there confirms it with their passkey (ADR-3819)",
         "command": f"agent-platform {command} {result['pull']} --own-account",
     }
     return {**result, "own_way": way, "lines": [*lines_of(result), f"  > {way['who']}: {way['command']}"]}
