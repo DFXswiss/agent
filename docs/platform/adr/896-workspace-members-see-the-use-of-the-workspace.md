@@ -38,7 +38,8 @@ Asked which way to go, the owner decided on
    A subscription of the caller's workspace is one the caller's sessions may use through an
    organization the caller is an active member of: the scope of `shared` (ADR-703 §1, the one rule of ADR-788,
    `agent_hub.subscriptions.shared.usable_by`) - a further record of another owner whose use names an organization the
-   caller and the owner are both active members of, or the operator's pool while the platform log grants it to one of
+   caller and the owner are both active members of, one an organization of the caller owns (ADR-1892), or the
+   operator's pool while the platform log grants it to one of
    the caller's organizations.
    Its **workspace organizations** for the caller are those organizations (`Shared.orgs`,
    the ones of the pool `Shared.pooled`).
@@ -59,9 +60,9 @@ Asked which way to go, the owner decided on
    first, then every other organization of the caller and every one a shared subscription is usable through
    (`personName`, `nameOrgs` of the page); the hub sends user IDs, never names (ADR-073: names are sealed with the
    organization's key); the caller reads them in that organization anyway.
-   The owner's naming of the subscription itself stays that of ADR-754
-   (an organization share by its owner's member name on "My subscriptions", the pool without owner; "Who used how
-   much" by ID behind the copy control): the sealed name, address and note of a record stay its owner's. The usage
+   The subscription itself is named as [ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6c decides:
+   by its e-mail address sealed for the reader's organization, never by its owner's member name, its ID behind the
+   copy control; the sealed name and note of a record stay its owner's. The usage
    answer carries, as it always did for another owner's subscription the caller used, the record's `owner_id`; the
    clients show no owner for a further record there (ADR-703 section 6), so the pool stays without owner on the page.
 4. **Outside the workspace nothing changes.**

@@ -14,7 +14,9 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
+from pydantic import BaseModel, ConfigDict, ValidationError
 
+from agent_hub.http.handlers import pointers
 from agent_platform import orgsubs, subaddresses, subscriptions
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
@@ -41,6 +43,23 @@ def _log() -> VerifiedLog:
     builder.invite_device("alice", "device", [v.W0])
     builder.accept("device", "device")
     return verify_log(builder.entries, v.sig_pk("alice"))
+
+
+class OlderItemBody(BaseModel):
+    """`agent_hub.subscriptions.routes.TransferItemBody` as it was before 2026-12-27, without `use`."""
+
+    model_config = ConfigDict(extra="forbid")
+    record: Json | None = None
+    expected_version: int | None = None
+    failed: str | None = None
+
+
+def _older_pointers(body: Json) -> list[str]:
+    """What a hub from before 2026-12-27 names in its refusal of `body`: the errors of its schema through the hub's own
+    error handler, which adds the request part `body` in front as the framework does."""
+    with pytest.raises(ValidationError) as refused:
+        OlderItemBody.model_validate(body)
+    return pointers([{**error, "loc": ("body", *error["loc"])} for error in refused.value.errors()])
 
 
 class Hub:
@@ -282,7 +301,7 @@ class Hub:
         assert (header["owner"], header["version"]) == (item["to_owner"], body["expected_version"] + 1)
         if "use" in body and not self.knows_use:
             refused = PlatformError("hub_refused", hub_error="request_invalid", status=400)
-            refused.detail = {"pointers": ["/use"]}
+            refused.detail = {"pointers": _older_pointers(body)}
             raise refused
         self.uses[rid] = body.get("use")
         if header["kind"] == PROGRAM:
@@ -571,6 +590,8 @@ def test_a_further_subscription_moves_with_its_use(account: Account, kind: str, 
     back = orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
     assert [(item["id"], item["state"]) for item in back["moved"]] == [(rid, "done")]
     assert account.hub.uses == {rid: (use or {"pool": False, "orgs": []}) if known else None}
+    # no job is left behind, at the older hub either
+    assert [item["state"] for job in account.hub.jobs.values() for item in job["items"]] == ["done", "done"]
     assert _own_ids(account) == {rid, other}
     assert _opened(account, rid, account.ck[1]).get("use") == use
 
@@ -594,10 +615,14 @@ def test_the_organizations_own_use_ends_when_a_record_comes_back(account: Accoun
 
 
 def test_another_refusal_of_an_item_is_passed_on(account: Account) -> None:
-    """`_put_item` leaves the use out only where the hub names that field."""
+    """`_put_item` leaves the use out only where the hub does not know a field of the body: `/use` is a hub that knows
+    the field and refuses this use."""
+    assert _older_pointers({"record": {}, "expected_version": 1, "use": {}}) == [""]
     refusals: list[tuple[Json, Json]] = [
         ({"pointers": ["/record"]}, {"use": {}}),
-        ({"pointers": ["/use"]}, {}),
+        ({"pointers": ["/use"]}, {"use": {}}),
+        ({"pointers": ["", "/record"]}, {"use": {}}),
+        ({"pointers": [""]}, {}),
         ({}, {"use": {}}),
     ]
     for detail, item in refusals:
