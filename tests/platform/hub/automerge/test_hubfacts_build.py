@@ -597,8 +597,8 @@ def test_the_lifecycle_decides_the_checks(rules: Rules, change: dict[str, Any], 
                                      "ran": [".github/workflows/check.yml"]}),
         (CONFIG["lifecycle"], None, {"missing": [], "running": [], "read": False}),
         ({"required_workflows": [".github/workflows/none.yml", ".github/workflows/check.yml"]}, "skipped",
-         {"missing": [".github/workflows/none.yml"], "running": [], "read": True}),
-        (CONFIG["lifecycle"], "skipped", None),
+         {"missing": [".github/workflows/check.yml", ".github/workflows/none.yml"], "running": [], "read": True}),
+        (CONFIG["lifecycle"], "skipped", {"missing": [".github/workflows/check.yml"], "running": [], "read": True}),
     ],
     ids=["nothing open", "a workflow and a check without a run", "a running workflow", "workflow runs unread",
          "a skipped workflow beside a missing one", "a skipped workflow alone"],
@@ -619,6 +619,10 @@ def test_what_the_lifecycle_waits_for_is_kept_by_name(
     built = build(read)
     assert built.facts.get(checks.LIFECYCLE_OPEN) == named
     assert (checks.LIFECYCLE_OPEN in built.facts) is (named is not None)
+    # a workflow GitHub only skipped has no result, so the start of the light checks belongs to the head
+    # (Review 1 of #3852; red before: "a skipped workflow alone" was not missing and never started)
+    lacks = named is not None and any(name.startswith(".github/workflows/") for name in named["missing"])
+    assert built.facts["light_missing"] is lacks
 
 
 ANSWERS = [(True, "clean"), (True, "unstable"), (True, "blocked"), (False, "dirty"), (None, "unknown")]
@@ -647,6 +651,34 @@ def test_githubs_two_answers_on_the_merge_are_kept_for_the_release_alone(
         facts = build(read).facts
         assert facts["mergeable"] is (word == "clean")
         assert facts.get(hubfacts.GITHUB_MERGE) == ({"mergeable": mergeable, "state": word} if kept else None)
+
+
+@pytest.mark.parametrize(
+    ("login", "origin", "counted"),
+    [
+        ("dfx-agent[bot]", ("staging", "main", "DFXswiss/agent"), 1),
+        ("dfx-agent[bot]", ("staging", "main", "somebody/agent"), 0),
+        ("app[bot]", ("staging", "main", "DFXswiss/agent"), 0),
+        ("dfx-agent[bot]", ("feature", "main", "DFXswiss/agent"), 0),
+        ("dfx-agent[bot]", ("staging", "develop", "DFXswiss/agent"), 0),
+        ("dfx-agent[bot]", ("develop", "staging", "DFXswiss/agent"), 0),
+    ],
+)
+def test_the_platforms_app_approves_a_release_and_nothing_else(
+    rules: Rules, monkeypatch: pytest.MonkeyPatch, login: str, origin: tuple[str, str, str], counted: int
+) -> None:
+    """ADR-1821 section 7: the App writes the review a person's passkey approval ordered. Red on the old state: no
+    approval of an App counted, so the merge never saw it."""
+    head, base, source = origin
+    monkeypatch.setitem(globals(), "REPO", "dfxswiss/agent")
+    read = world()
+    read.answers[f"/repos/{REPO}/rules/branches/{base}"] = []
+    read.answers[f"/repos/{REPO}/pulls/{NUMBER}/reviews"] = [
+        {"id": 1, "user": {"login": login}, "state": "APPROVED", "commit_id": HEAD}
+    ]
+    found = {"sha": HEAD, "ref": head, "repo": {"full_name": source}}
+    read.pulls = [pull(head=found, base={"ref": base, "repo": {"default_branch": "develop"}})]
+    assert build(read).facts["approvals"] == counted
 
 
 @pytest.mark.parametrize("other", ["success", "failure"])

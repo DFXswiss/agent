@@ -6,19 +6,28 @@
     ["measured", "integer"],
     ["cores", "integer"],
     ["use_core_milli", "numeric"],
-    ["core_seconds", "numeric"]
+    ["core_seconds", "numeric"],
+    ["free_pct", "double precision"]
   ],
   "primary_key": ["step", "ts"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["fleet_platform_step_free", "O", ["row", "before", "insert", "update"], "fleet_platform_step_free"]
+  ],
   "notes": {
     "columns": [
-      "the load and the work of the whole platform per step of the fleet's charts (20261226213000_fleet_steps)"
+      "the load and the work of the whole platform per step of the fleet's charts (20261226213000_fleet_steps);",
+      "its free percentage as the pages show it (20261228174450_fleet_step_free)"
     ],
     "primary_key": [
       "migration 20261226213000_fleet_steps"
     ],
     "writer": [
       "derived, never deleted (E-66, migration 20261226213000_fleet_steps)"
+    ],
+    "triggers": [
+      "the free percentage written with every row, also by the previous hub code (E-101, migration",
+      "20261228174450_fleet_step_free)"
     ]
   }
 }

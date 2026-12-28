@@ -540,6 +540,17 @@ describe('Meter', () => {
     const meter = screen.getByRole('img', { name: 'Free capacity of Ada: 20% free' });
     expect(meter).toHaveTextContent(/^20% free$/);
     expect(meter).toHaveAttribute('data-tone', 'warn');
+    expect(within(meter).getByText('20% free')).toHaveClass('text-gray-500');
+  });
+
+  it('shows nothing free in red at the figure, since the bar is empty then', () => {
+    mount(<Meter value={0} max={100} free="0% free" />);
+    const track = screen.getByRole('img', { name: '0% free' }).firstElementChild!;
+    expect(track.firstElementChild).toHaveStyle({ width: '0px' });
+    expect(screen.getByText('0% free')).toHaveClass('text-red-800');
+    // a meter of the use is a full red bar at its limit; its figure stays quiet
+    mount(<Meter value={64} max={64} />);
+    expect(screen.getByText('100 %')).toHaveClass('text-gray-500');
   });
 });
 
