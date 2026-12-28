@@ -202,7 +202,12 @@ def test_the_job_reads_with_the_reader_app(two: Checkpoints, monkeypatch: pytest
 
 
 def test_the_jobs_are_registered() -> None:
-    assert [job.name for job in jobs.JOBS] == ["personacts.rights", "personacts.pulls", "personacts.settle"]
+    assert [job.name for job in jobs.JOBS] == [
+        "personacts.rights",
+        "personacts.pulls",
+        "personacts.settle",
+        "personacts.offers",
+    ]
 
 
 @pytest.mark.parametrize("item", [None, {}, {"id": "7", "permissions": {}}, {"id": 7, "permissions": []}])

@@ -35,7 +35,7 @@ agent names so its person signs it (the browser's own request holds it sealed)."
 ASKED_CHARS = 8192
 """The characters of all conditions of an act an agent asks for: a person reads them before they confirm, and the list
 of open confirmations stays small. The conditions of a pull request are short codes."""
-COMMON = frozenset({"act", "repo", "passed_over", "request"})
+COMMON = frozenset({"act", "repo", "passed_over", "request", "account_id"})
 
 
 class PersonActBody(BaseModel):
@@ -57,6 +57,8 @@ class PersonActBody(BaseModel):
     request: dict[str, Any] | None
     """The device request envelope of kind `github.person_act` (form checked by `requests.store`), sealed and signed in
     the person's browser; null from an agent of the person, whose request takes the envelope of the confirmation."""
+    account_id: int | None = Field(default=None, ge=1, le=ACCOUNT_MAX)
+    """The GitHub account the page named to the person; another one by now refuses (`store.ACCOUNT_CHANGED`)."""
 
     @model_validator(mode="after")
     def _fields_of_the_act(self) -> PersonActBody:
@@ -78,7 +80,7 @@ def asked(body: bytes) -> dict[str, Any]:
         raise HubError("request_invalid", detail={"pointers": ["/request"]})
     if sum(map(len, found.passed_over)) > ASKED_CHARS:
         raise HubError("request_invalid", detail={"pointers": ["/passed_over"]})
-    shown = found.model_dump(exclude={"request"})
+    shown = found.model_dump(exclude={"request", "account_id"})
     return {**shown, "repo": found.repo.lower(), "failed_only": found.failed_only is True}
 
 

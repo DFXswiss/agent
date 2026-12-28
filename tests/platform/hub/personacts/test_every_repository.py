@@ -505,10 +505,12 @@ def test_what_a_newer_read_shows_ends_an_ordered_act(
 
 
 def test_the_executors_account_is_the_one_whose_right_counts(checkpoints: Checkpoints) -> None:
-    """The record now holds another account than the proven one: nothing is known of its right there."""
+    """The record now holds another account than the proven one the act was ordered for: nothing is written, and nothing
+    is known of the right of the other one there."""
     acts = Outside(checkpoints)
     acts.seen()
-    assert acts.may(acts.ordered_merge(), account=303)[1]["reason"] == "account_unconfirmed"
+    assert acts.may(acts.ordered_merge(), account=303)[1]["reason"] == "account_changed"
+    assert reason(acts.merge()) == (409, "conflict", "account_unconfirmed")
     assert acts.page(repo=OTHER, number=PULL)[1]["state"] is None
 
 

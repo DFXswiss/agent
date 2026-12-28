@@ -6623,7 +6623,8 @@
   "contracts/api/workgroup-release-approvals-post.request.json": {
    "/properties/exception/anyOf/0/maxItems": "answer",
    "/properties/seq/maximum": "integer",
-   "/properties/act/anyOf/0/properties/passed_over/maxItems": "answer"
+   "/properties/act/anyOf/0/properties/account_id/anyOf/0/maximum": "integer",
+    "/properties/act/anyOf/0/properties/passed_over/maxItems": "answer"
   },
   "contracts/api/workgroup-release-approvals.response.json": {
    "/properties/canary/properties/created/maxItems": "answer",
@@ -6990,7 +6991,8 @@
    "/properties/account_id/maximum": "integer"
   },
   "contracts/api/org-person-acts-post.request.json": {
-   "/properties/number/anyOf/0/maximum": "integer",
+   "/properties/account_id/anyOf/0/maximum": "integer",
+    "/properties/number/anyOf/0/maximum": "integer",
    "/properties/passed_over/maxItems": "answer",
    "/properties/run_id/anyOf/0/maximum": "integer"
   },

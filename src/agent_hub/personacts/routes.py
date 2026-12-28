@@ -116,6 +116,7 @@ def _create(
             envelope,
             root_key=context.config.platform_root_key,
             signed=body.node_id,
+            account=body.account_id,
         )
     hint(request.device_id, "request", {"request_id": str(request.id)})  # after the commit
     return {"act": made}

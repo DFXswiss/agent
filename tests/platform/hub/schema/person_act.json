@@ -23,13 +23,15 @@
     ["written_at", "timestamp with time zone"],
     ["outcome", "text"],
     ["outcome_at", "timestamp with time zone"],
-    ["failed_only", "boolean"]
+    ["failed_only", "boolean"],
+    ["state", "text"]
   ],
   "closed": [
     ["act", ["merge", "ready", "approve", "close", "reopen", "rerun", "dispatch", "rollout"]],
     ["method", ["merge", "squash", "rebase"]],
     ["role", ["none", "read", "triage", "write", "maintain", "admin"]],
-    ["outcome", ["done", "act_not_connected", "act_no_access", "act_refused", "act_stale", "act_invalid", "act_unclear"]]
+    ["outcome", ["done", "act_not_connected", "act_no_access", "act_refused", "act_stale", "act_invalid", "act_unclear", "act_unanswered"]],
+    ["state", ["waiting", "done", "failed"]]
   ],
   "plaintext_allowed": [
     "repo",
@@ -38,7 +40,8 @@
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "one act of a person on GitHub through their own account (ADR-3726, migration 20261228123000_person_acts)",
+      "one act of a person on GitHub through their own account (ADR-3726, migration 20261228123000_person_acts),",
+      "its state as shown (KONZEPT E-101, migration 20261228164000_person_offers)",
       "failed_only: a re-run of the failed jobs alone (migration 20261228164500_person_acts_any_repository)"
     ],
     "plaintext_allowed": [

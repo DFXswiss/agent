@@ -14569,7 +14569,7 @@
         "outcome_at"
       ],
       "additionalProperties": false,
-      "description": "ADR-3726: one act of a person on GitHub through their own account, with every condition of the platform the person passed over; act_unanswered: no executor answered in time (outcome_at null)"
+      "description": "ADR-3726: one act of a person on GitHub through their own account, with every condition of the platform the person passed over; act_unanswered: no executor answered in time (outcome_at the end of that time)"
     },
     "person_act_asked": {
       "type": "object",

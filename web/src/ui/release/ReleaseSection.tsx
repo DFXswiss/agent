@@ -47,14 +47,13 @@ import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members
 import { useAppEnv } from '../shell/context';
 import { ApprovalKeys } from './ApprovalKeys';
 import { CanaryStep } from './CanaryStep';
-import { LockedApproval, ReleaseOverview, RequiredChecks } from './ReleaseOverview';
+import { LockedApproval, OpenChecks, ReleaseOverview, RequiredChecks, useDespite } from './ReleaseOverview';
 import type { GrantPlace } from './ReleaseReviews';
 import {
   approvalKey,
   ApprovalRow,
   CompareLink,
   givenOf,
-  LINK,
   LineRow,
   lineKey,
   NoRequest,
@@ -279,7 +278,10 @@ function Ready({
   const { overview } = flow.state;
   const { request } = view.proposal;
   const gate = gateOf(view, overview, null, open, granted);
-  const { lock, wanted, exceptable, own } = gate;
+  const { lock, wanted, own } = gate;
+  // the open checks are all that holds the release, and this person may release in spite of them
+  const despite = gate.exceptable && lock !== null;
+  const words = useDespite();
   const given = givenOf(view, org);
   return (
     <>
@@ -335,24 +337,21 @@ function Ready({
           filters={{ [STEP_KEY]: 'required' }}
         />
       )}
-      {wanted && own === null && lock !== null && <LockedApproval code={lock} />}
-      {exceptable && lock !== null && (
-        // the open checks as a whole, each to be seen before the person releases in spite of them
-        <Link className={LINK} to={addressWith(signTo, { [STEP_KEY]: 'checks' })} data-testid="release.exception.open">
-          {t('release.exception.open', { count: String(overview!.totals.open) })}
-        </Link>
-      )}
-      {wanted && (own !== null || lock === null) && (
+      {wanted && own === null && lock !== null && !despite && <LockedApproval code={lock} />}
+      {despite && <OpenChecks overview={overview!} allTo={addressWith(signTo, { [STEP_KEY]: 'checks' })} />}
+      {wanted && (own !== null || lock === null || despite) && (
         <Link className={`${KIT_PRIMARY} self-start`} to={signTo} data-testid="release.approve.open">
-          {t(
-            own?.act === 'rollout'
-              ? 'release.own.open.rollout'
-              : own !== null && own.conditions.length > 0
-                ? 'release.own.open'
-                : gate.renews
-                  ? 'release.approve.open.again'
-                  : 'release.approve.open',
-          )}
+          {despite
+            ? words(overview!.totals.open)
+            : t(
+                own?.act === 'rollout'
+                  ? 'release.own.open.rollout'
+                  : own !== null && own.conditions.length > 0
+                    ? 'release.own.open'
+                    : gate.renews
+                      ? 'release.approve.open.again'
+                      : 'release.approve.open',
+              )}
         </Link>
       )}
     </>

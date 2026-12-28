@@ -4,11 +4,13 @@ hub read for it, a pull request as the reader and the mirror keep it, the routes
 from __future__ import annotations
 
 from collections.abc import Sequence
+from types import SimpleNamespace
 from typing import Any
 
 from psycopg.types.json import Jsonb
 
 from agent_hub.automerge.hubfacts import GITHUB_MERGE
+from agent_hub.personacts import offers, settle
 from agent_hub.personacts.store import KIND
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.credentials.support import Desk as Sealer
@@ -77,7 +79,8 @@ def right(checkpoints: Checkpoints, role: str, account: int = ACCOUNT, *, name: 
     """The role GitHub gives `account` in the repository, read `at` (now)."""
     checkpoints.outbox.desk.execute(
         "INSERT INTO hub.github_right (repo_id, account_id, org_id, role, read_at) VALUES (%s, %s, %s, %s, %s)"
-        " ON CONFLICT (repo_id, account_id) DO UPDATE SET role = EXCLUDED.role, read_at = EXCLUDED.read_at",
+        " ON CONFLICT (repo_id, account_id) DO UPDATE SET role = EXCLUDED.role, read_at = EXCLUDED.read_at,"
+        " expired_at = NULL",
         repo_id(checkpoints, name=name),
         account,
         checkpoints.outbox.desk.org,
@@ -113,6 +116,13 @@ def conditions_of(checkpoints: Checkpoints, blockers: Sequence[str], *, state: s
         list(blockers),
         now,
     )
+
+
+def worked_out(hub: Any) -> None:
+    """The jobs that work out what the pages show ran once (KONZEPT E-101)."""
+    context = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=hub.config)
+    settle.collect(context)
+    offers.run_job(context)
 
 
 class Acts:
@@ -154,7 +164,10 @@ class Acts:
     def sealed(self, *, to: Actor | None = None, by: Actor | None = None, **header: Any) -> Any:
         return self.sealer.request(by or self.writer, to or self.device, KIND, **header)
 
-    def page(self, actor: Any = None, **query: Any) -> tuple[int, Any]:
+    def page(self, actor: Any = None, *, fresh: bool = True, **query: Any) -> tuple[int, Any]:
+        """The page after the next pass of the jobs; without `fresh` as they left it."""
+        if fresh:
+            worked_out(self.hub)
         browser = getattr(actor or self.writer, "browser", actor)
         return error(browser.get(self.path, params={"repo": REPO, "number": NUMBER, **query}))
 

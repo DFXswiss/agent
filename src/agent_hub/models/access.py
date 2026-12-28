@@ -2176,6 +2176,20 @@ class Reader:
         # only a used-up access names its release
         return moves.Former(kind, why, until if why == moves.EXHAUSTED else None)
 
+    def refusing(self, order: Order) -> str | None:
+        """The access label of the access an order waits on while that access refuses the session's model, as this
+        decision read it (`REFUSES_MODEL`: the candidate of the organization's subscription the order names, or the
+        owner's own subscription used up only by its refusal, `Step.why`); None for an order that does not wait, or
+        waits for another reason. The reason of a first wait, which has no former order to carry it (`_first_wait`)."""
+        label = label_of(order)
+        if label is None or order.wait_until is None:
+            return None
+        if order.source in (SHARED, FILE):
+            found = next((item for item in self.candidates if item.key == order.key), None)
+            return label if found is not None and found.reason == REFUSES_MODEL else None
+        step = self.seen.get(label)
+        return label if step is not None and step.state == USED_UP and step.why == REFUSES_MODEL else None
+
 
 # --- the decision ---
 
@@ -2353,6 +2367,7 @@ def decide(
     verified: Verified | None = None,
     raised_from: str | None = None,
     after_answer: bool = False,
+    placing: TaskRow | None = None,
 ) -> Order | None:
     """Decide and record the model access of a session placed on a device (module docstring); None for a session
     that is not placed. The order counts as a placement when the runner of the device carries it out (`applies`).
@@ -2373,7 +2388,10 @@ def decide(
     of a switch go to `notices`, which the caller publishes after its commit. A decision made again locks the task
     row first with `lock_task`, which takes the global audit lock right before the row - the one order of every writer
     of a task and its sessions (`agent_hub.sessions.taskstate`): the audit lock, the task rows, the session rows, the
-    audit rows; the decision's own lock of the audit chain is then taken again without waiting."""
+    audit rows; the decision's own lock of the audit chain is then taken again without waiting.
+    `placing`: the task row the placement of the session locked (`agent_hub.sessions.lifecycle.place`), which derives
+    the task itself after the decision; with it a first order that waits on an access refusing the session's model
+    writes the task's event of that reason (`_first_wait`)."""
     facts = facts_of(connection, session_id, now, root_key, verified)
     if facts is None:
         return None
@@ -2397,6 +2415,8 @@ def decide(
         _held(connection, task, judged)
         held = judged.verdict is not None and judged.verdict.differs
         found = _written(connection, facts, order, former, catalog=catalog, task=task, effects=effects, held=held)
+        if former is None and current is None and placing is not None:
+            found += _first_wait(connection, facts, order, reader.refusing(order), catalog=catalog, task=placing)
     # also for an order that stays as it is, when a decision is made for it all the same; a waiting order the periodic
     # job does not decide again is covered by its own check per organization (`agent_hub.models.occasions.outage`);
     # either way the notice of an outage is written once (`rules._TOLD`). The platform state is the pass's
@@ -3038,19 +3058,61 @@ def _written(
     if former is None or task is None:
         return []
     label = label_of(order)
-    program = _program(facts)
-    served = order.kind is not None and (
-        facts.model in catalog.allowed[order.kind]
-        if program is None
-        else combinations.model_allowed(catalog, program, facts.model)
-    )
-    session = moves.Session(facts.session, facts.device, facts.running, facts.model if served else None)
+    session = _moved(facts, order, catalog)
     if label is not None and label != former.access:
         return moves.switched(connection, task, session, former, label, now=facts.now)
     if former.why != moves.MODEL:
         return []
     cause = moves.MODEL_UNAVAILABLE if label is None or order.wait_until is not None else moves.RENEWED
     return moves.stayed(connection, task, session, former.access, cause, now=facts.now)
+
+
+def _moved(facts: Facts, order: Order, catalog: ModelCatalog) -> moves.Session:
+    """The session as the audit of a move names it: the model it runs, and the model the order's access serves it
+    with when its catalog allows the session's model (None: that access's default)."""
+    program = _program(facts)
+    served = order.kind is not None and (
+        facts.model in catalog.allowed[order.kind]
+        if program is None
+        else combinations.model_allowed(catalog, program, facts.model)
+    )
+    return moves.Session(facts.session, facts.device, facts.running, facts.model if served else None)
+
+
+NEWEST_SWITCH = (
+    "SELECT detail->>'cause', detail->>'to_access' FROM hub.audit"
+    f" WHERE task_id = %s AND action = '{moves.ACTION}' ORDER BY seq DESC LIMIT 1"
+)
+"""The task's newest `session.model_switched` row, through the partial index `audit_task_rare` as
+`agent_hub.tasks.read.MODEL_SWITCH_SQL` reads it (the action a literal, so a generic plan matches the index's
+predicate): one row by the index, whatever the task's history."""
+
+
+def _first_wait(
+    connection: Connection,
+    facts: Facts,
+    order: Order,
+    refusing: str | None,
+    *,
+    catalog: ModelCatalog,
+    task: TaskRow,
+) -> list[Notification]:
+    """The task's event of a first order that waits on an access refusing the session's model (`Reader.refusing`):
+    the audit `session.model_switched` with the cause `model_unavailable` and the notification of the task's owner,
+    exactly as a session that ran on that access writes it (`_written`, `moves.stayed`), for both agent programs and
+    for the owner's own subscription as for the organization's. The session has no former order to carry the reason:
+    the hub's attempt after a start that failed on the refused model (`agent_hub.sessions.recovery`), whose failure
+    reached the hub before the refusal, so the failed session was no longer live when the refusal decided the sessions
+    on the access again (`limits.sessions_on`), or any new session placed while the refusal holds. Once per task and
+    access: nothing when the task's newest model switch already says the same (`NEWEST_SWITCH`), so a further attempt
+    or session of the task that waits for the same refusal writes no second event."""
+    if refusing is None or not facts.obeys or facts.depth != 0:
+        return []
+    newest = connection.execute(NEWEST_SWITCH, (task.id,)).fetchone()
+    if newest is not None and tuple(newest) == (moves.MODEL_UNAVAILABLE, refusing):
+        return []
+    session = _moved(facts, order, catalog)
+    return moves.stayed(connection, task, session, refusing, moves.MODEL_UNAVAILABLE, now=facts.now)
 
 
 CURRENT = (
@@ -3077,11 +3139,13 @@ def decide_placed(
     trigger: str,
     effects: Effects | None = None,
     after_answer: bool = False,
+    placing: TaskRow | None = None,
 ) -> Order | None:
     """`decide` for the callers that get no configuration, with what `agent_hub.scheduler.settings` bound; before
     the first binding no decision is made and the log line `access.undecided` says so. The notification rows of the
     decision go out after the caller's commit with its `effects`. `after_answer` as for `decide`: no caller of a
-    placement names it, so a placement never begins a hold itself (the decision after its answer does)."""
+    placement names it, so a placement never begins a hold itself (the decision after its answer does). `placing` as
+    for `decide`: the placement's locked task row."""
     known = bound.access()
     if known is None:
         LOG.warning("access.undecided session=%s trigger=%s reason=unbound", session_id, trigger)
@@ -3095,6 +3159,7 @@ def decide_placed(
         root_key=known.root_key,
         effects=effects,
         after_answer=after_answer,
+        placing=placing,
     )
 
 

@@ -8,7 +8,9 @@
   client of those (`github_access.client_for` with `outside`), which holds no permission to write. Each pass first
   stores what time alone changes (`outside.refresh`), also without an App client. While nothing waits and nothing ages
   it is three statements on indexes.
-- `personacts.settle` every `SETTLE_SECONDS` ends the merge requests of releases a person's account merges (`settle`).
+- `personacts.settle` every `SETTLE_SECONDS` ends the merge requests of releases a person's account merges, the acts
+  nobody answered and the rights that became too old (`settle`).
+- `personacts.offers` every `offers.INTERVAL_SECONDS` stores what the pages offer each kind of person (`offers`).
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ from agent_hub import github_access
 from agent_hub.automerge.hubfacts import AppRead
 from agent_hub.db import advisory
 from agent_hub.jobs import Job
-from agent_hub.personacts import outside, rights, settle, store
+from agent_hub.personacts import offers, outside, rights, settle, store
 from agent_hub.pulls.github_app import GitHubApp
 from agent_hub.pulls.reader import app_of as reader_app_of
 
@@ -145,4 +147,5 @@ JOBS = (
     Job("personacts.rights", RIGHTS_SECONDS, collect, initial_delay_seconds=15.0),
     Job("personacts.pulls", PULLS_SECONDS, read_named, initial_delay_seconds=PULLS_SECONDS),
     Job("personacts.settle", SETTLE_SECONDS, settle.collect, initial_delay_seconds=SETTLE_SECONDS),
+    Job("personacts.offers", offers.INTERVAL_SECONDS, offers.run_job, initial_delay_seconds=1.0),
 )

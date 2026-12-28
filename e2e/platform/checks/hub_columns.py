@@ -673,6 +673,7 @@ core_pull_ignore: corepulls | id:uuid org_id:uuid user_id:uuid core_pull_id:uuid
 core_pull_intent: corepulls | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code kind:code key:code mode:code
   detail:clear recorded_at:time
 core_pull_intent_run: corepulls | id:uuid org_id:uuid key:code outcome:code ran_at:time
+core_pull_acts: corepulls | pull_id:uuid org_id:uuid state:code head_sha:code author_id:number acts:json changed_at:time
 core_pull_next: corepulls | pull_id:uuid org_id:uuid wgs:uuids work:json outside:json changed_at:time
 core_pull_open_person: corepulls | snapshot_id:uuid org_id:uuid slot:time person_id:uuid wg_id:uuid open:number
   older_24h:number older_3d:number older_7d:number
@@ -1003,12 +1004,13 @@ release_review: deploys | release_id:uuid org_id:uuid wg_id:uuid request_id:uuid
 person_act: corepulls | id:uuid request_id:uuid org_id:uuid person_id:uuid account_id:number act:code repo:clear
   number:number base:clear head_sha:code method:code node_id:code run_id:number workflow:clear branch:clear
   passed_over:clear role:code role_read_at:time release_id:uuid created_at:time written_at:time outcome:code
-  outcome_at:time failed_only:flag
+  outcome_at:time failed_only:flag state:code
 person_pull: corepulls | person_id:uuid org_id:uuid repo:clear number:number asked_at:time read_at:time outcome:code
   account_id:number role:code state:code draft:flag base:clear head:clear head_sha:code node_id:code conflict:flag
   word:code author_id:number waiting:flag stale:flag frozen:flag methods:codes method:code acts:json
 github_account: corepulls | user_id:uuid account_id:number named_at:time confirmed_at:time proven_account:number
-github_right: corepulls | repo_id:uuid account_id:number org_id:uuid role:code read_at:time
+github_right: corepulls | repo_id:uuid account_id:number org_id:uuid role:code read_at:time expired_at:time
+release_own: corepulls | wg_id:uuid number:number org_id:uuid offer:json changed_at:time
 release_todos_due: deploys | repo_id:uuid org_id:uuid requested_at:time counted_at:time requests:number
 repo_change: overview | id:uuid org_id:uuid watch_id:uuid at:time kind:code tag:code item_id:uuid ref:code
   from_value:code to_value:code

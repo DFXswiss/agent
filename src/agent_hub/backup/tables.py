@@ -909,6 +909,14 @@ EXCLUDED: Mapping[str, str] = {
         "the next step of every open pull request as the list shows it (migration 20261228113748_core_pull_next),"
         " derived: the restored hub's job coordinator.next_steps works it out again within seconds"
     ),
+    "core_pull_acts": (
+        "what a person may do on each pull request as its page shows it (migration 20261228164000_person_offers),"
+        " derived: the restored hub's job personacts.offers works it out again within seconds"
+    ),
+    "release_own": (
+        "what a person may do with a release as its page shows it (migration 20261228164000_person_offers), derived:"
+        " the restored hub's job personacts.offers works it out again within seconds"
+    ),
     "fleet_answer": (
         "the newest answer of the platform overview the hub built (migration 20261226085904_fleet_answer), derived:"
         " the restored hub builds it again for its first reader"

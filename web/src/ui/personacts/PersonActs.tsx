@@ -424,6 +424,7 @@ function OrgActs({
     );
   const { repo, number, base, head_sha: head, node_id: node, acts, newest } = answer;
   const { methods, method } = answer.outside ?? { methods: null, method: null };
+  const writes = answer.right.account_id;
   const usable = acts.filter((item) => item.refusal === null);
   const held = acts.filter(
     ({ refusal }) => refusal !== null && !SILENT.includes(refusal) && !OF_THE_RIGHT.includes(refusal),
@@ -452,7 +453,7 @@ function OrgActs({
               aria-haspopup="dialog"
               onClick={() => {
                 const order = { act, repo, number, base, head_sha: head };
-                setAsked({ order, conditions, target, node, methods, method });
+                setAsked({ order, conditions, target, node, account: writes, methods, method });
               }}
               data-testid={`acts.do.${act}`}
               data-count={conditions.length}
@@ -483,7 +484,7 @@ function OrgActs({
             key={newest[0]?.id}
             org={org}
             answer={answer}
-            onAsk={(order, about) => setAsked({ order, conditions: [], target: `${repo}: ${about}` })}
+            onAsk={(order, about) => setAsked({ order, conditions: [], target: `${repo}: ${about}`, account: writes })}
           />
         </Disclosure>
       )}

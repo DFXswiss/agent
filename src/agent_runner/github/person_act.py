@@ -25,7 +25,8 @@ Then it writes the act (`_write`): the merge with the pinned `sha`, a draft mark
 request of the act by GitHub's own answer before anything is merged. GitHub judges the account's right at that write,
 so nobody gains one. There is no read before it and none after it (rule E-93). GitHub pins the head of a merge and an
 approval only: Ready, a close and a reopening take the pull request as it stands then, and a draft stays ready when
-GitHub refuses its merge.
+GitHub refuses its merge. No merge pins the branch it goes into: the hub compares it before it lets the merge be
+written, and a draft once more with GitHub's answer to Ready.
 
 **One write.** The hub gives one permission per request and never a second one, so a lost answer (`act_unclear`) is
 never followed by a blind repeat: the hub's own facts show what came of it.
@@ -190,7 +191,8 @@ async def _ask(flow: Flow, account: int, act: dict[str, Any]) -> str | None:
 
 
 async def _ready(github: GitHubClient, act: dict[str, Any], node: str) -> None:
-    """Mark the draft ready; `act_unclear` unless GitHub names the pull request of the act as the one it marked."""
+    """Mark the draft ready; `act_unclear` unless GitHub names the pull request of the act as the one it marked. A merge
+    ends `act_stale` when it goes into another branch by now, before anything is merged."""
     with ready_shapes.person_ready(node):
         answer = await github.graphql(ready_shapes.TO_READY, {"id": node})
     found: Any = answer
@@ -200,6 +202,8 @@ async def _ready(github: GitHubClient, act: dict[str, Any], node: str) -> None:
     owner = repository.get("nameWithOwner") if isinstance(repository, dict) else None
     if owner is None or str(owner).lower() != act["repo"] or found.get("number") != act["number"]:
         raise Ended(UNCLEAR)
+    if found.get("baseRefName") != act["base"]:
+        raise Ended(STALE if act["act"] == "merge" else UNCLEAR)
 
 
 async def _merge(github: GitHubClient, act: dict[str, Any]) -> None:

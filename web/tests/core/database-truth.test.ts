@@ -47,6 +47,7 @@ const ACCEPTED: Readonly<Record<string, string>> = {
   'core/agents/naming.ts:previousNames': 'keeps the identity of an index of decrypted names between renders',
   'core/agents/naming.ts:pulled': 'shares one running read of an agent log per store generation',
   'core/operations/load.ts:shared': 'shares one running read per operation',
+  'core/personacts/acts.ts:named': 'a write-attempt guard: names the GitHub account once per running app',
   'core/account/own-name.ts:attempted': 'a write-attempt guard: writes the own name once per session',
   'core/attention/load.ts:throttles': 'throttles re-reads of the counters to one per second',
   'core/attention/load.ts:acrossReads': 'the numbers of the reads of the counters per store: no earlier read writes',

@@ -29,7 +29,7 @@ from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer,
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.merging.support import local_client, repo_id
-from tests.platform.hub.personacts.support import ACCOUNT, GITHUB, KEPT, NUMBER, Acts, conditions_of, named
+from tests.platform.hub.personacts.support import ACCOUNT, GITHUB, KEPT, NUMBER, Acts, conditions_of, named, worked_out
 from tests.platform.hub.personacts.test_release_own import MERGED, Release
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 from tests.platform.hub.quiet import quiet
@@ -52,10 +52,10 @@ SELECT 900000000 + n, 'dfxswiss', %(github)s, %(first)s + n, 'open', false, fals
   %(github)s, 'develop', repeat('d', 40), '{{}}', '{{}}', %(now)s, false, '{{}}', sha256('a'), sha256('b'), %(now)s,
   %(now)s, 'read', 7 FROM generate_series(1, %(rows)s) n;
 INSERT INTO hub.person_act (id, request_id, org_id, person_id, account_id, act, repo, number, base, head_sha, method,
-  passed_over, role, role_read_at, created_at, written_at, outcome, outcome_at)
+  passed_over, role, role_read_at, created_at, written_at, outcome, outcome_at, state)
 SELECT {V7}, {V7}, %(org)s, %(user)s, %(account)s, 'merge', %(name)s,
   CASE WHEN n %% 10 = 0 THEN %(number)s ELSE %(first)s + n END, 'develop', repeat('b', 40), 'squash', ARRAY['draft'],
-  'write', t.at, t.at, t.at, 'done', t.at FROM generate_series(1, %(rows)s) n
+  'write', t.at, t.at, t.at, 'done', t.at, 'done' FROM generate_series(1, %(rows)s) n
   CROSS JOIN LATERAL (SELECT %(now)s - n * interval '1 minute' AS at) t;
 INSERT INTO hub.device_request (id, user_id, device_id, kind, state, envelope, created_at, expires_at)
 SELECT a.request_id, a.person_id, %(device)s, 'github.person_act', 'answered', '{{}}', a.created_at,
@@ -139,12 +139,13 @@ def test_every_request_of_an_act_stays_below_100_ms(
     held = [f"condition_{number:02d}" for number in range(20)]
     conditions_of(checkpoints, held)
     _seed(checkpoints, owner, migrated_db, acts.device)
+    worked_out(acts.hub)
     timer = _timer(checkpoints, monkeypatch)
     current: dict[str, Any] = {"account": 0}
     [(act,)] = acts.desk.rows("SELECT id FROM hub.person_act WHERE person_id = %s LIMIT 1", acts.writer.id)
 
     def page() -> None:
-        assert acts.page()[0] == 200
+        assert acts.page(fresh=False)[0] == 200
 
     def one() -> None:
         assert acts.writer.browser.get(f"/v1/orgs/{acts.org}/person-acts/{act}").status_code == 200
@@ -226,7 +227,7 @@ def test_every_request_of_an_act_outside_the_kept_repositories_stays_below_100_m
         owner.execute("UPDATE hub.person_pull SET waiting = false WHERE waiting")
 
     def page() -> None:
-        assert acts.page(repo="DFXswiss/example", number=7)[0] == 200
+        assert acts.page(fresh=False, repo="DFXswiss/example", number=7)[0] == 200
 
     def ordered_read(age: str) -> None:
         number = next(orders)
@@ -399,17 +400,21 @@ def test_every_request_of_a_release_a_person_gives_stays_below_100_ms(
     def ask() -> None:
         assert release.may(current["request"])[1]["state"] == "write"
 
+    def own() -> None:
+        release.own(fresh=False)
+
     def roll_out() -> None:
         status, body = release.approve("merged_on_github", rollout=True)
         assert (status, body["merge_request"]["state"]) == (200, "merged"), body
 
     measured = {
-        "GET release-overview (open)": _measure(timer, release.own),
+        "GET release-overview (open)": _measure(timer, own),
         "POST release-approvals (merges through the person's account)": _measure(timer, order, reset),
         "POST person-act (of a release)": _measure(timer, ask, ordered),
     }
     reset()
     release.merged_on_github()
-    measured["GET release-overview (merged on GitHub)"] = _measure(timer, release.own)
+    worked_out(release.hub)
+    measured["GET release-overview (merged on GitHub)"] = _measure(timer, own)
     measured["POST release-approvals (rolls out a merge made on GitHub)"] = _measure(timer, roll_out, reset)
     _within(measured)

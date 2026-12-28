@@ -137,14 +137,14 @@ describe('an order', () => {
     const t = await taskWorld();
     const { device } = await withExecutor(t);
     t.client.on(`POST ${actsRoute(t)}`, () => ({ act: actRow(t.me.id, { passed_over: ['checks_red'] }) }));
-    const made = await orderAct(t.context, t.org, MERGE, ['checks_red'], NODE);
+    const made = await orderAct(t.context, t.org, MERGE, ['checks_red'], { node: NODE, account: 42 });
     expect(made).toMatchObject({ act: 'merge', state: 'waiting', passed_over: ['checks_red'] });
     expect(t.client.calls.map(({ method, target }) => `${method} ${target}`)).toEqual([
       `GET /v1/me/devices?purpose=person_act&org=${t.org}`,
       `POST ${actsRoute(t)}`,
     ]);
     const { request, ...body } = t.client.of(`POST ${actsRoute(t)}`)[0]!.body as { request: Envelope };
-    expect(body).toEqual({ ...MERGE, passed_over: ['checks_red'] });
+    expect(body).toEqual({ ...MERGE, passed_over: ['checks_red'], account_id: 42 });
     expect(request.header).toMatchObject({ kind: PERSON_ACT, device: device.id });
     const plain = await openRequest(device.identity.kem, request, t.me.identity.sigPublic());
     // the hub gets the act without its node ID, which only the sealed body names
