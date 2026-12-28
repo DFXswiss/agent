@@ -279,16 +279,21 @@ BOUNDED = "gh_total"
 
 def _uses(connection: psycopg.Connection[Any], statement: str, params: Any, *indexes: str) -> None:
     """The plan of `statement` names each index, every scan by one of them enters it by its first column (the scan's
-    `Index Cond`) and so walks no index whole, and it reads no table whole but `hub.gh_total`."""
+    `Index Cond`) and so walks no index whole, and it reads no table whole but `hub.gh_total`. A statement without a
+    `WHERE` has nothing to enter an index by: its scan stands directly under a `Limit`, which ends it after the first
+    rows in the index's order (the newest stored delivery, `agent_hub.deliveryledger.store.NEWEST_DELIVERY`)."""
     lines = _plan_lines(connection, statement, params)
     plan = " ".join(lines)
+    unconditional = "WHERE" not in statement
     for index in indexes:
         assert index in plan, (index, plan)
         [(first,)] = connection.execute(
             "SELECT pg_catalog.pg_get_indexdef(('hub.' || %s)::regclass, 1, true)", (index,)
         ).fetchall()
-        for line, below in zip(lines, [*lines[1:], ""], strict=True):
+        for above, line, below in zip(["", *lines[:-1]], lines, [*lines[1:], ""], strict=True):
             if re.search(rf"(using|Index Scan on) {index}\b", line):
+                if unconditional and re.match(r"\W*Limit\b", above):
+                    continue
                 assert re.search(rf"Index Cond: .*\b{first}\b", below), (index, first, plan)
     assert set(re.findall(r"Seq Scan on (\w+)", plan)) <= {BOUNDED}, plan
 
