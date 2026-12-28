@@ -446,7 +446,7 @@ class ProgramQuotaPoller:
             return False
         async with store_session(self.context.pool) as conn, conn.transaction():
             read = (item.id, item.version)
-            if "subscription_id" not in reading and await cache.login_of(conn, item.owner, KIND) != read:
+            if "subscription_id" not in reading and await cache.login_of(conn, item.owner, item.kind) != read:
                 self.line(f"program_item_dropped owner={item.owner} id={item.id}")
                 return False
             await sync.enqueue(conn, "quota", reading)
