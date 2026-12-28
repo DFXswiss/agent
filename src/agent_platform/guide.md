@@ -1354,7 +1354,12 @@ agent-platform pr auto-merge --task <task_id> --pr <owner>/<name>#<n> on   # or 
 agent-platform pr assign --task <task_id> --pr <owner>/<name>#<n> --assignee <user_id>   # or me; --as-task: the task's person again
 agent-platform wg auto-merge --wg <wg_id>              # the workgroup's switch and merge account; --on/--off, --identity <id>|--no-identity (admins)
 agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<name>   # the hub merges that person's pull requests into develop; --until, --end <id>; without options listed (admins, never a session but an admin's hosted orchestrator, ADR-1528)
+agent-platform wg hub-leads --wg <wg_id>               # whether the hub leads the workgroup's pull requests (off by default); --on/--off (admins, never a session)
 ```
+
+`wg hub-leads` answers `enabled`, and `set_by` and `set_at`, both null while nobody ever set it.
+It is a setting of the workgroup (owner order of 2026-12-28) and replaces the hub's former switch `hub_leads_pulls`: while it is on, the hub leads every open pull request of the workgroup's tasks and switches the working mode `coordinator` on for a task whose open pull request nobody leads; while it is off, as by default, the hub leads only the tasks that have that mode, as before.
+Only an admin of the organization sets it; the hub refuses everyone else and an archived workgroup with `forbidden`, and an agent that acts as a platform session with `mode_needs_instruction`.
 
 **Merge requests** (ADR-1660; only while the hub has the switch `merge_requests` on): the hub alone merges.
 While the hub has the switch `hub_self_merge` on, it merges every finished pull request of an admin into `develop` by itself and at once, and takes a finished draft out of draft first, also while a session still works on it: nobody asks for that merge, and `pr auto-merge ... off` keeps a pull request open.
