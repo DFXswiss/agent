@@ -191,7 +191,7 @@ Common to all of them today:
   A workgroup whose list was empty holds one row per repository of its proposal, and an empty set means nothing from then on.
 - **After.**
   From RA-05 on the runner asks the hub before its first request to GitHub and does not read the sealed list any more, so an older, narrower list refuses no assigned repository.
-  An older runner is refused, and the release of RA-05 waits until every device has the new one.
+  An older runner is refused, and the release of RA-05 waits until every active device (one that served a session in the last 7 days) has the new one (section 10.2 of the specification).
   RA-05 also ends the commands `repos allow` and `repos disallow` (`src/agent_platform/wgsettings.py:386-412`): they answer with an error that names `repos assign` and `repos request`, and `repos list` reads the assignments.
   The sealed list stays unchanged as the way back until RA-10 ends the field.
 - **Package.**
