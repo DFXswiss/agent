@@ -5,9 +5,9 @@
 // `GET /v1/me/step-confirmations`, `POST .../{id}/confirm {assertion}` (the proof of `freshAssertion`, as before a
 // further passkey) and `POST .../{id}/decline {}`. The agent tool's twin is `agent_platform/security.py`.
 //
-// An act of the person on GitHub (`PERSON_ACTS`, ADR-3726) shows whole (`act`), and its confirmation carries the request
-// the person's own identity signed for exactly that act (`request`): an agent only asks, and never signs it. A row of
-// that step without an act in form is left out, so nobody confirms what they do not see.
+// An act of the person on GitHub (`PERSON_ACTS`, ADR-3819) shows whole (`act`), and its confirmation carries the
+// request the person's own identity signed for exactly that act (`request`): an agent only asks, and never signs it. A
+// row of that step without an act in form is left out, so nobody confirms what they do not see.
 import type { Envelope } from '../crypto/request';
 import { type AskedAct, askedOf } from '../personacts/acts';
 import { isRecord } from '../registry';

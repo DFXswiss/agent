@@ -2,7 +2,7 @@
 // agents - a local agent or the hosted orchestrator - on a step of the person, each with the agent, the step in words,
 // its target, the decisive fields of its body (what is decided, for example whether a held message is allowed) and
 // when it expires; the person confirms one with the passkey (a fresh assertion, as before a further passkey) or
-// declines it. An act on GitHub (ADR-3726) shows whole - what, where, the head, the base and every condition passed
+// declines it. An act on GitHub (ADR-3819) shows whole - what, where, the head, the base and every condition passed
 // over -, and the confirmation seals and signs it here, because an agent never signs for the person. A calm card
 // (06-web.md section 12.3c): there are rarely more than one or two, and none shows one quiet line. It reads again while
 // it is open, so a request an agent just made appears without a reload.

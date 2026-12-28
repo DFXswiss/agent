@@ -1,5 +1,5 @@
-// An act on GitHub an agent of the person asks for, whole, before the person confirms it (ADR-3726, "The command line"):
-// what it does, in which repository, on which pull request with its head, its base and its ID at GitHub, how it merges, and every
+// An act on GitHub an agent of the person asks for, whole, before the person confirms it (ADR-3819): what it does, in
+// which repository, on which pull request with its head, its base and its ID at GitHub, how it merges, and every
 // condition it passes over. The confirmation signs exactly what stands here.
 import type { AskedAct } from '../../core/personacts/acts';
 import { useI18n } from '../i18n';

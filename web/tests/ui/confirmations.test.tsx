@@ -15,7 +15,7 @@ import { ConfirmationsSection, section } from '../../src/ui/settings/sections/co
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { appStandIn } from './app-stand-in';
 import { explained } from './explained';
-import { askedAct, HEAD } from '../core/personacts/acts-hub';
+import { askedAct, HEAD, NODE } from '../core/personacts/acts-hub';
 
 const fresh = vi.hoisted(() => ({ assertion: vi.fn(), seal: vi.fn() }));
 vi.mock('../../src/core/account/proof', () => ({ freshAssertion: fresh.assertion }));
@@ -266,14 +266,14 @@ describe('the confirmations section', () => {
       target: `/v1/orgs/${ORG}/person-acts`,
       act: askedAct(change),
     });
-    const NO_PULL = { number: null, base: null, head_sha: null, method: null, passed_over: [] };
+    const NO_PULL = { number: null, base: null, head_sha: null, method: null, node_id: null, passed_over: [] };
 
     it('shows the act whole, and seals exactly it with the confirmation', async () => {
       fresh.assertion.mockResolvedValue({ ceremony_id: 'c' });
       fresh.seal.mockResolvedValue({ ct: 'sealed' });
       const calls = mountSection({ 'GET /v1/me/step-confirmations': { confirmations: [row()], cut: false } });
       const shown = await screen.findByTestId('confirmations.act');
-      for (const words of ['Merge', 'dfxswiss/example', '41', 'develop', HEAD, 'Squash and merge'])
+      for (const words of ['Merge', 'dfxswiss/example', '41', 'develop', HEAD, NODE, 'Squash and merge'])
         expect(shown).toHaveTextContent(words);
       expect(within(shown).getAllByTestId('confirmations.act.conditions.item')).toHaveLength(1);
       await act(async () => {
@@ -287,7 +287,8 @@ describe('the confirmations section', () => {
         head_sha: HEAD,
         method: 'squash',
       };
-      expect(fresh.seal).toHaveBeenCalledWith(expect.anything(), { org: ORG }, order);
+      const beside = expect.objectContaining({ node: NODE });
+      expect(fresh.seal).toHaveBeenCalledWith(expect.anything(), { org: ORG }, order, beside);
       expect(calls).toContainEqual([
         'POST',
         `/v1/me/step-confirmations/${KNOWN.confirmation_id}/confirm`,

@@ -12,7 +12,7 @@ import {
   loadConfirmations,
   parseConfirmations,
 } from '../../../src/core/account/stepConfirmations';
-import { askedAct, HEAD } from '../personacts/acts-hub';
+import { askedAct, HEAD, NODE } from '../personacts/acts-hub';
 
 const fresh = vi.hoisted(() => ({ assertion: vi.fn() }));
 vi.mock('../../../src/core/account/proof', () => ({ freshAssertion: fresh.assertion }));
@@ -89,7 +89,7 @@ describe('the open confirmations', () => {
   it('reads the act on GitHub whole, and leaves out a row that shows none', () => {
     const acts = { ...ROW, method: 'POST', route: '/v1/orgs/{org}/person-acts' };
     const [row] = parseConfirmations({ confirmations: [{ ...acts, act: askedAct() }] });
-    expect(row?.act).toMatchObject({ order: { act: 'merge', head_sha: HEAD }, over: ['draft'] });
+    expect(row?.act).toMatchObject({ order: { act: 'merge', head_sha: HEAD }, over: ['draft'], node: NODE });
     const broken = [acts, { ...acts, act: null }, { ...acts, act: askedAct({ head_sha: 'x' }) }];
     expect(parseConfirmations({ confirmations: broken })).toEqual([]);
   });

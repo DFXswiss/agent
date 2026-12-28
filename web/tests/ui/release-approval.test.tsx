@@ -17,6 +17,7 @@ import { createI18n } from '../../src/core/i18n';
 import { enrollApprovalKey } from '../../src/core/release/approvalKeys';
 import { HubError } from '../../src/core/net/signedFetch';
 import { chooseApprovalKey } from '../../src/core/store/slices/approvalKey';
+import { PROOF_MS } from '../../src/core/personacts/acts';
 import { setConfig } from '../../src/core/store/slices/config';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { I18nProvider } from '../../src/ui/i18n';
@@ -28,7 +29,7 @@ import { limited, releaseOverview, TargetsHub } from '../core/deploy/targets-hub
 import { approvalAuthenticator, device, NOW, proposal, releaseText, requestIdOf } from '../core/deploy/world';
 import { actor, T0 } from '../core/log/world';
 import { keysAnswer } from '../core/release/key-pages';
-import { withExecutor } from '../core/personacts/acts-hub';
+import { NODE, withExecutor, withProof } from '../core/personacts/acts-hub';
 import { sessionRow, taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 
@@ -1959,6 +1960,7 @@ describe("the person's own act (ADR-3726)", () => {
     refusal: null,
     conditions: ['checks_unread', 'draft', 'failed: platform / unit'],
     right,
+    node_id: NODE as string | null,
     ...change,
   });
   const ROLLOUT = own({ act: 'rollout', conditions: ['merged_on_github'] });
@@ -2136,6 +2138,25 @@ describe("the person's own act (ADR-3726)", () => {
     await waitFor(() => expect(screen.getByTestId('release.approve.state')).toHaveTextContent('the target deploys it'));
     expect(made.bodies[0]!.act).toEqual({ passed_over: ['merged_on_github'], request: null });
     expect(made.t.client.of('GET /v1/me/devices')).toHaveLength(0);
+  });
+
+  it('asks GitHub whose account it is before the rollout of a person without a grant', async () => {
+    const unproven = own({ act: 'rollout', refusal: 'account_unconfirmed', conditions: ['merged_on_github'] });
+    const made = await ready({ lock: 'not_open', own: unproven }, { grant: false });
+    made.pull({ state: 'merged' });
+    const { device } = await withExecutor(made.t);
+    const taken = withProof(made.t, device, true);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      inApp(made.t, made.auth.credentials, null, [], '/', [], [place(made)]);
+      await waitFor(() => expect(taken).toEqual(['credential.check']));
+      expect(screen.queryByTestId('release.approve.open')).toBeNull();
+      made.hub.overview = () => releaseOverview({ lock: 'not_open', own: ROLLOUT });
+      await act(async () => vi.advanceTimersByTimeAsync(PROOF_MS + 1));
+      expect(await screen.findByTestId('release.approve.open')).toHaveTextContent('roll it out');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('rolls it out also after a merge of the hub that ended without merging', async () => {
