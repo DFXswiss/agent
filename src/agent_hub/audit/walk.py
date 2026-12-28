@@ -33,6 +33,11 @@ task or session whose workgroup the member reads is the exception: a refused req
 without its workgroup. There the cursor is the oldest row the page passed that the member reads (`_readable_low`, or the
 last one on the page), and without one the page takes a step by the runs of readable rows instead. A task the member
 cannot read is answered by those runs alone, like an unknown one.
+
+**Admins.** An admin reads every row of the organization and none of another one, which a workgroup, a task, a session,
+an actor or a person may have as well. Such a run is taken only when the organization knows what it is made of
+(`_known`), so a foreign one is answered like an unknown one, by the organization's rows. The cursor is always made of
+the organization's next row below the place reached (`next_statement`), never of a row of another organization.
 """
 
 from __future__ import annotations
@@ -160,12 +165,13 @@ def occurring_statement(kind: Kind, keys: Sequence[UUID], action: str) -> tuple[
     )
 
 
-def _scope(asked: Asked) -> tuple[Kind, Kind, list[UUID] | None, Run]:
+def _scope(asked: Asked, reach: frozenset[str]) -> tuple[Kind, Kind, list[UUID] | None, Run]:
     """Where every row of the page lies: the kinds of its ranges, whole and by action, their keys (the organization or
-    workgroups; None: no such run) and a member's own actions where they are to be merged with them."""
+    workgroups; None: no such run) and a member's own actions where they are to be merged with them. `reach` as for
+    `runs_of`."""
     wg = asked.filters.get("wg")
     if asked.reader is None:
-        return (ORG, ORG_ACTION, [asked.org], ()) if wg is None else (WG, WG_ACTION, [wg], ())
+        return (WG, WG_ACTION, [wg], ()) if wg is not None and "wg" in reach else (ORG, ORG_ACTION, [asked.org], ())
     (member, readable), actor = asked.reader, asked.filters.get("actor")
     if actor == member:  # every row is an own action (`runs_of`)
         return WG, WG_ACTION, [wg] if wg in readable else None, ()
@@ -177,13 +183,15 @@ def _scope(asked: Asked) -> tuple[Kind, Kind, list[UUID] | None, Run]:
 def runs_of(asked: Asked, occurring: Ranges | None = None, reach: frozenset[str] = frozenset()) -> list[Run]:
     """The runs of a page (module docstring), each complete by itself; one without a range says that no row fits.
     `occurring`: the ranges by action of the filter `action` (`occurring_statement`), None without that filter.
-    `reach`: the filters `task` and `session` whose workgroup the member reads (`_reach`); an admin reads all."""
+    `reach`: of a member the filters `task` and `session` whose workgroup the member reads (`_reach`), of an admin the
+    filters that name something of the organization (`_known`)."""
     narrow = {"task": TASK, "session": SESSION, "actor": ACTOR, "on_behalf_of": PERSON}
-    if asked.reader is not None:
-        named = reach if asked.filters.get("actor") != asked.reader[0] else reach | {"actor"}
-        narrow = {name: kind for name, kind in narrow.items() if name in named}
-    runs: list[Run] = [((kind, asked.filters[name], ""),) for name, kind in narrow.items() if name in asked.filters]
-    whole, by_action, keys, own = _scope(asked)
+    own_actions = asked.reader is not None and asked.filters.get("actor") == asked.reader[0]
+    named = reach | {"actor"} if own_actions else reach
+    runs: list[Run] = [
+        ((kind, asked.filters[name], ""),) for name, kind in narrow.items() if name in named and name in asked.filters
+    ]
+    whole, by_action, keys, own = _scope(asked, reach)
     if keys is None:
         return runs
     runs.append((*own, *((whole, key, "") for key in keys)))
@@ -366,6 +374,37 @@ def _reach(connection: Connection, asked: Asked) -> frozenset[str]:
     return frozenset(found)
 
 
+_MEMBER = "SELECT 1 FROM hub.org_member WHERE org_id = %(org)s AND principal_id = "
+_KNOWN = {
+    "wg": "SELECT 1 FROM hub.wg WHERE id = %(wg)s AND org_id = %(org)s",
+    "task": "SELECT 1 FROM hub.task WHERE id = %(task)s AND org_id = %(org)s",
+    "session": "SELECT 1 FROM hub.session WHERE id = %(session)s AND org_id = %(org)s",
+    "actor": f"{_MEMBER}%(actor)s UNION ALL SELECT 1 FROM hub.session WHERE id = %(actor)s AND org_id = %(org)s",
+    "on_behalf_of": f"{_MEMBER}%(on_behalf_of)s",
+}
+"""Per filter the rows that say its value is one of the organization, a former member included; each a primary key."""
+
+
+def _known(connection: Connection, asked: Asked) -> frozenset[str]:
+    """The filters of an admin's page that name something of the organization."""
+    names = [name for name in _KNOWN if name in asked.filters]
+    if not names:
+        return frozenset()
+    statement = "SELECT " + ", ".join(f"EXISTS ({_KNOWN[name]})" for name in names)
+    known = connection.execute(statement, {**asked.filters, "org": asked.org}).fetchall()[0]
+    return frozenset(name for name, one in zip(names, known, strict=True) if one)
+
+
+def next_statement(asked: Asked, low: int) -> tuple[str, dict[str, Any]]:
+    """The statement that finds the organization's newest row below `low`, and its parameters: one entry of `audit_org`,
+    the only index that yields its order (`scan_statement`)."""
+    return (
+        "SELECT seq FROM hub.audit WHERE org_id >= %(org)s AND org_id <= %(org)s AND seq < %(low)s::bigint"
+        " ORDER BY org_id, seq DESC LIMIT 1",
+        {"org": asked.org, "low": low},
+    )
+
+
 def low_statement(asked: Asked, reach: frozenset[str], low: int, at: int) -> tuple[str, dict[str, Any]]:
     """The statement that finds the oldest row from `low` to below `at` in a workgroup the member reads, of the task or
     session of `reach`, among its oldest `ROWS` from `low` on, and its parameters. Its order is one only the index of
@@ -391,18 +430,22 @@ def page(connection: Connection, asked: Asked, *, at: int, limit: int, columns: 
     begins with `seq`."""
     begun = clock()
     with connection.transaction():
-        reach = frozenset[str]() if asked.reader is None else _reach(connection, asked)
+        reach = _known(connection, asked) if asked.reader is None else _reach(connection, asked)
         connection.execute(PINNED)
         occurring: Ranges | None = None
         if "action" in asked.filters:
-            _whole, by_action, keys, _own = _scope(asked)
+            _whole, by_action, keys, _own = _scope(asked, reach)
             statement = occurring_statement(by_action, keys or [], asked.filters["action"])
             named = connection.execute(*statement).fetchall()
             occurring = [(key, action) for _newest, key, action in named if key is not None]
             at = min(at, named[0][0] + 1)  # a newer row may have an action these do not name
         runs = runs_of(asked, occurring, reach)
         found = _walk(connection, asked, runs, at, limit=limit, columns=columns, until=begun + PAGE_SECONDS)
-        if reach and found.reached is not None:
+        if asked.reader is None and found.reached is not None:
+            # no row of the organization lies between the place reached and its next row, where the next page begins
+            below = connection.execute(*next_statement(asked, found.reached)).fetchone()
+            found = Page(found.records, None if below is None else int(below[0]) + 1)
+        elif reach and found.reached is not None:
             low = _readable_low(connection, asked, reach, found.reached, at)
             passed = [int(record[0]) for record in found.records[-1:]] + ([] if low is None else [low])
             if passed:  # the oldest row found is one: an own action, which may name no workgroup, is not in `low`

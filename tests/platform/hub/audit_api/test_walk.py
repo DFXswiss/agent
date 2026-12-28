@@ -156,7 +156,8 @@ def narrow(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.usefixtures("narrow")
 def test_every_combination_answers_what_the_whole_table_holds(watch: Watch, owner: psycopg.Connection[Any]) -> None:
     """Each filter value alone and in every window, and random combinations: the pages together hold exactly the rows,
-    each once and in order, and a member's cursor names a row the member may read."""
+    each once and in order, a member's cursor names a row the member may read, and an admin's one of the organization
+    (the row itself or the place directly above it)."""
     scene = Scene(watch, owner)
     filters, windows = scene.filters(), scene.windows()
     cases: list[tuple[dict[str, Any], Window]] = [({}, window) for window in windows]
@@ -173,7 +174,9 @@ def test_every_combination_answers_what_the_whole_table_holds(watch: Watch, owne
             found, cursors = walked(scene, user, asked, window, limit)
             assert found == scene.expected(table, reader, asked, window), (asked, window, reader)
             short += len(cursors) > len(found) // limit
-            if reader is not None:
+            if reader is None:
+                assert _of_the_organization(scene, table, cursors), (asked, window)
+            else:
                 readable = scene.expected(table, reader, {}, Window())
                 own = [row[0] for row in table if row[2] == UUID(reader)]  # own rows elsewhere tell nothing new
                 assert set(cursors) <= {*readable, *own, *_spread(scene, table)}, (asked, window)
@@ -242,6 +245,50 @@ def _spread(scene: Scene, table: list[tuple[Any, ...]]) -> set[int]:
     tells nothing, since every move writes one."""
     shown = UUID(scene.watch.mine.default_wg)
     return {row[0] for row in table if row[3] == "task.rank" and row[9] == "spread" and row[5] == shown}
+
+
+def _of_the_organization(scene: Scene, table: list[tuple[Any, ...]], cursors: list[int]) -> bool:
+    """Whether each cursor is a row of the organization or the place directly above one."""
+    own = {row[0] for row in table if row[4] == UUID(scene.watch.mine.id)}
+    return all(cursor in own or cursor - 1 in own for cursor in cursors)
+
+
+@pytest.mark.usefixtures("narrow")
+def test_rows_of_another_organization_show_in_no_cursor_of_an_admin(
+    watch: Watch, owner: psycopg.Connection[Any]
+) -> None:
+    """A workgroup, a task, a session, an actor and a person of another organization with many rows there answer page by
+    page as an unknown one, with an action and without. A member of both organizations has rows in both: the cursors
+    name the asking organization's alone."""
+    scene = Scene(watch, owner)
+    task, session = watch.session(watch.own, watch.other.default_wg, watch.other)
+    actor, person = new_id(), new_id()
+    where = (watch.other.id, watch.other.default_wg, task, session, person, "{}")
+    rows = [
+        (BASE + 2000 + 3 * n, scene.now, watch.member.id if n % 2 else actor, "user", "task.close", *where)
+        for n in range(600)
+    ]
+    with owner.cursor() as cursor:
+        cursor.executemany(SEED, rows)
+    table = owner.execute(READ).fetchall()
+    foreign = {
+        "wg": watch.other.default_wg,
+        "task": task,
+        "session": session,
+        "actor": actor,
+        "on_behalf_of": person,
+    }
+    for name, value in foreign.items():
+        for more in ({}, {"action": "task.close"}):
+            found = walked(scene, watch.admin.id, {name: UUID(value), **more}, Window(), 30)
+            assert found[0] == []
+            assert found == walked(scene, watch.admin.id, {name: UUID(new_id()), **more}, Window(), 30), (name, more)
+            assert _of_the_organization(scene, table, found[1]), (name, more)
+    asked = {"actor": UUID(watch.member.id)}
+    seqs, cursors = walked(scene, watch.admin.id, asked, Window(), 30)
+    assert seqs == scene.expected(table, None, asked, Window())
+    assert cursors
+    assert _of_the_organization(scene, table, cursors)
 
 
 @pytest.mark.usefixtures("narrow")
@@ -373,7 +420,8 @@ def test_every_statement_reads_its_index_and_no_more_than_its_bound(
                 assert {name for name, _read in found} <= {index, "audit_pkey"}, (analyzed, mode, found)
                 assert sum(read for _name, read in found) <= 3, (analyzed, mode, found)
                 for at in (SEQ_MAX, BASE + 20_000):
-                    statement = walk.scan_statement(asked, walk.runs_of(asked, ranges), at, walk.ENTRIES)
+                    runs = walk.runs_of(asked, ranges, frozenset(asked.filters))
+                    statement = walk.scan_statement(asked, runs, at, walk.ENTRIES)
                     for index, read in explained(walk.PINNED, statement, mode):
                         assert read <= walk.ENTRIES, (analyzed, mode, index, read)
                         named.add(index)
@@ -382,6 +430,8 @@ def test_every_statement_reads_its_index_and_no_more_than_its_bound(
                 lowest = walk.low_statement(by_reader, frozenset({reached}), BASE + 20_000, BASE + 40_000)
                 lows = explained(walk.PINNED, lowest, mode)
                 assert lows == [(own_index, walk.ROWS)], (analyzed, mode, lows)
+            below = explained(walk.PINNED, walk.next_statement(by_org, SEQ_MAX), mode)
+            assert below == [("audit_org", 1)], (analyzed, mode, below)
             jumped = explained(walk.PINNED, walk.jump_statement(by_org, SEQ_MAX), mode)
             assert {index for index, _read in jumped} == {"audit_org_day"}, (analyzed, mode, jumped)
             assert sum(read for _index, read in jumped) <= 2 * walk.EDGE, (analyzed, mode, jumped)
