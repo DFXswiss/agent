@@ -402,10 +402,17 @@ function NextActor({ item, person }: { readonly item: OpenAllPull; readonly pers
   );
 }
 
-/** What happens next on the pull request, as the hub derives it (ADR-3368): the kind of its state, the step, who has it,
- *  since when and until when. A time the hub does not know is not shown. */
-function Work({ work }: { readonly work: OpenWork }) {
+/** What happens next on the pull request, as the hub stored it (ADR-3368): the kind of its state, the step, who has it,
+ *  since when and until when. A time the hub does not know is not shown; without an answer yet the row says so. */
+function Work({ work }: { readonly work: OpenWork | null }) {
   const { t } = useI18n();
+  if (work === null) {
+    return (
+      <span className="text-xs text-gray-600" data-testid="pulls.every.work.none">
+        {t('pulls.every.work.none')}
+      </span>
+    );
+  }
   const { by } = work;
   return (
     <span className="flex min-w-0 flex-col gap-1 text-xs text-gray-600" data-testid="pulls.every.work">

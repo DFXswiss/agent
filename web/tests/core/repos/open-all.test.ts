@@ -68,6 +68,7 @@ describe('the answer of the hub', () => {
             person_id: null,
             work: { kind: 'hidden', step: null, unknown: null, by: null, since: null, until: null, overdue: false },
           },
+          { ...ROW, work: null },
         ],
         more: true,
         next: ROW.id,
@@ -100,6 +101,7 @@ describe('the answer of the hub', () => {
     });
     expect(page.pulls[1]!.task).toBeNull();
     expect(page.pulls[1]!.work).toMatchObject({ kind: 'hidden', step: null, by: null });
+    expect(page.pulls[2]!.work).toBeNull();
     await loadOpenAll(t.context, t.org, { kind: 'feature' }, null);
     expect(targets[1]).toBe(`/v1/orgs/${t.org}/pulls/open-all`);
     // a preview asks for its rows only

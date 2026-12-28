@@ -10,7 +10,8 @@ Measured, `ROUNDS` times each: every page of the feature list in each of the fou
 the release list, the short pages of 10 rows of a preview, each state, each age of the page's age filter (`24h`, `3d`,
 `7d`) alone and with each person and `none`, each person and `none`, and each repository - every single request through
 the hub app as a member's signed request, from the client's call to its answer. Every request and every statement of the
-route the hub records (`agent_hub.http.timing`) must hold the bound - no percentile and no second round (ADR-1191
+route the hub records (`agent_hub.http.timing`) must hold the bound, and so must every statement of a pass of the job
+that stores the field `work` (`agent_hub.coordinator.nextstore`), every answer of which changed - no percentile and no second round (ADR-1191
 section 2). The test prints the figures a pull request names: the requests, the slowest request at the client and at the
 hub, and the slowest statement with its text. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests
 marked `timing`")."""
@@ -26,6 +27,7 @@ import psycopg
 import pytest
 
 from agent_hub import features
+from agent_hub.coordinator import nextstore
 from agent_hub.crypto.encoding import format_time
 from agent_hub.http import limits, timing
 from agent_hub.pulls import every
@@ -117,13 +119,15 @@ SELECT {TASK}, 'coordinator', 1, 'on', %(writer)s, 'web', %(now)s, jsonb_build_o
   %(at)s::text, 'session_id', {MAIN_TEXT}), 'others', (SELECT jsonb_object_agg('example-org/old#' || n,
   jsonb_build_object('step', 'closed', 'repo', 'example-org/old', 'number', n, 'carry', repeat(md5(n::text), 60)))
   FROM generate_series(1, 20) n)) FROM {OWNED};
+INSERT INTO hub.wg_hub_leads (wg_id, org_id, enabled, set_by, set_at)
+VALUES (%(wg)s, %(org)s, true, %(admin)s, %(now)s);
 INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion, github_id,
   completed_at, read_at)
 SELECT {V7}, %(org)s, r.id, repeat('b', 40), 'check_run', 'CI', 'check-' || n, 'completed', 'success', n, %(now)s,
   %(now)s
 FROM hub.core_repo r CROSS JOIN generate_series(1, {CHECKS}) n WHERE r.org_id = %(org)s;
 """
-"""The work the field `work` reads (ADR-3368): seven in eight open pull requests have a task of their own that leads
+"""The work the job of the field `work` reads (ADR-3368): seven in eight open pull requests have a task of their own that leads
 them, with a kept state of 20 further pull requests, links to 40 ended ones, a main session, 10 subagents with 20 state
 changes each and 200 operations, one of which ended in each of the last minutes, so nearly each row of a page is another
 task. Every second main session and one subagent of most tasks run. Every second task has a delivered fix job, which the
@@ -172,6 +176,7 @@ SEEDED = (
     "hub.session_transition",
     "hub.operation",
     "hub.task_mode",
+    "hub.wg_hub_leads",
 )
 ANALYZE = "ANALYZE " + ", ".join(SEEDED)
 """The tables `SEED`, `LED` and `SOURCES` fill, quieted before the first timed call (`tests/platform/hub/quiet.py`,
@@ -199,9 +204,17 @@ def seed(desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, r
     for statement in (SEED + LED + SOURCES[records] + ";" + ANALYZE).split(";"):
         if statement.strip():
             owner.execute(statement, params)
-    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+    assert stored(desk) == REPOS * OPEN
+    owner.execute("ANALYZE hub.core_pull_next")
+    quiet(migrated_db, *SEEDED, "hub.core_pull_next")  # the seed's checkpoints and autovacuum before the first timed call
     assert scene.admin.browser.put(f"/v1/orgs/{scene.org}/pull-overview", json={"repos": SETTING}).status_code == 200
     return people
+
+
+def stored(desk: Desk) -> int:
+    """One pass of the job that stores the field `work`, its statements under its own name as in the hub."""
+    pass_ = timing.owned("job", nextstore.JOB.name, nextstore.run_job)
+    return pass_(desk.hub.app.state.hub)
 
 
 def by_age(measured: list[tuple[dict[str, str], list[float]]]) -> str:
@@ -291,9 +304,12 @@ def test_every_request_of_every_open_pull_request_stays_below_100_ms(
     monkeypatch.setattr(timing, "TIMINGS", figures)
     measured = [(query, pages(query)[2]) for _ in range(ROUNDS) for query in queries]
     took = [ms for _query, times in measured for ms in times]
+    owner.execute("UPDATE hub.core_pull_next SET work = '{}'")
+    assert stored(desk) == REPOS * OPEN
     snapshot = figures.snapshot()
     statements = [kept for kept in snapshot.statements if kept.owner == ROUTE]
     longest = max(statements, key=lambda kept: kept.largest)
+    passed = [kept for kept in snapshot.statements if kept.owner == f"job {nextstore.JOB.name}"]
     hub = max(route.largest for route in snapshot.routes if f"{route.method} {route.route}" == ROUTE)
     # the figures of the pull request's text and the hub call inventory
     print(
@@ -306,6 +322,13 @@ def test_every_request_of_every_open_pull_request_stays_below_100_ms(
     print(f"median {sorted(took)[len(took) // 2]:.1f} ms at the client; the slowest of each statement:")
     for kept in sorted(statements, key=lambda kept: kept.largest, reverse=True)[:12]:
         print(f"  {kept.largest * 1000:5.1f} ms of {kept.count}: {kept.shape.text!r}")
+    slowest = max(passed, key=lambda kept: kept.largest)
+    print(
+        f"job {nextstore.JOB.name}: {sum(kept.count for kept in passed)} statements of a pass over {REPOS * OPEN} pull"
+        f" requests, {sum(kept.seconds for kept in passed) * 1000:.1f} ms in the database, the longest"
+        f" {slowest.largest * 1000:.1f} ms ({slowest.shape.text!r})"
+    )
+    assert slowest.largest * 1000 <= BOUND_MS, f"a statement over {BOUND_MS} ms: {slowest}"
     assert snapshot.failures == 0
     assert max(took) <= BOUND_MS, f"a request took {max(took):.1f} ms ({sorted(took)[-10:]})"
     assert hub * 1000 <= BOUND_MS, f"a request took {hub * 1000:.1f} ms at the hub"

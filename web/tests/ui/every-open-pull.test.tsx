@@ -224,6 +224,7 @@ describe('every open pull request on the one page', () => {
       work('idle', 'fix_review', { since: earlier, until: later }),
       work('idle', 'unknown', { unknown: 'fork_head' }),
       work('hidden', null),
+      null,
     ];
     serve(t, (query) =>
       query.get('kind') === 'release'
@@ -267,6 +268,8 @@ describe('every open pull request on the one page', () => {
     expect(within(unknown).getByTestId('pulls.every.work.step')).toHaveTextContent('does not know: fork_head');
     expect(within(hidden).getByTestId('pulls.every.work.kind')).toHaveTextContent('Work of another workgroup');
     expect(within(hidden).queryByTestId('pulls.every.work.step')).toBeNull();
+    const unanswered = within(feature).getAllByTestId('pulls.every.row')[works.length - 1]!;
+    expect(within(unanswered).getByTestId('pulls.every.work.none')).toHaveTextContent('has not worked out the next step');
   });
 
   it('has a text for every step and actor in every language', async () => {

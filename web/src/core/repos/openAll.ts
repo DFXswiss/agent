@@ -111,7 +111,7 @@ export const NO_TASK = 'none';
 /** The rows of one page of the hub (`agent_hub.pulls.every.OPEN_ALL_MAX`). */
 export const OPEN_ALL_PAGE = 50;
 
-/** What happens next on a pull request, as the hub derives it (ADR-3368). A time the hub does not know is null. */
+/** What happens next on a pull request, as the hub worked it out and stored it (ADR-3368). A time the hub does not know is null. */
 export interface OpenWork {
   readonly kind: WorkKind;
   /** Null only for `hidden`. */
@@ -149,7 +149,8 @@ export interface OpenAllPull {
   readonly taskHidden: boolean;
   readonly personId: string | null;
   readonly next: NextActor;
-  readonly work: OpenWork;
+  /** Null until the hub worked it out for the first time. */
+  readonly work: OpenWork | null;
 }
 
 /** The filters and the order of one list ('' or absent: none). */
@@ -195,7 +196,8 @@ function actor(value: unknown): OpenWork['by'] {
   return { kind: value.kind, id: value.id };
 }
 
-function work(value: unknown): OpenWork {
+function work(value: unknown): OpenWork | null {
+  if (value === null) return null;
   if (
     !isRecord(value) ||
     !oneOf(WORK_KINDS, value.kind) ||

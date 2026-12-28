@@ -30,7 +30,9 @@ synchronizer stored (`hub.core_pull`, ADR-1137, KONZEPT E-93) and what the hub r
   `person` (the responsible person, `person_id`) or, without a responsible task the caller reads, `author` - also for a
   `waiting` pull request without any check;
 - `work`, what happens next on it: the kind of its state, the next step, who has it, since when and until when
-  (`agent_hub.coordinator.nextstep`, ADR-3368), read for the rows of the page by statements of their own.
+  (`agent_hub.coordinator.nextstep`, ADR-3368), as the job `coordinator.next_steps` stored it in `hub.core_pull_next`:
+  the full answer for a caller who reads the workgroups it names, else the one without them; null until that job
+  stored one.
 
 The answer's `total` counts every row of the list with the same filters, in the same statement as the page, so the
 figure and the list agree; `uncounted` names the repositories of the setting without a current read, whose pull
@@ -228,7 +230,9 @@ def _statement(
         + _SHOWN["review2_result"]
         + ", 'review2_on_head', "
         + _SHOWN["review2_on_head"]
-        + ", 'task_id', t.id, 'task_number', t.number, 'task_wg', tp.wg_id,"
+        + ", 'work', (SELECT CASE WHEN n.wgs <@ %(readable)s::uuid[] THEN n.work ELSE n.outside END"
+        " FROM hub.core_pull_next n WHERE n.pull_id = p.id),"
+        " 'task_id', t.id, 'task_number', t.number, 'task_wg', tp.wg_id,"
         " 'person', tp.person) AS j"
         " FROM page o JOIN hub.core_pull p ON p.id = o.id"
         " CROSS JOIN LATERAL (SELECT o.review1_hidden, o.review2_hidden) h JOIN entries e ON e.repo_id = p.repo_id"
@@ -314,6 +318,7 @@ def _row(item: Mapping[str, Any], wgs: frozenset[str]) -> dict[str, Any]:
         "task_hidden": item["task_id"] is not None and not visible,
         "person_id": person,
         "next": _next(state, bool(item["release"]), person, running=_running(item)),
+        "work": item["work"],
     }
 
 
@@ -341,6 +346,7 @@ def open_all(
         "limit": size + 1,
         "name": found.repo,
         "after": found.after,
+        "readable": wgs,
         **review_source.params(records),
     }
     if found.state is not None:
@@ -372,12 +378,6 @@ def open_all(
         raise HubError("not_found")
     readable = frozenset(str(wg) for wg in wgs)
     page = [_row(item, readable) for item in items[:size]]
-    from agent_hub.coordinator import nextstep  # noqa: PLC0415 - the coordinator reads the pulls area
-
-    if not filtered:
-        connection.execute(overview.NO_JIT)  # the statements of `nextstep` probe per task: never compiled (V47)
-    work = nextstep.read(connection, {pull["id"]: pull["state"] == "ready" for pull in page}, readable, now)
-    page = [{**pull, "work": work[pull["id"]]} for pull in page]
     more = len(items) > size
     return {
         "total": int(total),

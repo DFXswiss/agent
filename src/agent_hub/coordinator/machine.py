@@ -1640,6 +1640,13 @@ def again_at(began: datetime, rested: int, ends: Iterable[datetime | None], held
     return min(idle if held is None else max(idle, held), began + CHECKS_WAIT)
 
 
+def review_again_at(began: datetime, quiet: datetime | None) -> datetime:
+    """Until when a delivered review job nobody works on is left alone, before it is ordered again (`_run_ended`):
+    `REVIEW_IDLE` after the later of its delivery `began` and the newest end `quiet` of the task's work, at the latest
+    `REVIEW_WAIT` after the delivery."""
+    return min(max(began, quiet or began) + REVIEW_IDLE, began + REVIEW_WAIT)
+
+
 def _idle(facts: Facts, state: State, order: Order, now: datetime) -> bool:
     """Nobody works on the delivered job `order`: the session's turn ended, no subagent, operation or check run of the
     pull request runs, and the bound passed since the job's delivery and since the newest end of a turn or a check run.
@@ -2105,8 +2112,7 @@ def _run_ended(facts: Facts, began: datetime, now: datetime) -> bool:
     platform wakes the session when it ends, and `REVIEW_WAIT` still bounds the wait."""
     if not facts.helpers_read or facts.helper_busy_since is not None or facts.operating:
         return False
-    quiet = began if facts.helper_quiet_since is None else max(began, facts.helper_quiet_since)
-    return now - quiet > REVIEW_IDLE
+    return now > review_again_at(began, facts.helper_quiet_since)
 
 
 def _review_running(facts: Facts, state: State, now: datetime) -> bool:

@@ -435,6 +435,7 @@
   "every.next.ci": "Nobody: the checks run",
   "every.next.release": "Into staging an agent, into main a person",
   "every.next.person": "The responsible person",
+  "every.work.none": "The hub has not worked out the next step yet",
   "every.work.kind.running": "Running",
   "every.work.kind.ordered": "Ordered",
   "every.work.kind.waiting": "Waiting for an event",

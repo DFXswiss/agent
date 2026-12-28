@@ -10,9 +10,11 @@ import json
 from datetime import timedelta
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_hub import features
+from agent_hub.coordinator import nextstore
 from agent_hub.crypto.encoding import format_time
 from agent_hub.features import Switches
 from agent_hub.pulls import every
@@ -331,12 +333,21 @@ def work_world(desk: Desk, seed: Seed) -> dict[str, str]:
         "core_pull_decision",
         {**decision, "number": 6, "verdict": "person", "assessed_at": earlier, "source_changed_at": earlier},
     )
+    leads = {"wg_id": desk.scene.wg, "org_id": seed.org, "enabled": True, "set_by": writer, "set_at": now}
+    seed.insert("wg_hub_leads", leads)
     put(desk, ["example-org/app"])
     return {"app": app, "led": led, "plain": plain, "main": main}
 
 
-def works(desk: Desk, actor: Any = None) -> dict[int, Json]:
-    """The field `work` of every row by its number."""
+def store(desk: Desk) -> int:
+    """One pass of the job `coordinator.next_steps`; the number of answers that changed."""
+    return nextstore.run_job(desk.hub.app.state.hub)
+
+
+def works(desk: Desk, actor: Any = None, *, stored: bool = True) -> dict[int, Json]:
+    """The field `work` of every row by its number, after a pass of the job that stores it (`stored`)."""
+    if stored:
+        store(desk)
     return {item["number"]: item["work"] for item in read(desk, actor=actor)["pulls"]}
 
 
@@ -364,6 +375,78 @@ def test_the_next_step_of_every_open_pull_request(desk: Desk, seed: Seed) -> Non
     assert (found[4]["kind"], found[4]["step"]) == ("idle", "not_led")
     assert (found[6]["kind"], found[6]["step"]) == ("idle", "no_task")
     assert (found[7]["kind"], found[7]["step"], found[7]["by"]) == ("owner", "merge", {"kind": "owner", "id": None})
+
+
+def test_the_page_shows_what_the_job_stored_and_works_out_nothing(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KONZEPT E-101: the row says so while the hub has no answer yet, shows the stored one, and follows a change only
+    with the next pass. Red before: the request worked the field out itself. Only a changed answer is written, and the
+    browsers are told of it."""
+    world = work_world(desk, seed)
+    told: list[Any] = []
+    monkeypatch.setattr(nextstore.frames, "send", lambda orgs: told.extend(orgs))
+    assert set(works(desk, stored=False).values()) == {None}
+    assert store(desk) == 8
+    assert {str(org) for org in told} == {seed.org}
+    before = works(desk, stored=False)
+    assert (before[3]["kind"], before[4]["step"], before[5]["kind"]) == ("running", "not_led", "hidden")
+    times = desk.fleet.rows("SELECT max(changed_at) FROM hub.core_pull_next")
+    desk.hub.clock.advance(10)
+    told.clear()
+    assert (store(desk), told) == (0, [])
+    assert desk.fleet.rows("SELECT max(changed_at) FROM hub.core_pull_next") == times
+    desk.fleet.rows("UPDATE hub.session SET state = 'working' WHERE task_id = %s RETURNING id", world["plain"])
+    assert works(desk, stored=False) == before
+    assert store(desk) == 1
+    assert works(desk, stored=False)[4]["kind"] == "running"
+
+
+def test_a_pull_request_that_cannot_be_worked_out_holds_back_no_other(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    work_world(desk, seed)
+    [(broken,)] = desk.fleet.rows("SELECT id FROM hub.core_pull WHERE number = 2")
+    real = nextstore.nextstep.read
+
+    def read_but_one(connection: Any, pulls: Any, now: Any) -> Any:
+        if broken in pulls:
+            raise ValueError("invented")
+        return real(connection, pulls, now)
+
+    monkeypatch.setattr(nextstore.nextstep, "read", read_but_one)
+    assert store(desk) == 7
+    found = works(desk, stored=False)
+    assert [number for number, work in found.items() if work is None] == [2]
+    assert f"coordinator.next_steps failed for 1 pull requests from {broken} on" in caplog.text
+
+    def lost(*_args: Any) -> Any:
+        raise psycopg.OperationalError("invented")
+
+    # without the database a pass ends at its first page: the next one tries again
+    monkeypatch.setattr(nextstore.nextstep, "read", lost)
+    with pytest.raises(psycopg.OperationalError):
+        store(desk)
+
+
+def test_a_merge_of_a_hidden_workgroup_is_hidden_and_the_owners_merge_is_not(desk: Desk, seed: Seed) -> None:
+    """The answer for a caller who does not read a workgroup of the full one: no word of its merge request, but a merge
+    that lies with the owner is shown to everybody."""
+    now = seed.now
+    work_world(desk, seed)
+    [(hidden,)] = desk.fleet.rows(
+        "SELECT t.wg_id FROM hub.core_pull_task c JOIN hub.task t ON t.id = c.task_id WHERE c.number = 5"
+    )
+    merge = {"org_id": seed.org, "wg_id": str(hidden), "repo": "example-org/app", "base": "develop"}
+    made_by = {"actor_kind": "hub", "origin": "coordinator", "state": "queued", "created_at": now, "updated_at": now}
+    for number in (6, 7):
+        key = {"id": seed.id(), "number": number, "head_sha": SHA_A, "idempotency_key": f"hidden-{number}"}
+        seed.insert("merge_request", {**merge, **made_by, **key})
+    found = works(desk)
+    assert (found[6]["kind"], found[6]["step"]) == ("hidden", None)
+    assert (found[7]["kind"], found[7]["step"]) == ("owner", "merge")
+    whole = works(desk, desk.scene.admin, stored=False)
+    assert {whole[number]["step"] for number in (6, 7)} == {"merge_queued"}
 
 
 def test_the_next_step_follows_the_work_and_the_merge_of_the_hub(desk: Desk, seed: Seed) -> None:
