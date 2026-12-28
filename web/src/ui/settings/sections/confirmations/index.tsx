@@ -1,9 +1,11 @@
 // Settings section "Confirmations" (ADR-1750 gap G1, feature `step_confirmation`): the open requests of the user's
 // agents - a local agent or the hosted orchestrator - on a step of the person, each with the agent, the step in words,
 // its target, the decisive fields of its body (what is decided, for example whether a held message is allowed) and
-// when it expires; the person confirms one with the passkey (a fresh assertion, as before a further
-// passkey) or declines it. A calm card (06-web.md section 12.3c): there are rarely more than one or two, and none shows
-// one quiet line. It reads again while it is open, so a request an agent just made appears without a reload.
+// when it expires; the person confirms one with the passkey (a fresh assertion, as before a further passkey) or
+// declines it. An act on GitHub (ADR-3726) shows whole - what, where, the head, the base and every condition passed
+// over -, and the confirmation seals and signs it here, because an agent never signs for the person. A calm card
+// (06-web.md section 12.3c): there are rarely more than one or two, and none shows one quiet line. It reads again while
+// it is open, so a request an agent just made appears without a reload.
 import '../../../../core/i18n/lazy/confirmations';
 import { useCallback, useEffect, useState } from 'react';
 import { CeremonyCancelled } from '../../../../core/account/ceremony';
@@ -17,6 +19,7 @@ import {
   loadConfirmations,
   stepWords,
 } from '../../../../core/account/stepConfirmations';
+import { sealAct } from '../../../../core/personacts/acts';
 import { loadAgents } from '../../../../core/agents/list';
 import { exactTime } from '../../../../core/calm/time';
 import { CARD_BODY } from '../../../calm/Card';
@@ -27,6 +30,8 @@ import { useFreshReload } from '../../../hooks/useFreshReload';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { knownPersonName } from '../../../names/names';
+import { AskedActView } from '../../../personacts/AskedActView';
+import { reasonText } from '../../../personacts/words';
 import { useDirectory, useOrgView } from '../../../screens/tasks/hooks';
 import { SectionHead } from '../../SectionHead';
 import { useAppEnv } from '../../../shell/context';
@@ -87,8 +92,16 @@ export function ConfirmationsSection() {
     setBusy(row.id);
     setNotice(null);
     try {
-      if (confirm) await confirmStep(request, credentials, row.id);
-      else await declineStep(request, row.id);
+      if (confirm) {
+        const place = { org: orgOf(row.target) };
+        const sealed = row.act === null ? null : await sealAct(app.tasks, place, row.act.order);
+        if (row.act !== null && sealed === null) {
+          setNotice(reasonText(t, 'no_device'));
+          setBusy(null);
+          return;
+        }
+        await confirmStep(request, credentials, row.id, sealed);
+      } else await declineStep(request, row.id);
       setNotice(confirm ? t('confirmations.confirmed') : t('confirmations.declined'));
     } catch (caught) {
       setNotice(caught instanceof CeremonyCancelled ? t('confirmations.cancelled') : error(errorCode(caught)).title);
@@ -128,6 +141,7 @@ export function ConfirmationsSection() {
               </NameWithId>
               <span className="break-all">· {row.target}</span>
             </p>
+            {row.act !== null && <AskedActView asked={row.act} />}
             {row.fields.length > 0 && (
               <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm" data-testid="confirmations.fields">
                 {row.fields.map(([name, value]) => (

@@ -10,7 +10,7 @@ import { requestErrorCode } from '../../core/requests/client';
 import { useI18n } from '../i18n';
 import { ActionDialog, FIELD, LABEL } from '../screens/members/ActionDialog';
 import { useAppEnv } from '../shell/context';
-import { Conditions, reasonText } from './words';
+import { actName, Conditions, refusalText } from './words';
 
 /** The label of the button of an act that passes `count` conditions over. */
 export function useActLabel(): (act: string, count: number) => string {
@@ -55,16 +55,16 @@ export function ActDialog({
       const open = openConditions(caught);
       const code = requestErrorCode(caught);
       const reason = code === 'no_device' ? code : mergeErrorReason(caught);
-      setRefused(reason === null ? error(code).title : reasonText(t, reason));
+      setRefused(reason === null ? error(code).title : refusalText(t, reason));
       if (open !== null) setConditions(open);
       throw caught;
     }
   };
   return (
     <ActionDialog
-      title={t(`acts.do.${order.act}`)}
+      title={t(`acts.do.${actName(order)}`)}
       testId="acts.dialog"
-      confirmLabel={label(order.act, conditions.length)}
+      confirmLabel={label(actName(order), conditions.length)}
       danger={conditions.length > 0}
       run={run}
       onDone={() => onDone(made!)}

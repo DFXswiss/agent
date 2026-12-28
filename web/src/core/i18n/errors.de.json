@@ -481,8 +481,8 @@
   },
   "merge_unsupported": {
     "title": "Nicht möglich",
-    "body": "Geschlossen, gemergt oder Fork.",
-    "action": "Bei GitHub öffnen."
+    "body": "Geschlossen, gemergt, ein Entwurf oder ein Fork. Eine Session merget nichts davon.",
+    "action": "Eine Person merget ihn hier auf der Seite des Pull Requests oder mit agent-platform pr merge auf ihrem Computer."
   },
   "mode_needs": {
     "title": "Diese Arbeitsweise braucht eine andere",

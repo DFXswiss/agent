@@ -54,6 +54,44 @@ export const actsPage = (change: Record<string, unknown> = {}) => ({
   ],
   release_wg: null as string | null,
   newest: [] as unknown[],
+  outside: null as unknown,
+  ...change,
+});
+
+/** The read of a pull request whose repository the hub does not keep. */
+export const outside = (change: Record<string, unknown> = {}) => ({
+  outcome: 'read',
+  waiting: false,
+  asked_at: AT,
+  read_at: AT,
+  ...change,
+});
+
+/** The hub's answer for such a pull request nobody read yet: no fact is known. */
+export const unreadPage = (change: Record<string, unknown> = {}) =>
+  actsPage({
+    state: null,
+    draft: null,
+    base: null,
+    head: null,
+    head_sha: null,
+    acts: [],
+    outside: outside({ outcome: null, waiting: true, read_at: null, ...change }),
+  });
+
+/** The act of an agent's request as the confirmation names it (`person_act_asked`). */
+export const askedAct = (change: Record<string, unknown> = {}) => ({
+  act: 'merge',
+  repo: 'dfxswiss/example',
+  number: 41,
+  base: 'develop',
+  head_sha: HEAD,
+  method: 'squash',
+  run_id: null,
+  workflow: null,
+  branch: null,
+  failed_only: false,
+  passed_over: ['draft'],
   ...change,
 });
 
@@ -69,6 +107,7 @@ export const run = (change: Record<string, unknown> = {}) => ({
 });
 
 export const actsRoute = (t: TaskWorld) => `/v1/orgs/${t.org}/person-acts`;
+export const pullsRoute = (t: TaskWorld) => `POST /v1/orgs/${t.org}/person-pulls`;
 export const runsRoute = (t: TaskWorld) => `GET /v1/orgs/${t.org}/workflow-runs`;
 
 /** A central executor of the verified log that takes the acts of a person; `online` false: it is there and gone. */

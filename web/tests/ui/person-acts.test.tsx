@@ -7,7 +7,7 @@ import de from '../../src/core/i18n/lazy/acts.de.json';
 import en from '../../src/core/i18n/lazy/acts.en.json';
 import { HubError } from '../../src/core/net/signedFetch';
 import { ACT_FAILURES } from '../../src/core/personacts/acts';
-import { EVERY_MS, PersonActs, WAITING_MS } from '../../src/ui/personacts/PersonActs';
+import { ASK_MS, EVERY_MS, PersonActs, WAITING_MS } from '../../src/ui/personacts/PersonActs';
 import { OWN } from '../../src/ui/personacts/words';
 import {
   ACT_ID,
@@ -16,10 +16,13 @@ import {
   actsRoute,
   connectAccount,
   HEAD,
+  outside,
   PULL,
+  pullsRoute,
   right,
   run,
   runsRoute,
+  unreadPage,
   withExecutor,
 } from '../core/personacts/acts-hub';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
@@ -91,7 +94,7 @@ describe('the section', () => {
     expect(screen.queryByTestId('acts.held.merge')).toBeNull();
   });
 
-  it('is not there for a pull request no organization keeps, and is not asked again', async () => {
+  it('is not there where the hub takes no name of a pull request, and is not asked again', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const t = await shown(() => {
       throw new HubError('not_found', 404);
@@ -185,6 +188,59 @@ describe('the section', () => {
     mount(other, [{ path: '/', element: <PersonActs pull={PULL} /> }], '/');
     expect(await screen.findByTestId('acts.right')).toHaveTextContent('in the background');
     expect(screen.queryByTestId('acts.connect')).toBeNull();
+  });
+});
+
+describe('a pull request whose repository the hub does not keep', () => {
+  it('is named once, says that it is read, and then shows the acts without the runs', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let page: unknown = null;
+    const t = await shown(() => {
+      if (page === null) throw new HubError('not_found', 404);
+      return page;
+    });
+    t.client.on(pullsRoute(t), () => (page = unreadPage()));
+    expect(await screen.findByTestId('acts.outside')).toHaveTextContent('reads the pull request and your right');
+    expect(t.client.of(pullsRoute(t)).map((call) => call.body)).toEqual([PULL]);
+    expect(screen.queryByTestId('acts.offered')).toBeNull();
+    const merge = { act: 'merge', refusal: null, conditions: ['draft', 'github_unread'] };
+    page = actsPage({ draft: true, acts: [merge], outside: outside() });
+    await act(async () => vi.advanceTimersByTimeAsync(WAITING_MS + 1));
+    fireEvent.click(await screen.findByTestId('acts.do.merge'));
+    expect(screen.getByTestId('acts.dialog.conditions')).toHaveTextContent("GitHub's own rules");
+    fireEvent.click(screen.getByTestId('acts.dialog.cancel'));
+    expect(screen.queryByTestId('acts.branch')).toBeNull();
+    expect(t.client.of(pullsRoute(t))).toHaveLength(1);
+    // while the page stays open the hub reads it again now and then
+    await act(async () => vi.advanceTimersByTimeAsync(ASK_MS + EVERY_MS));
+    await waitFor(() => expect(t.client.of(pullsRoute(t))).toHaveLength(2));
+  });
+
+  it('says when GitHub does not show it and when GitHub did not answer', async () => {
+    for (const [outcome, words] of [
+      ['unknown', 'GitHub does not show this pull request'],
+      ['unread', 'GitHub did not answer'],
+    ] as const) {
+      const page = unreadPage({ outcome, waiting: false });
+      const t = await shown(page);
+      t.client.on(pullsRoute(t), () => page);
+      await waitFor(() => expect(screen.getByTestId('acts.outside')).toHaveTextContent(words));
+      expect(screen.getByTestId('acts.outside')).toHaveAttribute('data-state', outcome);
+      cleanup();
+    }
+  });
+
+  it('is said by the organizations that see it alone, to a person with several', async () => {
+    const t = await shown(unreadPage({ outcome: 'unknown', waiting: false }), { orgs: 2 });
+    t.client.on(pullsRoute(t), () => unreadPage({ outcome: 'unknown', waiting: false }));
+    await waitFor(() => expect(reads(t)).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.queryByTestId('acts')).toBeNull());
+  });
+
+  it('names the way that works for a merge into a release base', async () => {
+    const merge = { act: 'merge', refusal: 'release_base', conditions: [] };
+    await shown(actsPage({ base: 'main', acts: [merge], outside: outside({ waiting: true }) }));
+    expect(await screen.findByTestId('acts.held.merge')).toHaveTextContent('Merge this pull request on GitHub.');
   });
 });
 
@@ -344,6 +400,13 @@ describe('the runs of the branch', () => {
     fireEvent.click(screen.getByTestId('acts.dialog.confirm'));
     await waitFor(() => expect(screen.queryByTestId('acts.dialog')).toBeNull());
     expect(orders(t)[0]).toMatchObject({ act: 'rerun', repo: 'dfxswiss/agent', run_id: 77, passed_over: [] });
+    // the failed jobs alone, for a run with one
+    expect(within(screen.getAllByTestId('acts.run')[2]!).queryByTestId('acts.run.failed')).toBeNull();
+    fireEvent.click(within(screen.getAllByTestId('acts.run')[0]!).getByTestId('acts.run.failed'));
+    expect(screen.getByTestId('acts.dialog.confirm')).toHaveTextContent('Run failed jobs again');
+    fireEvent.click(screen.getByTestId('acts.dialog.confirm'));
+    await waitFor(() => expect(screen.queryByTestId('acts.dialog')).toBeNull());
+    expect(orders(t)[1]).toMatchObject({ act: 'rerun', run_id: 77, failed_only: true });
     // a run whose workflow the hub does not know is named by its number
     fireEvent.click(within(screen.getAllByTestId('acts.run')[2]!).getByTestId('acts.run.again'));
     expect(screen.getByTestId('acts.dialog.target')).toHaveTextContent('dfxswiss/agent: #79');
@@ -354,8 +417,8 @@ describe('the runs of the branch', () => {
     fireEvent.click(start);
     expect(screen.getByTestId('acts.dialog.target')).toHaveTextContent('dfxswiss/agent: ci.yml @ feature');
     fireEvent.click(screen.getByTestId('acts.dialog.confirm'));
-    await waitFor(() => expect(orders(t)).toHaveLength(2));
-    expect(orders(t)[1]).toMatchObject({ act: 'dispatch', workflow: 'ci.yml', branch: 'feature' });
+    await waitFor(() => expect(orders(t)).toHaveLength(3));
+    expect(orders(t)[2]).toMatchObject({ act: 'dispatch', workflow: 'ci.yml', branch: 'feature' });
   });
 
   it('say that none is known, and a failed read with its way back', async () => {
