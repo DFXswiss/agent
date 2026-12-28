@@ -1029,8 +1029,24 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "or name one with `--check`; a check that still runs is left alone."
     ),
     ("hub_refused", "workflow_run_not_kept"): (
-        "None of your organizations keeps this repository at the hub; nothing was sent. Check its name with "
-        "`agent-platform pr list --org <org_id>`, or name the organization with `--org`."
+        "The hub neither coordinates this repository for an organization of yours, nor does the organization's GitHub "
+        "installation reach it where you are an admin; nothing was sent. Check its name and name the organization "
+        "with `--org`; a repository the installation does not reach has to be added to it at GitHub first."
+    ),
+    ("hub_refused", "workflow_run_session"): (
+        "An agent acting as a session of a task starts and re-runs no workflow here; nothing was sent. It uses its "
+        "operations `github.rerun` and `github.workflow_dispatch`; what they refuse a person or an agent of theirs "
+        "outside a session does with this command, or a person at GitHub."
+    ),
+    ("hub_refused", "org_admin"): (
+        "This needs an admin of the organization, because the hub writes with the platform's GitHub App and gives "
+        "nobody a right by it; nothing was sent. An admin runs the same command, or a person with write access to the "
+        "repository re-runs the run at GitHub."
+    ),
+    ("hub_refused", "start_outside"): (
+        "The hub starts only the workflows of its reviewed list, and this repository is none it coordinates; nothing "
+        "was started. A finished run there runs again with `agent-platform workflow-run rerun --repo <owner>/<name> "
+        "--run <run_id> --all`; a new run is started at GitHub."
     ),
     ("hub_refused", "workflow_run_request_unknown"): (
         "None of your organizations holds a request with this ID: the answer of `workflow-run start` and `workflow-run "

@@ -13,9 +13,13 @@ calls no GitHub and judges nothing; it prints what the hub answered.
 - `list` shows the permitted workflows of a repository and the newest runs the hub keeps, never GitHub's own list;
   `current` false says that the hub's copy may miss runs now.
 - The organization is `--org`, else the first one of the user whose hub keeps the repository (`show`: that holds the
-  request).
+  request). A repository none of them keeps may still be one the hub's GitHub installation reaches (ADR-3800): the
+  user's only organization is taken then, and of several the first whose hub answers `list` for it.
+- In such a repository (`outside` true) an admin of the organization re-runs any run by its ID, GitHub judges it, and
+  `list` shows the runs GitHub's deliveries named; `start` is refused (`start_outside`).
 - A refusal of the hub comes with its `reason`; with `run_active` also the run or the request that is in the way, with
-  `led_by_other` the orchestrator that leads the pull request (`holder`) and `until` when.
+  `led_by_other` the orchestrator that leads the pull request (`holder`) and `until` when. A repository no hub reaches
+  is `workflow_run_not_kept`, and the agent of a task's session is told its own way (`workflow_run_session`).
 """
 
 from __future__ import annotations
@@ -39,6 +43,15 @@ BRANCH_RE = re.compile(r"[A-Za-z0-9._/-]{1,255}")
 KEY_RE = re.compile(r"[A-Za-z0-9_-]{8,64}")
 RUN_RE = re.compile(r"[1-9][0-9]{0,15}")
 NOT_KEPT = "workflow_run_not_kept"
+SESSION = "workflow_run_session"
+GITHUB_SAID = {
+    "http_403": "GitHub refused it: the run cannot run again now (it still runs, or it is too old)",
+    "http_404": "GitHub knows no such run in this repository",
+    "http_409": "GitHub refused it: the run is in a state that allows no re-run now",
+    "http_422": "GitHub refused it: the run cannot run again",
+    "repository_kept": "the hub coordinates the repository by now: ask again, its rules hold there",
+}
+"""What the end of a request says beyond its reason."""
 OWN_WAIT_S = 60
 """How long `rerun --own-account` waits for GitHub's answer to the person's act."""
 WORDS = "workflow run start rerun re-run dispatch heavy suite ci github actions schwer starten wiederholen"
@@ -51,20 +64,37 @@ def _named(value: str, pattern: re.Pattern[str], reason: str) -> str:
     return value
 
 
+def _reaching(account: Account, places: list[str], repo: str) -> str:
+    """The organization of a repository no hub keeps (module docstring): the only one, whose hub judges the request
+    itself, else the first whose hub answers for the repository. A refusal for a right the user lacks is no answer."""
+    if len(places) == 1:
+        return places[0]
+    for place in places:
+        try:
+            account.call("GET", f"/v1/orgs/{segment(place)}/workflow-runs?{urlencode({'repo': repo.lower()})}")
+        except PlatformError as error:
+            if error.fields.get("hub_error") in ("not_found", "forbidden"):
+                continue
+            raise
+        return place
+    raise PlatformError("hub_refused", reason=NOT_KEPT)
+
+
 def _org(account: Account, repo: str, org: str | None) -> str:
-    """`--org`, else the first organization of the user whose hub keeps the repository."""
+    """`--org`, else the first organization of the user whose hub keeps the repository, else the one that reaches it."""
     if org is not None:
         return str(uuid_argument(org))
-    found = prmerge._org_of(Hub(account), prmerge._orgs(account, None), repo)
-    if found is None:
-        raise PlatformError("hub_refused", reason=NOT_KEPT)
-    return found
+    places = prmerge._orgs(account, None)
+    return prmerge._org_of(Hub(account), places, repo) or _reaching(account, places, repo)
 
 
 def refusal(error: PlatformError) -> PlatformError:
-    """The hub's `409 conflict` and `403 forbidden` with the `reason` it names and what is in the way; any other refusal
-    as it came."""
+    """The hub's `409 conflict` and `403 forbidden` with the `reason` it names and what is in the way, its `404` as
+    `workflow_run_not_kept` and its refusal of a session's agent with the way that works; any other as it came."""
     code, reason = error.fields.get("hub_error"), error.detail.get("reason")
+    known = {"not_found": NOT_KEPT, "mode_needs_instruction": SESSION}.get(str(code))
+    if known is not None:
+        return PlatformError("hub_refused", hub_error=code, status=error.fields.get("status"), reason=known)
     if code not in ("conflict", "forbidden") or not isinstance(reason, str):
         return error
     named = {name: error.detail[name] for name in ("run_id", "request", "holder", "until") if name in error.detail}
@@ -72,11 +102,18 @@ def refusal(error: PlatformError) -> PlatformError:
 
 
 def line(request: dict[str, Any]) -> str:
-    """One request: its state, what it starts or re-runs and where, a reason and the run it made."""
+    """One request: its state, what it starts or re-runs and where, a reason and the run it made. A re-run outside the
+    hub's list names its run and repository, since the hub may hold neither its workflow nor its branch."""
     run = request.get("run")
-    shown = f"{request.get('state')}: {request.get('action')} {request.get('workflow')} on {request.get('branch')}"
+    what = f"{request.get('workflow')} on {request.get('branch')}"
+    if request.get("outside") is True:
+        what = f"run {request.get('run_id')} of {request.get('repo')}"
+        what += "".join(f" {request[name]}" for name in ("workflow", "branch") if request.get(name))
+    shown = f"{request.get('state')}: {request.get('action')} {what}"
     if request.get("reason"):
         shown += f" reason={request['reason']}"
+        said = GITHUB_SAID.get(str(request["reason"]))
+        shown += "" if said is None else f" ({said})"
     if isinstance(run, dict):
         shown += f" run={run.get('id')}/{run.get('attempt')} {run.get('conclusion') or run.get('status')}"
     return shown
@@ -123,7 +160,10 @@ def runs(account: Account, repo: str, *, branch: str | None, org: str | None) ->
     if branch is not None:
         query["branch"] = _named(branch, BRANCH_RE, "branch")
     place = _org(account, repo, org)
-    found = account.call("GET", f"/v1/orgs/{segment(place)}/workflow-runs?{urlencode(query)}")
+    try:
+        found = account.call("GET", f"/v1/orgs/{segment(place)}/workflow-runs?{urlencode(query)}")
+    except PlatformError as error:
+        raise refusal(error) from None
     lines = [
         f"{item['workflow']} ({item['kind']}): start on {', '.join(item['start']) or 'none'};"
         f" re-run on {', '.join(item['rerun']) or 'none'}"
@@ -134,6 +174,11 @@ def runs(account: Account, repo: str, *, branch: str | None, org: str | None) ->
         f" {item['conclusion'] or item['status']}"
         for item in found.get("runs", [])
     ]
+    if found.get("outside") is True:
+        lines.append(
+            "  > the hub does not coordinate this repository: it shows the runs GitHub's deliveries named, and older"
+            " ones may be missing; workflow-run rerun takes the ID of any run"
+        )
     if found.get("current") is not True:
         lines.append("  > the hub's copy of the runs is not current: a missing run says nothing now")
     return {"org_id": place, **found, "lines": lines}
@@ -184,7 +229,7 @@ def _show(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return show(account, args.request, org=args.org)
 
 
-ORG_HELP = "the organization (default: the first of yours whose hub keeps the repository)"
+ORG_HELP = "the organization (default: the first of yours whose hub keeps or reaches the repository)"
 KEY_HELP = "the idempotency key of a repetition (8-64 of A-Z a-z 0-9 _ -); default: new"
 
 
@@ -208,7 +253,8 @@ def register(tree: Tree) -> None:
         group,
         "rerun",
         _rerun,
-        "run the failed jobs of a finished run of a permitted workflow again (--all: every job)",
+        "run the failed jobs of a finished run of a permitted workflow again (--all: every job); in a repository the"
+        " hub does not coordinate any run, for an admin of the organization",
         writes=True,
         example="agent-platform workflow-run rerun --repo <owner>/<name> --run <run_id>",
         words=WORDS,

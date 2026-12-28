@@ -500,7 +500,7 @@ Polling loops in workflow steps:
 
 - `platform-release-gate.yml`, `wait_for_older`: every 3 seconds (`POLL_SECONDS`) it lists the queued and the running gate runs and their jobs (rows X-215 and X-216), then the newer runs (`check_superseded`), for at most 15 seconds (`ORDER_WAIT_SECONDS`).
   The older runs are read with `status={status}&per_page=100`, the newer ones with `per_page=10&page={n}` up to the first run that is not newer.
-  It looks for older runs once and again after every wait, and for newer ones at the start, after every wait and before each changed status it posts.
+  It looks for older runs once and again after every wait, and for newer ones at the start, after every wait and before each changed status it posts, but not before the `pending` of a run that broke or ran out of time.
 - `platform-release-gate.yml`, `gh`: a transient failure of a read is retried after 1 second times the attempt number (`RETRY_SECONDS`).
 - `platform-web-e2e.yml` and `platform-hub-volume.yml`, "Start PostgreSQL 16": a loop with `sleep 1` that waits for the local database and sends nothing to GitHub.
 - `ci-after-review-1.yml` and `auto-release-pr.yaml` have no loop over time.
@@ -860,8 +860,9 @@ Of the `outside` rows, 15 are candidates (`a`, and "a candidate if the platform 
 Candidates outside the plan:
 
 - The release gate (`platform-release-gate.yml`, X-214 to X-218 and X-220).
-  Requests per run: `4 + G + P × (3 + B) + R × (W + S + 2 + C)` reads, the Git transfers of the two lists per judged head (X-223: three, the commit with its trees, then file contents twice; X-250: two, the commit with its trees, then file contents) and one write per status that changed.
+  Requests per run: `4 + G + P × (3 + B) + R × (W + S + 2 + C + N) + F` reads, the Git transfers of the two lists per judged head (X-223: three, the commit with its trees, then file contents twice; X-250: two, the commit with its trees, then file contents) and one write per status that changed.
   `G` is the number of other gate runs whose jobs are read, `P` the poll rounds of 3 seconds, `B` the gate runs read per round, `R` 1 while the pull request that started the run is open into `main`, else 0, `W` the light workflows judged (2), `S` the light runs whose jobs are read and `C` the record comment posters.
+  `N` is the number of changed statuses posted after a verdict, with one look for newer runs before each, and `F` the further pages of all listings.
   A run with one release pull request into `main` and no waiting sends at least 8 reads.
   Trigger: `pull_request` into `main` from `staging` (opened, reopened, synchronize), one dispatch per pull request the release automation opened (X-257) and a person's re-run.
   Events that carry its facts: `pull_request`, `workflow_run`, `workflow_job`, `issue_comment`, `status`.

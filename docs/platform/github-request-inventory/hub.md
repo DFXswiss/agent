@@ -108,6 +108,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   Each marked intent is sent at most once (`prflow.live` leaves it out), at most `LIMIT` 100 per page and `PAGES` 10 pages per pass every 30 s; no new exit.
 - Amended on 2026-12-26: #2810 adds one caller to E2, the job `workflowruns.send` (`agent_hub.workflowruns.sender.Sender`, role `coordinator`, operations `actions.dispatch` and `actions.runs`).
   It sends H-111 or H-112 once per request a user's agent stored (contracts/changes/WORKFLOW-RUNS.md), at most `LIMIT` 20 per pass every 5 s, and reads nothing at GitHub; no new exit.
+- Amended on 2026-12-28: with #3800 the job `workflowruns.send` also re-runs a run in a repository the hub does not coordinate, by H-112 and with no further request; it reads nothing there.
 - Amended on 2026-12-24: #2490 adds one caller to the reader client (E1 and E2), the job `release.overview` (`agent_hub.release.overview.run_pass` → `read_one`), only while the switch `merge_requests` is on.
   For an open release pull request of DFXswiss/agent it asks GraphQL once per pair of its head and the head of `main`: one query per 100 commits `main` does not have (`PAGES` 40 at most) and one for the names of the migrations and the feature switches at both commits.
   The client's rate guard is asked before each read, every answer carries `rateLimit`, and a failed read is asked again after `RETRY` 60 seconds at the earliest.

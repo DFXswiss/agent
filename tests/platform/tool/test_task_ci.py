@@ -93,6 +93,35 @@ def test_task_ci_lists_the_runs_and_shows_the_tail_on_request(tool: Tool, hub: H
     assert {r["run"] for r in rest["runs"]} <= {run_a, run_b}
 
 
+def test_a_named_run_is_read_however_many_newer_events_the_task_has(tool: Tool, hub: HubFake, account: User) -> None:
+    """`--run` asks the hub for the run itself: an old run is found behind newer ones, one of several pages whole."""
+    _org, wg, device = assign_device(tool, hub, account)
+    task = new_task(tool, wg)
+    session = add_session(hub, task, device=device)
+    old, new = uuid7(), uuid7()
+
+    def write(run: str, found: dict[str, Any]) -> None:
+        device_event(hub, account, device, "ci.check", found, wg=wg, task=task, session=session, ref=run)
+
+    write(old, body("coverage", "failed", check_id="ck-0000000000a1"))
+    write(old, body("flow", "error", check_id="ck-0000000000a2", reason="runner_restarted"))
+    write(old, body("lint", "passed", check_id="ck-0000000000a3"))
+    for _ in range(3):
+        write(new, body("coverage", "running", sha=SHA_B, check_id="ck-0000000000b1"))
+    shown = tool.run("task", "ci", "--task", task, "--run", old, "--limit", "2", "--log")[1]
+    (found,) = shown["runs"]
+    assert (found["run"], found["state"], shown["next_before"]) == (old, "failed", None)
+    assert [(c["check"], c["state"], c["reason"], c["tail"]) for c in found["checks"]] == [
+        ("coverage", "failed", None, TAIL),
+        ("flow", "error", "runner_restarted", None),
+        ("lint", "passed", None, None),
+    ]
+    one = tool.run("task", "ci", "--task", task, "--run", old, "--job", "ck-0000000000a1")[1]
+    assert [[c["check"] for c in r["checks"]] for r in one["runs"]] == [["coverage"]]
+    foreign = tool.run("task", "ci", "--task", task, "--run", new, "--job", "ck-0000000000a1")[1]
+    assert foreign["runs"] == []
+
+
 def test_task_ci_refuses_wrong_arguments(tool: Tool, hub: HubFake, account: User) -> None:
     _org, wg, _device = assign_device(tool, hub, account)
     task = new_task(tool, wg)

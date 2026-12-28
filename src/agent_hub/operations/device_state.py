@@ -1,7 +1,7 @@
 """The sections `limits` and `remote_children` of `GET /v1/device/state` (ADR-088 section 2, ADR-631 section 7;
 extension point `<area>/device_state.py:SECTION`).
 
-- `limits`: `{"api": 19, "subagent_max_depth", "subagent_max_running", "subagent_max_total",
+- `limits`: `{"api": 20, "subagent_max_depth", "subagent_max_running", "subagent_max_total",
   "subagent_max_runtime_seconds", "subagent_max_task_live" (optional), "subagent_max_device_waiting" (optional),
   "release_bases", "release_heads"}` - the release branches the runner measures a `github.merge` and an auto-merge
   candidate against (`agent_hub.operations.releases`) and the subagent limits of this hub (`AGENT_HUB_SUBAGENT_*`, as
@@ -64,7 +64,7 @@ from agent_hub.features import (
 from agent_hub.operations import releases, remote
 from agent_hub.records import kinds
 
-API = 19
+API = 20
 """1: the limits (ADR-088); 2: the hub also takes `label_ci` in a registration and refuses the types that set labels
 without it (ADR-983, `agent_hub.operations.labels`); 3: the hub also takes `review_once` in a registration and refuses
 the types that can write a review comment without it, only from a device that announced `review.once` (ADR-1145 as
@@ -108,7 +108,9 @@ repository (ADR-2925); 16: the hub also takes the query `follows` of
 answers it for that object alone (ADR-2032 S9, `agent_hub.ghmirror.sessionread`); 18: the hub also takes the query
 `base` beside `follows` and answers `review2_follows` false when it keeps the pull request with another base (ADR-1153,
 addition of 2026-12-27); 19: the hub also takes `person` in `label_ci` and refuses labels that name a person to wait
-for (#3317, `agent_hub.operations.labels`)."""
+for (#3317, `agent_hub.operations.labels`); 20: the hub takes `rerun_target` in a registration of `github.rerun` and
+decides which run beside those of the task's own pull requests a session re-runs (ADR-3800,
+`agent_hub.operations.rerun`)."""
 
 
 def _rules_org(request: StateRequest) -> str | None:

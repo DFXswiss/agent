@@ -539,7 +539,8 @@ def test_a_waiting_heavy_decision_gets_its_last_word_with_aggregate_statuses(tmp
         clock2[0] += 10.0
     assert again.ended_runs == {}
     assert ("error", note) in _of(github2, SHA, "agent/unit")
-    assert ("error", note) in _of(github2, SHA, "agent/ci")
+    # under a changed definition the followed head reports the aggregate itself (its light check), so it stays its own
+    assert (("error", note) in _of(github2, SHA, "agent/ci")) == (ending != "definition")
     assert _of(github2, SHA, "agent/lint") == []  # a light check posts no status of its own here
 
 
@@ -1261,9 +1262,10 @@ def test_after_a_restart_a_waiting_decision_of_an_earlier_definition_ends_supers
 ) -> None:
     """Review 1 round 2 of #1181: the controller restarts while `unit`'s retry decision waits, and the base changed
     `.agent/ci.json` meanwhile - `_new_run` restores only a decision of the base's current definition, so this one can
-    never be judged. It ends as `_settle` ends such an orphan: `error` "superseded by a changed ... on the base",
-    stamped with its own definition's digest, on `agent/unit` and `agent/ci`, and the ledger forgets it. A draft
-    without the label `ci` is not attributed for it (ADR-889 rule 1), also not while the definition cannot be read."""
+    never be judged, and the ledger forgets it. On a draft without the label `ci`, which is not attributed for it
+    (ADR-889 rule 1), also not while the definition cannot be read, it ends as `_settle` ends such an orphan: `error`
+    "superseded by a changed ... on the base", stamped with its own definition's digest, on `agent/unit` and `agent/ci`.
+    A head that is followed again reports both itself, so no old `error` replaces its status (Review 2 of #4120)."""
     _control, held, _github, clock, _logs = _held(tmp_path)
     restarted, link2, github2, clock2, _logs2 = _scene(tmp_path, SCHEDULE)
     link2.results, link2.next_check = held.results, 10
@@ -1280,13 +1282,16 @@ def test_after_a_restart_a_waiting_decision_of_an_earlier_definition_ends_supers
         _tick(restarted)
         clock2[0] += 10.0
     assert restarted.ended_runs == {}
+    if not draft:
+        for context in ("agent/unit", "agent/ci"):
+            assert {state for state, _text in _of(github2, SHA, context)} == {"pending"}
+        return
     assert ("error", NEW_DEFINITION) in _of(github2, SHA, "agent/unit")
     assert ("error", NEW_DEFINITION) in _of(github2, SHA, "agent/ci")
     stamps = [text for at, ctx, _state, text, _url in github2.statuses if (at, ctx) == (SHA, "agent/unit")]
     assert any(text == f"[{VERSION}] {NEW_DEFINITION}" for text in stamps)  # the old definition's digest
-    if draft:
-        assert link2.ops("pull") == []  # never attributed for a decision it cannot restore
-        assert _of(github2, SHA, "agent/unit")[-1] == ("error", NEW_DEFINITION)
+    assert link2.ops("pull") == []  # never attributed for a decision it cannot restore
+    assert _of(github2, SHA, "agent/unit")[-1] == ("error", NEW_DEFINITION)
 
 
 def test_after_a_restart_a_waiting_decision_of_a_refused_head_ends_not_checked(tmp_path: Path) -> None:

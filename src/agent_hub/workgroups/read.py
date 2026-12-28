@@ -53,12 +53,12 @@ devices (the newest enrolments; `truncated: true` when cut, the candidates are r
 the stable order `enrolled_at DESC, id DESC` with `next_before` (a page of candidates keeps that order: presence and
 capacity change between two pages and would make a ranked page skip or repeat devices).
 
-`org_devices` also takes the filter `retired` (`RETIRED`) and `candidates` the filter `search`, a part of the device ID
-(`device_search`), so a chooser asks for the few devices that match instead of reading every page. Every page of both
-names the `total` of the devices the filter leaves, counted in the statement of the rows up to `DEVICES_TOTAL_MAX`: a
-client shows the hub's figure and counts nothing (LISTS-ORG-DEVICES). The total does not depend on the cursor, but may
-change between two requests. The list without `before`/`limit` names none. The VMs of `org_devices` are read for the
-devices of the answer only.
+`org_devices` also takes the filters `retired` (`RETIRED`), `kind` (`KINDS`) and `device`, and `candidates` the filter
+`search`, a part of the device ID (`device_search`), so a chooser asks for the few devices that match instead of reading
+every page. Every page of both names the `total` of the devices the filter leaves, counted in the statement of the rows
+up to `DEVICES_TOTAL_MAX`: a client shows the hub's figure and counts nothing (LISTS-ORG-DEVICES). The total does not
+depend on the cursor, but may change between two requests. The list without `before`/`limit` names none. The VMs of
+`org_devices` are read for the devices of the answer only.
 """
 
 from __future__ import annotations
@@ -73,6 +73,7 @@ from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.events import paging
+from agent_hub.events.routes import parse_uuid
 from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler import health
 from agent_hub.scheduler.core import Capacity
@@ -91,6 +92,9 @@ CURSOR_MAX = 256
 RETIRED = {"none": " AND d.retired_at IS NULL", "only": " AND d.retired_at IS NOT NULL"}
 """The values of the query parameter `retired` of `GET /v1/orgs/{org}/devices` and the condition of each: the list
 without the devices a platform operator retired, or only those (ADR-1006)."""
+KINDS = {"org": " AND d.kind = 'org'", "platform": " AND d.kind = 'platform'"}
+"""The values of the query parameter `kind` of `GET /v1/orgs/{org}/devices` and the condition of each: the
+organization's own devices, or the platform devices that serve it."""
 ONE = " AND m.principal_id = %(device)s"
 """The condition of `device` of `org_devices`: the one device of that ID."""
 SEARCHED = " AND strpos(d.id::text, %(search)s) > 0"
@@ -109,6 +113,22 @@ def retired_filter(text: str | None) -> str | None:
     if text is not None and text not in RETIRED:
         raise HubError("request_invalid", detail={"pointers": ["/retired"]})
     return text
+
+
+def kind_filter(text: str | None) -> str | None:
+    """The value of `kind` of a request, None without it (`400 request_invalid` for any other text)."""
+    if text is not None and text not in KINDS:
+        raise HubError("request_invalid", detail={"pointers": ["/kind"]})
+    return text
+
+
+def device_filter(text: str | None) -> str | None:
+    """The value of `device` of a request, None without it (`400 request_invalid` for a text that is no ID)."""
+    try:
+        found = parse_uuid(text)
+    except ValueError:
+        raise HubError("request_invalid", detail={"pointers": ["/device"]}) from None
+    return None if found is None else str(found)
 
 
 def device_search(text: str | None) -> str | None:
@@ -336,10 +356,12 @@ def org_devices(
     user: UUID,
     window: paging.Window,
     retired: str | None = None,
+    kind: str | None = None,
     device: str | None = None,
 ) -> dict[str, Any]:
     """The devices of the org (module docstring); the caller checked `org:member`. `retired`: a value of `RETIRED`,
-    None for every device; `device`: the ID of the one device to read."""
+    None for every device; `kind`: one of `KINDS`; `device`: the ID of the one device to read. The rows and the total
+    are those of the devices all of them leave."""
     params: dict[str, Any] = {
         "org": org_id,
         "limit": window.limit + 1,
@@ -347,7 +369,7 @@ def org_devices(
         "occupying": list(OCCUPYING),
         "device": device,
     }
-    kept = RETIRED.get(retired or "", "") + ("" if device is None else ONE)
+    kept = RETIRED.get(retired or "", "") + KINDS.get(kind or "", "") + ("" if device is None else ONE)
     connection.execute(NO_JIT)
     answered = connection.execute(_org_devices_sql(_keyset(window, params), kept), params)
     counted = answered.fetchall()

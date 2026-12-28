@@ -78,7 +78,14 @@ def _candidates(context: HubContext, user: UUID, wg: UUID, window: paging.Window
 
 
 def _org_devices(
-    context: HubContext, user: UUID, org: UUID, window: paging.Window, retired: str | None
+    context: HubContext,
+    user: UUID,
+    org: UUID,
+    window: paging.Window,
+    *,
+    retired: str | None,
+    kind: str | None,
+    device: str | None,
 ) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
@@ -90,6 +97,8 @@ def _org_devices(
             user=user,
             window=window,
             retired=retired,
+            kind=kind,
+            device=device,
         )
 
 
@@ -150,8 +159,19 @@ async def get_org_devices(
     before: str | None = None,
     limit: str | None = None,
     retired: str | None = None,
+    kind: str | None = None,
+    device: str | None = None,
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     org_id = path_id(org)
     window = read.device_window(before, _limit(limit))
-    return await asyncio.to_thread(_org_devices, context, user, org_id, window, read.retired_filter(retired))
+    return await asyncio.to_thread(
+        _org_devices,
+        context,
+        user,
+        org_id,
+        window,
+        retired=read.retired_filter(retired),
+        kind=read.kind_filter(kind),
+        device=read.device_filter(device),
+    )

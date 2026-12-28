@@ -189,8 +189,14 @@ def test_a_run_no_device_takes_yet_tells_why_and_until_when() -> None:
 @pytest.mark.parametrize("ends", ["stopped", "refused"])
 def test_a_run_that_ends_while_it_waits_leaves_no_sentence_behind(ends: str) -> None:
     heard: list[str | None] = []
+    closed: list[bool] = []
     hub = Hub([{"state": "unplaced", "reason": "busy"}, HubRefusal(403, "no")])
-    made, _logs = make(hub, wait_said=lambda _operation, said, _end: heard.append(said))
+
+    def told(_operation: str, said: str | None, _end: float) -> None:
+        heard.append(said)
+        closed.append("close" in hub.actions())
+
+    made, _logs = make(hub, wait_said=told)
     if ends == "stopped":
         calls = iter([None, "session_ended"])
         go(made, Path("unused"), stopped=lambda: next(calls))
@@ -198,7 +204,8 @@ def test_a_run_that_ends_while_it_waits_leaves_no_sentence_behind(ends: str) -> 
         with pytest.raises(OperationFailed):
             go(made, Path("unused"))
     assert heard[0] is not None
-    assert heard[1:] == [None]
+    assert set(heard[1:]) == {None}
+    assert closed[1] is False  # the sentence goes before the requests that end the ticket, not after them
 
 
 def test_every_reason_the_hub_gives_a_run_has_its_words() -> None:
@@ -208,7 +215,10 @@ def test_every_reason_the_hub_gives_a_run_has_its_words() -> None:
     assert set(source.UNPLACED) == set(starts.REASONS) - {starts.MOVING}  # a run's task never moves for it
     assert starts.PENDING == source.PENDING
     assert "the hub names the reason new_one." in source.why_unplaced("new_one", ORDER)
-    assert source.why_unplaced("busy", ORDER).endswith(" The run needs 1 core.")
+    given = "the platform gives a test VM of that size."
+    assert source.why_unplaced("busy", ORDER).endswith(f" The run needs 1 core, the memory and disk {given}")
+    declared = dataclasses.replace(ORDER, declared={"cpus": 1, "memory_mib": 2048, "disk_gib": None})
+    assert source.why_unplaced("busy", declared).endswith(f" 1 core, 2.0 GiB of memory, the disk {given}")
 
 
 def test_a_wait_during_a_rollout_does_not_count_and_a_stop_after_it_closes_the_ticket_once() -> None:

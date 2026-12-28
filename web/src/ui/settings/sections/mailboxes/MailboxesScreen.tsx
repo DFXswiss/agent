@@ -1,7 +1,8 @@
 // Every mailbox of the user, the list page `/settings/connections/mailboxes` below the page "Connections" (06-web.md
 // section 8.1): newest change first, read page by page as the list is scrolled, each with the same card and actions as
 // in the section "Mailboxes". The search covers name, purpose and address of the mailboxes read; its text may be an
-// e-mail address, so it never stands in the address of the page.
+// e-mail address, so it never stands in the address of the page. A card with an open dialog stays whatever the search
+// and the scrolling say (`held`), so what was typed there is not lost.
 import '../../../../core/i18n/lazy/mailbox';
 import { FullListPage } from '../../../calm/FullListPage';
 import { useI18n } from '../../../i18n';
@@ -17,7 +18,7 @@ const textOf = ({ mailbox }: MailboxRow): string =>
 
 export function MailboxesScreen() {
   const { t } = useI18n();
-  const { list, items, reload } = useMailboxes(PAGE);
+  const { list, items, reload, held } = useMailboxes(PAGE);
   return (
     <FullListPage<MailboxRow>
       listId="settings.mailboxes"
@@ -29,6 +30,7 @@ export function MailboxesScreen() {
       Row={MailboxCard}
       text={textOf}
       localSearch
+      held={held}
       ready={list.rows !== null}
       empty={
         list.rows === null ? (

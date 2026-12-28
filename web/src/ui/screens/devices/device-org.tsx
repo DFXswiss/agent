@@ -108,19 +108,19 @@ export function useDeviceOrg(org: string) {
 
 export type DeviceOrg = ReturnType<typeof useDeviceOrg>;
 
-const EVERY: DeviceQuery = {};
 const NO_HUB: readonly HubDevice[] = [];
 
 /** The device `id` of the verified log with what the hub's list says of it (null: the organization has none), and why
- *  the last read failed. The hub has no read of one device, and one enrolled long ago stands on a further page of its
- *  list: the list is read on until it names the device. Nothing is read while `active` is false (no row then). */
+ *  the last read failed. The hub is asked for that one device alone (`device`), however long ago it was enrolled.
+ *  Nothing is read while `active` is false (no row then). */
 export function useOneDevice(
   view: DeviceOrg,
   id: string,
   active = true,
 ): { readonly row: DeviceRow | null; readonly code: string | null } {
   const { org, state, verified, labels } = view;
-  const hub = useHubDevices(org, active ? view.head : null, EVERY, active);
+  const query = useMemo((): DeviceQuery => ({ device: id, limit: 1 }), [id]);
+  const hub = useHubDevices(org, active ? view.head : null, query, active);
   const hubRows = hub.rows ?? NO_HUB;
   const row = useMemo(
     () =>
@@ -129,11 +129,6 @@ export function useOneDevice(
         : (deviceRows(state, verified, hubRows, labels).find((found) => found.id === id) ?? null),
     [state, verified, hubRows, labels, id, active],
   );
-  const { hasMore, loading, failed, loadMore } = hub.paging;
-  const missing = row !== null && row.hub === null;
-  useEffect(() => {
-    if (missing && hasMore && !loading && !failed) loadMore();
-  }, [missing, hasMore, loading, failed, loadMore]);
   return { row, code: hub.code };
 }
 

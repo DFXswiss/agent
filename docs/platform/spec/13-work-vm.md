@@ -1290,8 +1290,10 @@ machine-id at first boot (cloud-init new instance-id).
     While such a start waits, the answer `starting` of `workvm_exec` and `workvm_browse` gives the hub's sentence of
     `held_back` in place of "Waiting for central VM assignment" (a hub before ML-16 names none); the hub's first answer
     that is no wait (a move, a grant, an end) drops that sentence, whose figures were those of the wait.
-    A wait the queue deadline ends (`timeout`) names that sentence in its error, also for a `test.run` on its session's
-    device; a test run the hub places on another one (ADR-1776) names none.
+    A wait the queue deadline ends (`timeout`) names that sentence in its error, also for a `test.run` the hub admits
+    on its session's device.
+    The error of a test run the hub places itself (ADR-1776, on any device) names the hub's reason and what the run
+    needs, without a device's figures.
     A failed start logs
     `start_failed` as before and is not counted.
 - Slow start (owner, 2026-12-03): a request (new or stopped VM) that waited longer than 60 s in the queue logs
@@ -1755,6 +1757,9 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   Each of its attempts waits 60 seconds at most and then fails `workvm_unavailable` (retryable), with the restart as its reason.
   An operation the restart interrupted keeps its turn until it is over: a heavy run requested meanwhile for the same task and repository is refused `limit_exceeded`, also while the interrupted one has no run (retryable then, so an identical run still joins it).
   The result of a run that ended answers its operation however often the end of the operation could not be stored; the command never runs a second time for it.
+  Its end is kept before its VM is deleted, so this also holds for a runner cut off between the deletion and the result; the files the run names are then in the result only when their archive was kept already.
+  A runner cut off before the deletion leaves the VM, and the next one fetches the files from it again.
+  The tail, the timeline and the files leave this write the last two seconds before the deletion of the VM must begin, which never moves; one that fails is tried once more (`runner.testrun end_not_kept`).
   A kept record the new process cannot read ends the run like a lost one.
   The workspace is kept with its SHA-256 and with the result files of earlier runs in it; one that is gone or no longer matches (`runner.testrun snapshot_mismatch`) is exported anew, and when that is not the requested state the tail of the result begins with a sentence that says so (`runner.testrun snapshot_anew`).
   Where the kept digest is gone, the row of the operation's first run names it.

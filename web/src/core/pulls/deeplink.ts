@@ -54,6 +54,13 @@ export function deepLinkRef(params: DeepLinkParams): PullRef | null {
 /** The deep link of a pull request on this origin. */
 export const deepLinkPath = (ref: PullRef): string => `/github/${ref.repo}/pull/${ref.number}`;
 
+/** What the sub-page of the pull request (`…/all`) lists, by its address (`?list=`); without it every link. The lists of
+ *  one organization name it (`org`), and with it the workgroup (`wg`) or the record (`record`) they belong to. */
+export const LIST_KEY = 'list';
+export const INVOLVED_LIST = 'involved';
+export const FINDINGS_LIST = 'findings';
+export const RECORDS_LIST = 'records';
+
 /** A verified link of the pull request in a workgroup the user reads. */
 export interface DeepLinkHit {
   readonly org: string;
