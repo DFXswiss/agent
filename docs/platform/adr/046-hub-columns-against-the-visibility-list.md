@@ -26,7 +26,7 @@ Status: Accepted (2026-11-22)
   (below).
   The run `hub/crypto and db` (below) and a unit test keep the map equal to the migrations, so a new column needs a
   classification.
-- The categories of many columns, with a reason where it does not follow from the text of section 7.
+- The categories of many columns, some with the reason.
   This list is not exhaustive: the map alone holds every column.
   - `device.os`, `device.arch`, `device.agent_version`, `device.capacity`, `vm.cpus`, `vm.memory_mib`, `vm.disk_gib`
     → **metrics**: capacity and platform facts of an execution device, the scheduler's input (`03-api.md`
@@ -64,13 +64,13 @@ Status: Accepted (2026-11-22)
     - `org_unique_name`, `org_current_name`, `org_access_totals` → **logs**: the public name an admin chose for the links of the organization (ADR-2813), and totals.
     - `push_key`, `push_subscription` → **notifications**: the hub's push key and the address of a browser's push service (ADR-456).
     - `orchestrator_*` → **mainagents**; `mailbox_write`, `subscription_address*`, `org_rotation_record` → **credentials**; `step_confirmation` → **auth**.
-    - `automation_*` → **automations** (ADR-906 section 8); `board`, `board_column`, `board_column_status` → **workflows** (ADR-906 section 4).
+    - `automation_*` → **automations** (ADR-906 section 8); `board`, `board_column`, `board_column_status` → **workflows** (ADR-906 section 3).
     - `subscription_transfer`, `subscription_transfer_item` → **credentials**: a job that moves subscriptions between a person and an organization (ADR-1892); `subscription_transfer.filter` is the filter of the job as text in the clear, such as a mail domain.
     - `topic_move`, `topic_move_scan` → **workflows**: the move of a topic's tasks to another workflow.
     - `ci_handover` → **cichecks**: the hand-over of a check to another device (ADR-631 section 8).
     - `vault_send` → **vault**: the messages the hub held or allowed for an item (ADR-904 stage S2b).
     - `release_approval*`, `release_exception`, `release_request`, `release_review`, `release_todos_due` and `deploy_*` → **deploys**: also `release_fact` and `release_overview`, the facts of the release pull request and what its page shows of it (ADR-1821).
-    - Section 7 names four more tables in its row on deploy approvals, which the map holds by what they are: `release_canary` and `release_update` → **placement** (a device closed for a release and its update), `release_review_run` → **operations** (a review a person starts), `approval_passkey` → **auth** (a passkey).
+    - Section 7 also names these tables in its row on deploy approvals, but the map holds them by what they are: `release_canary` → **placement** (the canary task of a release request), `release_update` → **placement** (the update of a runner device in a release), `release_review_run` → **operations** (a review a person starts), `approval_passkey` → **auth** (a passkey).
     - `<table>_removed` → the row of its table: an archive holds the columns of its table with the order and time of the removal; `event_removed` holds a record of the removed event without its content.
     - `core_list`, `core_list_row`, `core_skip`, `core_skip_read` → **corelists**.
     - The other `core_*`, `merge_*`, `auto_merge_*`, `pr_link_auto_merge`, `pull_record`, `pull_record_comparison`, `pull_finding`, `pull_person_wait`, `review_claim`, `ci_start`, `workflow_run_request`, `wg_merge_constraints` → **corepulls**.
