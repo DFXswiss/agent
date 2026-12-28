@@ -27,7 +27,9 @@ from agent_hub.audit.query import (
     account_rows_statement,
     account_statement,
     decode_before,
+    decode_place,
     encode_before,
+    encode_place,
     history_count,
     list_account_audit,
     list_audit,
@@ -35,7 +37,7 @@ from agent_hub.audit.query import (
     task_tail_statement,
     task_window_statement,
 )
-from agent_hub.crypto.encoding import b64u_encode, format_time
+from agent_hub.crypto.encoding import b64u_encode, canonical, format_time
 from agent_hub.errors import HubError
 from agent_hub.events import ahead, paging, tally
 from agent_hub.http.readlog import ReadLog
@@ -876,6 +878,27 @@ def test_cursors(text: str) -> None:
     assert decode_before(encode_before(SEQ_MAX)) == SEQ_MAX
 
 
+def test_the_cursor_of_a_search_has_one_form() -> None:
+    """The cursor of a search of many workgroups is read by the organization's audit list alone."""
+    searched = (UUID(new_id()), 16)
+    assert decode_place(encode_place(17, searched)) == (17, searched)
+    assert decode_place(encode_before(17)) == (17, None)
+    forged = [
+        {"newest": 17, "seq": 17},
+        {"newest": -1, "seq": 17},
+        {"newest": True, "seq": 17},
+        {"newest": 1, "seq": 0},
+    ]
+    parts = [{**part, "wg": str(searched[0])} for part in forged]
+    parts += [{"newest": 1, "seq": 17, "wg": wg} for wg in ("no workgroup", 7, str(searched[0]).upper())]
+    parts += [{"seq": 17, "wg": str(searched[0])}, {"newest": 1, "seq": 17, "wg": str(searched[0]), "more": 1}]
+    for bad in [encode_place(17, searched) + "A", "x" * 300, *(b64u_encode(canonical(part)) for part in parts)]:
+        with pytest.raises(HubError):
+            decode_place(bad)
+    with pytest.raises(HubError):
+        decode_before(encode_place(17, searched))
+
+
 def test_a_cursor_too_long_or_nested_too_deep_is_refused(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
     """Both audit lists refuse a cursor longer than the contract admits; JSON nested deeper than the parser reads (a
     `RecursionError`, reached here only without the length bound) is refused as well."""
@@ -1073,7 +1096,11 @@ def test_the_first_page_of_an_old_task_reads_its_window_alone(watch: Watch, owne
             assert run is not None
             every = walk.every_entry(asked)
             newest = walk.scan_statement(every, [run], head + 1, walk.ENTRIES)
-            seqs, held = walk.Entries(connection, every, run).newest(head, TARGET_SCAN)
+            entries = walk.Entries(connection, every)
+            entries.enter(run, head + 1)
+            found = entries.newest(TARGET_SCAN)
+            assert found is not None
+            seqs, held = found
             assert held == tuple(part for part in run if part[1][-1] is not None or asked is admin)
             readable = [seq for seq in range(1005000, 1000000, -1) if seq % 10 in tens]
             assert seqs == readable[:TARGET_SCAN]

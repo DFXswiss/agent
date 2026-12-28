@@ -24,6 +24,7 @@ from agent_hub.audit.query import (
     TARGET_SCAN,
     Window,
     decode_before,
+    decode_place,
     list_audit,
 )
 from agent_hub.events import ahead
@@ -139,10 +140,11 @@ def walked(
     limit: int,
     *,
     totals: list[int | None] | None = None,
+    searches: list[int] | None = None,
 ) -> tuple[list[int], list[int]]:
     """The rows of all pages and the cursors between them; with `totals` the first page is a task's with its `total`,
-    which is added there."""
-    found, cursors, before = list[int](), list[int](), None
+    which is added there; `searches` gets the newest place each cursor within a search of many workgroups names."""
+    found, cursors, before, last = list[int](), list[int](), None, (SEQ_MAX + 1, "")
     with scene.watch.hub.pool.connection() as connection:
         while True:
             counted_task = totals is not None and before is None
@@ -164,8 +166,13 @@ def walked(
             before = page["next_before"]
             if before is None:
                 return found, cursors
-            cursors.append(decode_before(before))
-            assert len(cursors) < 2 or cursors[-1] < cursors[-2]  # every page gets further
+            reached, searched = decode_place(before)
+            cursors.append(reached)
+            place = (reached, "" if searched is None else str(searched[0]))
+            assert reached < last[0] or (reached == last[0] and place[1] > last[1])  # every page gets further
+            last = place
+            if searches is not None and searched is not None:
+                searches.append(searched[1])
 
 
 @pytest.fixture
@@ -605,23 +612,37 @@ def test_a_group_of_an_action_is_found_by_its_ranges_unless_it_has_too_many(
 
 
 def test_one_statement_opens_no_more_ranges_than_its_bound(watch: Watch) -> None:
-    """Of the runs of a page the narrowest filters' are kept, and a member of too many workgroups for one statement goes
-    down the narrowest alone."""
+    """Of the runs of a page the narrowest filters' are kept, and of too many workgroups for one statement a part has
+    the ranges of the narrowest alone."""
     member, org = UUID(new_id()), UUID(new_id())
     filters = {"target": "a target", "session": UUID(new_id()), "task": UUID(new_id()), "actor": UUID(new_id())}
 
-    def kinds(workgroups: int, filters: dict[str, Any]) -> list[tuple[walk.Kind, int]]:
+    def asks(workgroups: int, filters: dict[str, Any]) -> walk.Asked:
         reader = (member, frozenset(UUID(new_id()) for _ in range(workgroups)))
+        return walk.Asked(org, filters, None, None, [], [], reader)
+
+    def kinds(workgroups: int, filters: dict[str, Any]) -> list[tuple[walk.Kind, int]]:
         with watch.hub.pool.connection() as connection:
-            runs = walk._page_runs(connection, walk.Asked(org, filters, None, None, [], [], reader))
-        assert sum(len(run) for run in runs) <= walk.OPENED or len(runs) == 1
+            runs = walk._page_runs(connection, asks(workgroups, filters))
+        assert sum(len(run) for run in runs) <= walk.OPENED
         return [(run[-1][0], len(run)) for run in runs]
 
     everybody = [(walk.SESSION, 3), (walk.TASK, 3), (walk.TARGET, 3), (walk.WG, 3)]
     assert kinds(3, filters) == everybody
     assert kinds(walk.RANGES, filters) == [(walk.SESSION, walk.RANGES), (walk.TASK, walk.RANGES)]
-    assert kinds(walk.RANGES + 1, filters) == [(walk.SESSION, walk.RANGES + 1)]
-    assert kinds(walk.RANGES + 1, {}) == [(walk.WG, walk.RANGES + 2)]  # and the member's own actions
+    assert not asks(walk.RANGES, filters).many
+    own = {"target": "a target", "task": UUID(new_id())}
+    for asked, kind, mine in (
+        (filters, walk.SESSION, []),
+        (own, walk.TASK, [walk.OWN_TASK]),
+        ({}, walk.WG, [walk.ACTOR]),
+    ):
+        ask = asks(walk.RANGES + 1, asked)
+        assert ask.many
+        with watch.hub.pool.connection() as connection:
+            part = walk._part_run(connection, ask, (ask.workgroups or [])[:3])
+        assert [of for of, _values in part] == [kind] * 3
+        assert [of for of, _values in walk._own_run(ask)] == mine
 
 
 def test_the_occurring_actions_come_from_the_rows(watch: Watch, owner: psycopg.Connection[Any]) -> None:
@@ -826,7 +847,7 @@ def test_every_statement_reads_its_index_and_no_more_than_its_bound(
             jumped = explain(watch, walk.PINNED, jump, mode)
             assert {used for used, _read in jumped} == {"audit_org_day"}, (context, jumped)
             assert sum(read for _index, read in jumped) <= walk.EDGE + walk.DAYS, (context, jumped)
-            top = walk.top_statement(asked["member"], sorted(member[1]), SEQ_MAX, walk.PARTS)
+            top = walk.top_statement(asked["member"], sorted(member[1]), [SEQ_MAX] * 2, walk.PARTS)
             looked = explain(watch, walk.PINNED, top, mode)
             assert {used for used, _read in looked} == {"audit_wg"}, (context, looked)
             assert sum(read for _index, read in looked) <= 2, (context, looked)
@@ -907,15 +928,29 @@ def crowded(narrow: None, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(walk, name, value)
 
 
+def uneven(monkeypatch: pytest.MonkeyPatch, random: Random) -> None:
+    """A clock of its own for the pages: some end in the search of the workgroups, some in a step behind it."""
+    now = [0.0]
+
+    def clock() -> float:
+        now[0] += random.random() * 0.002
+        return now[0]
+
+    monkeypatch.setattr(walk, "clock", clock)
+
+
 @pytest.mark.usefixtures("crowded")
-@pytest.mark.parametrize(("seconds", "folded"), [(0, False), (0, True), (60, True)])
+@pytest.mark.parametrize(("hurried", "folded"), [(True, False), (True, True), (False, True)])
 def test_a_member_of_many_workgroups_gets_what_the_whole_table_holds(
-    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, seconds: int, folded: bool
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, hurried: bool, folded: bool
 ) -> None:
     """The pages of each filter, in every window and in random combinations, together hold exactly the readable rows,
-    each once and in order, with cursors that name such rows alone."""
-    monkeypatch.setattr(walk, "PAGE_SECONDS", seconds)
-    scene = Crowd(watch, owner)
+    each once and in order, with cursors that name such rows or the place directly above one alone; also when a page's
+    time ends in the search of the workgroups, whose first page names the place it was asked for."""
+    monkeypatch.setattr(walk, "PAGE_SECONDS", 0.03 if hurried else 60)
+    scene, searches = Crowd(watch, owner), list[int]()
+    if hurried:
+        uneven(monkeypatch, scene.random)
     if folded:
         owner.execute(FOLD)
     filters, windows, table = scene.filters(), scene.windows(), owner.execute(READ).fetchall()
@@ -928,18 +963,56 @@ def test_a_member_of_many_workgroups_gets_what_the_whole_table_holds(
     named = {*scene.expected(table, member, {}, Window()), *_spread(scene, table)}
     assert len(named) > ROWS / 2
     for asked, window in cases:
-        found, cursors = walked(scene, member, asked, window, scene.random.choice((1, 7, 30)))
+        found, cursors = walked(scene, member, asked, window, scene.random.choice((3, 7, 30)), searches=searches)
         assert found == scene.expected(table, member, asked, window), (asked, window)
-        assert set(cursors) <= named, (asked, window)
+        assert all(cursor in named or cursor - 1 in named or cursor == SEQ_MAX for cursor in cursors), (asked, window)
+    assert set(searches) <= {0, *named}
+    assert (len(searches) > 50) == hurried, len(searches)
+
+
+@pytest.mark.usefixtures("crowded")
+def test_rows_a_member_of_many_workgroups_may_not_read_change_no_page(
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rows of other workgroups, of none and of another organization, newer than all others, with the same tasks,
+    targets, actions and times: every page and cursor stays the same."""
+    monkeypatch.setattr(walk, "PAGE_SECONDS", 60)
+    scene = Crowd(watch, owner)
+    owner.execute(FOLD)
+    windows = scene.windows()
+    asks: list[dict[str, Any]] = [
+        {},
+        {"action": "read"},
+        {"task": UUID(scene.tasks[0][0])},
+        {"target": scene.targets[0]},
+    ]
+    cases = [(asked, window) for asked in asks for window in (windows[0], windows[2], windows[4])]
+
+    def pages() -> list[Any]:
+        return [walked(scene, watch.member.id, asked, window, 7) for asked, window in cases]
+
+    before = pages()
+    place = (scene.tasks[0][0], None, None, scene.targets[0], "{}")
+    rows = [
+        (BASE + 2000 + n, scene.now - timedelta(hours=n), scene.people[2], "user", ACTIONS[n % 6], org, wg, *place)
+        for n, (org, wg) in enumerate(
+            [(watch.mine.id, watch.hidden), (watch.mine.id, None), (watch.other.id, None)] * (ROWS // 3)
+        )
+    ]
+    with owner.cursor() as cursor:
+        cursor.executemany(SEED, rows)
+    owner.execute(FOLD)
+    assert pages() == before
 
 
 @pytest.mark.usefixtures("crowded")
 def test_the_totals_of_a_member_of_many_workgroups_are_never_wrong(
-    watch: Watch, owner: psycopg.Connection[Any]
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The first page of a task with its total holds the newest rows of the task over all readable workgroups, and a
     history is counted over all of them. No total is named only when the bounded number of entries does not settle
-    it."""
+    it, or when the time of the request has passed: then the pages hold the same rows."""
+    monkeypatch.setattr(walk, "PAGE_SECONDS", 60)
     scene, member = Crowd(watch, owner), watch.member.id
     filters, table = scene.filters(), owner.execute(READ).fetchall()
     mine = [row for row in table if row[4] == UUID(watch.mine.id)]
@@ -966,6 +1039,11 @@ def test_the_totals_of_a_member_of_many_workgroups_are_never_wrong(
             assert total in ({right} if entries <= query.HISTORY_SCAN else {right, None}), (asked, window)
             history[total is not None] += 1
     assert min(history.values()) > 3, history
+    monkeypatch.setattr(walk, "PAGE_SECONDS", 0)
+    asked, totals = {"task": filters["task"][0]}, list[int | None]()
+    assert walked(scene, member, asked, Window(), 7, totals=totals)[0] == scene.expected(table, member, asked, Window())
+    assert totals == [None]
+    assert total_of(scene, member, {"action": query.HISTORY, "target": scene.targets[1]}, Window()) is None
 
 
 def total_of(scene: Scene, user: str, asked: dict[str, Any], window: Window) -> int | None:
@@ -1004,24 +1082,30 @@ def opened(found: dict[str, Any]) -> int:
 
 CROWD = """
 INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, wg_id, task_id, detail, prev_hash, hash)
-SELECT 1000000 + n, %(now)s - (%(count)s - n) * interval '1 second', %(actor)s, 'user', 'operation.accepted', 'ok',
-  %(org)s, (%(wgs)s::uuid[])[1 + n %% cardinality(%(wgs)s::uuid[])], %(task)s, '{}'::jsonb, repeat('a', 64),
+SELECT 1000000 + n, %(now)s - (%(count)s - n) * %(step)s * interval '1 second', %(actor)s, 'user', 'operation.accepted',
+  'ok', %(org)s, (%(wgs)s::uuid[])[1 + n %% cardinality(%(wgs)s::uuid[])], %(task)s, '{}'::jsonb, repeat('a', 64),
   repeat('b', 64)
 FROM generate_series(1, %(count)s) n
 """
 
 
 def crowd_page(
-    watch: Watch, owner: psycopg.Connection[Any], rows: int, limit: int, *, total: bool
+    watch: Watch, owner: psycopg.Connection[Any], rows: int, limit: int, *, total: bool = False, days: int | None = None
 ) -> tuple[dict[str, Any], list[tuple[int, int, str]], int]:
     """The first page of a member of 1,000 workgroups with `rows` rows each, what its statements read, and the newest
-    `seq`; with `total` that of the task all rows belong to."""
+    `seq`; with `total` that of the task all rows belong to, with `days` that of the day so long ago, of rows a minute
+    apart."""
     wgs, task = [UUID(new_id()) for _ in range(1000)], UUID(new_id())
     admit(watch, owner, wgs, wgs)
     count = 1000 * rows
-    values = {"now": watch.now(), "count": count, "actor": watch.admin.id, "org": watch.mine.id, "wgs": wgs}
-    owner.execute(CROWD, {**values, "task": task})
+    now = watch.now()
+    values = {"now": now, "count": count, "actor": watch.admin.id, "org": watch.mine.id, "wgs": wgs}
+    owner.execute(CROWD, {**values, "task": task, "step": 1 if days is None else 60})
+    owner.execute(FOLD)
     owner.execute("ANALYZE hub.audit")
+    window = Window()
+    if days is not None:
+        window = Window(now - timedelta(days=days), now - timedelta(days=days - 1))
     with watch.hub.pool.connection() as connection, connection.transaction():
         explained = Explained(connection)
         page = list_audit(
@@ -1031,7 +1115,7 @@ def crowd_page(
             filters={"task": task} if total else {},
             before=None,
             limit=limit,
-            window=Window(),
+            window=window,
             counted_task=total,
         )
     for entries, ranges, statement in explained.read:
@@ -1041,25 +1125,39 @@ def crowd_page(
 
 
 def test_the_first_step_of_a_member_of_a_thousand_workgroups_keeps_its_budget(
-    watch: Watch, owner: psycopg.Connection[Any]
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """20 rows in each of 1,000 workgroups and `limit=1`: no statement reads more than the 1,000 entries of a first
     step, and the page no more than these, the newest entry of each range twice and its rows."""
-    page, read, newest = crowd_page(watch, owner, 20, 1, total=False)
+    monkeypatch.setattr(walk, "PAGE_SECONDS", 60)
+    page, read, newest = crowd_page(watch, owner, 20, 1)
     assert ([row["seq"] for row in page["rows"]], decode_before(page["next_before"])) == ([newest], newest)
     assert max(entries for entries, _ranges, _statement in read) <= walk.FIRST_ENTRIES
     assert 1000 < sum(entries for entries, _ranges, _statement in read) <= 1000 + walk.FIRST_ENTRIES + walk.ROWS_MIN + 5
 
 
 def test_the_total_of_a_task_over_a_thousand_workgroups_keeps_its_budget(
-    watch: Watch, owner: psycopg.Connection[Any]
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """250 rows of the task in each of 1,000 workgroups: the newest 250 of them are found without reading 250 of
     each."""
+    monkeypatch.setattr(walk, "PAGE_SECONDS", 60)
     page, read, newest = crowd_page(watch, owner, 250, 50, total=True)
     assert [row["seq"] for row in page["rows"]] == list(range(newest, newest - 50, -1))
     assert page["total"] == query.TASK_MAX + 1
     assert 1000 < sum(entries for entries, _ranges, _statement in read) <= 6 * walk.ENTRIES + 2 * query.UNSEEN_ROWS
+
+
+def test_an_old_day_of_a_thousand_workgroups_is_found_by_their_counts(
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A day ten days ago of 1,000 workgroups with a row in most hours: the page is full without reading the 13,000 rows
+    behind that day."""
+    monkeypatch.setattr(walk, "PAGE_SECONDS", 60)
+    page, read, newest = crowd_page(watch, owner, 20, 100, days=10)
+    last = newest - 9 * 24 * 60 - 1  # the first minute behind the window is not of it
+    assert [row["seq"] for row in page["rows"]] == list(range(last, last - 100, -1))
+    assert sum(entries for entries, _ranges, _statement in read) <= 1000 + 2 * 1000 + 2 * walk.ENTRIES
 
 
 def test_no_entry_at_the_edge_of_a_window_is_read_twice(
