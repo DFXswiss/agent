@@ -421,7 +421,8 @@ def _read_beside(ops: Ops, owner: psycopg.Connection[Any], beside: Beside) -> Ca
     """The read of `finish.hold_of` of a finished pull request whose link names a check, which finds no hold: the check
     is green among the other checks of the head and red on other heads (`finish._CHECKS`, read only then), and 20 named
     earlier pull requests are merged, with the rows of `beside`."""
-    task, session, repo = rows.finished(ops, admin=False, after_pulls=list(range(1001, 1021)))
+    earlier = list(range(1001, 1021))
+    task, session, repo = rows.finished(ops, admin=False, after_pulls=earlier)
     rows.link(ops, task, session, repo)
     rows.ordered(ops, task)
     owner.execute(
@@ -460,6 +461,9 @@ def _read_beside(ops: Ops, owner: psycopg.Connection[Any], beside: Beside) -> Ca
         " FROM generate_series(1, %s) n",
         (ops.desk.org, ops.desk.wg, ops.scene.writer.id, ops.scene.writer.id, beside.orders),
     )
+    # the checks of the head are a change after the facts `finished` built (the trigger `core_check_changed`), and
+    # `hold_of` uses no facts older than a change: the hub builds them again
+    rows.build(ops, repo, draft=False, after_pulls=earlier)
     [(kept,)] = ops.desk.rows("SELECT facts FROM hub.core_pull_facts WHERE number = %s", NUMBER)
 
     def read() -> None:
