@@ -1,13 +1,13 @@
 """The next attempt after the owner connected model access (ADR-079 section 4, rule E-05).
 
-A main session whose start finds no model access fails at once with `model_access_unavailable`, that of a task pinned
-to a combination with `combination_unavailable` and the detail `credential` (05-runner.md section 10.1): the missing
+A main session whose start finds no model access fails at once with `model_access_unavailable`, that of a task pinned to
+a combination with `combination_unavailable` and the detail `credential` (05-runner.md section 10.1): the missing
 precondition is detected immediately. The task's chat shows its owner a card that starts the connection of the
 subscription. Once the owner stores a model credential of either agent program (`model_kinds.MODEL_KINDS`,
-`PUT /v1/me/credentials/{kind}`), the hub creates the next attempt of every open task of that owner whose newest main
-session failed because it had no access the stored kind gives (`model_kinds.serving`: the pinned kind, else what the
-owner's preference walks), with prompts pending: a new main session whose first
-transition `requested` carries `model_access_unavailable` and takes over the undelivered prompts
+`PUT /v1/me/credentials/{kind}`, or a subscription for the owner's own sessions by its ID), the hub creates the next
+attempt of every open task of that owner whose newest main session failed because it had no access the stored kind gives
+(`model_kinds.serving`: the pinned kind, else what the owner's preference walks), with prompts pending: a new main
+session whose first transition `requested` carries `model_access_unavailable` and takes over the undelivered prompts
 (`agent_hub.sessions.prompts`), exactly as the attempt after a refusal for lack of capacity (`agent_hub.sessions.retry`,
 whose rules decide: newest main session of an open task, not stopped by the user, prompts pending). The task continues
 by itself; nobody repeats the instruction.
@@ -109,10 +109,10 @@ def lock_owner(connection: Connection, owner: UUID) -> None:
 
 
 def _credential_after(connection: Connection, owner: UUID, kinds: frozenset[str], session_id: UUID) -> bool:
-    """The owner stored a credential of `kinds` after the session was created."""
+    """The owner stored a credential of `kinds` for the own sessions after the session was created."""
     found = connection.execute(
-        "SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = ANY(%s)"
-        " AND updated_at > (SELECT s.created_at FROM hub.session s WHERE s.id = %s)",
+        "SELECT 1 FROM hub.credential c WHERE c.owner_id = %s AND c.kind = ANY(%s)"
+        " AND c.updated_at > (SELECT s.created_at FROM hub.session s WHERE s.id = %s) AND " + model_kinds.SERVES_OWNER,
         (owner, sorted(kinds), session_id),
     ).fetchone()
     return found is not None

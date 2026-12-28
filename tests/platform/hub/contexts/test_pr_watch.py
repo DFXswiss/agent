@@ -432,7 +432,8 @@ def test_a_missing_access_starts_a_session_only_with_the_credential_that_serves_
     checkpoints: Checkpoints, case: access_cases.Case
 ) -> None:
     """A session of either agent program that found no access is started again for a notice while its owner holds the
-    credential of that program, which the platform could not use (HOT-51); the other program's changes nothing."""
+    credential of that program, which the platform could not use (HOT-51); the other program's changes nothing, and
+    neither does a subscription that does not serve the owner's own sessions."""
     desk = checkpoints.outbox.desk
     task, session = scene(checkpoints)
     if case.pin is not None:
@@ -449,6 +450,7 @@ def test_a_missing_access_starts_a_session_only_with_the_credential_that_serves_
     owner = str(desk.rows("SELECT owner_id FROM hub.task WHERE id = %s", task)[0][0])
     settings.bind(desk.hub.config)
     access_cases.stored(desk, owner, other.kind, desk.hub.clock())
+    access_cases.lent(desk, owner, case.subscription, desk.hub.clock())
     assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("waits")]})
     access_cases.stored(desk, owner, case.kind, desk.hub.clock())
     assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("started")]})

@@ -3,7 +3,8 @@
 A main session that found no model access fails with `model_access_unavailable`, or - when its task is pinned to a
 combination (ADR-1027) - with `combination_unavailable` and the detail `credential` of its access decision
 (`hub.session_access.cause`). What the platform does next asks this module for the kinds of `hub.credential` that would
-serve the session (`serving`), so a login never starts a hopeless attempt of a task of the other program:
+serve the session (`serving`) and for the stored records that do (`SERVES_OWNER`), so a login never starts a hopeless
+attempt of a task of the other program:
 
 - `agent_hub.sessions.model_retry`: the attempts after the owner stored a credential, in the write, on the scheduler's
   worker and by the job, and the one after a failure whose credential arrived meanwhile (ADR-079 section 4, ADR-2431);
@@ -38,6 +39,12 @@ MODEL_KINDS = FIRST_KINDS + tuple(
 )
 """Every credential kind that gives a session model access (05-runner.md section 10.1), of both agent programs."""
 NO_KINDS: frozenset[str] = frozenset()
+SERVES_OWNER = (
+    "(c.kind NOT IN ('claude_subscription', 'openai_subscription')"
+    " OR EXISTS (SELECT 1 FROM hub.subscription_own_use o WHERE o.credential_id = c.id))"
+)
+"""SQL over a record `c` of `hub.credential`: it serves its owner's own sessions. A subscription does by its own use
+(`agent_hub.subscriptions.ownuse`, ADR-1882); one that is only lent gives a session of its owner no access."""
 
 FACTS = (
     "pg_catalog.jsonb_build_object('reason', s.state_reason,"

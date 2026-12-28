@@ -10,11 +10,13 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.credentials import records
 from agent_hub.crypto.ids import uuid7
 from agent_hub.models import candidate_rows
+from agent_hub.sessions import model_retry
 from tests.platform.hub.conftest import SignedClient
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.orgs.support import Actor
@@ -443,3 +445,56 @@ def test_a_committed_record_write_announces_its_candidate_lists_and_a_refused_on
     assert moved == [{"record": record_id}] * 2
     assert writer.browser.delete(f"/v1/subscriptions/{record_id}").status_code == 200
     assert moved == [{"record": record_id}] * 3
+
+
+@pytest.fixture
+def continued(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The kinds whose stored write continued the owner's waiting tasks (`model_retry.after_credential`)."""
+    kinds: list[str] = []
+    monkeypatch.setattr(model_retry, "after_credential", lambda _c, _owner, kind, *_rest: kinds.append(kind))
+    return kinds
+
+
+@pytest.mark.parametrize("kind", ["claude_subscription", "openai_subscription"])
+def test_a_write_by_id_continues_the_waiting_tasks_and_a_renewal_none(
+    desk: Desk, continued: list[str], kind: str
+) -> None:
+    """The owner's write of a record that serves the own sessions continues the tasks that failed for want of its access
+    (ADR-079 section 4), whether it names the record or not; a device's renewal and its re-seal by the same ID continue
+    none, for both agent programs alike."""
+    writer, device = desk.scene.writer, desk.scene.device
+    client = desk.client(device)
+    first = desk.record(writer, kind)
+    record_id = first["header"]["id"]
+    assert desk.put(writer, first, 0).status_code == 200
+    assert _put(writer, desk.record(writer, kind, record_id=record_id, version=2), 1).json() == {"version": 2}
+    assert continued == [kind, kind]
+    _online(desk, device)
+    renewed = desk.record(writer, kind, record_id=record_id, version=3, author=device)
+    assert _device_put(client, writer, renewed, 2, None).json() == {"version": 3}
+    desk.ck(writer, 2)
+    resealed = desk.record(writer, kind, record_id=record_id, version=4, epoch=2, author=device)
+    assert _device_put(client, writer, resealed, 3, None).json() == {"version": 4}
+    assert continued == [kind, kind]
+
+
+def test_a_login_by_id_continues_the_tasks_only_of_a_record_for_the_own_sessions(
+    desk: Desk, continued: list[str]
+) -> None:
+    """A device's login that names its record continues the waiting tasks once the record serves its owner's own
+    sessions. A person's login of the second program names none (`test_device.py`)."""
+    writer, device = desk.scene.writer, desk.scene.device
+    client = desk.client(device)
+    record_id = _created(desk, writer)["header"]["id"]
+
+    def login(version: int) -> None:
+        record = desk.record(writer, KIND, record_id=record_id, version=version, author=device)
+        answer = _device_put(client, writer, record, version - 1, _request(desk, writer, device))
+        assert answer.json() == {"version": version}
+
+    login(2)
+    assert continued == []
+    assert _use(writer, _record(desk, writer, record_id=record_id, version=3), 2, own=True).json() == {"version": 3}
+    assert continued == [KIND]
+    login(4)
+    assert continued == [KIND, KIND]

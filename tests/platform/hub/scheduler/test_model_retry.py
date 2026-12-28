@@ -26,6 +26,7 @@ from tests.platform.hub.scheduler.access_cases import (
     SECOND,
     Case,
     lacking,
+    lent,
     started,
     stored,
 )
@@ -258,16 +259,20 @@ def test_a_write_that_leaves_nothing_closes_the_mark(desk: Desk, monkeypatch: py
     assert (_kinds(desk), len(mains(desk, task))) == ([], 2)
 
 
-@pytest.mark.parametrize("written", ["its own", "the other program's"])
+@pytest.mark.parametrize("written", ["its own", "the other program's", "a lent subscription"])
 @both_programs
 def test_a_credential_that_arrived_while_the_start_ran_continues_at_once(desk: Desk, case: Case, written: str) -> None:
-    """`model_retry.planned`, with the audit row of its attempt."""
+    """`model_retry.planned`, with the audit row of its attempt. A subscription that does not serve the owner's own
+    sessions gives this one no access: neither this attempt nor the platform's own one (`recovery`)."""
     task, first = started(desk, case)
     [(device,)] = desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", first)
     on = desk.scene.device if device == desk.scene.device.id else desk.scene.other_device
     desk.walk(first, "vm_assigning", device=on)
-    kind = case.kind if written == "its own" else (SECOND if case is FIRST else FIRST).kind
-    stored(desk, desk.scene.writer.id, kind, desk.hub.clock.advance(1))
+    if written == "a lent subscription":
+        lent(desk, desk.scene.writer.id, case.subscription, desk.hub.clock.advance(1))
+    else:
+        kind = case.kind if written == "its own" else (SECOND if case is FIRST else FIRST).kind
+        stored(desk, desk.scene.writer.id, kind, desk.hub.clock.advance(1))
     lacking(desk, case, first)
     desk.hub.clock.advance(1)
     desk.transition(first, "failed", case.reason, device=on)

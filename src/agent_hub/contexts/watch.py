@@ -1217,7 +1217,8 @@ _START_FACTS = (
     + health.DEVICE_ACCESS.format(session="s")
     + " ELSE false END,"
     " CASE WHEN s.state = 'failed' AND s.state_reason = ANY(%(access_causes)s) THEN ARRAY(SELECT DISTINCT c.kind"
-    " FROM hub.credential c WHERE c.owner_id = t.owner_id AND c.kind = ANY(%(model_kinds)s)) END,"
+    " FROM hub.credential c WHERE c.owner_id = t.owner_id AND c.kind = ANY(%(model_kinds)s)"
+    " AND <serves>) END,"
     " COALESCE(u.untold, false),"
     f" (SELECT true FROM hub.task f WHERE f.id = t.id {ROW_LOCK} SKIP LOCKED) IS NOT NULL,"
     " CASE WHEN s.state = 'failed' AND (s.state_reason = ANY(%(recovery_causes)s)"
@@ -1264,7 +1265,8 @@ def start_facts() -> str:
         from agent_hub.sessions import model_kinds, recovery  # noqa: PLC0415 - recovery imports this area
 
         attempts = recovery.ATTEMPT_NUMBER_SQL.format(task="t.id")
-        _START_SQL["sql"] = _START_FACTS.replace("<attempts>", attempts).replace("<access>", model_kinds.FACTS)
+        facts = _START_FACTS.replace("<attempts>", attempts).replace("<access>", model_kinds.FACTS)
+        _START_SQL["sql"] = facts.replace("<serves>", model_kinds.SERVES_OWNER)
     return _START_SQL["sql"]
 
 

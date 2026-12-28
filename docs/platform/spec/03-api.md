@@ -3924,7 +3924,9 @@ The same requests, and `task.attention` to the task owner with the reason `credi
 A stored model credential of a user, of either agent program, lets the
 user's tasks continue that failed for want of the access it gives (`model_access_unavailable`, or
 `combination_unavailable` with the detail `credential` of a pinned task; ADR-079 §4): the hub creates the next attempt of each, which takes
-over the undelivered prompts (`PUT /v1/me/credentials/{kind}`, `PUT /v1/device/credentials/{owner}/{kind}`); the
+over the undelivered prompts (`PUT /v1/me/credentials/{kind}`, `PUT /v1/device/credentials/{owner}/{kind}`, and by
+its ID `PUT /v1/subscriptions/{id}` and `PUT /v1/device/subscriptions/{id}` for a subscription that serves its owner's
+own sessions; a device's re-seal or renewal continues none); the
 attempts are created waiting and placed right after the answer (§4.6.2, ADR-2431); the write creates at most two
 itself, oldest failure first, and the hub creates the others right after the answer by the same rules, or within 15 s
 when its process ended before (the job `scheduler.reschedule`).
@@ -6101,6 +6103,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: `{owner_id,record,expected_version,request_id?}` → `{version}`; every subscription alike (ADR-1882 as amended on 2026-12-27; until then the record the forms without an ID mean was `403 forbidden`)
   - An `openai_subscription` record is written by the same rules (ADR-1882 as amended on 2026-12-24 and 2026-12-27): while answering a `program.login` whose `slot` is its ID, or without a request as a re-seal or renewal.
     Only the login creates one of an organization, once per request, while the switch `org_program_subscriptions` is on and never one an admin removed, else `403 forbidden`; while `multi_agent` is off every such write is `403 forbidden`.
+  - A login (`request_id`) of a person's record that serves the own sessions continues the person's tasks that failed for want of its access (ADR-079 §4); a re-seal or renewal continues none.
 - Endpoint: `GET /v1/device/requests/{id}` / `POST /v1/device/requests/{id}/responses`
   - Right: device addressed
   - Request → Response: → envelope / `{envelope,outcome?}` → `{}`; `outcome` only with the final response to a `github.release_review` (§4.10), `400 request_invalid` at `/outcome` otherwise

@@ -53,6 +53,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import Switches
 from agent_hub.http import timing
+from agent_hub.models import limits
 from agent_hub.notifications import signals as worker
 from agent_hub.scheduler import reach, settings
 from agent_hub.scheduler import signals as scheduler_signals
@@ -107,8 +108,8 @@ and the worker places exactly what each request left."""
 HIDDEN = timedelta(days=3650)
 """How far `not_before` holds a waiting session back until its request (`scheduler.reschedule` skips it until then)."""
 MODEL_KIND = "anthropic_api_key"
-"""The model credential the owner stores (`model_kinds.MODEL_KINDS`); the scene's owner holds no primary one. It serves
-the tasks of `failed_tasks`, which have no pin (`agent_hub.sessions.model_kinds`)."""
+"""The model credential the owner stores (`model_kinds.MODEL_KINDS`); the scene's owner holds none. It serves the
+tasks of `failed_tasks`, which have no pin (`agent_hub.sessions.model_kinds`)."""
 WORKER = "signal scheduler"
 """The owner of the scheduler worker's statements (`agent_hub.scheduler.signals._queue`)."""
 SWITCHES = pytest.mark.parametrize("switches", [None, WITHOUT], ids=["admin-private-on", "admin-private-off"])
@@ -492,7 +493,8 @@ def test_a_model_credential_leaving_failed_tasks_of_the_private_organization_to_
             walk = reach.walked(connection, started[0][0], writer.id)
             found = reach.subscriptions(connection, keys.org, writer.id, walk, trio.beside, private=True)
             assert reach.lacking(connection, trio.beside, found, now) == set(), found
-            released = dataclasses.replace(found, api_key=None)
+            key = limits.own_api_key(writer.id)
+            released = dataclasses.replace(found, own=tuple(access for access in found.own if access.key != key))
             assert reach.lacking(connection, trio.beside, released, now) == {trio.private_only.id}, released
 
 

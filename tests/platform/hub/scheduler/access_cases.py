@@ -32,6 +32,11 @@ class Case:
     def reason(self) -> str:
         return WITHOUT_PIN if self.pin is None else PINNED
 
+    @property
+    def subscription(self) -> str:
+        """The subscription kind of the case's agent program."""
+        return "openai_subscription" if self.pin is not None and self.pin[1] == "openai" else "claude_subscription"
+
 
 FIRST = Case("anthropic_api_key")
 FIRST_SUBSCRIPTION = Case("claude_subscription")
@@ -49,8 +54,15 @@ CASES = {
 }
 
 
+def lent(desk: Desk, owner: str, kind: str, at: datetime) -> None:
+    """A stored subscription of the owner that does not serve the owner's own sessions (ADR-1882)."""
+    stored(desk, owner, kind, at)
+    desk.execute("DELETE FROM hub.subscription_own_use WHERE owner_id = %s AND kind = %s", owner, kind)
+
+
 def stored(desk: Desk, owner: str, kind: str, at: datetime) -> None:
-    """A stored credential row of the owner (the record's content does not matter to the hub's continuation)."""
+    """A stored credential row of the owner (the record's content does not matter to the hub's continuation); a
+    subscription serves the owner's own sessions."""
     desk.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
         " is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, %s, true)"

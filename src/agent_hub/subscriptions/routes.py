@@ -71,8 +71,9 @@ eligible for the owner's `CK`. A device read needs the same eligibility (`404 no
 malformed or missing `owner_id`); only the list clears the device's change notice of the owner and the `kind` it asked
 for (`claude_subscription` without one) up to the time it read (it shows every record of the owner of that kind).
 
-A write of a record that serves a person's own sessions lets the person's tasks that failed for want of model access
-continue (`agent_hub.sessions.model_retry`, ADR-079), as a write by the form without an ID does.
+A write of a record that serves a person's own sessions, by the person or by a device answering a login, lets the
+person's tasks that failed for want of the access it gives continue (`agent_hub.sessions.model_retry`, ADR-079), as a
+write by the form without an ID does; a device's re-seal or renewal continues none.
 
 After a committed change the noticed devices get `credentials {owner_id}`; a write or delete by the caller's agent
 writes the account notification `credential_changed` (target: the kind of the record). A stored or removed
@@ -256,8 +257,8 @@ def _decide_again(
 def _continue_tasks(
     connection: Any, effects: Effects, owner: records.Owner, record_id: UUID, *, kind: str, now: datetime
 ) -> None:
-    """A stored subscription that serves a person's own sessions: the person's tasks that failed for want of model
-    access continue (E-05, ADR-079)."""
+    """A stored subscription that serves a person's own sessions: the person's tasks that failed for want of the access
+    it gives continue (E-05, ADR-079). A device's re-seal or renewal is no login and does not come here."""
     if owner.kind == records.USER and ownuse.serves(connection, record_id):
         model_retry.after_credential(connection, owner.id, kind, now, effects)
 
@@ -917,7 +918,9 @@ async def put_device_subscription(
             # the stored addresses are cleared with the record's write; renewals and re-seals keep them, and so does an
             # idempotent repeat of a login whose version is stored already (an address written since stays)
             addresses.clear_for_login(connection, record_id, now)
-        _continue_tasks(connection, effects, owner, record_id, kind=kind, now=now)
+        if body.request_id is not None:
+            # as `PUT /v1/device/credentials/{owner}/{kind}`: a re-seal and a renewal continue no task that waits
+            _continue_tasks(connection, effects, owner, record_id, kind=kind, now=now)
         _decide_again(connection, effects, owner_id, record_id, now, kind=kind)
         return change, effects
 

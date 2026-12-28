@@ -189,7 +189,8 @@ def _model_credential(connection: Connection, owner: UUID, session_id: UUID, cau
     if not kinds:
         return False
     found = connection.execute(
-        "SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = ANY(%s)", (owner, sorted(kinds))
+        "SELECT 1 FROM hub.credential c WHERE c.owner_id = %s AND c.kind = ANY(%s) AND " + model_kinds.SERVES_OWNER,
+        (owner, sorted(kinds)),
     ).fetchone()
     return found is not None
 
