@@ -5,9 +5,10 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
 from agent_hub.automerge.models import Branch, Repo
+from agent_hub.errors import HubError
 from agent_hub.workflowruns.models import RUN_ID_MAX, WorkflowFile
 
 Condition = Annotated[str, StringConstraints(min_length=1, max_length=2112)]
@@ -26,6 +27,8 @@ FIELDS = {
     "dispatch": frozenset({"workflow", "branch"}),
 }
 """The fields of each act; every other one is absent."""
+OPTIONAL = {"rerun": frozenset({"failed_only"})}
+"""The fields an act may name besides; the re-run of the failed jobs alone."""
 COMMON = frozenset({"act", "repo", "passed_over", "request"})
 
 
@@ -42,21 +45,44 @@ class PersonActBody(BaseModel):
     run_id: int | None = Field(default=None, ge=1, le=RUN_ID_MAX)
     workflow: WorkflowFile | None = None
     branch: Branch | None = None
+    failed_only: bool | None = None
     passed_over: PassedOver
-    request: dict[str, Any]
-    """The device request envelope of kind `github.person_act` (form checked by `requests.store`)."""
+    request: dict[str, Any] | None
+    """The device request envelope of kind `github.person_act` (form checked by `requests.store`), sealed and signed in
+    the person's browser; null from an agent of the person, whose request takes the envelope of the confirmation."""
 
     @model_validator(mode="after")
     def _fields_of_the_act(self) -> PersonActBody:
         named = {field for field in self.model_fields_set - COMMON if getattr(self, field) is not None}
-        if named != FIELDS[self.act]:
+        if named - OPTIONAL.get(self.act, frozenset()) != FIELDS[self.act]:
             raise ValueError("the fields of the act")
         return self
 
 
+def asked(body: bytes) -> dict[str, Any]:
+    """The act an agent asks its person for (`stepconfirm.gate`): every field of the act and the conditions it passes
+    over, as the person sees them and as their browser seals them; `400 request_invalid` for a body out of form and for
+    one that brings a sealed request of its own."""
+    try:
+        found = PersonActBody.model_validate_json(body)
+    except ValidationError:
+        raise HubError("request_invalid") from None
+    if found.request is not None:
+        raise HubError("request_invalid", detail={"pointers": ["/request"]})
+    return {**found.model_dump(exclude={"request"}), "repo": found.repo.lower(), "failed_only": found.failed_only is True}
+
+
+class PullBody(BaseModel):
+    """Body of `POST /v1/orgs/{org}/person-pulls`: a pull request the person asks the hub to read."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    repo: Repo
+    number: int = Field(ge=1, le=2_147_483_647)
+
+
 class AccountBody(BaseModel):
     """Body of `PUT /v1/me/github-account`: the number of the person's connected GitHub account, which the person's
-    client reads from the sealed record."""
+    client - the browser or the person's agent - reads from the sealed record."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
     account_id: int = Field(ge=1, le=ACCOUNT_MAX)

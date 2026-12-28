@@ -11,8 +11,11 @@ own connected account, so GitHub judges the right at the write and nobody gains 
   passes over (`passed_over`) and the request `github.person_act`, sealed to the central executor. A list that leaves a
   present condition out is refused (`conditions_changed`, with the present ones): the person decided on something else.
   The checks count as one (`uncovered`): who passes over an open check passes over the checks, whatever they do next.
-  Never an agent (`agents.scope.EXCEPTIONS`), never a session. A release of DFXswiss/agent goes with its approval
-  (`release`), never here (`release_approval_required`).
+  The person's own identity signs the request. An agent of the person only asks for the act: the person confirms exactly
+  it, and their browser seals and signs the request with the confirmation (`stepconfirm.gate.ACT`). Never a session. A
+  release of DFXswiss/agent goes with its approval (`release`), never here (`release_approval_required`).
+- **In every repository.** For a pull request of a repository the hub does not keep, the facts and the right are those
+  the hub read for this person (`outside`); a merge into `main`, `master` or `staging` is refused there.
 - **Written once** (`ask`, `POST /v1/device/requests/{id}/person-act`): the executor names the account it opened, which
   confirms or replaces the named one (`rights.confirm`); the hub judges everything again and answers the stored act,
   which the executor compares with the sealed one. A check that moved since the order holds nothing
@@ -42,7 +45,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.merging import requests as merging
 from agent_hub.orgs import rights as org_rights
-from agent_hub.personacts import rights
+from agent_hub.personacts import outside, rights
 from agent_hub.personacts.outcomes import DONE, UNANSWERED
 from agent_hub.pulls import review_source
 from agent_hub.release import gate, trust
@@ -89,7 +92,8 @@ OF_CHECKS = re.compile(r"checks(?:_[a-z_]+)?|release_gate|(?:failed|missing|runn
 """The conditions the checks of the head make: their summaries, the gate over them, and each check with its state."""
 _COLUMNS = (
     "id, request_id, org_id, person_id, account_id, act, repo, number, base, head_sha, method, node_id, run_id,"
-    " workflow, branch, passed_over, role, role_read_at, release_id, created_at, written_at, outcome, outcome_at"
+    " workflow, branch, failed_only, passed_over, role, role_read_at, release_id, created_at, written_at, outcome,"
+    " outcome_at"
 )
 _FIELDS = tuple(name.strip() for name in _COLUMNS.split(","))
 
@@ -116,7 +120,7 @@ def _pull(records: bool) -> str:
 PULL = {records: _pull(records) for records in (False, True)}
 """One pull request, each table by its unique key."""
 _INSERT = (
-    f"INSERT INTO hub.person_act ({', '.join(_FIELDS[:20])}) VALUES ({', '.join(['%s'] * 20)}) RETURNING {_COLUMNS}"
+    f"INSERT INTO hub.person_act ({', '.join(_FIELDS[:21])}) VALUES ({', '.join(['%s'] * 21)}) RETURNING {_COLUMNS}"
 )
 _NEWEST = (
     f"SELECT {_COLUMNS} FROM hub.person_act WHERE org_id = %s AND repo = %s AND number = %s"
@@ -149,10 +153,14 @@ class Asked:
     run_id: int | None = None
     workflow: str | None = None
     branch: str | None = None
+    failed_only: bool | None = None
+    """A re-run of the failed jobs alone; every other act and a re-run of the whole run name none."""
 
     def sealed(self) -> dict[str, Any]:
-        """The act as the sealed body of the request names it."""
-        return {
+        """The act as the sealed body of the request names it; `failed_only` only when it is true, so an executor that
+        does not know it reads every other act as before and refuses this one."""
+        only = {"failed_only": True} if self.failed_only else {}
+        return only | {
             "act": self.act,
             "repo": self.repo,
             "number": self.number,
@@ -192,6 +200,8 @@ class Pull:
     off: bool
     review1: bool | None
     review2: bool | None
+    kept: bool = True
+    """False for a pull request of a repository the hub does not keep (`outside`)."""
 
     def holds(self) -> str | None:
         """The rule of GitHub that holds the merge, as far as the hub keeps GitHub's word."""
@@ -212,10 +222,45 @@ def pull(connection: Connection, scope: Scope, repo: str, number: int) -> Pull |
     """The pull request as the hub keeps it, None for one it does not keep."""
     params = {"org": scope.org, "repo": repo, "number": number, "word": GITHUB_MERGE}
     row = connection.execute(PULL[scope.switches.records], params).fetchone()
-    return None if row is None else Pull(*row)
+    if row is not None:
+        return Pull(*row)
+    named = outside.of(connection, scope.person, scope.org, repo, number)
+    return None if named is None or not named.read else _outside(named)
+
+
+def _outside(named: outside.Named) -> Pull:
+    """The facts of `outside` in the form of a kept pull request: no condition of the platform but the freeze."""
+    found = cast(Any, named)
+    return Pull(
+        state=found.state,
+        draft=found.draft,
+        base=found.base,
+        head=found.head,
+        head_sha=found.head_sha,
+        node_id=found.node_id,
+        conflict=found.conflict,
+        author=found.author_id,
+        word={"state": found.word},
+        blockers=[] if found.word in outside.RULES_READ else [outside.UNREAD_RULES],
+        frozen=found.frozen,
+        off=False,
+        review1=None,
+        review2=None,
+        kept=False,
+    )
+
+
+def right_of(connection: Connection, scope: Scope, repo: str, number: int | None) -> rights.Right:
+    """The right of the person's account in `repo`: the one the job `personacts.rights` read, or for a pull request of a
+    repository the hub does not keep the one read with it."""
+    found = rights.of(connection, scope.person, scope.org, repo, scope.now)
+    named = None if number is None else outside.of(connection, scope.person, scope.org, repo, number)
+    return found if named is None else outside.right(named, found, scope.now)
 
 
 def _merge(found: Pull) -> Judged:
+    if not found.kept and found.base.lower() in outside.RELEASE_BASES:
+        return Judged(outside.RELEASE_BASE)
     if found.conflict:
         return Judged("not_mergeable")
     if found.draft and found.node_id is None:
@@ -232,6 +277,8 @@ def _ready(found: Pull) -> Judged:
         return Judged("not_draft")
     if found.node_id is None:
         return Judged("facts_missing")
+    if not found.kept:
+        return Judged(needs=NEEDS[READY])
     missing = (("review1_missing", found.review1), ("review2_missing", found.review2))
     return Judged(None, tuple(code for code, held in missing if not held), NEEDS[READY])
 
@@ -262,7 +309,8 @@ def _refused(right: rights.Right, judged: Judged, act: str, author: int | None) 
 
 def _of_run(connection: Connection, scope: Scope, asked: Asked) -> Judged:
     """What holds a start or a re-run: the platform's first refusal of the same request (`workflowruns.store.judge`) is
-    the condition the person passes over; a run that is unknown or not completed GitHub refuses itself."""
+    the condition the person passes over; a run that is unknown or not completed, and one without a failed job when only
+    those are asked for, GitHub refuses itself."""
     found = target.repository(connection, scope.org, asked.repo)
     try:
         with connection.transaction():
@@ -275,12 +323,12 @@ def _of_run(connection: Connection, scope: Scope, asked: Asked) -> Judged:
                 workflow=asked.workflow,
                 branch=asked.branch,
                 run_id=asked.run_id,
-                failed_only=False,
+                failed_only=asked.failed_only is True,
                 switches=scope.switches,
                 now=scope.now,
             )
     except target.Refused as refused:
-        gone = asked.act == RERUN and refused.reason in ("run_unknown", "run_active")
+        gone = asked.act == RERUN and refused.reason in ("run_unknown", "run_active", "nothing_failed")
         return Judged(refused.reason) if gone else Judged(None, (refused.reason,))
     except HubError as refused:
         return Judged(None, (str((refused.detail or {}).get("reason", refused.code)),))
@@ -372,6 +420,7 @@ def insert(
         asked.run_id,
         asked.workflow,
         asked.branch,
+        asked.failed_only or None,
         list(dict.fromkeys(passed_over)),
         right.role,
         right.read_at,
@@ -389,15 +438,12 @@ def create(
     envelope: dict[str, Any],
     *,
     root_key: bytes,
-    session: bool = False,
 ) -> tuple[dict[str, Any], store.RequestRow]:
     """`POST /v1/orgs/{org}/person-acts` (module docstring): the stored act and its device request."""
     org_rights.require(connection, scope.person, org_rights.ORG_MEMBER, org_id=scope.org)
-    if session:
-        raise HubError("mode_needs_instruction")
     if asked.act == MERGE and release_text.governs(asked.repo, str(asked.base)):
         raise HubError("forbidden", detail={"reason": "release_approval_required"})
-    right = rights.of(connection, scope.person, scope.org, asked.repo, scope.now)
+    right = right_of(connection, scope, asked.repo, asked.number)
     judged, found = judge(connection, scope, asked, right)
     if judged.refusal is not None:
         raise HubError("conflict", detail={"reason": judged.refusal})
@@ -457,12 +503,19 @@ def release_wg(connection: Connection, scope: Scope) -> UUID | None:
 def of_page(connection: Connection, scope: Scope, repo: str, number: int) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/person-acts?repo=&number=` (`org:member`): the person's right, each act on the pull request
     with what holds it, and the newest acts. A merge of a governed release is offered with its approval instead, in
-    the workgroup `release_wg`."""
+    the workgroup `release_wg`. For a repository the hub does not keep, `outside` says what came of the read this person
+    asked for, and while there are no facts, nothing is named and no act is offered."""
     org_rights.require(connection, scope.person, org_rights.ORG_MEMBER, org_id=scope.org)
     found = pull(connection, scope, repo, number)
-    if found is None:
+    named = outside.of(connection, scope.person, scope.org, repo, number) if found is None or not found.kept else None
+    if found is None and named is None:
         raise HubError("not_found")
-    right = rights.of(connection, scope.person, scope.org, repo, scope.now)
+    right = right_of(connection, scope, repo, number)
+    read = {"outside": None if named is None else named.shown(scope.now)}
+    if found is None:
+        nothing = dict.fromkeys(("state", "draft", "base", "head", "head_sha", "release_wg"))
+        shown = {"repo": repo, "number": number, "right": shown_right(right), "acts": [], "newest": []}
+        return shown | nothing | read
     governed = release_text.governs(repo, found.base)
     acts = []
     for act in PULL_ACTS:
@@ -485,6 +538,7 @@ def of_page(connection: Connection, scope: Scope, repo: str, number: int) -> dic
         "acts": acts,
         "release_wg": None if place is None else str(place),
         "newest": [view(row, scope.now) for row in rows],
+        **read,
     }
 
 
@@ -504,7 +558,7 @@ def ask(connection: Connection, request: UUID, account: int, switches: runs.Swit
     asked = Asked(**{name: act[name] for name in Asked.__dataclass_fields__})
     scope = Scope(act["person_id"], act["org_id"], now, switches)
     rights.confirm(connection, scope.person, account, now)
-    right = rights.of(connection, scope.person, scope.org, asked.repo, now)
+    right = right_of(connection, scope, asked.repo, asked.number)
     judged, found = judge(connection, scope, asked, right)
     reason = judged.refusal
     if reason is None and act["release_id"] is not None:
@@ -521,7 +575,8 @@ def ask(connection: Connection, request: UUID, account: int, switches: runs.Swit
 
 
 def record(connection: Connection, request: UUID, outcome: str, now: datetime) -> None:
-    """The executor's outcome of the request, once; the reader builds the pull request anew."""
+    """The executor's outcome of the request, once; the pull request is read anew, by the reader or for the person
+    (`outside`)."""
     row = connection.execute(_RECORD, (outcome, now, request)).fetchone()
     if row is None:
         return
@@ -529,4 +584,5 @@ def record(connection: Connection, request: UUID, outcome: str, now: datetime) -
     if act["number"] is not None:
         named = {"at": now, "org": act["org_id"], "repo": act["repo"], "number": act["number"]}
         connection.execute(_MOVED, named)
+        outside.moved(connection, act["person_id"], act["org_id"], act["repo"], act["number"], now)
     audit(connection, row, "ended", now)

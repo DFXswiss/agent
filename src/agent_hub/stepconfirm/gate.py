@@ -29,6 +29,14 @@ An account without an active passkey has no person's authenticator: the gate kee
 The hosted orchestrator exists only for an account with a passkey (its pairing is confirmed by the person's browser
 session, `agents.hosted` "No extra gesture", and the last passkey of an account cannot be removed, `last_passkey`).
 
+One step carries more than the consent: an act of the person on GitHub (`ACT`, ADR-3726), whose request only the person's
+own identity may sign. Its confirmation holds the act in plain words (`act`, `personacts.models.asked`), which the person
+sees in place of the decisive fields; the person's browser seals and signs the device request for exactly that act and
+sends it with the confirmation (`person.confirm`), and the route takes it from the used confirmation
+(`envelope_of`). So the agent never holds a request it could send for another act, and the central executor's check of
+the person's signature stays as it is. Without a confirmation there is no envelope, so the route refuses an agent of an
+account without a passkey, and every agent while the feature is off.
+
 Every stored, consumed, confirmed and declined confirmation is audited as `auth.step_confirmation` with its `step`, the
 method and the route template, naming the agent; the hub never deletes a row (rule E-66, history of the migration
 `20261219174500_step_confirmation`). Every statement reads the partial index of the request
@@ -79,6 +87,8 @@ SAFE_INTEGER = 2**53 - 1
 """The largest integer a decisive field keeps: the web client shows it exactly (a JavaScript number)."""
 FIELD_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 UUID_TEXT = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+ACT = ("POST", "/v1/orgs/{org}/person-acts")
+"""The step whose confirmation names an act and takes its sealed request (module docstring)."""
 DEFAULTS: Mapping[tuple[str, str], Mapping[str, Any]] = {
     # `agent_hub.vault.routes.VmBody`: the release lasts the longest time and the owner's confirmation of each
     # session is off when the body leaves them out (`store.MAX_VM_MINUTES`)
@@ -138,8 +148,14 @@ _PENDING = (
 )
 _INSERT = (
     "INSERT INTO hub.step_confirmation (id, user_id, agent_id, method, route, target, request_sha256, fields,"
-    " created_at, expires_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    " created_at, expires_at, act) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
 )
+_ENVELOPE = (
+    "SELECT envelope FROM hub.step_confirmation WHERE user_id = %s AND agent_id = %s AND request_sha256 = %s"
+    " AND target = %s AND envelope IS NOT NULL AND used_at IS NOT NULL ORDER BY used_at DESC LIMIT 1"
+)
+"""The request the person's browser sealed with the newest used confirmation of exactly this request (index
+`step_confirmation_used_act`). An older one names a device request the hub holds already, which is refused."""
 
 
 class Outcome(enum.Enum):
@@ -161,6 +177,8 @@ class Step:
     request_sha256: bytes
     fields: dict[str, Any] = field(default_factory=dict)
     """The decisive fields of the body the person sees (`decisive`)."""
+    act: dict[str, Any] | None = None
+    """The act of the person the request asks for (`ACT`); null for every other step."""
 
     @classmethod
     def of(cls, method: str, route: str, raw_path: bytes, query: bytes, body: bytes) -> Step:
@@ -173,8 +191,24 @@ class Step:
             raise HubError("request_invalid")
         target = raw.decode("ascii")
         digest = hashlib.sha256(body).digest()
+        if (method, route) == ACT:
+            return cls(method=method, route=route, target=target, request_sha256=digest, act=_asked(body))
         fields = decisive(body, DEFAULTS.get((method, route)))
         return cls(method=method, route=route, target=target, request_sha256=digest, fields=fields)
+
+
+def _asked(body: bytes) -> dict[str, Any]:
+    """The act of the body in plain words; a body out of form is refused before the person is asked anything."""
+    from agent_hub.personacts.models import asked  # noqa: PLC0415 - only for that one step
+
+    return asked(body)
+
+
+def envelope_of(connection: Connection, user: UUID, agent: UUID, target: str, body: bytes) -> dict[str, Any] | None:
+    """The person's sealed request of the confirmation this request of the agent just used, None without one."""
+    digest = hashlib.sha256(body).digest()
+    row = connection.execute(_ENVELOPE, (user, agent, digest, target)).fetchone()
+    return None if row is None else dict(row[0])
 
 
 def raw_path(scope: Any) -> bytes:
@@ -257,6 +291,7 @@ def admit(context: HubContext, user: UUID, agent: UUID, step: Step) -> Outcome:
                         Jsonb(step.fields),
                         now,
                         expires,
+                        None if step.act is None else Jsonb(step.act),
                     ),
                 )
                 audit(

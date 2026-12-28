@@ -814,7 +814,8 @@ def client_for(config: Any, *, outside: bool = False, parallel: bool = False) ->
     None until the key arrived from the secrets socket, so the caller asks again at its next pass; else the reader App
     of the provisioning record at its API. Each job keeps its own (one per event loop), and all share the one scope;
     each job checks the organization it acts for with `Scope.permits` before it calls. With `outside` (only the read of
-    the pull requests outside the core repositories, `agent_hub.records.outside_read`) the client is bound to what the
+    the pull requests outside the core repositories, `agent_hub.records.outside_read`, and of those a person named for an
+    act of their own, `agent_hub.personacts.outside`) the client is bound to what the
     installation reaches (`Scope.reaches`) instead of the listed scope, with the same read permissions. With `parallel`
     (only the job `pulls.ready`) its requests run beside each other whichever App it reads with
     (`dfx_app.reader_app`, "parallel")."""
