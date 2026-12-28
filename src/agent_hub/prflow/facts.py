@@ -24,8 +24,8 @@ The mapping:
   that passed are `pending` until it is there, and Ready waits.
 - `light`: the facts the CI gate of ADR-902 decides by - a check that failed but the verdicts on A38 (`red_checks`
   exactly true) failed, a required workflow without a run of the head that was not skipped (`light_missing` exactly
-  true, `checks.not_run`) missing, every check passed (`checks` `success`) passed, anything else pending. The hub's own status `agent/hub` is no check
-  (`hubfacts.HUB_STATUS`), so the orchestration's explanation never counts against the head it explains.
+  true, `checks.not_run`) missing, every check passed (`checks` `success`) passed, anything else pending. The hub's
+  own status `agent/hub` is no check (`hubfacts.HUB_STATUS`), so the orchestration's explanation never counts against the head it explains.
   `light_read` is false where the build could not read them (`hubfacts.LIGHT_UNREAD`).
   A head of which no required workflow ever ran is missing its light checks even beside a red fact (`_never_ran`): that
   fact is none of them, it still holds Ready and the merge, and it never ends a start as `stale`.

@@ -1098,7 +1098,9 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     `review2_model` (hub migration `20261221221500_core_pull_order_review2`): the model the order's notice names for a new Review 2 of a head whose Review 2 names another model than the hub decides for its base (ADR-1882 decision 8 as amended on 2026-12-21); an order of the head with it marks that the head was told once.
     No such order is made for a Review 2 of the base's `review2_model` when a task of the pull request fell back to that model (ADR-1882 amendment of 2026-12-23, `hub.review2_fallback`), or when a task of the pull request cannot start the preferred model at all (ADR-1882 second amendment of 2026-12-23); for such a pull request the order names the base's `review2_model`.
     The same migration adds `core_review.blocks_merge` (see `core_review`), which the guard reads for a Review 2 with defects.
-    `refused` (hub migration `20261228154800_core_pull_order_refused`): a mark, the first 16 bytes of a SHA-256 in the form of a UUIDv7 as 32 hex digits, of each refused row of the test runs with its reason (ADR-1517 section 9), never the row's name: the rows refused when the order was made, and once its notice is delivered exactly those the handed text named. A row without a mark in a start or a delivered notice of the head is told at once.
+    `refused` (hub migration `20261228154800_core_pull_order_refused`): a mark, the first 16 bytes of a SHA-256 in the form of a UUIDv7 as 32 hex digits, of each refused row of the test runs with its reason (ADR-1517 section 9), never the row's name.
+    It holds the rows refused when the order was made, and once its notice is delivered exactly those the handed text named.
+    A row without a mark in a start or a delivered notice of the head is told at once.
     The device of the session reports a notice delivered (`agent_hub.notices.pull`); never deleted (E-66), every overwrite is kept by `hub.keep_row()`.
 - Table: `core_pull_intent` **(new, ADR-1661)**
   - Columns: `id` uuid PK, `org_id`, `repo_id` → `core_repo`, `number`, `head_sha` (40 or 64 lower-case hex), `kind`
