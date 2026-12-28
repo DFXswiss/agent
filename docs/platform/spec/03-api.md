@@ -641,7 +641,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `{default:{model_access,model_id|null},models:[{model_id,label,provider_family?,retires|null,context_window,max_output|null,price_per_mtok|null,available,state:available|quota_used_up|dfx_setting|not_preferred|no_access|not_offered,until|null,selectable,access:[{kind:subscription|operator|api_key|platform,available,reason:not_offered|no_access|quota_used_up|not_preferred|dfx_setting|null,until|null}]}],withheld:[{model_id,label,reason:verified_organizations_only|retired}]}`:
     the models one may choose for a task of the organization, one source for the web client and the agent tool (KONZEPT E-65, ADR-641 §4):
     the caller's default (`settings`), every model of the catalog in catalog order (while the feature `multi_agent` is on, each with its `provider_family`, `claude` or `openrouter`, followed by the models of the further programs' families `openai` and `google` from the hub's table `agent_hub.agents.programs.FAMILY_MODELS` with their family,
-    `max_output` and `price_per_mtok` null; as its accesses a model of the second program's family `openai` names the caller's own `api_key` and `subscription` records under `CK` (the owner decision of 2026-12-14)
+    `max_output` null and `price_per_mtok` the catalog's list prices, null for a model the catalog names none for; as its accesses a model of the second program's family `openai` names the caller's own `api_key` and `subscription` records under `CK` (the owner decision of 2026-12-14)
     and, for `subscription`, also the organization's `openai_subscription` record (ADR-1882 as amended on 2026-12-21), a model of the relayed family `google` only the caller's own `api_key` record of that family, ADR-1027 §4;
     for the owner of an admin's private organization, while the switch `admin_private_accesses` is on, that record of an organization its owner is an active admin of that a device of the private organization can serve counts as well (ADR-1907);
     with the feature off the answer is as before, without `provider_family`) and, per access (the caller's own subscription,
@@ -6238,6 +6238,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The answer `impossible` of WORK-DISK is `{state, reason, need_mib, max_mib, message}`.
     `impossible` with `reason` `disk`: no device the session may use can ever hold the disk; with `wait`: the ticket waited for the disk or the move of its task longer than 300 s; the ticket is closed with it.
     A ticket of the kind `work` answers `closed` once its session is neither working, idle, being prompted nor resuming; while the asking device runs a `test.run` of the session, only once the session stops, stopped or failed.
+    A ticket whose VM started on a placement (ML-18) is the exception: its `poll` answers that placement until the session stops, stopped or failed or its task closed, so a suspended session's device still reads how the VM stands that other sessions of the task use.
+    No other device and no other session reads it: the hub finds the ticket by the session, the ticket and the asking device together, and that device must be the session's own.
     A run ticket ends `impossible` with `wait` also when it waited `ineligible` longer than 300 s from the end of its last attempt, or when five of its attempts ended before their start (`starts.attempts`, ADR-1776 section 6).
     The third answer `impossible` is `{state, reason, cpus, max_cpus, message}` with `reason` `cap` (**ADR-2054**): while the switch `work_vm_one_core_all` is on, a ticket of the kind `work` above 1 core (`cpus` 2 to 64, `max_cpus` 1, `message` the rule and what to do) gets it on `poll` and on `refuse`.
     A session with an accepted or executing `test.run` of the asking device does not get it: the rule does not cap the test VM.
@@ -6324,6 +6326,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A stop or a resume with an older value changes nothing and answers the placement as it is, so a source without an answer repeats its resume with the same value before it stops the VM.
     No resume ever moves to another device or gets a new disk.
     Both answer an end instead when the disk is not kept any more: `cancelled` with `task_closed`, `session_ended`, `keep_expired` or, for a resume while the switch is off, `switched_off`, or how the placement ended before.
+    From `kept_until` on a stop or a resume of a stopped placement is `keep_expired`, also before the job below ran, and so is a stop that gives up a resume; a resume nobody stops may still reach its VM.
     A placement whose VM never ran is `400 request_invalid`.
     The job `workplace.kept` ends a stopped placement for the same first three reasons within a minute, and puts a resume nobody asks about back to `stopped`; its target deletes the disk once its desired state no longer lists the placement, also when it was offline meanwhile.
 - Endpoint: `POST /v1/device/run-placements/report` **(ADR-1776)**

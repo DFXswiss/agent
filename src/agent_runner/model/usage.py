@@ -10,8 +10,9 @@ page's transaction (`model.merge`: one item per session and 10 s, totals unchang
   kind (the recorded `model_access` of the local session):
   * `platform`: OpenRouter's `usage.cost` (`cost_basis: provider`); a response without cost (refused or failed
     request) costs 0;
-  * `api_key`: catalog list price of the record's model times its tokens (`list_price`);
-  * `subscription`: the same list price as an equivalent (`subscription_equivalent`);
+  * `api_key`: catalog list price of the record's model times its tokens (`list_price`), priced per request, so a
+    model's higher price of long requests holds for exactly those;
+  * `subscription`: the same list price as an equivalent (`subscription_equivalent`), alike for every agent program;
   Claude Code's own cost figures are never used (they price unknown models as Opus, Spike C).
 - `context_used_tokens` = `input + cache_read + cache_write` of the latest request and `context_window_tokens` =
   the catalog window the gateway used. A request that carried no context (a refusal before the upstream, a failed

@@ -33,19 +33,23 @@ only by its own recomputation (derived, E-66 class 3c); nothing is deleted.
 **Late work.** A 5-minute rollup changes whenever a sample of its bucket arrives, also hours later (a runner's outbox
 after an outage, `agent_hub.monitoring.rollup`), long after `RECENT` passed its step. The rollup pass marks every
 longest step but the current one whose sessions' and work VMs' (`TOTAL_KINDS`) rollups it wrote, in the transaction in
-which it writes them (`hub.fleet_work_mark`, `rollup.mark_fleet_steps`): the mark is durable before the raw samples go,
-which that same transaction may prune. Each pass reads at most `LATE_WINDOWS` open marks (`OPEN_MARKS`, newest first),
-the count of marks of each as it read it, and recomputes the platform steps of every step length of each marked step it
+which it writes them (`hub.fleet_work_mark`, `rollup.mark_fleet_steps`): the mark is durable exactly when the rollups
+are, and the raw samples that same transaction may prune are not needed. After a rollup pass that set no marks (the
+release before, during a rolling update; `metric_rollup_cursor.fleet_marked_through`) the next one marks every longest
+step of the rollups' retention. Each pass reads at most `LATE_WINDOWS` open marks (`OPEN_MARKS`, newest first), the
+count of marks of each as it read it, and recomputes the platform steps of every step length of each marked step it
 computed before - from `backfill_before` up to the longest step the recent steps begin in, which `compute` recomputes
-anyway (`LATE`). A marked step not computed yet takes the work in when the back-fill or the recent steps reach it, one
-whose rollups may be pruned keeps its stored work (`work_kept`); both are marked done unchanged. It then sets each
-mark's `done` to the count it read (`MARK_DONE`): a mark the rollup pass set again meanwhile stays open for the next
-pass, and no row is deleted. `fleet_step_cursor.received_through` is no longer read or written.
+anyway - that ends after `work_kept` (`LATE`, which keeps the stored work of each step that starts before it). A
+marked step not computed yet takes the work in when the back-fill or the recent steps reach it, one whose rollups may
+all be pruned keeps its stored work; both are marked done unchanged. Right before it moves its cursor the pass sets
+each mark's `done` to the count it read (`take_marks`, `MARK_DONE`): a mark the rollup pass set again meanwhile stays
+open for the next pass, and no row is deleted. `fleet_step_cursor.received_through` is no longer read or written.
 
 **Redo.** `redo_before` recomputes the stored steps once more, one longest step per pass backwards down to
 `backfill_before`, then it is NULL (`redo`): migration `20261227221157_fleet_step_late_and_redo` set it so the steps
 stored before take the load figure rounded per measurement. It recomputes the load alone: the device steps from the
-measurements (kept without a bound, each stored step with the cores it was computed with) and the platform's load from
+measurements (kept without a bound, each stored step of every length with exactly the cores it was computed with, also
+none) and the platform's load from
 them (`PLATFORM_LOAD`); the stored work of a step stays exactly as it is, since the rollups it came from may be pruned
 since. Every step stays computed meanwhile: the reader's bounds are `backfill_before` and `computed_through` alone.
 
@@ -63,7 +67,13 @@ from typing import Any, cast
 from psycopg import Connection
 
 from agent_hub.device.features import CENTRAL_HOST
-from agent_hub.monitoring.rollup import COARSE_TERMS, LATE_COMMIT_SECONDS, ROLLUP_RETENTION, TOTAL_KINDS
+from agent_hub.monitoring.rollup import (
+    COARSE_TERMS,
+    FLEET_STEP_SECONDS,
+    LATE_COMMIT_SECONDS,
+    ROLLUP_RETENTION,
+    TOTAL_KINDS,
+)
 from agent_hub.platform.fleet import CENTRAL_HOSTS_MAX
 from agent_hub.scheduler.core import FREE_FULL_MILLI
 from agent_hub.scheduler.load import PCT_MILLI
@@ -72,8 +82,9 @@ PASS_SECONDS = 300.0
 """The interval of the job `monitoring.fleet_steps`: the shortest step."""
 FINE = 300
 """The shortest step, summed from the measurements."""
-STEPS = (300, 1800, 7200, 21600)
-"""The step lengths of the ranges of the capacity charts (`agent_hub.monitoring.capacity.RANGES`)."""
+STEPS = (300, 1800, 7200, FLEET_STEP_SECONDS)
+"""The step lengths of the ranges of the capacity charts (`agent_hub.monitoring.capacity.RANGES`); the longest is the
+step the rollup pass marks (`agent_hub.monitoring.rollup.FLEET_STEP_SECONDS`)."""
 COARSE = STEPS[1:]
 LONGEST = STEPS[-1]
 """Each step length divides it, so a bound at a multiple of it is a step boundary of every one."""
@@ -132,11 +143,13 @@ COARSE_FILL = (
     " AND s.ts >= %(since)s AND s.ts < %(before)s GROUP BY s.device_id, l.step, 3" + _DEVICE_UPSERT
 )
 """Recompute the longer device steps of `[since, before)` (multiples of `LONGEST`) from their 300-s steps."""
-REDO_DEVICE_FILL = DEVICE_FILL.replace(
-    "cores = EXCLUDED.cores", "cores = coalesce(hub.fleet_device_step.cores, EXCLUDED.cores)"
-)
-"""`DEVICE_FILL` for the redo: the measurements are summed again, but a stored step keeps the cores it was computed
-with (the device reports its cores of today, not those of the step)."""
+_KEEP_CORES = ("cores = EXCLUDED.cores", "cores = hub.fleet_device_step.cores")
+REDO_DEVICE_FILL = DEVICE_FILL.replace(*_KEEP_CORES)
+"""`DEVICE_FILL` for the redo: the measurements are summed again, but a stored step keeps exactly the cores it was
+computed with, also none (NULL): the device reports its cores of today, not those of the step."""
+REDO_COARSE_FILL = COARSE_FILL.replace(*_KEEP_CORES)
+"""`COARSE_FILL` for the redo: a stored longer step keeps exactly its cores too, also NULL, not the most of its 300-s
+steps (one of them may be new, with the cores of today)."""
 _MEASURED = "s.figures > 0 AND s.cores IS NOT NULL"
 _WORK = dict(COARSE_TERMS)["cpu_core_seconds"]
 _LOAD = (
@@ -262,14 +275,15 @@ def compute(
 ) -> tuple[int, int, int]:
     """Recompute the 300-s device steps of `[since, before)` (300-s bounds), then every longer device step and every
     platform step of the longest steps that hold them; the rows of each. Without `work` (the redo) the platform steps
-    take only the load (`PLATFORM_LOAD`) and a stored step keeps its cores (`REDO_DEVICE_FILL`)."""
-    fill = DEVICE_FILL if work else REDO_DEVICE_FILL
+    take only the load (`PLATFORM_LOAD`) and a stored device step of every length keeps exactly its cores, also NULL
+    (`REDO_DEVICE_FILL`, `REDO_COARSE_FILL`)."""
+    fill, coarse_fill = (DEVICE_FILL, COARSE_FILL) if work else (REDO_DEVICE_FILL, REDO_COARSE_FILL)
     fine = sum(
         connection.execute(fill, {"hidden": hidden, "since": start, "before": end}).rowcount
         for start, end in _chunks(since, before)
     )
     wide = {"since": floor_to(since, LONGEST), "before": ceil_to(before, LONGEST)}
-    coarse = connection.execute(COARSE_FILL, {**wide, "steps": list(COARSE)}).rowcount
+    coarse = connection.execute(coarse_fill, {**wide, "steps": list(COARSE)}).rowcount
     params = {**wide, "steps": list(STEPS), "hidden": hidden}
     if work:
         platform = connection.execute(
@@ -317,18 +331,25 @@ def late(
 ) -> int:
     """The late work (module docstring): the platform steps of every marked longest step (`marks`, read by `open_marks`
     before the recent steps were computed) from `low` (`backfill_before`) up to `high` (exclusive, where the recent
-    steps begin) whose rollups are all kept (`work_kept`), recomputed; then every mark read is taken in up to the count
-    read (`MARK_DONE`, in the order of the steps, as the rollup pass marks them). The rows written."""
+    steps begin) that overlaps the steps whose work is recomputed (it ends after `work_kept`), recomputed; `LATE`
+    decides per step which work it replaces, so a longest step that straddles the retention's edge takes the late work
+    of its shorter steps that start after it and keeps the stored work of the others. The rows written."""
     written = 0
     kept = work_kept(now)
     for ts, _ in marks:
-        if low is not None and low <= ts and ts + timedelta(seconds=LONGEST) <= high and ts >= kept:
-            params = {"since": ts, "before": ts + timedelta(seconds=LONGEST), "steps": list(STEPS)}
+        end = ts + timedelta(seconds=LONGEST)
+        if low is not None and low <= ts and end <= high and end > kept:
+            params = {"since": ts, "before": end, "steps": list(STEPS)}
             late_params = {**params, "hidden": hidden, "kinds": list(TOTAL_KINDS), "kept": kept}
             written += connection.execute(LATE, late_params).rowcount
+    return written
+
+
+def take_marks(connection: Connection[Any], marks: list[tuple[datetime, int]]) -> None:
+    """Take in every mark read (`marks`) up to the count read (`MARK_DONE`), in the order of the steps as the rollup
+    pass marks them, right before the pass moves its cursor: a mark row stays locked only until the pass commits."""
     for ts, count in sorted(marks):
         connection.execute(MARK_DONE, (count, ts))
-    return written
 
 
 def redo(
@@ -365,6 +386,7 @@ def run(connection: Connection[Any], now: datetime) -> FleetPass:
         backfilled = 0
         if not done:
             backfilled, before, done = backfill(connection, now, before, hidden)
+        take_marks(connection, marks)
         connection.execute(
             "UPDATE hub.fleet_step_cursor SET computed_through = %s, backfill_before = %s, backfill_done = %s,"
             " redo_before = %s WHERE id = 1",

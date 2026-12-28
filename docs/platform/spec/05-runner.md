@@ -3870,6 +3870,9 @@ Otherwise the runner provisions the direct form:
   `gateway.Gateway._usage`), the direct path journals one per request from the Responses answer
   (`agent_guest.responses_usage`): `input_tokens` without the cached part, `cache_read_tokens`, `output_tokens`,
   `thinking_tokens` (reasoning), `status`, `refusal`, `retry_after`.
+  Whether the answer is an event stream or JSON is read from the answer itself, never from its `Content-Type`: the provider's endpoint for a subscription login streams without naming one.
+  The program then gets `text/event-stream` for an answered request, the form it asked for.
+  An answered request whose usage the gateway could not read counts with zero tokens and leaves a line on the guest API's error output.
   An answer the direct path gives itself - `400 model_not_allowed`, `403 turn_unconfirmed`, `429 budget_exceeded`,
   `502 unavailable` for a provider it could not reach - is journaled with `gateway_refusal: true`
   (`relay_gateway._own_refusal`), as the first program's gateway marks every answer it gives itself
@@ -3992,6 +3995,8 @@ For `platform`: `ANTHROPIC_MODEL`,
 Per request (journal `usage` → outbox `usage` delta): tokens from the stream; cost: OpenRouter `usage.cost`
 (`cost_basis:provider`); API key: catalog list price × tokens (`list_price`); subscription: list price as
 equivalent (`subscription_equivalent`).
+This holds alike for the first and the second agent program; a model the catalog names no price for costs 0.
+A model with `long_context_price` is priced by it as a whole for each request whose input (`input + cache_read + cache_write`) is above its `above_input_tokens`.
 Claude Code's own cost fields are never used (Spike C).
 Context:
 `input + cache_read + cache_write` of the latest request ÷ catalog `context_window`.
@@ -4013,6 +4018,8 @@ platform budget counts the pending cost (§10.2), every pending item besides the
 ### 10.5 Model catalog (`model-catalog.json`, schema `contracts/model-catalog.json`)
 
 `{"version":1,"access":{"platform":{"default":"deepseek/deepseek-v4.1-flash-1017","allowed":[…],"providers_allowed":[…]},"api_key":{"default":null,"allowed":[…]},"subscription":{"default":null,"allowed":[…]}},"models":{"<id>":{"context_window":…,"max_output":…,"price_per_mtok":{"input","output","cache_read","cache_write"}}}}`.
+A model entry may also carry `long_context_price` (`above_input_tokens` and the four prices, §10.4).
+An entry under `models` opens no access: the second program's models are listed there with their prices only, and no access allows them (`decisions/CTR-02.md` decision 31a).
 
 ### 10.6 Quotas
 

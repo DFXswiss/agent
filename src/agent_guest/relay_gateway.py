@@ -213,7 +213,7 @@ def _own_refusal(gateway: Gateway, call: RelayCall, credential: Credential, refu
     ``_usage(..., own=True)``). The runner takes such a status for no answer of the provider about the access: it
     sends no ``access_observation`` (``agent_runner.model.orders.observation``) and starts no quota read
     (``agent_runner.model.usage.handle``)."""
-    meter = ResponsesMeter(streaming=False, status=refused.status)
+    meter = ResponsesMeter(status=refused.status)
     assert isinstance(refused.body, bytes)
     meter.size = len(refused.body)
     gateway.journal("usage", usage_body(call, credential, refused.status, meter, own=True), call.session_id)
@@ -226,6 +226,9 @@ def _journal(call: RelayCall, credential: Credential, upstream: http.client.HTTP
     named = upstream.getheader(SUBSCRIPTION_HEADER)
 
     def journal(meter: ResponsesMeter) -> None:
+        if 200 <= status < 300 and meter.usage is None:
+            # broken off before its last event, or in a form the meter does not read: counted with zero tokens
+            sys.stderr.write("agent-guest-api: an answered model request named no usage\n")
         body = usage_body(call, credential, status, meter, named=named)
         if status >= 400 and wait.isdigit() and len(wait) <= 9:
             body["retry_after"] = int(wait)
@@ -339,6 +342,14 @@ def through_relay(call: RelayCall) -> Response:
             slot.give_back()  # a metered answer gives it back when it ended
 
 
+def _content_type(call: RelayCall, upstream: http.client.HTTPResponse) -> str:
+    """The ``Content-Type`` the program gets: the upstream's; for an upstream that names none, as the provider's
+    endpoint for a subscription login does, the form a Responses request asks for (``stream`` true, ``wires``) when it
+    was answered, else JSON."""
+    streamed = call.wire.name == "openai-responses" and 200 <= upstream.status < 300
+    return upstream.getheader("Content-Type") or ("text/event-stream" if streamed else "application/json")
+
+
 def _forward(gateway: Gateway, call: RelayCall, credential: Credential, slot: Any) -> Response:
     """The checked request to its upstream and the answer streamed back (module docstring, step 3); `slot`: the
     model-request slot of a gated request (``_gated``), given back when its answer ended, None for an ungated one. An
@@ -368,15 +379,13 @@ def _forward(gateway: Gateway, call: RelayCall, credential: Credential, slot: An
     for name, value in upstream.getheaders():
         if name.lower() not in RESPONSE_DROPPED:
             headers[name] = f"{headers[name]}, {value}" if name in headers else value
-    content_type = upstream.getheader("Content-Type") or "application/json"
     body: _Body
     if slot is None:
         body = _Body(connection, upstream)  # a relay-only program: unmetered, known gap (issue #1398)
     else:
-        streaming = content_type.lower().startswith("text/event-stream")
-        meter = ResponsesMeter(streaming=streaming, status=upstream.status)
+        meter = ResponsesMeter(status=upstream.status)
         body = _Metered(connection, upstream, meter, _journal(call, credential, upstream), slot)
-    return Response(status=upstream.status, body=body, content_type=content_type, headers=headers)
+    return Response(status=upstream.status, body=body, content_type=_content_type(call, upstream), headers=headers)
 
 
 FORWARD: list[Forward] = [through_relay]
