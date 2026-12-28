@@ -149,6 +149,71 @@ def test_a_disk_wait_whose_free_disk_holds_the_need_says_the_figures_are_measure
     assert held.AGAIN not in short["message"]
 
 
+def test_a_disk_wait_the_device_can_never_hold_is_no_new_measurement() -> None:
+    """Review 2 of #2651: the caller can never hold the disk (`disk.NEVER`, the need above its `MAX`) and the start
+    waits for another device that could; its free figure may still hold the need, and the sentence said that the
+    figures were being measured again, which no measurement ends. It says why it waits instead (`NEVER_HERE`), and a
+    stale judgement below `MAX` keeps `AGAIN`."""
+    never = Capacity.of({**ROOM, disk.ROOM: 40 * GIB, disk.MAX: 10 * GIB})
+    assert disk.judge(never, 15 * GIB) == disk.NEVER
+    found = held.held_back("disk", never, cpus=1, memory_mib=2048, disk_mib=15 * GIB)
+    assert found["short"] == ["disk"]
+    assert found["disk"] == {"need_mib": 15 * GIB, "free_mib": 40 * GIB}
+    assert f": {held.NEVER_HERE}. " in found["message"]
+    assert held.AGAIN not in found["message"]
+    roomy = Capacity.of({**ROOM, disk.ROOM: 40 * GIB, disk.MAX: 60 * GIB})
+    stale = disk.Reserved(image_figures=(("stamp", 1),))
+    again = held.held_back("disk", roomy, cpus=1, memory_mib=2048, disk_mib=15 * GIB, reserved=stale)
+    assert f": {held.AGAIN}. " in again["message"]
+    assert held.NEVER_HERE not in again["message"]
+
+
+def test_a_placed_start_names_the_reason_of_every_device_and_no_figure_it_did_not_read() -> None:
+    """Review 2 of #2233: a work VM placed on any device (`anywhere`) waits for a reason judged over every eligible
+    device (`ANYWHERE`), never for the caller's measurement; where the judgement read none of the caller's figures
+    (its `turn`) each of them is null and the sentence names the need alone."""
+    capacity = Capacity.of({**ROOM, disk.ROOM: 20 * GIB})
+    found = held.held_back("disk", capacity, cpus=1, memory_mib=2048, disk_mib=15 * GIB, anywhere=True)
+    assert f": {held.ANYWHERE['disk']}. This device has 20.0 GiB of disk free" in found["message"]
+    assert held.AGAIN not in found["message"]
+    unread = held.held_back("turn", None, cpus=2, memory_mib=4096, disk_mib=15 * GIB, anywhere=True)
+    assert unread["short"] == []
+    assert unread["disk"]["free_mib"] is None
+    assert unread["memory"] == {"need_mib": 4096, "free_mib": None}
+    assert unread["cores"] == {"need": 2, "device": None}
+    assert unread["message"].startswith(f"Waiting for central VM assignment: {held.TEXTS['turn']}. The VM needs ")
+    assert unread["message"].endswith(" of disk, 4.0 GiB of memory and 2 cores.")
+    assert not list(_contract().iter_errors({"state": "waiting", "held_back": unread}))
+
+
+PLACED_WHY = {
+    "turn": "an older start of this device goes first",
+    "busy": (
+        "each device of the workgroup that may take it and holds its disk now is offline, on an old runner, unpaid,"
+        " without a fresh load score, failing its starts or held back by its open grants, its CPU or its memory"
+    ),
+    "disk": "no device of the workgroup that may take it has reported room for its disk now",
+    "refused": "only a device that refused it or lost its VM a short while ago could take it",
+    "ineligible": "no device of the workgroup takes part in placed work VMs of this size, or this device takes no part",
+}
+"""Every reason a placed start waits with (`agent_hub.workplace.store.admit` ends `closed` and `impossible` instead)
+and its sentence, as Review 2 of #3573 asked it true: `busy` names the order of a decision beside the grants, CPU and
+memory, `disk` the reported room, `refused` a loss beside a refusal, `ineligible` a caller that takes no part."""
+
+
+@pytest.mark.parametrize("reason", sorted(PLACED_WHY))
+def test_each_reason_of_a_placed_wait_has_its_true_sentence_in_the_shape_of_the_contract(reason: str) -> None:
+    """Review 2 of #3573: the sentences of a placed wait misstated why a device was left out. The whole sentence of
+    each reason, with the caller's figures, fits the contract and `MESSAGE_MAX` uncut."""
+    capacity = Capacity.of({**ROOM, disk.ROOM: 8 * GIB, "cpus": 8})
+    found = held.held_back(reason, capacity, cpus=2, memory_mib=4096, disk_mib=15 * GIB, anywhere=True)
+    assert not list(_contract().iter_errors({"state": "waiting", "held_back": found})), found
+    assert found["message"] == (
+        f"Waiting for central VM assignment: {PLACED_WHY[reason]}. This device has 8.0 GiB of disk free for 15.0 GiB"
+        " needed, 39.1 GiB of memory free for 4.0 GiB needed, and 8 cores for 2 asked."
+    )
+
+
 def test_an_unknown_reason_is_named_as_it_is() -> None:
     found = held.held_back("later_reason", Capacity.of(ROOM), cpus=1, memory_mib=2048, disk_mib=15 * GIB)
     assert found["reason"] == "later_reason"

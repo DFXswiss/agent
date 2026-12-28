@@ -150,7 +150,7 @@ def judge(reviewed: str, head: str, base: str) -> dict[str, Any]:
     found = own_change.difference(before, after, shared)
     changed = list(found.changed)
     try:
-        proofs = proven(found, places)
+        proofs = proven(found, places, shared)
     except Unproven as error:
         if not changed:
             return {**answer, "reason": str(error)}
@@ -162,14 +162,14 @@ def judge(reviewed: str, head: str, base: str) -> dict[str, Any]:
     return {**answer, "valid": True, "proof": "lists" if own or kept else "patch", "kept": sorted(kept)}
 
 
-def proven(found: Any, places: tuple[str, str, str, str]) -> dict[str, str | None]:
-    """What proves each file whose text decides (`settled`), None where nothing does."""
+def proven(found: Any, places: tuple[str, str, str, str], shared: dict[str, Any]) -> dict[str, str | None]:
+    """What proves each file whose text decides (`settled`), None where nothing does; `shared` has the entries of the
+    files."""
     unsure = [*found.markdown, *found.merged]
-    unsure += [
-        file
-        for file in found.moved
-        if not own_change.placed(file, *(content(place, file.base_name) or "" for place in (places[0], places[2])))
-    ]
+    for file in found.moved:
+        old_base, new_base = (content(place, file.base_name) or "" for place in (places[0], places[2]))
+        if not own_change.certain(file, old_base, new_base, shared[file.name]):
+            unsure.append(file)
     return {file.name: settled(file, places) for file in unsure}
 
 

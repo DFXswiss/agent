@@ -80,7 +80,9 @@ def answer(state: str | None, placement: Any = PLACEMENT, reason: str | None = N
 
 class HubSide:
     """The hub's routes for one source: `answers` to the polls in turn, then `standing`; the placements it was told to
-    end (`cancelled`), refused with `refusal` while that is set. `on_poll` runs before the poll of that number."""
+    end (`cancelled`), refused with `refusal` while that is set. `on_poll` runs before the poll of that number. It keeps
+    no disk of a stopped VM and refuses that body like a hub from before it (`test_placed_stopped_source.py` has one
+    that does), so every stop ends the placement."""
 
     def __init__(self, *answers: Any, standing: Any = None) -> None:
         self.answers = list(answers)
@@ -109,6 +111,8 @@ class HubSide:
         assert path == "/v1/device/work-placements/cancel"
         if self.refusal is not None:
             raise self.refusal
+        if "action" in body:
+            raise HubRefusal(400, "request_invalid")
         self.cancelled.append((body["placement_id"], body["reason"]))
         return {"state": "cancelled", "target": B}
 

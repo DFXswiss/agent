@@ -93,6 +93,7 @@ test('the page "Task handling" shows the defaults, saves a preselection and goes
     executor_model: OPUS,
     session_model: 'claude-sonnet-5-5',
     default_handling: 'todo',
+    default_modes: [],
   });
   await expect(page.getByTestId('task-handling.saved')).toBeVisible();
   await expect(page.getByTestId('task-handling.stored')).toContainText('Set by the organization:');
@@ -111,6 +112,7 @@ test('the page "Task handling" shows the defaults, saves a preselection and goes
     executor_model: OPUS,
     session_model: OPUS,
     default_handling: 'session',
+    default_modes: [],
   });
   await expect(page.getByTestId('task-handling.saved')).toBeVisible();
   await expect(page.getByTestId('task-handling.defaultHandling.choice')).toHaveAttribute('data-value', 'session');

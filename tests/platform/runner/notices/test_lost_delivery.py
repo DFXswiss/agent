@@ -114,6 +114,30 @@ def test_a_lost_delivery_of_a_job_is_reported_while_its_session_works(
     _run(store_dsn, body)
 
 
+def test_a_job_already_handed_is_not_handed_again_by_the_listing_that_retries_its_report(
+    store_dsn: str, rig: Any, hub: Any
+) -> None:
+    """The hub never learned of the first prompt and lists its two jobs as two prompts: the report of the first one is
+    taken in that round, but the second one of the same listing still holds a job the session got."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        first = {**JOB, "covers": [KEY, LATE]}
+        split = [{**JOB, "covers": [KEY]}, {**JOB, "id": LATE, "prompt_id": LATE, "covers": [LATE]}]
+        found = hub([[first], split, []], [HubRefusal(503, "unavailable"), TAKEN])
+        await _idle(pool)
+        ctx = _context()
+        assert await delivery.run_once(ctx) == 1
+        await _ended(pool)
+        assert await delivery.run_once(ctx) == 2
+        assert await delivery.run_once(ctx) == 0
+        assert [(body["outcome"], body["covers"]) for body in found.reports] == [("delivered", [KEY, LATE])] * 2
+        assert (len(env.prompts), env.refused) == (1, 0)
+
+    _run(store_dsn, body)
+
+
 @pytest.mark.parametrize("kind", KINDS)
 def test_a_notice_its_session_took_is_reported_delivered_when_the_hub_lists_it_again(
     store_dsn: str, rig: Any, hub: Any, kind: str

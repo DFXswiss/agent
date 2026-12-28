@@ -531,7 +531,7 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - Covered by, fifth part, the target: pull request #2802 (merged, `develop` 1c0f509), inert while `work_vm_anywhere` is off
     - `agent_runner/workvm/placed_target.py` carries out `work_placements` (the reconcile step of that name) and joins the calls at the hint `work.call`
     - the scratch files of a placement's calls are sealed with its task's key, and none is written without it (#3335, ADR-776 section 2b)
-    - its bounds: pull request #3466 - at most 1 GiB of kept answers per placement, no file of a call cancelled with its placement, the task volume opened with the target's own key, a stopped VM that no job list starts, and a browser only its source ends
+    - its bounds: #3466 - 1 GiB of kept answers per placement besides the newest and those being sent, no file of a call cancelled with its placement, volume opened with the target's key, a stopped VM no job list starts, a browser only its source ends
     - a running placement is not taken up again after a restart of the daemon: what makes a repeated call safe lives in memory only (`remote.RemoteServer`), so it ends with the reason `restart`
     - the hub takes the samples of a placed work VM from its target (`agent_hub/outbox/handlers_metrics.py`)
   - Covered by, sixth part, no VM outlives its source: pull request #3319, reports an empty list while `work_vm_anywhere` is off ([contracts/changes/ML-18-ORPHANED-PLACEMENTS.md](../../contracts/changes/ML-18-ORPHANED-PLACEMENTS.md))
@@ -544,7 +544,10 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - Covered by, seventh part, a stopped VM keeps its disk: pull request #3455, the hub ([contracts/changes/ML-18-STOPPED-PLACEMENTS.md](../../contracts/changes/ML-18-STOPPED-PLACEMENTS.md))
     - the state `stopped` with `kept_until` (hub migration `20261227192456_work_placement_stopped`), `stop` and `resume` of `agent_hub/workplace/store.py` and the job `workplace.kept`
     - the runner's part is released only after every hub runs this one: an older hub leaves a stopped placement out of the target's orders, so its disk would be deleted
-    - left, the runner: the source stops and resumes a placed VM instead of ending it (`placed_source.py`, `manager.py`), the target keeps and starts the disk (`placed_target.py`)
+  - Covered by, seventh part, the runner: pull request #3469, inert while `work_vm_anywhere` is off ([contracts/changes/ML-18-STOPPED-PLACEMENTS-RUNNER.md](../../contracts/changes/ML-18-STOPPED-PLACEMENTS-RUNNER.md))
+    - `placed_source.py` has the hub stop a session's or task's VM and starts it again from its disk on the same target, or says why not
+    - `placed_target.py` keeps the disk of a stopped placement, also over a restart of the daemon (runner migration `20261227194730_workvm_kept_placement`)
+    - both name the attempt (`resumed_at`) in their requests and reports, so a late one of an older attempt changes nothing
   - Covered by, the announcement of `work.placed`: pull request #3488, without effect while the switch `work_vm_anywhere` is off ([contracts/changes/ML-18-ANNOUNCED.md](../../contracts/changes/ML-18-ANNOUNCED.md))
     - `agent_runner/sync/ws.py` names the feature, with the raise files `runner_raises/PR-3488.json` of the kind `rule` (E-89)
     - a target whose join the hub refuses `busy` opens its end again while the source's end waits (`calls.JOIN_TRIES`)

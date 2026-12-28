@@ -27,7 +27,7 @@ Amended in part by [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-
 - Summary: Working modes: everything that runs locally today becomes a selectable mode of a task (catalogue `a38`, `orchestrator`, `coordinator`, `merge_lane`, `mac_checks`, `release_ops`, `notifications`, `prod_error_fix`, `subscription_login`), never mandatory and never on by default;
   chosen in the web, with the agent tool or by a sentence of the instruction (`task.mode` with a quote the runner checks against the verified prompt), recorded, visible and revocable; deterministic work by runner drivers, the session only asks; A38 through the guard's comment formats; accesses (Apple, production, mailboxes, Telegram, subscriptions, GitHub accounts, test Macs) as owner decisions;
   retirement of the legacy tool and hub.
-  The one preselection, `coordinator` behind the switch `coordinator_default`, is the creating person's choice (ADR-1417 addendum "The chosen default").
+  The one preselection, `coordinator` where the organization's setting `default_modes` names it, is the creating person's choice (ADR-1417 addenda "The chosen default" and "The default is a setting").
   Since the owner's order of 2026-12-24 there is a second one: the hub's own switch-on of `coordinator` behind the switch `hub_leads_pulls` ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The hub leads every pull request").
 
 Implements [E-32](../KONZEPT.md#e-32) (nothing runs locally; every local building block becomes a selectable way of
@@ -35,7 +35,7 @@ working of the platform, never forced and never active by default; a session sta
 "baue Feature xy, nutze den Orchestrator" carries it out completely), with the interpretation
 [A19](../KONZEPT.md#a-19) (what only stores, shows or wakes up goes into the platform's basic functions and is not a
 mode).
-Since the owner's order of 2026-12-21 the one exception to "never active by default" is the preselected `coordinator` behind the switch `coordinator_default`, the creating person's choice ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The chosen default").
+Since the owner's order of 2026-12-21 the one exception to "never active by default" is the preselected `coordinator` where the organization's setting `default_modes` names it, the creating person's choice ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addenda "The chosen default" and "The default is a setting").
 Since the owner's order of 2026-12-24 there is a second one: the hub's own switch-on of `coordinator` behind the switch `hub_leads_pulls` ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The hub leads every pull request").
 Under the rules [E-04](../KONZEPT.md#e-04) and [E-27](../KONZEPT.md#e-27) (an agent can do everything a person
 can), [E-05](../KONZEPT.md#e-05) (a missing prerequisite is initiated), [E-11](../KONZEPT.md#e-11) (no restriction
@@ -168,7 +168,8 @@ The rule of §2 (a mode whose direct needs are off is refused with
   merge-lane recipe); they act only on tasks that chose the mode.
   The web may show the modes a workgroup used before
   as suggestions; a suggestion is never a choice.
-  The one preselection is `coordinator` while the switch `coordinator_default` is on (section 3, [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The chosen default"): it is ticked in the creating person's own form or named by the person's own `task create`, which the person sees and may decline, so the hub still switches on only what that person sends.
+  The one preselection is `coordinator` while the organization's setting `default_modes` names it (section 3, [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addenda "The chosen default" and "The default is a setting").
+  It is ticked in the creating person's own form or named by the person's own `task create`, which the person sees and may decline, so the hub still switches on only what that person sends.
   Since the owner's order of 2026-12-24 there is a second one: the hub's own switch-on of `coordinator` behind the switch `hub_leads_pulls` ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The hub leads every pull request").
 - A mode that `needs` another is refused while the other is off (`mode_needs`).
   Nothing is switched on implicitly,
@@ -184,7 +185,7 @@ The rule of §2 (a mode whose direct needs are off is refused with
 - **Web**: the task form has a field "Arbeitsweisen" (empty); the task page shows the active modes as chips with
   settings and "Ausschalten".
   This is a person's choice in a browser session.
-  One exception, the owner's order of 2026-12-21 ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "The chosen default"): while the feature switch `coordinator_default` is on, the field starts with `coordinator` ticked, which the person sees and may untick.
+  One exception, the owner's order of 2026-12-21 ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addenda "The chosen default" and "The default is a setting"): while the organization's setting `default_modes` names it (empty by default since 2026-12-27), the field starts with `coordinator` ticked, which the person sees and may untick.
   Since the owner's order of 2026-12-24 there is a second one: the hub's own switch-on of `coordinator` behind the switch `hub_leads_pulls` ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The hub leads every pull request").
   Then the agent tool's `task create` names it too unless `--no-coordinator` is given; each is the person's choice, never one of the hub.
 - **Agent tool and MCP of a person's agent outside the platform** ([E-04](../KONZEPT.md#e-04)):
@@ -470,11 +471,11 @@ Each package removes the local parts named with it once accepted.
 ## Alternatives considered
 - **Modes as rights profiles** (ADR-094): profiles restrict and are never on by default either, but a mode adds
   behaviour and drivers; mixing them would make a restriction switch on work.
-  A mode is never on by itself; its one preselection, `coordinator` behind the switch `coordinator_default`, is the creating person's choice ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The chosen default").
+  A mode is never on by itself; its one preselection, `coordinator` where the organization's setting `default_modes` names it, is the creating person's choice ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addenda "The chosen default" and "The default is a setting").
   Since the owner's order of 2026-12-24 there is a second one: the hub's own switch-on of `coordinator` behind the switch `hub_leads_pulls` ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The hub leads every pull request").
   Kept separate.
 - **Default modes per organization or workgroup**: forbidden by E-32 ("auch nicht per default aktiv").
-  The one preselection of the owner's order of 2026-12-21 is no such default: `coordinator` behind the switch `coordinator_default`, the same for every organization, which the creating person sees and may decline ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The chosen default").
+  The owner's orders of 2026-12-21 and 2026-12-27 amend that for one mode and only as a preselection: `coordinator` where the organization's setting `default_modes` names it (empty by default), which the creating person sees and may decline ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addenda "The chosen default" and "The default is a setting").
   Since the owner's order of 2026-12-24 there is a second one: the hub's own switch-on of `coordinator` behind the switch `hub_leads_pulls` ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The hub leads every pull request").
 - **Recognising the sentence at the hub**: the hub cannot read prompts (zero knowledge).
 - **Switching on by the model without a quote**: a sentence in a repository file or a comment could switch on

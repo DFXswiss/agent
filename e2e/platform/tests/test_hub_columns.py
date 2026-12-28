@@ -11,8 +11,13 @@ from checks.hub_columns import CATEGORIES, MAP, Column, checked, parse, report, 
 from support import CORE
 
 MIGRATIONS = CORE / "src" / "agent_hub" / "db" / "migrations"
-_TABLE_RE = re.compile(r"CREATE TABLE hub\.(\w+)\s*\((.*?)\n\);", re.DOTALL)
-_COLUMN_RE = re.compile(r"^\s{2}\"?(\w+)\"?\s+\w", re.MULTILINE)
+_TABLE_RE = re.compile(r"CREATE (?:UNLOGGED )?TABLE (?:IF NOT EXISTS )?hub\.(\w+)\s*\((.*?)\n\)", re.DOTALL)
+_VIEW_RE = re.compile(r"CREATE VIEW hub\.(\w+) AS\s+SELECT (.*?)\s+FROM\s", re.DOTALL)
+_DROP_TABLE_RE = re.compile(r"^DROP TABLE hub\.(\w+)", re.MULTILINE)
+_RENAME_TABLE_RE = re.compile(r"ALTER TABLE hub\.(\w+)\s+RENAME TO (\w+)", re.IGNORECASE)
+# a definition starts at the indentation of the first one of its table (two or four spaces); a deeper line continues it
+_INDENT_RE = re.compile(r"^( +)\"?\w", re.MULTILINE)
+_COLUMN = r"^{}\"?(\w+)\"?\s+\w"
 _ALTER_RE = re.compile(r"ALTER TABLE hub\.(\w+)\s(.*?);", re.IGNORECASE | re.DOTALL)
 _ADD_RE = re.compile(r"\bADD COLUMN (?:IF NOT EXISTS )?(\w+)", re.IGNORECASE)
 _DROP_RE = re.compile(r"\bDROP COLUMN (?:IF EXISTS )?(\w+)", re.IGNORECASE)
@@ -20,14 +25,27 @@ _RENAME_RE = re.compile(r"ALTER TABLE hub\.(\w+)\s+RENAME COLUMN (\w+) TO (\w+)"
 _NOT_COLUMNS = {"PRIMARY", "UNIQUE", "CHECK", "FOREIGN", "CONSTRAINT", "EXCLUDE"}
 
 
+def body_columns(body: str) -> set[str]:
+    indent = _INDENT_RE.search(body)
+    names = re.findall(_COLUMN.format(indent.group(1)), body, re.MULTILINE) if indent else []
+    return {name for name in names if name.upper() not in _NOT_COLUMNS}
+
+
 def migration_columns(directory: Path = MIGRATIONS) -> set[tuple[str, str]]:
-    """The columns the hub migrations create (CREATE TABLE bodies and ADD COLUMN). An `ALTER TABLE` statement may add
-    or drop several columns: every `ADD COLUMN` and `DROP COLUMN` up to its semicolon counts."""
+    """The columns the hub migrations create (CREATE TABLE bodies, ADD COLUMN and views, which the live comparison
+    lists as well). An `ALTER TABLE` statement may add or drop several columns: every `ADD COLUMN` and `DROP COLUMN` up
+    to its semicolon counts."""
     found: set[tuple[str, str]] = set()
     for path in sorted(directory.glob("*.sql")):
         text = path.read_text(encoding="utf-8")
+        for table in _DROP_TABLE_RE.findall(text):
+            found = {entry for entry in found if entry[0] != table}
+        for old, new in _RENAME_TABLE_RE.findall(text):
+            found = {(new if table == old else table, name) for table, name in found}
         for table, body in _TABLE_RE.findall(text):
-            found |= {(table, name) for name in _COLUMN_RE.findall(body) if name.upper() not in _NOT_COLUMNS}
+            found |= {(table, name) for name in body_columns(body)}
+        for view, columns in _VIEW_RE.findall(text):
+            found |= {(view, column.split(".")[-1].strip()) for column in columns.split(",")}
         statements = _ALTER_RE.findall(text)
         for table, actions in statements:
             found |= {(table, name) for name in _ADD_RE.findall(actions)}
@@ -67,8 +85,25 @@ def test_the_migration_parser_reads_every_column_of_one_alter_table_statement(tm
     assert migration_columns(tmp_path) == {("t", "a"), ("t", "d"), ("t", "e"), ("u", "a")}
 
 
+def test_the_migration_parser_reads_every_form_of_a_table_and_a_view(tmp_path: Path) -> None:
+    """The forms of the hub migrations: unlogged, indented by four spaces, with a continued definition or storage
+    parameters, dropped and created again, renamed, and a view over both tables."""
+    (tmp_path / "0001_a.sql").write_text(
+        "CREATE UNLOGGED TABLE hub.live (\n    a uuid PRIMARY KEY,\n    b text\n      CHECK (b <> ''),\n"
+        "    CHECK (b <> 'x')\n) WITH (fillfactor = 50);\n"
+        "CREATE TABLE hub.gone (\n  a uuid\n);\nCREATE TABLE hub.n (\n  a uuid\n);\n"
+    )
+    (tmp_path / "0002_b.sql").write_text("DROP TABLE hub.gone;\nDROP TABLE hub.live;\n")
+    (tmp_path / "0003_c.sql").write_text(
+        "CREATE TABLE IF NOT EXISTS hub.live (\n    a uuid,\n    c text\n);\n"
+        "ALTER TABLE hub.n RENAME TO n_open;\n"
+        "CREATE VIEW hub.n AS\n  SELECT o.a FROM hub.n_open o;\n"
+    )
+    assert migration_columns(tmp_path) == {("live", "a"), ("live", "c"), ("n_open", "a"), ("n", "a")}
+
+
 def test_the_map_covers_exactly_the_columns_of_the_migrations() -> None:
-    # The live comparison runs in E2E-09 against the migrated database; this keeps the map current at the gate.
+    # The live comparison runs in E2E-09 and in tests/platform/hub/test_schema.py against the migrated database.
     assert set(MAP) == migration_columns()
 
 

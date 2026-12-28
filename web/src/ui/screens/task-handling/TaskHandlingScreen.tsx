@@ -1,17 +1,21 @@
 // The page "Task handling" of an organization (ADR-1012 section 4, 06-web.md section 8.6), route
-// `/o/:org/settings/task-handling`: the four values of the organization's setting – the orchestrator model, the
-// executor model, the single-session model and the preselected handling of a new task – each with its default and,
-// behind the (i) beside it, where it applies, a model by the label the hub's model list gives it (`label` of `GET /v1/orgs/{org}/models`;
-// its ID only while that list cannot name it), as the hub answers them (`GET /v1/orgs/{org}/task-handling`, read
-// with every visit and after every save, never kept). The model selects list the organization's models of the hub
+// `/o/:org/settings/task-handling`: the values of the organization's setting – the orchestrator model, the
+// executor model, the single-session model, the preselected handling of a new task and its preselected working modes
+// (none or the coordinator, ADR-1417 addendum "The default is a setting"; the coordinator by the title of the hub's
+// catalogue, `GET /v1/modes`; not shown for a hub older than the field) – each with its default and,
+// behind the (i) beside it, where it applies, a model by the label the hub's model list gives it (`label` of
+// `GET /v1/orgs/{org}/models`; its ID only while that list cannot name it), as the hub answers them
+// (`GET /v1/orgs/{org}/task-handling`, read with every visit and after every save, never kept). The model selects list the organization's models of the hub
 // (`GET /v1/orgs/{org}/models`, their labels; a stored model the list does not name stays shown as it is). An admin of
-// the organization edits the values and saves all four (`PUT`); "Back to the defaults" fills the defaults the hub
+// the organization edits the values and saves all of them (`PUT`); "Back to the defaults" fills the defaults the hub
 // answered (saved with "Save"). A member reads them. A refused save names the fields the hub points at. A calm page
-// (06-web.md section 12.3c): four fields, no list.
+// (06-web.md section 12.3c): five fields, no list.
 import { type ReactNode, useCallback, useEffect, useId, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { requestErrorCode } from '../../../core/requests/client';
+import { modeTitle } from '../../../core/modes/modes';
 import {
+  COORDINATOR,
   fieldsOf,
   type HandlingSettings,
   loadOrgHandling,
@@ -26,6 +30,7 @@ import { HandlingChoice } from '../../composer/HandlingChoice';
 import { useOrgModels } from '../../composer/ModelChoice';
 import { useI18n } from '../../i18n';
 import { PickerSelect } from '../../lists/PickerSelect';
+import { useModeCatalogue } from '../../modes/catalogue';
 import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
 import { useOrgView } from '../tasks/hooks';
@@ -152,7 +157,8 @@ function ModelSelect({
 export function TaskHandlingScreen() {
   const { org } = useParams() as { readonly org: string };
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const { catalogue } = useModeCatalogue(true, true);
   const reason = useReason();
   const id = useId();
   const { state, userId } = useOrgView(org);
@@ -200,6 +206,8 @@ export function TaskHandlingScreen() {
   const invalid = (field: SettingField) => failed?.fields.includes(field) === true;
   const off = !admin || busy;
   const name = (model: string) => modelLabel(list, model) ?? model;
+  const modesName = (modes: readonly string[]) =>
+    modes.map((mode) => modeTitle(catalogue, mode, locale)).join(', ') || t('handling.settings.modes.none');
   const save = async () => {
     setBusy(true);
     setFailed(null);
@@ -283,6 +291,29 @@ export function TaskHandlingScreen() {
           </p>
         )}
       </div>
+      {values.defaultModes !== undefined && (
+        <Field
+          id={`${id}-defaultModes`}
+          label={t('handling.settings.field.defaultModes')}
+          where={t('handling.settings.where.defaultModes')}
+          fallback={modesName(defaults.defaultModes ?? [])}
+          invalid={invalid('defaultModes')}
+          testId="task-handling.defaultModes"
+        >
+          <select
+            id={`${id}-defaultModes`}
+            className="min-h-11 w-full min-w-0 max-w-[560px] rounded-[10px] border border-gray-300 bg-white px-4 text-sm text-gray-900 disabled:opacity-60"
+            value={values.defaultModes.join()}
+            disabled={off}
+            aria-invalid={invalid('defaultModes') || undefined}
+            onChange={(event) => set({ defaultModes: event.target.value === '' ? [] : [event.target.value] })}
+            data-testid="task-handling.defaultModes.select"
+          >
+            <option value="">{modesName([])}</option>
+            <option value={COORDINATOR}>{modesName([COORDINATOR])}</option>
+          </select>
+        </Field>
+      )}
       {admin ? (
         <div className="flex flex-wrap gap-2">
           <button type="submit" className={PRIMARY} disabled={busy} data-testid="task-handling.save">

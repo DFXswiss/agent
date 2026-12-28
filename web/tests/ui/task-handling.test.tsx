@@ -67,6 +67,7 @@ const SETTINGS = {
   executor_model: 'claude-opus-5-5',
   session_model: 'claude-opus-5-5',
   default_handling: 'session',
+  default_modes: [] as string[],
 };
 const setting = (patch: Record<string, unknown> = {}, settings: Record<string, unknown> = {}) => ({
   settings: { ...SETTINGS, ...settings },
@@ -254,7 +255,7 @@ describe('the form "New task"', () => {
     const failed = await screen.findByTestId('composer.handling.failed');
     expect(failed).toHaveAttribute('data-code', 'unavailable');
     expect(within(failed).getByRole('alert').textContent).toMatch(
-      /^The organization's preselection could not be loaded: .+\. Without a choice, the organization's setting applies\.$/,
+      /^The organization's preselection could not be loaded: .+\. Without a choice, the organization's setting applies; no working mode is preselected\.$/,
     );
     expect(choice()).not.toHaveAttribute('data-value');
     // the notice belongs to the group
@@ -1162,6 +1163,14 @@ describe('the task overview', () => {
 });
 
 describe('the page "Task handling"', () => {
+  /** The coordinator as the hub's catalogue lists it (the fields the web uses). */
+  const COORDINATOR_ENTRY = {
+    name: 'coordinator',
+    version: 1,
+    title: { de: 'Koordinator', en: 'Coordinator' },
+    summary: { de: 'Der Hub führt.', en: 'The hub leads.' },
+    needs_all: [],
+  };
   async function page(
     options: { member?: boolean; read?: () => unknown; models?: () => unknown; locale?: 'en' | 'de' } = {},
   ) {
@@ -1169,6 +1178,7 @@ describe('the page "Task handling"', () => {
     setConfig(t.store, ON);
     t.client.on(`GET /v1/orgs/${t.org}/task-handling`, options.read ?? (() => setting()));
     t.client.on(`GET /v1/orgs/${t.org}/models`, options.models ?? (() => MODELS));
+    t.client.on('GET /v1/modes', () => ({ modes: [COORDINATOR_ENTRY] }));
     t.client.on(`PUT /v1/orgs/${t.org}/task-handling`, (body) =>
       setting({ stored: true, set_at: '2026-12-12T10:00:00.000Z' }, body as Record<string, unknown>),
     );
@@ -1198,7 +1208,7 @@ describe('the page "Task handling"', () => {
     expect(createI18n('de').t('taskhandling.nav')).toBe('Task-Bearbeitung');
   });
 
-  it('shows the four values with where each applies and its default, for an admin to save', async () => {
+  it('shows the values with where each applies and its default, for an admin to save', async () => {
     const t = await page();
     expect(await screen.findByTestId('task-handling.form')).toHaveAttribute('data-admin', 'true');
     expect(screen.getByTestId('task-handling.title')).toHaveTextContent('Task handling');
@@ -1247,6 +1257,7 @@ describe('the page "Task handling"', () => {
       executor_model: 'claude-opus-5-5',
       session_model: 'claude-opus-5-5',
       default_handling: 'orchestrator',
+      default_modes: [],
     });
     // the page shows the setting as the hub stored it
     expect(screen.getByTestId('task-handling.stored')).toHaveTextContent('Set by the organization:');
@@ -1278,6 +1289,62 @@ describe('the page "Task handling"', () => {
     expect(t.client.of(`PUT /v1/orgs/${t.org}/task-handling`)).toHaveLength(0);
   });
 
+  it('sets the preselected working modes: none by default, the coordinator by the title of the catalogue', async () => {
+    const t = await page();
+    await screen.findByTestId('task-handling.form');
+    expect(screen.getByLabelText('Preselected working modes')).toBe(select('defaultModes'));
+    expect(select('defaultModes')).toHaveValue('');
+    expect(screen.getByTestId('task-handling.defaultModes.default')).toHaveTextContent('Default: None');
+    await waitFor(() =>
+      expect(
+        within(select('defaultModes'))
+          .getAllByRole('option')
+          .map((node) => node.textContent),
+      ).toEqual(['None', 'Coordinator']),
+    );
+    expect(explained('task-handling.defaultModes.info')).toBe(
+      "Ticked in “New task”, where everyone may untick them, and named by the agent tool's “task create” unless " +
+        '“--no-coordinator” is given. Existing tasks keep their modes.',
+    );
+    const saves = () => t.client.of(`PUT /v1/orgs/${t.org}/task-handling`).map((call) => call.body);
+    fireEvent.change(select('defaultModes'), { target: { value: 'coordinator' } });
+    fireEvent.click(screen.getByTestId('task-handling.save'));
+    await screen.findByTestId('task-handling.saved');
+    expect(saves()[0]).toMatchObject({ default_modes: ['coordinator'] });
+    expect(select('defaultModes')).toHaveValue('coordinator');
+    // none again by hand, and by "Back to the defaults"
+    fireEvent.change(select('defaultModes'), { target: { value: '' } });
+    expect(select('defaultModes')).toHaveValue('');
+    fireEvent.change(select('defaultModes'), { target: { value: 'coordinator' } });
+    fireEvent.click(screen.getByTestId('task-handling.reset'));
+    expect(select('defaultModes')).toHaveValue('');
+    fireEvent.click(screen.getByTestId('task-handling.save'));
+    await waitFor(() => expect(saves()).toHaveLength(2));
+    expect(saves()[1]).toMatchObject({ default_modes: [] });
+    // a refusal at the field is said there
+    await screen.findByTestId('task-handling.saved');
+    t.client.on(`PUT /v1/orgs/${t.org}/task-handling`, () => {
+      throw new HubError('params_invalid', 400, { pointers: ['/default_modes'] });
+    });
+    fireEvent.click(screen.getByTestId('task-handling.save'));
+    expect(await screen.findByTestId('task-handling.defaultModes.invalid')).toBeInTheDocument();
+    expect(select('defaultModes')).toHaveAttribute('aria-invalid', 'true');
+  });
+
+  it('shows no working modes of a hub older than the field, and saves without it', async () => {
+    const old = Object.fromEntries(Object.entries(SETTINGS).filter(([name]) => name !== 'default_modes'));
+    const t = await page({ read: () => ({ settings: old, defaults: old, stored: false, set_at: null }) });
+    await screen.findByTestId('task-handling.form');
+    expect(screen.queryByTestId('task-handling.defaultModes')).toBeNull();
+    fireEvent.click(screen.getByTestId('task-handling.save'));
+    await screen.findByTestId('task-handling.saved');
+    expect(t.client.of(`PUT /v1/orgs/${t.org}/task-handling`)[0]!.body).toEqual(old);
+    cleanup();
+    // defaults without the field name none
+    await page({ read: () => ({ ...setting(), defaults: old }) });
+    expect(await screen.findByTestId('task-handling.defaultModes.default')).toHaveTextContent('Default: None');
+  });
+
   it('names the fields the hub refuses and the reason', async () => {
     const t = await page();
     await screen.findByTestId('task-handling.form');
@@ -1307,6 +1374,7 @@ describe('the page "Task handling"', () => {
     expect(screen.queryByTestId('task-handling.reset')).toBeNull();
     expect(select('orchestratorModel')).toBeDisabled();
     expect(screen.getByTestId('task-handling.defaultHandling.choice')).toBeDisabled();
+    expect(select('defaultModes')).toBeDisabled();
     expect(t.client.of(`PUT /v1/orgs/${t.org}/task-handling`)).toHaveLength(0);
   });
 
@@ -1346,6 +1414,8 @@ describe('the page "Task handling"', () => {
       'Vorausgewählt in „Neuer Task“ und „Task erfassen“. Auch ein neuer Task mit Prompt, der keine Bearbeitung nennt, ' +
         'nimmt sie, auch aus dem Agent-Tool; bei „Nur To-do“ läuft ein solcher Task als eine Session.',
     );
+    expect(screen.getByLabelText('Vorausgewählte Arbeitsweisen')).toBe(select('defaultModes'));
+    await waitFor(() => expect(select('defaultModes')).toHaveTextContent('KeineKoordinator'));
     expect(explained('task-handling.executorModel.info')).toBe(
       'Für die Subagents eines Tasks mit Orchestrator-Session, in jeder Tiefe, wenn ihre Anfrage kein Modell nennt. ' +
         'Ein Subagent unter einem, der sein eigenes Modell nannte, folgt diesem. Ein Modell, das eine Person für den ' +

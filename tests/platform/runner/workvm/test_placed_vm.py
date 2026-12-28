@@ -502,6 +502,53 @@ def test_the_job_list_of_a_stopped_vm_neither_starts_nor_uses_it(world: World) -
     world.run(body)
 
 
+@pytest.mark.parametrize("asked", ["list", "version"])
+def test_a_job_list_during_a_stop_does_not_start_the_vm_again(
+    world: World, monkeypatch: pytest.MonkeyPatch, asked: str
+) -> None:
+    """The request comes while Lima stops the VM and waits for that stop: the job list is empty then, the VM stays
+    stopped and its last use stays, while a real call starts the VM again."""
+    stopping, go, stop = threading.Event(), threading.Event(), FakeLima.stop
+
+    def held(self: FakeLima, name: str) -> None:
+        stopping.set()
+        assert go.wait(10)
+        stop(self, name)
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        shell = source_shell(link)
+        world.now += timedelta(seconds=world.settings.idle_seconds + 1)
+        monkeypatch.setattr(FakeLima, "stop", held)
+        idling = asyncio.ensure_future(vms.idle_pass())
+        try:
+            await until(stopping.is_set)
+            argv = jobs.list_argv() if asked == "list" else jobs.version_argv()
+            asking = asyncio.ensure_future(shell(argv, stdin=None, timeout=10.0, limit=jobs.LIST_LIMIT))
+            await until(lambda: bool(vms._lock(vm.id)._waiters))  # it met the stop, not the stopped VM
+        finally:
+            go.set()
+        assert await idling == [vm.id]
+        answer = await asking
+        found = await records.get(vms.deps.db, vm.id)
+        assert found is not None
+        if asked == "list":
+            assert jobs.parse_list(answer) == []
+            assert (found.state, found.last_used_at) == ("stopped", vm.last_used_at)
+        else:
+            assert jobs.helper_version(answer) == jobs.HELPER_VERSION
+            assert (found.state, found.last_used_at) == ("running", world.now)
+        assert vm.id not in vms.calls
+        await shell.close()
+        target.follow([])
+        await over(target)
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
 def test_the_volume_of_a_placed_vm_opens_with_its_own_devices_key(world: World) -> None:
     """The source's `crypt` brings a key of the source's own VM ID, which does not open the volume the target made (a
     reboot inside the VM ended every later call in `key_mismatch`): the target opens it with its own key, and the source

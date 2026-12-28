@@ -2740,8 +2740,11 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {
                     "type": "string",
                     "pattern": (
-                        "^(pro|max_5x|max_20x|team_standard|team_premium|enterprise)(,(pro|max_5x|max_20x"
-                        "|team_standard|team_premium|enterprise)){0,5}$"
+                        "^(pro|max_5x|max_20x|team_standard|team_premium|enterprise|openai_plus|openai_pro_100"
+                        "|openai_pro_200|openai_pro_500|openai_business_standard|openai_business_premium"
+                        "|openai_enterprise|openai_edu)(,(pro|max_5x|max_20x|team_standard|team_premium|enterprise"
+                        "|openai_plus|openai_pro_100|openai_pro_200|openai_pro_500|openai_business_standard"
+                        "|openai_business_premium|openai_enterprise|openai_edu)){0,13}$"
                     ),
                 }
             ],
@@ -2791,6 +2794,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "executor_model": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}],
             "session_model": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}],
             "default_handling": [{"type": "string", "enum": ["todo", "session", "orchestrator"]}],
+            "default_modes": [{"type": "string", "enum": ["none", "coordinator"]}],
         },
         "required": [],
     },

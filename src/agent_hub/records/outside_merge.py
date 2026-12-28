@@ -49,10 +49,11 @@ the one merge executor carries it out.
    release base, is held `base_moved` or `release_base`) and the assessment passes, the merge executor is asked once per
    head (`requests.enqueue_automatic`, origin `requests.OUTSIDE`, `ASKED`); else the row keeps why (`HOLD`,
    `held:<reason>`, `named`) until its next build. The first page of the pull request's records shows that hold and who
-   can merge it (`store.Outside.api`), and it is audited `pr.merge_held` with the same: once while a rebuild finds the
-   same hold again (`_judge`), and at most once per build for one the job itself meets (`_ask`). While a build of its
-   head waits without a hold, the read counts the row busy (`outside_read._BUSY`), so a retarget is read within a
-   minute.
+   can merge it (`merger`: the first open condition does not say that, so the base, an earlier ask and every condition
+   of the build do), and it is audited `pr.merge_held` with the same: once while a rebuild finds the same hold of the
+   head again (`_judge`, against the hold the row has when the build is kept, `PREVIOUS`), and at most once per build
+   for one the job itself meets (`_ask`). While a build of its head waits without a hold, the read counts the row busy
+   (`outside_read._BUSY`), so a retarget is read within a minute.
 4. **The executor** claims, revalidates and writes the request as any other: its pull request's facts are the row
    (`requests.OUTSIDE_PULL`, whose base is the build's only while the hub's newest read names the same base, so a
    retarget after the request is refused `base_mismatch` on revalidation), its assessment is `assessed` (the executor's
@@ -69,8 +70,8 @@ Until #2550 is on the base branch, `conditions()` finds neither `agent_hub.autom
 `Conditions.self_merge` and answers the conditions without it (`SELF_MERGE`); the to-do of #2558 replaces that with the
 direct call once #2550 is merged.
 
-Statements (none while GitHub is called; ADR-1191): `BUILD_DUE` and `KEEP` per pass of the reader and, for a build,
-`HELD`, `REQUESTED` of an asked head, `outside.LISTED`, `ROW` and `HOLD`; `CANDIDATES`,
+Statements (none while GitHub is called; ADR-1191): `BUILD_DUE` per pass of the reader, `PREVIOUS` and `KEEP` per row
+and, for a build, `HELD`, `REQUESTED` of an asked head, `outside.LISTED`, `ROW` and `HOLD`; `CANDIDATES`,
 `HELD`, `outside.LISTED`, `ROW`, the statements of `requests.enqueue_automatic`, and `ASKED` or `HOLD` per pass of the
 job, and `ROW` with the workgroup's criteria per assessment of the executor.
 """
@@ -88,7 +89,7 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from agent_hub import github_access, personwaits
-from agent_hub.attention.pulls import merged_by
+from agent_hub.attention.pulls import only_a_person
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.automerge import admins, holds, hubfacts
 from agent_hub.automerge.conditions import CHECKS, Conditions, Facts
@@ -105,7 +106,7 @@ from agent_hub.mergepolicy.profile import Profile
 from agent_hub.merging import is_release, requests
 from agent_hub.merging.policy import FACTS_PENDING, Assessment, Pinned
 from agent_hub.pulls.github_app import GitHubAppError
-from agent_hub.records import outside, outside_read, outside_ready
+from agent_hub.records import outside, outside_read, outside_ready, store
 
 LOG = logging.getLogger("agent_hub.records")
 PER_PASS = 1
@@ -166,8 +167,7 @@ LIVE: LiteralString = (
 """The newest merge request of the row's head waits, runs or merged it; false once it ended without the merge (one probe
 of `merge_request_newest`)."""
 BUILD_DUE: LiteralString = (
-    "SELECT p.id, p.repo, p.number, p.head_sha, p.org_id,"
-    " CASE WHEN p.merge_head = p.head_sha THEN p.merge_failure END FROM hub.pull_record_pull p"
+    "SELECT p.id, p.repo, p.number, p.head_sha, p.org_id FROM hub.pull_record_pull p"
     " WHERE p.org_id = %(org)s AND p.state = 'open' AND (p.facts ->> 'draft') = 'false'"
     " AND (p.facts ->> 'checks') = 'success' AND (p.facts ->> 'mergeable') = 'clean'"
     " AND (p.facts ->> 'head_sha') = p.head_sha AND p.open_blockers = 0"
@@ -199,6 +199,9 @@ and the read decide, and a head the hub asked for before and never asks for agai
 ASKED_BEFORE = "asked"
 """The reason of a build that passes although the hub asked for the merge of its head before and that request ended: the
 hub asks once per head, so a person merges it (`_judge`)."""
+PREVIOUS: LiteralString = "SELECT merge_head, merge_failure FROM hub.pull_record_pull WHERE id = %s FOR NO KEY UPDATE"
+"""The head and the outcome of the build `KEEP` replaces, by the row's primary key, held to the end of the transaction:
+read after GitHub answered, so a hold the job kept meanwhile is known."""
 KEEP: LiteralString = (
     "UPDATE hub.pull_record_pull SET merge_head = COALESCE(%(head)s, merge_head),"
     " merge_base = COALESCE(%(base)s, merge_base), merge_facts = COALESCE(%(facts)s, merge_facts),"
@@ -217,13 +220,14 @@ ROW: LiteralString = (
     + admins.OUTSIDE
     + ", "
     + personwaits.WAITS
-    + " FROM hub.pull_record_pull p"
+    + ", p.merge_asked FROM hub.pull_record_pull p"
     " WHERE p.org_id = %s AND p.repo = %s AND p.number = %s"
 )
 """The row of a pull request (`pull_record_pull_key`) with its build, the hub's read and the merge blockers of its
 Review 1 and Review 2 that decide for its head (`outside.BLOCKERS_1`; null without a record), and
 whether an earlier pull request its text names is open (`holds.OUTSIDE`), whether it comes from an admin
-(`admins.OUTSIDE`) and whether it waits for a person (`personwaits.WAITS`)."""
+(`admins.OUTSIDE`), whether it waits for a person (`personwaits.WAITS`) and the head the merge
+executor was asked for."""
 CANDIDATES: LiteralString = (
     "SELECT id FROM hub.pull_record_pull WHERE merge_head IS NOT NULL AND merge_failure IS NULL AND state = 'open'"
     " AND merge_built_at >= %(fresh)s AND merge_head = head_sha AND merge_asked IS DISTINCT FROM head_sha"
@@ -358,6 +362,41 @@ def named(codes: tuple[str, ...]) -> str:
     return next((code for code in codes if code not in LEFT_TO_A_PERSON), codes[0])
 
 
+def _left_to_a_person(row: Any, repo: str) -> bool:
+    """Whether the hub never merges the head of the `ROW` row by itself, whatever else is open: a release base of the
+    build or of the newest read, a head the hub asked for before, a pull request the assessment never lets the hub merge
+    unattended (no admin's, in no class, a pair of branches off the profile's path) and one of `BY_A_PERSON`. The build
+    is judged as of its own time, so its age says nothing; without its facts only the first two and the admin count. A
+    file of the profile that did not read decides no pair of branches yet."""
+    read = row[10] if isinstance(row[10], Mapping) else {}
+    if row[16] == row[1] or released(str(row[3] or "")) or released(str(read.get("base_ref") or "")):
+        return True
+    fresh = (*row[:5], None, row[6], row[6], *row[8:])
+    try:
+        if row[6] is None or facts_of(fresh, row[6]) is None:
+            return row[14] is not True
+        found, codes = judged(fresh, repo, row[6])
+    except (KeyError, TypeError, ValueError):  # the build of another version of the hub: its facts do not read here
+        return row[14] is not True
+    if any(rule.code == "stage" and rule.outcome == "unknown" for rule in found.rules):
+        return row[14] is not True
+    return found.authorization != "unattended" or not merge_contract.BY_A_PERSON.isdisjoint(codes)
+
+
+def merger(row: Any, repo: str, hold: str) -> str:
+    """Who can merge the head of the `ROW` row of `repo` the hub holds with `hold` (`held:<reason>`): `person`, or `hub`
+    once nothing is open any more."""
+    return "person" if only_a_person(hold) or _left_to_a_person(row, repo) else "hub"
+
+
+def merger_of(connection: Any, org: UUID, pull: store.Outside) -> str | None:
+    """`merger` of the hold the page of `pull` shows (`ROW` by its key), None without a hold."""
+    if pull.hold is None:
+        return None
+    row = connection.execute(ROW, (org, pull.repo, pull.number)).fetchone()
+    return None if row is None else merger(row, pull.repo, pull.hold)
+
+
 def _withheld(found: merge_contract.Assessment) -> str:
     """The reason of an assessment without a failing rule that does not let the hub merge (`engine.withheld`)."""
     own = found.stage != "feature" or found.provenance.get("from_admin") is True
@@ -475,9 +514,11 @@ async def build_due(context: Any, app: Any, scope: Any, budget: outside_read.Bud
             budget.spend(now)
             built, failure = await _build(read, row, now)
         with transaction(context.pool) as connection:
+            previous = connection.execute(PREVIOUS, (row[0],)).fetchone()
             connection.execute(KEEP, keep_params(row, built, failure, context.clock()))
             if built is not None:
-                _judge(connection, row[0], context.clock(), scope, row[5])
+                before = previous[1] if previous is not None and previous[0] == built.head_sha else None
+                _judge(connection, row[0], context.clock(), scope, before)
     return len(rows)
 
 
@@ -503,11 +544,12 @@ def _judge(connection: Any, row_id: Any, now: datetime, scope: Any, before: str 
 
 def _hold(connection: Any, row: Any, reason: str, now: datetime, before: str | None = None) -> None:
     """Keep on the held `row` why the hub asks nothing for its build (`HOLD`), audited `pr.merge_held` with who can
-    merge it (`merged_by`) unless the hold is the one `before` the build."""
+    merge it (`merger`, from the row by key) unless the hold is the one `before` the build."""
     held = _code(HELD_PREFIX + reason)
     connection.execute(HOLD, {"id": row[0], "head": str(row[5]), "failure": held})
     if held == before:
         return
+    who = merger(connection.execute(ROW, (row[1], row[3], row[4])).fetchone(), str(row[3]), held)
     append_audit(
         connection,
         AuditRow(
@@ -520,7 +562,7 @@ def _hold(connection: Any, row: Any, reason: str, now: datetime, before: str | N
             task_id=row[10],
             target_kind="pull_record_pull",
             target_id=str(row[0]),
-            detail={"number": int(row[4]), "reason": held.removeprefix(HELD_PREFIX), "merged_by": merged_by(held)},
+            detail={"number": int(row[4]), "reason": held.removeprefix(HELD_PREFIX), "merged_by": who},
         ),
     )
 

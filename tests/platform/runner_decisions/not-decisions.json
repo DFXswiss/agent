@@ -624,6 +624,9 @@
       "WAIT_LOG_S": "format",
       "_budget": "transport"
     },
+    "agent_runner.workvm.placed_source": {
+      "RESUME_SECONDS": "transport"
+    },
     "agent_runner.workvm.calls": {
       "BUSY_SECONDS": "transport",
       "KEY_SECONDS": "transport"
@@ -641,6 +644,9 @@
     },
     "agent_runner.workvm.resultfiles": {
       "COLLECT_SECONDS": "transport"
+    },
+    "agent_runner.workvm.runkeep": {
+      "AGAIN_SECONDS": "transport"
     },
     "agent_runner.workvm.testrun": {
       "ANSWER_MARGIN": "transport",
