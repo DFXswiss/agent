@@ -5,7 +5,7 @@ import { act as flush, cleanup, fireEvent, screen, waitFor, within } from '@test
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError, type RequestOptions } from '../../src/core/net/signedFetch';
 import { setProfile } from '../../src/core/store/slices/me';
-import { SubscriptionManager } from '../../src/ui/subscriptions/SubscriptionManager';
+import { SubscriptionManager, SubscriptionManagerAll } from '../../src/ui/subscriptions/SubscriptionManager';
 import {
   fill,
   manageDevices,
@@ -76,8 +76,9 @@ type Change = keyof typeof CHANGES;
 
 const settle = () => flush(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
 
-/** The page with the subscription `one` used as `before` says; `cards`: how often the page shows it. */
-async function scene(one: One, before: (A: string) => Use | null, cards = 1) {
+/** The page with the subscription `one` used as `before` says; `cards`: how often the page shows it; `all`: the full list
+ *  instead. */
+async function scene(one: One, before: (A: string) => Use | null, cards = 1, all = false) {
   const w = await manageWorld();
   await fill(w);
   const A = w.t.org;
@@ -86,7 +87,8 @@ async function scene(one: One, before: (A: string) => Use | null, cards = 1) {
   if (use === null) w.hub.rows.delete(MINE);
   await store(w, one, use);
   manageDevices(w);
-  const pages = Array.from({ length: cards }, (_, key) => <SubscriptionManager key={key} />);
+  const Page = all ? SubscriptionManagerAll : SubscriptionManager;
+  const pages = Array.from({ length: cards }, (_, key) => <Page key={key} />);
   const { router } = mount(w.t, [{ path: MANAGE, element: <>{pages}</> }], MANAGE);
   await waitFor(() => expect(screen.getAllByTestId(`subcard.${one.id}`)).toHaveLength(cards));
 
@@ -710,6 +712,83 @@ describe('the form of a subscription without a chosen use while another form sav
     unchosen(second);
     expect(second.card.queryByTestId('subuse.own') !== null).toBe(said);
   });
+});
+
+describe('two saves without a toggled choice', () => {
+  const gate = () => {
+    let open: () => void = () => undefined;
+    const hold = new Promise<void>((resolve) => (open = resolve));
+    return { hold, open: () => open() };
+  };
+
+  // no doubt tells them apart: neither of them names a choice
+  it.each(FURTHER.flatMap((one) => (['is stored', 'ends unsent'] as const).map((end) => ({ ...one, end }))))(
+    'are two: a third form says "own sessions" only once both ended unsent ($provider, the second $end)',
+    async ({ end, ...one }) => {
+      const { hub, formOf } = await scene(one as One, () => null, 3);
+      const [first, second, third] = [formOf(0), formOf(1), formOf(2)];
+      const said = () => third.card.queryByTestId('subuse.own') !== null;
+      third.open();
+      expect(said()).toBe(true);
+      const send = (form: typeof first) => {
+        form.open();
+        fireEvent.click(form.card.getByTestId('subuse.shared'));
+        form.send();
+      };
+      const [earlier, later] = [gate(), gate()];
+      hub.list = 'fails';
+      hub.next = 'never sent';
+      hub.hold = earlier.hold;
+      send(first);
+      await waitFor(() => expect(hub.next).toBeNull());
+      hub.next = end === 'ends unsent' ? 'never sent' : null;
+      hub.hold = later.hold;
+      send(second);
+      expect(said()).toBe(false);
+      earlier.open();
+      await first.card.findByTestId('subuse.failed');
+      await settle();
+      // the second one still runs
+      expect(second.card.getByTestId('subuse.save')).toBeDisabled();
+      expect(said()).toBe(false);
+      later.open();
+      await second.card.findByTestId(end === 'is stored' ? 'subuse.saved' : 'subuse.failed');
+      await settle();
+      expect(said()).toBe(end === 'ends unsent');
+    },
+  );
+});
+
+// the only page whose rows go and come back while its list is shown
+describe('a form of the full list opened after a search had taken its row away', () => {
+  it.each(CHOICES.flatMap((row) => (['fails', 'arrives'] as const).map((list) => ({ ...row, list }))))(
+    'names the choice as long as the row is older than the save ($provider, $kind, the list $list)',
+    async ({ name, use, list, ...one }) => {
+      role.operator = true;
+      const s = await scene(one as unknown as One, (A) => use(A, false), 1, true);
+      const choice = name(s.A);
+      s.hub.next = 'answer lost';
+      s.hub.list = list;
+      s.open();
+      s.toggle(choice);
+      s.send();
+      await s.card.findByTestId('subuse.failed');
+      await settle();
+      s.close();
+      // no later read says anything
+      s.hub.list = 'fails';
+      const search = (value: string) =>
+        fireEvent.change(screen.getByRole('searchbox', { name: 'Search subscriptions' }), { target: { value } });
+      search('no such subscription');
+      await waitFor(() => expect(screen.queryByTestId(`subcard.${one.id}`)).toBeNull());
+      search('');
+      await screen.findByTestId(`subcard.${one.id}`);
+      const again = s.formOf(0);
+      again.open();
+      expect(again.box(choice).matches(':checked')).toBe(list === 'arrives');
+      expect(again.card.queryByTestId('subuse.doubt') !== null).toBe(list === 'fails');
+    },
+  );
 });
 
 describe('the form of the first subscription once its use was saved', () => {

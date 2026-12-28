@@ -569,7 +569,8 @@ export class Writes {
   }
 
   /** Writes a use with `send`, which returns the one the record then holds; `sent` are the choices this write may change:
-   *  what nobody knows of it when it gets no answer. */
+   *  what nobody knows of it when it gets no answer. The object is the save's own, never one another save was sent with:
+   *  the save is known by it (`UseSaves`). */
   chooseUse(
     context: RequestsContext,
     sent: Doubt,

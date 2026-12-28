@@ -208,8 +208,9 @@ export function UseEditor({
     // now; it is refused for any other one the record holds (`UseChanged`)
     const named = joined({ pool: seen.pool, orgs: seen.orgs }, left, sinceRound(writes.useSaves(), round));
     const from = wanted === null ? named : assumed(wanted, touched);
-    // a choice the person left alone is not written, so this save leaves nothing of it in doubt
-    const sent = wanted === null ? named : touched;
+    // a choice the person left alone is not written, so this save leaves nothing of it in doubt; an object of its own, by
+    // which the save is known, also beside another one without a toggled choice
+    const sent = wanted === null ? named : { ...touched };
     setSending(sent);
     try {
       start(await writes.chooseUse(app.tasks, sent, (context) => setSubscriptionUse(context, id, from, wanted)));
