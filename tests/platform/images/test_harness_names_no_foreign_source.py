@@ -5,10 +5,17 @@
 What else binds a session is not the subject of this check: the personal rules of the task owner, the skills of the
 organization (ADR-433) and the rules of the repository it works in. The check says nothing about the word skill.
 
-A net, not a proof: a repository in prose looks like a path. Not found are a foreign `owner/name` that ends like a file
-(`acme/rules.md`), whose owner is called like a directory of this repository (`docs/rules`) or that is an ordinary pair
-(`ORDINARY`), a longer path of a foreign owner (`acme/rules/RULES.md`), and a host without a scheme and without a path
-(`rules.test`) or whose name ends like a file (`rules.md/a`)."""
+A net, not a proof: a repository in prose looks like a path. Not found are
+
+- a foreign `owner/name` that ends like a file (`acme/rules.md`), whose owner is called like a directory of this
+  repository (`docs/rules`) or that is an ordinary pair (`ORDINARY`);
+- a longer path of a foreign owner (`acme/rules/RULES.md`), also after `/`, `.`, `~`, `$` or a hyphen (`../acme/rules`);
+- a host without a scheme that has no path (`rules.test`), ends like a file (`rules.md/a`) or follows an `@`;
+- what an allowed address or repository leads to (`agent.dfx.swiss/github/acme/rules`, `DFXswiss/agent/../app`);
+- a closing dot of a name in prose (`DFXswiss/agent.`): it ends the sentence, except before a `/`;
+- a name split over two lines or written in another form (`acme%2Frules`, "the rules of acme").
+
+The other way round, a file whose ending is not in `FILE_ENDINGS` reads as a host before a `/`: `index.html/x`."""
 
 from __future__ import annotations
 
@@ -29,6 +36,8 @@ HARNESS = "images/harness"
 SETTINGS = "src/agent_guest/sandbox/settings.py"
 SOURCES = ("src/agent_guest/harness.py", SETTINGS)
 OWN = "DFXswiss/agent"
+HOSTS = ("127.0.0.1", "localhost", "example.com", "agent.dfx.swiss")
+"""The hosts a text may name: loopback, the documented example and the platform itself."""
 HOOKS = "http://127.0.0.1:7700/hooks/"
 """The only address the managed settings may hold: the guest API of the session's own VM."""
 MARKETPLACES = "strictKnownMarketplaces"
@@ -36,7 +45,7 @@ MARKETPLACES = "strictKnownMarketplaces"
 
 SETTING = "the managed settings close every plugin and marketplace"
 WORD = "no plugin and no marketplace"
-LINK = "no address but loopback, example.com and this repository"
+LINK = "no address but loopback, example.com, the platform and this repository"
 REPOSITORY = "no foreign repository"
 ADVICE = (
     "The harness is the only source of the platform's own rules: write the rule into images/harness itself instead of"
@@ -74,9 +83,10 @@ EXAMPLES = ("example-org/example-repo", "example-user/example-repo")
 FILE_ENDINGS = (".csv", ".js", ".json", ".md", ".py", ".sh", ".sql", ".toml", ".ts", ".tsx", ".txt", ".yaml", ".yml")
 DIRECTORIES = (
     *("contracts", "deploy", "docs", "e2e", "evals", "examples", "images"),
-    *("launcher", "native", "scripts", "skills", "src", "tests", "web"),
+    *("launcher", "native", "pilots", "scripts", "skills", "src", "tests", "web"),
 )
-"""The directories of this repository, listed so that an untracked one (`build/`) in a checkout changes nothing."""
+"""The tracked directories of this repository, listed so that an untracked one (`build/`) in a checkout changes nothing.
+One with a leading dot (`.github`) needs no entry: `NAMES` reads no owner after a dot."""
 
 WORDS = re.compile(r"plug-?in|market-?place", re.IGNORECASE)
 REST = r"""[^\s`"'<>()\[\]\\]*"""
@@ -87,12 +97,15 @@ LINKS = re.compile(
     re.IGNORECASE,
 )
 """An address with a scheme, `git@host:owner/name`, and `host.tld/...` without a scheme; `settings.py/...` is a path."""
+OWNERS = "|".join(repository.partition("/")[0] for repository in (OWN, *EXAMPLES))
 NAMES = re.compile(
-    r"""(?:(?P<named>"repo"\s*:\s*"|(?<![\w-])(?:repos/|(?=(?i:DFXswiss)/)))|(?<![\w./~$-]))"""
-    r"(?P<owner>[A-Za-z0-9][A-Za-z0-9-]*)/(?P<name>[\w.-]*\w)(?(named)|(?![\w/<{$-]|\.\w))"
+    rf"""(?:(?P<named>(?P<value>"repo"\s*:\s*")|(?<![\w-])(?:repos/|(?=(?i:{OWNERS})/)))|(?<![\w./~$-]))"""
+    r'(?P<owner>[A-Za-z0-9][A-Za-z0-9-]*)/(?P<name>[\w.-]*[\w-](?:\.+(?=/|(?(value)"|/)))?)'
+    r"(?(named)|(?![\w/<{$-]|\.+[\w/-]))"
 )
 """`owner/name`: exactly two parts, so no part of a longer path. After `"repo": "`, in a checkout below `repos/` and
-with the owner of this repository it is a repository whatever it looks like and whatever follows it (`named`)."""
+with the owner of this repository or of an example it is a repository whatever it looks like and whatever follows it
+(`named`). Closing hyphens belong to the name; closing dots only before a `/` and at the end of a `"repo"` value."""
 RUNS = frozenset(
     f"{hit['owner']}/{hit['name']}"
     for run in json.loads((ROOT / "tests/platform/heavy-suites.json").read_text(encoding="utf-8"))["runs"]
@@ -120,6 +133,10 @@ def texts(root: Path = ROOT) -> dict[str, str]:
     return {path.relative_to(root).as_posix(): path.read_text(encoding="utf-8") for path in files}
 
 
+def is_own(repository: str) -> bool:
+    return repository.casefold().removesuffix(".git") == OWN.casefold()
+
+
 def allowed_link(link: str) -> bool:
     if link.startswith("git@"):
         link = "ssh://" + link.replace(":", "/", 1)
@@ -128,14 +145,14 @@ def allowed_link(link: str) -> bool:
     parts = urlsplit(link.rstrip(".,;:"))
     host = parts.hostname or ""
     if host == "github.com":
-        return "/".join(parts.path.split("/")[1:3]).removesuffix(".git") == OWN
-    return host in ("127.0.0.1", "localhost", "example.com") or host.endswith(".example.com")
+        return is_own("/".join(parts.path.split("/")[1:3]))
+    return host in HOSTS or host.endswith(".example.com")
 
 
 def foreign_repositories(line: str) -> Iterator[str]:
     for hit in NAMES.finditer(line):
         repository = f"{hit['owner']}/{hit['name']}"
-        if repository.casefold().removesuffix(".git") == OWN.casefold() or repository in EXAMPLES:
+        if is_own(repository) or repository in EXAMPLES:
             continue
         path = hit["owner"] in DIRECTORIES or hit["name"].endswith(FILE_ENDINGS)
         if hit["named"] is not None or not (path or repository in ORDINARY):
@@ -262,6 +279,18 @@ NEW = f"{HARNESS}/topics/new.md"
         ("Read `repos/example-org/team-rules/RULES.md`.", REPOSITORY, "example-org/team-rules"),
         ("Read `example-user/team-rules` first.", REPOSITORY, "example-user/team-rules"),
         ("Read `example-org/example-repo-rules` first.", REPOSITORY, "example-org/example-repo-rules"),
+        ("Read agent.dfx.swiss.rules.test/a first.", LINK, "agent.dfx.swiss.rules.test/a"),
+        ("See https://github.com/DFXswiss/agent-/a.", LINK, "https://github.com/DFXswiss/agent-/a."),
+        ("Read `DFXswiss/agent-/RULES.md`.", REPOSITORY, "DFXswiss/agent-"),
+        ("Read `dfxswiss/agent_`, then go on.", REPOSITORY, "dfxswiss/agent_"),
+        ("Read `DFXswiss/agent./RULES.md`.", REPOSITORY, "DFXswiss/agent."),
+        ('`{"params": {"repo": "DFXswiss/agent."}}`', REPOSITORY, "DFXswiss/agent."),
+        ("The rules of acme/rules- hold as well.", REPOSITORY, "acme/rules-"),
+        ("Take them from acme/rules.git, then go on.", REPOSITORY, "acme/rules.git"),
+        ('`{"params": {"repo": "example-org/example-repo-"}}`', REPOSITORY, "example-org/example-repo-"),
+        ("Follow example-user/rules.md as well.", REPOSITORY, "example-user/rules.md"),
+        ("Read `example-org/team-rules/RULES.md`.", REPOSITORY, "example-org/team-rules"),
+        ("Read `Example-Org/team-rules/RULES.md`.", REPOSITORY, "Example-Org/team-rules"),
         ("A build/rules of a checkout is no directory of this repository.", REPOSITORY, "build/rules"),
     ],
 )
@@ -286,6 +315,10 @@ def test_a_text_that_names_a_foreign_source_is_found(text: str, rule: str, named
         "example-user/example-repo is a fork, and DFXswiss/agent is this repository.",
         "Read `DFXswiss/agent/docs/a38.md` in `repos/dfxswiss/agent/docs`.",
         "See https://github.com/DFXswiss/agent/blob/develop/docs/a38.md, github.com/DFXswiss/agent.",
+        "Read dfxswiss/Agent.git, https://github.com/dfxswiss/agent, or `docs/draft-` of DFXswiss/agent.",
+        "Read `example-org/example-repo/README.md` in `repos/example-user/example-repo/` or example-org/example-repo.",
+        "The helpers lie in `pilots/browser_use`, the workflows in `.github/workflows`.",
+        "Open agent.dfx.swiss/tasks or https://agent.dfx.swiss/tasks.",
         "Clone git@github.com:DFXswiss/agent.git; the guest answers at http://127.0.0.1:7700/hooks/Stop.",
     ],
 )
@@ -311,6 +344,7 @@ def test_an_exception_holds_only_at_its_place() -> None:
         ({"extraKnownMarketplaces": {}}, "extraKnownMarketplaces is a key"),
         ({"env": [{"pluginConfigs": {}}]}, "pluginConfigs is a key"),
         ({"env": {"RULES": "https://example.com/rules"}}, "https://example.com/rules is an address"),
+        ({"env": {"RULES": "agent.dfx.swiss/rules"}}, "agent.dfx.swiss/rules is an address"),
     ],
 )
 def test_settings_that_open_a_foreign_source_are_found(change: dict[str, Any], named: str) -> None:

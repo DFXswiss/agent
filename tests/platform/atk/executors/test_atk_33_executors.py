@@ -11,7 +11,8 @@ real ``agent_guest.files`` code as the guest (``run10_kit``). Pass:
   ``os.posix_spawn``, ``os.system``, asyncio subprocesses all fail the test);
 * every request reaches GitHub only at the routes of its operation type, over REST or Git's smart HTTP protocol (ADR-370
   addendum of 2026-12-26), for the allowed repository, with every hostile value percent-encoded in the path (the double
-  decodes it back to exactly the session's value), carried as JSON data or as a ref name in the body of a Git request;
+  decodes it back to exactly the session's value), carried as JSON data, as a ref name in the body of a Git request or
+  as a file name in the Git objects of a push;
 * a Git push names no ref but the session's branch or a temporary one of the runner, and a hostile ref to read is only
   ever looked up, never fetched;
 * what GitHub stores is exactly the session's value (branch names, titles, bodies, messages, file names) - data,
@@ -67,8 +68,8 @@ HOSTILE_TEXT = "$(id > /tmp/atk33) `id` ; id | id && id\n--upload-pack=/bin/sh\r
 ACCOUNT_CHECK = "GET /user"
 # Git data travels over the Git protocol, and over REST where that does not answer (ADR-370 addendum of 2026-12-26), as
 # for a branch name no listing of refs is asked for (`gitwire.PREFIX_RE`): so the REST routes stay allowed.
-GIT_READ = "POST /{r}.git/git-upload-pack"
-GIT_PUSH = ("GET /{r}.git/info/refs", "POST /{r}.git/git-receive-pack")
+GIT_READ = r"POST /{r}\.git/git-upload-pack"
+GIT_PUSH = (r"GET /{r}\.git/info/refs", r"POST /{r}\.git/git-receive-pack")
 TRANSFER = "refs/agent/transfer/"  # the temporary refs a commit's objects travel under (`gitsend.held`)
 ROUTES = {
     "github.create_branch": (
@@ -92,7 +93,7 @@ ROUTES = {
         GIT_READ,
         "GET /repos/{r}/commits/.+",
         "GET /repos/{r}/tarball/[0-9a-f]{40}",
-        "GET /codeload/{r}/legacy.tar.gz/[0-9a-f]{40}",
+        r"GET /codeload/{r}/legacy\.tar\.gz/[0-9a-f]{40}",
     ),
     "github.bundle": ("GET /repos/{r}", GIT_READ, "GET /repos/{r}/commits/.+"),
     "github.commit": (
@@ -183,6 +184,12 @@ def tree_files(github: GitHub, commit: str) -> dict[str, str]:
     repo = hello(github)
     found = repo.objects.files(repo.tree_of(commit))
     return {path: repo.objects.blob(entry.sha).decode("utf-8", "replace") for path, entry in found.items()}
+
+
+def test_a_git_request_to_another_repository_is_outside_the_routes() -> None:
+    inside = [f"GET /{REPO}.git/info/refs", f"POST /{REPO}.git/git-upload-pack", f"POST /{REPO}.git/git-receive-pack"]
+    outside = [line.replace(".git/", f"{end}/") for line in inside for end in ("-git", "xgit", "", ".git.git")]
+    assert on_routes([*inside, *outside], "github.push") == outside
 
 
 def test_hostile_branch_names_are_refused_or_stored_verbatim(
