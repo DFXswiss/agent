@@ -27,6 +27,7 @@ from agent_hub.models import access, choice, limits, quotas
 from agent_hub.models.access import FILE, FREE, MISSING, OPERATOR, SHARED, UNUSABLE, USED_UP, Order, Settings, Step
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import settings
+from agent_hub.subscription_kinds import SUBSCRIPTIONS
 from agent_hub.subscriptions import summary
 from agent_hub.subscriptions.shared import usable_by
 from tests.platform.hub.conftest import TEST_MODEL_CATALOG
@@ -66,6 +67,11 @@ def test_the_steps_of_a_preference_and_the_picker_walks_the_same() -> None:
             "openrouter",
         ]
     assert access.family_of("subscription", None) == access.family_of("subscription", "google") == "claude"
+    # the own records of a family are those of the registry, whichever provider it names
+    for entry in SUBSCRIPTIONS:
+        assert access.record_kind("subscription", entry.family) == entry.kind
+        assert access.record_kind("api_key", entry.family) == entry.api_key_kind
+    assert {step: access.record_kind(step, None) for step in access.CREDENTIAL} == access.CREDENTIAL
     # the model picker walks the steps of the decision: the values it named by hand before ADR-818
     walked, kinds = dict(choice.PREFERRED), dict(choice.CATALOG_KIND)
     assert walked == {

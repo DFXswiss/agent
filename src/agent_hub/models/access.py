@@ -255,13 +255,14 @@ from agent_hub.scheduler import settings as bound
 from agent_hub.sessions import rows as session_rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task, refresh_task
+from agent_hub.subscription_kinds import BY_FAMILY
 from agent_hub.subscriptions import shared as shared_rule
 from agent_hub.subscriptions import summary
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.sessions import served_one
 from agent_hub.subscriptions.shared import Release, Shared, released_in
-from agent_hub.subscriptions.store import FAMILY_KINDS, family_reading, reading_of, readings_of
+from agent_hub.subscriptions.store import family_reading, reading_of, readings_of
 from agent_hub.urgency import rule as urgency
 from agent_hub.urgency import store as urgency_store
 from agent_hub.usage.binding import online_window
@@ -319,9 +320,6 @@ STEP_WHY = {FREE: moves.RELEASED, USED_UP: moves.EXHAUSTED, MISSING: moves.REMOV
 REASON_WHY = {USED_UP: moves.EXHAUSTED, REFUSES_MODEL: moves.MODEL}
 """Why a session leaves the access of a step by its state, and a subscription of the organization by the reason it is
 excluded for (`agent_hub.models.moves.WHY`); anything else is `unusable`."""
-WALKED_FAMILIES = combinations.PROGRAM_FAMILIES - combinations.RELAYED_FAMILIES
-"""The families of the further programs whose sessions the walk orders like the first program's (`family_of`); a relayed
-family has no step of the walk (`_fixed`)."""
 WAITED = frozenset({USED_UP, REFUSES_MODEL, DEFERRED, RATE_LIMITED})
 """The reasons with a release time a session without any other access waits for: a used-up subscription, one that
 refuses the session's model until the refusal's time has passed, one that is deferred for new placements until
@@ -387,11 +385,18 @@ class Settings:
 
 def family_of(step: str, bound: str | None) -> str:
     """The provider family of the access of `step` for a session bound to `bound`: a subscription and an API key are of
-    the program's own family - `bound` for a further program the walk orders (`WALKED_FAMILIES`), whose records its
-    steps then read (`own_step`, `_program_reads`), else the first program's (`FAMILIES`) -; DFX access is always its
-    own."""
+    the program's own family - `bound` when it is one of the registry (`agent_hub.subscription_kinds`), whose records
+    its steps then read (`record_kind`), else the first program's (`FAMILIES`); a relayed family is none of the registry
+    and has no step of the walk (`_fixed`) -; DFX access is always its own."""
     kind = KIND_OF[step]
-    return bound if bound in WALKED_FAMILIES and kind != "platform" else FAMILIES[kind]
+    return bound if bound is not None and bound in BY_FAMILY and kind != "platform" else FAMILIES[kind]
+
+
+def record_kind(step: str, family: str | None) -> str:
+    """The credential kind of a record of an own step (`subscription`, `api_key`) of the provider family `family` (None:
+    the first program's, `FAMILIES`), by the registry of the subscription kinds."""
+    entry = BY_FAMILY[FAMILIES[step] if family is None else family]
+    return entry.kind if step == "subscription" else entry.api_key_kind
 
 
 def plan(preference: str, family: str | None = None) -> tuple[str, ...]:
@@ -952,7 +957,7 @@ def _program_reads(connection: Connection, scope: Scope, family: str) -> OrgRead
     this process keeps since before it served (`verdict.warm`). The prepared lists hold these records with a verdict as
     well (`Prepared.programs`), for the check of an outage (`org_outage`); the walk asks for the verdict itself, because
     the union of several lists an admin's private organization reads names none of them (ADR-1963, section 1b)."""
-    kind = FAMILY_KINDS[family]
+    kind = record_kind("subscription", family)
     primary = org_record(connection, scope.org, kind)
     unnamed = {} if primary is None else {primary: scope.org}
     for org, record in shared_rule.admin_records(connection, scope.org, scope.admin, kind).items():
@@ -1774,7 +1779,7 @@ def own_step(connection: Connection, facts: Facts, step: str, model: str | None 
     family's key (`limits.own_key`, `limits.own_api_key` with the family) and its reading (`store.family_reading`)."""
     program = _program(facts)
     family = None if program is None else program.family
-    kind = CREDENTIAL[step] if program is None else replace(program, kind=step).credential_kind
+    kind = record_kind(step, family)
     found = _own_record(connection, facts, kind)
     if found is not None:
         return found
@@ -1836,15 +1841,13 @@ OWN_NEEDS_LOGIN = (
 measuring device made since its newest version was stored. A renewal or a login stores a new version, which ends it."""
 
 
-def own_refusal(
-    connection: Connection, owner: UUID, held: Iterable[limits.Limit], kind: str = CREDENTIAL["subscription"]
-) -> str | None:
+def own_refusal(connection: Connection, owner: UUID, held: Iterable[limits.Limit], kind: str) -> str | None:
     """Why the owner's own subscription is no access for any session (module docstring), None while it may serve:
     `blocked` while its provider's refusal of its current version holds (`held`: the limits of `limits.own_key` that
     hold now; a block ends with the record's next version, `limits.renewed`, or - while it is not confirmed - a
     readable reading of the current one, `limits.read`), else `token` while its current version needs a login
     (`OWN_NEEDS_LOGIN`). The one check of the decision (`own_step`) and the model picker (`agent_hub.models.choice`).
-    `kind`: the credential kind of the subscription, the first program's without one."""
+    `kind`: the credential kind of the subscription (`record_kind`)."""
     if any(limit.kind == limits.BLOCKED for limit in held):
         return BLOCKED
     return TOKEN if connection.execute(OWN_NEEDS_LOGIN, (owner, kind)).fetchone() is not None else None
@@ -1890,7 +1893,7 @@ def _served(connection: Connection, facts: Facts, org: UUID) -> bool:
     owner is enough, for either program."""
     program = _program(facts)
     if program is not None:
-        kind = FAMILY_KINDS[program.family]
+        kind = record_kind("subscription", program.family)
         held = org_record(connection, org, kind) is not None or (
             facts.takes_further and bool(shared_rule.org_further(connection, org, kind))
         )

@@ -94,7 +94,7 @@ from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, refresh_tas
 from agent_hub.subscriptions import shared as shared_rule
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.shared import released_in
-from agent_hub.subscriptions.store import FAMILY_KINDS, family_reading, reading_of
+from agent_hub.subscriptions.store import family_reading, reading_of
 from agent_hub.tasks.service import task_for_write
 from agent_hub.usage import binding
 
@@ -284,7 +284,7 @@ def _own_refused(connection: Connection, user: UUID, now: datetime, program: str
     """The own subscription's current version is refused by its provider or needs a login (`access.own_refusal`): the
     first program's, or with `program` that of this provider family."""
     key = limits.own_key(user, program)
-    kind = "claude_subscription" if program is None else FAMILY_KINDS[program]
+    kind = access.record_kind("subscription", program)
     held = limits.active(connection, [key], now).get(key, [])
     return access.own_refusal(connection, user, held, kind) is not None
 
@@ -492,7 +492,7 @@ def _family_access(
     api_key = rows[combinations.API_KEY]
     if api_key.relayed:
         return {combinations.API_KEY: relay.has_record(connection, user, api_key, root_key)}
-    held = access.has_record(connection, user, FAMILY_KINDS[family])
+    held = access.has_record(connection, user, access.record_kind("subscription", family))
     refused = held and _own_refused(connection, user, now, family)
     return {
         "user": user,
@@ -512,7 +512,7 @@ def _family_pool(
     one. A further record counts while a device of `org` runs sessions on it (`shared.takes_further`, asked only when
     there may be one). The limits of the record every runner of the program opens are kept under its organization's key
     of the family as well."""
-    kind = FAMILY_KINDS[family]
+    kind = access.record_kind("subscription", family)
     primary = access.org_record(connection, org, kind)
     owners: dict[UUID, UUID | str] = {} if primary is None else {primary: org}
     owners |= {record: owner for owner, record in shared_rule.admin_records(connection, org, admin, kind).items()}
