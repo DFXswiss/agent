@@ -599,9 +599,13 @@ async def put_device_credential(
             if body.renewal is None:
                 model_retry.after_credential(connection, owner_id, kind, written, effects)
             # and the same occasion to decide the access of the owner's live sessions again (ADR-818 section 6), right
-            # after the answer (`agent_hub.models.pending`), at the time of the write; an organization's record is
-            # read by the next decision of its sessions (the periodic job, `agent_hub.models.occasions`)
+            # after the answer (`agent_hub.models.pending`), at the time of the write
             pending.credential(connection, effects, owner_id, kind, written)
+        else:
+            # an organization's record is the same occasion for the sessions on it and for those that wait where it is
+            # released, as every other way to store one is (`agent_hub.subscriptions.routes._decide_again`)
+            record_id = UUID(str(body.record["header"]["id"]))
+            pending.credential(connection, effects, owner_id, kind, written, record=record_id)
         return change, effects
 
     change, effects = await _in_transaction(context, work, once_more=True)
