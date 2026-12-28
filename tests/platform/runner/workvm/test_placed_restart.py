@@ -29,7 +29,7 @@ from agent_runner.runplace.source import CANCEL, GONE, WORK_START, Source
 from agent_runner.runplace.target import CUT_OFF, Target
 from agent_runner.runplace.wiring import TARGET_ATTRIBUTE
 from agent_runner.sync.http import HubTransportError
-from agent_runner.workvm import lifetime, resultfiles, runkeep, service, tasks, testrun
+from agent_runner.workvm import lifetime, resultfiles, runkeep, service, sync, tasks, testrun
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.testrun import TestRuns as Runs
@@ -359,6 +359,32 @@ def test_a_placed_run_is_never_sent_another_workspace_after_the_restart(
         assert (found.retryable, found.message) == (True, GONE)
         assert scene[DEVICE_B].world.started == []
     assert any(f"snapshot_mismatch operation_id={OP}" in line for line in scene[DEVICE_A].world.logs)
+
+
+def test_a_placed_run_is_sent_its_kept_workspace_that_could_not_be_read_for_a_moment(
+    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: one read that failed took the workspace for another one, and the attempt failed for want of it."""
+    hub = FakeHub(choose=lambda refused: None)
+    read, failures = sync._read_exact, [OSError("away")]
+
+    def away(_size: int) -> bytes:
+        raise failures.pop()
+
+    def fails(reader: Any, size: int, write: Callable[[bytes], object]) -> str:
+        """The disk fails in the middle of the content: `sync` makes its own error from it."""
+        given: Any = SimpleNamespace(read=away) if failures else reader
+        return read(given, size, write)
+
+    async def then(_old: Runs, new: Runs, _source: Source) -> dict[str, Any]:
+        monkeypatch.setattr(sync, "_read_exact", fails)
+        hub.choose = lambda refused: DEVICE_B
+        await new.reconcile()
+        return await new.execute(again())
+
+    assert restarted(scene, hub, at=None, then=then)["state"] == "passed"
+    assert failures == []
+    assert not any("snapshot_mismatch" in line for line in scene[DEVICE_A].world.logs)
 
 
 def test_a_placed_run_of_an_operation_that_ended_over_the_restart_goes_with_its_attempt(

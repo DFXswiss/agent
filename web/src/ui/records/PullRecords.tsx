@@ -213,10 +213,17 @@ function usePullRead(org: string, pull: PullRef, wgOf: (task: string | null) => 
   useEffect(() => {
     if (!on || !visible || shown === null) return undefined;
     let live = true;
+    let started = 0;
+    let answered = 0;
     const timer = window.setInterval(() => {
+      started += 1;
+      const turn = started;
       void read().then((value) => {
-        // only a change is offered; a failed read keeps the page as it is
-        if (live && value.kind === 'ready' && signature(value.view) !== shown) setFresh(value.view);
+        // a failed read keeps the page as it is, and an answer a later read overtook says nothing any more; only a
+        // change is offered, and an offer goes once the hub is back at what the page shows
+        if (!live || turn < answered || value.kind !== 'ready') return;
+        answered = turn;
+        setFresh(signature(value.view) === shown ? null : value.view);
       });
     }, FRESH_MS);
     return () => {
@@ -225,7 +232,8 @@ function usePullRead(org: string, pull: PullRef, wgOf: (task: string | null) => 
     };
   }, [on, visible, shown, read]);
   // an offer differs from what the page shows: it is set only then, and dropped whenever the page shows another read
-  // (`apply`, `retry`, the read of the effect above); the line that applies it stands only while there is one
+  // (`apply`, `retry`, the read of the first effect) or a later read finds what the page shows; the line that applies
+  // it stands only while there is one
   const apply = () => {
     setLoad({ kind: 'ready', view: fresh! });
     setFresh(null);

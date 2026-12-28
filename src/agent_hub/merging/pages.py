@@ -8,17 +8,18 @@ them is answered as before.
 
 A page reads at most `limit` + 1 rows and a count at most `TOTAL_MAX` + 1, however many rows the list holds and however
 they are split: all rows, the live ones and the ended ones each have an index in the order of the list
-(`20261227134100_merge_list_ended`), the requests of one pull request have `merge_request_newest`, and `SNAPSHOT` keeps
-the planner on that order. Only the open grants and the live managers have no index in this order (`Kind.few`): the hub
-allows at most 200 and 100 of them, so they are read whole, inside a subquery with `OFFSET 0` - without it the planner
-may walk the list's order and pass every ended row to find them.
+(`20261227134100_merge_list_ended`), the requests of one pull request have `merge_request_newest` and its live one
+`merge_request_live` (`requests.ONE_PULL`), and `ORDERED` keeps the planner on that order on every page. Only the open
+grants and the live managers have no index in this order (`Kind.few`): the hub allows at most 200 and 100 of them, so
+they are read whole, inside a subquery with `OFFSET 0` - without it the planner may walk the list's order and pass
+every ended row to find them.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, cast
+from typing import Any, LiteralString, cast
 from uuid import UUID
 
 import psycopg
@@ -29,19 +30,21 @@ from agent_hub.events import paging
 Connection = psycopg.Connection[Any]
 TOTAL_MAX = 10_000
 """The most rows a `total` counts exactly; one more says that there are more."""
-SNAPSHOT = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ; SET LOCAL enable_sort = off; SET LOCAL jit = off"
-"""The first command of the transaction of a first page: the page and its total are of one moment, and a count walks the
-order of its index and ends at its bound. Without `enable_sort = off` the planner, where it expects fewer rows than the
-bound (a table without fresh statistics), reads and sorts every row of the scope first. A sort that has no other way,
-that of the few live rows, still runs; its cost then counts as huge, so `jit` is off as well (as
+ORDERED: LiteralString = "SET LOCAL enable_sort = off; SET LOCAL jit = off"
+"""The first command of the transaction of a page after the first one: a page walks the order of its index and ends at
+its limit, a count at its bound. Without `enable_sort = off` the planner, where it expects fewer rows than the limit or
+the bound (a table without fresh statistics), reads and sorts every row of the scope first. A sort that has no other
+way, that of the few live rows, still runs; its cost then counts as huge, so `jit` is off as well (as
 `agent_hub.events.totals.PINNED`)."""
+SNAPSHOT: LiteralString = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ; " + ORDERED
+"""The first command of the transaction of a first page: the page and its total are of one moment as well."""
 
 
 @dataclass(frozen=True)
 class Kind:
-    """One merge list: its table and columns (`id` first), the column of its scope and of its order, and the conditions
-    of its live and of its ended rows, each exactly that of a partial index of the table. `few`: the hub bounds the live
-    rows, and their index has another order (module docstring)."""
+    """One merge list: its table and columns (`id` first), the condition of its scope, the column of its order, and the
+    conditions of its live and of its ended rows, each exactly that of a partial index of the table. `few`: the hub
+    bounds the live rows, and their index has another order (module docstring)."""
 
     table: str
     columns: str
@@ -85,7 +88,7 @@ def asked(
 def _where(kind: Kind, ask: Asked) -> str:
     """The rows of the filter: the scope, one pull request or one person, the live or the ended rows."""
     state = "" if ask.live is None else f" AND {kind.live if ask.live else kind.ended}"
-    return f"{kind.scope} = %(scope)s{ask.only}{state}"
+    return f"{kind.scope}{ask.only}{state}"
 
 
 def _page(kind: Kind, ask: Asked) -> str:

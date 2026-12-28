@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["resource", "text"],
+    ["seconds", "smallint"],
+    ["start", "timestamp with time zone"],
+    ["held", "bigint"]
+  ],
+  "primary_key": ["resource", "seconds", "start"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the held GitHub requests of all identities per hour and minute (ADR-1914, 20261227150750_github_quota_shares)"
+    ],
+    "primary_key": [
+      "ADR-1914"
+    ]
+  }
+}

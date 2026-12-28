@@ -413,7 +413,7 @@ BASE_STEP = (
     "1b. Before you change anything, compare with the base branch: read its checks with github.get_checks (ref the"
     " base branch). When the same check is red there too, the failure is not this change's: fix nothing of it here;"
     " wait once for the base's checks with github.get_checks and wait_seconds 1800, and when they are green then, go"
-    " on as below; when the base stays red, say so and end your turn. A run or an endpoint of the two lists is never"
+    " on as below; when the base stays red, say so and end this job. A run or an endpoint of the two lists is never"
     " waited for: ignore its row through the script of the list as your rules say, name it in the pull request's text"
     " and push. When that check is green on the base now (the"
     " base was red at this head's merge base and is green now), bring the base in with github.merge_base, commit with"
@@ -421,14 +421,24 @@ BASE_STEP = (
 )
 """Step 1b of a `fix_checks` job (test (a) of 2026-12-23, gap 7): a failure a red base caused is not fixed in the pull
 request, and a base that turned green is brought into a pull request whose checks are red from the old base."""
+ROWS_REPORT = "python3 -I scripts/list_checks.py --hold own --rows"
+"""The command whose report names every row the check asks for, in full; it starts no test and measures nothing."""
 ROWS_STEP = (
-    f"1c. When {HEAVY_ROWS} is the only red check, no job failed and the hub refused no ignored test run (step 1):"
-    " every light check of this head is green, so its heavy test runs may start now, once Review 1 of"
-    " this head has no defect. The status names"
-    " the runs; start each once with test.run, enter its row and commit all rows in one push. The new head starts with"
-    " Review 1 again."
+    f"1c. When {HEAVY_ROWS} is the only red check, no job failed, the hub refused no ignored test run (step 1) and"
+    " there is no code to fix: every light check of this head is green, so its heavy test runs may start now, once"
+    " Review 1 of this head has no defect. While that status"
+    " is pending or missing, nobody has judged the rows yet: start nothing and wait once with github.get_checks and"
+    " wait_seconds 1800. When it is red, read the whole report in your checkout of this head, because GitHub cuts the"
+    f" status after 140 characters and github.get_checks leaves its text out: {ROWS_REPORT}; a repository without"
+    " that script names its own check of the heavy runs in its CONTRIBUTING.md. It names two kinds. For"
+    " each run without a row that passed or is ignored, start that run once with test.run and enter its row. For each"
+    " ignored_until that may not stand there, start no run: correct the entry through the script of the list as your"
+    " rules say, or take the ignored time back. Push all of it in one commit that changes nothing but these CSV files,"
+    " and go no further below. The new head keeps its reviews and needs only its light checks again: order no Review 1"
+    " for it."
 )
-"""Step 1c of a `fix_checks` job: the check of the rows of the heavy runs (ADR-3478) asks for runs, not for a fix."""
+"""Step 1c of a `fix_checks` job: the check of the rows of the heavy runs (ADR-3478) asks for runs or for an edit of an
+entry, not for a fix of the code."""
 FIX_CHECKS_STEPS = (
     "1. A check of this head failed: read the failed jobs with github.get_job_logs for the pull request. When no check"
     f" on GitHub is red, or {HEAVY_ROWS} alone, look first at the test runs this change ignores: the hub refuses one"
@@ -462,7 +472,7 @@ LIGHT_STEP = (
 RERUN_STEPS = (
     "2. Change nothing, push nothing and read no logs: the hub reads the result of the re-run and gives a fix job only"
     " when a check of this head fails again.",
-    "3. A refused re-run (for example a run still going or too old): say so with the refusal and end your turn.",
+    "3. A refused re-run (for example a run still going or too old): say so with the refusal and end this job.",
 )
 """The job `rerun` (ADR-1467): the cheapest bounded job that re-runs a red run once, as long as the hub cannot re-run it
 itself (ADR-1417 section 6, open decision D-1 of ADR-1316)."""
@@ -474,7 +484,7 @@ PLATFORM_FIX_STEP = (
 """The last step of a fix job of a repository whose light checks the platform runs (`light.PLATFORM`)."""
 PLATFORM_RERUN_STEP = (
     "1. Do not re-run this run: the platform runs this repository's light checks itself (agent/*) and no runner takes"
-    " its GitHub jobs. Report the failed check and end your turn; the hub then gives the fix job."
+    " its GitHub jobs. Report the failed check and end this job; the hub then gives the fix job."
 )
 """The one step of a `rerun` job ordered for such a repository before the hub knew it (`light.PLATFORM`)."""
 REVIEWING_STEP = (
@@ -569,7 +579,7 @@ def _conflict(order: Order, call: str) -> list[str]:
             "1. GitHub's last answer for this head was a merge conflict, and it has not reported for"
             f" {minutes} minutes whether the head merges into its base now, so the hub orders no review: call"
             f" github.merge_base with {call}.{MERGE_SELF} {DIRTY}. When it answers up_to_date, change nothing, say so"
-            " and end your turn."
+            " and end this job."
         )
         return [first, CLEAN.replace("3. ", "2. ", 1), CLEAN_COMMIT.replace("4. ", "3. ", 1)]
     if order.paths is None:

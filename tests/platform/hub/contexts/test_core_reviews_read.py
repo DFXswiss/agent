@@ -257,6 +257,9 @@ def test_a_malformed_request_names_nothing(ops: Ops, core_org: CoreOrg) -> None:
     for number in ("0", "01", "2147483648", "x"):
         found = client.get(f"/v1/device/core-reviews/{REPO}/{SHA}?number={number}", extensions=NOT_CONTRACT)
         assert error(found) == refused
+    refused = (400, {"error": "request_invalid", "detail": {"pointers": ["/follows"]}})
+    for follows in ("", "0", "01", "true"):
+        assert error(client.get(f"{path()}&follows={follows}", extensions=NOT_CONTRACT)) == refused
     refused = (400, {"error": "request_invalid", "detail": {"pointers": ["/base"]}})
     for base in ("", "b" * (device_reviews.BASE_MAX + 1)):
         assert error(client.get(f"{path()}&follows=1&base={base}", extensions=NOT_CONTRACT)) == refused

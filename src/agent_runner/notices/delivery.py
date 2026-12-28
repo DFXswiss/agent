@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -606,6 +606,7 @@ async def run_once(context: Any) -> int:
     if notices is None:
         return 0
     kept = memory(context)
+    given = tuple(kept.unreported.values())  # the hub made this listing before it took any of their reports
     listed = {notice.key for notice in notices}
     prompts = {notice.prompt_id for notice in notices if notice.kind in IDLE_ONLY}
     try:
@@ -622,7 +623,8 @@ async def run_once(context: Any) -> int:
         del kept.not_before[gone]
     for notice in notices:
         try:
-            await _listed(context, kept, notice, held_over.get(notice.prompt_id))
+            if notice.key in kept.delivered or notice.prompt_id in held_over or not _overlaps(kept, given, notice):
+                await _listed(context, kept, notice, held_over.get(notice.prompt_id))
         except Exception as exc:  # this notice only: the next fetch carries it again
             _line(context, f"notice_failed id={notice.id} error={type(exc).__name__}")
     await _settle_unlisted(context, kept, prompts, held_over)
@@ -643,8 +645,6 @@ async def _listed(context: Any, kept: Memory, notice: Notice, binding: Notice | 
         outcome = await settled(context, notice)
         if outcome is None:
             await again(context, notice)
-    elif _overlaps(kept, notice):
-        return
     else:
         if await accepted(context, notice):
             # only what names the prompt was surely in it: an item that arrived later stands in `covers` under the same
@@ -661,15 +661,16 @@ async def _listed(context: Any, kept: Memory, notice: Notice, binding: Notice | 
         await _told(context, kept, notice, outcome, binding)
 
 
-def _overlaps(kept: Memory, notice: Notice) -> bool:
+def _overlaps(kept: Memory, given: Iterable[Notice], notice: Notice) -> bool:
     """The notice of other tasks' notes, or the prompt of the coordinator's jobs (ADR-3486), covers one the session
-    already got in a notice whose `delivered` the hub has not taken yet: it waits, since once the hub took that report
-    it lists only what the session did not get, and a report given up (`UNREPORTED_TRIES`) holds it no longer."""
+    already got in a notice whose `delivered` the hub has not taken yet, or had not when it made this listing (`given`,
+    taken in this round): it waits, since once the hub took that report it lists only what the session did not get, and
+    a report given up (`UNREPORTED_TRIES`) holds it no longer."""
     return notice.kind in ("note", "coordinator") and any(
         earlier.kind == notice.kind
         and earlier.session_id == notice.session_id
         and not set(earlier.covers).isdisjoint(notice.covers)
-        for earlier in kept.unreported.values()
+        for earlier in (*given, *kept.unreported.values())
     )
 
 

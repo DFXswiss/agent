@@ -58,11 +58,15 @@ keys the source reads from its own verified logs) and have a known class. Every 
   which one they mean. One that means an older attempt changes nothing, however late it arrives: a report answers
   `stopped`, since that attempt's VM must not run, and a request answers the placement as it is. A source that does not
   know whether its resume arrived asks again with the same value and learns the new one; only then it stops it.
+  A stop of a placement that is stopped already gives up a resume the hub may not have got yet, so it names the attempt
+  anew as well, without a resume (`GIVEN_UP_SQL`): that resume starts nothing when it arrives later, also when the
+  target was offline in between or the source forgot at its restart that it had asked.
 - A target that no longer has the disk reports `ended`, which ends the placement.
 - A resume never moves to another device, although a start may take any (rule E-92): the disk is on this one.
 - The job `workplace.kept` (`agent_hub.workplace.jobs`) ends a stopped placement once `kept_until` passed, its session
-  ended or its task closed; `workplace.switched_off` ends it while the switch is off. The target deletes the disk as it
-  deletes every VM its orders no longer list, so one that was offline does it when it comes back.
+  ended or its task closed; `workplace.switched_off` ends it while the switch is off. A stop or a resume that comes
+  before the job ends it as well (`_own`). The target deletes the disk as it deletes every VM its orders no longer
+  list, so one that was offline does it when it comes back.
 
 **A placement never outlives its source's record.** The target's reports renew a running placement for as long as its VM
 runs, whether or not the source still knows it: a source that crashed before it recorded the VM, or lost its record,
@@ -192,7 +196,8 @@ class Placement:
     kept_until: datetime | None = None
     """Until when the target keeps the disk; set while the VM is stopped and until its resume runs."""
     resumed_at: datetime | None = None
-    """When its newest resume began, None before the first one."""
+    """When its newest resume began, or the name a repeated stop gave the attempt (`GIVEN_UP_SQL`); None before
+    either."""
 
     @property
     def started(self) -> bool:
@@ -286,10 +291,10 @@ def admit(
     placement (`place`), also the caller's own device: the VM then takes the same placed path as on any other device.
 
     Without a device now the ticket waits with its reason - `turn` (an older due ticket of the caller), `ineligible` (no
-    device may take it: the feature, the keys, the class), `refused` (only a device held back after its refusal could),
-    `disk` (no eligible device holds the disk now), `busy` (one does, but its grant, CPU or RAM holds it back) - and
-    is judged again after the retry time; `impossible` only when no eligible device can ever hold the disk. Nothing of
-    this moves a session or a task.
+    device may take it: the feature, the keys, the class, or the caller itself takes no part), `refused` (only a device
+    held back after its refusal or loss could), `disk` (no eligible device holds the disk now), `busy` (one does, but
+    the order of a decision (`ranked`), its grant, CPU or RAM holds it back) - and is judged again after the retry time;
+    `impossible` only when no eligible device can ever hold the disk. Nothing of this moves a session or a task.
 
     `unready`: the caller's own device said with this request that it can start no work VM now (`starts.Request.
     unready`). It is left out like a device that refused the ticket (`REFUSAL_HOLD`), for as long as the ticket's
@@ -688,16 +693,23 @@ RESUME_SQL = (
     " resumed_at = greatest(%s, resumed_at + interval '1 millisecond'), expires_at = %s WHERE id = %s"
 )
 """A resume begins; `resumed_at` differs from every earlier one also in the milliseconds the contracts carry."""
+GIVEN_UP_SQL = (
+    "UPDATE hub.work_placement SET resumed_at = coalesce(resumed_at, created_at) + interval '1 millisecond'"
+    " WHERE id = %s"
+)
+"""The attempt of a stopped placement gets a new name without a resume (module docstring): one millisecond on and not
+now, since the room of the VM counts from this time (`agent_hub.scheduler.diskroom`) and nothing starts."""
 
 
 def _own(
     db: Connection, device: UUID, placement_id: UUID, now: datetime, resumed_at: str | None
 ) -> tuple[Placement, bool]:
     """The placement of the source `device`, locked and as it stands at `now`, and whether the request may change it.
-    The hub judges first what time and the session's end decide (`source_gone`, `settle`), whatever the request asks;
-    a placement that is over then and a request that means an older attempt (`resumed_at`, module docstring) change
-    nothing more. `404 not_found` for every other device; `request_invalid` for a live placement whose VM never ran,
-    which is neither stopped nor resumed: its start is given up (`close`)."""
+    The hub judges first what time and the session's end decide (`source_gone`, `settle`, and `EXPIRED` for a stopped
+    one whose `kept_until` passed), whatever the request asks; a placement that is over then and a request that means an
+    older attempt (`resumed_at`, module docstring) change nothing more. `404 not_found` for every other device;
+    `request_invalid` for a live placement whose VM never ran, which is neither stopped nor resumed: its start is given
+    up (`close`)."""
     served(now)
     found = _locked(db, placement_id)
     if found is None or found.source != device:
@@ -714,7 +726,16 @@ def _own(
         if found.kept_until is None:
             return found, False  # a running VM whose lease ran out is lost
         found = replace(found, state=STOPPED)
+    if found.state == STOPPED and _expired(found, now):
+        _end(db, found.id, "cancelled", EXPIRED, now)
+        return found, False
     return found, resumed_at == found.attempt
+
+
+def _expired(found: Placement, now: datetime) -> bool:
+    """Whether the time of the kept disk passed: a stopped placement is over then, also before the job
+    `workplace.kept` ends it, while a resume that goes on may still reach its VM."""
+    return found.kept_until is not None and found.kept_until <= now
 
 
 def keep_seconds(db: Connection, target: UUID) -> int:
@@ -731,11 +752,17 @@ def stop(
 ) -> dict[str, Any]:
     """The source stops the VM of its placement and keeps the disk (module docstring, "A stopped VM keeps its disk"):
     the answer of `_kept`. A stop of a resume that does not run yet keeps the time of the first stop, as
-    a repeated stop does. A VM whose lease ran out is lost, and one that ended keeps its end."""
+    a repeated stop does; once that time passed either ends the placement (`EXPIRED`), since no disk is kept any more.
+    A repeated stop gives up every resume that names the attempt of before (`GIVEN_UP_SQL`).
+    A VM whose lease ran out is lost, and one that ended keeps its end."""
     found, due = _own(db, device, placement_id, now, resumed_at)
-    if due and found.state in LIVE:
+    if due and _expired(found, now):  # a resume the source gives up: `_own` ended a stopped one
+        _end(db, found.id, "cancelled", EXPIRED, now)
+    elif due and found.state in LIVE:
         until = found.kept_until or now + timedelta(seconds=keep_seconds(db, found.target))
         _stopped(db, found.id, until, None)
+    elif due and found.state == STOPPED:
+        db.execute(GIVEN_UP_SQL, (found.id,))
     return _kept(db, found)
 
 
@@ -757,11 +784,8 @@ def resume(
     found, due = _own(db, device, placement_id, now, resumed_at)
     if not due or found.state != STOPPED:
         return _kept(db, found)
-    assert found.kept_until is not None  # the table's check
     if not switched_on:
         _end(db, found.id, "cancelled", SWITCHED_OFF, now)
-    elif found.kept_until <= now:
-        _end(db, found.id, "cancelled", EXPIRED, now)
     else:
         seen, able = db.execute(TARGET_SQL, (load.online_after(now, online), WORK_PLACED, found.target)).fetchone()
         if not (seen and able):
@@ -886,7 +910,11 @@ def unjudged(  # noqa: PLR0911 - a new, due, ended, answered and held ticket ans
     transaction holds the ticket's row (a report, a judgement) its placement is answered as an unlocked read finds
     it, under the task's and the session's rows and only to a request of the ticket's cores (`starts.same`);
     `starts.Ended` when the session is over then, the placement's lease ran out and it waits to be settled, or one of
-    those two rows is held as well and the placement lives."""
+    those two rows is held as well and the placement lives.
+
+    A closed ticket answers its placement for every session that has not ended, a suspended one as well: another
+    session of the task may use the VM meanwhile, and its device asks with the ticket of the session that requested it.
+    Only that session's own device reads it (`starts._owner`), by the session, the ticket and the caller together."""
     from agent_hub.capacity import starts  # noqa: PLC0415 - starts calls this module from its dispatch
 
     if req.action != "poll":
@@ -913,8 +941,10 @@ def unjudged(  # noqa: PLR0911 - a new, due, ended, answered and held ticket ans
         with db.transaction():
             task, session = starts._lock_owner(db, device, req, task_id)
             _task_id, state, task_state, _depth, _moved, _held = session
-            # a suspended or resuming session keeps the ticket of its running `test.run`, as `starts.dispatch` does
-            if task_state == "closed" or not starts._live(db, device, req, task_id, state):
+            # a suspended or resuming session keeps the ticket of its running `test.run`, as `starts.dispatch` does; a
+            # closed ticket starts nothing any more, so only the end of its session takes the answer from it
+            over = task_state == "closed" or state in SESSION_ENDED
+            if over or not (closed or starts._live(db, device, req, task_id, state)):
                 return starts.close_ended(db, key, now)
             try:
                 return dispatch(db, device, req, now, 0, task=task, key=key, effects=None, judge=False)
@@ -1036,6 +1066,7 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
             effects.hint(placed["device_id"], "reconcile", {})  # the target learns of it at once, after the commit
         return placed
     # without a placement no other device had room for the start now: nothing waits for the session's device alone
+    assert reason is not None  # `admit` names a reason with every verdict but a placement
     if result in (CLOSED, starts.IMPOSSIBLE):
         ended = {"state": CLOSED} if result == CLOSED else starts.impossible(None, disk_need, req.cpus)
         return starts._end(db, seq, reason, ended, now, elsewhere=False)
@@ -1050,12 +1081,10 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
     return {"state": "waiting", **rollout, **_held(reason, figures, cpus=req.cpus, memory_mib=need, disk_mib=disk_need)}
 
 
-def _held(reason: str | None, figures: Figures | None, *, cpus: int, memory_mib: int, disk_mib: int) -> dict[str, Any]:
+def _held(reason: str, figures: Figures | None, *, cpus: int, memory_mib: int, disk_mib: int) -> dict[str, Any]:
     """The added field `held_back` of a judged `waiting` (ML-16, `agent_hub.capacity.held`): why it waits, judged over
     every eligible device (`anywhere`), with the caller's figures that `admit` read, so nothing is read again
-    (ADR-1191); none without a reason."""
-    if reason is None:
-        return {}
+    (ADR-1191)."""
     capacity, reserved = figures or (None, disk.NONE)
     found = held_back(
         reason, capacity, cpus=cpus, memory_mib=memory_mib, disk_mib=disk_mib, reserved=reserved, anywhere=True

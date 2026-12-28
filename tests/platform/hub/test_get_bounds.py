@@ -203,8 +203,8 @@ BOUNDS: dict[str, str] = {
     "/v1/platform/build-rules": "structural: the operator's build rules, each signed by the root (administrative set)",
     "/v1/github-identities/{id}": ONE,
     "/v1/subscriptions/{id}": ONE,
-    # SUB-LIMITS: at most refusals.PAGE limits a page, the older ones with `next_cursor`
-    "/v1/subscriptions/{id}/limits": "capped:50",
+    # SUB-LIMITS: a page of refusals.PAGE limits, with `limit` at most 200, the older ones with `next_cursor`
+    "/v1/subscriptions/{id}/limits": "capped:200",
     "/v1/mailboxes/{id}": ONE,
     "/v1/personal-rules/{id}": ONE,
     "/v1/modes": "structural: the catalogue of working modes, fixed by the contract (at most 64 entries, ADR-098)",
@@ -223,6 +223,9 @@ BOUNDS: dict[str, str] = {
     # one line per pair of the hub's fixed words of cause and blocker (`agent_hub.health.subscriptions`)
     "/v1/health/subscriptions": "structural: one object (one count per cause and blocker of the hub's fixed words)",
     "/v1/me": "structural: the user's memberships and passkeys (administrative actions)",
+    "/v1/me/passkeys": "paged",  # contracts/changes/LISTS-ADMIN.md
+    "/v1/orgs/{org}/members/count": ONE,  # contracts/changes/LISTS-ADMIN.md
+    "/v1/orgs/{org}/access/{user}/entries": "paged",  # contracts/changes/LISTS-ADMIN.md
     "/v1/me/agents": (
         "structural: the user's agents (each one a confirmed pairing); with `state`, `before` or `limit` one page"
         " (contracts/changes/LISTS-ACCOUNT.md)"
@@ -237,8 +240,9 @@ BOUNDS: dict[str, str] = {
     "/v1/me/host": "structural: one switch and at most one release per workgroup of the user's private organization",
     # ADR-904 stages S2a/S2b: the held sends waiting for the caller's decision, newest first
     "/v1/me/vault-confirmations": "capped:100",  # agent_hub.vault.hold.MAX_CONFIRMATIONS, the query's LIMIT
-    # ADR-1750 G1: the caller's open step confirmations, `cut` beyond agent_hub.stepconfirm.person.LIST_LIMIT
-    "/v1/me/step-confirmations": "capped:50",
+    # ADR-1750 G1: the caller's open step confirmations, `cut` beyond agent_hub.stepconfirm.person.LIST_LIMIT; with
+    # `before` or `limit` a page of at most 200 (contracts/changes/LISTS-ADMIN.md)
+    "/v1/me/step-confirmations": "capped:200",
     # the leads and the watched tasks, each `cut` beyond agent_hub.orchestration.store.LIST_LIMIT
     "/v1/me/orchestration": "capped:500",
     "/v1/me/orchestration/passes": ONE,
@@ -317,6 +321,7 @@ BOUNDS: dict[str, str] = {
     "/v1/operations/{id}": "capped:100",
     "/v1/orgs/{org}": "structural: the membership and the workgroups, complete by design (ADR-086 section 2)",
     "/v1/orgs/{org}/attention": "paged",
+    # at most 50 named members (`agent_hub.events.chosen`), or
     # ADR-1811: a page of members after `after` (`limit` at most agent_hub.orgs.access.PAGE_MAX, 200), the stored totals
     "/v1/orgs/{org}/access": "paged",
     "/v1/orgs/{org}/attention/summary": "structural: five counters of the org's attention categories",
@@ -445,8 +450,8 @@ BOUNDS: dict[str, str] = {
     "/v1/platform/github-capacity": "structural: at most 168 hours per GitHub identity and resource",
     # ADR-1914 addendum: one identity, at most 24 hours with at most 25 endpoints, callers and tasks each
     "/v1/platform/github-capacity/breakdown": "capped:1800",
-    # ADR-1914: at most 50 identities (quota.MAX_IDENTITIES) with one value in each of at most 360 steps
-    "/v1/platform/github-quota": "structural: at most 50 GitHub identities with 360 steps each",
+    # ADR-1914: a page of at most 16 identities (quota.PAGE) with one value in each of at most 360 steps
+    "/v1/platform/github-quota": "structural: a page of at most 16 GitHub identities with 360 steps each",
     "/v1/platform/users/{user}": ONE,
     "/v1/platform/waiting": "capped:10000",
     "/v1/scopes/{scope_id}/events": "paged",
@@ -456,12 +461,18 @@ BOUNDS: dict[str, str] = {
     "/v1/stream": "structural: the live channel, bounded per connection (4 096 frames / 8 MiB, then resync)",
     "/v1/tasks/{task}": "capped:100",
     "/v1/tasks/{task}/charges": "paged",
+    "/v1/tasks/{task}/charges/people": "paged",
     # ADR-477: the breakdown holds at most 1000 sessions and 1000 work VMs; the summary covers all
     "/v1/tasks/{task}/consumption": "capped:1000",
+    "/v1/tasks/{task}/consumption/sessions": "paged",
+    "/v1/tasks/{task}/consumption/workvms": "paged",
+    "/v1/tasks/{task}/ci-runs": "paged",  # LISTS-CI-RUNS: `before` and `limit` (1 to 20)
     "/v1/tasks/{task}/contexts": "capped:1000",
+    "/v1/tasks/{task}/history": "paged",
     # #2825: the links and the queue take a cursor and a `limit` too; without one they answer up to these bounds
     "/v1/tasks/{task}/links": "capped:1000",
     "/v1/tasks/{task}/operations": "paged",
+    "/v1/tasks/{task}/people": "paged",
     "/v1/tasks/{task}/queue": "capped:10000",
     "/v1/users/lookup": ONE,
     "/v1/users/{user}/identity": ONE,

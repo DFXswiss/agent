@@ -240,6 +240,9 @@ class Facts:
     summary_both: bool = True
     """The text has every summary block its repository requires (`hubfacts.SUMMARY_BOTH`); Ready alone asks it
     (`ready_wanted`), no condition of a merge does."""
+    rows_open: bool = False
+    """The check of the rows of the heavy runs is red or has no result yet (`rules.checks.LIGHT_ALONE`, ADR-3478);
+    Ready alone asks it (`ready_wanted`), since a merge waits for `checks`."""
 
 
 def classed(facts: Facts) -> bool:
@@ -440,8 +443,9 @@ def ready_wanted(facts: Facts, conditions: Conditions, now: datetime, missing: s
     (`red_checks` exactly `False`), and every condition outside `READY_WAITS` holds - Review 2, no fork, no release, an
     allowed base, no change requested, the text, no protected path, a merge method. Where Review 2 follows the merge
     (`Conditions.review2_after`) a missing one is enough and the checks passed as well. A text without a required
-    summary block waits (`Facts.summary_both`), though no merge waits for it."""
-    if facts.summary_both is not True:
+    summary block waits (`Facts.summary_both`), though no merge waits for it, and so does a head whose rows of the
+    heavy runs nobody found complete (`Facts.rows_open`)."""
+    if facts.summary_both is not True or facts.rows_open is not False:
         return False
     if missing != "draft" or facts.draft_hold != "none" or facts.review1 != "clean" or facts.red_checks is not False:
         return False

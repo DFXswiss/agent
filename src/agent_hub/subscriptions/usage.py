@@ -90,6 +90,7 @@ may be placed on is shown (ADR-788 section 2 l; the page windows the list).
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -102,6 +103,7 @@ from agent_hub.analysis.reads import MAX_DAYS, period
 from agent_hub.credentials.records import MAX_SUBSCRIPTIONS
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
+from agent_hub.events import ordered
 from agent_hub.events.routes import parse_uuid
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
@@ -110,7 +112,7 @@ from agent_hub.models.quotas import unopened
 from agent_hub.orgs import rights
 from agent_hub.subscriptions import addresses
 from agent_hub.subscriptions.outbox import SLOT, slot_of
-from agent_hub.subscriptions.shared import LOG, SHARED_ANSWER, usable_by, without_device
+from agent_hub.subscriptions.shared import LOG, SHARED_ANSWER, Shared, usable_by, without_device
 from agent_hub.subscriptions.store import family_records, owner_records, provider_of, readings_for, readings_of
 from agent_hub.subscriptions.usagehours import LISTED_SPANS, SPAN_PARTS, USED_SPANS, hour_of, whole_from
 
@@ -785,9 +787,63 @@ def shared_rows(
     and the caller's tasks of every subscription are read once for all of them (owner rule 2026-12-12: the page loads
     within 100 ms, also with hundreds of shared subscriptions); `brief` (`?shared=brief`, SUB-SHARED-BRIEF): the rows
     without `mine`, `tasks` and `tasks_truncated`, which are then not read."""
-    usable = usable_by(connection, caller, platform)
+    return {"shared": _shared_rows(connection, caller, now, usable_by(connection, caller, platform), brief=brief)}
+
+
+POOL = "pool"
+"""The value of `via` for the operator's pool."""
+
+
+@dataclass(frozen=True)
+class Usable:
+    """What `shared` names: the subscriptions of one provider family, and those usable through one organization (its ID)
+    or through the operator's pool (`POOL`)."""
+
+    provider: str | None = None
+    via: str | None = None
+
+
+ANY_USABLE = Usable()
+
+
+def _through(shared: Shared) -> list[str]:
+    """The groups a subscription is in: every organization that names it, and the pool."""
+    return [*shared.orgs, *([POOL] if shared.pool else [])]
+
+
+def shared_page(
+    connection: Connection,
+    caller: UUID,
+    now: datetime,
+    platform: PlatformState | None,
+    wanted: ordered.Wanted,
+    *,
+    brief: bool = False,
+    which: Usable = ANY_USABLE,
+) -> tuple[ordered.Page[dict[str, Any]], list[dict[str, Any]]]:
+    """One page of `shared` by ID (`limit`, or `part=shared`) and `groups`: only the page's rows are read, whatever the
+    number of the subscriptions the caller's sessions may use. `groups` counts the subscriptions of the asked provider
+    per organization and for the pool, by the ID and the pool last, whatever `via` says; one usable through several
+    counts in each."""
+    usable = [
+        shared
+        for shared in usable_by(connection, caller, platform)
+        if which.provider in (None, provider_of(shared.kind))
+    ]
+    counted = Counter(group for shared in usable for group in _through(shared))
+    groups = [{"via": via, "total": counted[via]} for via in sorted(counted, key=lambda via: (via == POOL, via))]
+    listed = usable if which.via is None else [shared for shared in usable if which.via in _through(shared)]
+    page = ordered.page(listed, lambda shared: (str(shared.id),), (str,), before=wanted.before, limit=wanted.limit)
+    rows = _shared_rows(connection, caller, now, page.rows, brief=brief)
+    return ordered.Page(rows, page.next_before, page.total), groups
+
+
+def _shared_rows(
+    connection: Connection, caller: UUID, now: datetime, usable: list[Shared], *, brief: bool
+) -> list[dict[str, Any]]:
+    """The rows of the subscriptions `usable` in their order."""
     if not usable:
-        return {"shared": []}
+        return []
     # the limits the hub keeps centrally (ADR-818 section 6) are part of the state every reader sees
     held = limits.states(connection, [str(shared.id) for shared in usable], now)
     readings = readings_of(connection, [shared.id for shared in usable])
@@ -817,11 +873,11 @@ def shared_rows(
             }
         )
     if brief:
-        return {"shared": found}
+        return found
     spans = [{name: window_span(name, readings.get(shared.id), now) for name in WINDOWS} for shared in usable]
     pairs = [(shared.id, span) for shared, each in zip(usable, spans, strict=True) for span in each.values()]
     uses = iter(_window_uses(connection, [pair[0] for pair in pairs], [pair[1] for pair in pairs], caller))
     tasks = _shared_tasks(connection, [shared.id for shared in usable], [each["week"] for each in spans], caller)
     for row, each, (listed, cut) in zip(found, spans, tasks, strict=True):
         row.update({"mine": {name: next(uses) for name in each}, "tasks": listed, "tasks_truncated": cut})
-    return {"shared": found}
+    return found

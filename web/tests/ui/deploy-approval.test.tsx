@@ -238,6 +238,21 @@ describe('the approval page', () => {
     expect(refusals()).toEqual(['deployed']);
   });
 
+  it('asks each step of a signature only for what came after the last entry the step before it read', async () => {
+    const made = await setup();
+    const id = await made.propose();
+    made.page(id);
+    await ready();
+    await made.status(
+      `dfx-deploy-status-v1\ntarget host-a/api/service\ntime 2026-12-19T09:30:00Z\ndeployed ${BASE}\nrequest none\n`,
+    );
+    fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
+    await waitFor(() => expect(count()).toHaveAttribute('data-count', '1'));
+    // the status is read once, before the passkey step; the reads after it start behind it
+    const reads = made.t.client.of(made.entries).map((call) => call.target.split('?')[1]);
+    expect(reads.slice(1)).toEqual(['after=1&limit=10', 'after=2&limit=10', 'after=2&limit=10']);
+  });
+
   it('shows an image with its digest, the commit link of a first deploy, and no revision line', async () => {
     const made = await setup();
     const id = await made.propose(approvalText({ base: 'none' }, [`image example-org/service@${DIGEST}`]));
