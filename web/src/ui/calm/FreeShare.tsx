@@ -26,7 +26,11 @@ export function FreeShare({
   const width = Math.min(100, Math.max(0, percent));
   return (
     <>
-      <strong className={`text-[26px] font-bold leading-8 tracking-tight ${freeTone(percent)}`} data-testid={testId}>
+      {/* one line of 28 px on a phone, where the bar stands below it (the height C2 of ADR-796) */}
+      <strong
+        className={`text-[26px] font-bold leading-7 tracking-tight md:leading-8 ${freeTone(percent)}`}
+        data-testid={testId}
+      >
         {text}
       </strong>
       {/* the share bar of the prototype (`PROTO.shareBar`): the free part of a thin track; on a phone, where 240 px do
