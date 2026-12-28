@@ -22,7 +22,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.automerge import hubfacts
+from agent_hub.automerge import hubfacts, standing
 from agent_hub.dfx_app.reader_app import ReaderApp
 from agent_hub.pulls.github_app import GitHubApp, KeptAnswers, RestAnswer
 
@@ -250,6 +250,42 @@ def test_a_read_whose_first_caller_was_cancelled_stays_the_one_in_flight() -> No
     assert asyncio.run(three()) == [{"n": 1}, {"n": 1}]
     assert calls == [path]
     assert second.branches == third.branches == {"develop": began}
+    assert found.flying == {}
+
+
+def test_a_read_begun_before_a_changed_rule_answers_only_those_who_waited_for_it() -> None:
+    """Review 2 of #3700. Red before: a build that began after the change took the answer in flight, and that answer
+    was kept for the next one."""
+    path = f"/repos/{REPO}/rules/branches/develop"
+    gates = [asyncio.Event(), asyncio.Event()]
+    calls: list[str] = []
+
+    async def rest(asked: str, _params: Any = None, **_named: Any) -> RestAnswer:
+        calls.append(asked)
+        mine = len(calls)
+        await gates[mine - 1].wait()
+        return RestAnswer({"n": mine})
+
+    app: Any = SimpleNamespace(rest=rest)
+    found = hubfacts.AppRead(app, Clock())
+
+    async def turns() -> None:
+        for _ in range(3):
+            await asyncio.sleep(0)
+
+    async def one_after_the_other() -> list[Any]:
+        before = asyncio.ensure_future(found.get(path))
+        await turns()
+        standing.said("repository_ruleset", b"{}")
+        after = asyncio.ensure_future(found.get(path))
+        await turns()
+        gates[1].set()
+        await turns()
+        gates[0].set()  # the older read ends last
+        return [await before, await after, await found.get(path)]
+
+    assert asyncio.run(one_after_the_other()) == [{"n": 1}, {"n": 2}, {"n": 2}]
+    assert calls == [path, path]
     assert found.flying == {}
 
 

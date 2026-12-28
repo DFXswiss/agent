@@ -1,0 +1,7 @@
+{
+  "source": "contracts/api/me-devices.request.json",
+  "why": "The task that logs in is described for the second program only.",
+  "found": {
+    "text": 1
+  }
+}
