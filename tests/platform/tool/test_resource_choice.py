@@ -347,8 +347,8 @@ def test_task_create_with_placement_and_show(tool: Tool, hub: HubFake, account: 
     assert "claude connect" in tool.run("task", "follow", "--task", task, "--wait", "0")[1]["next"]
     # by the owner's model access: only what continues the task
     account.settings["model_access"] = "api_key"
-    for argv in (("task", "show", "--task", task), ("task", "follow", "--task", task, "--wait", "0")):
-        assert tool.run(*argv)[1]["next"] == ACCESS["api_key"]
+    for command in (("task", "show", "--task", task), ("task", "follow", "--task", task, "--wait", "0")):
+        assert tool.run(*command)[1]["next"] == ACCESS["api_key"]
     row["state_reason"] = "oom"
     assert tool.run("task", "show", "--task", task)[1]["next"] == REASONS["task_failed"]
     # running: device and VM of the main session
