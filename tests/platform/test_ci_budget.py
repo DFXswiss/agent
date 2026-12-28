@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import subprocess
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -321,10 +322,34 @@ def test_the_measured_longest_time_of_each_part_stays_under_the_warning(job_name
     assert sum(longest.values()) < SAFETY_NET_MINUTES * 60
 
 
+def total_of(seconds: Iterable[object]) -> int:
+    """The sum of the running times of an event's jobs; an unknown time is an error and never counts as 0."""
+    total = 0
+    for value in seconds:
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            raise ValueError(f"no measured runner time: {value}")
+        total += value
+    return total
+
+
+def within_budget(total: int) -> bool:
+    return 0 < total <= BUDGET_SECONDS
+
+
+def test_600_seconds_pass_601_fail_and_an_unknown_time_never_counts() -> None:
+    assert within_budget(total_of([300, 300]))
+    assert not within_budget(total_of([300, 301]))
+    # an event without a measured time proves nothing
+    assert not within_budget(total_of([]))
+    for unknown in (None, 1.5, -1, True, "300"):
+        with pytest.raises(ValueError, match="no measured runner time"):
+            total_of([300, unknown])
+
+
 def test_every_event_stays_within_the_budget() -> None:
     """The sum of the longest measured running times of all automatic jobs of each event stays within 10 minutes."""
-    spent = {event: sum(seconds for seconds, _run in jobs.values()) for event, jobs in INVENTORY.items()}
-    assert all(0 < total <= BUDGET_SECONDS for total in spent.values()), spent
+    spent = {event: total_of(seconds for seconds, _run in jobs.values()) for event, jobs in INVENTORY.items()}
+    assert all(within_budget(total) for total in spent.values()), spent
     assert spent == SUMS
     # the merge queue of develop is off (ci_workflows.MERGE_QUEUE): no event starts a merge_group run; once it is on,
     # its event needs an entry here
@@ -339,7 +364,7 @@ def test_the_budget_test_sees_an_event_over_the_budget() -> None:
     room = BUDGET_SECONDS - SUMS["pull_request"]
     assert room == 74
     jobs[(CHECK, "platform")] = (seconds + room + 1, run)
-    assert sum(value for value, _run in jobs.values()) > BUDGET_SECONDS
+    assert not within_budget(total_of(value for value, _run in jobs.values()))
 
 
 def test_every_figure_names_its_run() -> None:
@@ -760,12 +785,23 @@ def started(files: dict[str, Any], event: str) -> set[str]:
     return found
 
 
+def automatic_jobs(files: dict[str, Any], event: str) -> set[tuple[str, str]]:
+    """Every job of every workflow the event starts."""
+    return {(name, job) for name in started(files, event) for job in ci_workflows.jobs_of(files[name])}
+
+
 @pytest.mark.parametrize("event", sorted(INVENTORY))
 def test_the_inventory_names_exactly_the_automatic_jobs_of_each_event(files: dict[str, Any], event: str) -> None:
     """Every job of every workflow the event starts is in the inventory, and nothing else: a new automatic workflow or
     job cannot be forgotten in the sum."""
-    expected = {(name, job) for name in started(files, event) for job in ci_workflows.jobs_of(files[name])}
-    assert set(INVENTORY[event]) == expected
+    assert set(INVENTORY[event]) == automatic_jobs(files, event)
+
+
+def test_a_new_workflow_on_a_push_to_develop_is_missing_in_the_inventory(files: dict[str, Any]) -> None:
+    """Mutation: a workflow nobody measured starts on a push to develop and stands out against the inventory."""
+    new = {"name": "new", "on": {"push": {"branches": ["develop"]}}, "jobs": {"a": {}}}
+    found = automatic_jobs({**files, "new.yml": new}, "develop")
+    assert found - set(INVENTORY["develop"]) == {("new.yml", "a")}
 
 
 def test_the_gate_dispatches_exactly_the_light_workflows(files: dict[str, Any]) -> None:

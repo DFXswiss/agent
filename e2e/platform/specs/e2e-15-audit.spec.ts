@@ -126,26 +126,21 @@ function hex(text: string): Uint8Array {
   return Uint8Array.from(text.match(/../g)!.map((pair) => parseInt(pair, 16)));
 }
 
-/**
- * The row `seq` of the audit screen. The document holds a bounded number of rows (`MAX_ROWS` of AuditView), so the
- * search goes back to the newest row, then through the loaded rows, and loads the next page only at their end.
- */
+/** The row `seq` of the audit screen, scrolling to the end of the list for further pages (100 rows each) until it is
+ *  shown. */
 async function showRow(page: Page, seq: number) {
   const item = page.locator(`[data-testid="audit.row"][data-seq="${seq}"]`);
-  const above = page.getByTestId('audit.rows.above');
-  const below = page.getByTestId('audit.rows.below');
-  const more = page.getByTestId('audit.more');
-  await expect(page.getByTestId('audit.row').first()).toBeVisible({ timeout: 30_000 });
-  while (await above.isVisible()) await above.click();
-  for (let moves = 0; moves < 60; moves += 1) {
-    if (await item.isVisible()) break;
-    if (await below.isVisible()) {
-      await below.click();
-      continue;
-    }
-    // a complete list without the row fails at the click
-    await more.click({ timeout: 10_000 });
-    await expect(item.or(below).first()).toBeVisible({ timeout: 10_000 });
+  const end = page.getByTestId('audit.rows.older');
+  for (let pages = 0; pages < 20; pages += 1) {
+    // the row on the loaded pages, else the next page (a complete list without the row fails at its end)
+    const shown = await expect(item)
+      .toBeVisible({ timeout: 10_000 })
+      .then(
+        () => true,
+        () => false,
+      );
+    if (shown) break;
+    await end.scrollIntoViewIfNeeded({ timeout: 10_000 });
   }
   await expect(item).toBeVisible();
   return item;

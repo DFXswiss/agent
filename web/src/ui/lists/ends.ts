@@ -40,6 +40,19 @@ export function nearView(row: Element): boolean {
   return bottom > view.top - margin && top < view.bottom + margin;
 }
 
+/**
+ * The position in `rows` of the first row below `rows[0]` that begins inside the visible part (`edge` to `bottom`), -1
+ * without one. Older lines of a session come in right below its header, the first row: while the header is still partly
+ * in view, this row and not the header is the one whose place the reader keeps.
+ */
+export function lineBelowFirst(rows: readonly Element[], edge: number, bottom: number): number {
+  return rows.findIndex((row, index) => {
+    if (index === 0) return false;
+    const { top } = row.getBoundingClientRect();
+    return top > edge && top < bottom;
+  });
+}
+
 /** Watches the marks of the ends until the returned function is called. `onNear` says whether it did something: after
  *  that nothing more is reported, the list watches anew once the change is on screen. */
 export function watchEnds(marks: ReadonlyMap<EndName, Element>, onNear: (end: EndName) => boolean): () => void {

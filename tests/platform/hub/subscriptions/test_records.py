@@ -23,7 +23,7 @@ from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.seeding import storing
 from tests.platform.hub.subscriptions.outcome_support import seen
-from tests.platform.hub.walking import refused, walk
+from tests.platform.hub.walking import INVALID, refused, walk
 
 KIND, SECOND = "claude_subscription", "openai_subscription"
 PROVIDERS = {KIND: "claude", SECOND: "openai"}
@@ -106,13 +106,20 @@ def test_further_subscriptions_are_never_primary_and_the_legacy_record_stays(des
     assert (listed[0]["owner_id"], listed[0]["version"], listed[0]["epoch"]) == (writer.id, 1, 1)
     # every entry names its provider, the primary one too (ADR-1882 as amended on 2026-12-27)
     assert [item["provider"] for item in listed] == [PROVIDERS[kind]] * 3
+    # the owner's own list of both providers names the same ones in the same order, once each has its first outcome
+    seen(desk.hub)
+    mine = writer.browser.get("/v1/me/subscriptions?list=one").json()["subscriptions"]
+    fields = ("id", "kind", "provider", "primary", "version")
+    assert [tuple(row[name] for name in fields) for row in mine] == [
+        (item["id"], kind, PROVIDERS[kind], item["primary"], 1) for item in listed
+    ]
     # the endpoints from before still address the primary record only
     assert writer.browser.get(f"/v1/me/credentials/{kind}").json() == {"record": legacy}
     assert [item["kind"] for item in writer.browser.get("/v1/me/credentials").json()["credentials"]] == [kind]
     got = writer.browser.get(f"/v1/subscriptions/{first['header']['id']}")
     assert got.json() == {"owner_id": writer.id, "primary": False, "record": first}
     assert desk.audit("credential.put")[-1][5] == {"kind": kind, "version": 1, "owner_kind": "user"}
-    # an update keeps the record; the legacy record is written through its own endpoint only
+    # an update keeps the record; the legacy record without a use through its own endpoint only
     newer = _record(desk, writer, kind=kind, record_id=first["header"]["id"], version=2)
     assert _put(writer, newer, 1).json() == {"version": 2}
     again = _record(desk, writer, kind=kind, record_id=legacy["header"]["id"], version=2)
@@ -443,6 +450,45 @@ def test_a_committed_record_write_announces_its_candidate_lists_and_a_refused_on
     assert moved == [{"record": record_id}] * 2
     assert writer.browser.delete(f"/v1/subscriptions/{record_id}").status_code == 200
     assert moved == [{"record": record_id}] * 3
+
+
+@both_programs
+def test_a_removal_and_a_write_of_one_state_alone_leave_every_other_state(desk: Desk, kind: str) -> None:
+    """`version` and `sig` of the removal and `expected_sig` of the write: a login written since the caller read the
+    record, and one created again under its ID with the same version, stay as they are."""
+    writer = desk.scene.writer
+    first = _created(desk, writer, kind)
+    record_id = str(first["header"]["id"])
+    path = f"/v1/subscriptions/{record_id}"
+    newer = _record(desk, writer, kind=kind, record_id=record_id, version=2)
+    assert _put(writer, newer, 1).json() == {"version": 2}
+
+    def removal(version: object, sig: str) -> Any:
+        return writer.browser.delete(path, params={"version": str(version), "sig": sig})
+
+    conflict = {"error": "version_conflict", "detail": {"expected": 2}}
+    for refusal in (removal(1, first["sig"]), removal(2, first["sig"]), removal(1, newer["sig"])):
+        assert (refusal.status_code, refusal.json()) == (409, conflict)
+    third = _record(desk, writer, kind=kind, record_id=record_id, version=3)
+
+    def written(sig: str) -> Any:
+        return writer.browser.put(path, json={"record": third, "expected_version": 2, "expected_sig": sig})
+
+    late = written(first["sig"])
+    assert (late.status_code, late.json()) == (409, conflict)
+    assert writer.browser.get(path).json()["record"] == newer
+    # half of a state, and one out of form
+    halves: list[tuple[dict[str, str], str]] = [
+        ({"version": "2"}, "/sig"),
+        ({"sig": newer["sig"]}, "/version"),
+        ({"version": "x", "sig": newer["sig"]}, "/version"),
+    ]
+    for wrong, pointer in halves:
+        refusal = writer.browser.delete(path, params=wrong, extensions=INVALID)
+        assert (refusal.status_code, refusal.json()["detail"]["pointers"]) == (400, [pointer])
+    assert written(newer["sig"]).json() == {"version": 3}
+    assert removal(3, third["sig"]).json() == {"kind": kind}
+    assert removal(3, third["sig"]).status_code == 404
 
 
 def test_the_own_subscriptions_are_read_by_pages(desk: Desk) -> None:

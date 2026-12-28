@@ -29,21 +29,27 @@ Status: Accepted (2026-12-27).
    A table written by hand elsewhere, keyed by kind, stays a finding even when it is complete today: a third kind would be missing in it.
 3. **The check.**
    `scripts/subscription_kinds.py` scans `src/agent_hub`, `src/agent_runner`, `src/agent_platform`, `src/agent_guest`, `web/src` and the schemas and lists of `contracts/`.
-   It finds a kind in a string, in SQL text, in a catalog key or as an object key, and a kind put together from its parts, in an f-string or a template, with `+`, `+=`, `%` or `format`.
+   It finds a kind in a string, in SQL text, in a catalog key or as an object key, and a kind put together from its parts, in an f-string or a template, with `+`, `+=`, `%` or `format`, also with a field, a conversion or a width (`{0.family}_subscription`, `{0:{1}}_subscription`).
    Its ending may be a constant, also an imported one, and what stands inside a call, a list or another operator is judged by itself.
    It finds a constant or alias that holds some but not all kinds, through imports, and a lookup in a constant table with constant keys (`CREDENTIAL_KINDS[OPENAI]["subscription"]`); and a comparison with the family, program or agent name of some kinds.
    The ending counts as a whole word in each of these forms: `_subscriptions` is none.
    A constant joined with `+` stands for its whole text and for the texts of its parts, so `FAMILY + "/default"` still asks for one provider; of a whole SQL statement only the text counts.
    In Python a name is taken for the constant of the module unless the scan proves that it means something else.
    It is proven for a name that a function, a comprehension or the lines before in a class body bind to something that tells of no kind, no provider and no module, and for one a function imports itself.
+   A `:=` in a default, a decorator, a base or an annotation binds its name around the function, class or lambda it belongs to.
+   The parameters of a lambda and the `:=` in its body are names of that lambda alone, a class inside a class does not see the fields of the outer one, and `except ... as` takes its name away again behind the handler.
    In every doubtful case the place is a finding and a person decides: a class field of the same name, a parameter with the constant as its default, a loop over the constant, a name that `global`, a loop or a branch binds again.
    The text of a name that is bound again is not certain either, so a kind may be put together from it.
    In a contract a description, a list of values, a constant value, a pattern, a default or a field name is a finding when it names some of the kinds and not all.
    A list that names every kind is none, also when the branches of a schema (`oneOf`, `anyOf`) share it out.
+   `enum` and `const` side by side hold together, so a `const` for one kind is a finding beside an `enum` of all.
+   A field that `required` names is a finding when it asks for some of the kinds, unless its declaration there is one already.
    The conditions of `allOf` all apply, so each is read by itself.
    In a script the expressions of a template (`${...}`) are read like any other code.
    One reader goes through each file of `web/src` once and keeps a stack of what is open, so it tells texts, nested templates, comments, regular expressions and the contents of elements apart.
    A file it cannot read to the end fails the check with the line and the reason, on every branch: nothing behind that place would be found.
+   A `/` or a `<T> (` that has two readings is no reason to fail: the reader takes the usual one, and the other when the file has no end that way.
+   What a regular expression holds that may be a division is read as code as well.
    The table may be wrapped by `dict` or `MappingProxyType` or joined with `|` or `**`.
    It also finds the codes `first_program…`, `second_program…`, `program_record…` and `org_program…`, and the texts "first program", "second program" and "program record" in English and German.
    It finds the name of one provider as a fixed value as well: in a list of allowed values (`Literal`, a union of texts, the choices of a command), as a default (of an argument, a class field, an option, a lookup, `or`, a conditional expression) and, in the web, as a field (`provider: 'claude'`).

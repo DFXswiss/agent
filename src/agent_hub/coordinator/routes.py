@@ -36,8 +36,7 @@ class HubLeadsRequest(BaseModel):
 
 
 def _get(context: HubContext, user: UUID, wg: UUID) -> dict[str, Any]:
-    with context.pool.connection() as connection:
-        return hubleads.answer(connection, user, wg)
+    return hubleads.read(context.pool, user, wg)  # the right and the row from one snapshot
 
 
 def _put(context: HubContext, principal: Principal, wg: UUID, enabled: bool) -> dict[str, Any]:

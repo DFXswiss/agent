@@ -24,8 +24,9 @@ whose light checks the platform runs itself (`light.platform_runs`).
 - a start that brought no run, or not the run of every workflow, and that no other start follows (`_over`): `error` with
   the same true words instead of `pending`. A later start or a run by hand takes its place like any other change. Only a
   start of the open cycle counts: a pull request reopened at the same head waits for a new one. The
-  entry of a pull request that was closed or merged `NO_RUN` ago without a run ends so as well (`_ENDED`, `UNRUN`), and
-  a run that arrives in the mirror within `FOLLOW` of that end still takes its place.
+  entry of a pull request that was closed or merged `NO_RUN` ago without a run ends so as well (`_ENDED`, `UNRUN`), also
+  the first one of a head that was only noted or whose first write failed; and a run that arrives in the mirror within
+  `FOLLOW` of that end still takes its place.
 
 **Before a clean Review 1, and with a conflict** (`_awaited`; the owner's decision of 2026-12-27) a head gets an entry
 only when it waits for something other than its own author's work: Review 1 ordered or running (`ORDERED`, `RUNNING`), a
@@ -44,7 +45,9 @@ A head without the entry is neither merged early nor held: nothing reads the ent
 check of GitHub is red and yet nothing merges the head, so the entry names the row and the reason behind its own words,
 from the first pass that knows them, also where the head would have no entry yet or its runs are on the page by
 themselves. The state stays the one of the light checks alone. An entry that did not read is the hub's own matter and is
-not named (`ignores.refused`).
+not named (`ignores.refused`). Each pull request ignores its own rows, so where several share the commit and with it the
+entry, every row stands behind the number of the pull request whose it is (`_shared`). A row that is refused anew or no
+longer changes the entry also while the mirror holds the run it links no more: its words on the run stay (`_own_words`).
 
 The runs are those of the hub's mirror of GitHub's `workflow_run` deliveries (`hub.gh_workflow_run`, ADR-2032 S4), so a
 run a person or a session starts by hand on the head shows in the same entry, and nothing polls GitHub. A run of an
@@ -103,7 +106,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -209,6 +212,8 @@ PENDING, SUCCESS, FAILURE, ERROR = "pending", "success", "failure", "error"
 FAILED = frozenset({"failure", "timed_out", "startup_failure"})
 """The conclusions of a run that failed; every other one but `success` is no result (`ERROR`)."""
 _CODE = re.compile(r"[^a-z0-9_]")
+_REFUSED = re.compile("; (?:" + "|".join(ignores.REASONS) + "): ")
+"""Where the refused rows begin in the words of an entry (`_with_refused`)."""
 
 _MIRRORED = (
     " LEFT JOIN LATERAL (SELECT m.id, m.owner FROM hub.gh_repo m WHERE m.full_name = r.full_name"
@@ -399,9 +404,10 @@ STATEMENTS = (_HEADS, _LEADS, *BEHIND, _RUNS, _TITLES, _STRAYS, _POSTED, _FAILED
 _AFTER: dict[str, tuple[datetime, UUID, int, str]] = {}
 """Where each scan of `BEHIND` goes on that the pass before did not finish: the time, repository, number and head of its
 last row. A position of this process only, never a fact: after a restart every scan begins anew."""
-_DUE: dict[tuple[UUID, str], datetime] = {}
+_DUE: dict[tuple[UUID, str], tuple[datetime, datetime]] = {}
 """Since when each head, by its repository and commit, has been due without a write (`run_pass`): the pass that found it
-so first. A fact of this process only, of no more heads than the last pass found due: after a restart all wait anew."""
+so first, and the last one that read it. A scan of `BEHIND` may need several passes, so a head a pass did not read keeps
+its time for `FOLLOW` (`_waiting`). A fact of this process only: after a restart all wait anew."""
 LATER = "later"
 """The failure stored for a head whose entry had no turn yet (`_noted`)."""
 DISPATCHED = "workflow_dispatch"
@@ -749,10 +755,11 @@ def _start(head: Head, now: datetime) -> str:
 def _with_refused(entry: Entry, refused: Sequence[tuple[str, str]]) -> Entry:
     """The entry that also names the refused rows (module docstring): its own words, then the first row with its reason
     and how many more there are, within `DESCRIPTION_MAX`. A name too long is cut, the reason never; the notice to the
-    task names every row."""
+    task and the coordinator's job name more of them (`ignores.told`)."""
     if not refused:
         return entry
     row, reason = refused[0]
+    row = ignores.shown(row)
     more = f" (+{len(refused) - 1} more)" if len(refused) > 1 else ""
     said = f"{entry.description[:SAID_MAX]}; {reason}: "
     room = DESCRIPTION_MAX - len(said) - len(more)
@@ -760,11 +767,37 @@ def _with_refused(entry: Entry, refused: Sequence[tuple[str, str]]) -> Entry:
     return replace(entry, description=f"{said}{name}{more}")
 
 
+def _own_words(entry: Entry) -> Entry:
+    """The entry without the refused rows `_with_refused` put behind its own words."""
+    return replace(entry, description=_REFUSED.split(entry.description, maxsplit=1)[0])
+
+
+def _shared(heads: Sequence[Head]) -> Head:
+    """The one head of the pull requests at the same commit, the lowest number first, whose entry they share: that of
+    the first, with the refused rows of all of them, each behind the number of its own pull request."""
+    if len(heads) == 1 or not any(head.refused for head in heads):
+        return heads[0]
+    rows = tuple((f"#{head.number} {row}", reason) for head in heads for row, reason in head.refused)
+    return replace(heads[0], refused=rows)
+
+
 def desired(head: Head, runs: Sequence[Run], now: datetime, page: str) -> Entry | None:
     """The entry the head should show, with its refused rows (`_with_refused`); None for no entry, or to leave the last
     one as it is."""
     found = _desired(head, runs, now, page)
     return None if found is None else _with_refused(found, head.refused)
+
+
+def _ended(kept: Entry | None, runs: Sequence[Run], page: str) -> Entry | None:
+    """The entry of a head left behind without a run of its own; None leaves the last one as it is."""
+    if kept is None:
+        return Entry(ERROR, UNRUN, page)  # one was due while its pull request was open (`_ENDED`)
+    if kept.run_id is None:
+        # one that ended before keeps its words; posted again only after a failed write (`run_pass`)
+        return kept if kept.state == ERROR else Entry(ERROR, UNRUN, kept.url)
+    if any(run.id == kept.run_id for run in runs):
+        return Entry(ERROR, UNRUN, page)  # the run it links is another head's (`own`), and no other one comes
+    return None
 
 
 def _desired(head: Head, runs: Sequence[Run], now: datetime, page: str) -> Entry | None:
@@ -775,13 +808,10 @@ def _desired(head: Head, runs: Sequence[Run], now: datetime, page: str) -> Entry
     found = of_runs(head, runs, over=_over(head, now))
     if found is not None:
         return found
-    if head.left and head.kept is not None and head.kept.run_id is None:
-        # one that ended before keeps its words; posted again only after a failed write (`run_pass`)
-        return head.kept if head.kept.state == ERROR else Entry(ERROR, UNRUN, head.kept.url)
-    if head.left and head.kept is not None and any(run.id == head.kept.run_id for run in runs):
-        return Entry(ERROR, UNRUN, page)  # the run it links is another head's (`own`), and no other one comes
-    if head.left or (head.kept is not None and head.kept.run_id is not None and not runs):
-        return None  # the mirror holds the run no more: the entry stays
+    if head.left:
+        return _ended(head.kept, runs, page)
+    if head.kept is not None and head.kept.run_id is not None and not runs:
+        return _own_words(head.kept)  # the mirror holds the run no more: what the entry says of it stays
     return waiting(head, now, page)
 
 
@@ -977,8 +1007,8 @@ def _led(connection: Any, heads: Sequence[Head]) -> list[Head]:
 
 def _read(pool: Any, now: datetime, known: Mapping[str, routes.Chain]) -> list[tuple[Head, list[Run]]]:
     """Every head that gets an entry with its runs, each commit of a repository once: two pull requests with one head
-    share its entry, and the lower number names it. Each page is a transaction of its own."""
-    found: dict[tuple[UUID, str], tuple[Head, list[Run]]] = {}
+    share its entry, and the lower number names it (`_shared`). Each page is a transaction of its own."""
+    found: dict[tuple[UUID, str], tuple[list[Head], list[Run]]] = {}
     after: tuple[UUID, int] = store.FIRST
     for _ in range(PAGES):
         params = {"policy": inputs.KEY, "repo": after[0], "number": after[1], "limit": PAGE}
@@ -989,13 +1019,14 @@ def _read(pool: Any, now: datetime, known: Mapping[str, routes.Chain]) -> list[t
             heads = _led(connection, heads)
             runs = _runs(connection, heads)
         for head in heads:
-            found.setdefault((head.repo_id, head.sha), (head, runs.get((head.mirror[0], head.sha), [])))
+            place = found.setdefault((head.repo_id, head.sha), ([], runs.get((head.mirror[0], head.sha), [])))
+            place[0].append(head)
         if len(rows) < PAGE:
             break
         after = (rows[-1][1], int(rows[-1][2]))
     for head, behind in _past_heads(pool, now):
-        found.setdefault((head.repo_id, head.sha), (head, behind))
-    return list(found.values())
+        found.setdefault((head.repo_id, head.sha), ([head], behind))
+    return [(_shared(heads), runs) for heads, runs in found.values()]
 
 
 def _past_heads(pool: Any, now: datetime) -> Iterator[tuple[Head, list[Run]]]:
@@ -1060,7 +1091,16 @@ def _noted(pool: Any, heads: Iterable[Head], failure: str) -> None:
 def _place(head: Head, entry: Entry) -> tuple[int, datetime]:
     """The place of a due entry in a pass (module docstring, "Writing")."""
     waits = 2 if entry.run_id is None else 1 if entry.state == PENDING else 0
-    return waits, _DUE[head.repo_id, head.sha]
+    return waits, _DUE[head.repo_id, head.sha][0]
+
+
+def _waiting(due: Iterable[Head], read: Set[tuple[UUID, str]], now: datetime) -> None:
+    """Keep since when each head is due (`_DUE`): of those the pass `read` only the `due` ones, since another one is due
+    no more, and of the others each that was read within `FOLLOW`, after which no scan finds it any more."""
+    kept = {key: wait for key, wait in _DUE.items() if key not in read and wait[1] > now - FOLLOW}
+    kept |= {key: (_DUE.get(key, (now, now))[0], now) for head in due if (key := (head.repo_id, head.sha))}
+    _DUE.clear()
+    _DUE.update(kept)
 
 
 def run_pass(
@@ -1082,7 +1122,8 @@ def run_pass(
     if position is None or position[0]:
         return {"rebuilding": 1}
     due: list[tuple[Head, Entry]] = []
-    for head, runs in _read(pool, now, known):
+    found = _read(pool, now, known)
+    for head, runs in found:
         if head.next_at is not None and head.next_at > now:
             continue
         org = str(head.org_id).lower()
@@ -1092,10 +1133,8 @@ def run_pass(
         # after a failed write GitHub may show what was sent, not the last entry kept: the current one is posted again
         if entry is not None and (entry != head.kept or head.tries > 0):
             due.append((head, entry))
-    since = {(head.repo_id, head.sha): _DUE.get((head.repo_id, head.sha), now) for head, _ in due}
-    _DUE.clear()  # a head that is due no more is forgotten
-    _DUE.update(since)
-    due.sort(key=lambda found: _place(*found))
+    _waiting([head for head, _ in due], {(head.repo_id, head.sha) for head, _ in found}, now)
+    due.sort(key=lambda one: _place(*one))
     counted: dict[str, int] = {}
     budget = live.Pace() if pace is None else pace
     for index, (head, entry) in enumerate(due):

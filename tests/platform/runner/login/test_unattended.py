@@ -371,9 +371,56 @@ def test_a_record_that_became_another_accounts_meanwhile_is_not_overwritten(
 
         world.pages = replaced
         assert await unattended.login(env.context, item) == unattended.LOGIN_FAILED
-        assert f"runner.unattended failed id={item.id} reason=token_invalid" in env.log()
+        assert f"runner.unattended failed id={item.id} reason=store_refused" in env.log()
         assert hub.puts == []
         assert hub.served[item.id].record["header"]["version"] == 2
+
+    run(store_dsn, body, monkeypatch, tmp_path, kind)
+
+
+@pytest.mark.parametrize("change", ["logout", "deletion", "logout_before_the_write"])
+@pytest.mark.parametrize(("kind", "primary"), [(KIND, False), (PROGRAM_KIND, False), (PROGRAM_KIND, True)])
+def test_a_login_never_undoes_a_logout_or_a_deletion_made_meanwhile(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str, *, primary: bool, change: str
+) -> None:
+    """The owner logs the record out, or deletes it, while the page of the login is open, or between the last read of
+    the record and its write: the same account, and still the login is not stored."""
+
+    async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
+        item = record(hub, kind, primary=primary, mailbox=MAILBOX, token=new_token(kind))
+        out = {"email": "team@example.test", "kind": "oauth_login", "name": "Team", "mailbox": MAILBOX}
+        changes: list[Any] = []
+
+        def changed() -> None:
+            if change == "deletion":
+                del hub.served[item.id]
+                env.hub.records.pop((ALICE, kind), None)
+            else:
+                hub.add(out, owner=ALICE, kind=kind, primary=primary, version=2, record_id=item.id)
+                changes.append(hub.served[item.id].record)
+
+        async def meanwhile(_kwargs: Any) -> str:
+            if change != "logout_before_the_write":
+                changed()
+            return CODE
+
+        world.pages = meanwhile
+        if change == "logout_before_the_write":
+            route = env.hub.route
+
+            def raced(method: str, target: str, sent: Any) -> Any:
+                if method == "PUT" and not changes:
+                    changed()
+                return route(method, target, sent)
+
+            monkeypatch.setattr(env.hub, "route", raced)
+        assert await unattended.login(env.context, item) == unattended.LOGIN_FAILED
+        assert f"runner.unattended failed id={item.id} reason=store_refused" in env.log()
+        if change == "deletion":
+            assert item.id not in hub.served
+            assert (ALICE, kind) not in env.hub.records
+        else:
+            assert hub.served[item.id].record is changes[0]
 
     run(store_dsn, body, monkeypatch, tmp_path, kind)
 

@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-14), the owner's finding on DFXswiss/agent#1105; amends [ADR-902](902-no-ci-before-review-1.md) (what happens when the label `ci` comes after the Review 1 comment) and [ADR-983](983-label-ci-only-after-a-defect-free-review-1.md) (the platform's own Review 1 sets `ci` right before it)
 Amended by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): the CI controller counts a head as started only when each light workflow has a run on it.
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): the live claim of a review is unique per repository instead of per workgroup, because several workgroups may share a repository; what counts as a repetition stays.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no

@@ -1,6 +1,7 @@
 # ADR-670: The fixed task of a repository is a workgroup setting
 
 Status: Accepted (2026-12-04, CI-04)
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): the fixed task is a rule of the repository, set by an admin of the organization and held by the hub, no longer a field of the workgroup's sealed settings; its task belongs to a workgroup the repository is assigned to.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no

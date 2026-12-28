@@ -440,6 +440,8 @@ def test_add_many_waits_when_the_hub_limits_its_rate(
         (json.dumps([{"name": "x", "orgs": [str(uuid7()) for _ in range(51)]}]), 0),
         ('[{"name": "x", "email": "bad"}]', 0),
         ('[{"name": "x", "automatic": true, "email": "bad"}]', 0),
+        # the second program's login by hand names its account itself
+        ('[{"name": "x"}, {"name": "x", "program": true, "email": "a@example.com"}]', 1),
     ],
 )
 def test_add_many_checks_every_entry_before_sending(

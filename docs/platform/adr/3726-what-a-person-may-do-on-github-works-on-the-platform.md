@@ -3,6 +3,9 @@
 Status: Accepted (2026-12-28), on the owner's order of that day that the platform is never stricter than GitHub for merges and comparable actions (rule [E-102](../KONZEPT.md#e-102)).
 It amends [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) sections 1, 2 and 4 to 7 and [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) sections 1, 4, 5, 7, 8 and 12, whose new section 16 describes the release.
 It also amends what [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1298](1298-no-ready-before-review-1-and-review-2.md) and the decisions that build on them say about a person; each names this ADR.
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28, not built yet): an act needs that the person reaches the repository through the platform.
+For everybody else its page and its order answer as for an unknown repository.
+Reading is enough, an admin of the organization always reaches it, and no grant or write access is added; GitHub goes on judging the right at the write.
 
 - [KONZEPT](../KONZEPT.md): [E-102](../KONZEPT.md#e-102), [E-62](../KONZEPT.md#e-62), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -82,21 +85,28 @@ Read in the source at `d4304cc5`, before any change.
 2. **A lock becomes a warning for the person GitHub would let through.**
    The page shows each condition of the platform that does not hold, and beside it the act.
    It is offered by the right GitHub gives the person's account in that repository.
-   What GitHub itself requires (`blocked`, `behind`) is offered only with the right `admin`; without the needed right the lock stays a lock.
+   What GitHub itself requires (`blocked`, `behind`) is such a condition too, because its bypass lists name others than administrators and the hub does not see them: GitHub refuses the write of an account that may not pass it.
+   Without the needed right (`write` for a merge) the lock stays a lock.
    So do a merge conflict, a pull request in the wrong state and a head that moved.
    The act asks for no merge grant.
 3. **The bypass is explicit and complete.**
    The request names every condition the person passes over, as the page showed it.
    The hub computes the conditions again and refuses a list that leaves one out.
    The checks of the head count as one condition, because they move by themselves: who passes over an open check passes over the checks in every state.
+   Only `checks_unread` has to be named itself, because it stands for a whole assessment that was not read, its reviews and migrations included.
    Once the act is ordered, a check that moves holds it no more; GitHub itself judges what its rules require.
 4. **Every act is audited** as `pr.person_act`: who, which act, the pull request and head, what was passed over, the right and the time it was read, and later the outcome.
 5. **The right is read in the background.**
-   A client names the GitHub account of its person, which it knows from the sealed record.
+   A client names the GitHub account of its person, which it knows from the sealed record, once when the app starts and with every page of a pull request.
    A job reads the collaborators of each kept repository with the App every 120 seconds, never inside a request, and keeps the right of the named accounts.
    The name proves nothing: it decides only what the page offers.
    Before every write the central executor names the account it really opened, and the hub confirms the named one or replaces it and judges the right again.
+   The page names the account that writes before the person confirms, and the order is bound to it: another account by then writes nothing (`account_changed`), and the person confirms again.
    GitHub judges the real account at the write.
+   What the pages show of an act - its conditions, what refuses it, the person's right and what came of it - is worked out outside the request and stored (rule [E-101](../KONZEPT.md#e-101)).
+   The job `personacts.offers` does that every five seconds for every kind of person at once, that is for each role GitHub knows, so a page only selects the row of the asking person.
+   An order and the write are still judged from the tables themselves, so a page that is some seconds old lets nothing through.
+   Before that write the hub also checks again that the person is still a member of the organization, and for a release that they still write in its workgroup and that the approval, its key and the target still hold, exactly as before a merge of its own.
    A rollout writes nothing on GitHub, so nothing there would judge the account: without a merge grant of `main` it asks for an account the central executor has confirmed.
 6. **A release with open conditions keeps its one button.**
    The approval with the passkey takes the act beside it and orders the merge through the person's account in place of the App's.
@@ -112,13 +122,16 @@ Read in the source at `d4304cc5`, before any change.
 9. **Sessions keep their limits.**
    The browser alone gives such an act: no session, no subagent, no command line and no automatic path does.
    The central executor takes only a request the person's own identity signed.
+   The person signs the pull request's node ID as well, so the hub can name no other draft to mark ready at the write.
+   The page has that ID from the hub: a wrong one shown there could mark another draft ready, but nothing is merged then, because GitHub's answer must name the pull request of the act.
 
 There is no feature switch.
 
 ## Limits
 
-- An account on a ruleset's bypass list that is no administrator is not visible to the hub.
-  The page does not offer it the merge while GitHub's rule holds the pull request.
+- The hub does not see who may pass GitHub's own rules.
+  The page offers the merge past them to every account that may write, and GitHub refuses the one that may not pass them.
+- After the order, an assessment that can no longer be read holds the act no more either, so a condition it hid is not named again.
 - The acts cover the repositories whose pull requests the hub keeps (listed and coordinated); for another one the hub knows no head and no right.
 - The hub offers an act only while the right it read is not older than 15 minutes.
 - For a merge that is no release, the named conditions come from the stored decision of the pull request, which does not judge the workgroup's own merge criteria ([ADR-094](094-rights-profiles-and-agent-roles.md)).
@@ -127,8 +140,18 @@ There is no feature switch.
 ## Consequences
 
 - The conditions of the hub's own merges, of auto-merge and of sessions do not change.
-- A write is made once, with the head pinned, and its result is confirmed by the hub's own facts.
-  When the answer is lost, the page says so and the hub's facts show what came of it.
+- A write is made once.
+  GitHub pins the head of a merge and of an approval only; Ready, a close and a reopening take the pull request as it stands at the write, also after a new push, and the dialog says so.
+- The merge of a draft is two writes: Ready, then the merge.
+  When GitHub refuses the merge, the draft stays ready, and the dialog says so before the confirmation.
+  A draft is a condition of its own also while the assessment of its head is unread, so nobody marks one ready unseen.
+- GitHub pins the head of a merge, never the branch it goes into.
+  The hub compares the branch when it lets the act be written, and for a draft the executor compares GitHub's answer to Ready once more before the merge.
+  A pull request whose base changes in the moment after that is still merged into the new one, as on github.com.
+- The same act on the same pull request ends the one before it that nothing was written for, on every executor.
+  One that already has its permission stays as it is, because it may have been written.
+- The outcome of an act is the central executor's report of GitHub's answer; only the merge of a release is confirmed by the hub's own facts before it counts as merged.
+  When the answer is lost, the page says so, and the page of the pull request shows what the hub reads of it next.
 - A change of the right at GitHub shows on the page after the next read; the write is judged by GitHub at once.
 - The release text is valid for 24 hours.
   After that its gate outside this repository has to propose the merged release again, which is a change of that gate.

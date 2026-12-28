@@ -932,8 +932,6 @@ def test_the_own_login_of_the_second_provider_is_managed_by_its_id(
     assert said == [*changed, *changed, *changed, False]
     # the hub takes the logout for a new login, so it brings the account's address (ADR-1892 section 6e)
     assert ["address" in put for put in state_of(hub).kind_puts] == [*(False for _ in said[1:]), True]
-    # a person's primary login of either provider is never released to others
-    assert tool.run("subscriptions", "use", "--id", rid, "--measure")[1]["reason"] == "primary"
     removed = tool.run("subscriptions", "remove", "--id", rid)[1]
     if form == "older-hub":
         # it would remove whatever login is there: refused with the way until its update, and nothing is removed
@@ -1190,6 +1188,24 @@ def test_the_list_names_the_plan_of_a_login_and_says_when_it_is_not_known(
     assert plans[unknown] == {"type": "unknown", "tier": None}
 
 
+@each_kind()
+def test_a_plan_is_read_only_where_the_provider_names_it(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    """The same token under both kinds: only a ChatGPT login names its plan there; a stored tier is kept."""
+    login = body_of(subscription_kind) | {"email": "team@example.com"} | naming_plan(PROGRAM_KIND)
+    login.pop("subscription_type", None)
+    login.pop("rate_limit_tier", None)
+    tier = "default_claude_max_20x" if subscription_kind == KIND else None
+    if tier is not None:
+        login["rate_limit_tier"] = tier
+    held = add(hub, account.id, sealed(hub, account, login, kind=subscription_kind))
+    code, listed = tool.run("subscriptions", "list")
+    assert code == 0, listed
+    [plan] = [item["plan"] for item in listed["subscriptions"] if item["id"] == held]
+    assert plan == {"type": {KIND: "unknown", PROGRAM_KIND: "pro"}[subscription_kind], "tier": tier}
+
+
 @pytest.mark.parametrize("kind", KINDS)
 def test_rename_note_logout_and_remove_seal_the_record_again(
     tool: Tool, hub: HubFake, account: User, kind: str
@@ -1217,9 +1233,8 @@ def test_rename_note_logout_and_remove_seal_the_record_again(
         assert tool.run("subscriptions", *argv)[1]["error"] == "invalid_argument", argv
     primary = sealed(hub, account, login_of(kind), kind=kind)
     hub.credentials[(account.id, kind)] = {"record": primary, "version": 1}
-    changes: list[tuple[str, ...]] = [("use", "--measure")]
-    if kind == KIND:  # the second program's primary login is renamed and logged out by its ID
-        changes += [("logout",), ("rename", "--name", "x")]
+    # the second program's primary login is renamed and logged out by its ID
+    changes: list[tuple[str, ...]] = [("logout",), ("rename", "--name", "x")] if kind == KIND else []
     for change in changes:
         assert tool.run("subscriptions", *change, "--id", primary["header"]["id"])[1]["reason"] == "primary", change
     assert tool.run("subscriptions", "logout", "--id", uuid7())[1]["error"] == "not_found"
@@ -1266,6 +1281,29 @@ def test_use_seals_the_choice_and_sends_its_mirror(tool: Tool, hub: HubFake, acc
     assert state_of(hub).puts[-1]["use"] == {"pool": False, "orgs": [ORG]}
     for argv in (("--measure", "--pool"), ()):
         assert tool.run("subscriptions", "use", "--id", record_id, *argv)[1]["reason"] == "use", argv
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_first_record_gets_its_use_like_every_other_one(tool: Tool, hub: HubFake, account: User, kind: str) -> None:
+    """No record of a person is excepted from its use (ADR-1882, amendment of 2026-12-28): the one stored first is
+    written by its ID with the use, keeps its login and is one like any other after it."""
+    login = login_of(kind)
+    record = sealed(hub, account, login, kind=kind)
+    record_id = record["header"]["id"]
+    hub.credentials[(account.id, kind)] = {"record": record, "version": 1}
+    state_of(hub).renewal_running = True
+    refused = tool.run("subscriptions", "use", "--id", record_id, "--org", ORG)[1]
+    assert (refused["hub_error"], refused["reason"]) == ("conflict", "renewal_running")
+    assert "15 minutes" in refused["next"]
+    state_of(hub).renewal_running = False
+    done = tool.run("subscriptions", "use", "--id", record_id, "--org", ORG)[1]
+    assert (done["version"], done["use"]) == (2, {"pool": False, "orgs": [ORG]})
+    assert state_of(hub).puts[-1]["use"] == {"pool": False, "orgs": [ORG]}
+    assert state_of(hub).kind_puts == []
+    assert stored(hub, account, record_id) == {**login, "use": {"pool": False, "orgs": [ORG]}}
+    assert (account.id, kind) not in hub.credentials
+    tool.run("subscriptions", "rename", "--id", record_id, "--name", "Team")
+    assert stored(hub, account, record_id)["name"] == "Team"
 
 
 def test_malformed_and_refused_records_end_with_their_code(

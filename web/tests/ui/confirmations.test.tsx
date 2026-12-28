@@ -1,6 +1,7 @@
 // The settings section "Confirmations" (ADR-1750 gap G1): the open requests of the user's agents on a step of the
 // person, each with the step in words, the agent, its target and its expiry; the person confirms one with the passkey
 // or declines it. It reads and writes only the Agent API, through the signed client of the app.
+import { MemoryRouter } from 'react-router-dom';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CeremonyCancelled } from '../../src/core/account/ceremony';
@@ -8,11 +9,14 @@ import { stepWords } from '../../src/core/account/stepConfirmations';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { createStore } from '../../src/core/store';
+import { setConfig } from '../../src/core/store/slices/config';
 import { type AgentEntry, setAgents } from '../../src/core/store/slices/agents';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { I18nProvider } from '../../src/ui/i18n';
 import { ConfirmationsSection, section } from '../../src/ui/settings/sections/confirmations';
+import { ConfirmationsScreen } from '../../src/ui/settings/sections/confirmations/ConfirmationsScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
+import { CONFIG } from '../core/account/hub';
 import { appStandIn } from './app-stand-in';
 import { explained } from './explained';
 
@@ -30,6 +34,13 @@ const KNOWN = {
   expires_at: '2026-12-19T17:05:00.000Z',
 };
 const UNKNOWN = { ...KNOWN, confirmation_id: '0193d5c4-8f00-7000-8000-000000000004', route: '/v1/me/other' };
+
+/** `count` open requests of the same agent. */
+const many = (count: number) =>
+  Array.from({ length: count }, (_, at) => ({
+    ...KNOWN,
+    confirmation_id: `0193d5c4-8f00-7000-8000-${String(at).padStart(12, '0')}`,
+  }));
 
 type Answer = unknown | Error;
 
@@ -52,21 +63,24 @@ const agentEntry = (name: string): AgentEntry => ({
   sessionId: null,
 });
 
-/** The section under a stand-in of the app whose signed client answers `answers` by `METHOD path`. */
+/** The section (or `page`) under a stand-in of the app whose signed client answers `answers` by `METHOD path`, without
+ *  the query of a page of the list. */
 function mountSection(
   answers: Record<string, Answer | (() => Answer)>,
   named: string | null = null,
   events: readonly EventEntry[] = [],
+  page: { readonly features: Readonly<Record<string, boolean>> } | null = null,
 ) {
   const calls: [string, string, unknown][] = [];
   const request = vi.fn(async (method: string, target: string, options?: { body: unknown }) => {
     calls.push([method, target, options?.body]);
-    const found = answers[`${method} ${target}`];
+    const found = answers[`${method} ${target.split('?')[0]}`];
     const answer = typeof found === 'function' ? (found as () => Answer)() : found;
     if (answer instanceof Error) throw answer;
     return answer ?? {};
   });
   const store = createStore();
+  if (page !== null) setConfig(store, { ...CONFIG, features: page.features });
   if (named !== null) setAgents(store, [agentEntry(named)]);
   for (const event of events) putEvents(store, event.scopeId, [event]);
   const client = { request } as never;
@@ -75,7 +89,7 @@ function mountSection(
   render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={EN}>
-        <ConfirmationsSection />
+        <MemoryRouter>{page === null ? <ConfirmationsSection /> : <ConfirmationsScreen />}</MemoryRouter>
       </I18nProvider>
     </AppEnvProvider>,
   );
@@ -106,6 +120,25 @@ describe('the confirmations section', () => {
     expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(EN.t('confirmations.title'));
     expect(explained('confirmations.info')).toBe(EN.t('confirmations.explain'));
     expect(calls.every(([, target]) => target.startsWith('/v1/'))).toBe(true);
+  });
+
+  it('shows ten of more requests and leads to the list page with the total of the hub', async () => {
+    const calls = mountSection({
+      'GET /v1/me/step-confirmations': { confirmations: many(10), cut: true, next_before: 'next', total: 34 },
+    });
+    expect(await screen.findAllByTestId('confirmations.item')).toHaveLength(10);
+    const link = screen.getByTestId('confirmations.first.show-all');
+    expect(link).toHaveAttribute('href', '/settings/confirmations');
+    expect(link).toHaveAttribute('data-total', '34');
+    expect(calls).toContainEqual(['GET', '/v1/me/step-confirmations?limit=10', undefined]);
+  });
+
+  it('shows no link when the hub has no more than what is shown', async () => {
+    mountSection({
+      'GET /v1/me/step-confirmations': { confirmations: many(10), cut: false, next_before: null, total: 10 },
+    });
+    expect(await screen.findAllByTestId('confirmations.item')).toHaveLength(10);
+    expect(screen.queryByTestId('confirmations.first.show-all')).toBeNull();
   });
 
   it('names each open request with its step in words, or as is when the step is unknown', async () => {
@@ -277,5 +310,38 @@ describe('the confirmations section', () => {
     cleanup();
     mountSection({ 'GET /v1/me/step-confirmations': new HubError('unavailable', 503) });
     expect(await screen.findByTestId('confirmations.notice')).toHaveTextContent(EN.error('unavailable').title);
+  });
+});
+
+describe('the list page of the confirmations', () => {
+  it('reads a whole page and declines a request there', async () => {
+    const calls = mountSection(
+      { 'GET /v1/me/step-confirmations': { confirmations: many(12), cut: false, next_before: null, total: 12 } },
+      null,
+      [],
+      { features: { step_confirmation: true } },
+    );
+    const items = await screen.findAllByTestId('confirmations.item');
+    expect(items).toHaveLength(12);
+    expect(screen.getByTestId('confirmations.all.back')).toHaveAttribute('href', '/settings');
+    expect(calls).toContainEqual(['GET', '/v1/me/step-confirmations?limit=100', undefined]);
+    fireEvent.click(within(items[0]!).getByTestId('confirmations.decline'));
+    expect(await screen.findByTestId('confirmations.notice')).toHaveTextContent(EN.t('confirmations.declined'));
+  });
+
+  it('says so when no agent waits', async () => {
+    mountSection(
+      { 'GET /v1/me/step-confirmations': { confirmations: [], cut: false, next_before: null, total: 0 } },
+      null,
+      [],
+      { features: { step_confirmation: true } },
+    );
+    expect(await screen.findByTestId('confirmations.none')).toHaveTextContent(EN.t('confirmations.none'));
+  });
+
+  it('does not exist and reads nothing while the feature is off', () => {
+    const calls = mountSection({}, null, [], { features: {} });
+    expect(screen.getByTestId('confirmations.not-available')).toBeInTheDocument();
+    expect(calls.some(([, target]) => target.startsWith('/v1/me/step-confirmations'))).toBe(false);
   });
 });

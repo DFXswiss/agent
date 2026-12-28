@@ -158,6 +158,8 @@ test('the menu entry always opens the same hosted orchestrator, created on first
     'github.list_reviews',
     'github.update_issue',
     'github.update_pull_request',
+    'pull.note',
+    'pull.note_list',
   ]);
   for (const type of ['github.commit', 'github.push', 'test.run', 'workvm.request', 'browser.input', 'web.request']) {
     expect(task.task.agent_profile.operations).not.toContain(type);

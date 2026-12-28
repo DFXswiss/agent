@@ -5,21 +5,19 @@
 // unique name its addresses carry (`UniqueName.tsx`, ADR-2813). A workgroup has no default device (rules
 // E-78 and E-79): its row shows "Automatic", and writers mark it a test workgroup (`PUT /v1/workgroups/{wg}/placement`
 // with no device, 06-web.md section 7.3, ADR-112). Controls the user's verified rights
-// do not allow are not rendered (section 1.2). The rows are the DFX Work design's card table with sortable heads and a
-// row menu (rename, where tasks run, archive), windowed (ADR-086 section 1: at most `MAX_ROWS` rendered,
-// `useRowWindow`), built once per log change; the members and devices of the create dialog are searchable pickers that
+// do not allow are not rendered (section 1.2). The page is the list page of the workgroups itself
+// (`FullListPage`): their search, order and rows with a row menu (rename, where tasks run, archive), windowed (ADR-086
+// section 1), built once per log change; the members and devices of the create dialog are searchable pickers that
 // render a bounded number of choices (`lists/Picker.tsx`). A VM of the workgroup that its device reports outdated
-// shows why it waits (or that it moves when its sessions are paused) and offers "Switch now" with a preview of the
+// shows why it waits (or that it moves when its sessions are paused, `vmholds.tsx`) and offers "Switch now" with a preview of the
 // paused sessions that move along (`POST /v1/workgroups/{wg}/vms/{vm}/switch`, ADR-093; the hub refuses members without
 // administration rights). A device a platform operator retired (ADR-1006 C6, marked in the hub's device list) is in no
 // device count of a row and no device choice of the create dialog; the default device and the composer read the
 // workgroup's devices from the hub, which lists only active devices.
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { actionErrorCode } from '../../../core/org/batch';
 import { setWorkgroupPlacement, type WorkgroupDevices } from '../../../core/tasks/placement';
-import { type OutdatedVm, outdatedVms, requestVmSwitch, shortId } from '../../../core/tasks/vmswitch';
-import { TimeSentence } from '../../calm/TimeSentence';
-import { useNow } from '../../countdown/useNow';
+import { type OutdatedVm, outdatedVms, requestVmSwitch } from '../../../core/tasks/vmswitch';
 import { useWorkgroupDevices } from '../../composer/DeviceChoice';
 import { Dialog } from '../members/Dialog';
 import { Link, useParams } from 'react-router-dom';
@@ -41,18 +39,15 @@ import type { OrgState } from '../../../core/log/state';
 import type { Directory } from '../../../core/tasks/directory';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { useNearViewport } from '../../lists/near';
 import { Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
-import { Card } from '../../calm/Card';
+import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { Info, InfoField, InfoRow } from '../../calm/Info';
-import { type Column, ResponsiveTable, ROW_HIT } from '../../calm/ResponsiveTable';
 import { RowMenu, type RowMenuItem } from '../../calm/RowMenu';
-import { useTableSort } from '../../calm/useTableSort';
 import { ActionDialog, BUTTON, PRIMARY } from '../members/ActionDialog';
-import { useRowWindow } from '../members/lists';
-import { memberName } from '../members/MembersScreen';
-import { WindowMoves } from '../members/WindowMoves';
+import { memberName } from '../members/MemberTable';
 import { NoName } from '../../names/names';
 import { useDeviceNames } from '../devices/labels';
 import { useRetiredDevices } from '../devices/retired';
@@ -60,9 +55,10 @@ import { useDirectory, useOrgView } from '../tasks/hooks';
 import { SESSION_VM_CPUS_DEFAULT } from '../../../core/vmsize';
 import { VmCpusSelect } from '../../vm/VmCpusSelect';
 import { UniqueNameDialog } from './UniqueName';
+import { VmSwitchDialog } from './VmSwitchDialog';
+import { VmSwitchList } from './vmholds';
 import '../../../core/i18n/lazy/names';
 import '../../../core/i18n/lazy/workgroups';
-import { Page, PageHead } from '../../calm/Page';
 
 export type Open =
   | { readonly kind: 'create' }
@@ -494,148 +490,6 @@ function PlacementLine({ org, devices }: { readonly org: string; readonly device
   );
 }
 
-/** The confirmation of "Switch now" with its preview: which paused sessions move along. */
-function VmSwitchDialog({
-  vm,
-  run,
-  onDone,
-  onClose,
-}: {
-  readonly vm: OutdatedVm;
-  readonly run: () => Promise<void>;
-  readonly onDone: () => void;
-  readonly onClose: () => void;
-}) {
-  const { t } = useI18n();
-  // a confirmation has no field: its first button, "Cancel", takes the focus, not the (i) that stands before it (this
-  // effect runs after the dialog's own)
-  useEffect(
-    () => document.querySelector<HTMLElement>('[data-testid="workgroups.vm-switch.dialog.cancel"]')!.focus(),
-    [],
-  );
-  const title = t('workgroups.vm-switch.title', { vm: vm.vm_id });
-  return (
-    <ActionDialog
-      title={title}
-      testId="workgroups.vm-switch.dialog"
-      confirmLabel={t('workgroups.vm-switch.confirm')}
-      run={run}
-      onDone={onDone}
-      onClose={onClose}
-    >
-      <InfoField
-        info={
-          <Info topic={title} testId="workgroups.vm-switch.dialog.info">
-            {t('workgroups.vm-switch.how')}
-          </Info>
-        }
-      >
-        <p>{t('workgroups.vm-switch.body')}</p>
-      </InfoField>
-      <p data-testid="workgroups.vm-switch.dialog.sessions">
-        {vm.upgrade.sessions.length === 0
-          ? t('workgroups.vm-switch.sessions.none')
-          : t('workgroups.vm-switch.sessions', {
-              count: vm.upgrade.sessions.length,
-              ids: vm.upgrade.sessions.map(shortId).join(', '),
-            })}
-      </p>
-      <WithoutStateList upgrade={vm.upgrade} />
-    </ActionDialog>
-  );
-}
-
-/** In the confirmation of "Switch now": the sessions that continue without the state of the old VM (HOT-24). */
-function WithoutStateList({ upgrade }: { readonly upgrade: OutdatedVm['upgrade'] }) {
-  const { t } = useI18n();
-  const now = useNow(false);
-  const items = upgrade.without_state;
-  if (items.length === 0) return null;
-  return (
-    <div className="text-amber-800" data-testid="workgroups.vm-switch.dialog.without">
-      <p>{t('workgroups.vm-switch.without')}</p>
-      <ul className="list-disc pl-6">
-        {items.map((item) => (
-          <li key={item.session_id} data-testid="workgroups.vm-switch.dialog.without.item">
-            {item.checkpoint_at === null ? (
-              t('workgroups.vm-switch.without.fresh', { session: shortId(item.session_id) })
-            ) : (
-              <TimeSentence
-                text={(time) => t('workgroups.vm-switch.without.saved', { session: shortId(item.session_id), time })}
-                at={Date.parse(item.checkpoint_at)}
-                variant="exact"
-                now={now}
-                testId="workgroups.vm-switch.dialog.without.time"
-              />
-            )}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-/** The outdated VMs of a workgroup and why each waits (ADR-093); "Switch now" of each is an item of the row menu. */
-function VmSwitchList(props: {
-  readonly devices: WorkgroupDevices;
-  readonly requested: Readonly<Record<string, string>>;
-}) {
-  const { devices, requested } = props;
-  const { t } = useI18n();
-  const now = useNow(false);
-  // a time in a sentence: the exact local time ("since", "at"), the kit's look of a time
-  const timeIn = (at: string, testId: string, text: (time: string) => string) => (
-    <TimeSentence text={text} at={Date.parse(at)} variant="exact" now={now} testId={testId} />
-  );
-  const vms = outdatedVms(devices.devices);
-  if (vms.length === 0) return null;
-  return (
-    <ul className="flex flex-col gap-2 text-sm" data-testid="workgroups.vm-switch">
-      {vms.map((vm) => {
-        const status = vm.upgrade.status;
-        const at = requested[vm.vm_id];
-        return (
-          <li
-            key={vm.vm_id}
-            className="flex flex-col gap-1"
-            data-testid="workgroups.vm-switch.item"
-            data-vm={vm.vm_id}
-            data-status={status}
-          >
-            <span>{t('workgroups.vm-switch.line', { vm: vm.vm_id, golden: vm.upgrade.golden_version })}</span>
-            {status === 'moves' && <span>{t('workgroups.vm-switch.moves')}</span>}
-            {status === 'switching' && <span>{t('workgroups.vm-switch.switching')}</span>}
-            {status === 'held' &&
-              vm.upgrade.holds.map((hold) => (
-                <span
-                  key={`${hold.reason}.${hold.session_id ?? ''}`}
-                  className="text-amber-800"
-                  data-testid="workgroups.vm-switch.hold"
-                  data-reason={hold.reason}
-                >
-                  {timeIn(hold.since, 'workgroups.vm-switch.hold.time', (time) =>
-                    t(`workgroups.vm-switch.hold.${hold.reason}`, {
-                      session:
-                        hold.session_id === null ? t('workgroups.vm-switch.session.none') : shortId(hold.session_id),
-                      time,
-                    }),
-                  )}
-                </span>
-              ))}
-            {at !== undefined && (
-              <span data-testid="workgroups.vm-switch.requested">
-                {timeIn(at, 'workgroups.vm-switch.requested.time', (time) =>
-                  t('workgroups.vm-switch.requested', { time }),
-                )}
-              </span>
-            )}
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
 /** Where the tasks of a workgroup the viewer reads run, and its outdated VMs (one hub read per row). */
 function PlaceCell({ item }: { readonly item: WorkgroupEntry }) {
   const { org, row, version, requested, onDevices } = item;
@@ -648,8 +502,19 @@ function PlaceCell({ item }: { readonly item: WorkgroupEntry }) {
   return (
     <span className="flex min-w-0 flex-col gap-1 text-sm text-gray-600">
       <PlacementLine org={org} devices={devices} />
-      <VmSwitchList devices={devices} requested={requested} />
+      <VmSwitchList org={org} wg={row.id} devices={devices} requested={requested} />
     </span>
+  );
+}
+
+/** Where the tasks of a workgroup run once its row comes near the viewport: a row the reader does not reach costs no
+ *  read of the hub. */
+function PlacePart({ item }: { readonly item: WorkgroupEntry }) {
+  const [ref, near] = useNearViewport<HTMLDivElement>();
+  return (
+    <div ref={ref} className="min-h-5 min-w-0">
+      {near && <PlaceCell item={item} />}
+    </div>
   );
 }
 
@@ -671,116 +536,99 @@ interface WorkgroupEntry {
   readonly onDevices: (wg: string, devices: WorkgroupDevices) => void;
 }
 
-/** The columns of the workgroups' card table: the name (a link for a workgroup the viewer reads), the viewer's access
- *  with "Default" and "Archived" as words, the devices, where its tasks run (left out on a phone) and the row menu. */
-function useWorkgroupColumns(): readonly Column<WorkgroupEntry>[] {
+type T = ReturnType<typeof useI18n>['t'];
+
+const nameOf = (t: T, row: WorkgroupRow): string => row.name ?? t('workgroups.unnamed');
+
+/** The viewer's access with "Default" and "Archived" as words. */
+const accessOf = (t: T, row: WorkgroupRow): string =>
+  [
+    t(`workgroups.access.${row.myAccess ?? 'none'}`),
+    ...(row.isDefault ? [t('workgroups.default')] : []),
+    ...(row.archived ? [t('workgroups.archived')] : []),
+  ].join(' · ');
+
+/** The row menu of a workgroup: what the viewer's rights allow. */
+function menuItems(t: T, { row, admin, writer, onOpen, devices }: WorkgroupEntry): readonly RowMenuItem[] {
+  const items: RowMenuItem[] = [];
+  // "Switch now" of each outdated VM the row's read names, but one that switches already (ADR-093)
+  for (const vm of devices === null ? [] : outdatedVms(devices.devices))
+    if (vm.upgrade.status !== 'switching')
+      items.push({
+        id: `vm-switch-${vm.vm_id}`,
+        label: t('workgroups.vm-switch.item', { vm: vm.vm_id }),
+        onSelect: () => onOpen({ kind: 'vm-switch', row, vm }),
+        testId: 'workgroups.vm-switch.open',
+      });
+  if (admin && !row.archived)
+    items.push({
+      id: 'rename',
+      label: t('workgroups.rename.open'),
+      onSelect: () => onOpen({ kind: 'rename', row }),
+      testId: 'workgroups.item.rename',
+    });
+  if (writer)
+    items.push({
+      id: 'placement',
+      label: t('workgroups.placement.open'),
+      onSelect: () => onOpen({ kind: 'placement', row }),
+      testId: 'workgroups.placement.open',
+    });
+  if (admin && !row.archived && !row.isDefault)
+    items.push({
+      id: 'archive',
+      label: t('workgroups.archive.open'),
+      onSelect: () => onOpen({ kind: 'archive', row }),
+      danger: true,
+      testId: 'workgroups.item.archive',
+    });
+  return items;
+}
+
+/** One workgroup: its name (a link for a workgroup the viewer reads) with the viewer's access, its devices, where its
+ *  tasks run and the row menu. */
+function WorkgroupItem({ item }: RowProps<WorkgroupEntry>) {
   const { t } = useI18n();
-  return useMemo((): readonly Column<WorkgroupEntry>[] => {
-    const name = (row: WorkgroupRow) => row.name ?? t('workgroups.unnamed');
-    const access = (row: WorkgroupRow) =>
-      [
-        t(`workgroups.access.${row.myAccess ?? 'none'}`),
-        ...(row.isDefault ? [t('workgroups.default')] : []),
-        ...(row.archived ? [t('workgroups.archived')] : []),
-      ].join(' · ');
-    return [
-      {
-        id: 'name',
-        header: t('workgroups.column.name'),
-        kind: 'title',
-        sortable: true,
-        sortValue: (item) => name(item.row),
-        cell: ({ org, row }) =>
-          row.myAccess === null ? (
-            <span data-testid="workgroups.item.name">{name(row)}</span>
+  const { org, row } = item;
+  const name = nameOf(t, row);
+  return (
+    <div className="flex min-w-0 items-start gap-2">
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4">
+          {row.myAccess === null ? (
+            <span
+              className="inline-flex min-h-11 min-w-0 items-center font-semibold [overflow-wrap:anywhere]"
+              data-testid="workgroups.item.name"
+            >
+              {name}
+            </span>
           ) : (
             <Link
-              className={ROW_HIT}
+              className="inline-flex min-h-11 min-w-0 items-center font-semibold text-gray-900 underline [overflow-wrap:anywhere]"
               to={`/o/${encodeURIComponent(org)}/w/${encodeURIComponent(row.id)}`}
               data-testid="workgroups.item.name"
             >
-              {name(row)}
+              {name}
             </Link>
-          ),
-      },
-      {
-        id: 'access',
-        header: t('workgroups.column.access'),
-        kind: 'status',
-        sortable: true,
-        sortValue: (item) => access(item.row),
-        cell: ({ row }) => (
+          )}
           <span className="text-sm">
             <span data-testid="workgroups.item.access">{t(`workgroups.access.${row.myAccess ?? 'none'}`)}</span>
             {row.isDefault && <span data-testid="workgroups.item.default">{` · ${t('workgroups.default')}`}</span>}
             {row.archived && <span data-testid="workgroups.item.archived">{` · ${t('workgroups.archived')}`}</span>}
           </span>
-        ),
-      },
-      {
-        id: 'devices',
-        header: t('workgroups.column.devices'),
-        kind: 'num',
-        sortable: true,
-        sortValue: (item) => item.row.devices.length,
-        cell: ({ row }) => (
           <span
+            className="text-sm text-gray-600"
             data-testid="workgroups.item.devices"
             aria-label={t('workgroups.devices', { count: row.devices.length })}
           >
-            {row.devices.length}
-            <span className="md:hidden" aria-hidden="true">{` ${t('workgroups.column.devices')}`}</span>
+            {`${row.devices.length} ${t('workgroups.column.devices')}`}
           </span>
-        ),
-      },
-      {
-        id: 'place',
-        header: t('workgroups.column.place'),
-        kind: 'extra',
-        cell: (item) => (item.row.myAccess === null ? null : <PlaceCell item={item} />),
-      },
-      {
-        id: 'menu',
-        header: t('workgroups.column.actions'),
-        kind: 'menu',
-        cell: ({ row, admin, writer, onOpen, devices }) => {
-          const items: RowMenuItem[] = [];
-          // "Switch now" of each outdated VM the row's read names, but one that switches already (ADR-093)
-          for (const vm of devices === null ? [] : outdatedVms(devices.devices))
-            if (vm.upgrade.status !== 'switching')
-              items.push({
-                id: `vm-switch-${vm.vm_id}`,
-                label: t('workgroups.vm-switch.item', { vm: vm.vm_id }),
-                onSelect: () => onOpen({ kind: 'vm-switch', row, vm }),
-                testId: 'workgroups.vm-switch.open',
-              });
-          if (admin && !row.archived)
-            items.push({
-              id: 'rename',
-              label: t('workgroups.rename.open'),
-              onSelect: () => onOpen({ kind: 'rename', row }),
-              testId: 'workgroups.item.rename',
-            });
-          if (writer)
-            items.push({
-              id: 'placement',
-              label: t('workgroups.placement.open'),
-              onSelect: () => onOpen({ kind: 'placement', row }),
-              testId: 'workgroups.placement.open',
-            });
-          if (admin && !row.archived && !row.isDefault)
-            items.push({
-              id: 'archive',
-              label: t('workgroups.archive.open'),
-              onSelect: () => onOpen({ kind: 'archive', row }),
-              danger: true,
-              testId: 'workgroups.item.archive',
-            });
-          return <RowMenu name={name(row)} items={items} testId="workgroups.item.menu" />;
-        },
-      },
-    ];
-  }, [t]);
+        </div>
+        {row.myAccess !== null && <PlacePart item={item} />}
+      </div>
+      <RowMenu name={name} items={menuItems(t, item)} testId="workgroups.item.menu" />
+    </div>
+  );
 }
 
 const workgroupKey = (entry: WorkgroupEntry) => entry.row.id;
@@ -789,7 +637,8 @@ const workgroupAttributes = (entry: WorkgroupEntry) => ({ 'data-testid': 'workgr
 const NONE_REQUESTED: Readonly<Record<string, string>> = {};
 const NO_DEVICES: ReadonlyMap<string, WorkgroupDevices> = new Map();
 
-/** The workgroup rows in the order of `workgroupRows` (default first, archived last), windowed. */
+/** The page: every workgroup in the order of `workgroupRows` (default first, archived last) or a chosen one, as a list
+ *  page (`FullListPage`). The verified log names them all. */
 export function WorkgroupList(props: {
   readonly org: string;
   readonly rows: readonly WorkgroupRow[];
@@ -801,9 +650,11 @@ export function WorkgroupList(props: {
   readonly version: number;
   readonly requested?: Readonly<Record<string, string>>;
   readonly onOpen: (open: Open) => void;
+  /** The actions of the page's head. */
+  readonly tools?: ReactNode;
 }) {
-  const { org, rows, admin, writable, version, requested = NONE_REQUESTED, onOpen } = props;
-  // the devices each shown row read (its "Where tasks run" cell), for "Switch now" in its row menu
+  const { org, rows, admin, writable, version, requested = NONE_REQUESTED, onOpen, tools } = props;
+  // the devices each shown row read (where its tasks run), for "Switch now" in its row menu
   const [loaded, setLoaded] = useState<ReadonlyMap<string, WorkgroupDevices>>(NO_DEVICES);
   const onDevices = useCallback(
     (wg: string, devices: WorkgroupDevices) => setLoaded((before) => new Map(before).set(wg, devices)),
@@ -825,33 +676,36 @@ export function WorkgroupList(props: {
     [org, rows, admin, writable, version, requested, onOpen, loaded, onDevices],
   );
   const { t, locale } = useI18n();
-  const columns = useWorkgroupColumns();
-  const sorted = useTableSort(columns, entries, { locale });
-  const window = useRowWindow(sorted.rows);
+  const sorts = useMemo((): readonly SortDef<WorkgroupEntry>[] => {
+    const collator = new Intl.Collator(locale, { sensitivity: 'base', numeric: true });
+    const by = (text: (row: WorkgroupRow) => string) => (a: WorkgroupEntry, b: WorkgroupEntry) =>
+      collator.compare(text(a.row), text(b.row));
+    return [
+      { id: 'default', label: t('workgroups.sort.default'), compare: () => 0 },
+      { id: 'name', label: t('workgroups.column.name'), compare: by((row) => nameOf(t, row)) },
+      { id: 'access', label: t('workgroups.column.access'), compare: by((row) => accessOf(t, row)) },
+      {
+        id: 'devices',
+        label: t('workgroups.column.devices'),
+        compare: (a, b) => b.row.devices.length - a.row.devices.length,
+      },
+    ];
+  }, [t, locale]);
+  const text = useCallback((entry: WorkgroupEntry) => nameOf(t, entry.row), [t]);
   return (
-    <>
-      <Card title={t('workgroups.title')} count={rows.length} testId="workgroups.card">
-        <ResponsiveTable
-          label={t('workgroups.title')}
-          columns={columns}
-          rows={window.rows}
-          limit={window.rows.length}
-          getKey={workgroupKey}
-          sort={sorted.sort}
-          onSort={sorted.onSort}
-          rowAttributes={workgroupAttributes}
-          empty={t('workgroups.empty')}
-          listId="workgroups"
-          testId="workgroups.list"
-        />
-      </Card>
-      <WindowMoves
-        window={window}
-        above="workgroups.list.above"
-        below="workgroups.list.more"
-        testId="workgroups.list"
-      />
-    </>
+    <FullListPage<WorkgroupEntry>
+      listId="workgroups"
+      title={t('workgroups.title')}
+      tools={tools}
+      items={entries}
+      getKey={workgroupKey}
+      Row={WorkgroupItem}
+      rowAttributes={workgroupAttributes}
+      text={text}
+      sorts={sorts}
+      empty={<p className="text-gray-600">{t('workgroups.empty')}</p>}
+      testId="workgroups.screen"
+    />
   );
 }
 
@@ -922,9 +776,9 @@ export function WorkgroupsScreen() {
         {t('workgroups.unique-name.open')}
       </button>
     </>
-  ) : undefined;
+  ) : null;
   return (
-    <Page head={<PageHead title={t('workgroups.title')} tools={tools} />} testId="workgroups.screen">
+    <>
       <WorkgroupList
         org={org}
         rows={rows}
@@ -933,6 +787,7 @@ export function WorkgroupsScreen() {
         version={version}
         requested={requested}
         onOpen={setOpen}
+        tools={tools}
       />
       {open?.kind === 'create' && (
         <CreateDialog org={org} state={state} userId={userId} directory={directory} retired={retired} onClose={close} />
@@ -950,6 +805,8 @@ export function WorkgroupsScreen() {
       )}
       {open?.kind === 'vm-switch' && (
         <VmSwitchDialog
+          org={org}
+          wg={open.row.id}
           vm={open.vm}
           run={async () => {
             const answer = await requestVmSwitch(app.tasks, open.row.id, open.vm.vm_id);
@@ -983,6 +840,6 @@ export function WorkgroupsScreen() {
           <p>{t('workgroups.archive.body')}</p>
         </ActionDialog>
       )}
-    </Page>
+    </>
   );
 }

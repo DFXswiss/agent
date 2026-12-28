@@ -26,6 +26,7 @@ from tests.platform.hub.automerge.test_hubdecide import hub_pass, requests
 from tests.platform.hub.automerge.test_merge_orders import UNCLASSED, order, owner
 from tests.platform.hub.automerge.test_selfmerge import OTHER, pull_of, switched
 from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.measured import measured
 from tests.platform.hub.orgs.support import new_id
 
 REPO = "DFXswiss/agent"
@@ -160,7 +161,7 @@ def test_no_line_takes_the_hubs_process_long(part: str) -> None:
         "print(time.perf_counter() - started)"
     )
     done = subprocess.run([sys.executable, "-c", code, part], capture_output=True, text=True, timeout=30, check=True)
-    print(f"holds.after_pulls with {part!r}: {float(done.stdout) * 1000:.2f} ms")
+    measured("holds.after_pulls", float(done.stdout), f"with {part!r}")  # row `WORK holds.after_pulls`
 
 
 def test_only_the_visible_line_of_the_section_names_an_order() -> None:

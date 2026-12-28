@@ -124,14 +124,14 @@ SLOTS: dict[str, str | tuple[str, ...]] = {
     "process.profile": ("vm", "target"),
     "terminal.attach": "window",
     "github.release_review": "text",
-    "github.person_act": ("act", "repo", "number", "run_id", "workflow"),
+    "github.person_act": "",
 }
 """The body field (or fields) that name the slot of a root of the kind (module docstring point 3); a
 `process.profile` takes the process it profiles, so captures of different targets run side by side (ADR-465); a
 `terminal.attach` the window on the person's computer, so several windows run side by side and a reconnect of one
 window replaces its former connection (ADR-544); a `github.release_review` the release text, so the reviews of two
-releases never replace each other (ADR-1821); a `github.person_act` its act and what it acts on, so two acts of one
-person run side by side (ADR-3726)."""
+releases never replace each other (ADR-1821); a `github.person_act` (no field) is a slot of its own, since a running
+one may have been written and its result must arrive, and the hub refuses the write of one it ended (ADR-3726)."""
 
 
 def expiry(kind: str) -> float:
@@ -247,8 +247,10 @@ class Incoming:
     @property
     def slot(self) -> object:
         """The subject of a root of its kind (`SLOTS`), None when the kind has none or the body does not name it; for
-        several fields the tuple of their values."""
+        several fields the tuple of their values, for an empty name the request itself."""
         name = SLOTS.get(self.kind)
+        if name == "":
+            return self.id
         if isinstance(name, tuple):
             return tuple(self.body.get(field) for field in name)
         return None if name is None else self.body.get(name)

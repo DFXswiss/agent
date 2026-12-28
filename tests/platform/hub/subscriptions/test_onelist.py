@@ -43,6 +43,7 @@ from tests.platform.hub.subscriptions.test_org_program_manage import (
 )
 from tests.platform.hub.subscriptions.test_org_program_subscription import KIND, _own
 from tests.platform.hub.usage.support import window
+from tests.platform.hub.walking import refused, walk
 
 FIRST = SUBSCRIPTION
 FIELDS = {
@@ -98,12 +99,20 @@ def test_every_route_refuses_another_value_with_its_pointer(desk: Any, path: str
     _refused(desk.scene.admin.browser.get(url, extensions=UNCHECKED), 400, "request_invalid", "/list")
 
 
-@pytest.mark.parametrize("path", ["/v1/me/subscriptions", "/v1/orgs/{org}/subscriptions"])
-@pytest.mark.parametrize("page", ["limit=1", "part=subscriptions"])
-def test_the_one_list_has_no_pages(desk: Any, path: str, page: str) -> None:
-    """A page would be one of the form of before, so `list=one` beside `limit` or `part` is refused."""
-    url = f"{path.format(org=desk.scene.org)}?list=one&{page}"
-    _refused(desk.scene.admin.browser.get(url, extensions=UNCHECKED), 400, "request_invalid", "/list")
+def test_a_page_of_the_one_list_names_its_wrong_parameter(desk: Any) -> None:
+    """The one list has one part; what chooses and orders its rows goes with a page alone, as in the form of before."""
+    mine, org = "/v1/me/subscriptions", f"/v1/orgs/{desk.scene.org}/subscriptions"
+    for path, asked, pointer in (
+        (org, {"part": "program_records"}, "/part"),
+        (org, {"sort": "attention"}, "/sort"),
+        (org, {"limit": "10", "sort": "created"}, "/sort"),
+        (org, {"limit": "0"}, "/limit"),
+        (org, {"before": "WzAsMSwyXQ"}, "/before"),
+        (mine, {"need": "1"}, "/need"),
+        (mine, {"limit": "10", "sort": "waiting"}, "/sort"),
+        (mine, {"part": "subscriptions", "before": "x"}, "/before"),
+    ):
+        assert refused(desk.scene.admin.browser, path, list="one", **asked) == [pointer], asked
 
 
 AT = datetime(2026, 12, 27, 12, tzinfo=UTC)
@@ -222,6 +231,84 @@ def test_a_persons_subscription_shows_its_reading_need_and_limits(desk: Any, kin
     assert row["limits"] == [{"kind": limits.BLOCKED, "at": since, "until": None, "model": None}]
 
 
+def _asks(studio: Studio, owner_id: str, record_id: str, blocker: str | None) -> None:
+    """The record needs a login since now; `blocker` None: the platform makes it itself."""
+    now = studio.hub.clock()
+    studio.execute(
+        "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
+        " VALUES (%s, %s, 'token_refused', %s, %s, %s, %s)",
+        record_id, owner_id, blocker, now, now, studio.scene.device.id,
+    )  # fmt: skip
+
+
+def _unfinished(studio: Studio, owner_id: str, record_id: str) -> None:
+    """The login of the record never completed (`agent_hub.subscriptions.unfinished`): no list shows it."""
+    now = studio.hub.clock()
+    studio.execute(
+        "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, record_version, since, fetched_at,"
+        " device_id) VALUES (%s, %s, 'login_incomplete', 1, %s, %s, %s)",
+        record_id, owner_id, now, now, studio.scene.device.id,
+    )  # fmt: skip
+
+
+def test_a_person_reads_the_one_list_page_by_page(desk: Any) -> None:
+    """The pages hold the rows of the whole list, of both providers, once and in its order; `sort=attention` puts what
+    waits for a person first, then what the platform settles by itself, and names how many wait (`waiting_total`). A
+    record without an outcome of its first measurement and one whose login never completed are on no page and in no
+    number; beside `waiting_total` stand their IDs (`unlisted`)."""
+    studio = _studio(desk)
+    writer, path = studio.scene.writer, "/v1/me/subscriptions"
+    second = _own(studio, writer)
+    first, settled, waiting, broken = (uses._put(studio.desk, writer, FIRST, pool=False, orgs=[]) for _ in range(4))
+    seen(studio.hub)  # as above: without an outcome no page holds or counts it
+    _aged(studio, second, first, settled, waiting)
+    _unfinished(studio, writer.id, broken)
+    late = uses._put(studio.desk, writer, FIRST, pool=False, orgs=[])
+    _asks(studio, writer.id, settled, None)
+    _asks(studio, writer.id, waiting, "manual")
+    whole = {row["id"]: row for row in _mine(writer)["subscriptions"]}
+    assert list(whole) == [second, first, settled, waiting]
+    pages = {"list": "one", "part": "subscriptions"}
+    for limit in (1, 3, 4):
+        assert walk(writer.browser, path, "subscriptions", limit=limit, **pages) == (list(whole.values()), {4})
+        found = walk(writer.browser, path, "subscriptions", limit=limit, sort="attention", **pages)
+        assert found == ([whole[key] for key in (waiting, settled, second, first)], {4})
+    page = _mine(writer, "?list=one&part=subscriptions&sort=attention&limit=1")
+    names = {"part", "subscriptions", "next_before", "total", "waiting_total", "unlisted", "own_addresses"}
+    assert set(page) == names
+    assert (page["total"], page["waiting_total"], page["unlisted"]) == (4, 1, sorted([broken, late]))
+    assert {item["id"] for item in page["own_addresses"]} <= {waiting}
+    # the number counts every row, so an order without it and a filter name none
+    assert not {"waiting_total", "unlisted"} & set(_mine(writer, "?list=one&part=subscriptions&limit=1"))
+    needy = _mine(writer, "?list=one&part=subscriptions&need=1&sort=attention")
+    assert ([row["id"] for row in needy["subscriptions"]], needy["total"]) == ([waiting, settled], 2)
+    assert not {"waiting_total", "unlisted"} & set(needy)
+    openai = _mine(writer, "?list=one&part=subscriptions&provider=openai")
+    assert ([row["id"] for row in openai["subscriptions"]], openai["total"]) == ([second], 1)
+    short = _mine(writer, "?list=one&limit=2&sort=attention")
+    assert ([row["id"] for row in short["subscriptions"]], short["subscriptions_total"]) == ([waiting, settled], 4)
+    assert (short["waiting_total"], short["unlisted"]) == (1, sorted([broken, late]))
+    # once it has an outcome the list counts it, although it is not among the first rows
+    seen(studio.hub)
+    after = _mine(writer, "?list=one&part=subscriptions&sort=attention&limit=2")
+    assert [row["id"] for row in after["subscriptions"]] == [waiting, settled]
+    assert (after["total"], after["unlisted"]) == (5, [broken])
+
+
+def test_a_record_that_leaves_the_list_between_two_reads_has_no_row(desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The records of a page are chosen before their rows are read; one that is not listed any more by then is left out
+    of the page instead of failing the request."""
+    studio = _studio(desk)
+    writer = studio.scene.writer
+    kept, gone = (uses._put(studio.desk, writer, FIRST, pool=False, orgs=[]) for _ in range(2))
+    seen(studio.hub)
+    _unfinished(studio, writer.id, gone)
+    monkeypatch.setattr("agent_hub.subscriptions.store.listed", lambda _connection, records: list(records))
+    for query in ("", "&sort=attention"):
+        page = _mine(writer, f"?list=one&part=subscriptions{query}")
+        assert [row["id"] for row in page["subscriptions"]] == [kept], query
+
+
 def test_a_person_without_a_subscription_reads_an_empty_list(desk: Any) -> None:
     writer = desk.scene.writer
     assert _mine(writer) == _mine(writer, "") == {"subscriptions": [], "shared": [], "own_addresses": []}
@@ -326,6 +413,60 @@ def test_an_organization_reads_the_subscriptions_of_both_providers_in_one_shape(
     }
     for name in ("rotation_due", "owner_requests", "addresses", "unchecked"):
         assert sealed[name] == old[name]
+
+
+def test_an_organization_reads_the_one_list_page_by_page(desk: Any) -> None:
+    """The first rows with the numbers of all, the sealed records and addresses of those rows alone, and what the page
+    needs of the others: whether the primary record of the second provider is held and how many wait for an admin. A
+    record whose login never completed and one without an outcome are on no page and in no number, only in `unlisted`.
+    Only an admin reads it."""
+    studio = _studio(desk)
+    admin, path = studio.scene.admin, f"/v1/orgs/{studio.org}/subscriptions"
+    first, further, primary = first_program._created(studio), _created(studio), _primary(studio)
+    broken, login = first_program._created(studio), kas._stored(studio)
+    _unfinished(studio, studio.org, broken)
+    _aged(studio, further, first, primary)
+    _need(studio, first, "manual")
+    whole = _list(studio, query="?records=sealed&list=one")
+    rows = {row["id"]: row for row in whole["subscriptions"]}
+    records = {item["id"]: item for item in whole["records"]}
+    found = _list(studio, query="?records=sealed&list=one&sort=attention&limit=1")
+    assert found["subscriptions"] == [rows[first]]
+    assert (found["subscriptions_total"], found["waiting_total"], found["primary_held"]) == (3, 1, True)
+    assert found["unlisted"] == [broken]
+    assert found["records"] == [records[first]]
+    assert {item["id"] for item in found["addresses"]} == {first}
+    assert found["kas"]["record"]["header"]["id"] == login
+    assert (found["rotation_due"], found["owner_requests"]["count"]) == (
+        whole["rotation_due"],
+        whole["owner_requests"]["count"],
+    )
+    pages = {"list": "one", "part": "subscriptions", "records": "sealed"}
+    listed = [rows[key] for key in (further, first, primary)]
+    assert walk(admin.browser, path, "subscriptions", limit=2, **pages) == (listed, {3})
+    ordered = [rows[key] for key in (first, further, primary)]
+    assert walk(admin.browser, path, "subscriptions", limit=2, sort="attention", **pages) == (ordered, {3})
+    page = _list(studio, query="?records=sealed&list=one&part=subscriptions&limit=2")
+    assert page["records"] == [records[key] for key in sorted([further, first])]
+    assert set(page) == {"part", "subscriptions", "next_before", "total", "records", "addresses"}
+    assert studio.scene.reader.browser.get(f"{path}?list=one&limit=1").status_code == 404
+    # a new login the measurement has not reached yet (read without `_list`, which gives every record its outcome)
+    late = _created(studio)
+    assert walk(admin.browser, path, "subscriptions", limit=2, sort="attention", **pages) == (ordered, {3})
+    new = admin.browser.get(f"{path}?records=sealed&list=one&sort=attention&limit=10").json()
+    assert [row["id"] for row in new["subscriptions"]] == [first, further, primary]
+    assert (new["subscriptions_total"], new["unlisted"]) == (3, sorted([broken, late]))
+    listed_now = _list(studio, query="?list=one&sort=attention&limit=1")
+    assert (listed_now["subscriptions_total"], listed_now["unlisted"]) == (4, [broken])
+
+
+def test_an_organization_without_a_primary_login_says_so(desk: Any) -> None:
+    studio = _studio(desk)
+    first_program._created(studio)
+    _created(studio)
+    found = _list(studio, query="?list=one&limit=10")
+    assert (found["primary_held"], found["subscriptions_total"], len(found["subscriptions"])) == (False, 2, 2)
+    assert "waiting_total" not in found
 
 
 def test_an_organization_without_a_subscription_reads_an_empty_list(desk: Any) -> None:

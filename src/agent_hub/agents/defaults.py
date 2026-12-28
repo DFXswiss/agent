@@ -49,7 +49,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
-from agent_hub.subscriptions.shared import released_in, serving, walk_kinds
+from agent_hub.subscriptions.shared import released_in, serving, startable, walk_kinds
 
 Connection = psycopg.Connection[Any]
 STORED = (
@@ -71,11 +71,14 @@ def of(connection: Connection, wg: UUID) -> tuple[Combination | None, str | None
     return found, row[3]
 
 
-def _pooled(connection: Connection, org: UUID, user: UUID, root_key: bytes, *, admin_on: bool) -> bool:
+def _pooled(
+    connection: Connection, org: UUID, user: UUID, root_key: bytes, *, admin_on: bool, wg: UUID | None = None
+) -> bool:
     """The organization's subscriptions serve its sessions now: the one rule releases one for it whose record the hub's
     verdict verifies, as the access decision asks (`agent_hub.subscriptions.verdict.of_records`), the operator's pool
     included while the verified platform log grants it (ADR-818 section 3, the candidates of
-    `agent_hub.models.access`) - for an admin's private organization also through the organizations its owner `user` is
+    `agent_hub.models.access`) and a platform device, with `wg` one of that workgroup, is there to run the session
+    (`shared.startable`) - for an admin's private organization also through the organizations its owner `user` is
     an active admin of (ADR-1907, `shared.serving`), as the decision places its sessions; `admin_on`: the switch
     `admin_private_accesses` of the caller's configuration."""
     from agent_hub.subscriptions import verdict  # noqa: PLC0415 - the records it reads import this module
@@ -85,7 +88,7 @@ def _pooled(connection: Connection, org: UUID, user: UUID, root_key: bytes, *, a
     # the read holds the volume bound itself for an admin's private organization (ADR-1907 section 7a)
     private = str(org) if len(served) > 1 else None
     releases = released_in(connection, served, platform, kinds=walk_kinds(), private=private)
-    records = [(release.id, release.owner) for release in releases]
+    records = [(release.id, release.owner) for release in startable(connection, org, releases, wg=wg)]
     return bool(records) and verdict.VERIFIED in verdict.of_records(connection, records, platform).values()
 
 

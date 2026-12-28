@@ -126,6 +126,13 @@ function Shell() {
     // device list, which no other page asks for (`DevicesScreen.tsx`, ADR-796)
     void import('../../core/org/orgname').then((names) => names.ensureNamesOnce(app.tasks, org)).catch(() => null);
   }, [app, org, unlocked, member]);
+  const signedIn = unlocked && profile !== null;
+  useEffect(() => {
+    if (!signedIn) return;
+    // the hub reads the person's right on GitHub in the background once it knows their account (ADR-3726 point 5), on
+    // whichever page the app starts
+    void import('../../core/personacts/acts').then((acts) => acts.nameAccount(app.tasks)).catch(() => null);
+  }, [app, signedIn]);
   // a name no org of the profile has may be new: this tab hears the frame `org` of the org it shows alone, so a push
   // message can carry a name another org took since. The profile is read once more for each navigation to such a name,
   // before the shell says "not found". `answered` is the navigation whose name was judged on a fresh profile: the page

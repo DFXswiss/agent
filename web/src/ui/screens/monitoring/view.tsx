@@ -1,24 +1,30 @@
-// What the monitoring page (`MonitoringScreen`, its warnings), the page "Devices" (the open cards of the devices) and the
-// subpage of the unassigned entries (`UnassignedScreen`) share (06-web.md sections 7.3 and 9.1, ADR-760): the overview
-// with its live frames and reads, what the rows are built from (titles, names, open nodes, staleness; `tree.ts`), the
-// notes of a cut or failed overview and the windowed list of the unassigned rows.
+// What the monitoring page (`MonitoringScreen`, its warnings) and the list of a device's VMs
+// (`devices/DeviceVmsScreen.tsx`) share (06-web.md sections 7.3 and 9.1, ADR-760): the overview with its live frames and reads and the notes of a cut
+// or failed overview; and, with the page of the unassigned entries (`UnassignedScreen`) and the detail of a device
+// (`devices/useDeviceDetail.ts`), which read their own pages, what the rows are built from (titles, names, open nodes,
+// staleness; `tree.ts`).
 //
 // Live: while a page is open the org's channel carries `metrics` frames (`AppSession.watchMonitoring`); values are
-// greyed with their age once the client clock is past the hub's `stale_at` of their sample (counted every second).
-// The overview is read again every `POLL_MS` and when a live sample names an entity it does not list yet (at most
-// every `RELOAD_MS`).
+// greyed with their age once the client clock is past the hub's `stale_at` of their sample (counted every second). The
+// overview is read again every `POLL_MS` and when a live sample names an entity it does not list yet (at most every
+// `RELOAD_MS`).
 //
 // Volume (ADR-086 sections 1 and 2): the tree is flattened into rows (`tree.ts`, memoized on the overview, the open
-// nodes, the names and the titles) and shown through `WindowedList` (`TREE_SIZE` rows at first, `TREE_PAGE` per move,
-// at most `TREE_MAX_ROWS`); rows are memoized on their content. The ages count in their own cells (one shared second
-// clock); the tree itself is rebuilt only when an entity turns stale. The task titles come from one selector for the
-// whole list. A hub that cuts the overview at 2 000 sessions says so with `sessions_total`/`truncated`,
-// one that cuts the devices at 10 000 with `devices_truncated`.
+// nodes, the names and the titles); rows are memoized on their content. The ages count in their own cells (one shared
+// second clock); the tree itself is rebuilt only when an entity turns stale. The task titles come from one selector for
+// the whole list. A hub that cuts the overview at 2 000 sessions says so with `sessions_total`/`truncated`, one that
+// cuts the devices at 10 000 with `devices_truncated`.
 import '../../../core/i18n/lazy/monitoring';
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
-import { buildTree, type MonitoredSession, type Overview, type Tree } from '../../../core/monitoring/overview';
+import {
+  buildTree,
+  type Entities,
+  type MonitoredSession,
+  type Overview,
+  type Tree,
+} from '../../../core/monitoring/overview';
 import { loadOverview, type OrgMonitoring, orgMonitoring, RELOAD_MS } from '../../../core/store/slices/monitoring';
 import type { Selector, StoreState } from '../../../core/store/store';
 import { selectTitle } from '../../../core/tasks/directory';
@@ -26,21 +32,14 @@ import { keyedTitle } from '../../../core/work/label';
 import { titles as pullTitles } from '../../../core/tasks/list';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
-import { WindowedList } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { useWorkTasksOf } from '../../work/hooks';
 import { useDirectory, useOrgView } from '../tasks/hooks';
-import { type TreeActions, TreeContext, TreeRowView, treeRowAttributes } from './rows';
-import { nextStaleAt, rowKey, sameRow, type TreeInput, type TreeRow, unassignedRows } from './tree';
+import type { TreeActions } from './rows';
+import { nextStaleAt, type TreeInput } from './tree';
 
 /** The overview is read again this often (new devices, VMs, sessions and presence). */
 export const POLL_MS = 60_000;
-
-/** Rows of the tree shown at first, added per move, rendered at most: heavy rows (ADR-086 section 1 "Weight, not only
- *  rows"), 200 of them measured 6 258 elements, over the page budget of 6 000 (KOR-35). */
-export const TREE_SIZE = 100;
-export const TREE_PAGE = 50;
-export const TREE_MAX_ROWS = 150;
 
 /** Task ID → verified title of the overview's sessions - while work management is on with the task's key (or handle)
  *  before it (ADR-906 section 2; WM-06) -: one selector for the whole list, stable while unchanged. */
@@ -74,7 +73,7 @@ const NO_SESSIONS: readonly MonitoredSession[] = [];
  * The time the tree's staleness is computed at: moves on when the next fresh entity turns stale (a timer), not every
  * second; an entity already stale at the shown time is caught at once.
  */
-function useStaleNow(overview: Overview | null): number {
+function useStaleNow(overview: Entities | null): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (overview === null) return;
@@ -123,22 +122,20 @@ export function useOverview(): OverviewData {
   return { org, entry, overview: entry.overview };
 }
 
-export interface MonitoringData extends OverviewData {
-  /** Null until the overview is loaded. */
+/** What the rows of a tree are built from and act through. */
+export interface TreeData {
+  /** Null until the entities are loaded. */
   readonly tree: Tree | null;
   readonly actions: TreeActions;
-  /** What the rows are built from, null until the overview is loaded (`tree.ts`). */
+  /** What the rows are built from, null until the entities are loaded (`tree.ts`). */
   readonly input: TreeInput | null;
 }
 
-export interface MonitoringView extends MonitoringData {
-  /** The rows of the unassigned entries. */
-  readonly rows: readonly TreeRow[];
-}
+export interface MonitoringData extends OverviewData, TreeData {}
 
-/** The overview of the route's org, live, with the open drill-downs and what the rows are built from (module comment). */
-export function useMonitoringData(): MonitoringData {
-  const { org, entry, overview } = useOverview();
+/** What the rows of the measured entities `overview` of `org` are built from, with the open drill-downs (module
+ *  comment); null before they are loaded. */
+export function useTreeData(org: string, overview: Entities | null): TreeData {
   const { app } = useAppEnv();
   const { state } = useOrgView(org);
   const ready = state !== null;
@@ -180,15 +177,13 @@ export function useMonitoringData(): MonitoringData {
     () => (tree === null ? null : { tree, workvms: overview!.workvms, opened, workgroups, titles, now }),
     [tree, overview, opened, workgroups, titles, now],
   );
-  return { org, entry, overview, tree, actions, input };
+  return { tree, actions, input };
 }
 
-/** The overview as the rows of the entries not assigned to a listed device or VM. */
-export function useMonitoringView(): MonitoringView {
-  const data = useMonitoringData();
-  const { input } = data;
-  const rows = useMemo(() => (input === null ? [] : unassignedRows(input)), [input]);
-  return { ...data, rows };
+/** The overview of the route's org, live, with what the rows are built from. */
+export function useMonitoringData(): MonitoringData {
+  const data = useOverview();
+  return { ...data, ...useTreeData(data.org, data.overview) };
 }
 
 /** The note of a failed read of the overview. */
@@ -223,42 +218,5 @@ export function OverviewNotes({ view }: { readonly view: MonitoringData }) {
         </p>
       )}
     </>
-  );
-}
-
-/** The rows of a page as the windowed list `monitoring.tree`, the loading line while no overview is known. */
-export function TreeList(props: { readonly view: MonitoringView; readonly testId: string; readonly empty: ReactNode }) {
-  const { t } = useI18n();
-  const { view } = props;
-  if (view.tree === null)
-    return view.entry.status === 'loading' ? (
-      <p className="text-gray-600" role="status" data-testid="monitoring.loading">
-        {t('monitoring.loading')}
-      </p>
-    ) : null;
-  return (
-    <TreeContext.Provider value={view.actions}>
-      <WindowedList
-        listId="monitoring.tree"
-        items={view.rows}
-        getKey={rowKey}
-        Row={TreeRowView}
-        same={sameRow}
-        newest="start"
-        size={TREE_SIZE}
-        page={TREE_PAGE}
-        maxRows={TREE_MAX_ROWS}
-        testId={props.testId}
-        testIds={{
-          newest: 'monitoring.tree.top',
-          status: 'monitoring.tree.status',
-        }}
-        newestLabel="monitoring.tree.top"
-        className="flex flex-col gap-4"
-        rowAttributes={treeRowAttributes}
-        rowHeight="lg"
-        empty={props.empty}
-      />
-    </TreeContext.Provider>
   );
 }

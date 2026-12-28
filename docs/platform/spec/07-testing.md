@@ -761,8 +761,9 @@ therefore of `make platform-web`/`make platform-ci` of every package.
   per kind costs at most twice the chat at 1 000 (time until usable, heap).
   `measure(page, info, id, …)` prints
   `KOR-35 <project> <id>: …` with every value and appends the measurement to `web/test-results/.volume/measured.jsonl`.
-- **Page budget** (`web/e2e/volume/page-budget.ts`, 06-web.md section 12.2a): every page in `HELD` is opened a second time inside the app from `/settings` (`/notifications` for a settings page) and must show its content within 100 ms (phone 400 ms), with every request of the visit within 50 ms at the hub (`Server-Timing`), both scaled by the slowdown.
-  A visit that reads nothing from the hub, or a request without `Server-Timing`, fails as well; each visit prints a `PAGE-BUDGET …` line.
+- **Page budget** (`web/e2e/volume/page-budget.ts`, 06-web.md section 12.2a): every page in `HELD` is opened a second time inside the app from `/settings` (`/notifications` for a settings page) and timed until it shows its content, with the hub time of every request of the visit (`Server-Timing`).
+  A time over its bound (100 ms, phone 400 ms, 50 ms at the hub) fails no test (ADR-3753): each visit prints a `PAGE-BUDGET …` line and the line `PAGE-TIME` with its times as measured, and the list of the page times ([page-times.csv](../measurements/page-times.csv), `scripts/page_times.py`) judges them at the bounds.
+  The test fails only when the content did not show, the visit read nothing from the hub or a request has no `Server-Timing`.
 - **Load independence** (ADR-086 §4): before the count, `measure` uses the list's window controls up to five times
   (earlier rows, next page), so a list that is not windowed exceeds the element bound; the time budgets are
   multiplied by the slowdown of the tab calibrated in the run (`web/e2e/volume/speed.ts`: a fixed piece of work timed
@@ -988,9 +989,13 @@ When the table is renewed (`python3 scripts/pytest_shard.py <table> <report>...`
 The next paragraph holds for a task in the working mode `coordinator` as well ([ADR-1478](../adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24); the code of its former start on push runs only while the switch `coordinator_light_on_push` is on.
 
 No CI before Review 1 ([ADR-902](../adr/902-no-ci-before-review-1.md)): no light check
-starts on an ordinary pull request before a Review 1 comment names its current head; the gate `ci after review 1`
-(`ci-after-review-1.yml`) then dispatches `platform-pr-check` and `platform-static` for that head, whatever the change touches (a draft
-only with the label `ci`, set before the comment; [ADR-1921](../adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)), and a dispatched job whose head moved fails in its first step.
+starts on an ordinary pull request before the Review 1 of its current head.
+The reviews of this repository are records, so on that record the hub itself (its job `prflow.dispatch`)
+then dispatches `platform-pr-check` and `platform-static` for that head, whatever the change touches, on a draft as well ([ADR-1921](../adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
+The gate `ci after review 1` (`ci-after-review-1.yml`) starts on a new Review 1 comment or by a dispatch with the pull request's number (`workflow_dispatch`).
+After either start its job itself checks that a defect-free Review 1 comment names the current head, and only then dispatches the same two workflows, on a draft only with the label `ci`.
+On a draft that label is set before the comment, since setting it later starts nothing on GitHub by itself; then only a dispatch of the gate starts them.
+A dispatched job whose head moved fails in its first step.
 Only
 the release pull requests and the pushes of `develop`, `staging` and `main` run them without it: a release pull request
 `develop` -> `staging` or `staging` -> `main` ([ADR-758](../adr/758-three-environments-each-follows-its-branch.md)) of
@@ -1019,10 +1024,8 @@ comments valid for the head and its light checks by hand (ADR-871, phase-3 adden
 Auto-merge (ADR-695) and every merge of the platform require the workflows and checks that `lifecycle` of
 `.github/pr-guard.json` names, `check` of `platform-pr-check` and `static` of `platform-static`; the release gate judges every job of the runs of both light workflows (ADR-1921).
 A required workflow or job without a run for the head is missing, and a skipped, cancelled or running one does not pass.
-The gate dispatches both for every ordinary pull request, and a release pull request takes both from the push run of its head on every commit.
-A draft gets no run of `platform-pr-check` until the gate dispatches it, which needs the label `ci` and
-then the defect-free Review 1 comment of its head, so its author marks it ready only after both (the flow: label `ci`,
-defect-free Review 1 comment, light checks, Ready).
+The hub dispatches both for every ordinary pull request, and a release pull request takes both from the push run of its head on every commit.
+A draft gets no run of `platform-pr-check` until the hub dispatches it, which needs the defect-free Review 1 record of its head and no label, so its author marks it ready only after both (the flow: defect-free Review 1 record, light checks, Ready).
 A light check that does run for a head and is not green keeps
 `agent/approval` red, since every check of the head must be green; the gate does not require that the light checks ran
 (ADR-871, follow-up 9).
@@ -1030,7 +1033,7 @@ A fork's pull request gets no CI from the gate, and no workflow approves a held 
 `tests/platform/test_ci_start_rule.py` enforces the rule for every workflow.
 
 The organization shares 20 concurrent GitHub-hosted jobs (Free plan) with its other repositories, so a pull request
-starts only the jobs that decide something about it: `platform-static`, which the gate dispatches for every ordinary pull request (a release pull request takes it from the push run of its head on every commit), and
+starts only the jobs that decide something about it: `platform-static`, which the hub dispatches for every ordinary pull request (a release pull request takes it from the push run of its head on every commit), and
 `platform-pr-check`, two parts on runners of their own and the required job `check` after them, which runs no test and is green only when every part is green.
 Its part `platform tests` runs the fast consistency tests of `tests/platform/light-consistency.json`, and its part `web checks and release build`, when the change touches what the release build reads, also the release build checks of the web client (`npm run build:check`, the check of `make platform-web-check`).
 For a feature PR that changes what they read, `platform-pr-check` runs the web consistency and UI tests and the static checks of the web client and E2E harness (`make platform-static-web`); for any other it runs only the Python checks of the E2E harness ([ADR-2546](../adr/2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md)).
@@ -1072,7 +1075,7 @@ tests of the changed packages and every test that uses a changed module) is stil
 pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-for-hours.md)).
 
 - Workflow: `platform-pr-check.yml`
-  - Trigger: dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this repository into `develop` (inputs `pr`, `head`; a moved head fails the first step, ADR-902); push to `develop`, `staging` or `main`, whose run of the head's commit is the release PR's (ADR-957); manual
+  - Trigger: dispatch by the hub on the Review 1 record of the head, or by the gate `ci after review 1` on its Review 1 comment, only for an open PR of this repository into `develop` (inputs `pr`, `head`; a moved head fails the first step, ADR-902); push to `develop`, `staging` or `main`, whose run of the head's commit is the release PR's (ADR-957); manual
   - Trigger: `merge_group` of the merge queue of `develop` (`branches: [develop]`) where its ruleset requires one, on the queue's branch `gh-readonly-queue/develop/...` that holds the merge result; the first step accepts no other branch ([ADR-1458](../adr/1458-a-merge-queue-checks-every-merge-into-develop.md))
   - Jobs: the parts run on runners of their own ([ADR-1998](../adr/1998-only-light-checks-run-automatically-on-a-push.md), amendment of 2026-12-24 on runners of their own).
     The `timeout-minutes: 10` of every job is a safety net against a hung job, not the budget; the default CI budget of 10 runner-minutes in total per event is held by the measured running time of all automatic jobs (`docs/ci-runner-budget.md`, held by `tests/platform/test_ci_budget.py`).
@@ -1095,7 +1098,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     `check` warns when the whole event passes 540 s of the 600 s of the budget: the jobs of its run, the run of `platform-static` for the same head and event, and the longest measured other automatic work of the event ([ADR-2775](../adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
     The parts `platform` and `web` keep the installed Python environment in a cache, which `platform` saves and `web` only reads, and `platform` also keeps mypy's cache, under the scope rule of [ADR-2775](../adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md).
 - Workflow: `platform-static.yml`
-  - Trigger: dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this repository into `develop`, whatever it changes (ADR-1921; inputs `pr`, `head`;
+  - Trigger: dispatch by the hub on the Review 1 record of the head, or by the gate `ci after review 1` on its Review 1 comment, only for an open PR of this repository into `develop`, whatever it changes (ADR-1921; inputs `pr`, `head`;
     a moved head fails the first step, ADR-902); push to `develop`, `staging` or `main` (no paths filter), whose run of the head's commit is the release PR's (ADR-957); manual
   - Trigger: `merge_group` of the merge queue of `develop` (`branches: [develop]`) where its ruleset requires one, on the queue's branch `gh-readonly-queue/develop/...`; the first step accepts no other branch ([ADR-1921](../adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), [ADR-1458](../adr/1458-a-merge-queue-checks-every-merge-into-develop.md))
   - Jobs: `static` runs its fail-closed head check and one shell step and ends within seconds, without checkout, setup or commit status ([ADR-2775](../adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).

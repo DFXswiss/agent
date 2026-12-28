@@ -23,6 +23,10 @@ NEXT: dict[str, str] = {
         "<url>` and its recovery code."
     ),
     "hub_unreachable": "Check the network connection and the hub address, then run the command again.",
+    "hub_timeout": (
+        "The hub was reached but did not answer in time: a defect of the hub, not of the network. Run a command that "
+        "only reads again. A command that writes may have taken effect: check that before you repeat it."
+    ),
     "hub_refused": "The hub refused the request or sent an answer that does not verify; see `hub_error`/`reason`.",
     "pairing_timeout": (
         "The pairing expired. Run the agent on the computer where the browser runs, or forward the port (for example "
@@ -333,6 +337,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "and go on with it, `agent-platform subscriptions transfer --org <org_id> --job <transfer_id>` - the hub "
         "answers `not_found` when it was never recorded, then start the transfer again."
     ),
+    ("hub_timeout", "transfer_unconfirmed"): (
+        "The hub did not answer the start of the transfer `transfer_id` in time, so it may or may not hold it: look it "
+        "up and go on with it, `agent-platform subscriptions transfer --org <org_id> --job <transfer_id>` - the hub "
+        "answers `not_found` when it was never recorded, then start the transfer again."
+    ),
     ("hub_refused", "transfer_unconfirmed"): (
         "The answer to the start of the transfer `transfer_id` did not verify, so the hub may or may not hold it: look "
         "it up and go on with it, `agent-platform subscriptions transfer --org <org_id> --job <transfer_id>` - the hub "
@@ -367,6 +376,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "This login takes no code from here: its user enters the code it shows at its address, and it ends by itself. "
         "Follow it with `agent-platform subscriptions login --request <request_id> --wait 120`."
     ),
+    ("invalid_argument", "email"): (
+        "The e-mail address is malformed, or it was given for the login of a ChatGPT subscription by hand, which names "
+        "its account itself: name a valid address, and for a ChatGPT subscription only for the automatic login. "
+        "Nothing was sent."
+    ),
     ("invalid_argument", "email_required"): (
         "No subscription is stored without its account's e-mail address, and nothing names it here: run the command "
         "again with `--email <address>`, the address the account signs in with. Nothing was sent."
@@ -386,6 +400,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "owner or an organization whose members see it. Run the command again with `--email "
         "<address>` where it has the option, or log the subscription in again; if it stays, update this tool. Nothing "
         "was stored."
+    ),
+    ("hub_refused", "renewal_running"): (
+        "A device renews the login of this subscription right now, and a change of its use would lose the new login. "
+        "Nothing was changed: run the command again in 15 minutes at the latest, or as soon as the renewal is done."
     ),
     ("hub_refused", "address_key_missing"): (
         "The current member key of the organization `org_id` is not here, or its log does not verify, so the "
@@ -423,13 +441,16 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "never `hosted`, the hosted orchestrator's."
     ),
     ("hub_refused", "first_program_full"): (
-        "The new owner already holds the most further Claude subscriptions; nothing was stored. Remove one "
-        "(`agent-platform subscriptions remove --id <subscription_id>`), then run the command again."
+        "The owner of the new subscription, you or the organization, already holds the most further Claude "
+        "subscriptions; nothing was stored. Remove one (`agent-platform subscriptions list` lists yours, "
+        "`agent-platform subscriptions org --org <org_id>` the organization's, `agent-platform subscriptions "
+        "remove --id <subscription_id>` removes it), then run the command again."
     ),
     ("hub_refused", "second_program_full"): (
-        "The organization already holds the most further ChatGPT subscriptions; nothing was stored. Remove one "
-        "(`agent-platform subscriptions org --org <org_id>` lists them, `agent-platform subscriptions "
-        "remove --id <subscription_id>`), then run the command again."
+        "The owner of the new subscription, you or the organization, already holds the most further ChatGPT "
+        "subscriptions; nothing was stored. Remove one (`agent-platform subscriptions list` lists yours, "
+        "`agent-platform subscriptions org --org <org_id>` the organization's, `agent-platform subscriptions "
+        "remove --id <subscription_id>` removes it), then run the command again."
     ),
     ("hub_refused", "program_exists"): (
         "The new owner already holds a ChatGPT subscription login, so nothing was moved. An organization "
@@ -443,9 +464,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "`agent-platform subscriptions org --org <org_id>` lists what the organization holds."
     ),
     ("hub_refused", "program_further_off"): (
-        "The hub does not take a login for this subscription: it was removed, or a further ChatGPT subscription is "
-        "not possible here yet (`org_program_subscriptions` is off, which the platform switches per "
-        "environment). Nothing was sent; `agent-platform subscriptions org --org <org_id>` lists the ones there are."
+        "The hub does not take a login for this subscription: it was removed, or it is a further ChatGPT "
+        "subscription of an organization, which is not possible here yet (`org_program_subscriptions` is off, which "
+        "the platform switches per environment). Nothing was sent; `agent-platform subscriptions list` lists yours, "
+        "`agent-platform subscriptions org --org <org_id>` the organization's."
     ),
     ("hub_refused", "program_device_outdated"): (
         "The device's runner keeps only one ChatGPT subscription per owner, so nothing was sent "
@@ -1478,6 +1500,13 @@ class PlatformError(Exception):
             # follow-up never resolves to another organization of the caller (ADR-418 as amended, `for_org`)
             step = step.replace("<org_id>", org)
         return {"ok": False, "error": self.code, "next": step, **self.fields}
+
+
+def unanswered(error: PlatformError) -> bool:
+    """Whether the tool got no answer of the hub: no connection (`hub_unreachable`) or none in time (`hub_timeout`,
+    `agent_platform.hub.no_answer`). Every place that retries, waits or keeps something after a lost answer asks this,
+    so that the two codes differ only in what they tell the user."""
+    return error.code in ("hub_unreachable", "hub_timeout")
 
 
 @contextmanager

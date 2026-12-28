@@ -9,6 +9,7 @@ import { type actor, TS } from '../log/world';
 import { sealed } from '../github/identity-hub';
 import { account, asked, assertListPair, SUMMARY, variant } from '../subscriptions/answer';
 import { type AddressedWrite, checkAddresses, type OwnerAddress } from './address-rule';
+import { firstOf } from './first-rows';
 import { credWorld, type CredWorld } from './world';
 
 export const A = '0190f000-0000-7000-8000-0000000000c1';
@@ -55,17 +56,27 @@ export class SubHub {
   readonly heldGet = new Map<string, Promise<unknown>>();
   failPut: HubError[] = [];
   failDelete: HubError | null = null;
+  /** Runs once before the next write or removal by ID (another writer meanwhile). */
+  meanwhile: (() => Promise<void>) | null = null;
+  /** A hub that knows no removal of one state alone: it refuses the query (03-api.md section 1). */
+  older = false;
 
   constructor(readonly t: CredWorld) {
     const fallback = t.client.request.bind(t.client);
     t.client.request = async (method: string, target: string, options: { body?: unknown } = {}) => {
-      const match = /^\/v1\/subscriptions\/([^/]+)$/.exec(target);
+      const match = /^\/v1\/subscriptions\/([^/?]+)(?:\?(.*))?$/.exec(target);
       if (match === null) return fallback(method, target, options);
       const id = decodeURIComponent(match[1]!);
       if (method === 'GET') await this.heldGet.get(id);
+      else {
+        const { meanwhile } = this;
+        this.meanwhile = null;
+        await meanwhile?.();
+      }
+      if (match[2] !== undefined) this.checkSeen(id, new URLSearchParams(match[2]));
       return this.handle(method, id, options.body as Record<string, unknown>);
     };
-    t.client.on('GET /v1/me/subscriptions', () => this.list());
+    t.client.on('GET /v1/me/subscriptions', (_body, target) => firstOf(this.list(), target, 'total'));
     // the figures of "My subscriptions" as the hub builds them from the same rows (the figures themselves are the
     // subject of tests/ui/subscriptions.test.tsx), checked with the list beside them, so this hub serves no pair that
     // `assertListPair` refuses
@@ -133,6 +144,16 @@ export class SubHub {
     return asked(at, asking, variant(at, subs));
   }
 
+  /** The removal of the record in the state the caller opened alone (`version`, `sig`). */
+  private checkSeen(id: string, query: URLSearchParams): void {
+    if (this.older) throw new HubError('request_invalid', 400);
+    const row = this.rows.get(id);
+    if (row === undefined) return;
+    const seen = [query.get('version'), query.get('sig')];
+    if (seen[0] !== String(row.version) || seen[1] !== (row.record as Sealed).sig)
+      throw new HubError('version_conflict', 409, { expected: row.version });
+  }
+
   handle(method: string, id: string, body: Record<string, unknown>) {
     const row = this.rows.get(id);
     if (method === 'DELETE') {
@@ -160,7 +181,9 @@ export class SubHub {
     );
     const address = sent.address ?? row?.address ?? null;
     const version = header.version as number;
-    this.rows.set(id, { primary: false, record: body.record, version, reading: null, address, uses: use });
+    // whatever it was before, a record written with its use is one like any other (ADR-1882, 2026-12-28)
+    const kept = row?.kind !== undefined && { kind: row.kind };
+    this.rows.set(id, { primary: false, record: body.record, version, reading: null, address, uses: use, ...kept });
     return { version: header.version };
   }
 

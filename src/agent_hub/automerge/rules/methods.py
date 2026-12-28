@@ -17,12 +17,19 @@ GitHub names the settings in `GET /repos/{r}` only to a token that may write con
 one (`dfx_app.json`, `pulls.read`). Where no rule of the base names the methods either, nothing did, so every finished
 pull request of such a repository waited for ever with the reason `merge_method` (2026-12-27: DFXswiss/packages#423,
 DFXswiss/backend#7243). The hub then asks GraphQL for the same three settings (`hidden`, `SETTINGS_QUERY`, `settings`).
+
+A private repository of an organization on GitHub Free can have no rule at all: GitHub answers the request for the
+rules of its base with `403` and `NO_RULES`. That is the answer "no rule" (`without_rules`), not one that did not read,
+so the settings of the repository alone decide. Taken for unread, it left no method, and the hub never merged there
+(seen on 2026-12-28).
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
+
+from agent_hub.pulls.github_app import GitHubAppError
 
 METHODS = ("merge", "squash", "rebase")
 """GitHub's merge methods in the order of `github.merge`'s former device writer (retired by ADR-1905)."""
@@ -40,6 +47,14 @@ SETTINGS_QUERY = """query MergeSettings($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) { mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed }
 }"""
 """The settings GitHub hides from a read token in REST (module docstring)."""
+NO_RULES = "Upgrade to GitHub Pro"
+"""How GitHub's message begins for a repository whose plan knows no rules of a branch (module docstring)."""
+
+
+def without_rules(error: GitHubAppError) -> bool:
+    """Whether GitHub refused the rules of a base because the repository can have none (module docstring); any other
+    refusal, a missing permission too, says nothing about them."""
+    return error.status == 403 and error.message is not None and error.message.startswith(NO_RULES)
 
 
 def hidden(repository: object) -> bool:

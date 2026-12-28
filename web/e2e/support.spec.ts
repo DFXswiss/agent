@@ -72,12 +72,11 @@ test('a workgroup released to support: nothing before, read, write, the organiza
   expect(await statusOf(samUser, 'GET', `/v1/tasks/${task}`)).toBe(404);
   expect(await statusOf(samUser, 'GET', `/v1/orgs/${ada.org}/log`)).toBe(404);
   // the area lists the releases of every organization of the hub, also those of the suite's other workers and of a test
-  // that ended before its revocation: this workgroup is not among them once the list is read
+  // that ended before its revocation: this workgroup is not among them once the area shows its list, empty or not
   const release = samPage.locator(`[data-testid="support.release"][data-wg="${wg}"]`);
-  const listed = samPage.waitForResponse((response) => new URL(response.url()).pathname === '/v1/support/releases');
   await visit(samPage, '/support');
-  expect((await listed).status()).toBe(200);
-  await expect(samPage.getByTestId('support.area.loading')).toHaveCount(0);
+  const listed = samPage.getByTestId('support.area.empty').or(samPage.getByTestId('support.release'));
+  await expect(listed.first()).toBeVisible();
   await expect(release).toHaveCount(0);
 
   // Ada releases the workgroup for reading, after the dialog
@@ -149,8 +148,8 @@ test('a workgroup released to support: nothing before, read, write, the organiza
   await expect(supportRead.first().getByTestId('audit.row.actor')).toHaveText(
     new RegExp(`^Support ${SUPPORT_NAME} #[A-Z2-7]{4}$`),
   );
-  // The job `support.tell_access` writes the notification of a first access up to 5 s after it (ADR-096 section 5), and
-  // the page reads its list once: it opens when the row is there.
+  // The job `support.tell_access` writes the notification of a first access in one of its next passes, every 5 s
+  // (ADR-096 section 5), and the page may read its list before that: it opens when the row is there.
   await expect
     .poll(
       async () => {

@@ -88,7 +88,7 @@ import psycopg
 
 from agent_hub import personwaits
 from agent_hub.autofix import store as autofix
-from agent_hub.automerge import hubfacts, reads
+from agent_hub.automerge import check_details, hubfacts, ignores, reads
 from agent_hub.automerge.rules import checks
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.ids import uuid7
@@ -1181,6 +1181,7 @@ def _facts_of(
         mergeable=merge,
         ci=ci,
         rows_open=kept is not None and kept.get(checks.LIGHT_ALONE) is not None,
+        refused=ignores.refused(((kept or {}).get(check_details.KEY) or {}).get(ignores.KEY)),
         review1=reviews.get(1),
         review2=reviews.get(2),
         turn_ended=turn_ended,

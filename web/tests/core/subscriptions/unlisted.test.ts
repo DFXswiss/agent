@@ -91,6 +91,9 @@ describe('the login of a subscription no list holds', () => {
     });
     expect(await unlistedLogin(w.t.context, P1)).toEqual(second(P1, null, { plain: true }));
     expect(await unlistedLogin(w.t.context, P2)).toEqual(second(P2, 'Second'));
+    // with an own mailbox the primary one is named by its ID too, so no device loses the mailbox
+    await w.put(P1, programBody({ mailbox: MAILBOX }), { program: true, primary: true });
+    expect(await unlistedLogin(w.t.context, P1)).toEqual(second(P1, null, { mode: 'automatic', ownMailbox: true }));
     await w.put(P1, programBody(), { program: true, primary: true, key: Secret.random() });
     expect(await unlistedLogin(w.t.context, P1)).toEqual(second(P1, null));
   });

@@ -501,7 +501,7 @@ describe('changes', () => {
     expect(await setSubscriptionUse(t.context, A, shared, pool)).toEqual(pool);
     expect((await hub.opened(A)).use).toEqual(pool);
     expect(await setSubscriptionUse(t.context, A, pool, null)).toEqual(NOBODY);
-    expect('use' in (await hub.opened(A))).toBe(false);
+    expect((await hub.opened(A)).use).toEqual(NOBODY);
     // logged out it keeps what its owner set: the name and whom it serves
     const use = { pool: false, orgs: [t.org] };
     await setSubscriptionUse(t.context, A, NOBODY, use);
@@ -510,6 +510,22 @@ describe('changes', () => {
     expect(hub.puts.at(-1)!.body.use).toEqual(use);
     const kinds = hub.puts.map((put) => (put.body.record as Sealed).header as Record<string, unknown>);
     expect(new Set(kinds.map((header) => header.kind))).toEqual(new Set([kind]));
+  });
+
+  it.each(KINDS)('of a $kind take a use as well when they serve the own sessions', async (one) => {
+    const { t, hub } = await world();
+    const { kind } = one;
+    await hub.add(A, one.login({ name: 'First' }), { kind, primary: true });
+    const login = await hub.opened(A);
+    const use = { pool: false, orgs: [t.org] };
+    expect(await setSubscriptionUse(t.context, A, NOBODY, use)).toEqual(use);
+    // by its ID with the use, whatever the program: the hub ends the mark
+    expect(hub.puts).toHaveLength(1);
+    expect(hub.puts[0]).toMatchObject({ id: A, body: { expected_version: 1, use } });
+    expect(hub.puts[0]!.body.addresses).toHaveLength(1);
+    expect(await hub.opened(A)).toEqual({ ...login, use });
+    await labelSubscription(t.context, A, { name: 'Team' });
+    expect((await hub.opened(A)).name).toBe('Team');
   });
 
   it("seals no change the contract of the record's program refuses", async () => {

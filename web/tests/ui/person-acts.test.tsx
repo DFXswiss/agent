@@ -34,7 +34,12 @@ const SECOND = '0190f000-0000-7000-8000-0000000000f2';
 
 async function shown(
   answer: unknown | (() => unknown),
-  { orgs = 1, locale = 'en' as 'en' | 'de', onPlaces = undefined as ((places: unknown) => void) | undefined } = {},
+  {
+    orgs = 1,
+    unopened = false,
+    locale = 'en' as 'en' | 'de',
+    onPlaces = undefined as ((places: unknown) => void) | undefined,
+  } = {},
 ) {
   const t = await taskWorld();
   const ids = [t.org, SECOND].slice(0, orgs);
@@ -44,6 +49,8 @@ async function shown(
       profile: { orgs: ids.map((org) => ({ org_id: org, role: 'admin', private: false, default_wg: t.wg })) },
     })),
   );
+  // a connection whose record does not open here
+  if (unopened) t.client.on('GET /v1/me/credentials/github', () => ({ record: null }));
   t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
   t.client.on(`GET ${actsRoute(t)}`, typeof answer === 'function' ? (answer as () => unknown) : () => answer);
   mount(t, [{ path: '/', element: <PersonActs pull={PULL} {...(onPlaces && { onPlaces })} /> }], '/', locale);
@@ -86,7 +93,7 @@ describe('the section', () => {
     expect(screen.queryByTestId('acts.offered')).toBeNull();
     cleanup();
     const unread = right({ role: null, read_at: null, reason: 'right_unread' });
-    await shown(actsPage({ right: unread, acts: [{ ...conflict, refusal: 'right_unread' }] }));
+    await shown(actsPage({ right: unread, acts: [{ ...conflict, refusal: 'right_unread' }] }), { unopened: true });
     expect(await screen.findByTestId('acts.right')).toHaveTextContent('up to two minutes');
     expect(screen.queryByTestId('acts.held.merge')).toBeNull();
   });
@@ -156,6 +163,13 @@ describe('the section', () => {
     page();
     expect(await screen.findByTestId('acts.offered')).toBeVisible();
     expect(t.client.of('PUT /v1/me/github-account')).toHaveLength(1);
+    cleanup();
+    // opened anew, it names the account again: the person may have connected another one since
+    const before = reads(t);
+    page();
+    await waitFor(() => expect(t.client.of('PUT /v1/me/github-account')).toHaveLength(2));
+    await act(async () => undefined);
+    expect(reads(t)).toBe(before + 1);
     cleanup();
     t.client.on(`GET ${actsRoute(t)}`, () => new Promise((resolve) => (late = resolve)));
     page();
@@ -232,6 +246,26 @@ describe('an act', () => {
     expect(reads(t)).toBe(settled);
   });
 
+  it('names the account that writes, and is refused when another one took its place', async () => {
+    const t = await shown(actsPage());
+    await withExecutor(t);
+    t.client.on(`POST ${actsRoute(t)}`, () => {
+      throw new HubError('conflict', 409, { reason: 'account_changed' });
+    });
+    fireEvent.click(await screen.findByTestId('acts.do.close'));
+    // the number alone while the person's own record is not open here, its login once it is
+    expect(screen.getByTestId('acts.account')).toHaveTextContent('The GitHub account 42 writes this.');
+    fireEvent.click(screen.getByTestId('acts.dialog.cancel'));
+    await connectAccount(t);
+    fireEvent.click(screen.getByTestId('acts.do.close'));
+    await waitFor(() =>
+      expect(screen.getByTestId('acts.account')).toHaveTextContent('The GitHub account octo-cat writes this.'),
+    );
+    fireEvent.click(screen.getByTestId('acts.dialog.confirm'));
+    expect(await screen.findByTestId('acts.dialog.error')).toHaveTextContent('Another GitHub account of yours');
+    expect(orders(t)[0]).toMatchObject({ act: 'close', account_id: 42 });
+  });
+
   it('shows the present conditions when more is open, and asks again', async () => {
     const t = await shown(actsPage());
     await withExecutor(t);
@@ -273,6 +307,22 @@ describe('an act', () => {
     await refused('Another reason (something_new)');
     refuse('rate_limited', 429);
     await refused('Too many attempts');
+  });
+
+  it('says before the confirmation what GitHub does not promise', async () => {
+    const offer = (act: string, conditions: string[] = []) => ({ act, refusal: null, conditions });
+    const acts = [offer('merge', ['draft']), offer('ready'), offer('approve'), offer('close')];
+    await shown(actsPage({ draft: true, acts }));
+    const said = async (name: string) => {
+      fireEvent.click(await screen.findByTestId(`acts.do.${name}`));
+      const text = screen.queryByTestId('acts.dialog.limit')?.textContent ?? null;
+      fireEvent.click(screen.getByTestId('acts.dialog.cancel'));
+      return text;
+    };
+    expect(await said('merge')).toBe(en['limit.draft']);
+    expect(await said('ready')).toBe(en['limit.head']);
+    expect(await said('close')).toBe(en['limit.head']);
+    expect(await said('approve')).toBeNull();
   });
 
   it('merges into main and staging with a merge commit by default', async () => {

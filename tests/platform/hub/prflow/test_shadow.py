@@ -1209,6 +1209,36 @@ def test_a_head_with_more_intents_than_the_limit_keeps_its_newest(
     assert (done.last_transition, done.transitions) == ("draft_hold", 1)
 
 
+def test_a_start_that_left_the_window_is_never_planned_under_its_old_key(
+    owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3801: a head whose start ends `stale` again and again. Red before: once the first start was older
+    than the newest `KEYS_LIMIT` intents, its key was planned again, which the unique key refuses for ever."""
+    repo = _repo(owner)
+    _pull(owner, repo, 7)
+    monkeypatch.setattr(store, "KEYS_LIMIT", 3)
+    pull = store.read_pull(owner, repo, 7)
+    assert pull is not None
+    assessment = Assessment(HEAD, "clean", "missing", "missing", ready_allowed=False, merge_allowed=False)
+    keys = []
+    for number in range(6):
+        at = FIXED + timedelta(hours=number)
+        done = store.read_done(owner, pull, at, records=True)
+        intent = plan.record_dispatch(pull.view, CHAINS[REPO], HEAD, assessment, now=at, light_seen=False, done=done)
+        assert intent is not None, number
+        assert intent.detail.get(plan.TRY) == (str(number) if number else None)
+        assert store.record_new(owner, pull, [intent], at) == [intent], number
+        owner.execute(
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, 'stale', %s)",
+            (uuid7(), ORG, intent.key, at),
+        )
+        for other in range(3):  # what else the hub records for the head
+            status = Intent("status", f"{number}{other}".zfill(64), HEAD, {"description": str(other)})
+            store.record_new(owner, pull, [status], at + timedelta(minutes=1 + other))
+        keys.append(intent.key)
+    assert len(set(keys)) == 6
+
+
 def test_the_writer_may_only_read_and_insert(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]) -> None:
     repo = _repo(owner)
     owner.execute(
