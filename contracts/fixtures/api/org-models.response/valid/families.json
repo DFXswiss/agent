@@ -55,7 +55,12 @@
       "retires": null,
       "context_window": 400000,
       "max_output": null,
-      "price_per_mtok": null,
+      "price_per_mtok": {
+        "input": 1.75,
+        "output": 14.0,
+        "cache_read": 0.175,
+        "cache_write": 1.75
+      },
       "available": false,
       "state": "no_access",
       "until": null,

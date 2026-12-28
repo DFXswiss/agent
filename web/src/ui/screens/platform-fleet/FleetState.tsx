@@ -4,10 +4,12 @@
 //
 // - the state (`StateOf`): exactly one label in words from the hub's `status.state` - online, restricted, paused or
 //   offline -, never a second label beside it; what made it so (paused by an operator, the runner below the minimum
-//   version, its starts failing with their count, window and what they mean for the placement, a device state other
-//   than active named as waiting for certification or decertified, the capacity with what is short in the words of the
-//   devices pages' capacity badge, not reachable) and since when are the hint of the label (its title, read by a screen
-//   reader after it) and the words of the page of one device (`StateReasons`);
+//   version, a device state other than active named as waiting for certification or decertified, the capacity with
+//   what is short in the words of the devices pages' capacity badge, not reachable) and since when are the hint of the
+//   label (its title, read by a screen reader after it) and the words of the page of one device (`StateReasons`);
+// - the starts that did not come up (`StartsInfo`, `StartsText`): a detail of the scheduling, never a reason of the
+//   state (08-monitoring.md section 1.2), so they stand apart from it, in the row's active work and on the page of one
+//   device;
 // - the load (`LoadOf`): the hub's `load_use` as one percentage with one bar, the resource that binds in its hint,
 //   greyed as the last report while the measurement is not current or the device is offline (as the host values are).
 //
@@ -18,9 +20,10 @@ import type { ReactNode } from 'react';
 import { logTime } from '../../../core/calm/time';
 import { localTimeZone } from '../../../core/i18n';
 import { freshness } from '../../../core/monitoring/overview';
-import { startFailing } from '../../../core/org/start-failures';
+import type { DeviceStartFailures } from '../../../core/org/start-failures';
 import type { FleetDevice } from '../../../core/platform/fleet';
 import type { DeviceState, DeviceStatus, LoadUse, StateReason } from '../../../core/platform/fleet-status';
+import { Info } from '../../calm/Info';
 import { Meter } from '../../calm/Meter';
 import { StateLabel } from '../../calm/StateLabel';
 import type { Tone } from '../../calm/tone';
@@ -37,21 +40,20 @@ export const STATE_TONE: Readonly<Record<DeviceState, Tone>> = {
 };
 
 /** The reasons the page says in words (`platform-fleet.reason.<code>`, the codes of `$defs/status_reason` of
- *  contracts/api/platform-fleet.response.json); any other, of a newer hub, reads "another reason". */
+ *  contracts/api/platform-fleet.response.json); any other - of a newer hub, or `start_failures` of a hub before
+ *  FLEET-STATE-STARTS - reads "another reason". */
 export const REASONS: readonly string[] = [
   'offline',
   'paused',
   'capacity_low',
   'below_minimum_version',
-  'start_failures',
   'not_active',
   'not_reachable',
 ];
 
 /** The fields of a device the hub serves that tell what lies behind a reason (`useReasonTexts`): what it found short on
- *  the host (`capacity_reasons`, CAPACITY-STATE) with its capacity figures, its start failures in the hub's window
- *  (`start_failures`, rule E-78 point 6) and its device state (`state`). */
-export type ReasonsOf = Pick<FleetDevice, 'capacity' | 'capacity_reasons' | 'start_failures' | 'state'>;
+ *  the host (`capacity_reasons`, CAPACITY-STATE) with its capacity figures and its device state (`state`). */
+export type ReasonsOf = Pick<FleetDevice, 'capacity' | 'capacity_reasons' | 'state'>;
 
 /** The device states other than `active` the page names in words (`platform-fleet.state.<state>`); any other reads
  *  "another state", never its code. */
@@ -63,9 +65,6 @@ const DEVICE_STATES: readonly string[] = ['pending_certification', 'decertified'
  *  - `capacity_low` names what is short in the words of the capacity badge of the devices pages (`useCapacityText`: the
  *    memory of the host, all memory for VMs promised, the VMs queued with their number, free memory not reported),
  *    else its plain words;
- *  - `start_failures` names the failed starts, the window they were counted in and what that means for the placement,
- *    in the words of the devices pages' "Starts failing" (`device-card.start-failing.detail`), while the hub takes the
- *    device out of the placement for them;
  *  - `not_active` names the device state: waiting for certification apart from decertified (the words of the device
  *    state of the page before the one state). */
 export function useReasonTexts(): (reasons: readonly StateReason[], device?: ReasonsOf) => string[] {
@@ -77,12 +76,6 @@ export function useReasonTexts(): (reasons: readonly StateReason[], device?: Rea
       return capacityText(device.capacity, device.capacity_reasons, 'platform-fleet.reason.capacity_low');
     }
     const plain = t(`platform-fleet.reason.${code}`);
-    if (code === 'start_failures') {
-      const failing = startFailing(device.start_failures);
-      if (failing === null) return null;
-      const minutes = String(Math.round(failing.window_seconds / 60));
-      return detail(plain, t('device-card.start-failing.detail', { count: String(failing.count), minutes }));
-    }
     if (code === 'not_active') {
       const state = DEVICE_STATES.includes(device.state) ? device.state : 'other';
       return detail(plain, t(`platform-fleet.state.${state}`));
@@ -174,6 +167,49 @@ export function StateReasons({
         </li>
       ))}
     </ul>
+  );
+}
+
+/** The words of the starts that did not come up on a device in the hub's window (`start_failures`, rule E-78 point 6):
+ *  their count, the window and what they mean for new work - new sessions go elsewhere while the hub takes the device
+ *  out of the placement (`failing`), else it keeps getting them below the threshold -, or that there were none. Neutral
+ *  words: the hub also counts starts without a model access because of the device (`agent_hub.scheduler.health`), so
+ *  they never say that its VMs fail. Never a reason of the state and never "needs attention" (08-monitoring.md section
+ *  1.2). */
+export function useStartsText(): (starts: DeviceStartFailures) => string {
+  const { t } = useI18n();
+  return (starts) => {
+    const minutes = String(Math.round(starts.window_seconds / 60));
+    const values = { count: String(starts.count), minutes, threshold: String(starts.threshold) };
+    if (starts.count === 0) return t('platform-fleet.starts.none', values);
+    if (starts.failing) {
+      return starts.count === 1
+        ? t('platform-fleet.starts.failing.one', values)
+        : t('platform-fleet.starts.failing.many', values);
+    }
+    return starts.count === 1
+      ? t('platform-fleet.starts.counted.one', values)
+      : t('platform-fleet.starts.counted.many', values);
+  };
+}
+
+/** The starts that did not come up as the info of a device's row, beside its active work: only while the hub counted
+ *  any in its window; nothing from an older hub or without one. */
+export function StartsInfo({ starts }: { readonly starts: DeviceStartFailures | null | undefined }) {
+  const { t } = useI18n();
+  const text = useStartsText();
+  if (starts == null || starts.count === 0) return null;
+  return (
+    // above the row's link, which covers the row (`ROW_HIT`), as the row menu is
+    <span
+      className="relative z-[1] inline-flex"
+      data-testid="platform-fleet.device.starts"
+      data-failing={String(starts.failing)}
+    >
+      <Info topic={t('platform-fleet.starts.title')} testId="platform-fleet.device.starts.info">
+        {text(starts)}
+      </Info>
+    </span>
   );
 }
 

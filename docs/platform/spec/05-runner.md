@@ -3685,6 +3685,7 @@ For a stream the end is its last `message_delta`, and its `message_stop` has to 
 An error answer uses none, and neither does the route that counts tokens (`/v1/messages/count_tokens`).
 A grant ends once the hub no longer lists its attempt, and 90 minutes after its issue in any case.
 Every 2 seconds the executor writes the new usage of its runs as outbox items `run_usage`.
+The list price is taken for each request at its end, before the requests of an item are summed (§10.4); an item that could not be written keeps the summed price for the next try.
 Before it serves a grant it books the whole limit as used in its store (`run_grant.used_tokens`), so no request waits for a write.
 When it stops in order it refuses new requests of runs (`429`), writes the usage and puts the real count in the place of the booking for each run without a request under way.
 After a crash, or for a request that still ran, the limit stays used up (`403`).
@@ -3870,6 +3871,9 @@ Otherwise the runner provisions the direct form:
   `gateway.Gateway._usage`), the direct path journals one per request from the Responses answer
   (`agent_guest.responses_usage`): `input_tokens` without the cached part, `cache_read_tokens`, `output_tokens`,
   `thinking_tokens` (reasoning), `status`, `refusal`, `retry_after`.
+  Whether the answer is an event stream or JSON is read from the answer itself, never from its `Content-Type`: the provider's endpoint for a subscription login streams without naming one.
+  The program then gets `text/event-stream` for an answered request, the form it asked for.
+  An answered request whose usage the gateway could not read counts with zero tokens and leaves a line on the guest API's error output.
   An answer the direct path gives itself - `400 model_not_allowed`, `403 turn_unconfirmed`, `429 budget_exceeded`,
   `502 unavailable` for a provider it could not reach - is journaled with `gateway_refusal: true`
   (`relay_gateway._own_refusal`), as the first program's gateway marks every answer it gives itself
@@ -3928,6 +3932,7 @@ Otherwise the runner provisions the direct form:
   The organization's primary record stays in `runner.credential_cache`; every further one is kept by its ID in `runner.subscription_cache` (`credentials.program_records`).
   An order opens exactly the record it names, else `unreadable`, and a deleted record is withdrawn from the sessions that hold exactly it.
   `program.login` for an organization takes `subscription_id`, `name` and `note`; without `subscription_id` it writes the primary record.
+  A login over a stored primary record, a person's too (PR-3381), keeps its `name`, `note` and `use`, and for the same account its `email`; a record the device cannot open is replaced.
   Towards a hub with `subscriptions.api >= 9` the device lists the organization's records on its change notice, and the elected device renews each further one with `PUT /v1/device/subscriptions/{id}` (its pending renewal in `runner.program_renewal`, one row per record) and reports per record ID what it needs (`quota.need` with `unavailable`, no quota reading; §10.6a).
   The hub keeps one change notice for all of them, which the list and the read of the primary record both clear.
   So the device reads the list first and the primary record only once the list was read; a list that failed, or a hub whose level the device does not know yet, leaves the notice to the next reconcile (`program_records.reread`).
@@ -3987,6 +3992,8 @@ For `platform`: `ANTHROPIC_MODEL`,
 Per request (journal `usage` → outbox `usage` delta): tokens from the stream; cost: OpenRouter `usage.cost`
 (`cost_basis:provider`); API key: catalog list price × tokens (`list_price`); subscription: list price as
 equivalent (`subscription_equivalent`).
+This holds alike for the first and the second agent program; a model the catalog names no price for costs 0.
+A model with `long_context_price` is priced by it as a whole for each request whose input (`input + cache_read + cache_write`) is above its `above_input_tokens`.
 Claude Code's own cost fields are never used (Spike C).
 Context:
 `input + cache_read + cache_write` of the latest request ÷ catalog `context_window`.
@@ -4008,6 +4015,8 @@ platform budget counts the pending cost (§10.2), every pending item besides the
 ### 10.5 Model catalog (`model-catalog.json`, schema `contracts/model-catalog.json`)
 
 `{"version":1,"access":{"platform":{"default":"deepseek/deepseek-v4.1-flash-1017","allowed":[…],"providers_allowed":[…]},"api_key":{"default":null,"allowed":[…]},"subscription":{"default":null,"allowed":[…]}},"models":{"<id>":{"context_window":…,"max_output":…,"price_per_mtok":{"input","output","cache_read","cache_write"}}}}`.
+A model entry may also carry `long_context_price` (`above_input_tokens` and the four prices, §10.4).
+An entry under `models` opens no access: the second program's models are listed there with their prices only, and no access allows them (`decisions/CTR-02.md` decision 31a).
 
 ### 10.6 Quotas
 
@@ -4055,6 +4064,10 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   of writing it (§10.6b).
   Setup-token
   records are never renewed.
+  A person's own login of the first program (the primary record) that holds a refresh token is renewed by the same steps, towards a hub with `subscriptions.primary_renewal`: written with `PUT /v1/device/credentials/{owner}/claude_subscription` and `renewal: true`, its row in `runner.credential_renewal` (`quota/subscription.py`).
+  Only a central executor (`central.role.acting`) renews it; an ordinary runner reports it at its first `401`, and only writes a renewal it stored before.
+  Towards an older hub it is not renewed.
+  When another record took its place while a renewal waits, also one with a lower version, the row goes only once the owner's list no longer names the old record; the new one is then cached, measured and renewed.
   Neither request nor answer is logged.
   The provider revokes the former access token with
   the exchange (HOT-26, ADR-092 §5): right after the row is stored and before the write, the new token becomes the
@@ -4210,15 +4223,24 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 
 The records of the second agent program are judged by the same rule, a person's and an organization's alike (`quota/program_renewal.py`, ADR-1882, section "Built: the need of every login").
 The device that renews them reports by record ID towards a hub with `subscriptions.api >= 9`: `quota {owner_id, subscription_id, unavailable: true, fetched_at, need?}` without `family`, an item of its own beside the reading, which carries no `need`.
-Every settled reading of the usage endpoint counts at once (`ProgramRenewer.usage_settled`): a `401` names the need, windows withdraw it, and a `403` does neither.
+Every settled reading of the usage endpoint counts at once (`ProgramRenewer.usage_settled`): a `401` names the need, windows withdraw it, and a `403` names none.
 After a `401` the login is renewed once before the refusal counts, and the renewed login is read at the next tick.
-A further record of the first program is handled the same way.
-Only an answer `400` or `401` of the token endpoint, or a `401` of the usage endpoint for the renewed login, settles that the login is refused; it is not renewed again before the next reading, 24 h later.
+Every record of the first program is handled the same way, a person's own one and the further ones.
+Only a central executor renews a person's own login of the first program; an ordinary runner reports it at its first `401`.
+Every other login is renewed by the device the hub names for the owner, an ordinary runner until a central executor measures (ADR-538 step P2).
+Only an answer `400` or `401` of the token endpoint, or a `401` of the usage endpoint for the renewed login, settles that the login is refused; it is not renewed again because of a `401` before the regular reading 24 h later.
+A login whose access token ends earlier is still renewed 1800 s before that end.
+All of this belongs to one version of the record and stays through a restart (`runner.login_refusal`, `quota/refusals.py`): another login that takes its place gets its own renewal, also within the wait after a refused one, and a renewal the hub takes late stays the one renewal of its `401`, also when the login it replaces is read once more meanwhile.
+A renewal that was given up, or that a central executor ended other than `written`, leaves no such mark.
+One rule for a `403`, for both programs and also after a restart: it keeps the need of a `401` for the same version, and it withdraws the need of another version.
 A renewal that failed for any other reason (a network error, a timeout, `429`, `5xx`, any other answer, a hub that is not reached, a newer login that won) reports nothing, and what was reported before stays (`renewal.Outcome`).
 The login is then read and renewed again after 30, 60, 120 and 240 s, and after that with every round of 900 s, never only after 24 h.
+Those early tries come once until a reading settles, so a longer outage starts no second sequence.
+A `403` alone starts no login of the platform itself (§11.7), also where a mailbox exists.
 The metric counts that time as well, from the first `401` on (`renewal_failed`, blocker `none`), until a reading settles.
 A record that does not open in a read (its key is missing) withdraws nothing.
 Where the device reads the quota, only a settled reading of the current version withdraws a need, so neither a restart nor a new login the endpoint refuses as well ends it.
+Towards a hub with `subscriptions.api` 8 or 9 that is the primary record of the second program alone.
 
 ### 10.7 Fallback, exhaustion and waits (ADR-081 sections 1–5)
 

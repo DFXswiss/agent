@@ -9,7 +9,6 @@ import os
 import random
 import subprocess
 import sys
-from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -18,6 +17,7 @@ import pytest
 
 from agent_hub.pulls import own_change, review_carry
 from tests.platform.conftest import REPO_ROOT
+from tests.platform.hub.pulls.markdown_merges import MERGES
 
 SCRIPT = REPO_ROOT / "scripts" / "review_carry_proof.py"
 LIST, SPEC = "docs/platform/test-results.csv", "docs/platform/spec/03-api.md"
@@ -234,24 +234,81 @@ def test_a_conflict_of_one_merge_excuses_no_edit_in_another_one(clone: Clone) ->
     assert clone.judge(clone.merge({"code.py": MERGED["code.py"]}, onto=edited))[1]["files"] == ["code.py"]
 
 
-def test_a_file_is_in_conflict_where_git_says_so(tmp_path: Path) -> None:
-    """Random edits of both sides of a text: `conflicted` never claims a conflict Git does not have."""
-    rng, found = random.Random(3560), Counter[tuple[bool, bool]]()
-    for _ in range(150):
-        old = [f"line {number}\n" for number in range(12)]
-        sides = []
-        for side in ("own", "base"):
-            text = list(old)
-            for at in rng.sample(range(12), 2):
-                text[at] = rng.choice(["", f"{side} {at}\n", f"{text[at]}{side}\n"])
-            sides.append("".join(text))
-        for name, whole in (("own", sides[0]), ("old", "".join(old)), ("new", sides[1])):
-            (tmp_path / name).write_text(whole, encoding="utf-8")
-        merge = ["git", "merge-file", "-p", "own", "old", "new"]
-        done = subprocess.run(merge, cwd=tmp_path, capture_output=True, check=False)
-        found[done.returncode != 0, own_change.conflicted("".join(old), sides[0], sides[1])] += 1
-    assert found[False, True] == found[True, False] == 0
-    assert min(found[True, True], found[False, False]) > 20
+@pytest.mark.parametrize("name", MERGES)
+def test_a_markdown_file_with_repeated_lines_is_in_conflict_where_git_says_so(clone: Clone, name: str) -> None:
+    old, own, new, conflict = MERGES[name]
+    text = "docs/text.md"
+    clone.git("switch", "-q", "--detach", "pull~1")
+    fork = clone.commit({text: old})
+    clone.reviewed = clone.commit({text: own})
+    clone.git("switch", "-q", "--detach", fork)
+    clone.git("switch", "-qC", "develop")
+    clone.commit({text: new})
+    assert in_conflict(clone, clone.reviewed) == ({text} if conflict else set())
+    clone.git("merge", "--abort", check=False)
+    code, found = clone.judge(clone.merge({text: "written by hand\n"}))
+    assert (code, found.get("proof"), found.get("reason")) == (
+        (0, "lists", None) if conflict else (1, None, "own_change")
+    )
+
+
+def in_conflict(clone: Clone, head: str) -> set[str]:
+    """The files Git leaves in conflict when it merges develop into a head."""
+    clone.git("switch", "-q", "--detach", head)
+    clone.git("merge", "-q", "--no-commit", "--no-ff", "develop", check=False)
+    return set(clone.git("diff", "--name-only", "--diff-filter=U").split())
+
+
+def some(rng: random.Random, kind: str) -> list[str]:
+    """The lines of a text in which some lines stand more than once."""
+    if kind == "paragraphs":
+        return [line for _ in range(rng.randint(1, 8)) for line in (f"text {rng.randint(1, 8)}\n", "\n")]
+    if kind == "sections":
+        parts = range(rng.randint(1, 6))
+        return [line for at in parts for line in (f"## {at}\n", "\n", "```\n", f"run {at % 2}\n", "```\n", "\n")]
+    if kind == "distinct lines":
+        return [f"line {number}\n" for number in range(12)]
+    return [rng.choice(["a\n", "b\n", "c\n", "\n"]) for _ in range(rng.randint(0, 14))]
+
+
+def edited(rng: random.Random, lines: list[str], kind: str, side: str) -> str:
+    found = list(lines)
+    for _ in range(rng.randint(1, 3)):
+        at, way = rng.randint(0, len(found)), rng.random()
+        if way < 0.5:
+            found[at:at] = some(rng, kind)[: rng.randint(1, 8)]
+        elif way < 0.75:
+            del found[at : at + rng.randint(1, 4)]
+        else:
+            found[at : at + rng.randint(1, 3)] = [f"{side} {rng.randint(0, 2)}\n", "\n"][: rng.randint(1, 2)]
+    return "".join(found)
+
+
+def test_a_file_is_in_conflict_where_git_says_so(clone: Clone) -> None:
+    """Random edits of both sides of many files, merged by Git at once: `conflicted` claims no conflict Git does not
+    have and misses none."""
+    rng = random.Random(3588)
+    kinds = ("paragraphs", "sections", "distinct lines", "repeated lines")
+    documents = [REPO_ROOT / "docs" / "platform" / name for name in ("README.md", "pull-request-records.md")]
+    cases: dict[str, tuple[str, str, str]] = {}
+    for number in range(1200):
+        kind = kinds[number % 4]
+        old = some(rng, kind)
+        if number % 10 == 0:  # a part of a document of this repository
+            whole = documents[number // 10 % 2].read_text(encoding="utf-8").splitlines(keepends=True)
+            at = rng.randrange(len(whole))
+            old = whole[at : at + 60]
+        cases[f"{number}.md"] = ("".join(old), edited(rng, old, kind, "own"), edited(rng, old, kind, "base"))
+    clone.git("switch", "-q", "develop")
+    clone.commit({name: texts[0] for name, texts in cases.items()})
+    clone.git("switch", "-q", "--detach")
+    own = clone.commit({name: texts[1] for name, texts in cases.items()})
+    clone.git("switch", "-q", "develop")
+    clone.commit({name: texts[2] for name, texts in cases.items()})
+    conflicts = in_conflict(clone, own)
+    claimed = {name for name, texts in cases.items() if own_change.conflicted(*texts)}
+    assert (claimed - conflicts, conflicts - claimed) == (set(), set())
+    assert min(len(conflicts), len(cases) - len(conflicts)) > 300
 
 
 ENTRY = "docs/platform/measurements/response-times/20261227T222448Z-cc247cd9.csv"
@@ -269,6 +326,16 @@ def test_a_commit_that_only_changes_csv_files_keeps_the_review(clone: Clone) -> 
     clone.git("rm", "-q", LIST)
     clone.git("mv", ENTRY, "docs/moved.csv")
     assert clone.judge(clone.commit({}))[1]["valid"] is True
+
+
+def test_a_commit_of_too_many_csv_files_proves_nothing(clone: Clone) -> None:
+    """As in the hub, whose answer of GitHub may be cut there."""
+    clone.git("switch", "-q", "--detach", clone.reviewed)
+    names = [f"rows/{number}.csv" for number in range(review_carry.MAX_FILES)]
+    code, found = clone.judge(clone.commit(dict.fromkeys(names, "x\n")))
+    assert (code, found["reason"]) == (1, "too_large")
+    clone.git("switch", "-q", "--detach", clone.reviewed)
+    assert clone.judge(clone.commit(dict.fromkeys(names[1:], "x\n")))[1]["valid"] is True
 
 
 def to_csv(clone: Clone) -> None:

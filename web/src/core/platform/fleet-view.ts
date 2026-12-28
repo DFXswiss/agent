@@ -68,6 +68,11 @@ export interface FleetCounts {
   readonly activeTestVms: TestCounts | null;
   /** The hub's devices per state (`summary.states`), adding up to `devices`; null from an older hub ("not known"). */
   readonly states: StateCounts | null;
+  /** FLEET-SUMMARY-TOTALS: the hub's devices low on capacity, whatever their state (no count of `restricted`); null
+   *  from an older hub, never counted from the rows. */
+  readonly capacityLow: number | null;
+  /** FLEET-SUMMARY-TOTALS: the hub's test VMs of both kinds together; null from an older hub, never added up here. */
+  readonly testVmsTotal: number | null;
 }
 
 export function fleetCounts(fleet: Fleet): FleetCounts {
@@ -82,6 +87,8 @@ export function fleetCounts(fleet: Fleet): FleetCounts {
     testVms: fleet.summary.test_vms,
     activeTestVms: fleet.summary.active_test_vms,
     states: fleet.summary.states ?? null,
+    capacityLow: fleet.summary.capacity_low ?? null,
+    testVmsTotal: fleet.summary.test_vms_total ?? null,
   };
 }
 

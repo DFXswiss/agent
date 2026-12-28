@@ -375,6 +375,11 @@ def test_a_record_that_does_not_open_leaves_every_mail_account_unchanged(
     )
     assert (rows[broken]["result"], rows[broken]["reason"]) == ("unchanged", "unverifiable")
     assert answer["unverifiable"] == [broken]
+    # the subscription among them names its provider (SUB-PROVIDER), also where the answer has no row of it
+    assert answer["unverifiable_subscriptions"] == [{"id": broken, "provider": "claude"}]
+    code, answer = tool.run(*TAKE, "--id", ada, "--dry-run")
+    assert (code, [row["subscription_id"] for row in answer["subscriptions"]]) == (0, [ada])
+    assert answer["unverifiable_subscriptions"] == [{"id": broken, "provider": "claude"}]
     # the same for a mailbox record that does not open, also without --dry-run and for one named subscription
     del state_of(hub).records[broken]
     box = add_box(hub, account.id, sealed_box(hub, account, box_body(), key=b"w" * 32))
@@ -385,6 +390,7 @@ def test_a_record_that_does_not_open_leaves_every_mail_account_unchanged(
         "records_unverifiable",
         [box],
     )
+    assert "unverifiable_subscriptions" not in answer  # a mailbox record is no subscription
     assert kas_api.passwords == {}
     assert relay(hub).requests == {}
 

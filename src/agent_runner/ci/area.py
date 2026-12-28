@@ -705,14 +705,15 @@ class Area:
         return await handler(body)
 
     async def hub_starts(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
-        """The hub's open starts of heavy checks (`ci.starts.HubStarts.open`); `unknown_op` while the device is not
-        enrolled, `hub_unavailable` when the hub did not answer. `action`: whether the hub offers the starts (its switch
+        """The members' open starts of checks and, as `automatic`, the hub's own starts of the light checks
+        (`ci.starts.HubStarts.open`); `unknown_op` while the device is not enrolled, `hub_unavailable` when the hub did
+        not answer. `action`: whether the hub offers the starts (its switch
         `ci_start_action`), from which the controller ends the comment command (`Controller.comments_end`); `fresh`
         true asks the hub also while the read rests."""
         if self.starts is None:
             raise LinkRefused("unknown_op")
         found = await self.starts.open(fresh=body.get("fresh") is True)
-        return {"starts": found, "action": self.starts.on}
+        return {"starts": found, "automatic": self.starts.automatic, "action": self.starts.on}
 
     async def start_end(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         """End one of the hub's starts (`ci.starts.HubStarts.end`): `start_id`, `outcome` (`taken`, `refused`) and

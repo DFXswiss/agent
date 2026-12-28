@@ -18,9 +18,9 @@ HUB_KINDS: Final = ("closing", "notice")
 session, with its sealed half (migration `20261223201000_pull_record_codes`)."""
 
 CARRIED: Final = "carried_review"
-"""The stored kind of a review record carried over to a head that only takes the base branch in (ADR-2930, migration
-`20261226150000_review_carry`): written by `agent_hub.records.store.carry_record` alone, answered as a `review` that
-names the review it comes from (`Record.carried`)."""
+"""The stored kind of a review record carried over to a head that only takes the base branch in (ADR-2930) or changes
+only CSV files (ADR-3588), migration `20261226150000_review_carry`: written by `agent_hub.records.store.carry_record`
+alone, answered as a `review` that names the review it comes from (`Record.carried`)."""
 STORED_KINDS: Final = (*RECORD_KINDS, CARRIED)
 """`hub.pull_record.kind`: every stored kind, the order of the CHECK `pull_record_kind_check`."""
 DECIDING: Final[LiteralString] = (

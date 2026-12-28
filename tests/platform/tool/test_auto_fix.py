@@ -31,16 +31,18 @@ subagent whose turn still runs, because an instruction reaches it only when that
 2. If the result says up_to_date, say so and go on with step 9.
 3. If it is refused with workspace_dirty, neither wait nor discard anything: commit and push files that are finished \
 work of this pull request and call it again; for any other files start a new subagent (subagent.request) at once, \
-whose empty workspace takes steps 1 to 6 under the rules of step 8. If it is refused with merge_unsupported, \
+whose empty workspace takes steps 1 to 5 under the rules of step 8 and which then ends its turn with the pushed SHA \
+as its answer. If it is refused with merge_unsupported, \
 branch_protected or repo_not_allowed, say so with the refusal's message and go on with step 9.
 4. Resolve every listed conflict in the workspace directory of the repository, keeping the intent of both sides; \
 remove every conflict marker; record a decision for every conflict without markers.
 5. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the same \
 branch, both at once and before any test: the base moves while a test run waits. Then tell a subagent that works \
-on this branch that the branch moved (subagent.instruct); the new subagent of step 3 reports the pushed SHA to \
-the session that started it instead, and that session tells the other one.
+on this branch that the branch moved (subagent.instruct); for the new subagent of step 3 the session that \
+started it does this.
 6. After the push run the targeted tests of the files the merge changed, as far as the repository's rules allow \
-them before a review, and repair what the merge broke in a further commit.
+them before a review, and repair what the merge broke in a further commit; the subagent of step 3 \
+does this only as the next instruction of the session that started it.
 7. The merge commit is a new head. When nothing conflicted, or only Markdown and CSV files did, and nothing else was \
 changed by hand, order no new review and post none: agent.dfx.swiss compares the two heads itself and keeps the \
 reviews, and only the checks of the new head have to be green. Repeat the reviews the repository's rules require for \

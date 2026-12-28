@@ -47,7 +47,8 @@ STATUS = {"A": "added", "D": "removed", "R": "renamed", "C": "copied"}
 
 
 class Unproven(Exception):
-    """A text the comparison needs proves nothing: `too_large` (over `MAX_TEXT_BYTES`) or `unreadable` (no UTF-8)."""
+    """What the comparison needs proves nothing: `too_large` (a text over `MAX_TEXT_BYTES`, a commit of `MAX_FILES` CSV
+    files) or `unreadable` (a text that is no UTF-8)."""
 
 
 def output(*arguments: str) -> bytes:
@@ -108,7 +109,11 @@ def only_lists(parent: str, commit: str) -> list[str] | None:
     """The CSV files a commit changed, None when it changed anything else or one is no plain data file before or after
     it."""
     changes = own_change.plain(files(parent, commit))
-    if all(own_change.is_list(file) and own_change.data(entries(file, (parent, commit))) for file in changes):
+    if not all(own_change.is_list(file) for file in changes):
+        return None
+    if len(changes) >= MAX_FILES:
+        raise Unproven("too_large")
+    if all(own_change.data(entries(file, (parent, commit))) for file in changes):
         return [file.name for file in changes]
     return None
 
@@ -155,7 +160,10 @@ def settled(file: Any, places: tuple[str, str, str, str]) -> str | None:
 
 def judge(reviewed: str, head: str, base: str) -> dict[str, Any]:
     answer: dict[str, Any] = {"reviewed_head": reviewed, "head": head, "valid": False}
-    reason, own, merges = walk(reviewed, head, base)
+    try:
+        reason, own, merges = walk(reviewed, head, base)
+    except Unproven as error:
+        return {**answer, "reason": str(error)}
     if reason is not None:
         return {**answer, "reason": reason}
     kept = set(own or ())
@@ -180,7 +188,7 @@ def compared(parent: str, merged: str, commit: str) -> dict[str, Any]:
     found = own_change.difference(before, after, shared)
     changed = list(found.changed)
     try:
-        proofs = proven(found, places)
+        proofs = proven(found, places, shared)
     except Unproven as error:
         if not changed:
             return {"reason": str(error)}
@@ -191,14 +199,14 @@ def compared(parent: str, merged: str, commit: str) -> dict[str, Any]:
     return {"kept": [*found.lists, *(name for name, proof in proofs.items() if proof == own_change.CONFLICT)]}
 
 
-def proven(found: Any, places: tuple[str, str, str, str]) -> dict[str, str | None]:
-    """What proves each file whose text decides (`settled`), None where nothing does."""
+def proven(found: Any, places: tuple[str, str, str, str], shared: dict[str, Any]) -> dict[str, str | None]:
+    """What proves each file whose text decides (`settled`), None where nothing does; `shared` has the entries of the
+    files."""
     unsure = [*found.markdown, *found.merged]
-    unsure += [
-        file
-        for file in found.moved
-        if not own_change.placed(file, *(content(place, file.base_name) or "" for place in (places[0], places[2])))
-    ]
+    for file in found.moved:
+        old_base, new_base = (content(place, file.base_name) or "" for place in (places[0], places[2]))
+        if not own_change.certain(file, old_base, new_base, shared[file.name]):
+            unsure.append(file)
     return {file.name: settled(file, places) for file in unsure}
 
 

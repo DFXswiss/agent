@@ -17,6 +17,8 @@ imports only the standard library, so the script runs without an installed hub.
   diff of the two texts, of at most `MAX_EDITS` lines, leaves them where they are. A merge that put the same lines
   beside another occurrence of their context has the same patch, so the patch alone does not say where they stand; and
   where the base branch changed the reviewed place, an equal one elsewhere may be another one, left over or new.
+  There the patch also has to be whole: applied to the text at each merge base it makes the blob of the head
+  (`certain`).
 - **A file without a patch** (binary, a rename, a mode change, too large): the same content by its blob IDs
   (`same_contents`); at the merge bases under its earlier name. GitHub answers a renamed file whose content changed like
   one whose content did not, so a missing patch alone never says that nothing changed.
@@ -34,14 +36,16 @@ imports only the standard library, so the script runs without an installed hub.
   file removed and one added (`plain`), so neither path is out of sight: a program moved over a Markdown file that was
   in conflict is a removed program.
 - **A Markdown file** (`is_markdown`) that is not the same by the rules above is no change while it was in conflict in
-  the merge, however the conflict was resolved (ADR-3588): both sides changed it since the old merge base and their
-  changes have no merge without a decision (`conflicted`). It has to be a plain data file as well. One edited beside a
-  merge that conflicts elsewhere, or not in conflict in this very merge, is another change.
+  the merge, however the conflict was resolved (ADR-3588): Git's own merge of the two sides, followed here line by line,
+  leaves a conflict in it (`conflicted`). Its ending counts in any letter case, as that of a CSV file. It has to be a
+  plain data file as well. One edited beside a merge that conflicts elsewhere, or not in conflict in this very merge, is
+  another change.
 - Everything else, a resolved conflict in any other file included, is another change.
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
@@ -52,6 +56,18 @@ HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@")
 MAX_EDITS = 500
 """The lines the base branch may have removed and added in one file for the place of a change in it to be judged; the
 time of the comparison grows with the square of them."""
+MAX_CHAIN = 64
+"""How often a line may stand in a text for Git's histogram comparison to split the text at it."""
+MAX_WORK = 5_000_000
+"""The lines looked at for one file at most to tell whether Git finds a conflict in it."""
+BINARY_BYTES = 8000
+"""The bytes at the start of a file in which Git looks for a zero byte, which makes it binary."""
+MAX_COST = 256
+"""The steps from each end of a part after which Git's classic comparison goes on by estimates."""
+Marks = tuple[list[bool], list[bool]]
+"""The changed lines of two texts, each with a last False."""
+Hunk = tuple[int, int, int, int]
+"""A change between two texts: its place and its lines in the first one, and both in the second one."""
 REGULAR = "100644"
 """The mode of a file that is neither a program nor a link nor a submodule."""
 OPEN = "open"
@@ -85,7 +101,7 @@ class File:
 @dataclass(frozen=True)
 class Difference:
     """What two own changes leave open (`difference`): the files that changed, the CSV files that differ, which is no
-    change, the files with the same patch whose place is still to be judged (`placed`, else `resolved`), those with
+    change, the files with the same patch whose place is still to be judged (`certain`, else `resolved`), those with
     another patch (`resolved`), and the Markdown files only a conflict explains (`conflicted`)."""
 
     changed: tuple[str, ...]
@@ -113,6 +129,54 @@ def placed(file: File, old_base: str, new_base: str) -> bool:
     old, new = old_base.split("\n"), new_base.split("\n")
     edits = _edits(old, new, MAX_EDITS)
     return bool(parts) and edits is not None and all(_stays(old, new, part, edits) for part in parts)
+
+
+def certain(file: File, old_base: str, new_base: str, found: Entries) -> bool:
+    """Whether the file's patch, the same at both heads, is the whole change of both: it has one place (`placed`), and
+    at that place it makes of the text at each merge base the very blob the head holds. A patch cut anywhere, also
+    inside its last line, makes another one."""
+    if not placed(file, old_base, new_base):
+        return False
+    return all(_makes(file, text, head) for text, head in ((old_base, found[1]), (new_base, found[3])))
+
+
+def _makes(file: File, base: str, head: Entry | None) -> bool:
+    """Whether the file's patch makes the blob of `head` of the text at a merge base."""
+    text = _applied(file.patch or "", base)
+    if text is None or head is None:
+        return False
+    data = text.encode("utf-8", "surrogateescape")
+    data = b"blob %d\0" % len(data) + data
+    digest = hashlib.sha256(data) if len(head[1]) == 64 else hashlib.sha1(data, usedforsecurity=False)
+    return digest.hexdigest() == head[1]
+
+
+def _applied(patch: str, base: str) -> str | None:
+    """A text with a patch applied, each hunk where its unchanged and removed lines stand; None where they do not stand
+    exactly once, in the order of the hunks."""
+    parts: list[tuple[list[str], list[str]]] = []
+    sides: tuple[list[str], ...] = ()
+    for line in patch.split("\n"):
+        if HUNK.match(line):
+            parts.append(([], []))
+        elif parts and line[:1] == "\\":  # the line before it ends without a line feed
+            for side in sides:
+                side[-1] = side[-1].removesuffix("\n")
+        elif parts and line[:1] in (" ", "-", "+"):
+            old, new = parts[-1]
+            sides = {" ": (old, new), "-": (old,), "+": (new,)}[line[:1]]
+            for side in sides:
+                side.append(f"{line[1:]}\n")
+    lines = _lines(base)
+    out: list[str] = []
+    at = 0
+    for old, new in parts:
+        places = _places(lines, old)
+        if len(places) != 1 or places[0] < at:
+            return None
+        out += lines[at : places[0]] + new
+        at = places[0] + len(old)
+    return "".join(out + lines[at:])
 
 
 def _stays(old: list[str], new: list[str], part: list[str], edits: int) -> bool:
@@ -182,20 +246,27 @@ def automatic(old_base: str, reviewed: str, new_base: str, head: str) -> bool:
 
 def conflicted(old_base: str | None, reviewed: str | None, new_base: str | None) -> bool:
     """Whether a merge of the new merge base into the reviewed head conflicts in a file, from its texts there and at the
-    old merge base, None where it is absent. Both sides have to have changed it, each in its own way: added it with
-    another text, one removed it, or, line by line, both changed the same lines or lines side by side. Other than in
-    `automatic` any line both sides left alone stands between two changes, as in Git, and each pair of the first and the
-    last shortest diff of each side has to conflict. So this is never merely "not proved to be a clean merge": where
-    neither can be told, also with more than `MAX_EDITS` changed lines, both are False."""
+    old merge base, None where it is absent: one side removed the file the other changed, or Git's own merge of the
+    texts leaves a conflict. That merge is followed step by step as Git does it by default (`_histogram`, `_hunks`,
+    `_joined`), so blank and repeated lines are matched as Git matches them. Where the versions of Git differ
+    (`_slide`), both ways have to conflict. False where that is not told: over `MAX_WORK` or `MAX_COST`."""
     if reviewed in (old_base, new_base) or new_base == old_base:
         return False
-    if old_base is None or reviewed is None or new_base is None:
+    if reviewed is None or new_base is None:
         return True
-    old, own, new = _lines(old_base), _lines(reviewed), _lines(new_base)
-    mine, theirs = _matches(old, own), _matches(old, new)
-    if not mine or not theirs:
+    texts = (old_base or "", reviewed, new_base)
+    if any("\0" in text[:BINARY_BYTES] and b"\0" in text[:BINARY_BYTES].encode()[:BINARY_BYTES] for text in texts):
+        return True  # Git merges no binary file
+    old, own, new = (_lines(text) for text in texts)
+    work = [MAX_WORK]
+    marks, marks_new = _histogram(old, own, work), _histogram(old, new, work)
+    if marks is None or marks_new is None:
         return False
-    return all(_merge(old, (own, new), (one, two), frozenset(old)) is None for one in mine for two in theirs)
+    for again in (False, True):
+        mine, theirs = _hunks(old, own, marks, again, work), _hunks(old, new, marks_new, again, work)
+        if mine is None or theirs is None or not _joined((own, new), (mine, theirs), len(old)):
+            return False
+    return True
 
 
 def resolved(file: File, texts: Sequence[str | None], found: Entries) -> str | None:
@@ -206,6 +277,330 @@ def resolved(file: File, texts: Sequence[str | None], found: Entries) -> str | N
     if file.previous is None and automatic(old_base or "", reviewed or "", new_base or "", head or ""):
         return AUTOMATIC
     return CONFLICT if is_markdown(file) and data(found) and conflicted(old_base, reviewed, new_base) else None
+
+
+def _joined(sides: tuple[list[str], list[str]], hunks: tuple[list[Hunk], list[Hunk]], size: int) -> bool:
+    """Whether Git finds a conflict between the changes of two sides of a text of `size` lines. Changes that touch or
+    overlap conflict unless they are the same one. Then a change is joined to the one before it when nothing stands
+    between them on either side, and a joined part of two kinds is a conflict too, unless both sides hold the same."""
+    (own, new), (mine, theirs) = sides, hunks
+    parts: list[tuple[int, Hunk]] = []  # 0 for a conflict, else the side; the place and the size on each side
+
+    def join(kind: int, at: int, count: int, at_new: int, count_new: int) -> None:
+        if parts:
+            before, (first, lines, first_new, lines_new) = parts[-1]
+            if at <= first + lines or at_new <= first_new + lines_new:
+                whole = (first, at + count - first, first_new, at_new + count_new - first_new)
+                parts[-1] = (before if before == kind else 0, whole)
+                return
+        parts.append((kind, (at, count, at_new, count_new)))
+
+    one = two = 0
+    while one < len(mine) or two < len(theirs):
+        # behind the last change of a side its lines stand as far from the old ones as its whole text is longer
+        at, gone, to, come = mine[one] if one < len(mine) else (size, 0, len(own), 0)
+        at_new, gone_new, to_new, come_new = theirs[two] if two < len(theirs) else (size, 0, len(new), 0)
+        if two == len(theirs) or (one < len(mine) and at + gone < at_new):
+            join(1, to, come, to_new - at_new + at, gone)
+            one += 1
+        elif one == len(mine) or at_new + gone_new < at:
+            join(2, to - at + at_new, gone_new, to_new, come_new)
+            two += 1
+        else:
+            if (at, gone, own[to : to + come]) != (at_new, gone_new, new[to_new : to_new + come_new]):
+                start, end = min(at, at_new), max(at + gone, at_new + gone_new)
+                first, first_new = to - at + start, to_new - at_new + start
+                last, last_new = to + come + end - at - gone, to_new + come_new + end - at_new - gone_new
+                join(0, first, last - first, first_new, last_new - first_new)
+            one, two = one + (at + gone <= at_new + gone_new), two + (at_new + gone_new <= at + gone)
+    return any(
+        kind == 0 and (not count or not count_new or own[at : at + count] != new[at_new : at_new + count_new])
+        for kind, (at, count, at_new, count_new) in parts
+    )
+
+
+def _hunks(old: list[str], new: list[str], marks: Marks, again: bool, work: list[int]) -> list[Hunk] | None:
+    """The changes between two texts as Git's merge sees them, from the lines `_histogram` marked, which stay as they
+    are; None where a second comparison (`again`, `_slide`) does not tell."""
+    gone, come = list(marks[0]), list(marks[1])
+    sides = (old, gone), (new, come)
+    if not all(_slide(*one, *other, work if again else None) for one, other in (sides, sides[::-1])):
+        return None
+    found: list[Hunk] = []
+    at = at_new = 0
+    while at < len(old) or at_new < len(new):
+        start, start_new = at, at_new
+        while gone[at]:
+            at += 1
+        while come[at_new]:
+            at_new += 1
+        if (at, at_new) == (start, start_new):
+            at, at_new = at + 1, at_new + 1
+        else:
+            found.append((start, at - start, start_new, at_new - start_new))
+    return found
+
+
+def _histogram(old: list[str], new: list[str], work: list[int]) -> Marks | None:
+    """The removed lines of `old` and the added ones of `new` by Git's histogram comparison: the common run with the
+    rarest line, the longest of these, splits both texts, and so does the next one in each part. A part whose common
+    lines all stand more than `MAX_CHAIN` times in it goes to the classic comparison (`_classic`). None when `work`, the
+    lines still to be looked at, runs out."""
+    gone, come = [False] * (len(old) + 1), [False] * (len(new) + 1)
+    parts = [(0, len(old), 0, len(new))]
+    while parts:
+        start, end, start_new, end_new = parts.pop()
+        found = None
+        if start < end and start_new < end_new:
+            common, found = _rarest(old, new, (start, end, start_new, end_new), work)
+            if work[0] < 0:
+                return None
+            if common and found is None:
+                marks = _classic(old[start:end], new[start_new:end_new], work)
+                if marks is None:
+                    return None
+                gone[start:end], come[start_new:end_new] = marks[0][:-1], marks[1][:-1]
+                continue
+        if found is None:
+            gone[start:end] = [True] * (end - start)
+            come[start_new:end_new] = [True] * (end_new - start_new)
+            continue
+        at, at_new, size = found
+        parts += [(start, at, start_new, at_new), (at + size, end, at_new + size, end_new)]
+    return gone, come
+
+
+def _rarest(
+    old: list[str], new: list[str], part: tuple[int, int, int, int], work: list[int]
+) -> tuple[bool, tuple[int, int, int] | None]:
+    """Whether a part of two texts has a line in common, and its run that splits it (`_histogram`): the place in both
+    texts and its number of lines, None when each stands more than `MAX_CHAIN` times in the part of `old`."""
+    start, end, start_new, end_new = part
+    places: dict[str, list[int]] = {}
+    for at in range(start, end):
+        places.setdefault(old[at], []).append(at)
+    work[0] -= end - start + end_new - start_new
+    common, found = False, (0, 0, 0)
+    least = MAX_CHAIN + 1
+    line = start_new
+    while line < end_new and work[0] >= 0:
+        here, after = places.get(new[line], []), line + 1
+        common = common or bool(here)
+        behind = start
+        for at in here if len(here) <= least else ():
+            if at < behind:  # in the run just seen
+                continue
+            first, last, rare = at, at + 1, len(here)
+            shift = line - at
+            while first > start and first + shift > start_new and old[first - 1] == new[first - 1 + shift]:
+                first -= 1
+                rare = min(rare, len(places[old[first]]))
+            while last < end and last + shift < end_new and old[last] == new[last + shift]:
+                rare = min(rare, len(places[old[last]]))
+                last += 1
+            work[0] -= last - first
+            behind, after = last, max(after, last + shift)
+            if last - first > max(found[2], 1) or rare < least:
+                found, least = (first, first + shift, last - first), rare
+        line = after
+    return common, found if least <= MAX_CHAIN else None
+
+
+class _Group:
+    """A group of changed lines of a text, from `start` to `end`, empty before an unchanged line, and the group of the
+    other text that belongs to it, which ends at `beside`. In both `marks`, True for a changed line, the last False also
+    stands before the first line."""
+
+    def __init__(self, text: list[str], marks: list[bool], other: list[bool]) -> None:
+        self.text, self.marks, self.other = text, marks, other
+        self.start = self.end = self.beside = 0
+        self._widen()
+
+    def _widen(self) -> None:
+        while self.marks[self.end]:
+            self.end += 1
+        while self.other[self.beside]:
+            self.beside += 1
+
+    def next(self) -> None:
+        self.start = self.end = self.end + 1
+        self.beside += 1
+        self._widen()
+
+    def paired(self) -> bool:
+        """Whether the other text has changed lines there."""
+        return self.other[self.beside - 1]
+
+    def first_beside(self) -> int:
+        """The start of the other text's group."""
+        first = self.beside
+        while self.other[first - 1]:
+            first -= 1
+        return first
+
+    def up(self) -> bool:
+        """Moves the group one line up, joined with one it meets, where the lines allow it."""
+        if not self.start or self.text[self.start - 1] != self.text[self.end - 1]:
+            return False
+        self.start, self.end = self.start - 1, self.end - 1
+        self.marks[self.start], self.marks[self.end] = True, False
+        while self.marks[self.start - 1]:
+            self.start -= 1
+        self.beside = self.first_beside() - 1
+        return True
+
+    def down(self) -> bool:
+        """Moves the group one line down, joined with one it meets, where the lines allow it."""
+        if self.end == len(self.text) or self.text[self.start] != self.text[self.end]:
+            return False
+        self.marks[self.start], self.marks[self.end] = False, True
+        self.start, self.end = self.start + 1, self.end + 1
+        self.beside += 1
+        self._widen()
+        return True
+
+    def settle(self) -> None:
+        """Moves the group as far up and then as far down as it goes, until it meets no other one, and back up to the
+        last place beside a change of the other text, if there is one."""
+        lines = 0
+        while lines != self.end - self.start:
+            lines = self.end - self.start
+            while self.up():
+                pass
+            paired = self.paired()
+            while self.down():
+                paired = paired or self.paired()
+        while paired and not self.paired():
+            self.up()
+
+
+def _slide(text: list[str], marks: list[bool], beyond: list[str], other: list[bool], work: list[int] | None) -> bool:
+    """Moves each group of changed lines of a text as Git does where the lines around it repeat (`_Group.settle`); the
+    lines of the other text are `beyond`. Newer versions of Git then compare a moved group once more with the change
+    beside it, because the two may have lines in common now, and older ones do not: that is done with `work` alone.
+    False when it does not tell (`_classic`)."""
+    group = _Group(text, marks, other)
+    while True:
+        was = group.start, group.end
+        if group.start < group.end:
+            group.settle()
+        if work is not None and (group.start, group.end) != was and group.paired():
+            first = group.first_beside()
+            found = _classic(text[group.start : group.end], beyond[first : group.beside], work)
+            if found is None:
+                return False
+            marks[group.start : group.end], other[first : group.beside] = found[0][:-1], found[1][:-1]
+        if group.end == len(text):
+            return True
+        group.next()
+
+
+def _classic(old: list[str], new: list[str], work: list[int]) -> Marks | None:
+    """The removed and the added lines by Git's classic comparison, a shortest diff but for the lines set aside first
+    (`_kept`); None when it costs more than `MAX_COST` or `work`, where Git goes on by estimates."""
+    gone, come = [False] * (len(old) + 1), [False] * (len(new) + 1)
+    start = 0
+    while start < min(len(old), len(new)) and old[start] == new[start]:
+        start += 1
+    end = 0
+    while end < min(len(old), len(new)) - start and old[-1 - end] == new[-1 - end]:
+        end += 1
+    mine, theirs = _kept(old, new, start, end, gone), _kept(new, old, start, end, come)
+    one, two = [old[at] for at in mine], [new[at] for at in theirs]
+    parts = [(0, len(one), 0, len(two))]
+    while parts:
+        first, last, first_new, last_new = parts.pop()
+        while first < last and first_new < last_new and one[first] == two[first_new]:
+            first, first_new = first + 1, first_new + 1
+        while first < last and first_new < last_new and one[last - 1] == two[last_new - 1]:
+            last, last_new = last - 1, last_new - 1
+        if first == last or first_new == last_new:
+            for at in mine[first:last]:
+                gone[at] = True
+            for at in theirs[first_new:last_new]:
+                come[at] = True
+            continue
+        middle = _middle(one, two, (first, last, first_new, last_new), work)
+        if middle is None:
+            return None
+        parts += [(first, middle[0], first_new, middle[1]), (middle[0], last, middle[1], last_new)]
+    return gone, come
+
+
+def _kept(text: list[str], other: list[str], start: int, end: int, marks: list[bool]) -> list[int]:
+    """The lines of a text the classic comparison looks at, without the `start` and `end` lines both texts begin and end
+    with. It marks the others as changed first: those the other text does not have, and those it has often that stand
+    among many such ones."""
+    counts = Counter(other)
+    often = 1
+    size = len(text)
+    while size:
+        size, often = size >> 2, often << 1
+    often = min(often, 1024)
+    last = len(text) - end
+    kinds = [min(counts[line], 1) + (counts[line] >= often) for line in text]  # 0 for none, 2 for often
+    found: list[int] = []
+    for at in range(start, last):
+        if kinds[at] == 1 or (kinds[at] == 2 and not _aside(kinds, at, start, last)):
+            found.append(at)
+        else:
+            marks[at] = True
+    return found
+
+
+def _aside(kinds: list[int], at: int, start: int, end: int) -> bool:
+    """Whether a line the other text has often stands among lines it does not have, on both sides (`_kept`)."""
+    none, often = 0, 2
+    for way in (range(at - 1, max(start, at - 100) - 1, -1), range(at + 1, min(end, at + 101))):
+        before = none
+        for place in way:
+            if kinds[place] == 1:
+                break
+            none, often = none + (kinds[place] == 0), often + (kinds[place] == 2)
+        if none == before:
+            return False
+    return often * 4 < often + none
+
+
+def _middle(old: list[str], new: list[str], part: tuple[int, int, int, int], work: list[int]) -> tuple[int, int] | None:
+    """Where the paths of a shortest diff from both ends of a part meet, as in Git (Myers, in linear space)."""
+    start, end, start_new, end_new = part
+    ahead, back = {start - start_new: start}, {end - end_new: end}
+    low, high = start - end_new, end - start_new
+    odd = (end - end_new - start + start_new) % 2 == 1
+    far = end + end_new + 1
+    reach = [start - start_new] * 2, [end - end_new] * 2  # the lowest and the highest diagonal of both ways
+    for _ in range(MAX_COST - 1):
+        for forward, (found, met) in ((True, (ahead, back)), (False, (back, ahead))):
+            ends, edge = reach[not forward], -1 if forward else far
+            for side, (limit, step) in enumerate(((low, -1), (high, 1))):
+                if ends[side] == limit:
+                    ends[side] -= step
+                else:
+                    ends[side] += step
+                    found[ends[side] + step] = edge
+            other = reach[forward]
+            for diagonal in range(ends[1], ends[0] - 1, -2):
+                below, above = found[diagonal - 1], found[diagonal + 1]
+                if forward:
+                    line = first = below + 1 if below >= above else above
+                    while line < end and line - diagonal < end_new and old[line] == new[line - diagonal]:
+                        line += 1
+                else:
+                    line = first = below if below < above else above - 1
+                    while line > start and line - diagonal > start_new and old[line - 1] == new[line - 1 - diagonal]:
+                        line -= 1
+                work[0] -= 1 + abs(line - first)
+                found[diagonal] = line
+                if (
+                    odd is forward
+                    and other[0] <= diagonal <= other[1]
+                    and (met[diagonal] <= line if forward else line <= met[diagonal])
+                ):
+                    return line, line - diagonal
+            if work[0] < 0:
+                return None
+    return None
 
 
 def _lines(text: str) -> list[str]:
@@ -320,6 +715,10 @@ def _csv(name: str) -> bool:
     return name.lower().endswith(".csv")
 
 
+def _markdown(name: str) -> bool:
+    return name.lower().endswith(".md")
+
+
 def is_list(file: File) -> bool:
     """Whether a file is a CSV file and was no other kind of file before."""
     return _csv(file.name) and _csv(file.base_name)
@@ -327,7 +726,7 @@ def is_list(file: File) -> bool:
 
 def is_markdown(file: File) -> bool:
     """Whether a file is a Markdown file and was no other kind of file before."""
-    return file.name.endswith(".md") and file.base_name.endswith(".md")
+    return _markdown(file.name) and _markdown(file.base_name)
 
 
 def plain(files: Sequence[File], other: Sequence[File] = ()) -> tuple[File, ...]:

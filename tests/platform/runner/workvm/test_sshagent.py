@@ -357,6 +357,96 @@ def test_a_relay_that_cannot_start_drops_the_keys() -> None:
     assert key.private is None
 
 
+def test_a_start_given_up_while_the_relay_starts_drops_the_keys() -> None:
+    """The call is cancelled while the relay's process starts, or the start fails in a way no caller expects: the error
+    goes on as it is, and no key stays."""
+    first, second = make_key("0193000c-0000-7000-8000-0000000000a1"), make_key("0193000c-0000-7000-8000-0000000000a2")
+
+    async def body() -> None:
+        reached = asyncio.Event()
+
+        async def hanging(_vm: Any, _argv: Any) -> Any:
+            reached.set()
+            await asyncio.Event().wait()
+
+        async def broken(_vm: Any, _argv: Any) -> Any:
+            raise ValueError("argv")
+
+        agents = sshagent.SshAgents(sshagent.Link(spawn=hanging))
+        opening = asyncio.ensure_future(
+            agents.open(context="ctx", vm=VM, session=SESSION, job_id=JOB, keys=[first]),
+        )
+        await reached.wait()
+        opening.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await opening
+        assert agents.opening == {VM.id: 0}
+        with pytest.raises(ValueError, match="argv"):
+            await sshagent.SshAgents(sshagent.Link(spawn=broken)).open(
+                context="ctx", vm=VM, session=SESSION, job_id=JOB, keys=[second]
+            )
+
+    run(body)
+    assert (first.private, second.private) == (None, None)
+
+
+def test_a_start_given_up_before_the_relay_is_ready_ends_it() -> None:
+    """The call is cancelled between the relay's start and its ready frame: the process is killed, the key goes, and the
+    end is written as `not_started`."""
+    recorder, relay = Recorder(), FakeRelay(ready=False)
+    key = make_key("0193000c-0000-7000-8000-0000000000a1")
+
+    async def body() -> None:
+        agents = sshagent.SshAgents(recorder.link(relay))
+        opening = asyncio.ensure_future(
+            agents.open(context="ctx", vm=VM, session=SESSION, job_id=JOB, keys=[key]),
+        )
+        async with asyncio.timeout(5.0):
+            while relay.reader is None:  # asked for its first frame
+                await asyncio.sleep(0)
+        opening.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await opening
+        assert (agents.running, agents.opening) == ({}, {VM.id: 0})
+
+    run(body)
+    assert relay.killed
+    assert key.private is None
+    assert [row["detail"]["result"] for row in recorder.rows] == ["not_started"]
+
+
+def test_a_start_given_up_twice_still_drops_the_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The call is cancelled again while the end of its relay waits for the process: the key is gone all the same."""
+    recorder, relay = Recorder(), FakeRelay(ready=False)
+    key = make_key("0193000c-0000-7000-8000-0000000000a1")
+
+    async def body() -> None:
+        waiting = asyncio.Event()
+
+        async def hanging() -> None:
+            waiting.set()
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(relay, "wait", hanging)
+        opening = asyncio.ensure_future(
+            sshagent.SshAgents(recorder.link(relay)).open(
+                context="ctx", vm=VM, session=SESSION, job_id=JOB, keys=[key]
+            ),
+        )
+        async with asyncio.timeout(5.0):
+            while relay.reader is None:  # asked for its first frame
+                await asyncio.sleep(0)
+            opening.cancel()
+            await waiting.wait()
+        opening.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await opening
+
+    run(body)
+    assert relay.killed
+    assert key.private is None
+
+
 def test_stop_ends_every_forwarding_and_a_second_stop_changes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     recorder, relay = Recorder(), FakeRelay(end_on_kill=True)
     first = make_key("0193000c-0000-7000-8000-0000000000a1")

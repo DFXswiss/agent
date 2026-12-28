@@ -49,7 +49,7 @@ sections 4.8 and 6.1), and the subscriptions of other owners that the caller's s
   access kind (`agent_hub.agents.defaults`) and the explanation of a decision (`agent_hub.models.explain`) ask it.
   `admin_orgs_by_device` is the reading with a device for many devices at once, in one statement
   (`ADMIN_ORGS_BY_DEVICE`, the same `ON_DEVICE`): the placement of a new session asks it for every candidate device
-  (`agent_hub.scheduler.reach.admin_subscriptions`), with the volume bound counted once over the union of the devices'
+  (`agent_hub.scheduler.reach.subscriptions`), with the volume bound counted once over the union of the devices'
   sets (`withheld_sets`), so it prefers a device on which the decision finds an access by the same rule (#2397).
   `admin_orgs_of` reads the same as the reading without a device for several private organizations at once (the figure
   of `agent_hub.subscriptions.summary`, the job `urgency.sweep`, the occasions). The list
@@ -140,10 +140,12 @@ class Release:
 
     id: UUID
     owner: UUID
+    kind: str
+    """The subscription kind of the record, named by whoever builds one: the rule releases the first program's alone
+    (`RELEASED_FROM`), and a further program's subscription is released to the organization that holds it
+    (`agent_hub.models.candidate_rows.read`)."""
     named: tuple[str, ...]
     pooled: tuple[str, ...]
-    kind: str = FIRST_PROGRAM
-    """The subscription kind of the record: the rule releases the first program's alone (`RELEASED_FROM`)."""
 
     def orgs(self) -> list[str]:
         """Every asked organization whose sessions may use it, sorted."""
@@ -203,7 +205,7 @@ def _releases(rows: Sequence[Any], granted: Sequence[str], platform: PlatformSta
         operator = bool(pool) and platform is not None and platform.has_role(str(owner), OPERATOR)
         pooled = tuple(granted) if operator else ()
         if named or pooled:
-            found.append(Release(record, owner, tuple(sorted(named)), pooled))
+            found.append(Release(record, owner, FIRST_PROGRAM, tuple(sorted(named)), pooled))
     return found
 
 
@@ -231,7 +233,7 @@ def _own_only(found: Sequence[Release], private: str) -> list[Release]:
         named = (private,) if private in release.named else ()
         pooled = (private,) if private in release.pooled else ()
         if named or pooled:
-            own.append(Release(release.id, release.owner, named, pooled))
+            own.append(Release(release.id, release.owner, release.kind, named, pooled))
     return own
 
 
@@ -912,7 +914,7 @@ def admin_orgs_by_device(
     connection: Connection, org: UUID | str, owner: UUID | str, devices: Sequence[UUID | str], *, on: bool
 ) -> dict[str, tuple[str, ...]]:
     """`admin_orgs` with `device` for every device of `devices` at once (the placement of a new session,
-    `agent_hub.scheduler.reach.admin_subscriptions`): by device, the organizations the decision of a session of `org`
+    `agent_hub.scheduler.reach.subscriptions`): by device, the organizations the decision of a session of `org`
     of `owner` on that device would find (`ADMIN_ORGS_BY_DEVICE`, the one rule with `ON_DEVICE`, one statement); a
     device that serves none is left out. The volume bound is counted once, over the union of the devices' sets
     (`withheld_sets` with that one set, only when the rule names an organization on some device, never noted): the

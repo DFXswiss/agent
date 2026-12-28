@@ -25,10 +25,10 @@ It amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1
 ## Decision
 
 1. **A CSV file is no change.**
-   A review record stays valid at a later head that differs from the reviewed one in nothing but files whose name ends with `.csv`: added, changed or removed, under any path, in any repository.
+   A review record stays valid at a later head that differs from the reviewed one in nothing but files whose name ends with `.csv`, in any letter case: added, changed or removed, under any path, in any repository.
    It does not matter whether the head also takes the base branch in, and no row is read.
 2. **A conflict in a Markdown file is no change.**
-   A head that takes the base branch in keeps the reviews when the files whose conflicts were resolved end with `.md` or `.csv`.
+   A head that takes the base branch in keeps the reviews when the files whose conflicts were resolved end with `.md` or `.csv`, in any letter case.
    How such a file was resolved is not judged.
 3. **A Markdown file changed without a conflict is a change.**
    That holds for a commit of the branch's own and for an edit made in the merge commit, also when other files of the same merge were in conflict.
@@ -54,8 +54,11 @@ It amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1
    - A CSV file is left out when it is a plain data file at all four commits: mode `100644`, no program, link or submodule.
    - Every other file has to be the same change or the automatic merge of both sides, as ADR-2930 says.
    - A Markdown file that is neither is judged by its texts at the merge base and at both parents (`conflicted`).
-     It was in conflict when both sides changed it in different ways and their changes meet: in the same lines, in lines side by side, by adding the file with different texts, or by one side removing what the other changed.
-     Every way to read the two diffs has to conflict; where nobody can tell, the head gets a new review.
+     It was in conflict when one side removed the file the other changed, or when Git's own merge of the texts leaves a conflict.
+     The hub has no Git, so the module follows the steps of Git's default merge: its histogram comparison with the classic one behind it, the moves of a change among repeated lines, and the joining of changes that touch.
+     So paragraphs, sections and other repeated or blank lines are matched as Git matches them.
+     Newer versions of Git compare a moved change once more; where that decides, both ways have to conflict.
+     Where it is not told, the head gets a new review.
      It has to be a plain data file too.
    - A rename only one side of the comparison names is read as one removed and one added file.
      So a program that is moved over a Markdown file in conflict counts as a removed program.
@@ -78,7 +81,9 @@ It amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1
 
 - A pull request whose heavy runs passed enters their rows and needs only its light checks again.
 - Text in a Markdown file that was in conflict reaches the base branch without a review, also a document that states a rule.
-- Some conflicts the hub cannot prove get a new review: a side with more than 500 changed lines, a Markdown file one side renamed while the other removed or renamed it, one the base branch renamed, and one over 5 MiB.
+- Some conflicts the hub cannot prove get a new review.
+  They are the few where the versions of Git differ, a file whose comparison costs more than 5 million steps, and a part Git itself compares only by estimates.
+  So do a Markdown file one side renamed while the other removed or renamed it, one the base branch renamed, and one over 5 MiB.
 - The reduced review of ADR-3099 reads merges alone, so a conflict in code that is resolved after a commit of only CSV files gets the full review.
 - Repositories whose reviews are comments keep their rules (`docs/a38.md`, "Reduced review of a later head").
 - A commit of only CSV files costs two more reads of GitHub, one of its files and one of their modes per 50 files.

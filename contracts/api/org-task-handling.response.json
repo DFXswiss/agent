@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-task-handling.response.json",
   "title": "GET /v1/orgs/{org}/task-handling response",
-  "description": "The organization's role models and preselected handling (ADR-1012 section 4; org:member; feature task_handling).",
+  "description": "The organization's role models, preselected handling and preselected working modes (ADR-1012 section 4; org:member; feature task_handling).",
   "type": "object",
   "properties": {
     "settings": {
