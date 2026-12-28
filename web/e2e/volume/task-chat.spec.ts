@@ -178,10 +178,11 @@ test('scale:chat', async ({ volume: _volume }, info) => {
   console.log(
     `KOR-35 ${info.project.name} scale:chat: time factor ${time.toFixed(2)} (+${extra} ms), heap factor ${heap.toFixed(2)}`,
   );
+  const factor = `time factor ${time.toFixed(2)} (+${extra} ms) 10 000 / 1 000 items per kind`;
   const overTime =
     time <= BUDGET.maxTimeScalingFactor || extra <= BUDGET.scalingSlackMs
       ? []
-      : [`time factor ${time.toFixed(2)} (+${extra} ms) 10 000 / 1 000 items per kind > ${BUDGET.maxTimeScalingFactor}`];
+      : [`${factor} > ${BUDGET.maxTimeScalingFactor}`];
   record({ ...high, id: 'scale:chat', violations: [], overTime });
   reportTimes(`KOR-35 ${info.project.name} scale:chat`, overTime, info);
   expect.soft(heap, 'heap factor 10 000 / 1 000 items per kind').toBeLessThanOrEqual(BUDGET.maxScalingFactor);
