@@ -2809,8 +2809,8 @@
    "CURSOR_MAX": "size"
   },
   "src/agent_guest/responses_usage.py": {
-   "MAX_ANSWER_BYTES": "size",
-   "MAX_LINE_BYTES": "size"
+   "COUNT_MAX": "integer",
+   "MAX_ANSWER_BYTES": "size"
   },
   "src/agent_hub/operations/reviews.py": {
    "POSTED_MAX": "answer"
@@ -5324,6 +5324,7 @@
    "/properties/access/properties/platform/properties/providers_allowed/maxItems": "answer",
    "/properties/access/properties/subscription/properties/allowed/maxItems": "answer",
    "/properties/models/additionalProperties/properties/context_window/maximum": "integer",
+   "/properties/models/additionalProperties/properties/long_context_price/properties/above_input_tokens/maximum": "integer",
    "/properties/models/additionalProperties/properties/max_output/maximum": "integer"
   },
   "contracts/ops/test.run.params.json": {

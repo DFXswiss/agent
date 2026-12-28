@@ -439,9 +439,11 @@ def test_a_gap_no_pass_saw_during_a_resume_starts_the_time_again(ops: Ops) -> No
         assert (len(found), found[0][1]) == (sessions, state if sessions == 1 else "stopped"), minute
 
 
-def test_two_short_outages_between_two_passes_keep_the_time(ops: Ops) -> None:
-    """The device is lost at 0:10, back at 15:05 and lost again at 15:40; the pass at 16:00 meets it offline. Red on the
-    old state: only a device that was online at the pass had come back, so the time ended."""
+@pytest.mark.parametrize(("back", "kept"), [(5, True), (10, False)])
+def test_two_outages_between_two_passes_count_by_their_length(ops: Ops, back: int, kept: bool) -> None:
+    """The device is lost at 0:10, back at 15:05 or 15:10 and lost again at 15:40; the pass at 16:00 meets it offline.
+    Red on the old states: only a device that was online at the pass had come back, so the time ended after a short
+    outage too; then one of exactly `DELIVERY_BOUND` kept it."""
     task, _session_id, now = _ordered(ops)
     start, device = now + ABLE, str(ops.device.id)
     _able(ops, now)
@@ -454,12 +456,33 @@ def test_two_short_outages_between_two_passes_keep_the_time(ops: Ops) -> None:
         _online(ops, start + timedelta(minutes=minute))
         ops.desk.execute(lost, start + timedelta(seconds=10), device)
         _sweep(ops, start + timedelta(minutes=minute))
-    _connected(ops, start + timedelta(minutes=15, seconds=5))
+    _connected(ops, start + timedelta(minutes=15, seconds=back))
     ops.desk.execute(lost, start + timedelta(minutes=15, seconds=40), device)
     _sweep(ops, start + timedelta(minutes=16))
     order = _state(ops, task).order
     assert order is not None
-    assert order.able_since == since
+    assert order.able_since == (since if kept else None)
+
+
+def test_a_pass_at_the_end_of_a_long_outage_starts_the_time_again(ops: Ops) -> None:
+    """The device is lost at 0:10 and back at 15:10, the moment of the pass. Red on the old state: the contact was not
+    older than `DELIVERY_BOUND` yet, so the time went on over an outage of that length."""
+    task, _session_id, now = _ordered(ops)
+    start, device = now + ABLE, str(ops.device.id)
+    _able(ops, now)
+    for minute in range(1, 16):
+        _online(ops, start + timedelta(minutes=minute))
+        ops.desk.execute(
+            "UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s",
+            *(start + timedelta(seconds=10), device),
+        )
+        _sweep(ops, start + timedelta(minutes=minute))
+    back = start + timedelta(minutes=15, seconds=10)
+    _connected(ops, back)
+    _sweep(ops, back)
+    order = _state(ops, task).order
+    assert order is not None
+    assert order.able_since == back
 
 
 def _held(ops: Ops, patch: pytest.MonkeyPatch, session: str, case: str, at: datetime) -> str | None:
@@ -759,6 +782,28 @@ def test_sessions_that_keep_ending_are_started_at_the_waits_of_the_task(ops: Ops
         at += timedelta(minutes=wait, seconds=1)
         _sweep(ops, at)
         assert len(_main_sessions(ops, task)) == 3 + index
+
+
+@pytest.mark.parametrize("closed", [NUMBER, NUMBER + 1], ids=["the older one", "the newest one"])
+def test_a_shared_start_counts_for_the_job_that_stays(ops: Ops, closed: int) -> None:
+    """The session was started for the jobs of both pull requests and failed, then one of the two is closed: the other
+    job waits its 30 minutes, whichever of them the start was made for."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    _sweep(ops, now)
+    _ended(ops, session, "failed", now)
+    at = now + timedelta(minutes=11)
+    _sweep(ops, at)
+    started = _main_sessions(ops, task)[-1][0]
+    own = _driver(ops, task)
+    assert [state["order"]["woken"] for state in (own, *own[store.OTHERS].values())] == [started] * 2
+    reasons = [row[3].get("reason") for row in audit_rows(ops.desk, "task.mode_driver")]
+    assert reasons.count("session_ended") == 1  # one start, one row
+    _ended(ops, started, "failed", at)
+    ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE number = %s", closed)
+    for minutes, sessions in ((12, 2), (29, 2), (31, 3)):
+        _sweep(ops, at + timedelta(minutes=minutes))
+        assert len(_main_sessions(ops, task)) == sessions
 
 
 def test_a_job_ordered_after_the_last_end_waits_for_no_failed_start_of_another(ops: Ops) -> None:

@@ -1747,11 +1747,14 @@ class OwnNames:
         `status` and `code`), another owner's record by the address the hub returns with the entry (else with its row of
         the list; `foreign_label`), never by its owner's name. Whether it is the user's own is what the hub says (`own`
         of `subscriptions usage`): `owner_id` is the owner at the use, also after the user gave the subscription away.
-        An entry without `own` (a session's) goes by `owner_id`, and one the user holds no longer by the address it
-        carries."""
+        An entry without `own` (a session's) is the user's own when the user held it at the use and still holds it: the
+        list holds it, or it is `primary`, which the hub says only while that owner holds it. One given away or removed
+        since is named like every other shared one, by the address it carries."""
         said = entry.get("own")
         own = said if isinstance(said, bool) else entry["owner_id"] == self.account.user_id
         found = self.get(entry["subscription_id"]) if own else {}
+        if not isinstance(said, bool) and not found and not entry["primary"]:
+            own = False
         # the sealed address is opened below, never shown
         shown = {
             **{key: value for key, value in entry.items() if key != "address"},
@@ -1774,11 +1777,11 @@ class OwnNames:
         return {**foreign_label(shown), **self.carried(entry)}
 
     def carried(self, entry: dict[str, Any]) -> dict[str, Any]:
-        """The title by the address the hub returned with `entry`, else the reason it gives."""
+        """The title by the address the hub returned with `entry`, else the reason it gives. Its repair names the owner
+        as the organization, never the user, who held the subscription at the use: who holds it now is not known."""
         owner = entry.get("owner_id")
-        return subaddresses.named(
-            self.opener, str(entry["subscription_id"]), entry["address"], owner if isinstance(owner, str) else None
-        )
+        org = owner if isinstance(owner, str) and owner != self.account.user_id else None
+        return subaddresses.named(self.opener, str(entry["subscription_id"]), entry["address"], org)
 
 
 TITLE_DETAIL = "{title} ({detail})"

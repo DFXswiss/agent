@@ -123,6 +123,10 @@ NOT_PULL_REQUEST_PREFIXES = (
     # the notes of tasks about a pull request, `pull_note` and its indexes, beside the records above (ADR-2925,
     # migration 20261226153000_pull_note): each names a pull request the hub keeps, its text is sealed
     "pull_note",
+    # who a pull request waits for, `pull_person_wait` and its indexes (ADR-1517 section 8, migration
+    # 20261227120033_pull_person_wait): it names the row of `hub.core_pull` or `hub.pull_record_pull`, whose facts the
+    # hub keeps in the clear, and the login only for a core repository
+    "pull_person_wait",
     # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of the core
     # repositories, which the owner's decision of 2026-12-14 keeps in the clear (ADR-1137, E-83)
     "pr_fix",

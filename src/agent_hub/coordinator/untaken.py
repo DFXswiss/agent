@@ -17,7 +17,7 @@ No session is replaced that
   minimum version for less than `outdated.GRACE`, which is listed no job (ADR-1299 section 3), an outage of
   `DELIVERY_BOUND` or longer, work of the task. It also starts again when the newest contact of the device a pass saw
   (`Order.able_seen`) is older than `DELIVERY_BOUND`: no pass ran, or none saw the outage, so the hub cannot tell
-  whether the session could take the job. Only a device that came back within `DELIVERY_BOUND` of that contact, and
+  whether the session could take the job. Only a device back less than `DELIVERY_BOUND` after that contact, and
   at most `DELIVERY_BOUND` ago, keeps the time, also when it was lost again since: its outage was shorter, whenever
   the pass runs (`_watched`). So a session always gets this time to take the job in place, also when the order is hours
   old. A resume alone keeps the time (`resuming`), however long it takes and however often it fails; everything that
@@ -116,9 +116,9 @@ def _watched(connection: Connection, order: Order, device: UUID | None, now: dat
     """The job with this pass's contact of the session's device, in rest and during a resume alike (`able`).
     `Order.able_seen` is the newest contact a pass saw, at most `SEEN_STEP` behind while the device stays online. More
     than `DELIVERY_BOUND` after it the time starts again - except when the device's newest return, itself at most
-    `DELIVERY_BOUND` ago, came at most `DELIVERY_BOUND` after that contact: then the outage was short and only this pass
-    came late, also when the device was lost again since. A short outage changes nothing: it starts no time and ends
-    none. One of `DELIVERY_BOUND` or longer ends the time, and it starts again once the device is back."""
+    `DELIVERY_BOUND` ago, came less than `DELIVERY_BOUND` after that contact: then the outage was short and only this
+    pass came late, also when the device was lost again since. A short outage changes nothing: it starts no time and
+    ends none. One of `DELIVERY_BOUND` or longer ends the time, and it starts again once the device is back."""
     from agent_hub.coordinator import store  # noqa: PLC0415 - it imports this module
     from agent_hub.scheduler import load  # noqa: PLC0415 - as in `replaced`
 
@@ -128,8 +128,9 @@ def _watched(connection: Connection, order: Order, device: UUID | None, now: dat
         return unable
     online, last, connected = row
     seen = order.able_seen
-    returned = seen is not None and seen < connected <= seen + DELIVERY_BOUND and connected >= now - DELIVERY_BOUND
-    if seen is None or (now - seen > DELIVERY_BOUND and not returned):
+    long = seen is not None and connected >= seen + DELIVERY_BOUND  # also at a pass in the moment of the return
+    returned = seen is not None and seen < connected and connected >= now - DELIVERY_BOUND
+    if seen is None or long or (now - seen > DELIVERY_BOUND and not returned):
         return replace(order, able_since=now, able_seen=now) if online else unable
     # the last contact of a broken connection exactly, so the length of its outage is right
     contact = now if online else store.in_ms(last)

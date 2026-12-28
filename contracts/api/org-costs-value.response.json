@@ -819,7 +819,7 @@
         "openai_enterprise",
         "openai_edu"
       ],
-      "description": "a subscription plan (ADR-1164 section 3), the first six of the provider of claude_subscription records, those with the prefix openai_ of the provider of openai_subscription records (since 2026-12-27; an older hub refuses and never sends them); the clients translate the key"
+      "description": "a subscription plan (ADR-1164 section 3), the first six of the provider of claude_subscription records, those with the prefix openai_ of the provider of openai_subscription records (since 2026-12-27; an older hub refuses them in a write and never sends them in the rows of the overview, but its settings answers return a stored assignment to one); the clients translate the key"
     },
     "per_million": {
       "anyOf": [
