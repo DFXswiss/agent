@@ -407,6 +407,8 @@ def test_the_job_is_registered() -> None:
 
 
 ROWS = 20_000
+OF_TASK = 50
+"""Every `OF_TASK`th row is of the one task and session."""
 PAGES = 200
 """At most this many pages of tables and indexes a read of 92 days visits: the counts visit about 120. Those of single
 days alone are on about 280 pages, and the rows themselves on about 610 (ADR-1191)."""
@@ -414,13 +416,13 @@ days alone are on about 280 pages, and the rows themselves on about 610 (ADR-119
 
 def test_the_reads_of_92_days_visit_the_counts_and_not_the_rows(reads: Reads, migrated_db: HubDatabase) -> None:
     """20,000 rows of over 400 actions: the counts of the whole period, and the pages of an action that occurs only at
-    the far end or not at all."""
+    the far end or not at all. The counts of a group, of a task and of a session name each of their rows once."""
     oldest = reads.audit("hook.denied", reads.ago(days=91, hours=12))
     task = reads.task(reads.ago(days=92))
-    seed = {"now": reads.now(), "rows": ROWS, "step": timedelta(days=91) / ROWS, "of_task": ROWS, "task": task}
-    seed["session"] = reads.session(task, reads.ago(days=92))
+    seed = {"now": reads.now(), "rows": ROWS, "step": timedelta(days=91) / ROWS, "of_task": OF_TASK, "task": task}
+    session = reads.session(task, reads.ago(days=92))
     with migrated_db.admin() as admin:
-        admin.execute(_SEED, {**seed, "org": reads.scene.org, "wg": reads.wg})
+        admin.execute(_SEED, {**seed, "session": session, "org": reads.scene.org, "wg": reads.wg})
     assert counts.run_fold(reads.hub.app.state.hub, sleep=lambda _seconds: None) > ROWS
     quiet(migrated_db, "hub.audit", "hub.audit_count_open", "hub.audit_count_closed", "hub.audit_prefix_count")
     [(actions,)] = _rows(reads, "SELECT count(DISTINCT action) FROM hub.audit_count")
@@ -433,5 +435,15 @@ def test_the_reads_of_92_days_visit_the_counts_and_not_the_rows(reads: Reads, mi
             "absent": pages_read(connection, lambda at: counts.page(at, *period, action="milestone.create", limit=51)),
         }
     assert {label: count for label, count in touched.items() if count > PAGES} == {}, touched
-    far = reads.ok("audit", since=format_time(reads.ago(days=92)), action="hook.denied")
+    since = format_time(reads.ago(days=92))
+    far = reads.ok("audit", since=since, action="hook.denied")
     assert [row["seq"] for row in far["rows"]] == [oldest]
+    of_task = ROWS // OF_TASK
+    asked = (
+        ({"action": "area_d"}, len(range(3, ROWS + 1, 12))),
+        ({"task": task}, of_task),
+        ({"session": session}, of_task),
+    )
+    for query, expected in asked:
+        groups = reads.ok("audit", since=since, group_by="action", **query)["groups"]
+        assert sum(group["count"] for group in groups) == expected, query
