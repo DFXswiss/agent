@@ -785,48 +785,54 @@ RANGES = {
 
 
 class Made:
-    """When each order of this process was placed, taken by the thread and made (`agent_hub.subscriptions.orders`)."""
+    """When each order of this process was left, and when the thread began and ended its work
+    (`agent_hub.subscriptions.orders`), each by the order's own ID."""
 
     def __init__(self) -> None:
         from agent_hub.subscriptions import orders
 
-        self.placed: list[float] = []
-        self.taken: list[tuple[float, float]] = []
+        self.left: dict[str, float] = {}
+        """When each order was left: the start of the `place` that made it, not of one that shared it."""
+        self.taken: list[tuple[str, float, float]] = []
         place, make = orders.place, orders._make
 
         def placed(*args: Any, **kwargs: Any) -> Any:
-            self.placed.append(time.perf_counter())
-            return place(*args, **kwargs)
+            asked = time.perf_counter()
+            order = place(*args, **kwargs)
+            self.left.setdefault(order.id, asked)
+            return order
 
         def made(order: Any, work: Any) -> None:
             begun = time.perf_counter()
             make(order, work)
-            self.taken.append((begun, time.perf_counter()))
+            self.taken.append((order.id, begun, time.perf_counter()))
 
         orders.place, orders._make = placed, made
 
     def clear(self) -> None:
-        self.placed.clear()
+        self.left.clear()
         self.taken.clear()
 
     def figures(self) -> tuple[float, float]:
-        """From the first order placed since `clear` until the thread took the last one, and the longest work (ms)."""
-        if not self.placed or not self.taken:
+        """The longest wait of one order since `clear`, from its being left to the start of its own work, and the
+        longest work (ms). Earlier orders and the clients' pauses before an order was left do not count in its wait; an
+        order left before `clear` counts in neither."""
+        own = [(begun - self.left[name], ended - begun) for name, begun, ended in self.taken if name in self.left]
+        if not own:
             return 0.0, 0.0
-        waited = max(begun for begun, _ended in self.taken) - min(self.placed)
-        return waited * 1000, max(ended - begun for begun, ended in self.taken) * 1000
+        return max(waited for waited, _work in own) * 1000, max(work for _waited, work in own) * 1000
 
 
 def orders_apart(bench: Bench) -> None:
     """PR-3672: per route and range the slowest single first request (it leaves the order and names no figure) and the
     slowest single fetch with `order`, apart, each with the slowest statement of its requests, and the slowest statement
-    of the orders' work, with one reader and with ten at once. Then how long the last order waited for the thread from
-    the first request on, how long the thread made the longest one, and how long a reader waited until it had the
-    figures, from its first request on."""
+    of the orders' work, with one reader and with ten at once. Then the longest time of one order from its being left
+    to the start of its work by the thread (`Made.figures`), how long the thread made the longest one, and how long a
+    reader waited until it had the figures, from its first request on."""
     made = Made()
     limits.PER_MINUTE["session"] = 10_000_000
     say("| route | range | readers | first request ms / its statement ms | fetch ms / its statement ms |")
-    say("|  | slowest statement of the work ms | last wait for the thread / longest work ms | ms until the figures |")
+    say("|  | slowest statement of the work ms | longest wait of one order / longest work ms | ms until the figures |")
 
     def target(route: str, span: str, reader: int) -> str:
         since = format_time(bench.clock() - RANGES[span] + timedelta(seconds=reader))
@@ -956,7 +962,8 @@ def load(bench: Bench) -> None:
     compute. Per route from the hub's lines: the requests and those over 100 ms, the slowest with its time in the
     database, and of the requests over 30 ms the longest waits for a connection and for a worker thread and the longest
     rest (the request's own work in the interpreter and its waits for the loop and the interpreter); then the longest
-    lag of the loop, the longest work of the orders' thread and how long the last order waited for it."""
+    lag of the loop, the longest work of the orders' thread and the longest time of one order from its being left to the
+    start of its work (`Made.figures`)."""
     made = Made()
     limits.PER_MINUTE["session"] = 10_000_000
     log = logging.getLogger(timing.LOGGER)
@@ -1045,8 +1052,8 @@ def load(bench: Bench) -> None:
                 waited, longest = made.figures()
                 say(
                     f"| {pages} | {busy} | loop lag longest / over 10 ms / probes | {max(lag.waits):.1f}"
-                    f" / {sum(1 for wait in lag.waits if wait > 10)} / {len(lag.waits)} | orders' thread: last wait"
-                    f" {waited:.0f} ms, longest work {longest:.0f} ms |"
+                    f" / {sum(1 for wait in lag.waits if wait > 10)} / {len(lag.waits)} | orders' thread: longest"
+                    f" wait of one order {waited:.0f} ms, longest work {longest:.0f} ms |"
                 )
     finally:
         timing.configure(slow_seconds=timing.DEFAULT_SLOW_SECONDS)
