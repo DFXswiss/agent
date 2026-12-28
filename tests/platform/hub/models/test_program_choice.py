@@ -187,6 +187,16 @@ def _working(keys: Keys, session: str) -> str:
     return session
 
 
+def _one_vm_per_task(keys: Keys) -> None:
+    """The scene's workgroup is a test workgroup (ADR-112)."""
+    keys.execute(
+        "INSERT INTO hub.wg_vm_policy (wg_id, vm_per_task, set_by, set_at) VALUES (%s, true, %s, %s)",
+        keys.bill.scene.wg,
+        keys.bill.scene.writer.id,
+        keys.hub.clock(),
+    )
+
+
 # --- a new task ---
 
 
@@ -735,13 +745,7 @@ def test_a_subagent_of_a_test_workgroup_keeps_the_program_of_its_tasks_one_vm(ke
     mine = _shared(keys, kind, 10)
     _task, session = _new(keys)
     _working(keys, session)
-    scene = keys.bill.scene
-    keys.execute(
-        "INSERT INTO hub.wg_vm_policy (wg_id, vm_per_task, set_by, set_at) VALUES (%s, true, %s, %s)",
-        scene.wg,
-        scene.writer.id,
-        keys.hub.clock(),
-    )
+    _one_vm_per_task(keys)
     _mark(keys, mine)
     _shared(keys, OTHER[kind], 0)
     assert _runs(keys, _subagent(keys, session)["child_session_id"])[0] is None
@@ -854,9 +858,6 @@ def test_a_review_subagent_runs_the_model_it_names_and_the_gates_count_it(
     assert own == (CODEX if kind == FIRST else None)
     entry = _entry(keys, child)
     assert (entry["agent_program"], entry["program"]["model_id"], entry["model_required"]) == (CODEX, ASTRA, True)
-    if "child_program" in answer:
-        assert answer["child_program"]["program"]["model_id"] == ASTRA
-        assert answer["child_model"] == {"model_id": ASTRA, "required": True}
     ran_on = keys.issuer if device == keys.issuer.id else keys.device
     desk, ops = _desk(keys), keys.bill.meter.ops
     desk.walk(child, "vm_assigning", "prompt_delivering", device=ran_on)
@@ -866,6 +867,52 @@ def test_a_review_subagent_runs_the_model_it_names_and_the_gates_count_it(
     assert ran == [ASTRA]
     assert a38_models.verdict(_record_of(ASTRA), ran)[0] == []
     _gates(keys.state(keys.device), ASTRA)
+    assert _fallbacks(keys, task) == []
+
+
+def test_a_review_subagent_beside_its_parent_learns_the_model_it_names_from_the_answer(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the parent's device is online: its runner starts the reviewer of a second-program task from the answer,
+    which names the requested model and not the family's default."""
+    _accepted(monkeypatch, accepted=True)
+    _shared(keys, SECOND, 10)
+    task, session = _new(keys)
+    assert _pin(keys, task) == (CODEX, "subscription", True)
+    _working(keys, session)
+    answer = _subagent(keys, session, child_model=ASTRA, child_profile="review")
+    child = answer["child_session_id"]
+    assert _runs(keys, child) == (None, None, keys.device.id)
+    entry = _entry(keys, child)
+    assert answer["child_program"] == {"agent_program": CODEX, "program": entry["program"]}
+    assert entry["program"]["model_id"] == ASTRA
+    assert answer["child_model"] == {"model_id": ASTRA, "required": True}
+
+
+@pytest.mark.parametrize("named", [False, True])
+def test_a_reviewer_brings_no_second_program_into_the_one_vm_of_a_test_workgroups_task(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, named: bool
+) -> None:
+    """ADR-112, ADR-3028: a second-program task there gets a reviewer of its own program, but none on the base's
+    model, which the first program runs - neither asked for by name nor as the fallback of a used-up subscription."""
+    _accepted(monkeypatch, accepted=True)
+    _shared(keys, FIRST, 60)
+    login = _shared(keys, SECOND, 10)
+    task, session = _new(keys)
+    assert _pin(keys, task) == (CODEX, "subscription", True)
+    _working(keys, session)
+    _one_vm_per_task(keys)
+    review = {"child_model": ASTRA, "child_profile": "review"}
+    assert _runs(keys, _subagent(keys, session, **review)["child_session_id"]) == (None, None, keys.device.id)
+    if named:
+        review["child_model"] = FABLE
+    else:
+        _mark(keys, login)
+    ops = keys.bill.meter.ops
+    answer = ops.register({**ops.request(session, "subagent.request"), **review}).json()
+    assert (answer["state"], answer["error_code"]) == ("denied", "model_not_allowed")
+    assert "child_session_id" not in answer
+    assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
     assert _fallbacks(keys, task) == []
 
 

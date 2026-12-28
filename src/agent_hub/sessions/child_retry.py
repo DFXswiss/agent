@@ -30,8 +30,8 @@ like the attempt of a main session:
   now with the device feature it needs (`agent_hub.agents.combinations.Combination.needs`), and when none is usable it
   falls back at once with that reason, `quota` or `credential` (`Plan.unusable`). A task that has read production
   logs meanwhile gets such an attempt like any other (ADR-775 section 3 as amended on 2026-12-23: the family of such a
-  child, `openai`, is one of `agent_hub.agents.combinations.LOG_PROVIDERS` - the only family `hub.session_combination`
-  admits). While the devices
+  child, `openai`, is one of `agent_hub.agents.combinations.LOG_PROVIDERS`, like the first
+  program's `claude`). While the devices
   that could take the attempt are closed for new sessions, offline or full, it keeps its combination and waits like
   every attempt, also one held by the limit below; the sweep asks which feature its access needs then (`needed`). Only
   when no other device of the workgroup could ever start it (`startable`) it falls back (ADR-1882 amendments of
