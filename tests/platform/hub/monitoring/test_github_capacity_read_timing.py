@@ -10,8 +10,8 @@ which give the same answer (the check is the client's work, no part of the measu
 single request, the suite's guard holds every statement to it; the figures and the plan are printed (`pytest -s`).
 
 That test is marked `timing` like the other volume tests of the hub: it runs without the coverage tracer, in a measuring
-run (ADR-3753). In every test run `test_the_capacity_statement_takes_the_index_on_the_hour` asserts the plan alone, on
-`PLAN_HOURS` hours of each budget.
+run (ADR-3753). In every test run `test_the_capacity_view_answers_a_week_through_the_index_on_the_hour` asserts the plan
+and the answer, on `PLAN_HOURS` hours of each budget.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from tests.platform.hub.monitoring.test_fleet import admin
 
 CAPACITY = "/v1/platform/github-capacity"
 PLAN_HOURS = 24 * 90
-"""The hours per budget for the plan alone: from a month on PostgreSQL reads the week through the index, a table of two
+"""The hours per budget in every test run: from a month on PostgreSQL reads the week through the index, a table of two
 weeks it reads whole."""
 
 
@@ -67,12 +67,17 @@ def _plan(watch: Watch) -> str:
     return text
 
 
-def test_the_capacity_statement_takes_the_index_on_the_hour(watch: Watch, migrated_db: HubDatabase) -> None:
+def test_the_capacity_view_answers_a_week_through_the_index_on_the_hour(watch: Watch, migrated_db: HubDatabase) -> None:
     end = watch.now().replace(minute=0, second=0, microsecond=0)
     with migrated_db.admin() as connection:
         connection.execute(volume.SEED_HOURS, {"end": end, "budgets": volume.BUDGETS, "hours": PLAN_HOURS})
         connection.execute(f"ANALYZE {volume.HOUR_TABLE}")
-    assert "github_budget_hour_hour" in _plan(watch)
+    plan = _plan(watch)
+    assert "github_budget_hour_hour" in plan
+    assert "Index Cond: ((hour >= " in plan, plan  # the week alone, not a walk through the whole index
+    answer = admin(watch).browser.get(CAPACITY, params={"hours": "168"})
+    assert answer.status_code == 200, answer.text
+    assert [len(budget["hours"]) for budget in answer.json()["budgets"]] == [168] * volume.BUDGETS
 
 
 @pytest.mark.timing
