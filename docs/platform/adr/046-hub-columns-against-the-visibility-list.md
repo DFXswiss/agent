@@ -48,21 +48,33 @@ Status: Accepted (2026-11-22)
     entry's events); `whiteboard_entry.notify` → **notifications**.
   - `schema_version.*` → **internal**: names and checksums of the hub's own migration files; no data about users,
     content or devices, so outside the scope of section 7.
-  - Added on 2026-12-28, for the tables since migration 0060 whose columns had no entry:
+  - Added on 2026-12-28, for the tables since migration `0060_github_enablement` whose columns had no entry:
     - `audit_count*`, `audit_piece_window`, `audit_prefix_count`, `audit_read_wait` → **audit**: counts of audit rows and rows waiting for their place in the chain.
     - `row_history` → **audit**: the former values of rows the hub overwrites or deletes (E-66); it holds nothing its tables did not hold.
-    - `access_candidate*`, `access_pending`, `session_combination`, `task_combination`, `wg_agent_default`, `org_task_handling`, `task_count*`, `session_open_*`, `report_*`, `task_todo_item`, `urgency_*` → **tasks**: choices and counts derived from tasks and sessions.
+    - `access_candidate*`, `access_pending`, `session_combination`, `task_combination`, `wg_agent_default`, `org_task_handling`, `task_count`, `task_count_*`, `session_open_*`, `report_*`, `task_todo_item`, `urgency_*` → **tasks**: choices and counts derived from tasks and sessions.
     - `task_supervision`, `early_stop_event`, `moved_target_event`, `review2_fallback`, `child_jobs`, `child_prompt`, `model_retry_due` → **tasks**: events and marks of a task's sessions.
-    - `central_build*`, `central_secret`, `build_rule`, `relay_*`, `run_relay_*`, `run_placement`, `work_placement`, `work_start`, `workvm_assignment`, `test_vm`, `vm_image*`, `guest_link`, `host_*`, `launcher_*`, `mac_booking*`, `browser_live`, `browser_watch`, `request_*` → **operations**: orders to devices and executors with their states.
-    - `github_budget_*`, `github_call_hour`, `github_limit_change`, `github_quota_wait`, `github_task_hour`, `hub_start`, `fleet_answer`, `device_vm_queue`, `device_decision*`, `metric_latest`, `session_figure*`, `subscription_usage_hour*` → **metrics**.
+    - `central_build*`, `central_secret`, `build_rule`, `relay_*`, `run_relay_*`, `run_placement`, `work_placement`, `work_start`, `workvm_assignment`, `test_vm`, `vm_image*`, `guest_link`, `host_*`, `launcher_*`, `mac_booking*`, `browser_live`, `browser_watch`, `request_binding`, `request_picture` → **operations**: orders to devices and executors with their states.
+    - `operation_count`, `operation_count_delta` → **operations**: counts of operations.
+    - `github_budget_*`, `github_call_hour`, `github_limit_change`, `github_quota_wait`, `github_task_hour`, `hub_start`, `fleet_answer`, `device_vm_queue`, `device_decision*`, `fleet_work_mark`, `metric_latest`, `session_figure*`, `subscription_usage_hour*` → **metrics**.
     - `cost_*`, `charge_cover`, `credit_origin`, `referral*`, `subscription_tier_*`, `unheld_cost_hour` → **billing**.
     - `org_unique_name`, `org_current_name`, `org_access_totals` → **logs**: the public name an admin chose for the links of the organization (ADR-2813), and totals.
     - `push_key`, `push_subscription` → **notifications**: the hub's push key and the address of a browser's push service (ADR-456).
-    - `orchestrator_*` → **mainagents**; `mailbox_write` → **credentials**; `step_confirmation` → **auth**.
+    - `orchestrator_*` → **mainagents**; `mailbox_write`, `subscription_address*`, `org_rotation_record` → **credentials**; `step_confirmation` → **auth**.
     - `automation_*` (ADR-906 section 8) and the boards in **workflows** (ADR-906 section 4).
+    - `subscription_transfer`, `subscription_transfer_item` → **credentials**: a job that moves subscriptions between a person and an organization (ADR-1892); `subscription_transfer.filter` is the filter of the job as text in the clear, such as a mail domain.
+    - `topic_move`, `topic_move_scan` → **workflows**: the move of a topic's tasks to another workflow.
+    - `ci_handover` → **cichecks**: the hand-over of a check to another device (ADR-631 section 8).
+    - `vault_send` → **vault**: the messages the hub held or allowed for an item (ADR-904 stage S2b).
+    - `release_approval*`, `release_exception`, `release_request`, `release_review`, `release_todos_due` and `deploy_*` → **deploys**: also `release_fact` and `release_overview`, the facts of the release pull request and what its page shows of it (ADR-1821).
+    - `<table>_removed` → the row of its table: an archive holds the columns of its table with the order and time of the removal; `event_removed` holds a record of the removed event without its content.
+    - `core_list`, `core_list_row`, `core_skip`, `core_skip_read` → **corelists**.
+    - The other `core_*`, `merge_*`, `auto_merge_*`, `pull_record`, `pull_record_comparison`, `pull_finding`, `pull_person_wait`, `review_claim`, `ci_start`, `workflow_run_request`, `wg_merge_constraints` → **corepulls**.
+    - `pull_record_pull` → **outsidepulls**: the pull requests outside the core repositories, which the hub keeps in the clear by the last step of [the pull request records](../pull-request-records.md); section 7 has no row of its own for them yet.
+      A row of `pull_record`, `pull_finding` or `pull_person_wait` may name one of them by its ID.
     - `gh_*` → **webhooks**: the mirror the hub derives from the deliveries it keeps in the clear (ADR-2032).
 - The content type `clear` marks a name or text the hub holds in the clear by such a decision; its values are not made of tokens and are not checked.
-- The run `hub/basics` compares the map with the migrated schema (`tests/platform/hub/test_schema.py`), because `make platform-e2e` runs in no workflow and the map had fallen 3,158 columns behind.
+- The content type `word` marks one word of printable ASCII, such as a model ID with `@`, a route with braces or `owner/name#number`; `detail` marks the detail of an audit row, whose strings may also hold spaces, as `agent_hub.audit.detail_schemas` bounds them.
+- The run `hub/crypto and db`, which every new migration owes, compares the map with the migrated schema (`tests/platform/hub/db/test_column_map.py`), because `make platform-e2e` runs in no workflow and the map had fallen 3,158 columns behind.
 - Values that fail the token check are counted, never copied into the report (the report is an artefact).
 
 ## Consequences
