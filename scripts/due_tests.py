@@ -311,7 +311,7 @@ def due_text(root: Path, now: datetime) -> str:
     lines = [f"{len(due)} of {len(definition.runs)} heavy test runs are due, {len(ignored)} ignored"]
     lines += [f"- {name}: {why}" for name, why in (due | ignored).items()]
     text = times.times.list_text(root / times.times.FILE.relative_to(times.times.ROOT))
-    verdict = times.judge(times.rows_of(text), times.times.endpoints(root), now)
+    verdict = times.judge(times.rows_of(text), times.times.listed(root), now)
     endpoints = [(name, reason) for reason, names in verdict.problems.items() for name in names]
     lines += ["", f"{len(endpoints)} of {verdict.routes} endpoints are due, {len(verdict.ignored)} ignored"]
     lines += [f"- {name}: {times.REASONS[reason][0]}" for name, reason in endpoints]

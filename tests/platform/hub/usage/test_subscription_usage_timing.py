@@ -34,10 +34,12 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.login_timing import BOUND
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.subscriptions.outcome_support import FAILED
 from tests.platform.hub.subscriptions.test_org_owned_timing import AtHub
 from tests.platform.hub.usage.support import Meter
 
 ROUTE = "/v1/me/subscriptions/usage"
+KINDS = ("claude_subscription", "openai_subscription")
 CALLS = 40
 OF_TASK = 200
 """The sessions of one task, on as many subscriptions."""
@@ -63,15 +65,22 @@ _USAGE = (
 
 
 def _records(meter: Meter, connection: Any, owner: Actor, count: int, *, shared: bool = False) -> list[str]:
-    """`count` further subscriptions of `owner`, `shared` with the scene's organization."""
+    """`count` further subscriptions, each with the outcome of a measurement, without which none is listed (ADR-1892
+    section 6d): of the first program and `owner`'s, `shared` with the scene's organization. Of the shared ones every
+    second is of the second program and the organization's own: a person holds no further one of that program
+    (`credential_primary_check`)."""
     now, found = meter.hub.clock(), [new_id() for _ in range(count)]
-    for record in found:
+    for index, record in enumerate(found):
+        of_org = shared and index % 2 == 1
+        holder, holder_kind = (meter.desk.org, "org") if of_org else (owner.id, "user")
+        sealed = (secrets.token_bytes(1500), secrets.token_bytes(64))
         connection.execute(
-            "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-            " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, 'h', %s, %s, %s, %s, false)",
-            (record, owner.id, secrets.token_bytes(1500), secrets.token_bytes(64), now, now),
+            "INSERT INTO hub.credential (id, owner_id, owner_kind, kind, version, epoch, header_text, ct, sig,"
+            " updated_at, created_at, is_primary) VALUES (%s, %s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, false)",
+            (record, holder, holder_kind, KINDS[of_org], *sealed, now, now),
         )
-        if shared:
+        connection.execute(FAILED, (record,))
+        if shared and not of_org:
             connection.execute(
                 "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
                 " VALUES (%s, %s, false, %s, %s)",
@@ -207,7 +216,8 @@ def test_the_use_of_many_subscriptions_is_read_in_a_few_statements_and_answered_
     )
     [(task,)] = meter.rows("SELECT task_id::text FROM hub.session GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 1")
     over = []
-    for asked, query in (("all", ""), ("one", f"&subscription={busiest}"), ("task", f"&task={task}")):
+    asks = {"all": "", "people": "&people=10", "one": f"&subscription={busiest}", "task": f"&task={task}"}
+    for asked, query in asks.items():
         times, longest, statements, listed, size = [], 0.0, 0, 0, 0
         for _ in range(CALLS):
             held = timing.Timings()
@@ -219,10 +229,10 @@ def test_the_use_of_many_subscriptions_is_read_in_a_few_statements_and_answered_
             [answer] = answers
             assert answer.status_code == 200, answer.text
             entries = answer.json()["subscriptions"]
-            assert len(entries) == {"all": subscriptions, "one": 1}.get(asked, len(entries))
+            assert len(entries) == {"all": subscriptions, "people": 0, "one": 1}.get(asked, len(entries))
             uses = [person.get("by_session", []) for entry in entries for person in entry["people"]]
             listed, size = sum(len(found) for found in uses), len(answer.content)
-            assert (listed == 0) is (asked == "all")
+            assert (listed == 0) is (asked in ("all", "people"))
             found = held.snapshot().statements
             statements = max(statements, sum(item.count for item in found))
             longest = max([longest, *(item.largest for item in found)])

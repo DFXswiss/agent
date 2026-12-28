@@ -57,9 +57,15 @@ from agent_runner.crypto.errors import CryptoError
 
 REASONS: dict[str, str] = {
     "no_org": "Create an organization or join one (`agent-platform org create` / `org join`).",
-    "claude_missing": "Run `agent-platform claude connect` or `agent-platform claude setup-token`.",
-    "claude_expired": "Run `agent-platform claude sync` after using Claude Code once, or `claude setup-token`.",
-    "claude_unreadable": "Store the Claude login again (`agent-platform claude connect` or `claude setup-token`).",
+    "claude_missing": "Run `agent-platform claude connect` or `agent-platform claude setup-token --email <address>`.",
+    "claude_expired": (
+        "Run `agent-platform claude sync` after using Claude Code once, or `agent-platform claude setup-token --email "
+        "<address>`."
+    ),
+    "claude_unreadable": (
+        "Store the Claude login again (`agent-platform claude connect` or `agent-platform claude setup-token --email "
+        "<address>`)."
+    ),
     "api_key_missing": "Store an API key (`agent-platform credentials set-api-key`) or change the model access.",
 }
 # Waiting reasons of a `scheduling` task (ADR-075 section 7, `contracts/enums/task-states.json`).
@@ -112,7 +118,8 @@ WAITING: dict[str, str] = {
 }
 REASONS |= WAITING
 # The next step of a task whose newest session failed for a reason that a command fixes
-# (`contracts/enums/session-failure-reasons.json`); any other reason is `task_failed`.
+# (`contracts/enums/session-failure-reasons.json`); any other reason is `task_failed`. The one of a task without a pin
+# holds for the owner's model access `auto`, which takes either; `ACCESS` holds the others.
 FAILED: dict[str, str] = {
     "model_access_unavailable": (
         "Connect the model access: `agent-platform claude connect` (the Claude Code login of this computer), or an"
@@ -120,6 +127,26 @@ FAILED: dict[str, str] = {
     ),
 }
 REASONS |= FAILED
+# The same step by the model access the task's owner chose (`agent_hub.sessions.model_kinds`: a task without a pin goes
+# on only with an access that choice takes), as the card of the web app says it (`askedAccess`): no login of another
+# kind continues the task, and none does while only DFX access is allowed. `OTHERS`: the hub tells nobody else the
+# owner's choice.
+OTHERS = "This task waits until its owner connects the model access it uses."
+ACCESS: dict[str, str] = {
+    "auto": FAILED["model_access_unavailable"],
+    "subscription": (
+        "Connect the model access your settings choose: `agent-platform claude connect` (the Claude Code login of this"
+        " computer). The task then continues by itself."
+    ),
+    "api_key": (
+        "Connect the model access your settings choose: an API key (`agent-platform credentials set-api-key`). The task"
+        " then continues by itself."
+    ),
+    "platform": (
+        "Your settings allow only the DFX platform, which is not available for this task. Choose another access"
+        " (`agent-platform settings set --model-access auto`), then write to the task to continue it."
+    ),
+}
 # The same step for a task pinned to a combination (ADR-1027) whose session found no access of the pinned kind
 # (`combination_unavailable` with the detail `credential`, or `model_access_unavailable`), by provider family and access
 # kind.
@@ -133,7 +160,7 @@ CONNECT: dict[tuple[str, str], str] = {
         " continues by itself."
     ),
     ("openai", "subscription"): (
-        "Connect the pinned model access: `agent-platform program login` (the second agent program's subscription)."
+        "Connect the pinned model access: `agent-platform program login` (the login of a ChatGPT subscription)."
         " The task then continues by itself."
     ),
     ("openai", "api_key"): (
@@ -205,10 +232,22 @@ CLAUDE_REASONS = frozenset({"claude_missing", "claude_expired", "claude_unreadab
 """The findings of the own Claude login, which `fallback.own_to_dfx` covers (ADR-081 section 1)."""
 
 
-def task_next(row: dict[str, Any], session: dict[str, Any] | None = None) -> str | None:
+def chosen_access(account: Account, row: dict[str, Any]) -> str | None:
+    """The model access the owner of a failed task without a pin chose (`GET /v1/me`), when the next step depends on it
+    (`task_next`); None for any other task and for one of somebody else, whose choice the hub does not tell."""
+    waits = row.get("state") == "failed" and row.get("state_reason") == "model_access_unavailable"
+    if not waits or isinstance(row.get("combination"), dict) or row.get("owner_id") != account.user_id:
+        return None
+    settings = account.me().get("settings")
+    access = str(settings.get("model_access")) if isinstance(settings, dict) else "auto"
+    return access if access in ACCESS else "auto"
+
+
+def task_next(row: dict[str, Any], session: dict[str, Any] | None = None, access: str | None = None) -> str | None:
     """The next step for a task row: why a `scheduling` task waits, or what fixes a `failed` one (KOR-67); `session` is
     its main session, whose `combination_detail` names what a pinned task is missing. A pinned task without an access
-    gets the step of its pin (`CONNECT`), whichever of the two reasons names it."""
+    gets the step of its pin (`CONNECT`), whichever of the two reasons names it, any other one the step of `access`
+    (`ACCESS`), its owner's choice (`chosen_access`)."""
     reason = row.get("state_reason")
     if row.get("state") == "scheduling":
         return WAITING.get(str(reason), REASONS["task_waiting"])
@@ -218,7 +257,9 @@ def task_next(row: dict[str, Any], session: dict[str, Any] | None = None) -> str
         if isinstance(pinned, dict) and (no_record or reason == "model_access_unavailable"):
             key = (str(pinned.get("provider_family")), str(pinned.get("access_kind")))
             return CONNECT.get(key, REASONS["task_failed"])
-        return FAILED.get(str(reason), REASONS["task_failed"])
+        if reason == "model_access_unavailable":
+            return OTHERS if access is None else ACCESS[access]
+        return REASONS["task_failed"]
     return None
 
 

@@ -50,14 +50,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'what holds one release pull request: a line per kind of the hub (closed), and in it its counts or the items of the ' +
       'gate (a handful)',
   },
-  'src/ui/subscriptions/AddOrgSubscription.tsx': { count: 1, reason: 'the two agent programs (closed list)' },
   'src/ui/subscriptions/AddSeveral.tsx': {
     count: 2,
-    reason: 'the rows and the progress of one batch of subscriptions (at most 200, ADR-090, ADR-100)',
+    reason: 'the rows and the progress of one batch of subscriptions (a form, `MAX_BATCH`)',
   },
   'src/ui/subscriptions/fields.tsx': {
-    count: 1,
-    reason: 'the three consents of a new account (closed list)',
+    count: 2,
+    reason: 'the two agent programs and the three consents of a new account (closed lists)',
   },
   'src/ui/settings/SettingsScreen.tsx': {
     count: 2,
@@ -77,11 +76,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "result lines of the device's newest status about this request (one run), and the reasons signing is refused " +
       '(a closed set of eleven); the approval keys go through the shared list',
   },
-  'src/ui/screens/workgroups/WorkgroupsScreen.tsx': {
+  'src/ui/screens/workgroups/vmholds.tsx': {
     count: 3,
     reason:
-      'the outdated VMs of one workgroup (a few), their holds and the sessions a switch continues without the state' +
-      ' of the old VM (at most 64 holds each, ADR-093 addendum HOT-24)',
+      'the first ten outdated VMs of one workgroup, the first ten holds of each and the first ten sessions a switch ' +
+      'continues without the state of the old VM, each with the link to the list page of all of them',
   },
   'src/ui/screens/whiteboard/WhiteboardScreen.tsx': { count: 1, reason: 'the fixed whiteboard levels (org, group…)' },
   'src/ui/composer/Composer.tsx': { count: 1, reason: 'chips of the composer (fixed suggestions)' },
@@ -101,10 +100,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/composer/OrderTodos.tsx': {
     count: 1,
     reason: 'the to-dos of origin order a new task takes (at most MAX_ORDER_TODOS = 20, core/tasks/orderTodos.ts)',
-  },
-  'src/ui/vm-queue/VmQueue.tsx': {
-    count: 2,
-    reason: 'the three kinds of VM and the waiting starts one device reports (at most 100, VM-QUEUE)',
   },
   'src/ui/attachments/PromptAttachments.tsx': {
     count: 1,
@@ -154,17 +149,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the first tasks of other workgroups that worked on one pull request (at most OTHERS_SHOWN, 10; the rest is one ' +
       'counted line), only on request',
   },
-  'src/ui/settings/sections/mailboxes/MailboxesView.tsx': {
-    count: 1,
-    reason: 'mailboxes of the user (at most 200, ADR-099 section 2)',
-  },
   'src/ui/settings/sections/mailboxes/MailboxForm.tsx': { count: 1, reason: 'the fixed fields of the mailbox form' },
   // the agent vault (ADR-904 S1e); its items are the WindowedList `settings.vault`
   'src/ui/settings/sections/vault/VaultPolicy.tsx': {
-    count: 2,
-    reason:
-      'the first ten workgroups of one policy in words (OVERVIEW_LIMIT; the rest on the list page of the item) and the ' +
-      'nine tools (closed list, TOOLS)',
+    count: 1,
+    reason: 'the nine tools (closed list, TOOLS)',
   },
   'src/ui/settings/sections/vault/VaultForm.tsx': { count: 1, reason: 'the seven item kinds (closed list, KINDS)' },
   'src/ui/settings/sections/vault/VaultReveal.tsx': {
@@ -177,7 +166,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/settings/sections/mailboxes/MailboxCard.tsx': {
     count: 1,
-    reason: 'workgroups of one release (at most 50, ADR-099 section 3)',
+    reason: 'the first ten workgroups of one release, with a link to the page of all of them (ADR-099 section 3)',
   },
   'src/ui/settings/sections/github/Accounts.tsx': {
     count: 2,
@@ -296,6 +285,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the capacity details of one device (closed list of fields) and its measured facts (network, uptime, prepared ' +
       'VMs: at most three)',
   },
+  'src/ui/screens/devices/DeviceDetail.tsx': {
+    count: 2,
+    reason:
+      'the card of one device and at most ten entries of each opened level (`Cut`), with a link to every one, and ' +
+      'the reads of its opened VMs, which render nothing',
+  },
   'src/ui/browser/BrowserTab.tsx': {
     count: 1,
     reason: 'the three bandwidth choices (closed list)',
@@ -304,8 +299,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/chat-items/operation/Card.tsx': {
     count: 2,
     reason:
-      'the facts of one operation (a handful) and the first ten labels of one entry (OVERVIEW_LIMIT, the rest at ' +
-      'GitHub); its issues, pull requests and comments are OverviewLists, whole on their list page operation.result',
+      'the facts of one operation (a handful) and the first ten labels of one entry (OVERVIEW_LIMIT); ' +
+      'its labels, issues, pull requests and comments are whole on their list page operation.result',
   },
   'src/ui/claude-items/file-group.tsx': {
     count: 1,
@@ -351,9 +346,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'its caller, `ChartProps.columns`: the two device counts of the platform load) in its header and its rows',
   },
   'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx': {
-    count: 6,
+    count: 7,
     reason:
-      "the admin's own orgs whose names are read (GET /v1/me, a handful, they render nothing), the hub's three " +
+      "the orgs whose names are read, on the overview and on the page of a device's VMs (GET /v1/me, a handful, they " +
+      "render nothing), the hub's three " +
       'hardware sums in the information of the device list (cores, RAM, disk; closed list), the four state tiles ' +
       'and the four states of the filter "State" (offline, paused, restricted, online; closed list), the seven ' +
       'fixed VM ' +
@@ -386,11 +382,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the first people of a workspace above its bars (at most PEOPLE_SHOWN, five; ADR-896 section 8)',
   },
   'src/ui/charts/Sparkline.tsx': {
-    count: 4,
+    count: 5,
     reason:
       'the series of one chart (a closed list: the metrics of a chart or the providers of the platform), as lines or ' +
-      'as one path of bars each (SUB-HOURS), the dots of its preview (at most one per series, ADR-091 section 3d) and ' +
-      'the names of the series with the drawing across the card (ADR-3670)',
+      'as one path of bars each (SUB-HOURS), the dots of its preview (at most one per series, ADR-091 section 3d), ' +
+      'the dots of a point alone in the measured or the foreseen part of a preview (SVG marks of its points, no list ' +
+      'of the page, ADR-3670) and the names of the series with the drawing across the card (ADR-3670)',
   },
   'src/ui/task-tabs/terminal/ClaudeInput.tsx': {
     count: 1,
@@ -585,11 +582,9 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the models of one task (one row per model the task used, a handful; ADR-477)',
   },
-  'src/ui/settings/sections/confirmations/index.tsx': {
-    count: 2,
-    reason:
-      "the person's open step confirmations (at most 50 by the hub's answer, rarely more than one or two; ADR-1750 " +
-      'gap G1) and the decisive fields of one (at most 16)',
+  'src/ui/settings/sections/confirmations/rows.tsx': {
+    count: 1,
+    reason: "the decisive fields of one request (a definition list of the fields its step's body has; ADR-1750 gap G1)",
   },
   'src/ui/settings/sections/agents/Unconfirmed.tsx': {
     count: 1,
@@ -653,15 +648,24 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'each task that links it there (at most OVERVIEW_LIMIT = 10; pull-request-records.md "The page") and the ' +
       'blockers of its stored decision (at most OVERVIEW_LIMIT = 10, the others folded; at most MAX_BLOCKERS = 64)',
   },
+  // the acts of a person on GitHub (ADR-3726)
+  'src/ui/personacts/ActDialog.tsx': { count: 1, reason: 'the three merge methods of GitHub' },
+  'src/ui/personacts/PersonActs.tsx': {
+    count: 5,
+    reason:
+      'the workflows the hub knows of one repository, as suggestions of one text field; the acts GitHub would take and ' +
+      'those it would refuse (five acts in all); the newest acts (at most ten, a WindowedList); and the organisations ' +
+      'of the user (a handful)',
+  },
+  'src/ui/personacts/words.tsx': {
+    count: 1,
+    reason: 'what one act passes over: a list with its own scroll, whole before the person confirms it (at most 80)',
+  },
   'src/ui/records/PullNotes.tsx': {
     count: 2,
     reason:
       'the notes card per organisation that links or names the pull request (a handful) and its notes, the newest ' +
       'NOTES_SHOWN = 5, the others on its list page, the WindowedList pulls.notes (ADR-2925)',
-  },
-  'src/ui/release/ReleaseReviews.tsx': {
-    count: 1,
-    reason: 'the organisations of the user that keep the release (a handful); the reviews of each are an OverviewList',
   },
   'src/ui/records/TodoList.tsx': {
     count: 1,
@@ -726,15 +730,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/subscriptions/NotComparedNote.tsx': {
     count: 1,
     reason:
-      'the subscriptions of one organization and of the second program that do not open in this browser (at most 200, ' +
-      'as a rule none), named one by one in the note after a login or a move until it is closed (ADR-1882)',
-  },
-  'src/ui/subscriptions/AddressOutcomes.tsx': {
-    count: 1,
-    reason:
-      "the summary of the page's own writes of the members' addresses: one line per kind of outcome, a closed set " +
-      '(unreadable, unwritable, one per reason of a refusal), at most OVERVIEW_LIMIT = 10 with the rest counted on ' +
-      "the last line; each record's outcome stands on its own row (ADR-1892 section 6c)",
+      'the first ten subscriptions of one organization and of the second program that do not open in this browser, ' +
+      'with their number, in the note after a login or a move until it is closed (ADR-1882)',
   },
   'src/ui/subscriptions/FreePreview.tsx': {
     count: 3,
@@ -753,19 +750,19 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason:
       'the five kinds of a token count (input, output, cache read, cache write, total: a closed set, ADR-103); the ' +
-      'people of a subscription and the sessions of a person are WindowedLists',
+      'people of a subscription and the sessions of a person are list pages, the first ten sessions an OverviewList',
   },
   'src/ui/subscriptions/UsagePersons.tsx': {
     count: 1,
     reason:
-      "the subscriptions one person used, inside the closed detail of that person's row (the subscriptions of the " +
-      'workspace: a small set); the people themselves are an OverviewList and a WindowedList on their sub-page',
+      "the first ten subscriptions one person used, inside the closed detail of that person's row, with the link to " +
+      'all of them; the people themselves are an OverviewList and a WindowedList on their sub-page',
   },
   'src/ui/subscriptions/UrgencyHolds.tsx': {
     count: 1,
     reason:
       'the organizations of the user that hold a task by urgency, inline in one line of "My subscriptions" (ADR-1148 ' +
-      'section 7.3): at most ten in the open, the rest behind one disclosure, each once on the page',
+      'section 7.3): the first ten, with the link to their list page',
   },
   // the shared building blocks of calm pages (ADR-796)
   'src/ui/calm/Overview.tsx': {
@@ -774,6 +771,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the summary figures of an overview (at most OVERVIEW_FIGURES = 6) and the first rows of a list on a landing ' +
       'page (at most OVERVIEW_LIMIT = 10; the whole list is a WindowedList on its sub-page, FullListPage)',
   },
+  'src/ui/calm/ColumnRow.tsx': { count: 3, reason: 'the cells of one row, by the columns of its table (a handful)' },
   'src/ui/calm/ResponsiveTable.tsx': {
     count: 4,
     reason:
@@ -824,6 +822,7 @@ const NATIVE_SELECTS: Readonly<Record<string, Allowed>> = {
   'src/ui/analysis/AnalysisButton.tsx': { count: 1, reason: 'the four periods of the process analysis' },
   'src/ui/browser/BrowserTab.tsx': { count: 1, reason: 'the three bandwidths' },
   'src/ui/composer/HandlingChoice.tsx': { count: 1, reason: 'the three ways a task is handled' },
+  'src/ui/personacts/ActDialog.tsx': { count: 1, reason: 'the three merge methods of GitHub' },
   'src/ui/pulls/AutoMerge.tsx': { count: 1, reason: 'the three settings of auto-merge' },
   'src/ui/screens/audit/AuditView.tsx': { count: 1, reason: 'the four periods, "all" included' },
   'src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx': {
@@ -837,12 +836,11 @@ const NATIVE_SELECTS: Readonly<Record<string, Allowed>> = {
     count: 2,
     reason: 'the two roles and the seven expiries at most (EXPIRY_HOURS)',
   },
-  'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'the access of a grant: read, write' },
+  'src/ui/screens/members/member-org.tsx': { count: 1, reason: 'the access of a grant: read, write' },
   'src/ui/screens/merge-rules/MergeRulesScreen.tsx': {
     count: 3,
     reason: 'the two times of the merge, the two choices of whose pull requests and the two for ignored test runs',
   },
-  'src/ui/screens/milestones/MilestonesScreen.tsx': { count: 1, reason: 'the two orders' },
   'src/ui/screens/offers/Offers.tsx': { count: 1, reason: 'the seven sizes of the memory' },
   'src/ui/screens/open-pulls/EveryOpenPull.tsx': { count: 1, reason: 'the four orders (SORTS)' },
   'src/ui/screens/open-pulls/LinkedPulls.tsx': { count: 1, reason: 'the three orders (LINK_SORTS)' },

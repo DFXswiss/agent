@@ -88,6 +88,10 @@
     "provider": {
       "$ref": "objects.json#/$defs/provider_family",
       "description": "only with `part=parts` (the total of this provider in the category) or `part=subscriptions`"
+    },
+    "holds": {
+      "$ref": "../common.json#/$defs/q_limit_list",
+      "description": "LISTS-SUBSCRIPTIONS: the organizations `urgency_holds` lists at most, the most held tasks first; every other list and every figure stays whole. Never with `part`"
     }
   },
   "additionalProperties": false

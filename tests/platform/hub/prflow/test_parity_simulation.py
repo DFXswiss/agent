@@ -290,12 +290,12 @@ class World:
         self.moved()
 
     def newest(self) -> list[Run]:
+        """What GitHub shows of the head: the run made last of each workflow, at its latest attempt."""
         own = [run for run in self.runs.values() if run.head == self.head]
-        return [
-            max((run for run in own if run.file == file), key=parity._order)
-            for file in FILES
-            if any(run.file == file for run in own)
-        ]
+        latest = {run.id: run for run in sorted(own, key=lambda run: run.attempt)}
+        made = sorted(latest.values(), key=lambda run: (run.created_at or AT, run.id))  # each has its creation here
+        last = {run.file: run for run in made}
+        return [last[file] for file in FILES if file in last]
 
     def again(self) -> None:
         """Somebody re-runs a workflow that had ended well."""
@@ -549,6 +549,7 @@ class World:
             person_retries=self.person,
             actors=tuple(self.actors),
             merged_by=self.merged_by,
+            merged_at=next((change.at for change in self.changes if change.kind == "merged"), None),
             requests=tuple(self.requests),
             lifted=tuple(self.lifted),
         )
@@ -578,9 +579,29 @@ class Coordinated(World):
         return super().play()
 
     def push(self) -> None:
+        old = self.head
         super().push()
+        if self.head != old:
+            self.later(0, 60, lambda head=self.head: self.lets_go(head))  # type: ignore[misc]
         if self.random.random() < 0.15:
             self.empty.add(self.head)
+
+    def back(self, new: str, old: str, rows: bool) -> None:
+        super().back(new, old, rows)
+        if self.head == old:
+            self.later(0, 60, lambda: self.lets_go(old))
+
+    def lets_go(self, head: str) -> None:
+        """The first pass at a new head: the job of the head before ends with a row, a wait without one goes on."""
+        stood = self.drive().at(self.now)
+        if self.head != head or self.waits is None or stood is None or stood.own is None or stood.head == head:
+            return
+        if self.waits[0] == "conflict" and not self.conflict:
+            self.waits = None
+        self.rows_kept.append(Row(self.now, "observe"))
+        if self.waits is not None:
+            self.waits = "observe", self.waits[1]
+            self.rows_kept.append(Row(self.now, *self.waits))
 
     def assessed(self) -> plan.Assessment:
         return replace(super().assessed(), unchanged=self.head in self.empty)
@@ -666,7 +687,7 @@ class Coordinated(World):
 
     def drive(self) -> Drive:
         heads = {self.head, *self.left}
-        return Drive.of(self.rows_kept, 7, heads, ((7, AT - timedelta(hours=1)),))
+        return Drive.of(self.rows_kept, 7, heads, ((7, AT - timedelta(hours=1), None),))
 
     # --- the starts GitHub refuses, and the runs without an event
     def write(self, place: int, key: str) -> None:
@@ -771,7 +792,7 @@ def _late(history: History) -> History:
     three hours after that."""
     runs = []
     for run in history.runs or ():
-        left = parity._left(history, run.head, parity._began(run))
+        left = parity._left(history, run.head, run.made.by)
         ended = run.ended if left is None else left + 3 * HOUR
         gone = run if left is None else replace(run, conclusion="cancelled", status="completed")
         runs.append(replace(gone, ended=ended))
@@ -931,6 +952,19 @@ def played(seed: int, repo: str) -> tuple[Counter[tuple[str, str, str]], Counter
     apart = Counter(split) - Counter(cases) + (Counter(c for c in cases if c.kind != "status") - Counter(split))
     assert not apart, _told(history, list(apart))
     _in_days(_late(history))
+    # compared again, a day keeps its result when nothing is newer, and else no difference that stood goes away
+    begin, end = AT - timedelta(days=9), AT + timedelta(days=9)
+    assert parity.judge_again(history, begin, end, end) == parity.judge(history, begin, end)
+    halfway = parity.judge_again(history, begin, end, AT + timedelta(hours=HOURS / 2))
+    at_once = parity.judge(history, begin, end)
+    places = {(case.kind, case.head, case.at) for case in at_once}
+    # a difference whose event has another place by now stays where it was
+    moved = [case for case in halfway if (case.kind, case.head, case.at) not in places]
+    assert {(case.result, case.cause) for case in moved} <= {("not_judged", "seen_later")}, _told(history, moved)
+    own = [case for case in halfway if case not in moved]
+    changed = [(old, new) for old, new in zip(at_once, own, strict=True) if old != new]
+    assert all(new == replace(old, result="not_judged", cause="seen_later") for old, new in changed)
+    assert {old.result for old, _ in changed} <= {"agree", "explained"}
     for other in (_interrupted(history, random.Random(seed)), replace(history, runs=None)):
         wrong = [case for case in _cases(other) if case.result == "unexplained" and not _expected(world, case)]
         assert not wrong, _told(other, wrong)
@@ -1012,5 +1046,7 @@ def test_the_simulation_of_the_coordinator_reaches_what_it_is_for() -> None:
             found += played(seed, repo)[0]
     causes = {cause for _, _, cause in found}
     assert causes >= {"coordinator_waited", "no_coordinator", "start_repeated", "write_failed", "event_not_kept"}
-    assert {kind for kind, _, cause in found if cause == "coordinator_waited"} >= {"review_1", "fix_checks"}
+    assert {kind for kind, _, cause in found if cause == "coordinator_waited"} >= {"review_2", "fix_checks"}
+    # a Review 1 is planned with the new head, and of a wait from before it no row says that it went on
+    assert "review_1" in {kind for kind, _, cause in found if cause == parity_waits.NOT_SAID}
     assert {kind for kind, result, _ in found if result == "agree"} >= set(JOBS)

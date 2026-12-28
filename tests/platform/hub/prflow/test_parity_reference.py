@@ -15,6 +15,15 @@ the comparison: where it disagrees with the truth, one of the two is wrong.
   forbids the order, it owes it, whoever drove the pull request before; while nobody drives it, nobody owes anything.
 - A start of the light checks is the hub's or somebody else's. What somebody else starts gives the hub no permission it
   lacks, so a start GitHub refused the hub stays a difference until the hub itself starts them.
+- Whether the hub leads is a setting an admin changes at any moment. The truth knows it for every second; the rows show
+  only what a hub that leads writes.
+- The rows of a coordinator are read as the job reads them (`Kept`): a new job, its delivery without a row, the reason
+  after it, a row that tells of it again. The truth knows for which head and when the job was really given.
+- GitHub may have done something long before the hub saw it, and the mirror may have missed a delivery: what a run or a
+  merge was is asked for the time it happened, and what no row proves is never judged.
+- The mirror may lack when a run was made and an attempt before one it keeps (`hide`), and may deliver a run only after
+  a day was compared for the first time (`compared_twice`). Then every case may stay without a verdict, but none may
+  have a wrong one, nor one that only some of the ways hold in which the hidden part can have been (`completed`).
 - A result the rows cannot tell from the truth is allowed as well, each time with the reason beside it; an agreement
   never is where the truth knows the rows show the difference.
 """
@@ -22,15 +31,19 @@ the comparison: where it disagrees with the truth, one of the two is wrong.
 from __future__ import annotations
 
 import random
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
+from types import MappingProxyType
+from typing import Any
+from uuid import UUID
 
 import pytest
 
-from agent_hub.prflow import parity, plan
+from agent_hub.prflow import parity, parity_led, parity_store, plan
+from agent_hub.prflow import runs as own_runs
 from agent_hub.prflow.parity import Change, History, Intent, Review, Run
-from agent_hub.prflow.parity_waits import Drive, Standing
+from agent_hub.prflow.parity_waits import ALWAYS, Drive, Led, Standing
 from agent_hub.prflow.runs import RED
 
 AT = datetime.fromisoformat("2026-11-20T10:00:00.000+00:00")
@@ -44,10 +57,60 @@ SWEEP, STEP = 120, 10
 YES, WHY, NO, OPEN = parity.AGREE, parity.EXPLAINED_RESULT, parity.UNEXPLAINED, parity.NOT_JUDGED_RESULT
 WORLDS = 10_000
 """The worlds of each family: so many that each rule the second review of #3542 found broken shows in some of them."""
+HIDDEN = 2_000
+"""The worlds of each family of which the mirror lacks something, each with `WAYS` in which that can have been."""
+WAYS = 3
 
 
 def _at(seconds: float) -> datetime:
     return AT + timedelta(seconds=seconds)
+
+
+class Kept:
+    """The rows of one task's coordinator, as the statements of the job find them."""
+
+    def __init__(
+        self,
+        rows: Sequence[tuple[int, str, str | None, str | None, str | None]],
+        holders: Mapping[int, Set[str]] = MappingProxyType({7: frozenset()}),
+        handed: int | None = None,
+        *,
+        elsewhere: Mapping[int, Set[str]] = MappingProxyType({}),
+        named: int | None = None,
+        moves: Mapping[tuple[UUID, int], Sequence[tuple[datetime | None, bool]]] = MappingProxyType({}),
+    ) -> None:
+        """`holders`: the pull requests of the task in the repository `UUID(int=1)` with the heads each had, `handed`:
+        the one it handed back before the last of the `rows`, `elsewhere`: those in the repository `UUID(int=9)`,
+        `named`: the number the last row names, `moves`: when one of them came to its head or left it."""
+        self.moves = moves
+        self.rows, self.found = sorted(rows, key=lambda row: row[0]), list[Any]()
+        self.holders, self.handed, self.named = {UUID(int=1): holders, UUID(int=9): elsewhere}, handed, named
+
+    def execute(self, statement: str, params: Sequence[Any]) -> Kept:
+        if statement == parity_store.LINKS:
+            self.found = [(n, _at(-(10**6)), repo, None) for repo, held in self.holders.items() for n in held]
+        elif statement == parity_store.STOPS:
+            self.found = [(_at(at),) for at, step, *_ in self.rows if step == "off"]
+        elif statement == parity_store.HOLDERS:
+            repo, numbers, heads, *_ = params
+            held = [(n, sha) for n in numbers for sha in heads if sha in self.holders[repo][n]]
+            now = [(n, sha, None, True) for n, sha in held if (repo, n) not in self.moves]
+            self.found = [*now, *((n, sha, *move) for n, sha in held for move in self.moves.get((repo, n), ()))]
+        else:
+            assert statement == parity_store.JOBS
+            kept: list[tuple[Any, ...]] = [(*row, None) for row in self.rows[:-1]]
+            kept.append((*self.rows[-1], self.named))
+            if self.handed is not None:
+                kept.insert(-1, (self.rows[-1][0] - 1, "handed_back", None, None, None, self.handed))
+            told = [(n, _at(row[0]), "coordinator", *row[1:]) for n, row in enumerate(kept, 1)]
+            self.found = [row for row in reversed(told) if row[3] != "off" and -row[0] > params[0]]
+        return self
+
+    def fetchall(self) -> list[Any]:
+        return self.found
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter(self.found)
 
 
 @dataclass
@@ -66,6 +129,10 @@ class Try:
     dispatched: bool | None = False
     started: int = 0
     """When this attempt began; the rows keep `began`, the begin of its first one, for all."""
+    missed: bool = False
+    """The mirror did not apply the delivery of its end."""
+    dated: bool = True
+    """The mirror keeps its begin."""
 
     def goes(self, at: int) -> bool:
         return self.started <= at < self.ended
@@ -97,6 +164,14 @@ class Told:
     """A coordinator drives the pull request."""
     drives: tuple[Drive, ...] = ()
     """What the coordinators of its tasks kept, where that is more than whether one drives it."""
+    told: list[tuple[int, str, str | None, str | None, str | None]] = field(default_factory=list)
+    """The rows of its one coordinator: when, the step, the reason, the job and its head."""
+    led: Led = ALWAYS
+    """When the hub led the workgroup of its task, as the job reads it."""
+    merged_at: int | None = 0
+    """When it was merged, where it was; the hub may have seen that later."""
+    unsettled: bool = False
+    """A delivery about the head was not applied, and the mirror says so."""
     head: str = A
     intents: dict[tuple[str, int], set[str]] = field(default_factory=dict)
     """The right results of each intent by its kind and record; none: it is judged with another one."""
@@ -181,26 +256,36 @@ class Told:
     def history(self) -> History:
         runs = tuple(
             Run(
-                *(A, one.ident, one.attempt, one.file, "completed", one.conclusion, one.dispatched),
-                *(_at(one.began), _at(one.ended - 0.5)),  # never at the very time of an intent, whose case it is not
+                *(A, one.ident, one.attempt, one.file, "in_progress" if one.missed else "completed"),
+                *(None if one.missed else one.conclusion, one.dispatched, _at(one.began) if one.dated else None),
+                # never at the very time of an intent, whose case it is not
+                _at(one.began if one.missed else one.ended - 0.5),
                 rerunnable=one.known,
                 cancellable=one.known,
             )
             for one in self.tries
         )
+        jobs, drives = tuple(self.jobs), self.drives
+        if self.told:
+            read = parity_store._driven(
+                Kept(self.told), (UUID(int=1), 7), UUID(int=2), (A, B), _at(-(10**6)), led=self.led
+            )
+            jobs, drives = read.jobs, (read,)
         return History(
             head=self.head,
             intents=tuple(self.planned),
             changes=tuple(sorted(self.changes, key=lambda change: change.at)),
             reviews=tuple(self.reviews),
-            jobs=tuple(self.jobs),
-            drives=self.drives or (Drive((Standing(parity.EVER, "observe" if self.driven else "handed_back"),)),),
+            jobs=jobs,
+            drives=drives or (Drive((Standing(parity.EVER, "observe" if self.driven else "handed_back"),)),),
             runs=None if self.platform else runs,
             light=() if self.platform else self.light,
             platform_runs=self.platform,
             person_retries=self.persons,
             actors=(),
             merged_by=self.merger,
+            merged_at=None if self.merged_at is None else _at(self.merged_at),
+            unsettled=frozenset({A} if self.unsettled else ()),
             requests=() if self.origin is None else ((self.origin, A),),
             lifted=self.lifted(),
         )
@@ -218,6 +303,11 @@ def starts(told: Told) -> None:
     told.status(-3000, "light_missing")
     told.wander(0, 900)
     recorded, marked = 0, "false"
+    ran: set[str] = set()  # what had a run of the pull request before: only a start of the records leaves it out
+    if told.odds(0.3):
+        early, since = told.chance.choice(told.light), told.some(-900, -200)
+        ran.add(early)
+        told.tries.append(Try(9, early, since, since + told.some(30, 1500), "success"))
     while recorded < 1200:
         at = recorded + told.some(1, 600)
         if marked == "false" and told.odds(0.3):
@@ -227,12 +317,15 @@ def starts(told: Told) -> None:
                     right.clear()
         cycle = told.cycle(recorded)
         if told.here(at) and told.cycle(at) == told.cycle(recorded):
-            files = told.light[: 1 if told.odds(0.15) else 2]
+            files = [file for file in told.light if marked == "false" or file not in ran]
+            whole = told.odds(0.85)
+            files = files if whole else files[1:]
             began = [at + told.some(1, 20) for _ in files]
             for n, (file, since) in enumerate(zip(files, began, strict=True)):
                 told.tries.append(Try(n + 1, file, since, since + 300, "success", dispatched=True))
-            right = {YES} if len(files) == 2 else {NO}
-            if told.gone(at) <= max(began) + CLOCKS:  # the clocks do not say at which time of the head a run began
+            right = {YES} if whole else {NO} if files else {NO, WHY}  # what ended may explain that nothing followed
+            # the clocks do not say at which time of the head a run began
+            if told.gone(at) <= max(began, default=at) + CLOCKS:
                 right, told.loose = {YES, WHY, NO, OPEN}, True
             known = {"cycle": cycle, "records": marked}
             told.intent("ci_dispatch", recorded, right, "live", "done", at, known)
@@ -321,7 +414,8 @@ def reruns(told: Told) -> None:
     acts = at < left and (hub or told.odds(0.8 if told.driven else 0.2))
     red = [one for one in own if one.conclusion in RED]
     # what the hub selects at its claim; a session is asked for what was there when the planner recorded the step
-    asked = [one for one in red if (one.ended <= at if hub else one.began <= 0)]
+    # and ended before the pull request left the head
+    asked = [one for one in red if (one.ended <= at if hub else one.began <= 0 and one.ended < left)]
     chosen = [one for one in red if one.ended <= at] if acts else []
     if len(chosen) > 1 and told.odds(0.15):
         chosen.remove(told.chance.choice(chosen))
@@ -343,7 +437,7 @@ def reruns(told: Told) -> None:
         if younger:  # nobody asked the session for a run that began after the record: it is a step of its own
             told.loose = True
             if not [one for one in asked if one.known is not False]:
-                right = {WHY, OPEN, *(right if younger[0].began <= CLOCKS else ())}
+                right = {WHY, OPEN, *(right if any(one.began <= CLOCKS for one in younger) else ())}
         told.intent("ci_rerun", 0, right)
 
 
@@ -356,7 +450,8 @@ def _reran(told: Told, asked: Sequence[Try], chosen: Sequence[Try], left: int) -
         missed = NO if told.driven else OPEN  # no coordinator drove it: nobody decided the step
         return {missed, *((WHY,) if left <= HOUR or nobody else ()), *((OPEN, WHY) if unsure else ())}
     if [one for one in asked if one not in chosen]:
-        return {NO, *((OPEN, WHY) if unsure or late or left <= HOUR else ())}
+        doubt = unsure or late or left <= HOUR
+        return {NO, *(() if told.driven else (OPEN,)), *((OPEN, WHY) if doubt else ())}
     # no agreement where no row proves that one of them is the pull request's; and the rows keep the end of an attempt
     # alone, so one that ended after the departure may have begun after it
     known = any(one.known for one in chosen)
@@ -390,7 +485,7 @@ def cancels(told: Told) -> None:
         told.intent("ci_cancel", 0, {WHY} if back <= at else {WHY, NO, OPEN}, "live", "stale")
         return
     right = _ended(told, cancelled, sent, back) if cancelled else _went(told, sent, back)
-    if cancelled and not hub and any(one.goes(0) and one.mine and CLOCKS < one.ended < at for one in told.tries):
+    if cancelled and not hub and any(one.goes(0) and one.mine and CLOCKS < one.ended <= at for one in told.tries):
         right |= {NO, OPEN}  # the session came so late that one of the runs the planner named had ended by itself
     second = {one.ident for one in told.tries if one.attempt == 2 and one not in cancelled}
     if any(one.attempt == 1 and one.ended <= sent + CLOCKS and one.ident in second for one in told.tries):
@@ -458,7 +553,9 @@ def readies(told: Told) -> None:
                 later += PASS
             told.intent("ready", later, {WHY} if told.gone(later) - later <= HOUR else {NO})
     left = told.gone(before)
-    if told.stay(before) == told.stay(at if done else stale or 0):
+    sent = at if done else stale or 0
+    # a write that was lost stands for no record whose hour had passed: nobody carried that one out
+    if told.stay(before) == told.stay(sent) and (done or sent - before <= HOUR):
         told.intent("ready", before, ())
     else:
         told.intent("ready", before, {WHY} if left - before <= HOUR else {NO})
@@ -504,34 +601,90 @@ def holds(told: Told) -> None:
 def merges(told: Told) -> None:
     """A merge by the hub, by a person's order, by a person on GitHub or by nobody the rows name, with the hub's own
     intent or without one, of a head whose light checks are green, red, still going or never ran. A merge of a head
-    that was not green is a difference whoever did it; of the others only the hub's own can say something of the
-    hand-over."""
+    that was not green is a difference whoever did it, on the day of the merge, also where the intent is of a day
+    before; of the others only the hub's own can say something of the hand-over. The hub may see it hours after it
+    happened, and may have missed the end of a run: then nobody knows what the head showed."""
     told.kinds = ("merge_request",)
     told.reviews.append(Review(1, A, _at(-9000)))
     told.status(-7000, "merge_allowed")
     told.light = FILES[:2]
-    fit = True
-    for n, file in enumerate(told.light):
-        how = told.chance.choice(("green",) * 5 + ("red", "going", "never", "again"))
-        ended = told.some(100, 900) if how == "going" else -told.some(100, 6000)
-        if how != "never":
-            told.tries.append(Try(n + 1, file, -7000, ended, "failure" if how in ("red", "again") else "success"))
-        if how == "again":
-            told.tries.append(Try(n + 1, file, -7000, min(ended + 30, -70), "success", attempt=2))
-        fit = fit and how in ("green", "again")
+    lights = {_light_of(told, n, file) for n, file in enumerate(told.light)}
     told.origin, told.merger = told.chance.choice(
         (("auto_merge", APP), ("coordinator", APP), ("merge_order", APP), ("api", APP), (None, "dev-one"), (None, None))
     )
     hub = told.origin in ("auto_merge", "coordinator")
     known = {WHY} if told.origin or told.merger else {OPEN}
-    told.change("merged", 0, "open", "merged")
-    if told.odds(0.6):
-        recorded = -told.some(1, 6000)
-        told.intent("merge_request", recorded, {NO} if not fit else {YES} if hub else known)
-    else:
+    seen = told.chance.choice((0, 0, told.some(1, 60), told.some(60, 3 * HOUR)))
+    told.change("merged", seen, "open", "merged")
+    if told.odds(0.2):
+        told.unsettled = True
+        for one in told.tries:
+            one.missed = told.odds(0.5)
+        lights = {"unknown"}
+    fit = lights == {"green"}
+    wrong = "not green" in lights
+    planned = told.odds(0.6)
+    if planned:
+        # up to two days before: that day was compared before the merge
+        recorded = -told.some(1, told.chance.choice((6000, 48 * HOUR)))
+        if recorded < -7000:
+            told.status(recorded, "merge_allowed")
+        told.intent("merge_request", recorded, {YES} if fit and hub else known if fit else {OPEN})
+    if wrong:
+        told.steps["merge_request", seen] = {NO}
+    elif not planned:
         # so soon after the last check no pass of the planner may have seen the head green
         lately = any(-2 * PASS < one.ended <= 0 for one in told.tries)
-        told.steps["merge_request", 0] = {NO, *((OPEN,) if fit and lately else ())} if not fit or hub else known
+        told.steps["merge_request", seen] = {OPEN} if not fit else {NO, *((OPEN,) if lately else ())} if hub else known
+
+
+def _light_of(told: Told, n: int, file: str) -> str:
+    """The runs of a light workflow of a head merged at 0, and what it was then: `green`, `not green`, or `unknown`
+    where the rows cannot tell it: the clocks lie apart, a further attempt went whose begin nobody keeps, or the mirror
+    lacks when one of two runs was made."""
+    hows = ("red", "going", "never", "again", "regreen", "twins", "twins", "undated", "undated")
+    how = told.chance.choice(("green",) * 6 + hows)
+    ended = told.some(1, 900) if how == "going" else -told.some(100, 6000)
+    if how == "never":
+        return "not green"
+    if how == "undated":
+        return _undated(told, n, file)
+    if how == "twins":  # made in one second: the one with the higher ID decides, whatever attempt the other one is at
+        older, newer = told.odds(0.5), told.odds(0.5)
+        attempt = told.some(1, 3)
+        ends = [-told.some(100, 6000) for _ in range(attempt + 1)]
+        for number, end in enumerate(sorted(ends[1:]), 1):
+            good = older if number == attempt else not older
+            told.tries.append(
+                Try(n + 1, file, -7000, end, "success" if good else "failure", attempt=number, started=end - 20)
+            )
+        told.tries.append(Try(n + 11, file, -7000, ends[0], "success" if newer else "failure", started=-7000))
+        told.chance.shuffle(told.tries)
+        return "green" if newer else "not green"
+    red = how in ("red", "again")
+    told.tries.append(Try(n + 1, file, -7000, ended, "failure" if red else "success", started=-7000))
+    if how == "again":
+        told.tries.append(Try(n + 1, file, -7000, min(ended + 30, -70), "success", attempt=2))
+    if how == "regreen":
+        told.tries.append(Try(n + 1, file, -7000, told.some(1, 900), "success", attempt=2))
+    if how == "going":
+        return "unknown" if ended <= CLOCKS else "not green"
+    return "not green" if red and how != "again" else "unknown" if how == "regreen" else "green"
+
+
+def _undated(told: Told, n: int, file: str) -> str:
+    """Two runs of a light workflow in either order, both ended long before the merge; of one the mirror lacks when it
+    was made. The one made last decides, and only an end before the other one was made tells which that is."""
+    began = [told.some(-6500, -400) for _ in range(2)]
+    ends = [told.some(since + 1, -130) for since in began]
+    good = [told.odds(0.5), told.odds(0.5)]
+    for run in range(2):
+        told.tries.append(
+            Try(n + 1 + 10 * run, file, began[run], ends[run], "success" if good[run] else "failure", dated=run == 0)
+        )
+    if good[0] == good[1] or ends[1] <= began[0]:
+        return "green" if good[0] else "not green"
+    return "unknown"
 
 
 def fixes(told: Told) -> None:
@@ -677,29 +830,306 @@ def _owed(owed: Sequence[tuple[int, int]], drove: Sequence[tuple[int, int, Seque
     return {WHY} if asked else {OPEN}
 
 
+def acts(told: Told) -> None:
+    """A start of two light workflows that a session gives, or that is torn in two: the second workflow more than an
+    hour after the first one, by whomever. The mirror may keep neither what started a run nor when it began. A start is
+    one act, whose runs begin within one hour."""
+    told.kinds, told.light, told.loose = parity.STARTS, FILES[:2], True
+    told.reviews.append(Review(1, A, _at(-3000)))
+    told.status(-3000, "light_missing")
+    first = told.some(1, 5000)
+    whole = told.odds(0.5)
+    second = first + (told.some(0, HOUR - 1) if whole else told.some(HOUR, 3 * HOUR))
+    files = list(told.light)
+    told.chance.shuffle(files)
+    for n, (file, began) in enumerate(zip(files, (first, second), strict=True)):
+        lost = told.chance.choice(("", "", "event", "begin"))
+        told.tries.append(Try(n + 1, file, began, began + 300, "success", dispatched=None if lost == "event" else True))
+        told.tries[-1].dated = lost != "begin"
+    dark = any(one.dispatched is None for one in told.tries)
+    undated = any(not one.dated for one in told.tries)
+    # a run without a begin may have begun with the other one
+    known = {YES} if whole else {NO}
+    if undated or (dark and whole):
+        known = {OPEN} if whole else {NO, OPEN}
+    one, two = told.tries
+    if not one.dated and two.dated and two.began - one.ended >= HOUR:  # it had ended an hour before the other one began
+        known = {NO}
+    told.intent("ci_dispatch", 0, known)
+
+
+def owners(told: Told) -> None:
+    """A re-run while other pull requests of the same branch come and go. The hub never names a run it shares with one
+    that is open; the mirror keeps when each was made and when it last ended. Only one that was there between the time
+    the re-run was sent and the time it expired could have been in its way."""
+    told.kinds, told.light = ("ci_rerun",), FILES[:1]
+    told.reviews.append(Review(1, A, _at(-3000)))
+    hub = told.odds(0.5)
+    sent = told.some(1, HOUR - 1) if hub else 0
+    told.status(0, "light_failed")
+    others = []
+    for _ in range(told.some(0, 2)):
+        made = told.some(-3 * HOUR, 3 * HOUR)
+        others.append((made, None if told.odds(0.5) else made + told.some(1, 2 * HOUR)))
+    ended = sent + told.some(20, 900)
+    for attempt, end, how in ((1, -5, "failure"), (2, ended, "success")):
+        told.tries.append(Try(1, FILES[0], -900, end, how, attempt=attempt, started=-900))
+    told.intent("ci_rerun", 0, (), *(("live", "done", sent) if hub else ()))
+    intent = told.planned[-1]
+    beside = [("feature", 70, A, _at(made), None if end is None else _at(end)) for made, end in others]
+    row = (A, 1, 1, FILES[0], "completed", "failure", False, _at(-900), _at(-5), (), "pull_request", "feature", 70)
+    known = parity_store._named(own_runs.own, (7, ("feature", 70)), beside, row, intent)
+    for one in told.tries:
+        one.known = known
+    there = [made <= HOUR and (end is None or end >= sent) for made, end in others]
+    near = [made <= HOUR and (end is None or end >= sent - CLOCKS) for made, end in others]
+    told.intents["ci_rerun", 0] = {OPEN} if any(there) else {OPEN, YES} if any(near) else {YES}
+
+
+def retries(told: Told) -> None:
+    """A red light check, and the one re-run of its head by the coordinator's job. The planner may record the step long
+    after: in the wait for the new attempt, after it, or beside the fix. A job the coordinator gave and no attempt
+    followed is a difference whatever it waits for later; where it never gave one, its waits explain that. One it gave
+    for an earlier red run says nothing of this one, of which the head has no re-run left."""
+    told.kinds, told.light = ("ci_rerun",), FILES[:2]
+    told.reviews.append(Review(1, A, _at(-20000)))
+    red = -told.some(1, 2000)
+    told.tries.append(Try(1, FILES[0], red - 300, red, "failure", started=red - 300))
+    told.status(0, "light_failed")
+    told.told.append((-20000, "observe", None, None, None))
+    told.loose = True  # an attempt from before the record is a step of its own
+    how = told.chance.choice(("gives", "gives", "gives", "earlier", "waits", "silent", "fixes"))
+    if how == "earlier":
+        first = red - 300 - told.some(3000, 6000)
+        told.tries.append(Try(2, FILES[1], first - 500, first, "failure", started=first - 500))
+        taken = _handed(told, first + told.some(1, 30), "rerun", "rerun", "rerun_pending")
+        told.tries.append(Try(2, FILES[1], first - 500, taken + 200, "success", attempt=2, started=taken + 10))
+    right = {WHY}
+    if how == "gives":
+        given = red + told.some(1, SWEEP)
+        delivered = _handed(told, given, "rerun", "rerun", "rerun_pending")
+        ended = delivered + told.some(60, 800)
+        if told.odds(0.4):
+            told.tries.append(Try(1, FILES[0], red - 300, ended, "success", attempt=2, started=delivered + 10))
+            # one that had ended before the record is of no step the planner still asks for
+            right = {YES} if ended > 0 else {YES, OPEN} if ended >= -CLOCKS else {OPEN}
+        else:
+            right = {NO}
+            if told.odds(0.8):  # after its wait the coordinator orders the fix
+                _handed(told, delivered + plan.RERUN_WAIT_SECONDS + told.some(1, SWEEP), "fixing", "fix_checks")
+    elif how == "waits":
+        reason = told.chance.choice(("turn_open", "other_job"))
+        right = {WHY} if reason == "other_job" else {OPEN}  # what an open turn holds beside the reviews no row says
+        told.told.append((red + 1, "observe", reason, None, None))
+        if told.odds(0.3):
+            told.told.append((told.some(SWEEP + 1, 3000), "observe", "silent", None, None))
+            right = {NO}
+    elif how == "silent":
+        right = {NO}
+    else:
+        _handed(told, red + told.some(1, SWEEP), "fixing", "fix_checks")
+    told.intent("ci_rerun", 0, right)
+
+
+def _handed(told: Told, at: int, step: str, job: str, reason: str = "fix_running") -> int:
+    """The rows of a job from when it was given on, told again while no session got it; when one got it."""
+    told.told.append((at, step, None, job, A))
+    delivered = at + told.some(1, 100)
+    if told.odds(0.3):
+        delivered = at + told.some(400, 2000)
+        told.told.append((at + 300, step, "undelivered", job, A))
+    told.told.append((delivered + 20, step, reason, None, None))
+    return delivered
+
+
+def moves(told: Told) -> None:
+    """A Review 1 of a new head, whose coordinator had given a job for the head before or waited there for a reason of
+    its own. With its first pass at the new head it lets go of that job, always with a row, and decides anew; a reason
+    may go on without one. Where its passes fail it writes nothing more, until its mode ends."""
+    told.kinds, told.loose = ("review_1",), True  # the job of the head before is a step of its own
+    came = -told.some(1, 600)
+    told.change("head", came, B, A)
+    told.status(0, "review1_missing")
+    told.told.append((-9000, "observe", None, None, None))
+    before = told.chance.choice(("job", "job", "job", "reason", "silent"))
+    waits = told.chance.choice(("turn_open", "other_job", "change_unread"))
+    if before == "job":
+        kind, step, reason = told.chance.choice(
+            (
+                ("review_1", "review_1", "review_running"),
+                ("fix_review", "fixing", "fix_running"),
+                ("conflict", "conflict", "fix_running"),
+            )
+        )
+        given = came - told.some(100, 5000)
+        told.told.append((given, step, None, kind, B))
+        if told.odds(0.7):
+            told.told.append((given + 50, step, told.chance.choice((reason, "turn_open")), None, None))
+        elif told.odds(0.5) and given + 90 < came:
+            told.told.append((given + 90, step, "undelivered", kind, B))
+    elif before == "reason":
+        told.told.append((came - told.some(1, 5000), "observe", waits, None, None))
+    now = came + told.some(1, SWEEP)
+    how = told.chance.choice(("fails", "fails", "waits", "gives", "silent"))
+    right = {NO}
+    if how == "fails":
+        told.told.append((told.some(2 * SWEEP, 7000), "off", None, None, None))
+        right = {OPEN} if before == "reason" else {NO}
+    elif how == "waits":
+        told.told.append((now, "observe", waits if before != "reason" else "turn_open", None, None))
+        # the same reason goes on without a row, so the rows of this world look like those of failed passes
+        right = {WHY}
+        if before == "reason" and told.odds(0.5):
+            told.told.pop()
+            right = {OPEN}
+    elif how == "gives":
+        told.told.append((max(now, 1), "review_1", None, "review_1", A))
+        right = {YES}
+    else:
+        told.told.append((now, "observe", "silent", None, None))
+    told.intent("review_1", 0, right)
+
+
+def reminders(told: Told) -> None:
+    """Two Reviews 1 with defects of one head, each with its step of the planner. The first fix job waits for a session,
+    and the hub tells of it again, also after the second review: that is no job for the second one, which waits for it;
+    now and then the coordinator gives the second one a job of its own."""
+    told.kinds = ("fix_review",)
+    told.reviews.append(Review(1, A, _at(-6000), "defects"))
+    told.status(-5990, "review1_defects")
+    told.told.append((-9000, "observe", None, None, None))
+    given = -5950 + told.some(1, 100)
+    told.told.append((given, "fixing", None, "fix_review", A))
+    told.intent("fix_review", -5990, {YES})
+    told.reviews.append(Review(1, A, _at(-10), "defects"))
+    again = told.some(-3000, 3000)
+    told.told.append((again, "fixing", told.chance.choice(("undelivered", "session_ended")), "fix_review", A))
+    own = told.odds(0.3)
+    if own:
+        told.told.append((max(again, 0) + told.some(1, 300), "fixing", None, "fix_review", A))
+    told.intent("fix_review", 0, {YES} if own else {WHY})
+
+
+def records(told: Told) -> None:
+    """A hold the planner recorded, which the hub never writes itself, beside the compensation of its own Ready, which
+    it does. Another path returns the pull request to draft, the head is left, or nothing happens at all; then the
+    record alone is what the hub meant, and the write it reports as done still is a difference."""
+    told.kinds = ("draft_hold",)
+    told.status(-30, "held:label")
+    own = told.odds(0.4)
+    if told.odds(0.5):
+        told.leave(told.some(1, 2 * HOUR), 10**6, told.chance.choice(("head", "closed")))
+    gone, claimed = told.gone(0), told.some(1, 500)
+    turned = told.some(claimed, 3000) if told.odds(0.4) else None
+    if turned is not None and turned < gone - CLOCKS - 1:
+        told.change("draft", turned, "false", "true")
+        right = {YES}
+    else:
+        right = {WHY} if gone <= HOUR or not own else {NO}
+    if own:
+        told.intent("draft_hold", 0, right, "hub", "done", claimed)
+        if right == {WHY} and gone > claimed + HOUR:
+            told.intents["draft_hold", 0] = {NO}
+        elif right != {YES} and abs(gone - claimed - HOUR) <= CLOCKS + 500:
+            told.intents["draft_hold", 0] = {WHY, NO}
+    else:
+        told.intent("draft_hold", 0, right, told.chance.choice(("shadow", "live")))
+
+
+class Setting:
+    """What says when the hub led a workgroup: its one process, and each change of the workgroup's setting."""
+
+    def __init__(self, changes: Sequence[int]) -> None:
+        self.changes, self.found = changes, list[Any]()
+
+    def execute(self, statement: str, params: Sequence[Any]) -> Setting:
+        if statement == parity_led.CHANGES:  # on first, and then each time the other value
+            self.found = [(_at(at), n % 2 == 0) for n, at in enumerate(self.changes)][::-1]
+        else:  # and no row that proves the switch from before the setting
+            assert statement in (parity_led.PROCESSES, parity_led.POSITION)
+            self.found = [("start", _at(-(10**6)))] if statement == parity_led.PROCESSES else []
+        return self
+
+    def fetchone(self) -> None:
+        assert not self.found
+
+    def fetchall(self) -> list[Any]:
+        return self.found
+
+
+def settings(told: Told) -> None:
+    """Nobody gives a Review 1 the planner ordered. The turn of the session holds it until it ends, while an admin
+    switches on and off whether the hub leads the workgroup. A hub that leads keeps a row when the turn ends, and names
+    anew within a pass what stands once it leads again; a hub that does not lead keeps none. So the order is a
+    difference where the hub led while nothing held it, explained where the turn held it and the hub led all of the
+    time, and else nobody knows it."""
+    told.kinds = ("review_1",)
+    told.status(0, "review1_missing")
+    gone = told.some(HOUR + 300, 3 * HOUR)
+    told.leave(gone, 10**6, "head")
+    changes = sorted({told.some(-9000, 0) if told.odds(0.6) else told.some(0, 12000) for _ in range(told.some(0, 5))})
+    over = told.some(1, 16000)
+    """When the turn ended."""
+
+    def leads(at: int) -> bool:
+        return sum(change <= at for change in changes) % 2 == 1
+
+    kept: str | None = "turn_open"
+    told.told.append((-20000, "observe", kept, None, None))
+    for at in range(-20000 + told.some(1, SWEEP), gone, SWEEP // 2):
+        reason = "turn_open" if at < over else None
+        if leads(at) and reason != kept:
+            told.told.append((at, "observe", reason, None, None))
+            kept = reason
+    leading = parity_led.Leading(UUID(int=3), UUID(int=4), _at(-(10**5)), _at(10**5))
+    told.led = leading.of(Setting(changes), UUID(int=3), UUID(int=4))
+    owed = sum(leads(at) for at in range(max(over, 0), gone))
+    led = all(leads(at) for at in range(gone))
+    near = any(-2 * SWEEP - CLOCKS <= at <= gone and at >= -2 * SWEEP - CLOCKS for at in changes)
+    if over >= gone:
+        right = {WHY} if led and not near else {OPEN} if owed or not led else {WHY}
+        if near:
+            right = {WHY, OPEN}
+    elif owed > 0:
+        sure = led and not near and gone - over > 3 * SWEEP
+        right = {NO} if sure else {NO, OPEN, WHY} if owed <= 3 * SWEEP else {NO, OPEN}
+    else:
+        right = {OPEN}
+    told.intent("review_1", 0, right)
+
+
 FAMILIES: tuple[Callable[[Told], None], ...] = (
     *(starts, refusals, reruns, cancels),
     *(readies, holds, merges, fixes, reviews, coordinators),
+    *(acts, owners, retries, moves, reminders, records, settings),
 )
 
 
-def wrong(told: Told) -> list[str]:
-    """Where the comparison and the truth of the world disagree."""
-    day = timedelta(days=1)
-    left = [case for case in parity.judge(told.history(), AT - day, AT + day) if case.kind in told.kinds]
+def wrong(told: Told, *, lacks: bool = False) -> list[str]:
+    """Where the comparison and the truth of the world disagree; `lacks`: the mirror lacks some of its runs (`hide`), so
+    every case may be one that is not judged, but none may be judged wrong."""
+    open_too = {OPEN} if lacks else set[str]()
+    day, history = timedelta(days=1), told.history()
+    every = parity.judge(history, AT - 3 * day, AT + day)
+    # each day by itself has the cases of its time, and none is of no day
+    assert every == [case for n in range(-3, 1) for case in parity.judge(history, AT + n * day, AT + (n + 1) * day)]
+    left = [case for case in every if case.kind in told.kinds]
     found = []
     for (kind, at), right in told.intents.items():
         own = [case for case in left if (case.kind, case.at) == (kind, _at(at))]
         left = [case for case in left if case not in own]
-        if kind in told.kinds and (len(own) != bool(right) or any(case.result not in right for case in own)):
+        fits = right | open_too
+        if kind in told.kinds and (len(own) != bool(right) or any(case.result not in fits for case in own)):
             said = [f"{case.result}/{case.cause}" for case in own]
             found.append(f"{kind} recorded at {at}: {said or 'no case'} instead of {sorted(right) or 'no case'}")
     for case in left:
         at = round((case.at - AT).total_seconds())
-        allowed = told.steps.get((case.kind, at), {WHY, NO, OPEN} if told.loose else set())
+        allowed = told.steps.get((case.kind, at), {WHY, NO, OPEN} if told.loose else set()) | open_too
         if case.result not in allowed:
             found.append(f"{case.kind} at {at} without an intent: {case.result}/{case.cause}, right: {sorted(allowed)}")
     cases = {(case.kind, round((case.at - AT).total_seconds())) for case in left}
+    if lacks:  # what is no difference any more is judged with its intent alone, and so not at all
+        cases |= {(kind, at) for kind, at in told.steps if any(kind == of for of, _ in told.intents)}
     return found + [f"{kind} at {at} without an intent: no case" for kind, at in told.steps if (kind, at) not in cases]
 
 
@@ -707,6 +1137,115 @@ def world(family: Callable[[Told], None], seed: int) -> Told:
     told = Told(random.Random(f"{family.__name__} {seed}"))
     family(told)
     return told
+
+
+def hide(told: Told) -> None:
+    """The mirror lacks when some runs were made, and some attempts before a later one it keeps."""
+    for own in _by_run(told.tries):
+        if told.odds(0.5):
+            for one in own:
+                one.dated = False
+        for one in own[:-1]:
+            if told.odds(0.35):
+                told.tries.remove(one)
+
+
+def _by_run(tries: Sequence[Try]) -> list[list[Try]]:
+    ordered = sorted(tries, key=lambda one: one.attempt)
+    own: dict[int, list[Try]] = {}
+    for one in ordered:
+        own.setdefault(one.ident, []).append(one)
+    return list(own.values())
+
+
+def completed(chance: random.Random, history: History) -> History:
+    """One way in which what `history` lacks of its runs can have been: each has a begin, before the end of its first
+    attempt that is kept, and every attempt before its last one. Most begins and ends are near the times that matter."""
+    near = [*(i.sent for i in history.intents), *(c.at for c in history.changes), _at(0)]
+    near += [run.ended for run in history.runs or ()] + [history.merged_at or _at(0)]
+
+    def between(low: datetime, high: datetime) -> datetime:
+        close = [at + timedelta(seconds=chance.choice((-200, -61, -30, -1, 1, 30, 61, 200)) + 0.3) for at in near]
+        fit = [at for at in close if low < at < high]
+        if fit and chance.random() < 0.7:
+            return chance.choice(fit)
+        return low + (high - low) * chance.uniform(0.01, 0.99)
+
+    found: list[Run] = []
+    for ident in dict.fromkeys(run.id for run in history.runs or ()):
+        own = sorted((run for run in history.runs or () if run.id == ident), key=lambda run: run.attempt)
+        first = own[0]
+        made = first.created_at
+        if made is None:
+            made = between(first.ended - timedelta(seconds=chance.choice((60, 600, 7200, 90000))), first.ended)
+        before = made
+        for attempt in range(1, own[-1].attempt + 1):
+            run = next((run for run in own if run.attempt == attempt), None)
+            if run is None:
+                ended = between(before, min(run.ended for run in own if run.attempt > attempt))
+                lacks = replace(first, attempt=attempt, status="completed")
+                run = replace(lacks, conclusion=chance.choice(ENDS), ended=ended)
+            before = max(before, run.ended)
+            found.append(replace(run, created_at=made))
+    return replace(history, runs=None if history.runs is None else tuple(found))
+
+
+ENDS = ("success", "failure", "cancelled")
+
+
+def overclaimed(history: History, whole: History) -> list[str]:
+    """The verdicts on `history` that do not hold for `whole`, one way in which what it lacks can have been. A step of
+    the light runs without an intent is dated by what is kept of them, so it has no place of its own."""
+    span = AT - timedelta(days=9), AT + timedelta(days=9)
+    said = {(c.kind, c.head, c.at): c.result for c in parity.judge(whole, *span)}
+    planned = {(i.kind, i.head, i.recorded) for i in history.intents}
+    found = []
+    for case in parity.judge(history, *span):
+        about = (case.kind, case.head, case.at)
+        placed = about in planned or case.kind not in parity.RUN_KINDS
+        if placed and case.result not in (OPEN, said.get(about)):
+            at = round((case.at - AT).total_seconds())
+            found.append(f"{case.kind} at {at}: {case.result}/{case.cause}, but it can be {said.get(about)}")
+    return found
+
+
+def _since(chance: random.Random, run: Run, runs: Iterable[Run], seen: datetime) -> datetime:
+    """Since when `run` can have gone at `seen`: a first attempt since it was made, any other one, or one nobody knows
+    the begin of, since some time between what is known before it and its end, often near that."""
+    last = min(run.ended, seen)
+    if run.attempt == 1 and run.created_at is not None:
+        return min(run.created_at, seen)
+    ends = [one.ended for one in runs if one.id == run.id and one.attempt < run.attempt]
+    low = min(max([run.created_at or last - timedelta(hours=2), *ends]), last)
+    return max(low, last - timedelta(seconds=30)) if chance.random() < 0.3 else low + (last - low) * chance.random()
+
+
+def compared_twice(told: Told) -> list[str]:
+    """The differences of a first comparison that a later one took away. At the first one the mirror had each run whose
+    newest state came later in an earlier state, or not at all."""
+    span = AT - timedelta(days=9), AT + timedelta(days=9)
+    history, seen = told.history(), _at(told.some(-600, 6000))
+    runs: list[Run] = []
+    then: list[Run] = []
+    for run in history.runs or ():
+        late = run.ended > seen or told.odds(0.4)
+        runs.append(replace(run, written=seen + timedelta(seconds=1)) if late else run)
+        went = run.created_at is None or run.created_at <= seen
+        if not late:
+            then.append(run)
+        elif went and told.odds(0.5):
+            low = _since(told.chance, run, history.runs or (), seen)
+            then.append(replace(run, status="in_progress", conclusion=None, ended=low))
+    if history.runs is not None:
+        history = replace(history, runs=tuple(runs))
+    first = parity._by(replace(history, runs=None if history.runs is None else tuple(then)), seen)
+    again = {(c.kind, c.head, c.at): c.result for c in parity.judge_again(history, *span, seen)}
+    return [
+        f"{case.kind} at {(case.at - AT).total_seconds():.0f} was {case.cause}, seen at {seen - AT}, and now is {now}"
+        for case in parity.judge(first, *span)
+        if case.result == NO and case.at <= seen
+        if (now := again.get((case.kind, case.head, case.at))) not in (NO, OPEN)
+    ]
 
 
 def rows(told: Told) -> str:
@@ -723,6 +1262,7 @@ def rows(told: Told) -> str:
     lines += [(r.at, f"review {r.run} {r.result}") for r in told.reviews]
     lines += [(at, f"job {kind}") for kind, _, at in told.jobs]
     lines += [(_at(one.ended), f"end of {one}") for one in told.tries]
+    lines += [(_at(row[0]), f"coordinator {row[1:]}") for row in told.told]
     lines += [(at, f"end of {what}") for what, at in told.lifted()]
     return "\n".join(f"  {ago(at)} {text}" for at, text in sorted(lines))
 
@@ -732,4 +1272,28 @@ def test_the_comparison_says_only_what_the_truth_of_the_world_allows(family: Cal
     for seed in range(WORLDS):
         told = world(family, seed)
         found = wrong(told)
+        assert not found, f"{family.__name__} {seed}\n" + "\n".join([*found, rows(told)])
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+def test_what_the_mirror_lacks_leaves_no_verdict_that_only_some_of_the_possible_worlds_hold(
+    family: Callable[[Told], None],
+) -> None:
+    """Review 2 of #3766: a run nobody knows the begin of, and an attempt nobody kept, decided cases of every kind."""
+    for seed in range(HIDDEN):
+        told = world(family, seed)
+        hide(told)
+        found, history = wrong(told, lacks=True), told.history()
+        for _ in range(WAYS):
+            found += overclaimed(history, completed(told.chance, history))
+        assert not found, f"{family.__name__} {seed}\n" + "\n".join([*found, rows(told)])
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+def test_a_later_comparison_takes_no_difference_of_the_first_one_away(family: Callable[[Told], None]) -> None:
+    for seed in range(HIDDEN):
+        told = world(family, seed)
+        if told.odds(0.5):
+            hide(told)
+        found = compared_twice(told)
         assert not found, f"{family.__name__} {seed}\n" + "\n".join([*found, rows(told)])

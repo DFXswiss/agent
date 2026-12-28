@@ -249,6 +249,7 @@ def test_put_creates_then_updates_the_record_as_this_device(store_dsn: str) -> N
         assert await cache.put(env.context, ALICE, "github", github_body(), request_id) == 1
         first = env.hub.records[(ALICE, "github")]
         assert first["header"]["author"] == pid("rdev")
+        assert set(env.hub.writes[-1]) == {"record", "expected_version", "request_id"}  # no address of another kind
         assert await cache.put(env.context, ALICE, "github", github_body(token="t2"), request_id) == 2
         second = env.hub.records[(ALICE, "github")]
         assert second["header"]["id"] == first["header"]["id"]

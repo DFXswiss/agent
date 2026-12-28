@@ -1,31 +1,25 @@
 // U-WEB-ui-org-lists (ADR-086 section 1, 06-web.md sections 7.1–7.4): the organization lists at volume – members,
 // workgroups, devices, the open org and device invitations and the platform invitations render only their window
-// (two pages at first, at most `MAX_ROWS`; the heavy member rows two pages, `MEMBER_MAX_ROWS`, and the heavy device
-// cards one page, `DEVICE_MAX_ROWS`), the chips of a row are bounded with "N more – show", server paging shows
-// "Load more", and the rows' memo compares content (`sameValue`).
+// (two pages at first, at most `MAX_ROWS`; the heavy member rows two pages, `MEMBER_MAX_ROWS`), a page that shows
+// anything else as well shows the first ten with one link to the list page, and the rows' memo compares content
+// (`sameValue`).
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { formatTime } from '../../src/core/encoding/time';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
-import type { DeviceRow } from '../../src/core/org/devices';
 import { type Directory, EMPTY_DIRECTORY } from '../../src/core/tasks/directory';
-import type { InviteRow } from '../../src/core/org/invites';
 import type { ListPage } from '../../src/core/org/pages';
 import type { MemberRow } from '../../src/core/org/members';
 import type { WorkgroupRow } from '../../src/core/org/workgroups';
-import type { PlatformInviteRow } from '../../src/core/platform/invites';
-import { DEVICE_MAX_ROWS, DeviceList, deviceListRows } from '../../src/ui/screens/devices/DevicesScreen';
 import { MAX_ROWS, PAGE, sameValue } from '../../src/ui/screens/members/lists';
-import { MEMBER_MAX_ROWS, MemberList } from '../../src/ui/screens/members/MembersScreen';
-import { InviteList } from '../../src/ui/screens/members/OpenInvites';
+import { MEMBER_MAX_ROWS } from '../../src/ui/screens/members/AllMembersScreen';
+import { MemberList } from '../../src/ui/screens/members/MemberTable';
 import { usePagedList } from '../../src/ui/screens/members/usePagedList';
-import { PlatformInviteRows } from '../../src/ui/screens/platform-invites/PlatformInvitesScreen';
 import { WorkgroupList } from '../../src/ui/screens/workgroups/WorkgroupsScreen';
-import { I18nProvider } from '../../src/ui/i18n';
 import { toEnd } from './reach';
+import { I18nProvider } from '../../src/ui/i18n';
 
 // the default device line of a workgroup row reads the workgroup from the hub (KOR-41): counted, not sent
 const placementReads = vi.hoisted(() => ({ count: 0 }));
@@ -54,12 +48,6 @@ function show(node: ReactNode) {
   );
 }
 
-/** Rendered rows and the list's own counts. */
-function shown(testId: string) {
-  const list = screen.getByTestId(testId);
-  return { rows: list.querySelectorAll(':scope > li').length, total: list.dataset.total, shown: list.dataset.shown };
-}
-
 const member = (id: string, i: number): MemberRow => ({
   id,
   name: `Member ${i}`,
@@ -77,43 +65,45 @@ describe('organization lists at volume', () => {
     Element.prototype.scrollIntoView = vi.fn();
   });
 
-  it('renders at most the window of 600 members in the card table', () => {
+  it('shows the first ten of 600 members in the card table, ordered out of all of them', () => {
     const onOpen = vi.fn();
-    show(<MemberList rows={ids('u').map(member)} admin directory={directory} onOpen={onOpen} />);
+    show(<MemberList rows={ids('u').map(member)} admin directory={directory} onOpen={onOpen} allTo="/all" />);
     const items = () => screen.getAllByTestId('members.item');
-    // heavy rows: the members' window is two pages (`MEMBER_MAX_ROWS`, below the table's `MAX_ROWS`), within the page
-    // budget of elements (KOR-35)
+    // the list page renders heavy rows: its window is two pages, below the `MAX_ROWS` of a plain list (KOR-35)
     expect(MEMBER_MAX_ROWS).toBe(2 * PAGE);
     expect(MEMBER_MAX_ROWS).toBeLessThan(MAX_ROWS);
-    expect(items()).toHaveLength(MEMBER_MAX_ROWS);
+    expect(items()).toHaveLength(10);
     expect(screen.getByTestId('members.list').querySelectorAll('*').length).toBeLessThan(ELEMENT_BUDGET);
-    expect(screen.getByTestId('members.list.below')).toHaveTextContent(
-      `${COUNT - MEMBER_MAX_ROWS} more members – show`,
-    );
-    expect(screen.queryByTestId('members.list.above')).toBeNull();
-    for (let i = 0; i < 20 && screen.queryByTestId('members.list.below') !== null; i += 1)
-      fireEvent.click(screen.getByTestId('members.list.below'));
-    expect(items()).toHaveLength(MEMBER_MAX_ROWS);
-    expect(items().at(-1)).toHaveAttribute('data-member', `u${String(COUNT - 1).padStart(4, '0')}`);
-    expect(screen.getByTestId('members.list.above')).toHaveTextContent(
-      `${COUNT - MEMBER_MAX_ROWS} members above – show`,
-    );
-    for (let i = 0; i < 20 && screen.queryByTestId('members.list.above') !== null; i += 1)
-      fireEvent.click(screen.getByTestId('members.list.above'));
+    // one link to every member; without the hub's number it has none, never the number of the rows
+    const link = screen.getByTestId('members.first.show-all');
+    expect(link).toHaveAttribute('href', '/all');
+    expect(link).not.toHaveAttribute('data-total');
     const first = items()[0]!;
     expect(first).toHaveAttribute('data-member', 'u0000');
-    // the sort arrow of the name orders the rows; a second click turns the order round
+    // the sort arrow of the name orders all rows; a second click turns the order round
     const sort = screen.getAllByTestId('members.list.sort').find((button) => button.dataset.column === 'name')!;
     fireEvent.click(sort);
     fireEvent.click(sort);
     expect(items()[0]).toHaveAttribute('data-member', `u${String(COUNT - 1).padStart(4, '0')}`);
     fireEvent.click(sort);
     // 20 workgroups: one quiet line; every explicit access but the default one can be removed from the row menu
-    expect(within(first).getByTestId('members.item.access')).toHaveTextContent('Group 19 Read');
+    expect(within(items()[0]!).getByTestId('members.item.access')).toHaveTextContent('Group 19 Read');
     fireEvent.click(within(items()[0]!).getByTestId('members.item.menu.more'));
     expect(within(items()[0]!).getAllByTestId('members.item.ungrant')).toHaveLength(wgs.length - 1);
     fireEvent.click(within(items()[0]!).getAllByTestId('members.item.ungrant').at(-1)!);
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ kind: 'ungrant', wg: wgs.at(-1) }));
+  });
+
+  it('names the number of the hub in the link to every member', () => {
+    const rows = ids('u', 11).map(member);
+    show(<MemberList rows={rows} admin directory={directory} onOpen={vi.fn()} allTo="/all" total={12} />);
+    expect(screen.getByTestId('members.first.show-all')).toHaveTextContent('Show all 12');
+  });
+
+  it('shows no link while ten members are all of them', () => {
+    show(<MemberList rows={ids('u', 10).map(member)} admin directory={directory} onOpen={vi.fn()} allTo="/all" />);
+    expect(screen.getAllByTestId('members.item')).toHaveLength(10);
+    expect(screen.queryByTestId('members.first.show-all')).toBeNull();
   });
 
   it("shows the hub's waiting tasks per member as it counts them, nothing added up", () => {
@@ -125,7 +115,7 @@ describe('organization lists at volume', () => {
       complete: true,
       workStates: true as const,
     };
-    show(<MemberList rows={rows} admin={false} directory={directory} onOpen={vi.fn()} people={people} />);
+    show(<MemberList rows={rows} admin={false} directory={directory} onOpen={vi.fn()} people={people} allTo="/all" />);
     // `by_work_state.waiting` alone (the merge state is not added); open and running are the hub's `open` and `active`
     expect(screen.getAllByTestId('members.item.waiting').map((cell) => cell.textContent)).toEqual([
       '0 waiting',
@@ -155,7 +145,7 @@ describe('organization lists at volume', () => {
       ]),
       complete: true,
     };
-    show(<MemberList rows={rows} admin={false} directory={directory} onOpen={vi.fn()} people={people} />);
+    show(<MemberList rows={rows} admin={false} directory={directory} onOpen={vi.fn()} people={people} allTo="/all" />);
     const open = () => screen.getAllByTestId('members.item.open').map((cell) => cell.textContent);
     expect(open()).toEqual(['0 open', '4 open', '7 open']);
     expect(screen.getAllByTestId('members.item.running').map((cell) => cell.textContent)).toEqual([
@@ -183,114 +173,14 @@ describe('organization lists at volume', () => {
       devices: [],
     }));
     show(<WorkgroupList org="o" rows={rows} admin writable={() => false} version={0} onOpen={() => undefined} />);
-    expect(screen.getAllByTestId('workgroups.item')).toHaveLength(MAX_ROWS);
-    for (let i = 0; i < 20 && screen.queryByTestId('workgroups.list.below') !== null; i += 1)
-      fireEvent.click(screen.getByTestId('workgroups.list.below'));
-    expect(screen.getAllByTestId('workgroups.item')).toHaveLength(MAX_ROWS);
-    expect(screen.getByTestId('workgroups.list.above')).toHaveTextContent(
-      `${COUNT - MAX_ROWS} workgroups above – show`,
-    );
+    // the list page: two pages at first, further ones as it is scrolled, never more than its window
+    expect(screen.getAllByTestId('workgroups.item')).toHaveLength(50);
+    expect(screen.getByTestId('workgroups.screen.count')).toHaveTextContent('600');
+    toEnd('workgroups.screen.rows');
+    expect(screen.getAllByTestId('workgroups.item')).toHaveLength(200);
     // only rendered rows read their default device (never one read per workgroup of the org)
     expect(placementReads.count).toBeGreaterThan(0);
-    expect(new Set(screen.getAllByTestId('workgroups.item').map((row) => row.dataset.wg)).size).toBe(MAX_ROWS);
-  });
-
-  it('renders at most the window of 600 devices, with bounded workgroup chips', () => {
-    const rows = ids('d').map((id): DeviceRow => ({
-      id,
-      label: null,
-      kind: 'org',
-      platformSeq: null,
-      decertified: false,
-      workgroups: wgs,
-      explicit: wgs,
-      org: false,
-      selfJoined: false,
-      hub: null,
-    }));
-    const context = { admin: false, toOrg: false, names, onOpen: () => undefined };
-    show(<DeviceList items={deviceListRows(rows, context, null)} actions={{ org: 'o', flip: () => undefined }} />);
-    // its cards are heavy rows: a window of one page (`DEVICE_MAX_ROWS`, ADR-086 section 1), not the table's
-    expect(shown('devices.list').rows).toBe(DEVICE_MAX_ROWS);
-    expect(screen.getByTestId('devices.list.older')).toBeInTheDocument();
-    toEnd('devices.list');
-    expect(shown('devices.list').rows).toBe(DEVICE_MAX_ROWS);
-    const first = screen.getAllByTestId('devices.item')[0]!;
-    // the workgroups are one quiet line
-    expect(within(first).getByTestId('devices.item.wgs')).toHaveTextContent('Group 0, Group 1');
-    expect(within(first).getByTestId('devices.item.wgs')).toHaveTextContent('Group 19');
-  });
-
-  it('windows 600 open invitations and asks the loader for the next page', () => {
-    const rows = ids('i').map((id): InviteRow => ({
-      invite_id: id,
-      kind: 'device',
-      state: 'open',
-      status: 'open',
-      accepted_by: null,
-      created_at: formatTime(Date.now()),
-      expires_at: formatTime(Date.now() + 3_600_000),
-      created_by: 'u',
-    }));
-    const loadMore = vi.fn();
-    const onRevoke = vi.fn();
-    const paging = { hasMore: true, loading: false, failed: false, loadMore };
-    const view = show(
-      <InviteList prefix="devices.invites" rows={rows} busy={false} onRevoke={onRevoke} paging={paging} />,
-    );
-    const invites = () => screen.getAllByTestId('devices.invites.item');
-    expect(invites()).toHaveLength(MAX_ROWS);
-    for (let i = 0; i < 20 && screen.queryByTestId('devices.invites.rows.below') !== null; i += 1)
-      fireEvent.click(screen.getByTestId('devices.invites.rows.below'));
-    expect(invites()).toHaveLength(MAX_ROWS);
-    // the window reached the loaded end (the oldest rows dropped at the other end): "Load more" for the next page
-    expect(screen.getByTestId('devices.invites.rows.above')).toBeInTheDocument();
-    expect(screen.getByTestId('devices.invites.rows.load-more')).toBeInTheDocument();
-    view.unmount();
-    show(
-      <InviteList prefix="members.invites" rows={rows.slice(0, 3)} busy={false} onRevoke={onRevoke} paging={paging} />,
-    );
-    fireEvent.click(screen.getByTestId('members.invites.rows.load-more'));
-    expect(loadMore).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getAllByTestId('members.invites.menu.more')[0]!);
-    fireEvent.click(screen.getByTestId('members.invites.revoke'));
-    expect(onRevoke).toHaveBeenCalledWith('i0000');
-  });
-
-  it('windows 600 platform invitations and pages them', () => {
-    const rows = ids('p').map((id): PlatformInviteRow => ({
-      invite_id: id,
-      kind: 'user',
-      state: 'expired',
-      created_by: null,
-      created_at: formatTime(Date.now()),
-      expires_at: formatTime(Date.now()),
-      registered: false,
-      used_at: null,
-      revoked_at: null,
-    }));
-    const loadMore = vi.fn();
-    const view = show(<PlatformInviteRows rows={rows} busy={false} onRevoke={() => undefined} />);
-    const invites = () => screen.getAllByTestId('platform-invites.item');
-    expect(invites()).toHaveLength(MAX_ROWS);
-    // the card table marks its window as the shared list `platform-invites` (the volume checks read it)
-    const table = screen.getByTestId('platform-invites.table');
-    expect(table).toHaveAttribute('data-list', 'platform-invites');
-    expect(table.querySelector('[data-shown]')).toHaveAttribute('data-shown', String(MAX_ROWS));
-    for (let i = 0; i < 20 && screen.queryByTestId('platform-invites.rows.below') !== null; i += 1)
-      fireEvent.click(screen.getByTestId('platform-invites.rows.below'));
-    expect(invites()).toHaveLength(MAX_ROWS);
-    expect(invites().at(-1)).toHaveAttribute('data-invite', rows.at(-1)!.invite_id);
-    view.unmount();
-    show(
-      <PlatformInviteRows
-        rows={rows.slice(0, 2)}
-        busy={false}
-        onRevoke={() => undefined}
-        paging={{ hasMore: true, loading: true, failed: false, loadMore }}
-      />,
-    );
-    expect(screen.getByTestId('platform-invites.rows.load-more')).toBeDisabled();
+    expect(new Set(screen.getAllByTestId('workgroups.item').map((row) => row.dataset.wg)).size).toBe(200);
   });
 
   it('compares row content for the memo', () => {
@@ -339,5 +229,52 @@ describe('a hub list read page by page', () => {
     await waitFor(() => expect(result.current.rows).toEqual(['first', 'second']));
     expect(result.current.code).toBeNull();
     expect(result.current.paging).toMatchObject({ hasMore: false, failed: false });
+  });
+
+  it('shows the number of the hub only with the list and the read it belongs to', async () => {
+    type Answer = (page: ListPage<string>) => void;
+    const open: Record<string, Answer[]> = { a: [], b: [] };
+    const reads = Object.fromEntries(
+      Object.entries(open).map(([list, waiting]) => [
+        list,
+        () => new Promise<ListPage<string>>((resolve) => waiting.push(resolve)),
+      ]),
+    );
+    const page = (row: string, total?: number): ListPage<string> => ({
+      rows: [row],
+      nextBefore: 'more',
+      truncated: false,
+      total,
+    });
+    const answer = (list: string, index: number, found: ListPage<string>) =>
+      act(async () => open[list]![index]!(found));
+    const { result, rerender } = renderHook(({ list, version }) => usePagedList(reads[list]!, id, version), {
+      initialProps: { list: 'a', version: 0 },
+    });
+    expect(result.current.total).toBeNull();
+    await answer('a', 0, page('a1', 14));
+    expect(result.current).toMatchObject({ rows: ['a1'], total: 14 });
+    // the list is read again twice: the older answer arrives last and changes nothing
+    rerender({ list: 'a', version: 1 });
+    rerender({ list: 'a', version: 2 });
+    await answer('a', 2, page('a3', 16));
+    await answer('a', 1, page('a2', 15));
+    expect(result.current).toMatchObject({ rows: ['a3'], total: 16 });
+    // a further page names the number anew
+    act(() => result.current.paging.loadMore());
+    await answer('a', 3, page('a4', 17));
+    expect(result.current).toMatchObject({ rows: ['a3', 'a4'], total: 17 });
+    // another list starts without a number, also while a further page of the list before is on its way
+    act(() => result.current.paging.loadMore());
+    rerender({ list: 'b', version: 2 });
+    expect(result.current).toMatchObject({ rows: null, total: null });
+    await answer('a', 4, page('a5', 18));
+    expect(result.current).toMatchObject({ rows: null, total: null });
+    // a hub that names no number
+    await answer('b', 0, page('b1'));
+    expect(result.current).toMatchObject({ rows: ['b1'], total: null });
+    act(() => result.current.paging.loadMore());
+    await answer('b', 1, page('b2'));
+    expect(result.current).toMatchObject({ rows: ['b1', 'b2'], total: null });
   });
 });

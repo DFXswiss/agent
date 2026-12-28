@@ -10,23 +10,45 @@ serve the session (`serving`), so a login never starts a hopeless attempt of a t
 - `agent_hub.sessions.recovery` (ADR-371) and `agent_hub.contexts.watch`: whether the owner holds such a credential, so
   the failure is one of the platform.
 
+Of these kinds a subscription counts only while it serves its owner's own sessions (`SERVES`).
+
 The rule: a pinned task takes exactly the kind of its pin, as `agent_hub.agents.pinning.effective` holds it now; a task
 without an effective pin takes the first program's own kinds its owner's preference walks (`agent_hub.models.access
 .plan`). `combination_unavailable` with any other detail (`device_runtime`, `relay`, `feature_off`, ...) is not
-answered by a credential, and neither is a pin without a record a runner opens (DFX access, a relayed family)."""
+answered by a credential, and neither is a pin without a record a runner opens (DFX access, a relayed family).
+
+Beside the own access the walk of a task (`agent_hub.models.access`) takes the subscriptions the one release rule gives
+the task's organization (`agent_hub.subscriptions.shared.released_in`, ADR-788; for an admin's private organization also
+those of the organizations it is served for, ADR-1907). So a further subscription of the owner counts for a task exactly
+where that rule releases it (`released`): one released to nobody, or only to another organization, starts no attempt,
+and the task waits for a login. The same holds for both programs; one that only some devices open
+(`agent_hub.subscriptions.shared.Release.needs`) counts while a device of the task's organization does, and one that
+reaches it through the operator's pool alone while it has a platform device.
+
+The hosted orchestrator (ADR-320) runs on the subscriptions of the organization of its owner that serves it
+(`agent_hub.models.access.pool_org`), whoever stored them and whatever access its owner prefers, and never on the
+owner's own access then: exactly those count for it (`pooled`). While no organization serves it, it walks as every
+session."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
 import psycopg
 
 from agent_hub.agents import combinations, pinning
-from agent_hub.features import OFF
+from agent_hub.features import ADMIN_PRIVATE_ACCESSES, OFF
 from agent_hub.models import access
+from agent_hub.orgs.logs import platform_state
+from agent_hub.profiles.model import ORCHESTRATOR
 from agent_hub.scheduler import settings
+from agent_hub.sessions.taskstate import TaskRow
+from agent_hub.subscription_kinds import SUBSCRIPTION_KINDS
+from agent_hub.subscriptions import shared, verdict
 
 Connection = psycopg.Connection[Any]
 REASONS = (access.UNAVAILABLE, combinations.UNAVAILABLE)
@@ -38,28 +60,39 @@ MODEL_KINDS = FIRST_KINDS + tuple(
 )
 """Every credential kind that gives a session model access (05-runner.md section 10.1), of both agent programs."""
 NO_KINDS: frozenset[str] = frozenset()
+SERVES = f"({shared.OWN_RECORD.format(owner='c.owner_id')} OR NOT {shared.SERVING_KIND})"
+"""SQL over a credential `c` of a person: it gives the person's own sessions access - a subscription while it is the
+person's own one (`shared.OWN_RECORD`), an API key always."""
 
 FACTS = (
     "pg_catalog.jsonb_build_object('reason', s.state_reason,"
     " 'detail', (SELECT a.cause->>'detail' FROM hub.session_access a WHERE a.session_id = s.id),"
     " 'pinned', (SELECT ARRAY[c.agent_program, c.provider_family, c.access_kind] FROM hub.task_combination c"
     " WHERE c.task_id = t.id),"
-    " 'preference', (SELECT u.model_access FROM hub.user_settings u WHERE u.user_id = t.owner_id))"
+    " 'preference', (SELECT u.model_access FROM hub.user_settings u WHERE u.user_id = t.owner_id),"
+    f" 'hosted', (SELECT h.agent_profile->>'name' = '{ORCHESTRATOR}' FROM hub.task h WHERE h.id = t.id))"
 )
-"""SQL over a session `s` (`id`, `state_reason`) of a task `t` (`id`, `owner_id`): what `serving` decides on, one
-column, each fact one read by a primary key. A read selects it instead of filtering by it, so it stops at its limit."""
+"""SQL over a session `s` (`id`, `state_reason`) of a task `t` (`id`, `owner_id`): what `serving` decides on and whether
+the task has the profile of a hosted orchestrator (`pooled`), one column, each fact one read by a primary key. A read
+selects it instead of filtering by it, so it stops at its limit."""
 OF_SESSION = "SELECT " + FACTS + " FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s"
+
+
+def _pin(facts: Mapping[str, Any]) -> pinning.Effective | None:
+    """The pin of the session of `facts` as it holds now, None when no login helps the session."""
+    reason = facts["reason"]
+    if reason not in REASONS or (reason == combinations.UNAVAILABLE and facts["detail"] != combinations.CREDENTIAL):
+        return None
+    known = settings.access()
+    pinned = None if facts["pinned"] is None else combinations.find(*facts["pinned"])
+    held = pinning.effective(pinned, OFF if known is None else known.features)
+    return held if held.unavailable is None else None
 
 
 def serving(facts: Mapping[str, Any]) -> frozenset[str]:
     """The credential kinds that give the session of `facts` (`FACTS`) its access, none when no login helps it."""
-    reason = facts["reason"]
-    if reason not in REASONS or (reason == combinations.UNAVAILABLE and facts["detail"] != combinations.CREDENTIAL):
-        return NO_KINDS
-    known = settings.access()
-    pinned = None if facts["pinned"] is None else combinations.find(*facts["pinned"])
-    held = pinning.effective(pinned, OFF if known is None else known.features)
-    if held.unavailable is not None:
+    held = _pin(facts)
+    if held is None:
         return NO_KINDS
     if held.combination is None:
         steps = access.plan(facts["preference"] or "auto")
@@ -70,11 +103,148 @@ def serving(facts: Mapping[str, Any]) -> frozenset[str]:
     return NO_KINDS if kind is None else frozenset({kind})
 
 
-def of_session(connection: Connection, session_id: UUID, reason: str | None) -> frozenset[str]:
-    """`serving` of a session that fails with `reason`, which its row need not name yet; a reason no credential
-    answers reads nothing."""
+def accepted(facts: Mapping[str, Any]) -> frozenset[str]:
+    """The kinds whose login may continue the session of `facts`: `serving`, and for a hosted orchestrator the
+    subscription of its program as well, whatever its owner prefers (`pooled` decides then which record counts)."""
+    held = _pin(facts) if facts.get("hosted") else None
+    if held is None:
+        return serving(facts)
+    pinned = held.combination
+    if pinned is None or not pinned.further:
+        return serving(facts) | SUBSCRIPTION_KINDS.intersection(FIRST_KINDS)
+    return serving(facts) | {replace(pinned, kind=combinations.SUBSCRIPTION).credential_kind}
+
+
+def facts_of(connection: Connection, session_id: UUID, reason: str | None) -> Mapping[str, Any]:
+    """`FACTS` of a session that fails with `reason`, which its row need not name yet; a reason no credential answers
+    reads nothing."""
     if reason not in REASONS:
-        return NO_KINDS
+        return {"reason": reason}
     row = connection.execute(OF_SESSION, (session_id,)).fetchone()
     assert row is not None  # the caller holds the session's row
-    return serving({**row[0], "reason": reason})
+    return {**row[0], "reason": reason}
+
+
+def of_session(connection: Connection, session_id: UUID, reason: str | None) -> frozenset[str]:
+    """`serving` of a session that fails with `reason` (`facts_of`)."""
+    return serving(facts_of(connection, session_id, reason))
+
+
+STORED_SINCE = (
+    "SELECT 1 FROM hub.credential c WHERE c.id = ANY(%s::uuid[])"
+    " AND c.updated_at > (SELECT s.created_at FROM hub.session s WHERE s.id = %s) LIMIT 1"
+)
+"""One of the records was stored after the session was created."""
+
+
+def _pool_records(connection: Connection, facts: access.Facts, org: UUID) -> list[UUID]:
+    """The subscriptions of `org` the hosted orchestrator of `facts` may run on: those `access.pool_org` found the
+    organization by - of a further program the records the organization holds while their use names it
+    (`shared.SERVES_OWNER`) and those persons released for it (`shared.lent`), as far as the device takes them, else the
+    releases of the first program -, each only while its device opens it and the hub's verdict verifies it."""
+    pinned = facts.pinned
+    if pinned is not None and pinned.further:
+        kind = replace(pinned, kind=combinations.SUBSCRIPTION).credential_kind
+        primary = access.org_record(connection, org, kind)
+        further = shared.org_further(connection, org, kind) if facts.takes_further else ()
+        releases = shared.lent(connection, [org], facts.platform, kind) if facts.takes_lent else []
+        held = [(record, org) for record in (*(() if primary is None else (primary,)), *further)]
+    else:
+        releases = shared.released_in(connection, [str(org)], facts.platform, kinds=shared.walk_kinds())
+        held = []
+    held += [(release.id, release.owner) for release in releases]
+    opened = access.released_owners(connection, facts.device, [owner for _record, owner in held])
+    held = [(record, owner) for record, owner in held if owner in opened]
+    judged = verdict.of_records(connection, held, facts.platform, kinds=SUBSCRIPTION_KINDS)
+    return [record for record, _owner in held if judged[record] == verdict.VERIFIED]
+
+
+def pooled(
+    connection: Connection, failed: Mapping[UUID, Mapping[str, Any]], *, since_start: bool = False
+) -> dict[UUID, bool]:
+    """Of the sessions `failed` with their facts (`FACTS`) each hosted orchestrator an organization of its owner serves
+    (`access.pool_org`, by the facts of the access decision itself), and whether a subscription of that organization
+    counts for it: any, with `since_start` one stored after the session was created. A session left out is judged as
+    every other one. It reads nothing without a hosted orchestrator, else a few statements for each."""
+    known = settings.access()
+    hosted = [session for session, facts in failed.items() if facts.get("hosted") and _pin(facts) is not None]
+    if known is None or not hosted:
+        return {}
+    verified = access.platform_once(known.root_key)
+    now = datetime.now(UTC)  # only the relay of a relayed family reads it, and no hosted orchestrator has one
+    found: dict[UUID, bool] = {}
+    for session in hosted:
+        facts = access.facts_of(connection, session, now, known.root_key, verified)
+        org = None if facts is None else access.pool_org(connection, facts)
+        if facts is None or org is None:
+            continue
+        found[session] = not since_start or (
+            connection.execute(STORED_SINCE, (_pool_records(connection, facts, org), session)).fetchone() is not None
+        )
+    return found
+
+
+@dataclass(frozen=True)
+class Waiting:
+    """A session without an access: its task's organization and owner, and the kinds that serve it (`serving`)."""
+
+    org: UUID
+    owner: UUID
+    kinds: frozenset[str]
+
+
+FURTHER = (
+    "SELECT k.id, c.id, c.kind FROM unnest(%s::uuid[], %s::uuid[]) k(id, owner) JOIN hub.session s ON s.id = k.id"
+    " JOIN hub.credential c ON c.owner_id = k.owner AND c.kind = ANY(%s)"
+    " WHERE NOT %s OR c.updated_at > s.created_at"
+)
+"""Of each session with its task's owner the owner's records of the asked subscription kinds; with the last value true
+only those stored after the session was created."""
+
+
+def released(connection: Connection, waiting: Mapping[UUID, Waiting], *, since_start: bool = False) -> set[UUID]:
+    """The sessions of `waiting` whose task's owner holds a subscription that the release rule gives the task's
+    organization and one of its devices opens (module docstring); with `since_start` one stored after the session was
+    created. A few statements for all of them, one while no owner holds a subscription that serves the session, none
+    while no session takes a subscription."""
+    asked = {session: item for session, item in waiting.items() if item.kinds & SUBSCRIPTION_KINDS}
+    if not asked:
+        return set()
+    owners = [item.owner for item in asked.values()]
+    kinds = sorted({kind for item in asked.values() for kind in item.kinds & SUBSCRIPTION_KINDS})
+    rows = connection.execute(FURTHER, (list(asked), owners, kinds, since_start)).fetchall()
+    held = [(session, record) for session, record, kind in rows if kind in asked[session].kinds]
+    if not held:
+        return set()
+    known = settings.access()
+    admin_on = known is not None and known.features.enabled(ADMIN_PRIVATE_ACCESSES)
+    served = {str(item.org): [str(item.org)] for item in asked.values()}
+    for private, orgs in shared.admin_orgs_by(connection, sorted(served), on=admin_on).items():
+        served[private] += orgs
+    platform = None if known is None else platform_state(connection, known.root_key)
+    orgs_asked = sorted({org for orgs in served.values() for org in orgs})
+    releases = {item.id: item for item in shared.released_in(connection, orgs_asked, platform, kinds=kinds)}
+    given = []
+    for session, record in held:
+        org = str(asked[session].org)
+        if record not in releases or set(served[org]).isdisjoint(releases[record].orgs()):
+            continue
+        # one that names none of them reaches the session through the operator's pool: on a platform device alone
+        pooled = set(served[org]).isdisjoint(releases[record].named)
+        given.append((session, org, (releases[record].needs(), pooled)))
+    opening = {
+        needed: shared.taking_further(
+            connection, {org for _session, org, found in given if found == needed}, needed[0], platform=needed[1]
+        )
+        for needed in dict.fromkeys(needed for _session, _org, needed in given)
+        if needed != (None, False)
+    }
+    return {session for session, org, needed in given if needed not in opening or org in opening[needed]}
+
+
+def released_to(
+    connection: Connection, task: TaskRow, session_id: UUID, reason: str | None, *, since_start: bool = False
+) -> bool:
+    """`released` for the session of the task that fails with `reason`."""
+    waiting = Waiting(task.org_id, task.owner_id, of_session(connection, session_id, reason))
+    return bool(released(connection, {session_id: waiting}, since_start=since_start))

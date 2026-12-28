@@ -65,10 +65,11 @@ from agent_platform.commands import (
     trimmed,
     with_account,
 )
-from agent_platform.credentials import put_record, read_record, valid_body
+from agent_platform.credentials import is_email, put_record, read_record, valid_body
 from agent_platform.errors import PlatformError
 from agent_platform.pairing import guard_existing, pair, register, replace_options
 from agent_platform.state import Home
+from agent_platform.subaddresses import token_address
 from agent_runner.crypto.identity import account_code, format_account_code
 from agent_runner.quota import program_account
 
@@ -312,7 +313,7 @@ def cmd_service_remove(args: argparse.Namespace, context: Context) -> dict[str, 
 
 
 def cmd_setup_token(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return claude.setup_token(account, context.environ, context.home)
+    return claude.setup_token(account, context.environ, context.home, args.email)
 
 
 def cmd_settings_set(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -365,16 +366,24 @@ def cmd_set_api_key(account: Account, args: argparse.Namespace, context: Context
 
 def cmd_set_program_subscription(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     """`credentials set-subscription --family openai`: the token of the second agent program's login (stdin), with
-    `--expires-at` when the login names an expiry, as the owner's `openai_subscription` record under `CK`. The account
-    the token names goes with it (`account_ref`, `agent_runner.quota.program_account.ref_of`), so the hub refuses one
-    that already is a subscription of the user's organization, as for the first program; a hub from before 2026-12-27
-    takes the field for the first program alone, and the token is then stored without it."""
+    `--expires-at` when the login names an expiry, as the owner's `openai_subscription` record under `CK`. The token
+    names its account's address; `--email` names it for a token that does not, and without both nothing is sent
+    (`email_required`, ADR-1892 section 6e). The account the token names goes with it (`account_ref`,
+    `agent_runner.quota.program_account.ref_of`), so the hub refuses one that already is a subscription of the user's
+    organization, as for the first program; a hub from before 2026-12-27 takes the field for the first program alone,
+    and the token is then stored without it."""
     kind = "openai_subscription"
     body: dict[str, Any] = {"token": _printable(context.read_stdin())}
     if args.expires_at is not None:
         body["expires_at"] = args.expires_at
     if not valid_body(kind, body):
         raise PlatformError("invalid_argument")
+    if args.email is not None and not is_email(args.email):
+        raise PlatformError("invalid_argument", reason="email")
+    if token_address(body["token"]) is None:
+        if args.email is None:
+            raise PlatformError("invalid_argument", reason="email_required")
+        body["email"] = args.email
     ref = program_account.ref_of(body)
     named = {} if ref is None else {"account_ref": ref}
     try:
@@ -719,7 +728,7 @@ def _credential_commands(tree: Tree) -> None:
         credentials,
         "set-api-key",
         writing(cmd_set_api_key),
-        "store an API key (stdin): Anthropic, or with --family openai the second agent program's",
+        "store an API key (stdin): Anthropic's, or with --family openai OpenAI's",
         example="printf '%s' \"$KEY\" | agent-platform credentials set-api-key",
         words="anthropic-schlüssel schlüssel hinterlegen speichern store openai codex",
     )
@@ -727,18 +736,19 @@ def _credential_commands(tree: Tree) -> None:
         "--family",
         choices=sorted(API_KEY_KINDS),
         default="claude",
-        help="the provider family of the key: claude (default) or openai, the second agent program's",
+        help="the provider family of the key: claude (Anthropic, default) or openai (OpenAI)",
     )
     sub = tree.add(
         credentials,
         "set-subscription",
         writing(cmd_set_program_subscription),
-        "store the token of the second agent program's subscription login (stdin)",
+        "store the token of your ChatGPT subscription login (stdin)",
         example="printf '%s' \"$TOKEN\" | agent-platform credentials set-subscription --family openai",
         words="abo anmeldung login token hinterlegen speichern store openai codex chatgpt",
     )
     sub.add_argument("--family", choices=["openai"], required=True, help="the provider family of the login")
     sub.add_argument("--expires-at", help="the token's expiry (YYYY-MM-DDTHH:MM:SS.mmmZ) when the login names one")
+    sub.add_argument("--email", help="the account's e-mail address; required when the token names none")
 
 
 def _account_commands(tree: Tree) -> None:
@@ -1268,14 +1278,15 @@ def _claude_commands(tree: Tree) -> None:
         words="deinstallieren hintergrunddienst dienst entfernen uninstall background daemon stop",
     )
     sub.add_argument("--no-load", action="store_true")
-    tree.add(
+    sub = tree.add(
         group,
         "setup-token",
         writing(cmd_setup_token),
         "run `claude setup-token` and store the token",
-        example="agent-platform claude setup-token",
+        example="agent-platform claude setup-token --email me@example.com",
         words="langzeittoken abo hinterlegen jahr long lived subscription year",
     )
+    sub.add_argument("--email", help="required: the account's e-mail address (nothing names it for such a token)")
 
 
 def _wg_create_command(tree: Tree, group: Any) -> None:

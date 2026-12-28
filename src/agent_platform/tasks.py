@@ -31,8 +31,8 @@ events of the workgroup scope with the one reader (`reader.settle`); an event wh
 sessions (`workvm.run`, `workvm.state`) and the errors the guest reported (`session.error`); `task show` keeps only
 the latest `workvm.run` of a job, as the web's timeline, and both `task show` and `task follow` fold the waiting events
 of held operations into one card per reason with its state (`waiting`). `task show` gives the task's runtime (from its
-creation to its close, or to now while it is open). After a lost answer (`hub_unreachable`) `task list` shows whether
-the task exists; the
+creation to its close, or to now while it is open). After a lost answer (`hub_unreachable`, `hub_timeout`) `task list`
+shows whether the task exists; the
 tool does not resend on its own.
 
 ADR-075: `task create --device [--vm]` sends the chosen device and VM (`placement`; only a platform operator may name
@@ -122,7 +122,7 @@ from agent_platform import attachments, autofix, customfields, ordertodos, remov
 from agent_platform.account import Account, KeyRing
 from agent_platform.agentnames import agent_fields, read_names, task_names
 from agent_platform.deviceretire import retired_devices
-from agent_platform.diagnose import WAITING, task_next
+from agent_platform.diagnose import WAITING, chosen_access, task_next
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, seal
 from agent_platform.handling import Shown
@@ -891,7 +891,7 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
         "pr_links": row.get("pr_links"),
         "pr_open": row.get("pr_open"),
         "glance": glance_of(account, task),
-        "next": task_next(row, _main_row(answer)),
+        "next": task_next(row, _main_row(answer), chosen_access(account, row)),
         **mode_view(account, org, row),
         "title": titles[-1] if titles else None,
         "events": removed.merged(
@@ -1083,7 +1083,7 @@ def task_follow(account: Account, task: str, after: int, wait: int) -> dict[str,
         "task_id": task,
         "url": task_url(account, org, task),
         "state": now.get("state"),
-        "next": task_next(now, _main_row(answer)),
+        "next": task_next(now, _main_row(answer), chosen_access(account, now)),
         "events": chat,
         "next_after": last,
         "unverified": skipped,

@@ -93,6 +93,8 @@ In the same 24 minutes it sent 1,016 counted comparisons and 1,214 counted reads
    Amended on 2026-12-27 (#3336): GitHub names the allowed merge methods of a repository in REST only to a token that may write contents, which the reader's never may.
    Where the answer names none of them, the build asks GraphQL for the three settings, shared in the same way (`rules.methods.SETTINGS_QUERY`).
    Before, a repository whose branch rules name no methods had none at all, so the hub never merged there (reason `merge_method`).
+   Amended on 2026-12-28 (#3801): a private repository on GitHub Free can have no rules, and GitHub answers that read with `403` and "Upgrade to GitHub Pro".
+   That answer means no rule (`rules.methods.without_rules`), so the settings decide; before, it counted as unread and gave the same reason for ever.
 4. A file or directory of a branch is asked once per tip of the branch.
    A tip is proven when the newest delivered push and the reader's own read name the same commit, the reader's last reconciliation is at most 120 seconds old and the hub merges nothing into the branch right now.
    Without a proven tip, and for the migrations of a base, GitHub is asked as before.

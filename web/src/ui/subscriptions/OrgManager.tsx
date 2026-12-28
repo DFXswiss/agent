@@ -1,13 +1,17 @@
 // The subscriptions of an organization of both providers on "Manage subscriptions" (ADR-1892, ADR-1882 as amended
 // on 2026-12-25; the twin of `agent-platform subscriptions org` with `add`, `login`, `rename`, `note`, `logout`,
-// `remove` and `transfer`): one list of the first ones that need attention - as many as the own list leaves room for
-// (`rows`), so the page stays a calm one -, whatever their provider, each the same row and
+// `remove` and `transfer`): one list of the first ones in the hub's order, what waits for a person first - as many as
+// the own list leaves room for (`rows`), so the page stays a calm one, and never more than ten read -, whatever their
+// provider, each the same row and
 // actions as an own subscription (`SubscriptionCard`), "Add a subscription" for either provider and "Show all {n}" to
 // the full list. Shown only to an active admin of an organization while the hub has `org_subscriptions` on
 // (`useAdminOrgs`); with several organizations one is chosen first, in a line that opens on request, and only that one
 // is read.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { OpenForms } from '../../core/credentials/subscriptions';
+import { nextInOrder } from '../../core/subscriptions/order';
 import { loadOrgManaged, type OrgManaged } from '../../core/subscriptions/orgmanage';
+import type { Reading } from '../../core/subscriptions/ownmanage';
 import { CopyButton } from '../calm/CopyButton';
 import { Disclosure } from '../calm/Disclosure';
 import { COPIED_MS } from '../calm/NameWithId';
@@ -16,21 +20,43 @@ import { useI18n } from '../i18n';
 import { PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useAppEnv } from '../shell/context';
 import { AddOrgSubscription } from './AddOrgSubscription';
-import { compactRow, type Loaded, LoadState, managedKey, ManagedRow, useLoaded, useShortList } from './managed';
+import {
+  AddedNote,
+  compactRow,
+  type Loaded,
+  LoadState,
+  managedKey,
+  ManagedRow,
+  MoreLine,
+  useAdded,
+  useLoaded,
+  useOpenForms,
+  useShortList,
+} from './managed';
 import { useAdminOrgs } from './orgNames';
 import { OrgPicker } from './OrgPicker';
 import { OrgName } from './UseEditor';
+import { useListReload } from './writes';
 import '../../core/i18n/lazy/calm';
 import '../../core/i18n/lazy/subscription-login';
 
-/** The organization's subscriptions, read when shown, on `reload` and after every move (`round`). */
+/** The organization's subscriptions, or with `first` the first ones and those with an open form (`open`), read when
+ *  shown, on `reload`, after a write (`useListReload`) and after every move (`round`). */
 export function useOrgManaged(
   org: string,
+  first: boolean,
   round = 0,
+  open?: OpenForms,
 ): { readonly state: Loaded<OrgManaged>; readonly reload: () => void } {
   const { app } = useAppEnv();
-  const load = useCallback(() => loadOrgManaged(app.tasks, org), [app, org]);
+  const load = useCallback(
+    (reading: Reading<OrgManaged>) =>
+      loadOrgManaged(app.tasks, org, first, { ...reading, readAt: nextInOrder() }, open),
+    [app, org, first, open],
+  );
   const { state, reload } = useLoaded(load);
+  const owners = useMemo(() => [org], [org]);
+  useListReload(owners, reload);
   const read = useRef(round);
   useEffect(() => {
     if (read.current === round) return;
@@ -73,12 +99,17 @@ function OrgList({
   readonly onMoved: () => void;
 }) {
   const { t } = useI18n();
-  const { state, reload } = useOrgManaged(org, round);
+  const forms = useOpenForms();
+  const { state, reload } = useOrgManaged(org, true, round, forms.now);
   const [adding, setAdding] = useState(false);
   const { found } = state;
-  const { count, shown, limit } = useShortList(found?.items, room, reload, onMoved);
-  // no number of a list that is being read or could not be read, as for the own one
+  const { waiting, expect } = useAdded(state, found?.items ?? null, found?.numbers?.unlisted ?? null, reload);
+  const { count, shown, limit } = useShortList(found?.items, forms, room, reload, onMoved);
+  // the hub's numbers of all; none of a list that is being read or could not be read, as for the own one
   const whole = state.kind === 'ready';
+  const total = found?.numbers?.total ?? null;
+  const asking = whole ? (found?.numbers?.waiting ?? null) : null;
+  const more = total !== null && total > limit;
   return (
     <div className="flex min-w-0 flex-col gap-4" data-testid="orgmanage.org" data-org={org}>
       {/* once the list was read; an adding never relies on it, so it is there beside a failed read, too */}
@@ -95,28 +126,24 @@ function OrgList({
       {found !== null && adding && (
         <AddOrgSubscription
           org={org}
-          onAdded={() => {
+          onAdded={(ids) => {
             setAdding(false);
-            reload();
+            expect(ids);
           }}
           onClose={() => setAdding(false)}
         />
       )}
       {found !== null && found.rotationDue && <RotationDue org={org} />}
+      <AddedNote waiting={waiting} testId="orgmanage" />
       <LoadState state={state} reload={reload} testId="orgmanage" rows={count} />
-      {whole && count === 0 && <p data-testid="orgmanage.empty">{t('subscription-login.org.empty')}</p>}
+      {whole && count === 0 && waiting.length === 0 && (
+        <p data-testid="orgmanage.empty">{t('subscription-login.org.empty')}</p>
+      )}
       {count > 0 && (
-        <Overview
-          total={whole ? count : null}
-          more={count > limit}
-          limit={limit}
-          allTo={allTo}
-          testId="orgmanage.overview"
-        >
+        <Overview total={whole ? total : null} more={more} limit={limit} allTo={allTo} testId="orgmanage.overview">
           {limit > 0 && (
             <OverviewList
               items={shown}
-              limit={limit}
               getKey={managedKey}
               Row={ManagedRow}
               label={t('subscription-login.org.list')}
@@ -124,6 +151,7 @@ function OrgList({
               testId="orgmanage.list"
             />
           )}
+          {more && <MoreLine waiting={asking} testId="orgmanage.order" />}
         </Overview>
       )}
     </div>

@@ -124,12 +124,14 @@ SLOTS: dict[str, str | tuple[str, ...]] = {
     "process.profile": ("vm", "target"),
     "terminal.attach": "window",
     "github.release_review": "text",
+    "github.person_act": "",
 }
 """The body field (or fields) that name the slot of a root of the kind (module docstring point 3); a
 `process.profile` takes the process it profiles, so captures of different targets run side by side (ADR-465); a
 `terminal.attach` the window on the person's computer, so several windows run side by side and a reconnect of one
 window replaces its former connection (ADR-544); a `github.release_review` the release text, so the reviews of two
-releases never replace each other (ADR-1821)."""
+releases never replace each other (ADR-1821); a `github.person_act` (no field) is a slot of its own, since a running
+one may have been written and its result must arrive, and the hub refuses the write of one it ended (ADR-3726)."""
 
 
 def expiry(kind: str) -> float:
@@ -144,10 +146,13 @@ class ResponseFormat(ValueError):
     reason = "format"
 
 
-CHECKS: Mapping[str, Callable[[Mapping[str, object]], bool]] = {"claude.login": shape.login_response}
+CHECKS: Mapping[str, Callable[[Mapping[str, object]], bool]] = {
+    "claude.login": shape.login_response,
+    "program.login": shape.program_response,
+}
 """The kinds whose response bodies are checked against their contract before they are sealed, each by a check in
-code (`requests.shape`; the daemon reads no file of the tree): `claude.login`, whose contract holds the owner's rule of
-2026-12-12 that a stored response carries no picture (ADR-100 amendment)."""
+code (`requests.shape`; the daemon reads no file of the tree): `claude.login` and `program.login`, whose contracts hold
+the owner's rule of 2026-12-12 that a stored response carries no picture (ADR-100 amendment)."""
 
 
 def check_body(kind: str, body: Mapping[str, object]) -> None:
@@ -242,8 +247,10 @@ class Incoming:
     @property
     def slot(self) -> object:
         """The subject of a root of its kind (`SLOTS`), None when the kind has none or the body does not name it; for
-        several fields the tuple of their values."""
+        several fields the tuple of their values, for an empty name the request itself."""
         name = SLOTS.get(self.kind)
+        if name == "":
+            return self.id
         if isinstance(name, tuple):
             return tuple(self.body.get(field) for field in name)
         return None if name is None else self.body.get(name)
@@ -315,7 +322,7 @@ class Flow:
     ) -> None:
         """Send one response (to the root, or to a follow-up of this flow); `final` ends the flow's chain. `outcome`
         goes to the hub as a plain code beside the sealed response (only a `github.release_review`, ADR-1821 section
-        7)."""
+        7, and a `github.person_act`, ADR-3726)."""
         target = to.request if to is not None else self.request
         await self.service.respond(target, body, final=final, outcome=outcome)
         if final:

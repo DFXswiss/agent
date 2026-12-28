@@ -535,6 +535,10 @@ RULES: tuple[TableRule, ...] = (
     TableRule("release_exception", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the GitHub approval each release approval ordered (20261224102037_release_review)
     TableRule("release_review", "wg_id = ANY(%(wgs)s)"),
+    # the acts of a person on GitHub, the named accounts and their rights (20261228123000_person_acts)
+    TableRule("person_act", ORG_ROWS),
+    TableRule("github_account", USER_ROWS),
+    TableRule("github_right", ORG_ROWS),
     TableRule("release_approval_again", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the canary task of a release request (ADR-1821 section 13, 20261224114757_release_canary)
     TableRule("release_canary", "wg_id = ANY(%(wgs)s)"),
@@ -654,6 +658,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("subscription_use", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("subscription_account", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),  # HOT-39, ADR-081 section 8
     TableRule("subscription_need", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),  # SUB-NEED, 05-runner.md 10.6a
+    TableRule("subscription_failure", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),  # ADR-1892 section 6d
     # the transfer jobs of subscriptions between the org's users and the org, with their items (ADR-1892); every item of
     # a job of the org moves a record between the org and one of its users, so the org is its old or its new owner,
     # read from the item itself (no subquery per row and file)
@@ -851,6 +856,14 @@ _MIRROR_EXCLUDED = (
 EXCLUDED: Mapping[str, str] = {
     "schema_version": "the target is migrated by `agent-hub migrate`; the header names the applied migrations",
     "browser_watch": "runtime state: watch leases end within 30 s and the open streams write them again (KOR-44)",
+    "renewal_claim": (
+        "runtime state: a device's claim on a renewal at the provider, good for 15 min (ADR-092 section 2); a device"
+        " claims anew before its next renewal"
+    ),
+    "quota_unopened": (
+        "runtime state: a record a device could not open for its reading, counted for an hour (ADR-1027 section 2); the"
+        " device reports it again"
+    ),
     "browser_live": "runtime state: the latest live frame of a watched browser, replaced by the next one (KOR-44)",
     "request_picture": (
         "runtime state: the newest picture of a check for humans of an active login, relayed only; the hub stores no"
@@ -889,6 +902,18 @@ EXCLUDED: Mapping[str, str] = {
     "subscription_usage_hour": (
         "the sums of subscription_usage per UTC hour (migration 20261225031248_subscription_usage_hour), derived: the"
         " trigger of subscription_usage fills them again from the restored rows"
+    ),
+    "core_pull_next": (
+        "the next step of every open pull request as the list shows it (migration 20261228113748_core_pull_next),"
+        " derived: the restored hub's job coordinator.next_steps works it out again within seconds"
+    ),
+    "core_pull_acts": (
+        "what a person may do on each pull request as its page shows it (migration 20261228164000_person_offers),"
+        " derived: the restored hub's job personacts.offers works it out again within seconds"
+    ),
+    "release_own": (
+        "what a person may do with a release as its page shows it (migration 20261228164000_person_offers), derived:"
+        " the restored hub's job personacts.offers works it out again within seconds"
     ),
     "fleet_answer": (
         "the newest answer of the platform overview the hub built (migration 20261226085904_fleet_answer), derived:"
@@ -1017,7 +1042,7 @@ EXCLUDED: Mapping[str, str] = {
     "github_hub_word": "the hub's own newest word on the platform's GitHub budgets (ADR-1914): no org's data",
     "github_held_total": "the platform's held GitHub requests per hour and minute (ADR-1914): no org's data",
     "github_quota_identity": "the newest hour of each GitHub identity of the platform (ADR-1914): no org's data",
-    "github_quota_scarcest": "the GitHub identity of the platform with the least quota left (ADR-1914): no org's data",
+    "github_quota_scarcest": "the platform's free GitHub quota and its scarcest identity (ADR-1914): no org's data",
     "github_budget_count": "hub-wide counts of the platform's GitHub requests per minute and lane: no org's data",
     "github_budget_hour": "hub-wide counts of the platform's GitHub requests per hour and lane: no org's data",
     "github_call_hour": "the platform's GitHub requests per hour by caller, endpoint and outcome: no org's data",

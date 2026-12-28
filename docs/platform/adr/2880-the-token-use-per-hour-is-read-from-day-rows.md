@@ -4,6 +4,7 @@ Status: Accepted (2026-12-26), on the owner's order that the endpoint of the bar
 It amends [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) §6 and §8 in how the figures are read; the figures stay the same.
 Amended by #3097 (2026-12-27): the first pass tries again what is held, beside requests a step sums one hour of the past, use reported long after its time is summed as well, and a request that asks for it gets an answer from a bounded read, which says when hours are missing.
 Amended by #3305 (2026-12-27): the figures are ordered and fetched (point 9), every answer comes from bounded statements, and only a past that is not summed is left out (point 5).
+Amended by PR-3672 (2026-12-28): a page from before point 9 gets its figures with a repetition, and the first request of an order waits for no disk (point 10).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
@@ -89,7 +90,36 @@ Amended by #3305 (2026-12-27): the figures are ordered and fetched (point 9), ev
    - A web page from before this change reads the null figures as an unreadable answer and shows its error with "reload"; an agent tool from before it reports `response_invalid`.
      Such a page may keep the bars it already shows beside the error.
      Neither shows an empty chart, and neither waits.
+     Point 10 replaces this for the page: it is never answered with null figures again.
    - The kept answers lie in the memory of the hub: at most 64, over 90 days of 40 people about 1 MB each.
+10. **A page from before point 9 gets its figures, and no first request waits for the disk** (PR-3672, 2026-12-28).
+   - On 2026-12-28 the owner saw the bars replaced by the error `unavailable` while the course above them was drawn.
+     The likeliest cause, inferred and not proven, is a page loaded before point 9: the hub's log of that time is gone, and the connector logged no failed request of these routes.
+     Such a page asks with `partial=true` and without `order`, and reads every answer with null figures as malformed, on every read until it is loaded again.
+     Point 9 accepted that; it is repaired as SUB-USAGE-ORDER repairs it for the agent tool.
+   - A request with `partial=true` and without `order` comes only from such a page; the current web client and agent tool never send `partial`.
+     It is told to repeat its read (`429 rate_limited` with `Retry-After`) and leaves an order for its span; its repetition takes the made answer (`routes._unnamed`, `orders.unnamed`).
+     Such a page shows the refusal as its error until its next read, a minute later, and draws the bars from then on.
+   - The page repeats its read every 60 s, or on "reload", with a new `until`, while `since` and `minute` stay the same within the hour.
+     So the repetition finds the order by the user, the route, the organization, `since` and `minute`, and by an `until` at most 300 s from its own (`orders.PAGE_KEPT_SECONDS`); a span that differs more is another read.
+     The answer names its own `until`, so it stays true; each repetition that takes an answer leaves the order of its own span, so the next read gets figures of at most about a minute before.
+   - Such an answer is kept 300 s after it was made, not the 60 s of point 9: a page whose timer is a little late, or whose tab is in the background, would otherwise come after it is gone, and every second read would be refused.
+     It stays for every repetition while it is the newest made one, so a page open in two tabs gets figures in both; at most 64 of them are kept beside the 64 of all other orders.
+     Only these orders are marked so (`orders.PAGE`); those of the agent tool's repetitions (SUB-USAGE-ORDER) are kept 60 s among the 64, as before.
+     While the newest one still waits for the disk (below), the repetition takes the newest older one whose reads are on the disk (`orders.first_durable`, from memory).
+   - The membership, and for the caller's route `hours.still_shown`, are checked before such an answer is handed out, as at a fetch; an answer that fails it is no longer kept, and the request leaves a new order.
+     A failure of the work is the answer of the one request that takes it (`orders.handed`): the order is then no longer kept, and a repetition that takes a failure leaves no order, so the next read of the page leaves one and gets its bars with its repetition.
+     A request that left an order and whose read is not recorded drops it, unless another request is about to record a read for it or has, so such an order never holds up the next read.
+   - The first answer of an order holds no figure, so its audit row commits without waiting for the disk, and the order hands out its figures only once a thread of the orders found the rows of the reads that ordered them and committed that with a commit that waited for the disk ([ADR-063](063-audit-completeness-and-volume.md) §3, amendment of 2026-12-28).
+     The same holds for the summary.
+     A failure of the work holds no figure and leaves at once.
+     A fetch reads whether that is done from memory (`orders.durable`), with no statement and no hand-over to a worker thread; until it is done, it answers that the order is `working`.
+     The thread (`orders._confirm_off`) runs right after such a row is recorded, outside every request: one transaction that finds the rows by what only each of them is and commits with a record of its own, so everything it saw is on the disk when its commit returns.
+     It compares no position in the log, since a crash of the database while the hub lives on gives the positions of lost rows to new ones; a lost row drops its order, and the next request leaves a new one.
+     It also confirms the rows of the reads that leave and share no order and commit without waiting (a fetch, a page told to repeat while the newest answer waits for the disk, a request that takes a failure; `orders.unordered`), so the read log forgets a lost one of them too.
+     A failed transaction of the thread is tried again after 0.5 s for every row recorded less than 300 s ago (`orders.PENDING_SECONDS`), so at most 600 times.
+     That repairs what the seventh measurement names as not repaired: the one commit of the first request that waited for the disk.
+     With every flush of the log 200 ms late, the first request of the summary took up to 845.7 ms before and no request of the three routes over 25.4 ms after, at 1,270,080 rows per source over every range of the page ([V-PR2880-b.PR3672](../hub-call-inventory/V-PR2880-b.PR3672.md)).
 
 ## Rejected
 

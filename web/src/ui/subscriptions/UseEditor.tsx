@@ -1,7 +1,9 @@
-// The use of a further subscription (KOR-69, ADR-090 section 3): "only measure" (the default) or "for sessions of"
+// The use of an own subscription (KOR-69, ADR-090 section 3): "only measure" (the default) or "for sessions of"
 // the organizations of the user (and, for a user with the platform role `operator`, the operator's pool). Saved as the
 // sealed use of the record (`setSubscriptionUse`); nobody else's session uses the subscription otherwise. Only what the
 // person changed is written: what another device set while the form was open stays, and the form shows it after a save.
+// A subscription without a chosen use serves its owner's own sessions (`own`): the form says so and saves nothing before
+// the person chooses one of the two, which ends that for good (ADR-1882, amendment of 2026-12-28).
 import { useEffect, useRef, useState } from 'react';
 import { meOrgs } from '../../core/account/session';
 import { type SubscriptionUse, setSubscriptionUse, UseChanged } from '../../core/credentials/subscriptions';
@@ -16,7 +18,8 @@ import { useAppEnv } from '../shell/context';
 import { useFocusReturn } from './focusReturn';
 import { OrgChecks } from './OrgChecks';
 import { failureCode, useRefusal } from './refusal';
-import type { Writes } from './writes';
+import { useOrgNames } from './orgNames';
+import { type Doubt, joined, NO_DOUBT, type UseStart, type Writes } from './writes';
 import '../../core/i18n/lazy/subscription-login';
 
 export function OrgName({ org }: { readonly org: string }) {
@@ -84,20 +87,55 @@ function Choices({
   );
 }
 
+/** The orgs that stand in one of the two lists only. */
+const apart = (one: readonly string[], other: readonly string[]): string[] => [
+  ...one.filter((org) => !other.includes(org)),
+  ...other.filter((org) => !one.includes(org)),
+];
+
+/** The use a save of `mine` counts as seen. An access is given or withdrawn only by a choice the person toggled in the
+ *  open form, or by "Only measure" when that is saved: these are `decided`. Of one in `doubt` it is the opposite of the
+ *  present choice, so it is written as the form shows it, whether or not the hub holds it; of any other in `doubt` it is
+ *  the present one, so it stays as the hub holds it: neither given again nor withdrawn. */
+const assumed = (seen: SubscriptionUse, doubt: Doubt, decided: Doubt, mine: SubscriptionUse): SubscriptionUse => ({
+  pool: doubt.pool ? mine.pool !== decided.pool : seen.pool,
+  orgs: [
+    ...seen.orgs.filter((org) => !doubt.orgs.includes(org)),
+    ...doubt.orgs.filter((org) => mine.orgs.includes(org) !== decided.orgs.includes(org)),
+  ],
+});
+
+/** Names the choices nobody knows the state of, and what becomes of them. */
+function InDoubt({ doubt: { pool, orgs } }: { readonly doubt: Doubt }) {
+  const { t } = useI18n();
+  const names = useOrgNames(orgs);
+  if (!pool && orgs.length === 0) return null;
+  const all = [
+    ...(pool ? [t('subscription-login.use.pool')] : []),
+    // never an ID as visible text (ADR-796 C9)
+    ...names.map(([, name]) => (name === '' ? t('orgs.unnamed') : name)),
+  ];
+  return (
+    <p role="status" className="text-sm [overflow-wrap:anywhere]" data-testid="subuse.doubt">
+      {t('subscription-login.use.doubt', { names: all.join(', ') })}
+    </p>
+  );
+}
+
 export function UseEditor({
   id,
-  use,
+  from: { use, doubt: open, round: opened },
+  own = false,
   writes,
-  onSaved,
 }: {
   readonly id: string;
-  /** The use the form opens with; a later one changes nothing the person sees or chose. */
-  readonly use: SubscriptionUse;
+  /** The subscription serves its owner's own sessions: nobody chose its use yet. */
+  readonly own?: boolean;
+  /** The use the form opens with, and what of it is in doubt; a later one changes nothing the person sees or chose. */
+  readonly from: UseStart;
   /** The writes of the subscription: a save takes its turn among them, and one that failed after the form was closed is
    *  told there, as the form itself can say it no more. */
   readonly writes: Writes;
-  /** Told when the record holds another use than before: a saved one, or one another device set meanwhile. */
-  readonly onSaved: () => void;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -108,20 +146,43 @@ export function UseEditor({
   const operator = isPlatformOperator(platform, userId);
   // what the choices started from: only a choice changed against it is written (`setSubscriptionUse`)
   const [seen, setSeen] = useState(use);
-  // an organization the user left, or the pool after losing the role, stays visible so it can be switched off
-  const orgs = [...new Set([...meOrgs(profile).map((item) => item.org_id), ...seen.orgs])];
-  const showPool = operator || seen.pool;
+  // the choices whose write has no answer: the hub may hold them
+  const [doubt, setDoubt] = useState(open);
+  const [round, setRound] = useState(opened);
+  // the choices the person toggled in this form, also back again, and never what "Only measure" stands for: of the ones
+  // in doubt only these are written
+  const [touched, setTouched] = useState(NO_DOUBT);
+  // an organization the user left, or the pool after losing the role, stays visible so it can be switched off, also while
+  // it is only in doubt
+  const orgs = [...new Set([...meOrgs(profile).map((item) => item.org_id), ...seen.orgs, ...doubt.orgs])];
+  const showPool = operator || seen.pool || doubt.pool;
   const [shared, setShared] = useState(use.pool || use.orgs.length > 0);
+  // whether the person still has to choose: the form opened with a subscription of the own sessions
+  const [unchosen, setUnchosen] = useState(own && !shared);
+  const choose = (forOthers: boolean) => {
+    setUnchosen(false);
+    setShared(forOthers);
+  };
   const [pool, setPool] = useState(use.pool);
   const [chosen, setChosen] = useState<readonly string[]>(use.orgs);
   const [state, setState] = useState<{ readonly kind: 'idle' | 'saving' | 'saved' } | { kind: 'error'; code: string }>({
     kind: 'idle',
   });
-  const toggle = (org: string) =>
+  const toggle = (org: string) => {
+    setTouched((before) => joined(before, { pool: false, orgs: [org] }));
     setChosen((current) => (current.includes(org) ? current.filter((item) => item !== org) : [...current, org]));
+  };
+  const togglePool = () => {
+    setTouched((before) => ({ ...before, pool: true }));
+    setPool(!pool);
+  };
   /** Starts the choices anew from what the record holds now. */
   const start = (now: SubscriptionUse) => {
+    const next = writes.useStart(now);
     setSeen(now);
+    setDoubt(next.doubt);
+    setRound(next.round);
+    setTouched(NO_DOUBT);
     setShared(now.pool || now.orgs.length > 0);
     setPool(now.pool);
     setChosen(now.orgs);
@@ -139,32 +200,45 @@ export function UseEditor({
     const returnFocus = holdFocus();
     setState({ kind: 'saving' });
     writes.start();
+    const wanted = shared ? { pool, orgs: chosen } : null;
+    const mine = wanted ?? { pool: false, orgs: [] };
+    const changed: Doubt = { pool: mine.pool !== seen.pool, orgs: apart(mine.orgs, seen.orgs) };
+    // also what another form of the subscription sent since this one opened
+    const unsure = joined(doubt, writes.useSince(round));
+    const sent = joined(unsure, changed);
+    // "Only measure" decides every choice while it is the one that is saved
+    const from = assumed(seen, unsure, wanted === null ? unsure : touched, mine);
     try {
-      const wanted = shared ? { pool, orgs: chosen } : null;
-      start(await writes.inTurn(app.tasks, (context) => setSubscriptionUse(context, id, seen, wanted)));
+      start(await writes.chooseUse(app.tasks, sent, (context) => setSubscriptionUse(context, id, from, wanted)));
       setState({ kind: 'saved' });
       returnFocus();
-      onSaved();
     } catch (error) {
       if (shown.current) setState({ kind: 'error', code: failureCode(error) });
       else writes.failed('use', error);
       returnFocus();
+      if (writes.leavesDoubt(error)) setDoubt(sent);
+      // refused for what another device set meanwhile, which the list does not say yet
       if (error instanceof UseChanged) start(error.use);
       // too many with what another device added: the choices stay, and the form opens with the current use next time
       else if (failureCode(error) !== 'invalid_argument') return;
-      onSaved();
+      writes.reload();
     }
   };
   return (
     // no choice changes while it is written
     <fieldset className="flex flex-col gap-1" disabled={state.kind === 'saving'} data-testid="subuse">
       <legend>{t('subscription-login.use.label')}</legend>
+      {unchosen && (
+        <p className="text-sm text-gray-700" data-testid="subuse.own">
+          {t('subscription-login.use.own')}
+        </p>
+      )}
       <label className="flex min-h-11 items-center gap-2">
         <input
           type="radio"
           name={`subuse-${id}`}
-          checked={!shared}
-          onChange={() => setShared(false)}
+          checked={!shared && !unchosen}
+          onChange={() => choose(false)}
           data-testid="subuse.measure"
         />
         {t('subscription-login.use.measure')}
@@ -174,22 +248,27 @@ export function UseEditor({
           type="radio"
           name={`subuse-${id}`}
           checked={shared}
-          onChange={() => setShared(true)}
+          onChange={() => choose(true)}
           data-testid="subuse.shared"
         />
         {t('subscription-login.use.shared')}
       </label>
       {shared && (
-        <Choices
-          showPool={showPool}
-          pool={pool}
-          onPool={() => setPool(!pool)}
-          orgs={orgs}
-          chosen={chosen}
-          onToggle={toggle}
-        />
+        <Choices showPool={showPool} pool={pool} onPool={togglePool} orgs={orgs} chosen={chosen} onToggle={toggle} />
       )}
-      <button type="button" className={PRIMARY} onClick={() => void save()} data-testid="subuse.save">
+      <InDoubt
+        doubt={{
+          pool: doubt.pool && !touched.pool,
+          orgs: doubt.orgs.filter((org) => !touched.orgs.includes(org)),
+        }}
+      />
+      <button
+        type="button"
+        className={PRIMARY}
+        disabled={unchosen}
+        onClick={() => void save()}
+        data-testid="subuse.save"
+      >
         {t('subscription-login.use.save')}
       </button>
       {state.kind === 'saved' && (

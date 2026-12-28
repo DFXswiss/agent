@@ -9,6 +9,7 @@ and the audit names no label or text.
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -178,6 +179,70 @@ def test_the_page_and_its_total_see_the_same_targets(bench: Bench, monkeypatch: 
     path = f"/v1/workgroups/{bench.wg}/deploy-targets"
     counted = [scene.reader.browser.get(path, params={"limit": "1", "total": "true"}).json()["total"] for _ in range(2)]
     assert counted == [3, 4]
+
+
+def test_a_page_holds_the_first_people_and_says_how_many_a_target_asks(bench: Bench) -> None:
+    """contracts/changes/LISTS-REST.md. Red without the change: the parameter was refused."""
+    scene = bench.desk.scene
+    people = [scene.reader.id, scene.writer.id]
+    made, _ = bench.created(scene.writer, ask=people)
+    path = f"/v1/workgroups/{bench.wg}/deploy-targets"
+
+    def read(**params: str) -> dict[str, Any]:
+        answer = scene.reader.browser.get(path, params=params)
+        assert answer.status_code == 200, answer.text
+        return dict(answer.json()["targets"][0])
+
+    whole = read()
+    assert (whole["id"], whole["ask"]) == (made, people)
+    assert "ask_total" not in whole
+    assert read(people="1") == {**whole, "ask": people[:1], "ask_total": 2}
+    assert read(people="20") == {**whole, "ask_total": 2}
+    for value in ("0", "21", "all"):
+        refused = scene.reader.browser.get(path, params={"people": value}, extensions=NOT_CONTRACT)
+        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+
+
+def test_the_number_of_people_is_kept_when_they_are_written(bench: Bench) -> None:
+    """KONZEPT E-101, migration 20261228124942_deploy_target_ask_total: the row holds the number, whatever a writer
+    sends for it, and the page shows the row's number. Red without the change: the row held none and the page counted
+    the people on every read."""
+    scene = bench.desk.scene
+    made, _ = bench.created(scene.writer, ask=[scene.reader.id, scene.writer.id])
+    kept = "SELECT ask_total FROM hub.deploy_target WHERE id = %s"
+    assert bench.rows(kept, made) == [(2,)]
+    sent = "UPDATE hub.deploy_target SET ask_total = 9 WHERE id = %s RETURNING ask_total"
+    assert bench.rows(sent, made) == [(2,)]
+    path = f"/v1/deploy-targets/{made}/ask"
+    changed = scene.admin.browser.put(path, json={"ask": [scene.reader.id], "expected_version": 1})
+    assert changed.status_code == 200, changed.text
+    assert bench.rows(kept, made) == [(1,)]
+    emptied = scene.admin.browser.put(path, json={"ask": [], "expected_version": 2})
+    assert emptied.status_code == 200, emptied.text
+    assert bench.rows(kept, made) == [(0,)]
+    now = bench.hub.clock()
+    stored = targets.Target(
+        id=UUID(made),
+        org_id=UUID(made),
+        wg_id=UUID(bench.wg),
+        device_sig="",
+        device_kem=b"",
+        reader_kem=b"",
+        ask=(UUID(scene.reader.id),),
+        version=1,
+        epoch=1,
+        header_text="{}",
+        ct=b"",
+        sig=b"",
+        created_by=UUID(scene.writer.id),
+        created_at=now,
+        updated_by=UUID(scene.writer.id),
+        updated_at=now,
+        retired_by=None,
+        retired_at=None,
+        ask_total=7,
+    )
+    assert targets.view(stored, people=1)["ask_total"] == 7
 
 
 def test_the_first_page_names_the_total_when_asked(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:

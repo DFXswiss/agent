@@ -94,11 +94,12 @@ def test_a_verified_request_is_handled_and_answered_with_gapless_signed_encrypte
 PICTURE = {"frame": 2, "image": {"width": 1, "height": 1, "data": "/9j/"}}
 
 
-def test_a_picture_goes_to_the_relay_and_never_into_a_stored_response(store_dsn: str) -> None:
+@pytest.mark.parametrize("kind", ["claude.login", "program.login"])
+def test_a_picture_goes_to_the_relay_and_never_into_a_stored_response(store_dsn: str, kind: str) -> None:
     """ADR-100 amendment of 2026-12-12 (the hub stores no pictures): the picture of a check for humans is sealed like a
     response (`seq` = its frame, never final) and posted to `.../picture`; it counts no response number. A response body
-    the contract `claude.login.response.json` does not allow - a picture in a `verify` - is refused before anything is
-    sealed or sent (`ResponseFormat`, reason `format`)."""
+    the contract `<kind>.response.json` does not allow - a picture in a `verify` - is refused before anything is sealed
+    or sent (`ResponseFormat`, reason `format`)."""
     refused: list[str] = []
 
     async def handler(flow: Flow) -> None:
@@ -111,8 +112,8 @@ def test_a_picture_goes_to_the_relay_and_never_into_a_stored_response(store_dsn:
         await flow.respond({"step": "done"}, final=True)
 
     async def body(env: Env) -> None:
-        service = make_service(env, {"claude.login": handler})
-        request_id = env.hub.add_request(seal_request("claude.login", {"mode": "automatic"}))
+        service = make_service(env, {kind: handler})
+        request_id = env.hub.add_request(seal_request(kind, {"mode": "automatic"}))
         await service.process(request_id)
         await settle(service)
         [(header, relayed)] = env.hub.pictures(request_id)
@@ -120,11 +121,11 @@ def test_a_picture_goes_to_the_relay_and_never_into_a_stored_response(store_dsn:
             2,
             False,
             request_id,
-            "claude.login",
+            kind,
         )
         assert relayed == PICTURE
         assert env.hub.bodies(request_id) == [{"step": "verify", "frame": 2}, {"step": "done"}]
-        assert refused == ["format|format: a claude.login response that breaks its contract"]
+        assert refused == [f"format|format: a {kind} response that breaks its contract"]
         assert await state(env, request_id) == ("answered", 2)
 
     run(store_dsn, body)
@@ -135,7 +136,7 @@ def test_a_picture_the_hub_refuses_closes_like_a_response(store_dsn: str) -> Non
 
     async def handler(flow: Flow) -> None:
         try:
-            await flow.picture(PICTURE, frame=2)  # the hub relays pictures of a `claude.login` only
+            await flow.picture(PICTURE, frame=2)  # the hub relays pictures of a login only
         except service_module.RequestClosed as error:
             closed.append(error.code)
         await flow.respond({"step": "done"}, final=True)
@@ -718,6 +719,7 @@ def test_the_daemon_task_and_the_service_of_a_device_that_is_not_enrolled(store_
             "terminal.attach",
             "telegram.link",
             "github.release_review",  # the GitHub approval of a release (ADR-1821 section 7)
+            "github.person_act",  # an act of a person on GitHub (ADR-3726)
         }
         env.context.stopping.set()
         await task.run(env.context)
@@ -729,6 +731,21 @@ def test_the_daemon_task_and_the_service_of_a_device_that_is_not_enrolled(store_
         await HINTS["request"](env.context, {"type": "request", "request_id": uuid7()})
         (step,) = STEPS
         await step.run(SimpleNamespace(desired={"requests": []}, context=env.context))
+
+    run(store_dsn, body)
+
+
+def test_the_same_act_again_leaves_the_running_one_alone(store_dsn: str) -> None:
+    """Red before: the running act, which may have been written on GitHub, was cancelled without a result."""
+
+    async def body(env: Env) -> None:
+        service = make_service(env, {})
+        act = {"act": "close", "repo": "acme/shop", "number": 7}
+        slots = []
+        for _ in range(2):
+            asked = fetched(env, env.hub.add_request(seal_request("github.person_act", act)))
+            slots.append((await service.verify(*asked)).slot)
+        assert slots[0] != slots[1]
 
     run(store_dsn, body)
 

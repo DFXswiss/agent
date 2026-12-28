@@ -344,7 +344,9 @@ export function WgSettingsScreen() {
       <AgentDefaultSection org={org} wg={wg} admin={state.isAdmin(userId)} />
       <ProfilesSection org={org} wg={wg} writer={state.canWriteWg(userId, wg)} admin={state.isAdmin(userId)} />
       <AutoMergeSection wg={wg} orgName={directory.orgName} admin={state.isAdmin(userId)} />
-      <HubLeadsSection wg={wg} admin={state.isAdmin(userId)} />
+      {/* keyed by the workgroup, as Settings: its state, an error or a late answer of one workgroup never shows under
+          another */}
+      <HubLeadsSection key={wg} wg={wg} admin={state.isAdmin(userId)} />
       <GithubDefault
         org={org}
         wg={wg}
@@ -352,7 +354,7 @@ export function WgSettingsScreen() {
         editable={state.isAdmin(userId) || state.canWriteWg(userId, wg)}
       />
       <MacBookingSection wg={wg} writer={state.canWriteWg(userId, wg)} />
-      <ProductionLogsSection wg={wg} admin={state.isAdmin(userId)} />
+      <ProductionLogsSection org={org} wg={wg} admin={state.isAdmin(userId)} />
       <DeployTargetsSection org={org} wg={wg} writer={state.canWriteWg(userId, wg)} members={readersOf(state, wg)} />
       {state.canRelease(userId, wg) && <SupportSection org={org} wg={wg} state={state} directory={directory} />}
       {mergesOn && (

@@ -32,7 +32,17 @@ from agent_hub.sessions import child_retry
 from agent_hub.subscriptions import shared, summary, verdict
 from agent_hub.usage import binding
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import T0, _current, _decide, _log, _refused, _settings, org_credential
+from tests.platform.hub.models.test_access import (
+    T0,
+    _account,
+    _current,
+    _decide,
+    _log,
+    _refused,
+    _settings,
+    org_credential,
+)
+from tests.platform.hub.models.test_access import _further as _persons
 from tests.platform.hub.models.test_admin_private_access import (
     LIMIT,
     ON,
@@ -46,6 +56,7 @@ from tests.platform.hub.models.test_admin_private_access import (
     _reviewer_decision,
 )
 from tests.platform.hub.models.test_pinned import _desk, _order, _record
+from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.models.test_review2_fallback import _linked
 from tests.platform.hub.models.test_review_child import (
     ASTRA,
@@ -67,6 +78,7 @@ from tests.platform.hub.models.test_review_child_org import (
     _pinned_main,
 )
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.usage.support import window
 
 
@@ -764,6 +776,7 @@ def test_a_persons_released_login_is_listed_and_opened_by_a_device_that_checks_i
         "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, false, %s, %s)",
         record, writer, json.dumps([org if named else new_id()]), T0,
     )  # fmt: skip
+    seen(keys.hub)
 
     def listed(user: str) -> dict[str, tuple[str | None, bool]]:
         with keys.hub.pool.connection() as connection:
@@ -828,6 +841,71 @@ def test_a_task_with_a_further_record_alone_starts_the_preferred_model_only_once
     _announce(keys, keys.issuer)
     assert named() == ({}, {}, {})
     assert _model(keys, _child(keys, ops, session)) == (CODEX, ASTRA)
+
+
+@pytest.mark.parametrize("pool", [False, True], ids=["named", "pool"])
+def test_a_task_with_a_released_record_alone_starts_the_preferred_model_only_once_a_device_opens_it(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, pool: bool
+) -> None:
+    """The same for a record a person released for the organization, by name or through the operator's pool, which
+    serves on a platform device alone: the hub names the base's model exactly while the request falls back, also for a
+    record the hub does not verify."""
+    session, ops, primary, further = _reviewers(keys, monkeypatch, announced=False)
+    keys.execute("DELETE FROM hub.credential WHERE id = ANY(%s::uuid[])", [primary, further])
+    keys.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", keys.org)
+    [(task,)] = keys.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)
+    repo, owner = _linked(keys, task), keys.bill.scene.reader.id
+    _grant_operator_subscriptions(keys, owner)
+
+    def lent(*, forged: bool = False) -> str:
+        return _persons(keys, owner, orgs=[] if pool else None, pool=pool, kind=KIND, forged=forged)
+
+    def named() -> tuple[Any, Any, Any]:
+        with keys.hub.pool.connection() as connection:
+            return (
+                review2_fallback.task_models(connection, [task]),
+                review2_fallback.of_tasks_and_models(connection, [task])[1],
+                review2_fallback.unstartable_pulls(connection, [(repo, 7)]),
+            )
+
+    base = ({task: {ASTRA: FABLE}}, {task: {ASTRA: FABLE}}, {(repo, 7): FABLE})
+    record = lent()
+    assert named() == base
+    keys.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", PROGRAM_PERSONAL, keys.issuer.id
+    )
+    if pool:
+        assert named() == base
+        assert _model(keys, _child(keys, ops, session)) == (None, FABLE)
+        keys.bill.platform(keys.issuer)
+    assert named() == ({}, {}, {})
+    child = _child(keys, ops, session)
+    assert _model(keys, child) == (CODEX, ASTRA)
+    assert _order(keys, child)[:3] == ("subscription", "shared", record)
+    keys.execute("DELETE FROM hub.credential WHERE id = %s", record)
+    lent(forged=True)
+    assert named() == base
+
+
+def test_the_reviewer_keeps_an_own_login_while_no_device_opens_the_organizations_further_one(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The own login of an account the organization holds as a further record serves the reviewer until a device opens
+    that record (`accounts.own_duplicate`): skipped before, the request fell back although it could start."""
+    session, ops, primary, further = _reviewers(keys, monkeypatch, announced=False)
+    keys.execute("DELETE FROM hub.credential WHERE id = %s", primary)
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, KIND)
+    [(own,)] = keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = %s", writer, KIND)
+    _account(keys, own, further)
+    child = _child(keys, ops, session)
+    assert _model(keys, child) == (CODEX, ASTRA)
+    assert _order(keys, child)[:3] == ("subscription", "own", None)
+    _announce(keys, keys.issuer)
+    child = _child(keys, ops, session)
+    assert _model(keys, child) == (CODEX, ASTRA)
+    assert _order(keys, child)[:3] == ("subscription", "shared", further)
+    assert _reasons(keys) == []
 
 
 def test_the_model_picker_offers_a_further_record_once_a_device_opens_it(keys: Keys) -> None:

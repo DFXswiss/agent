@@ -1897,6 +1897,16 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): agent.dfx.swiss shows only data that lies in the central database of the hub exactly as it is shown: nothing a page shows is computed or fetched from another system when the page asks for it, neither by the client nor by the hub; the hub computes and fetches in the background and stores the result.
   - Status: offen
   - Where: `CONTRIBUTING.md` ("Priority 1 owner rules", "The frontend shows what the database holds"), `REVIEW.md` ("A page shows only what the database holds")
+- ID: E-102
+  - Ref: [E-102](../KONZEPT.md#e-102)
+  - Rule (short): Everything the owner can do directly on github.com is also technically possible through agent.dfx.swiss, the bypass of a check as an administrator included; the platform is never stricter than GitHub for carrying out merges and comparable actions.
+  - Status: built
+  - Where: [ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md): `agent_hub.personacts`, `agent_runner.github.person_act`; `CONTRIBUTING.md` ("Priority 1 owner rules", "A person's own act")
+- ID: E-103
+  - Ref: [E-103](../KONZEPT.md#e-103)
+  - Rule (short): The platform alone decides who reaches a repository: only what an admin of the organization assigned to a workgroup is reachable, an empty list means nothing, the hub decides for every GitHub identity, path by path with the packages, new repositories are for admins only, members can ask for access, and the rollout restores today's state.
+  - Status: offen
+  - Where: [ADR-3765](../adr/3765-the-platform-decides-who-reaches-a-repository.md); the packages RA-01 to RA-12 in [repository-access/specification.md](../repository-access/specification.md)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

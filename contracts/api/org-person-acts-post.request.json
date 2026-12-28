@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-person-acts-post.request.json",
+  "title": "POST /v1/orgs/{org}/person-acts request",
+  "description": "Body of POST /v1/orgs/{org}/person-acts (ADR-3726): one act on GitHub through the caller's own account. number, base and head_sha go with the acts on a pull request, method with merge, run_id with rerun, workflow and branch with dispatch; a field of another act is 400 request_invalid. passed_over names every condition the caller passes over; a present one it leaves out is 409 conflict conditions_changed. request is the device request envelope of kind github.person_act, sealed to the central executor. account_id is the GitHub account the page named; another one by now is 409 conflict account_changed. Only a person in the browser: an agent is refused 403 forbidden.",
+  "type": "object",
+  "properties": {
+    "act": {
+      "type": "string",
+      "enum": [
+        "merge",
+        "ready",
+        "approve",
+        "close",
+        "reopen",
+        "rerun",
+        "dispatch"
+      ]
+    },
+    "repo": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+    },
+    "number": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "base": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._/-]{1,255}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "head_sha": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "method": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "merge",
+            "squash",
+            "rebase"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "run_id": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "workflow": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,95}\\.ya?ml$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "branch": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._/-]{1,255}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "passed_over": {
+      "type": "array",
+      "maxItems": 80,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2112
+      }
+    },
+    "request": {
+      "$ref": "../common.json#/$defs/device_request_envelope"
+    },
+    "account_id": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "act",
+    "repo",
+    "passed_over",
+    "request"
+  ],
+  "additionalProperties": false
+}

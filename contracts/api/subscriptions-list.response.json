@@ -68,7 +68,7 @@
     },
     "own_addresses": {
       "type": "array",
-      "description": "ADR-1892 section 6c: every subscription record of the caller, at most 200 of each agent program (ADR-1882 as amended on 2026-12-27), also the primary ones, with its addresses sealed for the members of the caller's organizations and the organizations where one is due (missing, cleared by a login with a new account, or under an older epoch), which the caller's client writes with PUT /v1/subscriptions/{id}/addresses; empty without an organization; absent from an older hub; on a page of `part=subscriptions` the records of its rows alone",
+      "description": "ADR-1892 section 6c: every subscription record of the caller, at most 200 of each agent program (ADR-1882 as amended on 2026-12-27), also the primary ones, with its addresses sealed for the members of the caller's organizations and the organizations where one is due (none stored for a member's new organization, or one under an older epoch; ADR-1892 section 6e: such a record has no row there until then), which the caller's client writes with PUT /v1/subscriptions/{id}/addresses; empty without an organization; absent from an older hub; on a page of `part=subscriptions` the records of its rows alone",
       "items": {
         "$ref": "objects.json#/$defs/own_subscription_address"
       },
@@ -101,6 +101,20 @@
       "type": "integer",
       "minimum": 0,
       "description": "only in an answer to `part`: every row of the list, exact, the same on every page"
+    },
+    "waiting_total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "LISTS-SUBSCRIPTIONS: only with `list=one`, `sort` and `limit` or `part`, without `need` and `state`: how many rows of `subscriptions` have a need with a blocker, so wait for a person; exact, whichever rows the page holds"
+    },
+    "unlisted": {
+      "type": "array",
+      "description": "LISTS-SUBSCRIPTIONS: beside `waiting_total`: the caller's stored subscriptions (of the asked `provider`) no list shows yet - the first measurement has no outcome, or its login is unfinished (ADR-1892 sections 6d and 6e) -, by ID; a new login that is not named here is listed, whether the page holds its row or not; absent from an older hub",
+      "items": {
+        "$ref": "../common.json#/$defs/uuid"
+      },
+      "minItems": 0,
+      "maxItems": 401
     }
   },
   "additionalProperties": false,
@@ -114,7 +128,9 @@
         "own_addresses": {},
         "subscriptions_total": {},
         "shared_total": {},
-        "groups": {}
+        "groups": {},
+        "waiting_total": {},
+        "unlisted": {}
       },
       "required": [
         "subscriptions"
@@ -132,7 +148,9 @@
         },
         "next_before": {},
         "total": {},
-        "own_addresses": {}
+        "own_addresses": {},
+        "waiting_total": {},
+        "unlisted": {}
       },
       "required": [
         "part",

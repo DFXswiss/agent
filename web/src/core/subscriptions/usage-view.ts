@@ -76,19 +76,6 @@ export function byFullest(a: SubscriptionUsage, b: SubscriptionUsage): number {
 export const byTokens = (a: SubscriptionUsage, b: SubscriptionUsage): number =>
   usageTokens(b) - usageTokens(a) || byFullest(a, b);
 
-/** The counts the page opens with (rule E-58: only numbers of rows the hub delivered): every subscription of the
- *  answer, and the ones whose list of people is, or is not, empty. */
-export interface UsageCounts {
-  readonly all: number;
-  readonly used: number;
-  readonly unused: number;
-}
-
-export function usageCounts(list: readonly SubscriptionUsage[]): UsageCounts {
-  const used = list.filter(isUsed).length;
-  return { all: list.length, used, unused: list.length - used };
-}
-
 /** The largest share of the tokens first, then the most tokens, then by ID. */
 export const byShare = (a: PersonUsage, b: PersonUsage): number =>
   b.tokenShare - a.tokenShare || b.tokens - a.tokens || Number(a.userId > b.userId) - Number(a.userId < b.userId);

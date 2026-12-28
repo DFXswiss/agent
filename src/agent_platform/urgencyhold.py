@@ -22,8 +22,13 @@ from agent_platform import subsummary
 
 HELD = ("low", "normal", "high")
 """The urgencies the rule may hold (`urgent` never pauses), in the order of the hub's thresholds."""
-VARIANTS = {"general": "", "fable": " for Fable", "openai": " of the second agent program"}
-"""The variant of the figure the held session draws on, and how a sentence names it."""
+VARIANTS = {
+    "general": "Claude subscription quota",
+    "fable": "Claude subscription quota for Fable",
+    "openai": "ChatGPT subscription quota",
+}
+"""The variant of the figure the held session draws on, and how a sentence names it: by its provider, as the page does
+(`model.urgency.quota.*` of the web)."""
 RAISE = "agent-platform task edit --task {task} --urgency urgent"
 """The command that always lifts a hold: `urgent` is never held."""
 
@@ -73,8 +78,8 @@ def task_hold(answer: dict[str, Any]) -> dict[str, Any]:
     now = figure(found.get("figure"))
     command = RAISE.format(task=answer["task"]["task_id"])
     text = (
-        f"Paused by its urgency ({urgency}) since {since}: the threshold of this urgency for the free subscription"
-        f" quota{VARIANTS[variant]} of its organization is {percent(threshold)}; {_now(now)}."
+        f"Paused by its urgency ({urgency}) since {since}: the threshold of this urgency for the free"
+        f" {VARIANTS[variant]} of its organization is {percent(threshold)}; {_now(now)}."
         f" It continues by itself once the figure is at {percent(threshold)} or above and the pause has lasted at least"
         f" 15 minutes; raising the urgency lifts the pause at once when the figure reaches the new threshold, and"
         f" always with urgent ({command})."
@@ -107,14 +112,14 @@ def _org(entry: object, thresholds: dict[str, Any]) -> dict[str, Any] | None:
     if entry["held"] < 1:
         return None
     held, general, fable = entry["held"], _share(entry.get("general")), _share(entry.get("fable"))
-    # an older hub names no figure of the second agent program
+    # an older hub names no figure of the ChatGPT subscriptions
     second = {"openai": _share(entry["openai"])} if "openai" in entry else {}
-    program = "".join(f", of the second agent program {_short(free)}" for free in second.values())
+    chatgpt = "".join(f", ChatGPT {_short(free)}" for free in second.values())
     below = ", ".join(f"{name} below {percent(thresholds[name])}" for name in HELD)
     line = (
         f"Paused by urgency in organization {entry['org_id']}: {held} task{'' if held == 1 else 's'} held now"
-        f" in the workgroups you read (pauses {below}, urgent never); net free {_short(general)}, for Fable"
-        f" {_short(fable)}{program}"
+        f" in the workgroups you read (pauses {below}, urgent never); net free: Claude {_short(general)},"
+        f" Claude for Fable {_short(fable)}{chatgpt}"
     )
     return {"org_id": entry["org_id"], "held": held, "general": general, "fable": fable, **second, "line": line}
 

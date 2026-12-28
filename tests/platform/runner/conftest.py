@@ -35,6 +35,7 @@ from agent_runner.encoding import b64u_encode
 from agent_runner.github import review_records
 from agent_runner.host import Account, Host
 from agent_runner.model import ordered
+from agent_runner.quota import claims
 from agent_runner.sync import outbox as runner_outbox
 from agent_runner.terminal import attached
 from agent_runner.vm import capacity as vm_capacity
@@ -60,6 +61,18 @@ def _no_wait_for_the_next_order(monkeypatch: pytest.MonkeyPatch) -> None:
     and with a clock that only moves when the code sleeps it would never end. A test of it sets the times itself."""
     monkeypatch.setattr(ordered, "NEXT_S", 0.0)
     monkeypatch.setattr(ordered, "POLL_S", 0.0)
+
+
+@pytest.fixture(autouse=True)
+def _elected_at_an_older_hub(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Towards a hub without `subscriptions.renewal_claims` a device renews a subscription login only while the state it
+    reads right before names it (`quota.claims`). The suites give a poller its state by hand, so that hub names the
+    device here; `quota/test_renewal_claims.py` sets the real reading."""
+
+    async def named(_context: Any, _owner: str) -> bool:
+        return True
+
+    monkeypatch.setattr(claims, "named_now", named)
 
 
 @pytest.fixture(autouse=True)

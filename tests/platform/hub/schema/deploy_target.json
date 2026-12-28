@@ -18,14 +18,22 @@
     ["updated_at", "timestamp with time zone"],
     ["retired_by", "uuid"],
     ["retired_at", "timestamp with time zone"],
-    ["refused_at", "timestamp with time zone"]
+    ["refused_at", "timestamp with time zone"],
+    ["ask_total", "integer"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["deploy_target_ask_total", "O", ["row", "before", "insert", "update"], "deploy_target_ask_total"]
+  ],
   "notes": {
     "columns": [
       "the deploy targets of a workgroup and their sealed mailbox (migration 20261219165955_deploy_mailbox, ADR-849",
       "sections 3 and 4): public keys, the people to ask and a record sealed under the workgroup key; the mailbox is",
-      "append-only"
+      "append-only; how many people it asks (KONZEPT E-101, migration 20261228124942_deploy_target_ask_total)"
+    ],
+    "triggers": [
+      "the number of the people to ask, counted when they are written, for every writer (migration",
+      "20261228124942_deploy_target_ask_total; 1 = row, 2 = before, 4 = insert, 16 = update of ask or ask_total)"
     ],
     "writer": [
       "retired, never deleted (E-66, migration 20261219165955_deploy_mailbox)"

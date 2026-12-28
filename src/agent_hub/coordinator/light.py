@@ -46,19 +46,25 @@ def manual_retry(repo: str) -> bool:
 PLATFORM: Mapping[str, tuple[str, ...]] = MappingProxyType({"dfxswiss/backend": ("checks", "format")})
 """The repositories whose light checks the platform runs itself (lower case) and the names of those checks as the hub
 knows them (for DFXswiss/backend the statuses `agent/format`, `agent/checks` and their aggregate `agent/ci`). The names
-are only what the hub's own start shows in the Agent API (`agent_hub.cistart.jobs`) and decide nothing: the hub keeps no
-content of a file, so it does not know `.agent/ci.json` of the base, and the CI controller starts for such a start the
-light checks that definition names (`agent_runner.ci.controller.ALL_LIGHT`), never a heavy one. The CI controller
-holds until the clean Review 1 record of the head and then starts (`agent_runner.ci.controller`, `_review1` answers
-`BY_RECORD`). No runner takes the GitHub Actions jobs of DFXswiss/backend any more, so the light workflows its trusted
+are what the hub's own start shows in the Agent API (`agent_hub.cistart.jobs`): the hub keeps no content of a file, so
+it does not know `.agent/ci.json` of the base, and the CI controller starts for such a start the light checks that
+definition names (`agent_runner.ci.controller.ALL_LIGHT`), never a heavy one. Only a controller from before the device's
+list `automatic` starts exactly these names (`agent_hub.cistart.store`), so a light check of the base that is renamed or
+becomes heavy is changed here as well while such a controller may run. The CI controller holds until the clean Review 1
+record of the head and then starts (`agent_runner.ci.controller`, `_review1` answers `BY_RECORD`). No
+runner takes the GitHub Actions jobs of DFXswiss/backend any more, so the light workflows its trusted
 `.github/pr-guard.json` names would only queue: the hub dispatches, recovers and re-runs no GitHub workflow of such a
-repository (`agent_hub.prflow.plan`, `agent_hub.prflow.dispatch`). DFXswiss/agent's `.agent/ci.json` names a light
+repository (`agent_hub.prflow.plan`, `agent_hub.prflow.dispatch`). A control check such a file requires is judged by
+the hub itself (`agent_hub.automerge.rules.database_notice`, ADR-3826), and a head merges only with `STATUS` passed on
+it (`agent_hub.automerge.hubfacts`, "Light checks the platform runs"). DFXswiss/agent's `.agent/ci.json` names a light
 check as well, but its light workflows run on GitHub's runners, so it is not listed."""
 
 
 STATUS = "agent/ci"
 """The status over the light checks of a head the CI controller posts once it took the head
-(`agent_runner.ci.aggregate.CONTEXT`)."""
+(`agent_runner.ci.aggregate.CONTEXT`). It passes only when every light check of the head passed and at least one ran,
+so the facts of a head of a `PLATFORM` repository require it alone and none of the names above (ADR-3826): a check of
+the base that is renamed, or the setting `statuses` `aggregate`, would hold a name for ever."""
 
 
 def platform_runs(repo: str) -> bool:

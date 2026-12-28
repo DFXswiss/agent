@@ -5,6 +5,8 @@ import { describe, expect, it } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { parseJson } from '../../../src/core/encoding/json';
 import { openCredential } from '../../../src/core/crypto/credential';
+import type { Sealed } from '../../../src/core/crypto/signed';
+import { openOwnerAddress } from '../../../src/core/crypto/subaddress';
 import { Secret } from '../../../src/core/crypto/secret';
 import {
   currentKey,
@@ -161,23 +163,39 @@ describe('bodies', () => {
       email: 'claude@example.com',
       origin: 'setup_token',
       expiresAt: null,
+      relogin: null,
     });
     expect(summarize('claude_subscription', LOGIN_TOKEN)).toEqual({
       kind: 'claude_subscription',
       email: null,
       origin: 'login_token',
       expiresAt: '2026-11-23T20:00:00.000Z',
+      relogin: null,
     });
     const program = { token: 'program-token-not-real', expires_at: '2026-12-31T12:00:00.000Z' };
     expect(summarize('openai_subscription', { ...program, email: 'own@example.com' })).toEqual({
       kind: 'openai_subscription',
       email: 'own@example.com',
+      origin: 'pasted_token',
       expiresAt: '2026-12-31T12:00:00.000Z',
+      relogin: null,
     });
-    expect(summarize('openai_subscription', { relogin: 'logged_out' })).toEqual({
+    expect(summarize('openai_subscription', { kind: 'oauth_login', relogin: 'logged_out' })).toEqual({
       kind: 'openai_subscription',
       email: null,
+      origin: 'oauth_login',
       expiresAt: null,
+      relogin: 'logged_out',
+    });
+    // what a logout writes: the owner's words, the address and the reason; nothing says where the login came from
+    const kept = { relogin: 'logged_out', email: 'own@example.com', name: 'Second' };
+    expect(validBody('openai_subscription', kept)).toBe(true);
+    expect(summarize('openai_subscription', kept)).toEqual({
+      kind: 'openai_subscription',
+      email: 'own@example.com',
+      origin: null,
+      expiresAt: null,
+      relogin: 'logged_out',
     });
     expect(summarize('mailbox', MAILBOX)).toEqual({
       kind: 'mailbox',
@@ -237,6 +255,7 @@ describe('openRecord', () => {
       email: 'claude@example.com',
       origin: 'setup_token',
       expiresAt: null,
+      relogin: null,
     });
     const stranger = await actor('stranger');
     const foreign = await storedRecord(t, 'anthropic_api_key', API_KEY, { author: stranger });
@@ -389,6 +408,29 @@ describe('putCredential', () => {
     const second = t.hub.records.get('anthropic_api_key')!;
     expect(second.record.header.id).toBe(first.record.header.id);
     expect(second.version).toBe(2);
+  });
+
+  it('stores no subscription without the address of its account and sends it sealed with the record', async () => {
+    // ADR-1892 section 6e, both agent programs alike
+    const t = await credWorld();
+    const cases = [
+      ['claude_subscription', { ...SUBSCRIPTION, email: null }, SUBSCRIPTION],
+      ['openai_subscription', { token: 'program-token' }, { token: 'program-token', email: 'program@example.com' }],
+    ] as const;
+    for (const [kind, without, body] of cases) {
+      t.client.on(`GET /v1/me/credentials/${kind}`, () => {
+        throw new HubError('not_found', 404);
+      });
+      t.client.on(`PUT /v1/me/credentials/${kind}`, (sent) => t.hub.put(kind, sent as never));
+      const put = `PUT /v1/me/credentials/${kind}`;
+      expect(await codeOf(() => putCredential(t.context, kind, without))).toBe('address_required');
+      expect(t.client.of(put)).toHaveLength(0);
+      expect(await putCredential(t.context, kind, body)).toBe(1);
+      const sent = t.client.of(put)[0]!.body as { record: Sealed; address: { epoch: number; sealed: string } };
+      expect(JSON.stringify(sent)).not.toContain(body.email);
+      const slot = { ownerId: t.me.id, epoch: sent.address.epoch, recordId: String(sent.record.header.id) };
+      expect(await openOwnerAddress(t.credKey, slot, sent.address.sealed)).toBe(body.email);
+    }
   });
 
   it('retries once after a version conflict or a stale epoch', async () => {

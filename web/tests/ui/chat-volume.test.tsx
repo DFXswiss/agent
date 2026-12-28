@@ -71,7 +71,9 @@ describe('file groups', () => {
     expect(all).toHaveTextContent(/^Show all$/);
     expect(all).toHaveTextContent('Show all');
     expect(all.getAttribute('href')).toMatch(
-      new RegExp(`^/o/${t.org}/t/${TASK}/sessions/${MAIN}/files\\?from=\\d+&to=\\d+$`),
+      new RegExp(
+        `^/o/${t.org}/t/${TASK}/sessions/${MAIN}/files\\?from=\\d+&to=\\d+&first=\\d+\\.\\d+&last=\\d+\\.\\d+$`,
+      ),
     );
     // every file shows its path and size; only the stored older event has a patch, behind its button, rendered only
     // while open and at most CLIP_CHARS characters at a time (the frontend shows what the database holds)
@@ -91,6 +93,28 @@ describe('file groups', () => {
     expect(screen.queryByTestId('chat.file.patch')).toBeNull();
     fireEvent.click(toggle);
     expect(screen.queryByTestId('chat.files.list')).toBeNull();
+  });
+
+  it('names the lowest and the highest event of the run and its ends where the order of time is another one', async () => {
+    const t = await chat();
+    const base = 5_000_000;
+    // twelve files whose times go up while their events are 2, 1, 3, …, 12
+    put(
+      t,
+      [2, 1, 3, 4, 5, 6, 7, 8, 9, 10, 12, 11].map((seq, at) => {
+        const ts = `2026-11-21T12:00:${String(at).padStart(2, '0')}.000Z`;
+        const body = { path: `src/f${seq}.txt`, op: 'write', sha256: 'a'.repeat(64), size: seq };
+        return verified(t, 'session.file', body, { session: MAIN, ts, seq: base + seq });
+      }),
+    );
+    fireEvent.click(screen.getByTestId('chat.files.toggle'));
+    expect(screen.getAllByTestId('chat.file.path')[0]).toHaveTextContent('src/f11.txt');
+    const start = Date.parse('2026-11-21T12:00:00.000Z');
+    expect(screen.getByTestId('chat.files.show-all')).toHaveAttribute(
+      'href',
+      `/o/${t.org}/t/${TASK}/sessions/${MAIN}/files?from=${base + 1}&to=${base + 12}` +
+        `&first=${start}.${base + 2}&last=${start + 11_000}.${base + 11}`,
+    );
   });
 
   it('shows ten files without a link', async () => {

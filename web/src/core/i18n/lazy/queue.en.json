@@ -1,6 +1,7 @@
 {
   "heading.one": "1 instruction waiting",
   "heading.other": "{count} instructions waiting",
+  "heading.uncounted": "Waiting instructions",
   "you": "You",
   "you.via-agent": "You (through your agent)",
   "via-agent": "{name} (through their agent)",

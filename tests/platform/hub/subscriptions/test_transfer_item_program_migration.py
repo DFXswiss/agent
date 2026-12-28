@@ -17,7 +17,7 @@ import psycopg
 import pytest
 
 from agent_hub.db import migrate
-from agent_hub.db.migrate import load_migrations, run_migrate
+from agent_hub.db.migrate import run_migrate
 from agent_hub.subscriptions import orgowned
 from tests.platform.hub.conftest import HubDatabase
 
@@ -77,12 +77,14 @@ def _transfer(writer: psycopg.Connection[Any]) -> None:
 def test_it_names_the_first_program_for_every_marked_item_and_the_previous_code_goes_on(
     hub_db: HubDatabase, tmp_path: Path
 ) -> None:
-    previous = tmp_path / "previous"
-    previous.mkdir()
-    before = [path for path in sorted(MIGRATIONS.glob("*.sql")) if path.stem < STEM]
-    for path in before:
-        shutil.copy(path, previous / path.name)
-    assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"applied {len(before)}", 0)
+    paths = sorted(MIGRATIONS.glob("*.sql"))
+    before = [path for path in paths if path.stem < STEM]
+    until = [path for path in paths if path.stem <= STEM]  # a later one adds columns and rules of its own
+    for name, found in (("previous", before), ("until", until)):
+        (tmp_path / name).mkdir()
+        for path in found:
+            shutil.copy(path, tmp_path / name / path.name)
+    assert run_migrate(hub_db.migrate_env(), directory=tmp_path / "previous") == (f"applied {len(before)}", 0)
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         _transfer(writer)
         _record(writer, 1, PERSON, FIRST, primary=False)
@@ -90,7 +92,7 @@ def test_it_names_the_first_program_for_every_marked_item_and_the_previous_code_
         for number in (1, 2, 3):  # a further subscription, a login, a record that is gone
             _item(writer, number)
         stored = writer.execute(ITEMS).fetchall()
-    assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
+    assert run_migrate(hub_db.migrate_env(), directory=tmp_path / "until") == (f"applied {len(until)}", 0)
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         assert writer.execute(ITEMS).fetchall() == stored
         kept = [(_id(1), True, FIRST), (_id(2), False, None), (_id(3), False, None)]

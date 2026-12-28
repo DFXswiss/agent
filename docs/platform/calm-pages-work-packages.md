@@ -66,6 +66,7 @@ full lists are sub-pages in the sub-page shell (`FullListPage`):
 | `/o/:org` | `/o/:org/people` | every person with open main agents, the view "By person" of the start page (`?by=person`), with search and order |
 | `/o/:org` | `/o/:org/situation/organizations` | every other organization with tasks of the situation (`?show=`) or of the view "By person" (`?by=person`) |
 | `/o/:org` | `/o/:org/people/:person` | every open main agent of one person |
+| `/o/:org` | `/o/:org/github-quota` | every GitHub identity with its free share, platform admins only (`?range=`) |
 | `/o/:org/tasks` | `/o/:org/tasks/all` | every task of the readable workgroups: list, table and board, the saved views, every filter and "Capture task" |
 | `/o/:org/w/:wg` | `/o/:org/w/:wg/all` | every task of the workgroup with its filters and order |
 

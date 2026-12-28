@@ -1,5 +1,7 @@
 // The live read of the platform overview (06-web.md section 7.6) for every page of it: now, every `POLL_MS` while the
-// page is visible and when it becomes visible again.
+// page is visible and when it becomes visible again. A page asks for what it shows (`target`: `overviewTarget`,
+// `deviceTarget`, or the whole overview on a list page); with another target it reads at once, and what it showed stays
+// until that answer comes (`asked` names the target of the answer shown).
 //
 // The hub keeps its answer ready and builds a new one with every read (`core/platform/fleet.ts`):
 // - While it has no answer stored (before its first one, or when the stored one is gone) it refuses with
@@ -23,7 +25,7 @@
 import { useEffect, useState } from 'react';
 import { HubError } from '../../../core/net/signedFetch';
 import { actionErrorCode } from '../../../core/org/batch';
-import { type Fleet, readFleet } from '../../../core/platform/fleet';
+import { type Fleet, readFleet, WHOLE_FLEET } from '../../../core/platform/fleet';
 import { useAppEnv } from '../../shell/context';
 
 /** The overview is read again this often while the page is visible (the runners sample every 15 s). */
@@ -38,6 +40,8 @@ export const BUILDING_READS = 10;
 export interface Loaded {
   readonly fleet: Fleet | null;
   readonly code: string | null;
+  /** The target `fleet` answers. */
+  readonly asked: string | null;
 }
 
 /** The wait in ms the hub asks for while it builds its first answer (`503 unavailable` with `Retry-After`), within
@@ -55,9 +59,9 @@ function notCurrent(fleet: Fleet | null): Fleet | null {
 }
 
 /** The overview, read as the module comment says. */
-export function useFleet(enabled: boolean): Loaded {
+export function useFleet(enabled: boolean, target: string = WHOLE_FLEET): Loaded {
   const { app } = useAppEnv();
-  const [loaded, setLoaded] = useState<Loaded>({ fleet: null, code: null });
+  const [loaded, setLoaded] = useState<Loaded>({ fleet: null, code: null, asked: null });
   useEffect(() => {
     if (!enabled) return;
     let alive = true;
@@ -96,14 +100,14 @@ export function useFleet(enabled: boolean): Loaded {
       const mine = started;
       out += 1;
       startedAt = Date.now();
-      readFleet(app.client).then(
+      readFleet(app.client, target).then(
         (next) => {
           out -= 1;
           if (!alive || mine < answered) return;
           answered = mine;
           building = 0;
           // a read that left before the page was shown again tells nothing about now: shown, but not as live
-          setLoaded({ fleet: mine < resumed ? notCurrent(next) : next, code: null });
+          setLoaded({ fleet: mine < resumed ? notCurrent(next) : next, code: null, asked: target });
           if (next.outdated !== true) outdated = 0;
           else if (outdated < OUTDATED_READS) {
             outdated += 1;
@@ -153,6 +157,6 @@ export function useFleet(enabled: boolean): Loaded {
       clearInterval(interval);
       document.removeEventListener('visibilitychange', shown);
     };
-  }, [app, enabled]);
+  }, [app, enabled, target]);
   return loaded;
 }

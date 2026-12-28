@@ -1,10 +1,10 @@
 // U-WEB-ui-platform-fleet-charts (calm pages ADR-796): the charts of the platform overview and of one device's page
 // (06-web.md section 7.6) - open at load on the overview (a C6 exception by the owner's order of 2026-12-26) and closed
 // until asked for on the device's page (C6), read only once open, one range switch for the charts of a page (on the
-// overview on the heading's line while open), two compact charts on the overview with the devices behind the load in
-// the data table of the load chart,
+// overview on the heading's line while open), two compact charts on the overview with the devices behind the free capacity in
+// the data table of its chart,
 // loading, "No data", a failed read with "Reload" and a step without a figure as a gap; and the one state of a device
-// for every state and reason the hub sends, what is short behind a low capacity in words (EN, DE), an older hub's missing state and load as "not known", and a runner below
+// for every state and reason the hub sends, what is short behind a low capacity in words (EN, DE), an older hub's missing state and free capacity as "not known", and a runner below
 // the minimum version on the device's page - in jsdom against the org world.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -21,7 +21,7 @@ import {
 } from '../../src/ui/screens/platform-fleet/PlatformFleetScreen';
 import { OVERVIEW_HEIGHT } from '../../src/ui/screens/platform-fleet/FleetCharts';
 import { orgWorld, type OrgWorld } from '../core/org/world';
-import { DEVICE, deviceJson, loadJson, statusJson } from '../core/platform/fleet-fixtures';
+import { cutFleet, DEVICE, deviceJson, loadJson, statusJson } from '../core/platform/fleet-fixtures';
 import { mount } from './org-world';
 
 // uPlot draws in the browser specs; here it is replaced by the lines it is given
@@ -79,6 +79,7 @@ async function adminWorld(body: () => unknown = () => fleetBody([{ device_id: DE
   const roles = new Map([[pairKey(w.me.id, 'operator'), 1]]);
   setPlatform(w.store, new VerifiedPlatformLog(current.entries, [...current.states, current.state.with({ roles })]));
   setProfile(w.store, { orgs: [{ org_id: w.org, default_wg: w.org, private: false }] });
+  cutFleet(w.client);
   w.client.on(GET, body);
   return w;
 }
@@ -95,7 +96,7 @@ const platformSeries = (points: unknown[]) => ({
 const platformStep = (minute: number, figures: Record<string, unknown>) => ({
   ts: step(minute),
   computed: true,
-  load_pct: null,
+  free_pct: null,
   devices: 0,
   measured: 0,
   cores: 0,
@@ -110,7 +111,7 @@ afterEach(() => {
 describe('the charts of the platform overview', () => {
   it('stand open at load on the overview and closed on the page of one device (C6 exception of 2026-12-26)', async () => {
     const w = await adminWorld();
-    w.client.on(SERIES, () => platformSeries([platformStep(0, { load_pct: 40, devices: 1, measured: 1 })]));
+    w.client.on(SERIES, () => platformSeries([platformStep(0, { free_pct: 60, devices: 1, measured: 1 })]));
     w.client.on(DEVICE_SERIES, () => platformSeries([]));
     const { router } = mount(w, at, '/platform/fleet');
     // the overview: open without a click and without `?charts=1`, its series read at once
@@ -132,9 +133,9 @@ describe('the charts of the platform overview', () => {
     const w = await adminWorld();
     w.client.on(SERIES, () =>
       platformSeries([
-        platformStep(0, { load_pct: 40, devices: 3, measured: 2, cores: 24, core_hours: 1.5 }),
+        platformStep(0, { free_pct: 60, devices: 3, measured: 2, cores: 24, core_hours: 1.5 }),
         // a step without a figure: a gap, never a zero
-        platformStep(5, { load_pct: null, devices: 2, measured: 0 }),
+        platformStep(5, { free_pct: null, devices: 2, measured: 0 }),
         // a step the hub's pass has not computed yet: gaps, also for its counts
         { ...platformStep(10, {}), computed: false },
       ]),
@@ -144,11 +145,11 @@ describe('the charts of the platform overview', () => {
     // open at load (the owner's order of 2026-12-26, a C6 exception): the charts read their range at once
     const toggle = screen.getByTestId('platform-fleet.charts.disclosure.toggle');
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(toggle).toHaveTextContent('Load over time');
+    expect(toggle).toHaveTextContent('Capacity over time');
     await waitFor(() => expect(screen.getAllByTestId('uplot')).toHaveLength(2));
     expect(w.client.of(SERIES).at(-1)!.target).toBe('/v1/platform/fleet/series?range=24h');
     // the range switch stands on the line of the heading while the charts are open
-    const heading = screen.getByRole('heading', { level: 2, name: 'Load over time' });
+    const heading = screen.getByRole('heading', { level: 2, name: 'Capacity over time' });
     expect(heading.parentElement).toContainElement(screen.getByTestId('platform-fleet.charts.range.24h'));
     // a person can close them: the choice stands in the address, so a reload or a link keeps them closed
     fireEvent.click(toggle);
@@ -165,11 +166,12 @@ describe('the charts of the platform overview', () => {
     fireEvent.click(closed);
     await waitFor(() => expect(screen.getAllByTestId('uplot')).toHaveLength(2));
     const [load, work] = screen.getAllByTestId('uplot') as [HTMLElement, HTMLElement];
-    expect(JSON.parse(load.dataset.values!)).toEqual([[40, null, null]]);
-    expect(JSON.parse(load.dataset.labels!)).toEqual(['Load of the platform']);
+    expect(JSON.parse(load.dataset.values!)).toEqual([[60, null, null]]);
+    expect(JSON.parse(load.dataset.labels!)).toEqual(['Free capacity of the platform']);
     expect(JSON.parse(work.dataset.values!)).toEqual([[1.5, null, null]]);
     expect(JSON.parse(work.dataset.labels!)).toEqual(['Core hours']);
-    // two compact charts: lower than a chart of the monitoring page, so the overview keeps its height (C2)
+    // two compact charts: lower than a chart of the monitoring page, so the overview stays as low as it can (C2; one
+    // below the other it is an accepted exception on the desktop, ADR-3757 point 9)
     expect([load.dataset.height, work.dataset.height]).toEqual([String(OVERVIEW_HEIGHT), String(OVERVIEW_HEIGHT)]);
     // one line each, whose name repeats the title: no legend, and compact cards
     expect([load.dataset.legend, work.dataset.legend]).toEqual(['false', 'false']);
@@ -178,15 +180,15 @@ describe('the charts of the platform overview', () => {
     // below 861 px (`md`) less room above and below, so the overview with the drawings across its cards keeps the height
     // of C2 (ADR-3670)
     for (const chart of charts) expect(chart).toHaveClass('px-3', 'py-2', 'md:py-3', 'gap-1');
-    // the devices behind the load stand in its data table: a device without a figure is told, never hidden in the
-    // line of the load; newest step first
+    // the devices behind the free capacity stand in its data table: a device without a figure is told, never hidden in the
+    // line of the chart; newest step first
     fireEvent.click(within(charts[0]!).getByTestId('monitoring.chart.table-toggle'));
     const table = within(charts[0]!).getByTestId('monitoring.chart.table');
     expect(
       within(table)
         .getAllByRole('columnheader')
         .map((cell) => cell.textContent),
-    ).toEqual(['Time', 'Load of the platform', 'Reporting', 'With a load figure']);
+    ).toEqual(['Time', 'Free capacity of the platform', 'Reporting', 'With a figure']);
     expect(
       within(table)
         .getAllByTestId('monitoring.chart.table.row')
@@ -218,7 +220,7 @@ describe('the charts of the platform overview', () => {
     w.client.on(SERIES, (_body, target) =>
       target.includes('range=1h')
         ? { ...platformSeries([]), computed_through: null }
-        : platformSeries([platformStep(0, { load_pct: 10, devices: 1, measured: 1, cores: 8, core_hours: 2 })]),
+        : platformSeries([platformStep(0, { free_pct: 90, devices: 1, measured: 1, cores: 8, core_hours: 2 })]),
     );
     mount(w, at, '/platform/fleet?charts=1');
     await waitFor(() => expect(screen.getAllByTestId('uplot')).toHaveLength(2));
@@ -251,7 +253,7 @@ describe('the charts of the platform overview', () => {
 });
 
 describe('the charts of one device', () => {
-  it('read its own series once open: load, CPU, memory and disk, a missing figure a gap', async () => {
+  it('read its own series once open: what is free of it, of its CPU, memory and disk, a missing figure a gap', async () => {
     const w = await adminWorld();
     w.client.on(DEVICE_SERIES, () =>
       platformSeries([
@@ -260,20 +262,20 @@ describe('the charts of one device', () => {
           computed: true,
           measurements: 12,
           figures: 12,
-          cpu_pct: 10,
-          memory_pct: 60,
-          disk_pct: 30,
-          load_pct: 60,
+          free_cpu_pct: 90,
+          free_memory_pct: 40,
+          free_disk_pct: 70,
+          free_pct: 40,
         },
         {
           ts: step(5),
           computed: true,
           measurements: 12,
           figures: 0,
-          cpu_pct: null,
-          memory_pct: 62,
-          disk_pct: null,
-          load_pct: null,
+          free_cpu_pct: null,
+          free_memory_pct: 38,
+          free_disk_pct: null,
+          free_pct: null,
         },
       ]),
     );
@@ -288,13 +290,13 @@ describe('the charts of one device', () => {
     expect(screen.getByTestId('monitoring.chart')).toHaveClass('p-4', 'gap-2');
     expect(w.client.of(DEVICE_SERIES).at(-1)!.target).toBe(`/v1/platform/fleet/${DEVICE}/series?range=24h`);
     // the legend names each line with a capital; the hint "Bound by memory" keeps the resource in lower case
-    expect(JSON.parse(chart.dataset.labels!)).toEqual(['Load', 'CPU', 'Memory', 'Disk']);
+    expect(JSON.parse(chart.dataset.labels!)).toEqual(['Free capacity', 'CPU free', 'Memory free', 'Disk free']);
     expect(screen.getByTestId('platform-fleet.device.load.hint')).toHaveTextContent(/^Bound by memory, measured /);
     expect(JSON.parse(chart.dataset.values!)).toEqual([
-      [60, null],
-      [10, null],
-      [60, 62],
-      [30, null],
+      [40, null],
+      [90, null],
+      [40, 38],
+      [70, null],
     ]);
     // the data table writes the shares in percent, newest step first
     fireEvent.click(screen.getByTestId('monitoring.chart.table-toggle'));
@@ -305,8 +307,8 @@ describe('the charts of one device', () => {
         .map((cell) => cell.textContent),
     );
     expect(shares).toEqual([
-      ['–', '–', '62%', '–'],
-      ['60%', '10%', '60%', '30%'],
+      ['–', '–', '38%', '–'],
+      ['40%', '90%', '40%', '70%'],
     ]);
     fireEvent.click(screen.getByTestId('platform-fleet.device.charts.range.30d'));
     await waitFor(() =>
@@ -607,8 +609,10 @@ describe('the one state of a device', () => {
     ).toEqual(['', 'offline', 'paused', 'restricted', 'online']);
     for (const state of STATES) {
       fireEvent.change(filter, { target: { value: state } });
-      const shown = screen.getAllByTestId('platform-fleet.device.status').map((cell) => cell.dataset.state);
-      expect(shown).toEqual([state]);
+      await waitFor(() => {
+        const shown = screen.getAllByTestId('platform-fleet.device.status').map((cell) => cell.dataset.state);
+        expect(shown).toEqual([state]);
+      });
     }
   });
 
@@ -641,7 +645,7 @@ describe('the one state of a device', () => {
     await waitFor(() => expect(screen.getAllByTestId('platform-fleet.device')).toHaveLength(3));
   });
 
-  it('reads "not known" and a dash from an older hub that sends no state, no load and no counts', async () => {
+  it('reads "not known" and a dash from an older hub that sends no state, no free capacity and no counts', async () => {
     const w = await adminWorld(() => fleetBody([{ device_id: DEVICE, status: undefined, load_use: undefined }], null));
     mount(w, at, '/platform/fleet');
     await waitFor(() => expect(screen.getAllByTestId('platform-fleet.device')).toHaveLength(1));
@@ -652,14 +656,14 @@ describe('the one state of a device', () => {
     for (const state of STATES) expect(screen.getByTestId(`platform-fleet.tile.${state}`)).toHaveTextContent('–');
   });
 
-  it('names the binding resource and greys a load that is not fresh', async () => {
+  it('names the binding resource and greys a figure that is not fresh', async () => {
     const w = await adminWorld(() =>
       fleetBody([{ device_id: DEVICE, load_use: loadJson(82, 'disk', { fresh: false }) }]),
     );
     mount(w, at, '/platform/fleet');
     const load = await screen.findByTestId('platform-fleet.device.load-use');
     expect(load).toHaveAttribute('data-binding', 'disk');
-    expect(load).toHaveAttribute('data-pct', '82');
+    expect(load).toHaveAttribute('data-free', '18');
     expect(load.title).toMatch(/^Bound by disk, measured /);
     expect(within(load).getByTestId('platform-fleet.load.value')).toHaveAttribute('data-stale', 'true');
   });

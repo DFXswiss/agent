@@ -213,6 +213,17 @@ describe('Picker', () => {
     expect(screen.getAllByTestId('pick.number').map((node) => node.textContent)).toEqual(['no. 1', 'no. 2']);
   });
 
+  it('finds a name by what the page shows of it, whatever white space it or the search holds', () => {
+    mount([...make(10), { id: 'a', name: 'Ops team' }, { id: 'b', name: 'Ops  team' }, { id: 'c', name: 'Dev\tteam' }]);
+    const numbers = () => screen.queryAllByTestId('pick.number').map((node) => node.textContent);
+    find('ops team');
+    expect(numbers()).toEqual(['no. 1', 'no. 2']);
+    find('Ops team – no. 2');
+    expect(numbers()).toEqual(['no. 2']);
+    find('dev   team');
+    expect(shown()).toEqual(['Dev\tteam']);
+  });
+
   it('offers no control for further rows', () => {
     mount(make(50));
     expect(screen.queryAllByRole('button')).toEqual([]);

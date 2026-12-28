@@ -27,6 +27,7 @@ import { isRecord } from '../registry';
 import type { EventEntry } from '../store/slices/events';
 import type { OperationRow } from '../store/slices/operations';
 import type { StoreState } from '../store/store';
+import { OPERATION_KINDS } from './kinds';
 import { operationParts, type ParamsBody, type Part, type ResultBody } from './parts';
 import '../i18n/lazy/operations';
 
@@ -380,6 +381,27 @@ export function selectOperation(wg: string, operation: string): (state: StoreSta
     const view = operationView(scope?.entries.values() ?? [], operation, row);
     last = { scope, row, view };
     return view;
+  };
+}
+
+/**
+ * A memoized selector of the task of `operation` in workgroup `wg`: the one the hub's row and the signed headers of its
+ * verified events name; null while neither is known, and when two of them disagree (the row never overrules an event).
+ */
+export function selectOperationTask(wg: string, operation: string): (state: StoreState) => string | null {
+  let last: { scope: unknown; named: string | undefined; task: string | null } | null = null;
+  return (state) => {
+    const named = state.operations.rows[operation]?.task_id;
+    const scope = state.events[wg];
+    if (last !== null && last.scope === scope && last.named === named) return last.task;
+    const tasks = new Set<string>(named === undefined ? [] : [named]);
+    for (const { status, header } of scope?.entries.values() ?? []) {
+      if (status !== 'verified' || header!.ref !== operation || typeof header!.task !== 'string') continue;
+      if (OPERATION_KINDS.some((kind) => kind === header!.kind)) tasks.add(header!.task);
+    }
+    const task = tasks.size === 1 ? [...tasks][0]! : null;
+    last = { scope, named, task };
+    return task;
   };
 }
 

@@ -5,11 +5,11 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { putEvents } from '../../../src/core/store/slices/events';
-import type { OperationRow } from '../../../src/core/store/slices/operations';
+import { type OperationRow, putOperations } from '../../../src/core/store/slices/operations';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import { ResultScreen } from '../../../src/ui/screens/task/ResultScreen';
 import { taskRow } from '../../core/tasks/world';
-import { entry, meta, mountPath, TASK, ticketWorld } from '../ticketing-kit';
+import { entry, meta, mountPath, OTHER, TASK, ticketWorld } from '../ticketing-kit';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -43,14 +43,14 @@ async function world(type: string, result: unknown) {
   };
   // the device of the operation writes its events; the page takes no result of another author
   const author = operation.device_id;
-  const answered = () =>
+  const answered = (task = TASK) =>
     act(() =>
       putEvents(t.store, t.wg, [
         entry(
           t,
           t.wg,
           20,
-          { kind: 'operation.params', task: TASK, ref: 'op-1', author },
+          { kind: 'operation.params', task, ref: 'op-1', author },
           {
             operation_id: 'op-1',
             type,
@@ -61,7 +61,7 @@ async function world(type: string, result: unknown) {
           t,
           t.wg,
           21,
-          { kind: 'operation.result', task: TASK, ref: 'op-1', author },
+          { kind: 'operation.result', task, ref: 'op-1', author },
           {
             operation_id: 'op-1',
             status: 'succeeded',
@@ -131,6 +131,62 @@ describe('the full list an operation answered with', () => {
     expect(screen.getByTestId('operation.entry.label')).toHaveTextContent('label-11');
     fireEvent.click(screen.getByTestId('task.result.page.back'));
     await waitFor(() => expect(screen.getAllByTestId('operation.entry')).toHaveLength(2));
+  });
+
+  it('shows nothing of an operation of another task of the workgroup, also when the store holds it', async () => {
+    const { t, answered, show, read } = await world('github.list_issues', { issues: [issue(1)], next_page: null });
+    const { operation, transitions } = read();
+    const foreign = { ...operation, task_id: OTHER };
+    t.client.on(READ, () => ({ operation: foreign, transitions }));
+    putOperations(t.store, [foreign]);
+    answered();
+    show();
+    expect(await screen.findByTestId('task.result.page.failed')).toHaveAttribute('data-code', 'not_found');
+    expect(screen.queryByTestId('operation.entry')).toBeNull();
+    expect(screen.getByTestId('task.result.page.title')).not.toHaveTextContent('List issues');
+  });
+
+  it('shows the answer the store holds while the operation itself cannot be read, unless it is of another task', async () => {
+    const result = { issues: [issue(1)], next_page: null };
+    const own = await world('github.list_issues', result);
+    own.t.client.on(READ, () => {
+      throw new HubError('unavailable', 503);
+    });
+    own.answered();
+    const page = own.show();
+    await waitFor(() => expect(own.t.client.of(READ)).toHaveLength(1));
+    expect(await screen.findByTestId('operation.entry')).toHaveAttribute('data-number', '1');
+    expect(screen.queryByTestId('task.result.page.failed')).toBeNull();
+    page.view.unmount();
+    const foreign = await world('github.list_issues', result);
+    foreign.t.client.on(READ, () => {
+      throw new HubError('unavailable', 503);
+    });
+    foreign.answered(OTHER);
+    foreign.show();
+    expect(await screen.findByTestId('task.result.page.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('operation.entry')).toBeNull();
+  });
+
+  it('shows nothing of events signed for another task than the hub says, and says why', async () => {
+    const result = { issues: [issue(1)], next_page: null };
+    const { t, answered, show, read } = await world('github.list_issues', result);
+    t.client.on(READ, read);
+    putOperations(t.store, [read().operation]);
+    answered(OTHER);
+    show();
+    expect(await screen.findByTestId('task.result.page.failed')).toHaveAttribute('data-code', 'header_invalid');
+    expect(screen.queryByTestId('operation.entry')).toBeNull();
+    expect(screen.queryByTestId('task.result.page.empty')).toBeNull();
+  });
+
+  it('says that an answer does not verify instead of that there is no list', async () => {
+    const { t, answered, show, read } = await world('github.list_issues', 'no result');
+    t.client.on(READ, read);
+    answered();
+    show();
+    expect(await screen.findByTestId('task.result.page.failed')).toHaveAttribute('data-code', 'params_invalid');
+    expect(screen.queryByTestId('task.result.page.empty')).toBeNull();
   });
 
   it('says a failed read with Read again, then that the operation answered with no list', async () => {

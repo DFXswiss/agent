@@ -3,6 +3,10 @@
 // and the names an admin decrypts itself.
 import { describe, expect, it } from 'vitest';
 import figures from '../../../../contracts/fixtures/api/platform-fleet.response/valid/figures.json';
+import oneDevice from '../../../../contracts/fixtures/api/platform-fleet.response/valid/device.json';
+import gone from '../../../../contracts/fixtures/api/platform-fleet.response/valid/device-gone.json';
+import firstPage from '../../../../contracts/fixtures/api/platform-fleet.response/valid/overview.json';
+import pageVms from '../../../../contracts/fixtures/api/platform-fleet.response/valid/page-vms.json';
 import { VerifiedPlatformLog } from '../../../src/core/log/platform';
 import { pairKey } from '../../../src/core/log/state';
 import { netRates } from '../../../src/core/monitoring/overview';
@@ -11,6 +15,7 @@ import {
   assignmentOf,
   ciPullKey,
   ciPullsOf,
+  deviceTarget,
   fleetQueueOf,
   groupsOf,
   isOutdated,
@@ -19,8 +24,10 @@ import {
   mergeNames,
   NO_NAMES,
   orgName,
+  overviewTarget,
   parseFleet,
   readFleet,
+  readFleetVms,
   runnerOutdated,
   sharedOf,
   workStateOf,
@@ -582,6 +589,96 @@ describe('parseFleet', () => {
     };
     expect((await readFleet(client as never)).devices).toHaveLength(2);
     expect(calls).toEqual(['GET /v1/platform/fleet']);
+  });
+
+  it('asks for ten devices of each list, and on the page of a device for the first VMs of each group', async () => {
+    expect(overviewTarget({ state: '', kind: '', sort: null })).toBe('/v1/platform/fleet?part=overview&limit=10');
+    // the one state of a device is the hub's order `status`
+    expect(overviewTarget({ state: 'paused', kind: 'org', sort: { column: 'state', direction: 'asc' } })).toBe(
+      '/v1/platform/fleet?part=overview&limit=10&state=paused&kind=org&sort=status&dir=asc',
+    );
+    // the least free first is the hub's most used first
+    expect(overviewTarget({ state: '', kind: '', sort: { column: 'load', direction: 'asc' } })).toBe(
+      '/v1/platform/fleet?part=overview&limit=10&sort=load&dir=desc',
+    );
+    expect(overviewTarget({ state: '', kind: '', sort: { column: 'load', direction: 'desc' } })).toBe(
+      '/v1/platform/fleet?part=overview&limit=10&sort=load&dir=asc',
+    );
+    expect(deviceTarget('d-1', '', 3)).toBe('/v1/platform/fleet?part=device&device=d-1&limit=3');
+    const calls: string[] = [];
+    const client = {
+      request: async (_method: string, target: string) => {
+        calls.push(target);
+        return oneDevice;
+      },
+    };
+    await readFleet(client as never, deviceTarget('d-1', 'running', 3));
+    expect(calls).toEqual(['/v1/platform/fleet?part=device&device=d-1&limit=3&state=running']);
+  });
+
+  it('takes what the hub counts beside the first rows of a part, and refuses a part without it', () => {
+    const fleet = parseFleet(firstPage);
+    expect(fleet.devices_total).toBe(firstPage.devices_total);
+    expect(fleet.first).toMatchObject({ total: firstPage.total, waitingTotal: firstPage.waiting_total });
+    expect(fleet.first!.waiting.map((device) => device.device_id)).toEqual(
+      firstPage.waiting.map((device) => device.device_id),
+    );
+    expect(fleet.groups).toBeUndefined();
+    const single = parseFleet(oneDevice);
+    expect(single.first).toBeUndefined();
+    expect(single.devices).toHaveLength(1);
+    const entries = groupsOf(single, single.devices[0]!);
+    expect(Object.fromEntries(entries.map(({ group, total, attention }) => [group, { total, attention }]))).toEqual(
+      oneDevice.groups,
+    );
+    // a device the hub does not list: no device, and the groups hold nothing
+    expect(parseFleet(gone).devices).toEqual([]);
+    // the whole overview names none of it
+    const whole = parseFleet(body());
+    expect([whole.devices_total, whole.first, whole.groups]).toEqual([undefined, undefined, undefined]);
+    for (const bad of [
+      { ...firstPage, devices_total: null },
+      { ...firstPage, total: -1 },
+      { ...firstPage, waiting_total: undefined },
+      { ...oneDevice, groups: null },
+      { ...oneDevice, groups: { ...oneDevice.groups, pool: { attention: true } } },
+      { ...oneDevice, groups: { ...oneDevice.groups, pool: null } },
+    ])
+      expect(() => parseFleet(bad)).toThrow(expect.objectContaining({ code: 'unavailable' }));
+  });
+
+  it('takes the number of a device among those of its name only as the hub counts it', () => {
+    const number = (value: unknown) =>
+      parseFleet({ ...body(), devices: [deviceJson({ name_number: value })] }).devices[0]!.name_number;
+    expect([2, null].map(number)).toEqual([2, null]);
+    for (const malformed of [0, 1.5, 'x', undefined]) expect(number(malformed)).toBeUndefined();
+  });
+
+  it('reads one page of a device’s VMs with what their rows name, and refuses a malformed one', async () => {
+    let answer: unknown = pageVms;
+    const calls: string[] = [];
+    const client = {
+      request: async (_method: string, target: string) => {
+        calls.push(target);
+        return answer;
+      },
+    };
+    const page = await readFleetVms(client as never, { device: 'd-1', group: '', state: '' }, null);
+    expect(page.rows.map((row) => row.vm.vm_id)).toEqual(['vm-39b49870', 'wvm-0a1b2c3d']);
+    expect(page.rows[0]!.source.orgs).toHaveLength(2);
+    expect(page.nextBefore).toBe(pageVms.next_before);
+    expect(page.total).toBe(30);
+    await readFleetVms(client as never, { device: 'd-1', group: 'work', state: 'running' }, 'x');
+    expect(calls).toEqual([
+      '/v1/platform/fleet?part=vms&device=d-1&limit=100',
+      '/v1/platform/fleet?part=vms&device=d-1&limit=100&group=work&state=running&before=x',
+    ]);
+    for (const bad of [null, { ...pageVms, next_before: 5 }, { ...pageVms, vms: null }]) {
+      answer = bad;
+      await expect(readFleetVms(client as never, { device: 'd-1', group: '', state: '' }, null)).rejects.toMatchObject({
+        code: 'unavailable',
+      });
+    }
   });
 });
 

@@ -34,6 +34,7 @@ from agent_hub.subscriptions.outbox import slot_of
 from agent_platform import subsummary
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.subscriptions.outcome_support import all_measured
 from tests.platform.hub.usage.support import Meter
 from tests.platform.hub.usage.test_subscription_usage import SECOND, _record, _second
 
@@ -141,6 +142,8 @@ def _seed(meter: Meter, database: HubDatabase) -> None:
         owner = {"owner": meter.scene.reader.id, "org": meter.desk.org, "now": meter.hub.clock(), "shared": SHARED}
         for statement in SEED_SHARED:
             admin.execute(statement, owner)
+        # a subscription is listed once its measurement has an outcome (ADR-1892 section 6d)
+        all_measured(admin.execute)
 
 
 def _sum(meter: Meter) -> float:

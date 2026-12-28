@@ -461,7 +461,7 @@
   },
   "login_automation_failed": {
     "title": "Automatische Anmeldung fehlgeschlagen",
-    "body": "Die automatische Claude-Anmeldung über dein Postfach hat nicht funktioniert.",
+    "body": "Die automatische Anmeldung über dein Postfach hat nicht funktioniert.",
     "action": "Verwende stattdessen die manuelle Anmeldung."
   },
   "merge_outdated": {
@@ -811,7 +811,7 @@
   },
   "subscription_duplicate_account": {
     "title": "Bereits ein Abo der Organisation",
-    "body": "Dieses Claude-Konto ist bereits ein Abo einer deiner Organisationen. Als eigenes Abo würde es dasselbe Kontingent doppelt verbrauchen.",
+    "body": "Dieses Konto ist bereits ein Abo einer deiner Organisationen. Als eigenes Abo würde es dasselbe Kontingent doppelt verbrauchen.",
     "action": "Nichts zu tun: Deine Sessions nutzen das Abo der Organisation. Melde dich mit einem anderen Konto an, um ein eigenes Abo zu speichern."
   },
   "time_skew": {

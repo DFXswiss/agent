@@ -9,6 +9,7 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 devices of an organization keep this decision until D-538-1 (§6).
 Amended 2026-12-15 by rule E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P2; ADR-538 §2, pull request #1320): `github.pull_status` leaves the central executor too - the hub answers from its own state; the merge commit's GitHub calls of `github.merge_base` stay with the central executor.
 Amended by [ADR-3037](3037-the-platform-merges-the-generated-lists-by-their-rows.md) (2026-12-26): a conflict of section 4 in a generated list is merged by its rows.
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): the hub checks the repository's assignment to the workgroup in place of the device's optional list, and the protected branches are those of the repository.
 
 - [KONZEPT](../KONZEPT.md): [Idee 40](../KONZEPT.md#k-idee-40), [Idee 41](../KONZEPT.md#k-idee-41), [A2](../KONZEPT.md#a-2), [E-04](../KONZEPT.md#e-04), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no

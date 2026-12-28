@@ -23,9 +23,9 @@ from agent_doubles.login_cli.cli import authorize_url
 from .conftest import USER, FakeClock, Login
 
 
-def _token_request(login: Login, body: Any) -> tuple[int, dict[str, Any]]:
+def _token_request(login: Login, body: Any, path: str = codes.TOKEN_PATH) -> tuple[int, dict[str, Any]]:
     request = urllib.request.Request(
-        login.auth.page_url + codes.TOKEN_PATH,
+        login.auth.page_url + path,
         data=body if isinstance(body, bytes) else json.dumps(body).encode(),
         headers={"content-type": "application/json"},
         method="POST",
@@ -553,3 +553,81 @@ def test_the_code_of_a_mail_whose_link_was_used_is_refused(start_login: Callable
         browser.open(login.auth.page_url + "/magic-link/verify", {"token": link.split("#", 1)[1]}).kind == "authorize"
     )
     assert browser.open(login.auth.page_url + "/login/code", {"code": code}).forms.error == "invalid_code"
+
+
+# --- the second provider's device-code login ------------------------------------------------------------------------
+
+
+def _started(login: Login) -> tuple[dict[str, str], str]:
+    """A started device-code login: what its program asks with, and its one-time code."""
+    status, answer = _token_request(login, {}, codes.DEVICE_START_PATH)
+    assert status == 200
+    return {"device_id": answer["device_id"]}, answer["user_code"]
+
+
+PENDING = (403, {"error": "authorization_pending"})
+
+
+@pytest.mark.parametrize("fault", [None, "password"])
+def test_a_device_login_is_given_once_after_its_confirmation(
+    start_login: Callable[..., Login], fault: str | None
+) -> None:
+    login = start_login(scenario=Scenario(fault=fault))
+    asked, user_code = _started(login)
+    assert user_code == codes.device_code(codes.DEFAULT_SEED, 1)
+    assert _token_request(login, asked, codes.DEVICE_TOKEN_PATH) == PENDING
+    assert login.confirm(user_code).kind == "signed-in"
+    [mail] = login.mail.store.summary(USER)
+    assert (mail["sender"], mail["subject"]) == ("no-reply@program.double.test", "Your temporary login code")
+    assert login.stored_link() is None  # its mail holds a code and no link
+    status, answer = _token_request(login, asked, codes.DEVICE_TOKEN_PATH)
+    assert status == 200
+    assert answer["access_token"] == codes.device_token(codes.DEFAULT_SEED, 1, USER)
+    assert answer["account_id"] == codes.account_uuid(codes.DEFAULT_SEED, USER)
+    assert _token_request(login, asked, codes.DEVICE_TOKEN_PATH) == (400, {"error": "invalid_grant"})
+    state = login.auth.state()
+    assert state["milestones"][-4:] == ["device_code", "authorize_page", "authorized", "token"]
+    assert state["failures"] == []
+
+
+def test_a_wrong_or_used_device_code_is_refused(login: Login) -> None:
+    _asked, user_code = _started(login)
+    browser = login.browser()
+    login.confirm(user_code, browser)
+    for code in ("WRONG-CODES", user_code):
+        page = browser.open(login.auth.page_url + codes.DEVICE_PATH, {"code": code})
+        assert (page.status, page.forms.error) == (400, "invalid_code")
+    page = browser.open(login.auth.page_url + codes.CONSENT_PATH, {"device_id": "unknown"})
+    assert (page.status, page.forms.error) == (400, "invalid_request")
+    assert _token_request(login, {"device_id": "unknown"}, codes.DEVICE_TOKEN_PATH)[0] == 400
+    assert _token_request(login, b"not json", codes.DEVICE_TOKEN_PATH)[0] == 400
+
+
+def test_the_device_pages_need_a_session(login: Login) -> None:
+    _asked, user_code = _started(login)
+    browser = login.browser()
+    entered = browser.open(login.auth.page_url + codes.DEVICE_PATH, {"code": user_code})
+    consent = browser.open(login.auth.page_url + codes.CONSENT_PATH + "?device_id=x")
+    assert [(page.status, page.forms.error) for page in (entered, consent)] == [(401, "not_signed_in")] * 2
+
+
+def test_an_account_without_device_codes_shows_its_page(start_login: Callable[..., Login]) -> None:
+    login = start_login(scenario=Scenario(fault="device_off"))
+    asked, _user_code = _started(login)
+    assert login.device_code_page(login.browser()).kind == "device-off"
+    assert _token_request(login, asked, codes.DEVICE_TOKEN_PATH) == PENDING
+
+
+def test_a_program_that_waits_survives_a_new_scenario(login: Login) -> None:
+    asked, user_code = _started(login)
+    login.auth.set_scenario(Scenario(fault="authorize_page"))
+    browser = login.browser()
+    assert login.device_code_page(browser).kind == "device-code"
+    page = browser.open(login.auth.page_url + codes.DEVICE_PATH, {"code": user_code})
+    assert (page.status, page.forms.error) == (500, "server_error")
+    login.auth.set_scenario(Scenario(fault="token"))
+    assert _token_request(login, asked, codes.DEVICE_TOKEN_PATH)[0] == 500
+    login.auth.set_scenario(Scenario())
+    assert login.confirm(user_code).kind == "signed-in"
+    assert _token_request(login, asked, codes.DEVICE_TOKEN_PATH)[0] == 200
+    assert _started(login)[1] == codes.device_code(codes.DEFAULT_SEED, 2)  # never the code of the one before

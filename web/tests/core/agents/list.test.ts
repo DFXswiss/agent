@@ -3,7 +3,7 @@
 // their code, revoking one and all with the log clean-up right after it; the fields of an agent with its own identity
 // (ADR-082).
 import { describe, expect, it } from 'vitest';
-import { agentChanges, fetchAgentRows, loadAgents } from '../../../src/core/agents/list';
+import { agentChanges, fetchAgentRows, loadAgentPage, loadAgents } from '../../../src/core/agents/list';
 import { revokeAgent, revokeAllAgents } from '../../../src/core/agents/revoke';
 import { sealLabel } from '../../../src/core/crypto/agent';
 import { Identity } from '../../../src/core/crypto/keys';
@@ -133,6 +133,35 @@ describe('loadAgents', () => {
     });
     await loadAgents(failing.context);
     expect(failing.store.getState().agents.status).toBe('idle');
+  });
+});
+
+describe('loadAgentPage', () => {
+  it('reads one page of a half with the total of the hub and leaves the slice alone', async () => {
+    const targets: string[] = [];
+    let answer: unknown = {};
+    const w = await agentWorld((_method, target) => {
+      targets.push(target);
+      return answer;
+    });
+    const label = await sealLabel(w.identity.kemPublic(), AGENT, USER, { name: 'Claude Code', host: 'Mac' });
+    answer = { agents: [row(AGENT, label), row('junk', label)], next_before: 'c', total: 12, live_held: true };
+    const page = await loadAgentPage(w.context, 'live', null, 10);
+    expect(page.rows.map((entry) => [entry.agentId, entry.label?.name])).toEqual([[AGENT, 'Claude Code']]);
+    expect(page).toMatchObject({ nextBefore: 'c', truncated: false, total: 12, liveHeld: true });
+    answer = { agents: [], next_before: null };
+    expect(await loadAgentPage(w.context, null, 'c')).toEqual({
+      rows: [],
+      nextBefore: null,
+      truncated: false,
+      liveHeld: false,
+    });
+    expect(targets).toEqual(['/v1/me/agents?limit=10&state=live', '/v1/me/agents?limit=100&before=c']);
+    expect(w.store.getState().agents.status).toBe('idle');
+    answer = { agents: 'x' };
+    await expect(loadAgentPage(w.context, 'ended', null)).rejects.toMatchObject({ code: 'unavailable' });
+    setIdentity(w.store, null);
+    await expect(loadAgentPage(w.context, 'ended', null)).rejects.toMatchObject({ code: 'unauthorized' });
   });
 });
 

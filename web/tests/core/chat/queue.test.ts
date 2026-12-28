@@ -206,6 +206,8 @@ describe('loadQueue and withdrawPrompt', () => {
     });
     expect(await withdrawPrompt(context, TASK, 'e1')).toBe('withdrawing');
     let queue = store.getState().queue.byTask[TASK]!;
+    // the prompt still waits: the hub's number holds
+    expect(queue.total).toBe(12);
     expect(queue.prompts.map((row) => [row.eventId, row.state])).toEqual([
       ['e1', 'withdrawing'],
       ['e2', 'waiting'],
@@ -232,8 +234,8 @@ describe('loadQueue and withdrawPrompt', () => {
     expect(await withdrawPrompt(context, TASK, 'e1')).toBe('withdrawn');
     queue = store.getState().queue.byTask[TASK]!;
     expect(queue.prompts.map((row) => row.eventId)).toEqual(['e2']);
-    // the number of the hub until the read that follows
-    expect([queue.next, queue.total]).toEqual([6, 11]);
+    // no number until the read that follows: the client does not count what is left
+    expect([queue.next, queue.total]).toEqual([6, null]);
     expect(queue.withdrawals.map((row) => row.state)).toEqual(['withdrawn']);
     // the read after the withdrawal replaces the shown outcome
     client.on(`GET /v1/tasks/${TASK}/queue`, () => ({ prompts: [], withdrawals: [] }));

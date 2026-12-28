@@ -29,6 +29,7 @@ from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.models import limits
 from agent_hub.monitoring.rollup import bucket_start
+from agent_hub.subscriptions import summary
 from agent_runner.sync.http import MAX_RESPONSE_BYTES
 from tests.platform.hub import statement_budget
 from tests.platform.hub.events.support import Json
@@ -38,6 +39,7 @@ from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import item
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import Meter, window
 from tests.platform.hub.walking import refused, walk
@@ -93,6 +95,7 @@ def _record(meter: Meter, owner: Actor, record: str, *, primary: bool = False, f
         meter.hub.clock(),
         primary,
     )
+    seen(meter.hub)
 
 
 def _use(meter: Meter, owner: Actor, record: str, *, pool: bool, orgs: list[str]) -> None:
@@ -367,7 +370,8 @@ def test_a_record_the_provider_refused_asks_its_owner_for_a_login(keys: Keys) ->
     shows its current version works after the block. `GET /v1/me/subscriptions` names that need (cause
     `provider_refused`, blocker `manual`, since the first block that holds) - a further record by its ID, the primary
     record by its owner's key - unless the measuring device stored a need of its own; it is never stored and ends with
-    the block. The tile "Needs a decision" counts it, and the summary names the record behind `held`."""
+    the block. The hub's own need `unreadable` of a refused reading is stored (ADR-1892 section 6f) and gives way to it.
+    The tile "Needs a decision" counts it, and the summary names the record behind `held`."""
     meter = keys.bill.meter
     writer = meter.scene.writer
     query = _scene(keys)
@@ -399,21 +403,21 @@ def test_a_record_the_provider_refused_asks_its_owner_for_a_login(keys: Keys) ->
     body = {"owner_id": writer.id, "subscription_id": POOL, "unavailable": True, "fetched_at": reported, "need": check}
     assert meter.status("quota", body, meter.low) == ("ok", None)
     assert _needs(writer)[POOL] == {**check, "since": reported}
-    # a reading without a need clears it; an unreadable reading of an older device asks for a login since the block
-    unread = meter.time(-1)
-    unreadable = {"owner_id": writer.id, "subscription_id": POOL, "unavailable": True, "fetched_at": unread}
+    # an unreadable reading without a need replaces it by the hub's own one; the block asks for a login before that
+    unreadable = {"owner_id": writer.id, "subscription_id": POOL, "unavailable": True, "fetched_at": meter.time(-1)}
     assert meter.status("quota", unreadable, meter.low) == ("ok", None)
     assert _needs(writer)[POOL] == {**refused, "since": format_time(first)}
-    # a new login is a new version of the record: the block ends, and only the unreadable reading still asks
+    # a new login is a new version of the record: the block ends, and only the unreadable reading still asks, since the
+    # record needed something for the first time
     meter.execute("UPDATE hub.credential SET version = 2 WHERE id = %s", POOL)
-    assert _needs(writer)[POOL] == {"cause": "unreadable", "blocker": "manual", "since": unread}
+    assert _needs(writer)[POOL] == {"cause": "unreadable", "blocker": "manual", "since": reported}
     assert _held(writer, query) == [{"reason": "blocked", "count": 1, "subscriptions": [PRIMARY]}]
-    # the primary record's block ends when its owner stores it again (`limits.renewed`); nothing was stored
+    # the primary record's block ends when its owner stores it again (`limits.renewed`); no block was stored as a need
     with keys.hub.pool.connection() as connection, connection.transaction():
         limits.renewed(connection, UUID(writer.id), keys.hub.clock())
     assert _needs(writer)[PRIMARY] is None
     assert (_requests(writer), _held(writer, query)) == (1, [])
-    assert meter.rows("SELECT count(*) FROM hub.subscription_need") == [(0,)]
+    assert meter.rows("SELECT credential_id::text, cause FROM hub.subscription_need") == [(POOL, "unreadable")]
 
 
 def test_the_need_of_a_refused_record_ends_when_a_reading_ends_its_block(keys: Keys) -> None:
@@ -699,5 +703,26 @@ def test_a_page_of_one_list_of_the_summary_names_its_wrong_parameter(keys: Keys)
         ({"part": "urgency_holds", "provider": "claude"}, "/provider"),
         ({"part": "owner_requests", "sort": "least_free"}, "/sort"),
         ({"part": "owner_requests", "before": "x"}, "/before"),
+        ({"part": "urgency_holds", "holds": "10"}, "/holds"),
+        ({"holds": "0"}, "/holds"),
+        ({"holds": "201"}, "/holds"),
+        ({"holds": "x"}, "/holds"),
     ):
         assert refused(browser, SUMMARY, **asked) == [pointer], asked
+
+
+def test_the_first_holds_of_the_summary_name_their_number_and_the_next_page() -> None:
+    """`holds` bounds the organizations of the summary, the most held tasks first and then by ID; the cursor is the one
+    `part=urgency_holds` reads, and a list that fits has none."""
+    orgs: list[dict[str, Any]] = [
+        {"org_id": f"0193000d-0000-7000-8000-{index:012x}", "held": 1 + index % 3} for index in range(12)
+    ]
+    orgs.sort(key=lambda item: (-item["held"], item["org_id"]))
+    held: dict[str, Any] = {"thresholds": {"low": 10.0}, "orgs": orgs}
+    first = summary.first_holds(held, 10)
+    assert (first["thresholds"], first["orgs"], first["orgs_total"]) == (held["thresholds"], held["orgs"][:10], 12)
+    part = summary.Part("urgency_holds", 10, first["next_before"], False, None, None, summary.SORTS[0])
+    rest = summary.part_page(part, [], held, datetime(2026, 12, 28, tzinfo=UTC))
+    assert (rest["entries"], rest["next_before"], rest["total"]) == (held["orgs"][10:], None, 12)
+    whole = summary.first_holds(held, 12)
+    assert (whole["orgs"], whole["next_before"]) == (held["orgs"], None)

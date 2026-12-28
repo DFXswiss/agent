@@ -1135,6 +1135,24 @@ def test_a_run_waits_its_turn_behind_an_older_due_ticket_of_its_device(scene: Mo
     assert poll(scene, second, operation(scene, second), 2).json() == {"state": "unplaced", "reason": "turn"}
 
 
+def test_a_run_that_waited_its_turn_counts_the_backstop_anew(scene: Moves) -> None:
+    """`starts.anew` in `_dispatch_run`: a judgement that named a reason the backstop does not bound lets the wait for
+    an eligible device count from there."""
+    _not_placed(scene)
+    _, first = scene.task(state="working")
+    _, second = scene.task(state="working")
+    op = operation(scene, second)
+    assert poll(scene, first, operation(scene, first)).json() == {"state": "unplaced", "reason": "ineligible"}
+    assert poll(scene, second, op, 2).json() == {"state": "unplaced", "reason": "ineligible"}
+    scene.desk.hub.clock.advance(int(starts.RETRY.total_seconds()))
+    assert poll(scene, second, op, 2).json() == {"state": "unplaced", "reason": "turn"}
+    scene.desk.hub.clock.advance(int(starts.BACKSTOP.total_seconds()) - 1)  # past the backstop since the first poll
+    assert poll(scene, second, op, 2).json() == {"state": "unplaced", "reason": "ineligible"}
+    scene.desk.hub.clock.advance(int(starts.RETRY.total_seconds()))
+    ended = poll(scene, second, op, 2).json()
+    assert (ended["state"], ended["reason"]) == ("impossible", "wait")
+
+
 def test_a_run_no_device_can_ever_hold_is_impossible(scene: Moves) -> None:
     """`starts._admit_run` and `_dispatch_run`: when no eligible device can ever hold the test VM's disk, the ticket
     ends `impossible` with the reason `disk` at once."""

@@ -17,6 +17,7 @@
           "window": "seven_day"
         }
       ],
+      "failure": null,
       "figure": null,
       "key": "0193002d-0000-7000-8000-0000000000a6",
       "measured_at": "2026-11-21T11:59:00.423Z",

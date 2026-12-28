@@ -22,7 +22,8 @@ Per person also `by_session` (ADR-103 section 5), only when the request asks for
 answer then holds that entry alone, with `people` over it) or with the filter `session` or `task`: the sessions of every
 person on every subscription together do not fit into 100 ms (ADR-1191), and no client shows them at once. They are the
 sessions that used the subscription in the span, the latest use
-first (then the session ID), at most `BY_SESSION_MAX` (`by_session_truncated: true` when more were cut): the session
+first (then the session ID), at most `BY_SESSION_MAX`, or fewer with the parameter `by_session` (LISTS-SUBSCRIPTIONS;
+`by_session_truncated: true` when more were cut): the session
 and task IDs, `readable` (the caller reads the session's workgroup, so its client may open the task's title) with
 that workgroup's `wg_id` and `org_id` (null when not readable), the
 first and the last use (the start of the first and the end of the last five-minute slot) and the person's requests and
@@ -40,10 +41,10 @@ used it in the span, also one the caller held at the use and gave away since, wi
 `total` null. An entry of another owner's subscription names the owner of the use the caller sees in its span
 (`HOLDERS`). `token_share` is always over the tokens of
 everybody on the subscription. Numbers only: no content, no name, no address (the clients name the people by the
-organization's member list; the owner's client opens its own records for names; another person's subscription is named
-by its owner, one of `shared` of `GET /v1/me/subscriptions` by its ID instead - ADR-703 section 6: every further one of
-another owner, which the clients tell by its `primary` flag alone, also one that list does not hold; the flag
-means the same for both programs, `FOREIGN`). All of it is read in one snapshot (`answer`).
+organization's member list and title every subscription by its e-mail address, never by
+its owner, ADR-1892 section 6c; its `primary` flag alone tells them a further one of another owner, also one that
+`shared` of `GET /v1/me/subscriptions` does not hold, ADR-703 section 6; the flag means the same for both programs,
+`FOREIGN`). All of it is read in one snapshot (`answer`).
 
 Order: the caller's own subscriptions in the order of `GET /v1/me/subscriptions` (newest change first, those of the
 further agent programs after the first program's), then the
@@ -68,6 +69,13 @@ entries as the filter leaves them: a person left out of one entry and kept in an
 `quota_percent` of the entries the person is kept in (each figure of an entry stays one of the whole span), and
 `quota_share`, `token_share` and `people_total` are over the people kept.
 
+With the parameter `people` (1 to `PEOPLE_MAX`, never with `subscription`, `session` or `task`; LISTS-ADMIN) the answer
+is what a page of the first people shows: `people` only that many, each with at most `PERSON_SUBSCRIPTIONS` of its
+`subscriptions` and `subscriptions_total`, the number of all; `subscriptions` empty, with `subscriptions_total`, the
+entries the whole answer has, and `subscriptions_unused`, those nobody used. Every figure stays the one of the whole.
+As no entry is there, a person's subscription of another owner carries the sealed `address` of its entry itself, so
+the page titles it by its address and never by its ID (ADR-1892 section 6e).
+
 `shared_rows(connection, caller, now, platform)` (ADR-703): `shared` of `GET /v1/me/subscriptions` - per subscription
 of another owner the caller's sessions may use (`agent_hub.subscriptions.shared.usable_by`) its ID, `provider` (the
 provider family of its agent program, as in the summary; ADR-1882 amendment of 2026-12-25), `via`, `owner_id`
@@ -82,9 +90,9 @@ and `tasks`: the caller's tasks with their sessions on it in the running week, t
 (at most `MAX_SESSIONS` sessions, `tasks_truncated` when that bound left some out;
 only tasks whose workgroup the caller reads, as `readable` of `by_session`; `last_used_at` the end of the newest slot,
 as `last_at` of `by_session`), and `address`: the subscription's address sealed for the members of one of the caller's
-organizations through which the caller sees it, or why there is none (`agent_hub.subscriptions.addresses`,
-ADR-1892 section 6c). Nothing else about the owner (no name - the caller's client reads it in the organization's member
-list -, no plain address, no device, no owner ID of a pool-only one) and nothing of other people but the measured
+organizations through which the caller sees it (`agent_hub.subscriptions.addresses`, ADR-1892 section 6e). Nothing else
+about the owner (no name - a client titles the row by the opened address, or by the record's ID when it does not open -,
+no plain address, no device, no owner ID of a pool-only one) and nothing of other people but the measured
 percentage of the whole subscription. Every such subscription is listed, with no bound: what a session
 may be placed on is shown (ADR-788 section 2 l; the page windows the list).
 """
@@ -109,12 +117,20 @@ from agent_hub.events.routes import parse_uuid
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.models.quotas import further_state as state_of
-from agent_hub.models.quotas import unopened
+from agent_hub.models.quotas import unopened, unread
 from agent_hub.orgs import rights
-from agent_hub.subscriptions import addresses
+from agent_hub.subscriptions import addresses, need, outcomes
 from agent_hub.subscriptions.outbox import SLOT, slot_of
 from agent_hub.subscriptions.shared import KINDS, LOG, SHARED_ANSWER, Shared, usable_by, without_device
-from agent_hub.subscriptions.store import family_records, owner_records, provider_of, readings_for, readings_of
+from agent_hub.subscriptions.store import (
+    blocked_since,
+    family_records,
+    need_of,
+    owner_records,
+    provider_of,
+    readings_for,
+    readings_of,
+)
 from agent_hub.subscriptions.usagehours import LISTED_SPANS, SPAN_PARTS, USED_SPANS, hour_of, whole_from
 
 Connection = psycopg.Connection[Any]
@@ -194,16 +210,21 @@ USED = (
 looked up, not all of them."""
 BY_SESSION_MAX = 500
 """The sessions of one person in one entry, the latest use first (`by_session_truncated` when more were cut)."""
+PEOPLE_MAX = 100
+PERSON_SUBSCRIPTIONS = 10
+"""The most people an answer to `people` lists, and the most subscriptions of each (`first_people`)."""
 FOREIGN = (
-    "SELECT DISTINCT u.credential_id, c.owner_id, c.is_primary AND c.owner_kind = 'user', c.kind"
+    "SELECT u.credential_id, c.owner_id, c.is_primary AND c.owner_kind = 'user', c.kind,"
+    " array_agg(DISTINCT u.org_id::text)"
     " FROM hub.subscription_usage u"
     " JOIN hub.credential c ON c.id = u.credential_id"
     " WHERE u.user_id = %s AND NOT u.credential_id = ANY(%s::uuid[]) AND u.slot >= %s AND u.slot < %s"
+    " GROUP BY u.credential_id, c.owner_id, c.is_primary, c.owner_kind, c.kind"
 )
 """The subscriptions the caller used in the widest span of the answer beyond the ones listed already, each once with its
-present holder; `HOLDERS` finds the one its entry names. `primary` is true for a person's own subscription of either
-program and false for every other one: the clients name a subscription of the workspace by its ID (ADR-703 section
-6)."""
+present holder and the organizations of the sessions it served, whoever held it then; `HOLDERS` finds the owner its
+entry names. `primary` is true for a person's own subscription of either program and false for every other one: the
+clients name a subscription of the workspace by its ID (ADR-703 section 6)."""
 HOLDERS = (
     "WITH p AS MATERIALIZED (SELECT w.k, w.id, w.holder, w.since, w.orgs::uuid[] AS orgs"
     " FROM unnest(%(ids)s::uuid[], %(holders)s::uuid[], %(sinces)s::timestamptz[], %(orgs)s::text[])"
@@ -265,6 +286,10 @@ class Narrow:
     session: UUID | None = None
     task: UUID | None = None
     subscription: UUID | None = None
+    most: int | None = None
+    """The most sessions listed per person (`by_session`), None: `BY_SESSION_MAX`."""
+    first: int | None = None
+    """Only the first people and no entry of a subscription (`people`), None: the whole answer."""
 
     @property
     def on(self) -> bool:
@@ -277,15 +302,37 @@ class Narrow:
         return self.on or self.subscription is not None
 
 
-def narrowed(session: str | None, task: str | None, subscription: str | None = None) -> Narrow:
-    """The filter of a request (`400 request_invalid` with the pointer of a value that is no UUID in canonical form)."""
+def _number(name: str, text: str, most: int, *, fits: bool) -> int:
+    """The number `text` of the parameter `name`, 1 to `most` (three digits); `400 request_invalid` for any other text
+    and where the parameter does not fit the request."""
+    digits = text.isascii() and text.isdecimal() and not text.startswith("0")
+    if not fits or not digits or len(text) > 3 or int(text) > most:
+        raise HubError("request_invalid", detail={"pointers": [f"/{name}"]})
+    return int(text)
+
+
+def narrowed(
+    session: str | None,
+    task: str | None,
+    subscription: str | None = None,
+    by_session: str | None = None,
+    people: str | None = None,
+) -> Narrow:
+    """The filter of a request (`400 request_invalid` with the pointer of a value that is no UUID in canonical form, of
+    a `by_session` outside 1 to `BY_SESSION_MAX` or in a request that lists no session, and of a `people` outside 1 to
+    `PEOPLE_MAX` or in one that does)."""
     found: dict[str, UUID | None] = {}
     for name, value in (("session", session), ("task", task), ("subscription", subscription)):
         try:
             found[name] = parse_uuid(value)
         except ValueError:
             raise HubError("request_invalid", detail={"pointers": [f"/{name}"]}) from None
-    return Narrow(**found)
+    narrow = Narrow(session=found["session"], task=found["task"], subscription=found["subscription"])
+    if by_session is not None:
+        narrow = replace(narrow, most=_number("by_session", by_session, BY_SESSION_MAX, fits=narrow.lists))
+    if people is not None:
+        narrow = replace(narrow, first=_number("people", people, PEOPLE_MAX, fits=not narrow.lists))
+    return narrow
 
 
 @dataclass(frozen=True)
@@ -294,7 +341,8 @@ class Wanted:
     record, from which the entry names its provider (`provider_of`); `own` whether the caller holds it now, which alone
     shows everybody's use - never told by `owner`, of another one the owner at the use (`_under_holders`); `workspace`
     the caller's workspace organizations of a subscription of another owner in the caller's workspace (ADR-896), None
-    for an own one and for one outside it."""
+    for an own one and for one outside it; `address` the sealed address of a subscription of another owner (ADR-1892
+    section 6e), None for an own one, whose record names it."""
 
     record: UUID
     owner: UUID
@@ -302,6 +350,7 @@ class Wanted:
     kind: str
     own: bool
     workspace: list[str] | None = None
+    address: Mapping[str, Any] | None = None
 
 
 @dataclass
@@ -455,13 +504,14 @@ def subscription_usage(
     caller sees, for `people_of`."""
     listed: list[dict[str, list[tuple[Any, ...]]]] = [{} for _ in wanted]
     readable: set[UUID] = set()
+    most = BY_SESSION_MAX if narrow.most is None else narrow.most
     if narrow.lists:
         listed = _sessions(connection, wanted, spans, caller, narrow)
         if narrow.on:
             # a subscription without such a session is left out: its use is not read
             kept = [at for at, people in enumerate(listed) if people]
             wanted, spans, listed = [wanted[at] for at in kept], [spans[at] for at in kept], [listed[at] for at in kept]
-        named = {row[4] for people in listed for rows in people.values() for row in rows if row[4] is not None}
+        named = {row[4] for people in listed for rows in people.values() for row in rows[:most] if row[4] is not None}
         readable = _opened(connection, caller, named) if named else set()
     uses = _uses(connection, wanted, spans, caller)
     # many sessions share their slots: each time is written once
@@ -494,8 +544,8 @@ def subscription_usage(
         if narrow.lists:
             for person in people:
                 rows = rows_of.get(person["user_id"], [])
-                person["by_session"] = _by_session(rows[:BY_SESSION_MAX], readable, text)
-                if len(rows) > BY_SESSION_MAX:
+                person["by_session"] = _by_session(rows[:most], readable, text)
+                if len(rows) > most:
                     person["by_session_truncated"] = True
         if pairs is not None:
             # only the people this entry keeps: their sessions go with the figures of the same rows
@@ -515,9 +565,25 @@ def subscription_usage(
                 "measured": span.measured,
                 "total": total,
                 "people": people,
+                **({} if item.address is None else {"address": item.address}),
             }
         )
     return found
+
+
+def _addressed(connection: Connection, wanted: Sequence[Wanted], served: Mapping[UUID, Sequence[str]]) -> list[Wanted]:
+    """`wanted` with the sealed address of every subscription of another owner: stored for one of the caller's workspace
+    organizations of the row, else for one of the organizations whose sessions of the caller it served (`served`); one
+    without is not listed (ADR-1892 section 6e). One statement."""
+    others = [
+        addresses.Wanted(item.record, item.workspace or served.get(item.record, ())) for item in wanted if not item.own
+    ]
+    found = dict(zip((item.record for item in others), addresses.annotate(connection, others), strict=True))
+    return [
+        replace(item, address=found.get(item.record))
+        for item in wanted
+        if item.own or found.get(item.record) is not None
+    ]
 
 
 def answer(
@@ -546,6 +612,7 @@ def answer(
     latest = fixed.until if fixed is not None else now
     # the subscriptions of the caller's workspace (ADR-896) that somebody used: everybody of its workspace organizations
     usable = usable_by(connection, caller, platform)
+    listed: set[UUID] = set()
     if usable:
         bounds = ([shared.id for shared in usable], slot_of(earliest), latest)
         listed = {row[0] for row in connection.execute(USED, bounds).fetchall()}
@@ -554,9 +621,13 @@ def answer(
                 item = Wanted(shared.id, shared.owner, False, shared.kind, False, shared.workspace())
                 records.setdefault(shared.id, item)
     foreign = connection.execute(FOREIGN, (caller, list(records), slot_of(earliest), latest)).fetchall()
-    for record, holder, primary, kind in foreign:
+    served: dict[UUID, list[str]] = {}  # the organizations of its sessions, under whichever owner it served them
+    for record, holder, primary, kind, orgs in foreign:
         records.setdefault(record, Wanted(record, holder, primary, kind, False))
-    wanted = list(records.values())
+        served[record] = sorted(orgs)
+    # in no list before its measurement has an outcome (ADR-1892 section 6d); the listed ones were read by that rule
+    waiting = outcomes.pending(connection, [record for record in records if record not in listed])
+    wanted = _addressed(connection, [item for item in records.values() if item.record not in waiting], served)
     if narrow.subscription is not None:
         wanted = [item for item in wanted if item.record == narrow.subscription]
     if fixed is not None:
@@ -576,6 +647,8 @@ def answer(
         LOG.warning("subscriptions_usage_over_answer user=%s count=%d bound=%d", caller, len(found), MAX_ANSWER)
     people, people_total = people_of(found, pairs)
     result: dict[str, Any] = {"period": name, "subscriptions": found, "people": people, "people_total": people_total}
+    if narrow.first is not None:
+        result.update(first_people(found, people, narrow.first))
     if fixed is not None:
         result.update(since=format_time(fixed.since), until=format_time(fixed.until))
     return result
@@ -648,6 +721,27 @@ def people_of(
         "quota_percent": all_quota,
     }
     return people, total
+
+
+def first_people(entries: list[dict[str, Any]], people: list[dict[str, Any]], first: int) -> dict[str, Any]:
+    """The lists of an answer to `people` (module docstring) from the entries and the people of the whole one."""
+    carried = {entry["subscription_id"]: {"address": entry["address"]} for entry in entries if "address" in entry}
+    return {
+        "subscriptions": [],
+        "subscriptions_total": len(entries),
+        "subscriptions_unused": sum(not entry["people"] for entry in entries),
+        "people": [
+            {
+                **person,
+                "subscriptions": [
+                    {**use, **carried.get(use["subscription_id"], {})}
+                    for use in person["subscriptions"][:PERSON_SUBSCRIPTIONS]
+                ],
+                "subscriptions_total": len(person["subscriptions"]),
+            }
+            for person in people[:first]
+        ],
+    }
 
 
 def _span_values(ids: Sequence[UUID], spans: Sequence[Span], caller: UUID) -> dict[str, Any]:
@@ -848,19 +942,22 @@ def _shared_rows(
     # the limits the hub keeps centrally (ADR-818 section 6) are part of the state every reader sees
     held = limits.states(connection, [str(shared.id) for shared in usable], now)
     readings = readings_of(connection, [shared.id for shared in usable])
-    # the address sealed for one of the caller's organizations through which the caller sees the row, or why there is
-    # none (ADR-1892 section 6c): two statements for every row at once
-    sealed = addresses.annotate(
-        connection, [addresses.Wanted(shared.id, shared.owner, shared.workspace()) for shared in usable]
-    )
+    failed = outcomes.failures(connection, [shared.id for shared in usable])
+    needs = need.of_records(connection, [shared.id for shared in usable])
+    # the address sealed for one of the caller's organizations through which the caller sees the row; a login that ended
+    # it since `usable_by` read it takes the row out as well (ADR-1892 section 6e), here and in the reads below
+    sealed = addresses.annotate(connection, [addresses.Wanted(shared.id, shared.workspace()) for shared in usable])
+    kept = [(shared, address) for shared, address in zip(usable, sealed, strict=True) if address is not None]
+    usable = [shared for shared, _address in kept]
     found: list[dict[str, Any]] = []
-    for shared, address in zip(usable, sealed, strict=True):
+    for shared, address in kept:
         reading = readings.get(shared.id)
         limit = held.get(str(shared.id))
         windows = None if reading is None else reading["windows"]
         state, fable_state = (state_of(windows, now, limit, fable=fable) for fable in (False, True))
         if not shared.opened:  # a further login no device of the organization runs sessions on (ADR-1882)
             state, fable_state = unopened(state), unopened(fable_state)
+        blocked = None if limit is None else blocked_since([limit])
         found.append(
             {
                 "id": str(shared.id),
@@ -868,12 +965,14 @@ def _shared_rows(
                 "via": shared.via(),
                 "owner_id": shared.owner_shown(),
                 "reading": without_device(reading),
-                "state": state,
-                "fable_state": fable_state,
+                "failure": outcomes.beside(failed.get(shared.id), reading),
+                "state": unread(state, reading),
+                "fable_state": unread(fable_state, reading),
+                "need": need_of(needs.get(shared.id), reading, blocked),
                 "address": address,
             }
         )
-    if brief:
+    if brief or not found:
         return found
     spans = [{name: window_span(name, readings.get(shared.id), now) for name in WINDOWS} for shared in usable]
     pairs = [(shared.id, span) for shared, each in zip(usable, spans, strict=True) for span in each.values()]

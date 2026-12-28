@@ -15,6 +15,7 @@ from __future__ import annotations
 import pytest
 
 from agent_hub.capacity import starts
+from agent_hub.device.runner_version import KEPT_DISK_VERSION
 from agent_hub.features import WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.http import timing
 from tests.platform import feature_switches
@@ -29,7 +30,7 @@ from tests.platform.hub.seeding import seeding
 from tests.platform.hub.tasks.support import Desk
 
 _FULL = (
-    "UPDATE hub.device SET kind = 'platform', owner_org = NULL, vm_class = 'M6',"
+    f"UPDATE hub.device SET kind = 'platform', owner_org = NULL, vm_class = 'M6', runner_version = {KEPT_DISK_VERSION},"
     " features = array_append(array_remove(features, 'work.placed'), 'work.placed'),"
     " capacity = capacity || jsonb_build_object('workvm_disk_room_mib', 8192, 'workvm_disk_pool_mib', 0,"
     " 'workvm_disk_max_mib', 192512)"

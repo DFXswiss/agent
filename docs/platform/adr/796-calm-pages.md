@@ -249,7 +249,7 @@ platform work leaves legacy files alone names it as a file that may change (`ORD
   An ID is available on demand behind a copy control ("ID kopieren" / "Copy ID").
   *Reason:* a person
   recognises names; an ID is for pasting into a tool, and for that copying beats reading.
-  *Exception ([ADR-1892 section 6c](1892-subscriptions-owned-by-an-organization.md#6c-amended-2026-12-23-second-amendment-the-address-travels-sealed-in-the-record)):* the title of a subscription without an address is a sentence that says why and shows the subscription's full ID once.
+  *Exception ([ADR-1892 section 6c](1892-subscriptions-owned-by-an-organization.md#6c-amended-2026-12-23-second-amendment-the-address-travels-sealed-in-the-record)):* the title of a subscription whose address does not open in this browser is the subscription's full ID, once.
 - **C10 – One language.**
   German addresses the person as "du" (proposed, open decision D-796-1) and uses one term per
   thing: Task, Session, Subagent, Workgroup, Organisation, Abo, Gerät, KI-Agent (D-796-2).
@@ -361,8 +361,8 @@ They use the design of 06-web.md §12.3a as it is and the accessibility rules of
 A Playwright spec of the volume suite (`web/e2e/volume/`, the suite of ADR-086 §4 with its large data set) opens every
 route at both sizes of C1 and checks C2, C3, C7, C8, C9 and C12 on what is visible; C2 not for the landing pages of
 `C2_ACCEPTED` in `web/e2e/volume/calm.ts` (`/subscriptions`, section 8 point 6).
-For C9 it accepts one full UUID in the sentences of `C9_ACCEPTED` in the same file, the catalogs' `subscriptions.address.missing.*` in both languages ([ADR-1892 section 6c](1892-subscriptions-owned-by-an-organization.md#6c-amended-2026-12-23-second-amendment-the-address-travels-sealed-in-the-record)).
-The whole text of the element has to be such a sentence: a UUID alone, a shortened one, a second one or one in another text fails on every route.
+For C9 it accepts one full UUID in the elements whose test IDs `C9_ACCEPTED` in the same file names, the titles of a subscription whose address does not open in this browser ([ADR-1892 section 6c](1892-subscriptions-owned-by-an-organization.md#6c-amended-2026-12-23-second-amendment-the-address-travels-sealed-in-the-record)).
+The UUID has to be the whole text of the element: a shortened one, a second one, one within another text or one in any other element fails on every route.
 It runs with the large data set
 because the defects of the review appeared only with real amounts: with five rows every page is calm.
 
@@ -595,6 +595,7 @@ No figure of their own is added: the page keeps its six figures (C14).
 
 The two charts of the subscriptions never stand side by side, and the second one, "Token use per hour", stands on the start page as well ([ADR-1189](1189-start-page-net-free.md) section 11).
 Both stand open there in the card "Model availability", whatever `start_net_free`: the exception of section 8 point 1 to C6 holds for both, and the page may be higher than C2 allows in both its forms.
+Since 2026-12-28 this holds for every chart of the web client: every chart fills the full width of its content area and no two charts stand side by side ([ADR-3757](3757-every-chart-fills-the-full-width.md)); a page that its charts one below the other make higher than C2 allows follows ADR-3757 point 9.
 
 ### 10. Amendment 2026-12-19: the open pull requests over time
 
@@ -687,6 +688,8 @@ The owner ordered on 2026-12-26 that the platform overview show its charts ("Her
 The landing page `/platform/fleet` therefore shows its two charts, the platform's load and the work it carries, open at load below the tiles, with the range switch on the line of their heading.
 That is an exception to C6 for these two charts on this one page, as on "My subscriptions" (section 8): a click closes them, and the address keeps that choice (`?charts=0`).
 Every other criterion of the page stays, the height of C2 at both sizes included: the volume check measures it with the charts drawn.
+Note of 2026-12-28: since [ADR-3757](3757-every-chart-fills-the-full-width.md) the two charts stand one below the other in the full width, and the page is higher than C2 allows on the desktop (about 1 502 px); by ADR-3757 point 9 it is an accepted exception of C2 (`C2_ACCEPTED` of `web/e2e/volume/calm.ts`), and every other criterion stays.
+The same note holds for the cost overview `/o/:org/costs`: its course stands in the full width with the models below it, about 1 584 px on the desktop, also an accepted exception of C2 by ADR-3757 point 9.
 The chart of one device on its page `/platform/fleet/:device` has no exception: it stays closed until asked for (C6).
 
 ## Consequences

@@ -14,7 +14,7 @@ import pytest
 
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.errors import HubError
-from agent_hub.subscriptions import sessions, usage
+from agent_hub.subscriptions import addresses, sessions, usage
 from agent_hub.subscriptions.outbox import SLOT, slot_of
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.usage.support import Meter
@@ -46,8 +46,8 @@ def test_a_session_names_every_subscription_that_served_it(meter: Meter) -> None
         assert _push(meter, session, primary, at=earlier) == ("ok", None)
     assert _push(meter, session, shared) == ("ok", None)
     assert _push(meter, session, None) == ("ok", None)  # a request no subscription served
-    # the reader's client stored the shared record's address sealed for the session's organization (ADR-1892 section
-    # 6c); the writer's own primary record has none stored yet
+    # the reader's client stores the shared record's address sealed for the session's organization once more (ADR-1892
+    # section 6c)
     epochs = "SELECT max(epoch) FROM hub.scope_epoch WHERE scope = 'org' AND scope_id = %s"
     [(epoch,)] = meter.rows(epochs, meter.desk.org)
     [(version, sig)] = meter.rows("SELECT version, sig FROM hub.credential WHERE id = %s", shared)
@@ -76,7 +76,7 @@ def test_a_session_names_every_subscription_that_served_it(meter: Meter) -> None
             **COUNTS,
             "tokens": TOKENS,
             "token_share": 0.25,
-            "address": {"sealed": stored, "missing": None},
+            "address": {"sealed": stored},
         },
         {
             "subscription_id": primary,
@@ -89,8 +89,7 @@ def test_a_session_names_every_subscription_that_served_it(meter: Meter) -> None
             **{name: value * 2 for name, value in COUNTS.items()},
             "tokens": TOKENS * 2,
             "token_share": 0.5,
-            # an active member's own record without a stored address: the owner's client stores it
-            "address": {"sealed": None, "missing": "owner"},
+            "address": {"sealed": {**stored, "epoch": 1}},
         },
     ]
     assert answer["unattributed_tokens"] == TOKENS
@@ -103,6 +102,20 @@ def test_a_session_names_every_subscription_that_served_it(meter: Meter) -> None
     assert answer["decision"] is None
     served = {key: value for key, value in answer.items() if key != "decision"}
     assert (row["session_id"], row["subscriptions"]) == (session, served)
+
+
+def test_a_subscription_without_an_address_in_the_organization_is_no_entry_and_its_tokens_stay(meter: Meter) -> None:
+    # ADR-1892 section 6e: no reader meets an entry without its address; its tokens are named as unattributed
+    writer = meter.scene.writer
+    primary = _record(meter, writer, primary=True)
+    _task, session = meter.session("subscription")
+    assert _push(meter, session, primary) == ("ok", None)
+    before = _get(writer, f"/v1/sessions/{session}")["subscriptions"]
+    assert [item["subscription_id"] for item in before["served"]] == [primary]
+    with meter.hub.pool.connection() as connection, connection.transaction():
+        addresses.clear(connection, UUID(primary), meter.hub.clock())
+    after = _get(writer, f"/v1/sessions/{session}")["subscriptions"]
+    assert after == {**before, "served": [], "current": None, "unattributed_tokens": TOKENS}
 
 
 def test_every_subscription_that_served_a_session_names_its_provider(meter: Meter) -> None:
@@ -147,23 +160,22 @@ def test_every_subscription_that_served_a_session_names_its_provider(meter: Mete
 HOLDERS = ("organization", "member", "other organization", "outsider")
 """Who holds a subscription: the session's organization, an active member of it, another organization, a person who is
 no member."""
-STATES = {"never stored": None, "stored": "written", "cleared by a login": "login", "no address": "absent"}
-"""The address stored for the session's organization, by the reason of its row."""
+STATES = {"stored": "written", "cleared by a login": "login", "no address": "absent"}
+"""The newest row of the address in the session's organization, by its reason; the use stored one before it
+(`tests.platform.hub.subscription_addresses`)."""
 
 
 @pytest.mark.parametrize("state", STATES)
 @pytest.mark.parametrize("now", HOLDERS)
 @pytest.mark.parametrize("then", ["organization", "member", "outsider"])
 @pytest.mark.parametrize("kind", BOTH)
-def test_the_reason_of_a_missing_address_goes_by_the_present_holder(
+def test_a_served_subscription_is_named_by_its_stored_address_whoever_holds_it_now(
     meter: Meter, kind: str, then: str, now: str, state: str
 ) -> None:
-    """Review 1 of #3606: a use keeps its owner (`then`) when the subscription changes hands, but only the present
-    holder (`now`) can store its address, so the reason names that one's step - the admins' of the session's
-    organization, the member's -, and `outside` for a holder the readers may not know of, who is named nowhere. An
-    address stored before stays the session's organization's until a login clears it, and is shown while the holder at
-    the use or the present one is the organization or its member. A login that names no address (`absent`) says so only
-    while the present holder is one of them. The same for both kinds, in the session and in the task's consumption."""
+    """Review 1 of #3606: a use keeps its owner (`then`) when the subscription changes hands, and the answer names the
+    present holder (`now`) nowhere. An address stored before stays the session's organization's until a login clears
+    it. Without a stored address the subscription is no entry, whoever holds it (ADR-1892 section 6e), so no reason
+    can name that holder either. The same for both kinds, in the session and in the task's consumption."""
     writer, reader, org = meter.scene.writer, meter.scene.reader, str(meter.desk.org)
     holders = {
         "organization": org,
@@ -187,34 +199,24 @@ def test_the_reason_of_a_missing_address_goes_by_the_present_holder(
         session,
         slot_of(meter.hub.clock()),
     )
-    if STATES[state] is not None:
-        sealed = "A" * 496 if state == "stored" else None
-        meter.execute(
-            "INSERT INTO hub.subscription_address (record_id, org_id, epoch, sealed, reason, author_id, written_at,"
-            " record_version) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-            record,
-            org,
-            None if sealed is None else 1,
-            sealed,
-            STATES[state],
-            None if sealed is None else writer.id,
-            meter.hub.clock(),
-            None if state == "cleared by a login" else 1,
-        )
-    reasons = {"organization": "admins", "member": "owner"}
-    if state == "stored" and (then in reasons or now in reasons):
-        address: Any = {"sealed": {"org_id": org, "epoch": 1, "sealed": "A" * 496}, "missing": None}
-    elif now not in reasons:
-        address = {"sealed": None, "missing": "outside"}
-    elif state == "no address":
-        address = {"sealed": None, "missing": "absent"}
-    else:
-        login = "_login" if state == "cleared by a login" else ""
-        address = {"sealed": None, "missing": f"{reasons[now]}{login}"}
+    sealed = "A" * 496 if state == "stored" else None
+    meter.execute(
+        "INSERT INTO hub.subscription_address (record_id, org_id, epoch, sealed, reason, author_id, written_at,"
+        " record_version) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+        record,
+        org,
+        None if sealed is None else 1,
+        sealed,
+        STATES[state],
+        None if sealed is None else writer.id,
+        meter.hub.clock(),
+        None if state == "cleared by a login" else 1,
+    )
+    address = {"sealed": {"org_id": org, "epoch": 1, "sealed": sealed}}
+    entries = [] if sealed is None else [(holders[then], BOTH[kind], address)]
     [row] = _get(writer, f"/v1/tasks/{task}/consumption")["sessions"]
     for found in (_get(writer, f"/v1/sessions/{session}")["subscriptions"], row["subscriptions"]):
-        [served] = found["served"]
-        assert (served["owner_id"], served["provider"], served["address"]) == (holders[then], BOTH[kind], address)
+        assert [(item["owner_id"], item["provider"], item["address"]) for item in found["served"]] == entries
         if now not in (then, "organization"):  # the organization is the session's own, which its address names
             assert holders[now] not in str(found)
 
@@ -394,6 +396,35 @@ def test_a_long_breakdown_is_cut(meter: Meter, monkeypatch: pytest.MonkeyPatch) 
     asked = f"/v1/me/subscriptions/usage?period=week&subscription={primary}"
     [person] = _get(writer, asked)["subscriptions"][0]["people"]
     assert (len(person["by_session"]), person["by_session_truncated"], person["sessions"]) == (1, True, 2)
+
+
+def test_a_page_asks_for_the_first_sessions_of_each_person(meter: Meter) -> None:
+    """LISTS-SUBSCRIPTIONS: `by_session` lists at most that many, the latest use first; no figure changes."""
+    writer = meter.scene.writer
+    primary = _record(meter, writer, primary=True)
+    for at in (-7200, -3600, -60):
+        _task, session = meter.session("subscription")
+        assert _push(meter, session, primary, at=meter.time(at)) == ("ok", None)
+    asked = f"/v1/me/subscriptions/usage?period=week&subscription={primary}"
+    [whole] = _get(writer, asked)["subscriptions"][0]["people"]
+    [first] = _get(writer, f"{asked}&by_session=2")["subscriptions"][0]["people"]
+    assert first["by_session"] == whole["by_session"][:2]
+    assert (first["by_session_truncated"], first["sessions"], first["tokens"]) == (True, 3, whole["tokens"])
+    [every] = _get(writer, f"{asked}&by_session=3")["subscriptions"][0]["people"]
+    assert every == whole
+
+
+@pytest.mark.parametrize("by_session", ["0", "01", "501", "1000", "-1", "x", ""])
+def test_a_malformed_number_of_sessions_is_refused(by_session: str) -> None:
+    with pytest.raises(HubError) as refused:
+        usage.narrowed(None, None, "0190f000-0000-7000-8000-000000000001", by_session)
+    assert (refused.value.code, refused.value.detail) == ("request_invalid", {"pointers": ["/by_session"]})
+
+
+def test_a_number_of_sessions_needs_a_request_that_lists_them() -> None:
+    with pytest.raises(HubError) as refused:
+        usage.narrowed(None, None, None, "10")
+    assert refused.value.detail == {"pointers": ["/by_session"]}
 
 
 def test_the_sessions_are_listed_for_one_subscription_only(meter: Meter) -> None:

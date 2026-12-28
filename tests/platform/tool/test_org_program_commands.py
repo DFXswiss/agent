@@ -1,27 +1,32 @@
 """ADR-1882, amendment of 2026-12-25, the agent tool's side: an organization's several subscriptions of the second agent
 program are listed, added, logged in, renamed, logged out, moved, moved back and removed by the commands of the first
-program's ones. The in-memory hub and its account are those of `test_orgsubs`, with the routes by ID added here; the
-keys are real, so a written record opens with the organization's key only."""
+program's ones; a second login of one account is taken back and marked alike for both programs. The in-memory hub and
+its account are those of `test_orgsubs`, with the routes by ID added here; the keys are real, so a written record opens
+with the organization's key only."""
 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
+from urllib.parse import parse_qsl
 
 import pytest
 
-from agent_platform import cli, credentials, creds, devicereq, orgsubs, subscriptions
+from agent_platform import cli, credentials, creds, devicereq, kas_mailbox, orgsubs, sublist, subscriptions
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_runner.crypto.credential import open_credential
 from agent_runner.crypto.encoding import body_json, format_time
-from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
 from agent_runner.crypto.request import open_request
 
+from .fakes import onelist
 from .test_orgsubs import (  # noqa: F401 - `account` is the fixture
+    KIND,
     PROGRAM,
     TS,
     Account,
@@ -37,6 +42,13 @@ from .test_orgsubs import (  # noqa: F401 - `account` is the fixture
 
 CONTEXT: Any = SimpleNamespace(environ={}, read_stdin=lambda: "")
 TEAM = "01930001-0000-7000-8000-0000000000aa"
+BOX: Json = {
+    "imap_host": "imap.example.com",
+    "imap_port": 993,
+    "imap_user": "team",
+    "imap_password": "mail-password",
+    "email": "team@example.com",
+}
 
 
 def _body(email: str | None, *, account_id: str = "acc", **words: str) -> Json:
@@ -45,9 +57,17 @@ def _body(email: str | None, *, account_id: str = "acc", **words: str) -> Json:
     return {**login, "expires_at": format_time(datetime.now(UTC) + timedelta(hours=6)), **words}
 
 
+def _of(kind: str, email: str | None, **words: Any) -> Json:
+    """A login of `kind` that names `email` (None: no address)."""
+    return _body(email, **words) if kind == PROGRAM else {"token": "t", "kind": "oauth_login", "email": email, **words}
+
+
+BOTH_KINDS = pytest.mark.parametrize("kind", [KIND, PROGRAM])
+
+
 class Routes:
-    """`GET`, `PUT` and `DELETE /v1/subscriptions/{id}` for the organization's second-program records, in front of the
-    hub of `test_orgsubs`; every other route is that hub's."""
+    """`GET`, `PUT` and `DELETE /v1/subscriptions/{id}` for the organization's records of either program, in front of
+    the hub of `test_orgsubs`; every other route is that hub's."""
 
     def __init__(self, found: Account) -> None:
         self.account, self.hub, self.inner = found, found.hub, found.hub.call
@@ -56,22 +76,70 @@ class Routes:
         self.refusal: PlatformError | None = None
         self.removed_kind: str | None = PROGRAM
         self.hidden = False
+        self.meanwhile: Callable[[], object] | None = None  # runs once before the next write (another writer)
+        self.unlisted: set[str] = set()  # in the sealed records, not in the list: no outcome of a measurement yet
         self.logins: dict[str, str] = {}  # the record each `program.login` wrote, as the hub names it
         found.hub.call = self.call  # type: ignore[method-assign]
 
-    def hold(self, body: Json, *, primary: bool = False, version: int = 1, ts: str = TS) -> str:
-        record = _program(self.account, plain=body_json(body), version=version, ts=ts)
+    def hold(self, body: Json, *, primary: bool = False, version: int = 1, ts: str = TS, kind: str = PROGRAM) -> str:
+        record = _program(self.account, kind=kind, plain=body_json(body), version=version, ts=ts)
+        return self.keep(record, primary=primary)
+
+    def keep(self, record: Json, *, primary: bool = False) -> str:
+        """The organization holds `record`; only the second program has a primary one."""
         rid = str(record["header"]["id"])
+        if record["header"]["kind"] == KIND:
+            self.hub.records[rid], self.hub.owners[rid] = record, self.account.org
+            return rid
         self.hub.program[rid] = record
         if primary:
             self.primary = rid
         return rid
 
+    def ids(self) -> set[str]:
+        return {*self.hub.program, *self.hub.records}
+
+    def _held(self, rid: str) -> dict[str, Json]:
+        return self.hub.records if rid in self.hub.records else self.hub.program
+
     def opened(self, rid: str) -> Json:
         key = self.account.ok[1]
-        return dict(json.loads(open_credential(key, self.hub.program[rid], self.account.signer.sig_public())))
+        return dict(json.loads(open_credential(key, self._held(rid)[rid], self.account.signer.sig_public())))
+
+    def _remove(self, held: dict[str, Json], rid: str, only: dict[str, str]) -> Json:
+        removed = held.get(rid)
+        if removed is None:
+            raise PlatformError("hub_refused", hub_error="not_found")
+        if only not in ({}, {"version": str(removed["header"]["version"]), "sig": removed["sig"]}):
+            raise PlatformError("hub_refused", hub_error="version_conflict")
+        del held[rid]
+        self.hub.owners.pop(rid, None)
+        kind = KIND if held is self.hub.records else self.removed_kind
+        return {} if kind is None else {"kind": kind}
+
+    def _put(self, held: dict[str, Json], rid: str, body: Json) -> Json:
+        if "expected_sig" in body and self.hub.older:  # a field an older hub does not know: it points at the body
+            unknown = PlatformError("hub_refused", hub_error="request_invalid")
+            unknown.detail = {"pointers": [""]}
+            raise unknown
+        stored = held[rid]
+        sig = body.get("expected_sig", stored["sig"])
+        if (body["expected_version"], sig) != (stored["header"]["version"], stored["sig"]):
+            raise PlatformError("hub_refused", hub_error="version_conflict")
+        self.puts.append(body)
+        held[rid] = body["record"]
+        return {"version": body["record"]["header"]["version"]}
 
     def call(self, method: str, path: str, body: Any = None) -> Json:
+        only: dict[str, str] = {}
+        if method in ("DELETE", "PUT") and self.meanwhile is not None:
+            meanwhile, self.meanwhile = self.meanwhile, None
+            meanwhile()
+        if method == "DELETE" and "?" in path:  # the removal of one state alone, which an older hub refuses
+            if self.hub.older:
+                raise onelist.refusal()
+            path, query = path.split("?")
+            only = dict(parse_qsl(query))
         rid = path.rsplit("/", 1)[1]
         if method == "POST" and self.refusal is not None:
             raise self.refusal
@@ -79,23 +147,21 @@ class Routes:
             return {"subscription_id": self.logins.get(rid)}
         if self.hidden and method == "GET" and path == f"/v1/subscriptions/{rid}":
             raise PlatformError("hub_refused", hub_error="not_found")
-        if path == f"/v1/subscriptions/{rid}" and (rid in self.hub.program or method == "DELETE"):
+        changed = method == "DELETE" or (method == "PUT" and rid in self.hub.records)
+        if path == f"/v1/subscriptions/{rid}" and (rid in self.hub.program or changed):
+            held = self._held(rid)
             if method == "GET":
                 primary = rid == self.primary
                 return {"owner_id": self.account.org, "primary": primary, "record": self.hub.program[rid]}
-            if method == "DELETE":
-                if self.hub.program.pop(rid, None) is None:
-                    raise PlatformError("hub_refused", hub_error="not_found")
-                return {} if self.removed_kind is None else {"kind": self.removed_kind}
-            assert body["expected_version"] == self.hub.program[rid]["header"]["version"]
-            self.puts.append(body)
-            self.hub.program[rid] = body["record"]
-            return {"version": body["record"]["header"]["version"]}
+            return self._remove(held, rid, only) if method == "DELETE" else self._put(held, rid, body)
         self.hub.program_rows = [
             {"kind": PROGRAM, "record": record, "primary": found == self.primary, "state": None, "need": None}
             for found, record in sorted(self.hub.program.items(), key=lambda item: item[0] != self.primary)
         ]
-        return self.inner(method, path, body)
+        answer = self.inner(method, path, body)
+        if "kas" in answer:  # the one list; a hub before it waits for no outcome
+            answer["subscriptions"] = [row for row in answer["subscriptions"] if row["id"] not in self.unlisted]
+        return answer
 
 
 @pytest.fixture
@@ -121,17 +187,22 @@ def _reason(found: Account, *argv: str) -> tuple[str, object]:
     return refused.value.code, reason
 
 
-def test_every_record_is_listed_with_its_name_and_a_second_login_of_an_account_is_marked(routes: Routes) -> None:
-    further = routes.hold(_body("second@example.com", name="Seat 2", note="reviews"))
-    twin = routes.hold(_body("First@example.com"))
-    colleague = routes.hold(_body("third@example.com"))  # the same team account, another person: a quota of its own
-    first = routes.hold(_body("first@example.com"), primary=True, ts=LATER)  # the newest change is listed first
-    unnamed = [routes.hold(_body(None)), routes.hold(_body(None))]  # no address: compared with none
+@BOTH_KINDS
+def test_every_record_is_listed_with_its_name_and_a_second_login_of_an_account_is_marked(
+    routes: Routes, kind: str
+) -> None:
+    # the newest change is listed first
+    first = routes.hold(_of(kind, "first@example.com"), kind=kind, primary=True, ts=LATER)
+    further = routes.hold(_of(kind, "second@example.com", name="Seat 2", note="reviews"), kind=kind)
+    twin = routes.hold(_of(kind, "First@example.com"), kind=kind)
+    # the same team account, another person: a quota of its own
+    colleague = routes.hold(_of(kind, "third@example.com"), kind=kind)
+    unnamed = [routes.hold(_of(kind, None), kind=kind) for _ in range(2)]  # no address: compared with none
     answer = _run(routes.account, "org", "--org", routes.account.org)
     listed = {row["id"]: row for row in answer["subscriptions"]}
     assert next(iter(listed)) == first
     assert set(listed) == {first, further, twin, colleague, *unnamed}
-    assert listed[first]["primary"] is True
+    assert listed[first]["primary"] is (kind == PROGRAM)
     shown = {key: listed[further][key] for key in ("title", "name", "note", "status", "primary", "state", "need")}
     assert shown == {
         "title": "second@example.com",
@@ -180,6 +251,25 @@ def test_an_admin_renames_notes_logs_out_and_removes_a_record(routes: Routes, pr
     assert list(routes.hub.program) == [other]
     # a repeat is no failure; nobody knows any more whose login it was, so no provider's page is named
     assert _run(found, "remove", "--id", rid) == {"subscription_id": rid, "status": "removed"}
+
+
+@pytest.mark.parametrize("primary", [True, False])
+def test_the_takeover_of_mailboxes_from_the_mail_provider_takes_the_records(routes: Routes, primary: bool) -> None:
+    """`subscriptions mailbox --from-kas` for either program (the owner's order of 2026-12-27): a record is matched by
+    the address its login names and stays a candidate until it has a mailbox."""
+    found: Any = routes.account
+    rid = routes.hold(_body("Seat@example.com"), primary=primary)
+    [entry] = [item for item in kas_mailbox._org_entries(found, found.org) if item["id"] == rid]
+    assert (entry["id"], entry["email"], entry["mailbox"]) == (rid, "Seat@example.com", None)
+    assert kas_mailbox._skip(entry) is None
+    assert kas_mailbox._still_candidate(found, entry, found.org) is None
+    subscriptions.change(found, rid, lambda body: body.update(mailbox=dict(BOX)), owner=found.org)
+    assert routes.opened(rid)["mailbox"] == BOX
+    [boxed] = [item for item in kas_mailbox._org_entries(found, found.org) if item["id"] == rid]
+    assert kas_mailbox._skip(boxed) == "mailbox_present"
+    assert kas_mailbox._still_candidate(found, entry, found.org) is not None
+    _run(found, "logout", "--id", rid)
+    assert routes.opened(rid)["mailbox"] == BOX  # the login's end changes nothing of it
 
 
 @pytest.mark.parametrize("kind", [PROGRAM, None])
@@ -331,12 +421,15 @@ def test_a_logout_that_keeps_a_stored_address_names_the_reason(routes: Routes) -
     assert "address_fallback" not in _run(found, "logout", "--id", kept)
 
 
-def _unreadable(routes: Routes) -> tuple[str, Json]:
+def _skipped(rid: str, code: str, kind: str = PROGRAM) -> Json:
+    """The entry of `not_compared` for the record."""
+    return {"id": rid, "provider": subscriptions.PROVIDERS[kind], "unverifiable": code}
+
+
+def _unreadable(routes: Routes, kind: str = PROGRAM) -> tuple[str, Json]:
     """A record of the organization that does not open here, and its entry in `not_compared`."""
-    record = _program(routes.account, author="bob")
-    rid = str(record["header"]["id"])
-    routes.hub.program[rid] = record
-    return rid, {"id": rid, "provider": "openai", "unverifiable": "author_not_writer"}
+    rid = routes.keep(_program(routes.account, kind=kind, author="bob"))
+    return rid, _skipped(rid, "author_not_writer", kind)
 
 
 def test_a_move_names_the_records_it_was_not_compared_with(routes: Routes) -> None:
@@ -408,39 +501,102 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Json, str | None, str | 
     """The logins sent: the sealed body, the organization and the slot; each answers the address to open."""
     found: list[tuple[Json, str | None, str | None]] = []
 
-    def submit(_account: Any, target: Any, _kind: str, body: Json, *, org: Any = None, slot: Any = None) -> Json:
+    def submit(_account: Any, target: Any, kind: str, body: Json, *, org: Any = None, slot: Any = None) -> Json:
         found.append((dict(body), org, slot))
-        return {"id": "r1", "kind": "program.login", "device": target[0], "keys": target[1]}
+        return {"id": "r1", "kind": kind, "device": target[0], "keys": target[1]}
 
     monkeypatch.setattr(creds, "multi_agent_on", lambda _account: True)
-    monkeypatch.setattr(creds, "org_serving_device", lambda *_args: ("d1", ("kem", "sig"), []))
-    monkeypatch.setattr(creds, "submit", submit)
-    monkeypatch.setattr(creds, "show_in_browser", lambda *_args: None)
+    for serving in ("serving_device", "org_serving_device"):
+        monkeypatch.setattr(devicereq, serving, lambda *args: ("d1", ("kem", "sig"), able(args[-1])))
+    monkeypatch.setattr(subscriptions, "submit", submit)
+    monkeypatch.setattr(subscriptions, "show_in_browser", lambda *_args: None)
     step = {"step": "authorize", "url": "https://example.com/device", "user_code": "ABCD-1234"}
-    monkeypatch.setattr(creds, "wait", lambda *_args: step)
+    monkeypatch.setattr(subscriptions, "wait", lambda *_args: step)
     return found
 
 
-def test_a_new_login_names_its_id_once_the_organization_holds_one(
+def able(purpose: str) -> list[str]:
+    """What the chosen device can do: one from before the options for a plain login, else one that takes them."""
+    plain = purpose == devicereq.PROGRAM_LOGIN_PURPOSE
+    return [purpose] if plain else [devicereq.PROGRAM_LOGIN_PURPOSE, devicereq.PROGRAM_PARALLEL, purpose]
+
+
+def test_a_new_login_names_its_id_whether_the_organization_holds_one_or_not(
     routes: Routes, sent: list[tuple[Json, str | None, str | None]]
 ) -> None:
+    """Without the ID the login would be the primary record's, also one created since the list was read."""
     found = routes.account
     argv = ("add", "--for-org", found.org, "--program")
-    # the first one is the plain login of the primary record, which every device takes
-    first = _run(found, *argv)
-    assert sent.pop() == ({"kind": PROGRAM, "owner": found.org}, found.org, None)
-    assert first["next"] == "agent-platform program login --request r1 --wait 120"
-    routes.hold(_body("first@example.com"), primary=True)
-    second = _run(found, *argv)
-    rid = second["subscription_id"]
-    assert sent.pop() == ({"kind": PROGRAM, "owner": found.org, "subscription_id": rid}, found.org, rid)
+    for held in (False, True):
+        if held:
+            routes.hold(_body("first@example.com"), primary=True)
+        added = _run(found, *argv)
+        rid = added["subscription_id"]
+        assert sent.pop() == ({"kind": PROGRAM, "owner": found.org, "subscription_id": rid}, found.org, rid)
+        assert added["org_id"] == found.org
+        assert added["next"] == (
+            "the user opens https://example.com/device, enters the code ABCD-1234 and approves; then "
+            "`agent-platform subscriptions login --request r1 --wait 120`"
+        )
     named = _run(found, *argv, "--name", "Seat 3", "--note", "reviews")
     body, _org, slot = sent.pop()
     assert (body["name"], body["note"], slot) == ("Seat 3", "reviews", named["subscription_id"])
     assert named["subscription_id"] != rid
-    assert _reason(found, *argv, "--automatic") == ("invalid_argument", "program_options")
-    assert _reason(found, "add", "--program") == ("invalid_argument", "program_org")
+    options = ("--automatic", "--email", "seat@example.com", "--org", TEAM)
+    automatic = _run(found, *argv, *options)
+    rid = automatic["subscription_id"]
+    root = {"kind": PROGRAM, "owner": found.org, "subscription_id": rid, "mode": "automatic", "extended": True}
+    assert sent.pop() == ({**root, "email": "seat@example.com"}, found.org, rid)
+    assert f"subscriptions use --id {rid} --org {TEAM}" in automatic["then"]
     assert sent == []
+
+
+def test_an_address_of_a_login_by_hand_is_refused_before_it_is_sent(
+    routes: Routes, sent: list[tuple[Json, str | None, str | None]]
+) -> None:
+    """The login of the second program names its account itself; `--automatic` takes the address."""
+    found = routes.account
+    further = routes.hold(_body("second@example.com"))
+    email = ("--email", "seat@example.com")
+    new = ("add", "--for-org", found.org, "--program")
+    for argv in (new, ("login", "--id", further)):
+        assert _reason(found, *argv, *email) == ("invalid_argument", "email")
+        assert sent == []
+        _run(found, *argv, *email, "--automatic")
+        assert sent.pop()[0]["email"] == "seat@example.com"
+
+
+MAILBOXES: dict[str, tuple[Json | None, bool]] = {
+    "none": (None, False),
+    "without": (_body("seat@example.com"), False),
+    "with": ({**_body("seat@example.com"), "mailbox": BOX}, True),
+}
+"""What the primary record holds, and whether a login on a device that keeps no mailbox would lose one."""
+
+
+@pytest.mark.parametrize("case", MAILBOXES)
+@pytest.mark.parametrize("own", [True, False])
+def test_a_login_by_hand_knows_whether_the_primary_record_holds_a_mailbox(routes: Routes, case: str, own: bool) -> None:
+    """Review 2 of #3379: a runner without the options stores the login without the mailbox."""
+    found: Any = routes.account
+    body, lost = MAILBOXES[case]
+    if body is not None and own:
+        routes.hub.own_program = _own_program(found, body)
+    elif body is not None:
+        routes.hold(body, primary=True)
+        routes.hold({**_body("other@example.com"), "mailbox": BOX})  # a further one, which this login leaves alone
+    assert creds.loses_mailbox(found, None if own else found.org, creds.PROGRAM_KIND) is lost
+
+
+def test_a_primary_record_that_does_not_open_or_is_not_listed_may_hold_a_mailbox(routes: Routes) -> None:
+    found: Any = routes.account
+    routes.hub.own_program = _program(found, author="bob")  # sealed under another key and author
+    assert creds.loses_mailbox(found, None, creds.PROGRAM_KIND)
+    routes.keep(_program(found, author="bob"), primary=True)
+    assert creds.loses_mailbox(found, found.org, creds.PROGRAM_KIND)
+    routes.hub.program.clear()
+    routes.unlisted = {routes.hold({**_body("seat@example.com"), "mailbox": BOX}, primary=True)}
+    assert creds.loses_mailbox(found, found.org, creds.PROGRAM_KIND)
 
 
 def test_a_record_is_logged_in_again_by_its_id(routes: Routes, sent: list[tuple[Json, str | None, str | None]]) -> None:
@@ -455,31 +611,57 @@ def test_a_record_is_logged_in_again_by_its_id(routes: Routes, sent: list[tuple[
     for rid in (named, further):
         assert _run(found, "login", "--id", rid)["subscription_id"] == rid
         assert sent.pop() == ({"kind": PROGRAM, "owner": found.org, "subscription_id": rid}, found.org, rid)
-    assert _reason(found, "login", "--id", further, "--automatic") == ("invalid_argument", "program_options")
+    # with an option also the plain primary record goes by its ID; one with a mailbox to a device that keeps it
+    boxed = routes.hold({**_body("third@example.com"), "mailbox": BOX})
+    root = {"kind": PROGRAM, "owner": found.org, "extended": True}
+    for rid, mode, argv in ((plain, "automatic", ("--automatic",)), (boxed, "manual", ())):
+        _run(found, "login", "--id", rid, *argv)
+        assert sent.pop() == ({**root, "subscription_id": rid, "mode": mode}, found.org, rid)
 
 
+FULL_REASON = {KIND: "first_program_full", PROGRAM: "second_program_full"}
+
+
+@pytest.mark.parametrize("of_org", [False, True], ids=["person", "organization"])
 @pytest.mark.parametrize(
     "refusal",
     [
-        ("peer_outdated", {"devices": [uuid7()]}, "program_device_outdated"),
-        ("request_invalid", {"pointers": ["/slot"]}, "program_further_off"),
-        ("size_exceeded", {"reason": "second_program_full"}, "second_program_full"),
+        (PROGRAM, "peer_outdated", {"devices": [uuid7()]}, "program_device_outdated"),
+        (PROGRAM, "request_invalid", {"pointers": ["/slot"]}, "program_further_off"),
+        *((kind, "size_exceeded", {"reason": reason}, reason) for kind, reason in FULL_REASON.items()),
     ],
+    ids=["device", "slot", "full-claude", "full-openai"],
 )
 def test_a_refused_login_says_why(
-    routes: Routes, sent: list[Any], monkeypatch: pytest.MonkeyPatch, refusal: tuple[str, Json, str]
+    routes: Routes,
+    sent: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    refusal: tuple[str, str, Json, str],
+    of_org: bool,
 ) -> None:
-    hub_error, detail, reason = refusal
+    kind, hub_error, detail, reason = refusal
 
     def refuse(*_args: Any, **_options: Any) -> Json:
         error = PlatformError("hub_refused", hub_error=hub_error)
         error.detail = detail
         raise error
 
-    monkeypatch.setattr(creds, "submit", refuse)
-    argv = ("add", "--for-org", routes.account.org, "--program", "--name", "Seat")
-    assert _reason(routes.account, *argv) == ("hub_refused", reason)
+    monkeypatch.setattr(subscriptions, "submit", refuse)
+    owner = ("--for-org", routes.account.org) if of_org else ()
+    program = ("--program",) if kind == PROGRAM else ()
+    assert _reason(routes.account, "add", *owner, *program, "--name", "Seat") == ("hub_refused", reason)
     assert sent == []
+    if reason != "program_device_outdated":
+        # the hub names no owner: the text blames neither, and names the list of each
+        text = NEXT_FOR_REASON["hub_refused", reason]
+        assert "The organization already" not in text
+        assert "`agent-platform subscriptions list`" in text
+        assert "`agent-platform subscriptions org --org <org_id>`" in text
+
+
+def test_the_limit_reads_alike_for_both_providers() -> None:
+    first, second = (NEXT_FOR_REASON["hub_refused", FULL_REASON[kind]] for kind in (KIND, PROGRAM))
+    assert first.replace("Claude", "ChatGPT") == second
 
 
 EARLIER = "2026-01-01T00:00:00.000Z"
@@ -489,16 +671,26 @@ LATER = "2026-12-22T12:00:00.000Z"
 @pytest.fixture
 def done(monkeypatch: pytest.MonkeyPatch, sent: list[Any]) -> None:
     """Every login ends at once, also the one a follow-up asks for."""
-    prepared = {"id": "r1", "kind": "program.login", "device": "d1", "keys": ("kem", "sig")}
-    monkeypatch.setattr(creds, "wait", lambda *_args: {"step": "done"})
-    monkeypatch.setattr(
-        creds, "resume", lambda found, *_args, org=None: {**prepared, "org": org or found.org, "sent": sent}
-    )
+    prepared = {"id": "r1", "device": "d1", "keys": ("kem", "sig")}
+    for module in (creds, subscriptions):
+        monkeypatch.setattr(module, "wait", lambda *_args: {"step": "done"})
+
+    def resume(found: Account, _request: str, kinds: tuple[str, ...], *, org: str | None = None) -> Json:
+        return {**prepared, "kind": kinds[0], "org": org or found.org, "sent": sent}
+
+    monkeypatch.setattr(creds, "resume", resume)
 
 
-def _followed(found: Account, *argv: str) -> Json:
-    args = cli.build_parser().parse_args(["program", "login", "--request", uuid7(), *argv])
-    return creds.program_login(found, args, CONTEXT)  # type: ignore[arg-type]
+def _followed(found: Account, kind: str = PROGRAM) -> Json:
+    """The follow-up of a login of `kind` by the command of its program."""
+    program, follow = ("program", creds.program_login) if kind == PROGRAM else ("claude", creds.claude_login)
+    args = cli.build_parser().parse_args([program, "login", "--request", uuid7()])
+    return follow(found, args, CONTEXT)  # type: ignore[arg-type]
+
+
+def _add(found: Account, kind: str) -> Json:
+    flag = ("--program",) if kind == PROGRAM else ()
+    return _run(found, "add", "--for-org", found.org, *flag, "--name", "Seat")
 
 
 def _refused_twin(call: Any) -> tuple[object, object]:
@@ -510,22 +702,143 @@ def _refused_twin(call: Any) -> tuple[object, object]:
     return fields["subscription_id"], fields["revoke_at"]
 
 
-def test_a_login_of_an_account_the_organization_has_is_taken_back(routes: Routes, done: None) -> None:
+@BOTH_KINDS
+def test_a_login_of_an_account_the_organization_has_is_taken_back(routes: Routes, done: None, kind: str) -> None:
     """ADR-1882 point 8: the account of a login is known once it ended, so the admin's client compares it then. A new
     record is removed again; the login of the account that was written before stays, also when its own follow-up is
     repeated."""
     found = routes.account
-    older = routes.hold(_body("seat@example.com"), primary=True, ts=EARLIER)
-    broken, skipped = _unreadable(routes)
-    new = routes.hold(_body("Seat@example.com", name="Twin"))
+    older = routes.hold(_of(kind, "seat@example.com"), kind=kind, primary=True, ts=EARLIER)
+    # the same address at the other provider is another account
+    other = KIND if kind == PROGRAM else PROGRAM
+    elsewhere = routes.hold(_of(other, "seat@example.com"), kind=other, ts=EARLIER)
+    broken, skipped = _unreadable(routes, kind)
+    new = routes.hold(_of(kind, "Seat@example.com", name="Twin"), kind=kind)
     routes.logins["r1"] = new
-    assert _refused_twin(lambda: _followed(found)) == (older, subscriptions.PROGRAM_REVOKE_AT)
-    assert set(routes.hub.program) == {older, broken}
-    routes.hold(_body("seat@example.com"))  # a later twin nobody followed to its end
+    assert _refused_twin(lambda: _followed(found, kind)) == (older, subscriptions.REVOKE_PAGES[kind])
+    assert routes.ids() == {older, elsewhere, broken, *_left(routes, new)}
+    writes = len(routes.puts)
+    routes.hold(_of(kind, "seat@example.com"), kind=kind)  # a later twin nobody followed to its end
     routes.logins["r1"] = older
-    ended = _followed(found)
+    ended = _followed(found, kind)
     assert (ended["step"], ended["not_compared"]) == ("done", [skipped])
-    assert routes.puts == []
+    assert len(routes.puts) == writes
+
+
+def _left(routes: Routes, new: str) -> set[str]:
+    """What is left of a new record that was taken back: nothing, but at a hub that cannot remove one state alone
+    (`sublist.older`) the record without its login."""
+    if not routes.hub.older:
+        assert routes.puts == []
+        return set()
+    assert "token" not in routes.opened(new)
+    return {new}
+
+
+@BOTH_KINDS
+@pytest.mark.parametrize("version", [1, 2])
+def test_a_login_written_after_the_comparison_is_never_taken_back(
+    routes: Routes, done: None, kind: str, version: int
+) -> None:
+    """Between the comparison and the way back another writer reached the record: only the compared version, with its
+    signature and its owner, is removed or logged out, and the record is compared again."""
+    found = routes.account
+    older = routes.hold(_of(kind, "seat@example.com"), kind=kind, ts=EARLIER)
+    twin = _of(kind, "seat@example.com")
+
+    def held(body: Json, number: int) -> Json:
+        return _program(found, kind=kind, plain=body_json(body), version=number, rid=new, ts=TS)
+
+    new = routes.logins["r1"] = routes.hold(twin, kind=kind, version=version)
+    # a login of another account, as the next version, and as the same version of a record created again (an older hub
+    # compares the version of a write alone)
+    for number in (version + 1, version) if version == 1 or not routes.hub.older else (version + 1,):
+        routes.keep(held(twin, version))
+        newer = held(_of(kind, "other@example.com", name="Newer"), number)
+        routes.meanwhile = partial(routes.keep, newer)
+        assert _followed(found, kind)["step"] == "done"
+        assert routes._held(new)[new] is newer
+    # a new name alone: the same login, taken back in its newest version with that name
+    routes.keep(held(twin, version))
+    routes.meanwhile = lambda: routes.keep(held({**twin, "name": "Named"}, version + 1))
+    assert _refused_twin(lambda: _followed(found, kind))[0] == older
+    assert (routes.opened(new)["name"], "token" in routes.opened(new)) == ("Named", False)
+    # one that changes every time is left alone, and the check says so
+    routes.keep(held(twin, version))
+    numbers = iter(range(version + 1, version + 20))
+
+    def again() -> None:
+        routes.keep(held(twin, next(numbers)))
+        routes.meanwhile = again
+
+    routes.meanwhile = again
+    with pytest.raises(PlatformError) as refused:
+        _followed(found, kind)
+    assert (refused.value.code, refused.value.fields["hub_error"]) == ("hub_refused", "version_conflict")
+    assert "token" in routes.opened(new)
+
+
+@BOTH_KINDS
+def test_a_login_that_went_after_the_comparison_leaves_nothing_to_compare(
+    routes: Routes, done: None, kind: str
+) -> None:
+    found = routes.account
+    older = routes.hold(_of(kind, "seat@example.com"), kind=kind, ts=EARLIER)
+    new = routes.logins["r1"] = routes.hold(_of(kind, "seat@example.com"), kind=kind)
+    seen = sublist.seen(routes._held(new)[new])
+    assert seen is not None
+    caller: Any = found
+    # moved to another owner meanwhile: never logged out there
+    if kind == KIND:
+        routes.hub.owners[new] = found.user_id
+        with pytest.raises(PlatformError) as moved:
+            subscriptions.change(caller, new, lambda body: None, owner=found.org, only=seen)
+        assert moved.value.fields["reason"] == "owner_changed"
+        assert not orgsubs._taken_back(caller, found.org, new, (2, seen[1]))
+        routes.hub.owners[new] = found.org
+    del routes._held(new)[new]
+    assert not orgsubs._taken_back(caller, found.org, new, (2, seen[1]))
+    assert routes.ids() == {older}
+
+
+def test_another_refusal_of_the_way_back_is_passed_on(
+    routes: Routes, done: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    routes.hold(_body("seat@example.com"), primary=True, ts=EARLIER)
+    new = routes.logins["r1"] = routes.hold(_body("seat@example.com"))
+
+    def refuse(*_args: Any, **_options: Any) -> object:
+        raise PlatformError("hub_refused", hub_error="forbidden")
+
+    monkeypatch.setattr(sublist, "discard", refuse)
+    with pytest.raises(PlatformError) as refused:
+        _followed(routes.account)
+    assert refused.value.fields["hub_error"] == "forbidden"
+    assert new in routes.ids()
+
+
+def test_a_login_the_list_does_not_name_yet_is_compared_all_the_same(routes: Routes, done: None) -> None:
+    """ADR-1892 section 6d: the list names a record from the outcome of its first measurement on, its sealed records
+    hold it from its creation."""
+    older = routes.hold(_body("seat@example.com"), primary=True, ts=EARLIER)
+    new = routes.hold(_body("seat@example.com", name="Twin"))
+    routes.unlisted = {new}
+    routes.logins["r1"] = new
+    assert _refused_twin(lambda: _followed(routes.account))[0] == older
+    assert set(routes.hub.program) == {older, *_left(routes, new)}
+
+
+def test_a_rotation_seals_a_record_the_list_does_not_name_yet_again(routes: Routes) -> None:
+    """The hub refuses a rotation without every record of the organization, also one that waits for its first outcome or
+    its address (ADR-1892 sections 6d and 6e)."""
+    listed, waiting = routes.hold(_body("seat@example.com"), primary=True), routes.hold(_body("new@example.com"))
+    routes.unlisted = {waiting}
+    shown = [row["id"] for row in _run(routes.account, "org", "--org", routes.account.org)["subscriptions"]]
+    # both were changed at the same time, so the ID decides their place in the one order (`sublist._newest_first`)
+    assert shown == (sorted([listed, waiting], reverse=True) if routes.hub.older else [listed])
+    rotated = orgsubs.org_rotate(routes.account, SimpleNamespace(org=routes.account.org), CONTEXT)  # type: ignore[arg-type]
+    assert rotated["records"] == 2
+    assert {rid: record["header"]["epoch"] for rid, record in routes.hub.program.items()} == {listed: 2, waiting: 2}
 
 
 @pytest.mark.parametrize("side", ["new", "older", "none"])
@@ -545,108 +858,125 @@ def test_a_login_a_stored_address_lets_stay_names_the_reason(routes: Routes, don
     """Review 2 of #3011: a login that stays names a stored address that decided it, beside `not_compared`; one written
     since is not compared, so its stored address decides nothing."""
     new, older, reason = NO_MATCH[case]
-    routes.hold(older, primary=True, ts=EARLIER)
+    held = routes.hold(older, primary=True, ts=EARLIER)
+    unnamed = [_skipped(held, "no_address")] if case == "no_address" else []
     routes.logins["r1"] = routes.hold(new)
     ended = _followed(routes.account)
     assert (ended["step"], ended.get("address_fallback")) == ("done", reason)
-    assert ("address_fallback" in ended, "not_compared" in ended) == (reason is not None, False)
+    assert ("address_fallback" in ended, ended.get("not_compared", [])) == (reason is not None, unnamed)
     _broken, skipped = _unreadable(routes)
     ended = _followed(routes.account)
-    assert (ended.get("address_fallback"), ended["not_compared"]) == (reason, [skipped])
+    assert (ended.get("address_fallback"), ended["not_compared"]) == (reason, [skipped, *unnamed])
     assert "pasted-token" not in json.dumps(ended)
     routes.logins["r1"] = next(iter(routes.hub.program))  # the older one: nothing was written before it
     assert "address_fallback" not in _followed(routes.account)
 
 
-def test_a_login_names_the_records_it_was_not_compared_with(routes: Routes, done: None) -> None:
-    """The login stays and the result names the record that does not open here; a login whose own record does not open
-    was compared with none and is named itself."""
+@BOTH_KINDS
+def test_a_login_names_the_records_it_was_not_compared_with(routes: Routes, done: None, kind: str) -> None:
+    """The login stays and the result names the record that does not open here and the one without an address; a login
+    whose own record does not open was compared with none and is named itself; one that names no address is never taken
+    for a second login of an account."""
     found = routes.account
-    routes.hold(_body("other@example.com"), primary=True, ts=EARLIER)
-    routes.logins["r1"] = routes.hold(_body("seat@example.com"))
-    assert "not_compared" not in _followed(found)
-    broken, skipped = _unreadable(routes)
-    ended = _run(found, "add", "--for-org", found.org, "--program", "--name", "Seat")
-    assert (ended["step"], ended["not_compared"]) == ("done", [skipped])
+    other = routes.hold(_of(kind, "other@example.com"), kind=kind, primary=True, ts=EARLIER)
+    seat = routes.hold(_of(kind, "seat@example.com"), kind=kind)
+    routes.logins["r1"] = seat
+    assert "not_compared" not in _followed(found, kind)
+    broken, skipped = _unreadable(routes, kind)
+    unnamed = [routes.hold(_of(kind, None), kind=kind, ts=ts) for ts in (EARLIER, TS)]
+    ended = _add(found, kind)
+    assert (ended["step"], ended["not_compared"][0]) == ("done", skipped)
+    assert _by_id(ended) == {broken: "author_not_writer", **dict.fromkeys(unnamed, "no_address")}
+    routes.logins["r1"] = unnamed[1]
+    ended = _followed(found, kind)
+    assert (ended["step"], "address_fallback" in ended) == ("done", False)
+    assert _by_id(ended) == {broken: "author_not_writer", **dict.fromkeys((other, seat, unnamed[0]), "no_address")}
     routes.logins["r1"] = broken
-    assert _followed(found)["not_compared"] == [skipped]
-    assert len(routes.hub.program) == 3
+    assert _followed(found, kind)["not_compared"] == [skipped]
+    assert routes.ids() == {other, seat, broken, *unnamed}
 
 
-def test_both_logins_stay_when_the_other_one_was_written_since(routes: Routes, done: None) -> None:
+def _by_id(ended: Json) -> dict[str, str]:
+    return {item["id"]: item["unverifiable"] for item in ended["not_compared"]}
+
+
+@BOTH_KINDS
+def test_both_logins_stay_when_the_other_one_was_written_since(routes: Routes, done: None, kind: str) -> None:
     """A renewal or a new name signs the time of a record again: the check takes nothing back then, and the list marks
     the second login of the account."""
     found = routes.account
-    known = routes.hold(_body("seat@example.com"), primary=True, ts=EARLIER)
-    new = routes.hold(_body("seat@example.com"))
+    known = routes.hold(_of(kind, "seat@example.com"), kind=kind, primary=True, ts=EARLIER)
+    new = routes.hold(_of(kind, "seat@example.com"), kind=kind)
     _run(found, "rename", "--id", known, "--name", "Main")
     routes.logins["r1"] = new
-    assert _followed(found)["step"] == "done"
+    assert _followed(found, kind)["step"] == "done"
     listed = {row["id"]: row for row in _run(found, "org", "--org", found.org)["subscriptions"]}
     assert listed[new]["same_account_as"] == known
 
 
-def test_a_new_login_of_a_known_record_is_logged_out_again(routes: Routes, done: None) -> None:
+@BOTH_KINDS
+def test_a_new_login_of_a_known_record_is_logged_out_again(routes: Routes, done: None, kind: str) -> None:
     """The record existed before, so it stays with its name and note, without the login and without its address."""
     found = routes.account
-    older = routes.hold(_body("seat@example.com"), ts=EARLIER)
-    use = {"pool": False, "orgs": [found.org]}
-    known = routes.hold({**_body("seat@example.com", name="Main", note="reviews"), "use": use}, primary=True, version=2)
+    older = routes.hold(_of(kind, "seat@example.com"), kind=kind, ts=EARLIER)
+    words = {"name": "Main", "note": "reviews", "use": {"pool": False, "orgs": [found.org]}}
+    login = {**_of(kind, "seat@example.com"), **words}
+    known = routes.hold(login, kind=kind, primary=True, version=2)
     routes.logins["r1"] = known
-    assert _refused_twin(lambda: _run(found, "login", "--id", known)) == (older, subscriptions.PROGRAM_REVOKE_AT)
-    assert routes.opened(known) == {"name": "Main", "note": "reviews", "use": use, "relogin": "logged_out"}
-    _unreadable(routes)
-    ended = _followed(found)  # logged out, it holds no account to compare
+    assert _refused_twin(lambda: _run(found, "login", "--id", known)) == (older, subscriptions.REVOKE_PAGES[kind])
+    # a record of the first program always says how it is logged in and its address
+    logged_out = {"relogin": "logged_out"} if kind == PROGRAM else {"kind": "oauth_login", "email": None}
+    assert routes.opened(known) == {**words, **logged_out}
+    _unreadable(routes, kind)
+    ended = _followed(found, kind)  # logged out, it holds no account to compare
     assert (ended["step"], "not_compared" in ended) == ("done", False)
 
 
-def test_a_login_of_its_own_account_stays(routes: Routes, done: None) -> None:
-    found = routes.account
-    routes.hold(_body("other@example.com"), primary=True, ts=EARLIER)
-    routes.hold({"relogin": "logged_out", "email": "seat@example.com"}, ts=EARLIER)  # holds no login
-    rid = routes.hold(_body("seat@example.com"))
-    routes.logins["r1"] = rid
-    assert _run(found, "add", "--for-org", found.org, "--program", "--name", "Seat")["step"] == "done"
-    assert len(routes.hub.program) == 3
+@BOTH_KINDS
+def test_a_login_of_its_own_account_stays(routes: Routes, done: None, kind: str) -> None:
+    routes.hold(_of(kind, "other@example.com"), kind=kind, primary=True, ts=EARLIER)
+    ended = {"relogin": "logged_out"} if kind == PROGRAM else {"kind": "oauth_login"}
+    routes.hold({**ended, "email": "seat@example.com"}, kind=kind, ts=EARLIER)  # holds no login
+    routes.logins["r1"] = routes.hold(_of(kind, "seat@example.com"), kind=kind)
+    assert _add(routes.account, kind)["step"] == "done"
+    assert len(routes.ids()) == 3
 
 
-def test_a_new_first_program_subscription_belongs_to_the_organization(
+def test_a_new_subscription_belongs_to_the_organization_or_the_person(
     routes: Routes, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     started: list[Any] = []
 
     def run(_account: Any, _args: Any, _context: Any, record_id: str, entry: Json, *, org: str | None = None) -> Json:
-        started.append((entry["name"], org))
+        started.append((entry["name"], entry["kind"], org))
         return {"subscription_id": record_id}
 
     monkeypatch.setattr(subscriptions, "_run_login", run)
     _run(routes.account, "add", "--for-org", routes.account.org, "--name", "Team")
     _run(routes.account, "add", "--name", "Mine")
-    assert started == [("Team", routes.account.org), ("Mine", None)]
+    _run(routes.account, "add", "--program", "--name", "Mine too")
+    assert started == [
+        ("Team", "claude_subscription", routes.account.org),
+        ("Mine", "claude_subscription", None),
+        ("Mine too", PROGRAM, None),
+    ]
 
 
-def test_a_new_first_program_subscription_is_sealed_for_the_organization_and_its_login_sent(
+def test_the_login_of_a_new_first_program_subscription_names_the_organization_and_writes_no_record(
     routes: Routes, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The way of `add --for-org` with a mailbox of its own to the hub: the record is stored for the organization, opens
-    with the organization's key and not with the admin's own one, and its login is sealed to the device and names the
-    organization. Replaced are only the choice of the device and the wait for its answer."""
+    """The way of `add --for-org` with a mailbox of its own to the hub: only the login goes out, sealed to the device.
+    It names the organization and brings the mailbox and the words of the record, which the device stores once the login
+    completed (ADR-1892 section 6e). Replaced are only the choice of the device and the wait for its answer."""
     found, inner = routes.account, routes.call
     device, device_id = v.identity("device"), v.pid("device")
-    writes: list[Json] = []
     logins: list[Json] = []
 
     def call(method: str, path: str, body: Any = None) -> Json:
         if (method, path) == ("POST", "/v1/device-requests"):
             logins.append(body)
             return {"request_id": body["envelope"]["header"]["id"], "state": "queued"}
-        if method == "PUT" and path.startswith("/v1/subscriptions/"):  # a new record, as the hub's `_write_owner`
-            rid = path.rsplit("/", 1)[1]
-            header, owner = body["record"]["header"], body.get("org_id", found.user_id)
-            assert (header["id"], header["owner"], body["expected_version"]) == (rid, owner, 0)
-            writes.append(body)
-            found.hub.records[rid], found.hub.owners[rid] = body["record"], owner
-            return {"version": 1}
+        assert not (method == "PUT" and path.startswith("/v1/subscriptions/")), "a record before its login"
         return inner(method, path, body)
 
     def serving(_account: Any, org: str, _device: Any, purpose: str) -> tuple[str, tuple[bytes, bytes], list[str]]:
@@ -662,32 +992,30 @@ def test_a_new_first_program_subscription_is_sealed_for_the_organization_and_its
     monkeypatch.setattr(subscriptions, "wait", lambda *_args: {"step": "waiting"})
     context: Any = SimpleNamespace(environ={}, read_stdin=lambda: "mail-password\n")
     argv = ["subscriptions", "add", "--for-org", found.org, "--name", "Team", "--note", "reviews"]
-    box = ["--mailbox-host", "imap.example.com", "--mailbox-user", "team", "--mailbox-email", "team@example.com"]
+    email = "team@example.com"
+    box = ["--mailbox-host", "imap.example.com", "--mailbox-user", "team", "--mailbox-email", email]
     args = cli.build_parser().parse_args([*argv, *box, "--mailbox-password-stdin"])
     rid = subscriptions.add(found, args, context)["subscription_id"]  # type: ignore[arg-type]
 
-    [write] = writes
-    assert write["org_id"] == found.org
-    served = {"pool": False, "orgs": [found.org]}
-    assert write["use"] == served  # a new record serves its organization, sealed for the runners that ask for it
-    assert found.hub.owners == {rid: found.org}
-    record = found.hub.records[rid]
-    assert (record["header"]["kind"], record["header"]["epoch"]) == ("claude_subscription", 1)
-    kept = json.loads(open_credential(found.ok[1], record, found.signer.sig_public()))
-    assert (kept["name"], kept["note"], kept["use"], "token" in kept) == ("Team", "reviews", served, False)
-    assert (kept["mailbox"]["email"], kept["mailbox"]["imap_password"]) == ("team@example.com", "mail-password")
-    with pytest.raises(CryptoError) as closed:
-        open_credential(found.ck[1], record, found.signer.sig_public())
-    assert closed.value.code == "decrypt_failed"
+    assert found.hub.records == {}
     login, body = sent()
     assert (login["org_id"], login["slot"]) == (found.org, rid)
-    assert body == {"mode": "automatic", "subscription_id": rid, "owner": found.org, "extended": True}
+    assert "mail-password" not in json.dumps(login)
+    mailbox = {
+        "imap_host": "imap.example.com",
+        "imap_port": 993,
+        "imap_user": "team",
+        "imap_password": "mail-password",
+        "email": email,
+    }
+    named = {"subscription_id": rid, "owner": found.org, "name": "Team", "note": "reviews", "mailbox": mailbox}
+    assert body == {"mode": "automatic", "extended": True, **named}
 
-    # without options of its own the device writes the record: only the login goes out, with the words of the record
     plain = subscriptions.add(found, cli.build_parser().parse_args(argv), context)  # type: ignore[arg-type]
     login, body = sent()
     assert (login["org_id"], body["owner"], body["subscription_id"]) == (found.org, found.org, plain["subscription_id"])
-    assert (body["name"], body["note"], len(writes)) == ("Team", "reviews", 1)
+    assert (body["name"], body["note"], "mailbox" in body) == ("Team", "reviews", False)
+    assert found.hub.records == {}
 
 
 @pytest.mark.parametrize(
@@ -701,6 +1029,9 @@ def test_a_new_first_program_subscription_is_sealed_for_the_organization_and_its
         ({"relogin": "logged_out", "email": "no address"}, False),
         ({"relogin": ["logged_out"]}, False),
         ({"relogin": "logged_out", "use": {"pool": True, "orgs": [TEAM]}}, True),
+        ({"relogin": "logged_out", "mailbox": BOX}, True),
+        ({"token": "t", "mailbox": {**BOX, "imap_port": 0}}, False),
+        ({"token": "t", "mailbox": "box"}, False),
         ({"relogin": "logged_out", "use": {"pool": False, "orgs": []}}, True),
         ({"relogin": "logged_out", "use": {"pool": False}}, False),
         ({"relogin": "logged_out", "use": {"pool": 1, "orgs": []}}, False),

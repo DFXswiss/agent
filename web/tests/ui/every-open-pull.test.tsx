@@ -7,11 +7,11 @@
 // workgroup's linked list keeps its actions below. With the switch `pulls_age_filter` the lists take the age of
 // the filter at the top (ADR-1516 section 11) and show no age control of their own.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
-import { EVERY_KEYS, queryOf, STATE_TONE } from '../../src/ui/screens/open-pulls/EveryOpenPull';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { EVERY_KEYS, queryOf, STATE_TONE, WORK_TONE } from '../../src/ui/screens/open-pulls/EveryOpenPull';
 import { routes as entryRoutes } from '../../src/ui/screens/open-pulls/routes';
 import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
-import { STATES } from '../../src/core/repos/openAll';
+import { STATES, WORK_ACTORS, WORK_KINDS, WORK_STEPS } from '../../src/core/repos/openAll';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { explained } from './explained';
@@ -53,8 +53,14 @@ function row(n: number, values: Record<string, unknown> = {}) {
     task_hidden: false,
     person_id: null,
     next: 'author',
+    work: work('idle', 'no_task'),
     ...values,
   };
+}
+
+/** The field `work` of a row (ADR-3368). */
+function work(kind: string, step: string | null, values: Record<string, unknown> = {}) {
+  return { kind, step, unknown: null, by: null, since: null, until: null, overdue: false, ...values };
 }
 
 interface Served {
@@ -204,6 +210,99 @@ describe('every open pull request on the one page', () => {
     expect(section.compareDocumentPosition(linked) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(linked).getByTestId('pulls.all.title')).toHaveTextContent('Linked to tasks of');
     expect(explained('pulls.all.info', linked)).toContain('Only the pull requests linked to a task of this workgroup');
+  });
+
+  it('shows the next step, who has it and its times, and says plainly that nothing works on a pull request', async () => {
+    const t = await taskWorld();
+    switches(t);
+    const later = new Date(Date.now() + 3 * 3_600_000).toISOString();
+    const earlier = new Date(Date.now() - 2 * 3_600_000).toISOString();
+    const works = [
+      work('running', 'review_1', { by: { kind: 'review', id: TASK }, since: earlier, until: later }),
+      work('running', 'fix_review', { by: { kind: 'session', id: TASK }, until: earlier, overdue: true }),
+      work('owner', 'merge', { by: { kind: 'owner', id: null } }),
+      work('idle', 'fix_review', { since: earlier, until: later }),
+      work('idle', 'unknown', { unknown: 'fork_head' }),
+      work('hidden', null),
+      null,
+    ];
+    serve(t, (query) =>
+      query.get('kind') === 'release'
+        ? { total: 0, uncounted: 0, pulls: [], more: false, next: null }
+        : {
+            total: works.length,
+            uncounted: 0,
+            pulls: works.map((found, index) => row(index + 1, { work: found })),
+            more: false,
+            next: null,
+          },
+    );
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
+    const feature = await screen.findByTestId('pulls.every.feature');
+    await waitFor(() => expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(works.length));
+    const [runs, late, owner, idle, unknown, hidden] = within(feature).getAllByTestId('pulls.every.work') as [
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+    ];
+    expect(within(runs).getByTestId('pulls.every.work.kind')).toHaveTextContent('Running');
+    expect(within(runs).getByTestId('pulls.every.work.kind')).toHaveAttribute('data-tone', 'busy');
+    expect(within(runs).getByTestId('pulls.every.work.step')).toHaveTextContent('Review 1');
+    expect(within(runs).getByTestId('pulls.every.work.by')).toHaveTextContent(/^A review$/);
+    expect(within(runs).getByTestId('pulls.every.work.since')).toHaveTextContent('Since');
+    expect(within(runs).getByTestId('pulls.every.work.until')).toHaveTextContent('Ends at the latest');
+    // past its time: said so and never in the tone of a step that goes on
+    expect(within(late).getByTestId('pulls.every.work.kind')).toHaveAttribute('data-tone', 'bad');
+    expect(within(late).getByTestId('pulls.every.work.until')).toHaveTextContent('Should have ended');
+    expect(within(late).queryByTestId('pulls.every.work.since')).toBeNull();
+    expect(within(owner).getByTestId('pulls.every.work.kind')).toHaveTextContent('The merge lies with the owner');
+    expect(within(owner).getByTestId('pulls.every.work.by')).toHaveTextContent(/^The owner$/);
+    expect(within(owner).queryByTestId('pulls.every.work.until')).toBeNull();
+    expect(within(idle).getByTestId('pulls.every.work.kind')).toHaveTextContent('Nothing works on it');
+    expect(within(idle).getByTestId('pulls.every.work.kind')).toHaveAttribute('data-tone', 'bad');
+    expect(within(idle).queryByTestId('pulls.every.work.by')).toBeNull();
+    expect(within(idle).getByTestId('pulls.every.work.until')).toHaveTextContent('The hub acts again at the latest');
+    // a word this page has no text for stands behind a copy control only, as the ID of who has the step does
+    expect(within(unknown).getByTestId('pulls.every.work.step')).toHaveTextContent(/^A step this page does not know$/);
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    fireEvent.click(within(unknown).getByRole('button', { name: 'Copy the code of the step' }));
+    fireEvent.click(within(runs).getByRole('button', { name: 'Copy the ID of A review' }));
+    await waitFor(() => expect(writeText.mock.calls).toEqual([['fork_head'], [TASK]]));
+    expect(await within(unknown).findByText('Code copied')).toBeInTheDocument();
+    expect(feature).not.toHaveTextContent('fork_head');
+    expect(feature).not.toHaveTextContent(TASK);
+    for (const none of [owner, idle, hidden]) {
+      expect(within(none).queryByRole('button', { name: /^Copy/ })).toBeNull();
+    }
+    expect(within(hidden).getByTestId('pulls.every.work.kind')).toHaveTextContent('Work of another workgroup');
+    expect(within(hidden).queryByTestId('pulls.every.work.step')).toBeNull();
+    const unanswered = within(feature).getAllByTestId('pulls.every.row')[works.length - 1]!;
+    expect(within(unanswered).getByTestId('pulls.every.work.none')).toHaveTextContent(
+      'has not worked out the next step',
+    );
+  });
+
+  it('has a text for every step and actor in every language', async () => {
+    const [en, de] = await Promise.all([
+      import('../../src/core/i18n/lazy/pulls.en.json'),
+      import('../../src/core/i18n/lazy/pulls.de.json'),
+    ]);
+    const keys = [
+      ...WORK_STEPS.map((step) => `every.work.step.${step}`),
+      ...WORK_ACTORS.map((by) => `every.work.by.${by}`),
+      ...WORK_KINDS.map((kind) => `every.work.kind.${kind}`),
+    ];
+    for (const texts of [en.default, de.default] as Record<string, string>[]) {
+      expect(keys.filter((key) => !texts[key])).toEqual([]);
+    }
+    // one German word for one thing (ADR-796, C10): a session is a "Session"
+    const german = de.default as Record<string, string>;
+    expect(keys.filter((key) => german[key]?.includes('Sitzung'))).toEqual([]);
+    expect(Object.keys(WORK_TONE)).toEqual([...WORK_KINDS]);
   });
 
   it('sends the filters, the order and the chosen person to the hub and keeps them in the address', async () => {

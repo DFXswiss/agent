@@ -2,7 +2,8 @@
 // and – whenever `version` changes (a change, a revocation, the presence poll) – the range loaded so far read again
 // from the newest page. A new `read` (another org or workgroup) starts over with one page and shows nothing of the
 // previous list. Answers can arrive out of order (a slow poll after a change): only the newest request's answer is
-// shown, and a page loaded by `loadMore` is dropped when a re-read started meanwhile.
+// shown, and a page loaded by `loadMore` is dropped when a re-read started meanwhile. The hub's number of the list
+// (`total`) belongs to the rows of the same answer, so it is never the number of another list or of a dropped answer.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ListPaging } from '../../../core/lists/window';
 import { actionErrorCode } from '../../../core/org/batch';
@@ -19,6 +20,8 @@ export interface PagedList<T> {
   readonly more: boolean;
   /** The hub cut its (unpaged) answer at its cap. */
   readonly truncated: boolean;
+  /** The hub's number of the whole list as the newest answer names it; null while none is read or it names none. */
+  readonly total: number | null;
   /** The `version` whose read ended last, answered or failed; undefined before the first one ended. */
   readonly answered: unknown;
   readonly paging: ListPaging;
@@ -30,6 +33,7 @@ interface Loaded<T> {
   readonly rows: T[] | null;
   readonly next: string | null;
   readonly truncated: boolean;
+  readonly total: number | null;
   readonly code: string | null;
   /** The last read was one of the next page and failed; a failed re-read of the rows shown is none. */
   readonly stopped: boolean;
@@ -43,6 +47,14 @@ export function usePagedList<T>(read: Read<T>, id: (row: T) => string, version: 
   // the loaded range in pages, and the list it belongs to
   const range = useRef({ read, pages: 1 });
   const latest = useRef(0);
+  // the page is left: an answer that comes later sets nothing
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+    };
+  }, []);
   useEffect(() => {
     if (!active) return;
     if (range.current.read !== read) range.current = { read, pages: 1 };
@@ -50,7 +62,7 @@ export function usePagedList<T>(read: Read<T>, id: (row: T) => string, version: 
     const request = latest.current;
     readPages(read, range.current.pages, id).then(
       (found) => {
-        if (request !== latest.current) return;
+        if (left.current || request !== latest.current) return;
         range.current.pages = found.pages;
         setAnswered(version);
         setLoaded({
@@ -58,19 +70,20 @@ export function usePagedList<T>(read: Read<T>, id: (row: T) => string, version: 
           rows: found.rows,
           next: found.nextBefore,
           truncated: found.truncated,
+          total: found.total ?? null,
           code: null,
           stopped: false,
         });
       },
       (failure: unknown) => {
-        if (request !== latest.current) return;
+        if (left.current || request !== latest.current) return;
         setAnswered(version);
         const code = actionErrorCode(failure);
         // a failed re-read keeps the rows shown so far
         setLoaded((before) =>
           before?.read === read
             ? { ...before, code, stopped: false }
-            : { read, rows: null, next: null, truncated: false, code, stopped: false },
+            : { read, rows: null, next: null, truncated: false, total: null, code, stopped: false },
         );
       },
     );
@@ -84,29 +97,33 @@ export function usePagedList<T>(read: Read<T>, id: (row: T) => string, version: 
     read(next!)
       .then(
         (page) => {
-          if (request !== latest.current) return;
+          if (left.current || request !== latest.current) return;
           range.current.pages += 1;
           setLoaded((before) => ({
             ...before!,
             rows: appendRows(before!.rows!, page.rows, id),
             next: page.nextBefore,
             truncated: before!.truncated || page.truncated,
+            total: page.total ?? null,
             code: null,
             stopped: false,
           }));
         },
         (failure: unknown) => {
-          if (request !== latest.current) return;
+          if (left.current || request !== latest.current) return;
           setLoaded((before) => ({ ...before!, code: actionErrorCode(failure), stopped: true }));
         },
       )
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!left.current) setLoading(false);
+      });
   }, [read, id, next]);
   return {
     rows: current?.rows ?? null,
     code: current?.code ?? null,
     more: next !== null,
     truncated: current?.truncated ?? false,
+    total: current?.total ?? null,
     answered,
     paging: { hasMore: next !== null, loading, failed: current?.stopped ?? false, loadMore },
   };

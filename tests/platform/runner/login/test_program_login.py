@@ -5,7 +5,8 @@ central executor too).
 A double of the program's device-code login (a script in a real PTY) prints the prompt of the pinned version and
 stores its tokens in `$CODEX_HOME/auth.json`, as `codex login --device-auth` does (openai/codex tag `rust-v0.166.0`,
 `codex-rs/login/src/device_code_auth.rs`, `codex-rs/login/src/server.rs`). The flow is a fake of the request service;
-the write of the owner's record (`credentials.program_records.store_login`) is recorded.
+the write of the owner's record (`credentials.program_records.store_login`) is recorded. The automatic login, the check
+for humans, VNC and the record's own mailbox are tested with the first program's (`conftest.Provider`).
 """
 
 from __future__ import annotations
@@ -20,9 +21,11 @@ from typing import Any
 
 import pytest
 
+from agent_cli.account_login import Mailbox
 from agent_runner.credentials import program_records
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.login import program_login
+from agent_runner.login.automation import AutomationFailed, DeviceCode, Plan
 from agent_runner.login.relay import LoginOptions
 from agent_runner.quota import after_login
 from agent_runner.sessions.records import time_text
@@ -280,6 +283,7 @@ def test_a_missing_program_fails_at_once(tmp_path: Path, stored: list[Any]) -> N
     [
         (CredentialUnavailable("key_missing"), "credential_missing"),
         (CredentialUnavailable("refused", "forbidden"), "upstream_error"),
+        (CredentialUnavailable("no_address"), "token_invalid"),  # an account without a mail address
         (HubRefusal(403, "forbidden"), "upstream_error"),
         (HubTransportError("hub_unreachable"), "upstream_unreachable"),
     ],
@@ -324,6 +328,13 @@ def test_a_central_executor_runs_the_login_itself_and_stores_under_ck(
 
 
 FURTHER = "01a269d0-0000-7000-8000-0000000000f1"
+BOX = {
+    "imap_host": "imap.example.test",
+    "imap_port": 993,
+    "imap_user": "team",
+    "imap_password": "mailbox-password",
+    "email": "team@example.test",
+}
 
 
 @pytest.mark.parametrize(
@@ -352,6 +363,50 @@ def test_a_login_is_stored_as_the_named_record(
     assert body["account_id"]
 
 
+@pytest.mark.parametrize("named", [True, False])
+@pytest.mark.parametrize("ended", [True, False])
+@pytest.mark.parametrize("address", ["Team@example.test", "other@example.test"])
+def test_a_program_that_ends_although_its_page_failed_is_checked_like_the_automations_login(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, named: bool, ended: bool, address: str
+) -> None:
+    """The confirmation went through, but the page after it could not be read. While the program still waits the person
+    is asked, and the program may end just then: whoever confirmed, the login is only of the address the request names,
+    or without one of the record's account (`same_account`, compared where it is stored)."""
+    from agent_runner.login import requests  # noqa: PLC0415
+
+    choices: list[bool] = []
+
+    async def plan(*_args: Any) -> Plan:
+        return Plan(Mailbox(host="imap.example.test", user="team", password="mailbox-password"), "team@example.test")
+
+    async def automate(*_args: Any, device: DeviceCode, **_options: Any) -> str:
+        while ended and not device.ended():
+            await asyncio.sleep(0.01)
+        raise AutomationFailed("unknown_page")
+
+    async def store(*_args: Any, same_account: bool, **_options: Any) -> int:
+        choices.append(same_account)
+        return 1
+
+    monkeypatch.setattr(program_login, "_plan", plan)
+    monkeypatch.setattr(requests, "_automate", automate)
+    monkeypatch.setattr(program_records, "store_login", store)
+    token = jwt({"exp": EXP, "https://api.openai.com/profile": {"email": address}})
+    body: dict[str, Any] = {"kind": "openai_subscription", "mode": "automatic", "extended": True}
+    if named:
+        body["email"] = "team@example.test"
+    flow = Flow(tmp_path, program(tmp_path, tokens=tokens(access_token=token)), body)
+    run(flow)
+    asked = {"step": "authorize", "url": URL, "user_code": CODE, "automation": "failed", "reason": "unknown_page"}
+    last: dict[str, Any] = {"step": "done", **({"email": "team@example.test"} if ended else {})}
+    # without a named address the login after the answer reaches the store, which compares it with the record
+    stored = address.casefold() == "team@example.test" or not (ended or named)
+    if not stored:
+        last = {"step": "failed", "code": "token_invalid"}
+    assert flow.answers == [*([] if ended else [(asked, False)]), (last, True)]
+    assert choices == ([not named] if stored else [])
+
+
 @pytest.mark.parametrize(
     "body",
     [
@@ -366,6 +421,12 @@ def test_a_login_is_stored_as_the_named_record(
         {"kind": "openai_subscription", "name": "two\nlines"},
         {"kind": "openai_subscription", "note": "x" * 501},
         {"kind": "openai_subscription", "note": 5},
+        {"kind": "openai_subscription", "mode": "by-hand"},
+        {"kind": "openai_subscription", "email": "x@example.test"},  # an address is an automatic login's
+        {"kind": "openai_subscription", "subscription_id": FURTHER, "mailbox": BOX},  # so is a mailbox
+        {"kind": "openai_subscription", "mode": "automatic", "mailbox": BOX},  # which belongs to a named record
+        {"kind": "openai_subscription", "mode": "automatic", "subscription_id": FURTHER, "mailbox": {**BOX, "x": 1}},
+        {"kind": "openai_subscription", "mode": "automatic", "subscription_id": FURTHER, "mailbox": "box"},
     ],
 )
 def test_any_other_body_fails_before_the_program_starts(tmp_path: Path, stored: list[Any], body: Any) -> None:

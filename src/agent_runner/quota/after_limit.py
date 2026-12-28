@@ -8,12 +8,13 @@ brought forward - and nothing else happens here: no access is marked, no session
 hub acts on the reading it is sent (`agent_hub.models.outbox.quota_read`).
 
 `observe(env, status, key)` is called by the `usage` journal handler for every record of a session on a subscription
-access (`key` of `model.limits.access_key`: `own:<owner_id>` or `operator:sub-<record ID>`) except
-one the gateway answered itself (`gateway_refusal`: its `429` of the daily budget is no limit of the provider):
+access (`key`: `operator:sub-<record ID>`, `key_of`) except one the gateway answered itself (`gateway_refusal`: its
+`429` of the daily budget is no limit of the provider):
 
 - a successful record (`2xx`) ends the repeats for the access;
-- for every subscription of the second program, a person's own or an organization's, the key is the one of the record
-  the session's login was opened from (`operator:sub-<record ID>`, `key_of`);
+- the access is the one that served this very request (`model.served.of_request`), for either agent program:
+  a session may have moved to another subscription before its record comes here, so what it runs on now says nothing. A
+  record whose subscription is not known changes nothing;
 - a `429` starts `measure(context, key)` in a task of its own (never inside the journal's transaction).
 
 `measure` asks the poller that measures the access on this device to read it now (`hasten`) and runs one round of
@@ -25,8 +26,7 @@ and the account the polls report) and its log lines are those of the regular pol
   hub named for the owner (`quota_poll_owners`: the hub takes the `quota` item of that device alone).
   An access no poller of this device measures is not read here: its measuring device polls it;
 - **limits of the read**: at most one per access per `CHECK_S`; never before the wait the usage endpoint demanded
-  after its own `429` (`max(Retry-After, 300 s)`, kept by each poller) and never for a record the endpoint refused
-  (`401`/`403`: 24 h, or until a new login) - a refused `hasten` reads nothing;
+  after its own `429` (`max(Retry-After, 300 s)`, kept by each poller) - a refused `hasten` reads nothing;
 - **repeats**: Claude Code ends its turn after one refused request, so the next `429` may only come with the next
   prompt. A read the endpoint did not answer is therefore asked for again by `recheck` (every round of the task
   `quota`) once per `CHECK_S`, until a poller got an answer for the access (`settled`) or `REPEAT_S` passed since
@@ -87,12 +87,9 @@ def _line(context: Any, text: str) -> None:
     context.log.flush()
 
 
-def key_of(stamp: Any, key: str | None) -> str | None:
-    """The access key a session's `usage` record is observed under: the one of the record its login was opened from,
-    which `stamp` (`model.access.Stamp`) names for every subscription of the second program - its owner's `own:` key is
-    the first program's subscription -, else `key` (`model.limits.access_key`)."""
-    record = None if stamp is None else stamp.record
-    return key if record is None else limits.operator_key(FURTHER + record)
+def key_of(record: str | None) -> str | None:
+    """The access key of the subscription record that served a request (`model.served.of_request`), None without one."""
+    return None if record is None else limits.operator_key(FURTHER + record)
 
 
 def observe(env: Any, status: object, key: str | None) -> None:
@@ -102,7 +99,7 @@ def observe(env: Any, status: object, key: str | None) -> None:
         return
     if 200 <= status < 300:
         watch_for(context).pending.pop(key, None)
-    elif status == LIMITED and key.startswith((limits.OWN, limits.OPERATOR)):
+    elif status == LIMITED and key.startswith(limits.OPERATOR):
         schedule(context, measure(context, key))
 
 
@@ -128,11 +125,12 @@ async def settle(context: Any) -> None:
 
 def poller_of(found: Any, key: str) -> tuple[Poller | None, str]:
     """The poller of the round `found` that measures the access `key`, and the name it knows the access by."""
-    if key.startswith(limits.OWN):
-        return found.subscriptions, key[len(limits.OWN) :]
     name = key[len(limits.OPERATOR) :]
     if name.startswith(FURTHER):
         record = name[len(FURTHER) :]
+        owner = found.subscriptions.owner_of(record)
+        if owner is not None:
+            return found.subscriptions, owner  # a primary record this poller knows by its owner
         program = found.program()
         return (program if record in program.records else found.further()), record
     return None, name  # a token file is no subscription (ADR-538): nothing measures it

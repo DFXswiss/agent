@@ -18,7 +18,8 @@
 // - For an open release pull request `staging` -> `main` the states of its release review and security review with their
 //   start (`release/ReleaseReviews.tsx`), also when no task links it. One read per organization of the user asks for
 //   them, and its answer names the workgroups of the person's grants for the release action; on every other pull request
-//   the hub answers `404`, and nothing of it is shown.
+//   the hub answers `404`, and nothing of it is shown. The first `OVERVIEW_LIMIT` organizations that keep the release,
+//   then "Show all" to the sub-page with `?list=reviews` (`release/ReleaseReviewsAll.tsx`).
 // - Per organization that links it, what the platform's records say of it - the stored decision once served, the
 //   reviews of its head, its tasks with their to-dos, the other records and the earlier heads (`records/
 //   PullRecords.tsx`, docs/platform/pull-request-records.md "The page") - only while the hub has `pull_records` or
@@ -67,10 +68,13 @@ import { CiStartSection } from '../../cistart/CiStartSection';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { MergeRequestSection } from '../../merges/MergeRequestSection';
+import { PersonActs } from '../../personacts/PersonActs';
 import { type GrantPlace, ReleaseReviews, useGrantPlaces } from '../../release/ReleaseReviews';
+import { ReleaseReviewsAll } from '../../release/ReleaseReviewsAll';
 import {
   LIST_KEY,
   RELEASE_LIST,
+  REVIEWS_LIST,
   type ReleasePlace,
   releasePlaceKey,
   ReleasePlaceRow,
@@ -112,11 +116,13 @@ export function PullDeepLinkScreen() {
   );
 }
 
-/** The sub-page of every link, or with `?list=release` of every workgroup of the release action (module comment). */
+/** The sub-page of every link, with `?list=release` of every workgroup of the release action, or with `?list=reviews` of
+ *  every organization with the reviews of the release (module comment). */
 export function PullDeepLinkAllScreen() {
   const ref = useRoutePull();
   const [list] = useQueryParam(LIST_KEY);
   if (ref === null) return <Invalid />;
+  if (list === REVIEWS_LIST) return <ReleaseReviewsAll key={pullKey(ref)} pull={ref} />;
   const page = (pull: PullRef, status: Status) =>
     list === RELEASE_LIST ? <AllReleases pull={pull} status={status} /> : <AllLinks pull={pull} status={status} />;
   return <Lookup key={pullKey(ref)} pull={ref} page={page} />;
@@ -332,6 +338,7 @@ function Found({
   const { hits, tasks } = found;
   const [branches, setBranches] = useState<PullBranches | null>(null);
   const [granted, setGranted] = useState<readonly GrantPlace[] | null>(null);
+  const [own, setOwn] = useState<readonly GrantPlace[]>([]);
   return (
     <>
       {hits.length === 0 && tasks.length === 0 && (
@@ -368,7 +375,9 @@ function Found({
         {/* what tasks noted about the pull request (ADR-2925); no card without a note */}
         <PullNotes pull={pull} found={found} />
         <CiStartSections pull={pull} hits={hits} />
-        <ReleaseSections pull={pull} hits={hits} granted={granted} />
+        <ReleaseSections pull={pull} hits={hits} granted={granted} own={own} />
+        {/* what the person does with their own GitHub account, also past what the platform still misses */}
+        <PersonActs pull={pull} onPlaces={setOwn} />
         <ReleaseReviews
           pull={pull}
           release={branches?.base === 'main' && branches.head === 'staging'}

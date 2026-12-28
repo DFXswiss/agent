@@ -2,7 +2,7 @@
 // the newest ten files, the newest first, and the address of the list page of the whole run
 // (`screens/task/FilesScreen.tsx`, for support `screens/support/SupportListScreens.tsx`).
 import { useContext } from 'react';
-import { filesPath } from '../../core/chat/session-files';
+import { filesPath, runOf } from '../../core/chat/session-files';
 import type { TimelineItem } from '../../core/chat/timeline';
 import { OVERVIEW_LIMIT } from '../calm/Overview';
 import { TaskPages } from '../task-pages';
@@ -17,5 +17,5 @@ export const fileKey = (file: TimelineItem): string => file.key;
 export function useFilesPage(files: readonly TimelineItem[]): string | null {
   const pages = useContext(TaskPages);
   if (files.length <= OVERVIEW_LIMIT) return null;
-  return filesPath(pages!, files[0]!.sessionId!, files[0]!.seq, files.at(-1)!.seq);
+  return filesPath(pages!, files[0]!.sessionId!, runOf(files));
 }

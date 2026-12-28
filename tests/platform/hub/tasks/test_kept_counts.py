@@ -32,6 +32,7 @@ from agent_hub.tasks import days, kept, people, read
 from tests.platform.hub import statement_budget
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.measured import measured
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks import kept_previous as previous
 from tests.platform.hub.tasks import query_cost_scene as large
@@ -1635,16 +1636,17 @@ def _backlog_cells(desk: Desk, phase: str, expected: set[str]) -> None:
         assert desk.scene.reader.browser.get(status).status_code == 200
 
 
-def test_every_counter_request_answers_within_100_ms_with_a_backlog_of_marks_inside_and_outside_the_reader(
+def test_every_counter_request_answers_with_a_backlog_of_marks_inside_and_outside_the_reader(
     scene: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 2 of #2239 at 3168418, finding 1, measured at the hub (`agent_hub.http.timing`, ADR-1191): every counter
-    request and every statement behind it within 100 ms, each request on its own, with a backlog of marks the job has
+    request and every statement behind it, each request on its own, with a backlog of marks the job has
     not folded - `BACKLOG_OUTSIDE` tasks with attention records in another organization's workgroup (both tables'
     marks), then `BACKLOG_INSIDE` more in the reader's workgroup (over `READ_PENDING_MAX`). The cells: the counters, a
     status, a time zone, a person, a topic, `mine=1`, `people=1` and two grouped requests with `people`, on both routes,
     and the state route - first with the backlog outside alone (answered from the kept counts), then with both (the
-    present read within `PRESENT_MAX` tasks), then over `PRESENT_MAX` (`counting`). Their figures are printed."""
+    present read within `PRESENT_MAX` tasks), then over `PRESENT_MAX` (`counting`). Their figures are printed and
+    judged by no test (ADR-3753)."""
     _settle(scene)
     other = scene.scene.world.public_org()
     (foreign_wg,) = scene.rows("SELECT id FROM hub.wg WHERE org_id = %s ORDER BY id LIMIT 1", other.id)[0]
@@ -1665,12 +1667,11 @@ def test_every_counter_request_answers_within_100_ms_with_a_backlog_of_marks_ins
     snapshot = at_hub.snapshot()
     routes = [item for item in snapshot.routes if "/tasks/counts" in item.route]
     assert {item.route for item in routes} >= {"/v1/orgs/{org}/tasks/counts", "/v1/me/tasks/counts"}, routes
+    # each counter route's slowest request and the longest statement: the row `WORK tasks.counts_backlog` judges them
     for item in routes:
-        print(f"{item.route}: {item.count} requests, slowest {item.largest * 1000:.1f} ms, {item.over} over 100 ms")
+        measured("tasks.counts_backlog", item.largest, f"{item.route}, {item.count} requests, {item.over} over 100 ms")
     longest = max(snapshot.statements, key=lambda each: each.largest)
-    print(f"longest statement {longest.largest * 1000:.1f} ms ({longest.owner}: {longest.shape.text[:120]})")
-    assert all(item.over == 0 for item in routes), routes
-    assert all(item.over == 0 for item in snapshot.statements), [item for item in snapshot.statements if item.over]
+    measured("tasks.counts_backlog", longest.largest, f"longest statement, {longest.owner}: {longest.shape.text[:120]}")
 
 
 FAR = 100_000_000

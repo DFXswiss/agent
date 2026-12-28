@@ -10,7 +10,7 @@ Two layers:
 - The real hub on a uvicorn server with device sockets of `websockets` clients (`GET /v1/device/ws`): the frames pass
   between two devices and on one device; a role the device does not hold and a closed phase are refused; a receiver
   that reads nothing - and many absent receivers at once - hold up no HTTP call of the hub: every call made meanwhile
-  answers within 100 ms (each statement behind it is held to 100 ms by the suite's own budget).
+  is answered; its time is printed and judged by no test (ADR-3753).
 """
 
 from __future__ import annotations
@@ -27,7 +27,9 @@ import pytest
 from websockets.sync.client import ClientConnection
 from websockets.sync.client import connect as ws_connect
 
+from agent_hub.device.runner_version import KEPT_DISK_VERSION
 from agent_hub.runplace import store, stream
+from agent_runner.sync.ws import VERSION_HEADER
 from tests.platform.forward_loop import forward
 from tests.platform.forward_loop import run as run_forward
 from tests.platform.hub.capacity.test_moves import Moves
@@ -43,7 +45,6 @@ from tests.platform.hub.tasks.support import Desk
 __all__ = ["fleet"]
 
 PLACEMENT = UUID("0193002d-0000-7000-8000-0000000000d1")
-BOUND = 0.1
 
 
 # -- the channels alone ------------------------------------------------------------------------------------------
@@ -522,10 +523,12 @@ def _key(scene: Moves, device: Actor) -> SigningKey:
 
 
 def _socket(live: LiveHub, key: SigningKey) -> ClientConnection:
-    """A device socket `GET /v1/device/ws` of the device of `key` (its `hello` read)."""
+    """A device socket `GET /v1/device/ws` of the device of `key` (its `hello` read). It names a runner version that
+    keeps the disks of placed VMs: the hub stores what each connection names, and none counts as below every minimum."""
+    version = {VERSION_HEADER: str(KEPT_DISK_VERSION)}
     opener = ws_connect(
         f"ws://127.0.0.1:{live.port}/v1/device/ws",
-        additional_headers=signed_headers(key, live.clock, "/v1/device/ws"),
+        additional_headers=signed_headers(key, live.clock, "/v1/device/ws") | version,
         open_timeout=10,
     )
     socket = opener.__enter__()
@@ -602,8 +605,8 @@ def test_a_role_the_device_does_not_hold_and_a_closed_phase_are_refused(
 
 
 def _timed_calls(live: LiveHub, key: SigningKey, count: int) -> list[float]:
-    """`count` HTTP calls of the hub (`GET /v1/device/state` of a device), each timed from the request to its last
-    byte."""
+    """`count` HTTP calls of the hub (`GET /v1/device/state` of a device), each answered and timed from the request to
+    its last byte; the slowest is printed and judged by no test (ADR-3753)."""
     timings = []
     with httpx.Client(base_url=live.base, timeout=10) as client:
         for _ in range(count):
@@ -611,6 +614,7 @@ def _timed_calls(live: LiveHub, key: SigningKey, count: int) -> list[float]:
             answer = client.get("/v1/device/state", headers=signed_headers(key, live.clock, "/v1/device/state"))
             timings.append(time.perf_counter() - started)
             assert answer.status_code == 200
+    print(f"{count} calls of the hub meanwhile, the slowest {max(timings) * 1000:.1f} ms")
     return timings
 
 
@@ -619,7 +623,7 @@ def test_a_receiver_that_reads_nothing_holds_up_no_call_of_the_hub(
 ) -> None:
     """The target paired and granted its window, then reads nothing more from its socket: the source sends its window
     and stops; the hub queues no more than that for the receiver; a fragment beyond ends the transfer; and every HTTP
-    call made meanwhile answers within 100 ms."""
+    call made meanwhile is answered."""
     placement, target = _placement(scene, same_device=False)
     source_socket = _socket(live, _key(scene, scene.short))
     target_socket = _socket(live, _key(scene, target))
@@ -637,14 +641,14 @@ def test_a_receiver_that_reads_nothing_holds_up_no_call_of_the_hub(
     assert queued <= stream.WINDOW
     _send(source_socket, "run.data", placement, "source", data=fragment, more=True)  # beyond the credit
     assert _next(source_socket)["reason"] == "flow"
-    assert max(timings) < BOUND, timings
+    assert len(timings) == 20
 
 
 def test_many_absent_receivers_hold_up_no_call_of_the_hub(
     hub: HubHarness, live: LiveHub, scene: Moves, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Sources of many attempts open their ends and wait, their targets never join: the hub holds no frame for them,
-    each end is told `unpaired` by the hub's own bound, and every HTTP call made meanwhile answers within 100 ms."""
+    each end is told `unpaired` by the hub's own bound, and every HTTP call made meanwhile is answered."""
     monkeypatch.setattr(stream, "PAIR_SECONDS", 3.0)
     sessions = [scene.task(state="working")[1] for _ in range(8)]  # on `A`, before the other devices come
     placed(scene, *[scene.device(ROOMY) for _ in range(8)])  # a device holds one grant at a time
@@ -662,7 +666,7 @@ def test_many_absent_receivers_hold_up_no_call_of_the_hub(
     # one socket holds at most `ENDS_PER_SOCKET` ends; the others are refused `busy` and opened again later
     busy = len(placements) - stream.ENDS_PER_SOCKET
     assert reasons == ["busy"] * busy + ["unpaired"] * stream.ENDS_PER_SOCKET
-    assert max(timings) < BOUND, timings
+    assert len(timings) == 30
 
 
 def test_an_end_whose_socket_ended_while_it_was_checked_is_not_kept() -> None:

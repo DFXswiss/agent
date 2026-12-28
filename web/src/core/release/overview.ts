@@ -14,8 +14,11 @@
 //   only where the hub says that this person may except them (`exception`: an admin of the organization, no check
 //   GitHub itself requires), and only to an exception that names every check the hub holds open for this head, none in a
 //   worse state than the person saw (`covers`); where the person may not, the hub's reason for that is the one shown.
+// - `ownOffer`: what the person may do with their own GitHub account past every lock that does not make the proposed
+//   text wrong (ADR-3726): merge the release as GitHub lets them, or roll out one that was merged on GitHub.
 import { isPlainObject } from '../encoding/json';
 import { HubError } from '../net/signedFetch';
+import { type GithubRight, isNodeOrNull, isOffer, isRight, type Offer } from '../personacts/acts';
 import type { RequestsContext } from '../requests/client';
 import { RELEASE_REPOSITORY } from './releaseText';
 
@@ -70,6 +73,12 @@ export interface Brings {
   readonly switches: readonly string[];
 }
 
+/** What the person may do with their own GitHub account, with what they pass over (ADR-1821 section 16). */
+export interface OwnRelease extends Offer<'merge' | 'rollout'> {
+  readonly right: GithubRight;
+  readonly node_id: string | null;
+}
+
 export interface ReleaseOverview {
   readonly head: string;
   readonly base: string | null;
@@ -83,6 +92,8 @@ export interface ReleaseOverview {
   readonly exception: Exceptable | null;
   /** The hub's one reason why the release takes no approval now, null for none. */
   readonly lock: string | null;
+  /** Null from an older hub. */
+  readonly own: OwnRelease | null;
 }
 
 /** How many entries each list of the short overview has, as the hub counts them; 0 for what it has not read. */
@@ -182,27 +193,34 @@ export function checksOf(value: Record<string, unknown>): Omit<Checks, 'head'> {
   };
 }
 
+const isOwn = isOffer(['merge', 'rollout']);
+
+function ownOf(value: unknown): OwnRelease | null {
+  if (value === undefined) return null;
+  const { right, node_id: node } = value as Partial<OwnRelease>;
+  return isOwn(value) && isRight(right) && isNodeOrNull(node) ? (value as OwnRelease) : invalid();
+}
+
 /** The strict form of the hub's answer for pull request `number`; `unavailable` for any other form. */
 export function overviewOf(value: unknown, number: number): ReleaseOverview {
   const { answer, head, base } = pairOf(value, number);
-  return { head, base, brings: bringsOf(answer), ...checksOf(answer) };
+  return { head, base, brings: bringsOf(answer), ...checksOf(answer), own: ownOf(answer.own) };
 }
 
 /** The totals of an answer with `limit`: none is below what the answer lists. */
 function totalsOf(answer: Record<string, unknown>, overview: ReleaseOverview): Totals {
-  const { checks_total: checks, checks_not_passed: notPassed, open_total: open, switches_total: switches } = answer;
+  const { checks_total: checks, checks_not_passed: notPassed, open_total: open } = answer;
+  const { migrations_total: migrations, switches_total: switches } = answer;
   const { brings, exception } = overview;
   if (!count(checks, overview.checks.length) || !count(open, overview.open.length)) return invalid();
   if (!count(notPassed, 0) || notPassed > checks) return invalid();
   const required = exception === null ? 0 : (answer.exception as Record<string, unknown>).checks_total;
   if (!count(required, exception?.checks.length ?? 0)) return invalid();
   const known = { checks, notPassed, open, required };
-  if (brings === null) return switches === null ? { ...known, migrations: 0, switches: 0 } : invalid();
-  if (!count(switches, brings.switches.length)) return invalid();
-  const migrations = (answer.migrations as { names: unknown[]; total?: unknown }[]).reduce(
-    (sum, { names, total }) => (count(total, names.length) ? sum + total : invalid()),
-    0,
-  );
+  if (brings === null) {
+    return migrations === null && switches === null ? { ...known, migrations: 0, switches: 0 } : invalid();
+  }
+  if (!count(migrations, brings.migrations.length) || !count(switches, brings.switches.length)) return invalid();
   return { ...known, migrations, switches };
 }
 
@@ -317,6 +335,14 @@ export interface Exception {
 export const openChecks = (overview: Pick<Checks, 'checks' | 'open'>): ExceptedCheck[] =>
   overview.checks.filter((check) => overview.open.includes(check.name)).map(({ name, state }) => ({ name, state }));
 
+/** The exception for exactly the open checks a page names, null where nobody may give one or the page names only some of
+ *  them: what a person confirms, they saw. */
+export function shownException(overview: ReleaseOverview & Partial<ShownOverview>): Exception | null {
+  const checks = openChecks(overview);
+  const exception = { head: overview.head, checks };
+  return covers(exception, overview) ? exception : null;
+}
+
 /** `now` is the check the person saw, in the same state or a better one (the order of `CHECK_STATES`). */
 const stillSeen = (now: ExceptedCheck, seen: readonly ExceptedCheck[]): boolean =>
   seen.some((item) => item.name === now.name && CHECK_STATES.indexOf(now.state) >= CHECK_STATES.indexOf(item.state));
@@ -359,4 +385,24 @@ export function lockOf(input: {
   if (overview.base !== null && overview.base !== input.base) return 'stale_base';
   if (overview.lock === null || !CHECK_LOCKS.includes(overview.lock)) return overview.lock;
   return covers(input.exception, overview) ? null : (overview.exception?.reason ?? overview.lock);
+}
+
+/** The person's own act beside a proposal, null when none is offered (module comment): not for a text that expired or
+ *  names another head or base. A merge is offered where a lock holds the approval, or to a person without a merge grant
+ *  of the platform (`granted` false); a rollout once the release was merged on GitHub. */
+export function ownOffer(input: {
+  readonly open: boolean;
+  readonly expired: boolean;
+  readonly head: string;
+  readonly base: string;
+  readonly overview: ReleaseOverview | null;
+  readonly lock: string | null;
+  readonly granted: boolean;
+}): OwnRelease | null {
+  const { overview, open, granted, lock } = input;
+  const own = overview?.own ?? null;
+  if (own === null || own.refusal !== null || input.expired || overview!.head !== input.head) return null;
+  if (own.act === 'rollout') return open ? null : own;
+  const moved = overview!.base !== null && overview!.base !== input.base;
+  return open && !moved && (lock !== null || !granted) ? own : null;
 }

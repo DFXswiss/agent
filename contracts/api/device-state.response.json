@@ -475,7 +475,7 @@
                 },
                 "max_size_by_person": {
                   "type": "boolean",
-                  "description": "ADR-2054 as corrected on 2026-12-24: whether a person set max_size for this one device (a device override, never a platform or kind default). Only then max_size holds the test VM of a test.run; otherwise that VM is bounded by what the device physically has. Absent from an older hub, and then max_size holds it as before"
+                  "description": "ADR-2054 as corrected on 2026-12-24: whether a person set max_size for this one device (a device override, never a platform or kind default). Only then max_size holds the test VM of a test.run and, since 2026-12-28, the VM of a CI check; otherwise that VM is bounded by what the device physically has. Absent from an older hub, and then max_size holds it as before"
                 }
               },
               "additionalProperties": false
@@ -1317,6 +1317,16 @@
               "minItems": 0,
               "maxItems": 10000
             },
+            "outcomes": {
+              "type": "boolean",
+              "const": true,
+              "description": "ADR-1892 sections 6c and 6d: the hub takes a failed measurement with its cause (outbox item quota, failure) and the addresses of the records this device measures (GET /v1/device/subscription-addresses, PUT /v1/device/subscriptions/{id}/addresses); absent from an older hub, to which a runner sends neither"
+            },
+            "addresses": {
+              "type": "boolean",
+              "const": true,
+              "description": "ADR-1892 section 6e: the hub stores a subscription only with the address of its account (address and addresses of the credential writes) and takes the needs address_unknown and login_incomplete; absent from an older hub, which refuses these fields"
+            },
             "usage_unknown": {
               "type": "boolean",
               "const": true,
@@ -1326,6 +1336,11 @@
               "type": "boolean",
               "const": true,
               "description": "contract change PR-3522: the hub accepts the renewal write of a person's primary claude_subscription without a request (PUT /v1/device/credentials/{owner}/claude_subscription with renewal true) from the device it names for the owner in quota_poll_owners or, after that election moved, from the device that wrote the stored version; sent by every hub of that change, whatever its switches (api stays 6 while multi_agent is off); absent from an older hub, and a runner then never renews such a login"
+            },
+            "renewal_claims": {
+              "type": "boolean",
+              "const": true,
+              "description": "contract change PR-3714: the hub decides which device renews a subscription login of either agent program (POST /v1/device/renewal-claims) and takes quota.unopened, a record the elected device could not open; sent by every hub of that change, whatever its switches (api stays 6 while multi_agent is off); absent from an older hub: a runner then renews only while a state it reads right before the renewal names it in quota_poll_owners, and does not send quota.unopened"
             },
             "admin_private": {
               "type": "boolean",

@@ -19,6 +19,12 @@ organizations never serves the user's sessions, so it never makes the user's own
 An own subscription (the user's primary record) of such an account is a **duplicate**: it would come first in the
 selection (ADR-081 section 3) and spend the same quota twice.
 
+Such a naming counts only while it belongs to the record's current version (`NAMED_NOW`): the hub does not see whether
+a sealed record still holds a login, and a record that was logged out keeps its use and the name of its former account,
+which no device measures any more. So it blocks nobody's own login of that account, whichever program it is of. After a
+write that may have changed the login the record counts again with the next measurement at least `SETTLED` later,
+normally within a quarter of an hour; a renewal by a device keeps the login and carries the naming on (`login_renewed`).
+
 - `refuse_duplicate(connection, user, ref, kind)`: `409 subscription_duplicate_account` when `ref` is an organization's
   subscription for the user (the upload of `PUT /v1/me/credentials/{kind}`).
 - `uploaded(connection, owner, ref, now, kind)`: the naming of the user's primary record after such an upload (None: the
@@ -28,6 +34,12 @@ selection (ADR-081 section 3) and spend the same quota twice.
   alone.
 - `duplicate_owners(connection, owners, kind)`: the owners among `owners` (all owners when None) whose primary record is
   a duplicate.
+- `own_duplicate(connection, owner, family)`: the same question as a session of the owner asks it (the walk of the
+  access decision, the model picker, the Review 2 reviewer): a duplicate gives way to the organization's subscription,
+  so only one a session can be given counts. Of a further program an organization's primary record always does, its
+  further ones and a person's released ones only where a device announced the feature each needs (`opens`,
+  `shared.Release.needs`): elsewhere the own login stays, since skipped for a record nobody can open there it would
+  leave its owner's session without any access.
 - `same(connection, owner, ref, kind)`: an upload of the owner's primary record is a login of the account its current
   version was named with - the upload of that version named `ref` and no measurement of another account replaced
   the naming since; never for an upload that names no account, and never by a measured naming alone. A new version
@@ -37,7 +49,7 @@ selection (ADR-081 section 3) and spend the same quota twice.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -46,22 +58,35 @@ import psycopg
 
 from agent_hub.db import kept
 from agent_hub.db.kept import Read
+from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.errors import HubError
-from agent_hub.subscriptions.shared import OWNER_IN_ORG, RELEASABLE, walk_kinds
+from agent_hub.subscription_kinds import BY_FAMILY
+from agent_hub.subscriptions.shared import OPENS, OWNER_IN_ORG, RELEASABLE, walk_kinds
 
 Connection = psycopg.Connection[Any]
 DUPLICATE = "subscription_duplicate_account"
 FIRST = walk_kinds()[0]
 """The kind a caller means that names none: the one the walk of the access decision reads."""
 
+SETTLED = "interval '1 minute'"
+"""How long after a new version of a record a reading may still come from the token of the former one: a device reads
+the changed record at its next pass, every 30 seconds. Such a reading names no account of the new version (`NAME`)."""
+NAMED_NOW = "(hc.version = 1 OR h.seen_at >= hc.updated_at)"
+"""SQL over a naming `h` of the record `hc`: it names the login of the record's current version. A first version was
+never logged out, so every naming is of its login, also one by a device whose clock is behind the hub's."""
+
 # a subscription of the kind naming the account that the one rule releases for an organization of the user (module
-# docstring): its mirrored use lists an organization the user and its owner are both active members of
+# docstring): its mirrored use lists an organization the user and its owner are both active members of. A primary record
+# is an organization's here (`RELEASABLE`); `further` and `lent` say whether its further ones and persons' ones count
 _ORG_HOLDS = (
     "SELECT 1 FROM hub.subscription_account h"
     " JOIN hub.credential hc ON hc.id = h.credential_id AND hc.kind = %(kind)s AND "
     + RELEASABLE.format(c="hc")
-    + " JOIN hub.subscription_use u ON u.credential_id = h.credential_id"
-    " WHERE h.account_ref = {ref} AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(u.orgs) o(value) WHERE "
+    + " AND (hc.is_primary OR CASE WHEN hc.owner_kind = 'org' THEN %(further)s ELSE %(lent)s END)"
+    " JOIN hub.subscription_use u ON u.credential_id = h.credential_id"
+    " WHERE h.account_ref = {ref} AND "
+    + NAMED_NOW
+    + " AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(u.orgs) o(value) WHERE "
     + OWNER_IN_ORG.format(owner="{user}", org="o.value")
     + " AND "
     + OWNER_IN_ORG.format(owner="hc.owner_id", org="o.value")
@@ -79,18 +104,28 @@ NAME = (
     " SELECT c.id, c.owner_id, %(ref)s, %(at)s, %(source)s FROM hub.credential c"
     " WHERE c.owner_id = %(owner)s AND c.kind = %(kind)s"
     " AND ((%(id)s::uuid IS NULL AND c.is_primary) OR c.id = %(id)s::uuid)"
+    f" AND (c.version = 1 OR NOT {RELEASABLE.format(c='c')} OR %(at)s >= c.updated_at + {SETTLED})"
     " ON CONFLICT (credential_id) DO UPDATE SET account_ref = EXCLUDED.account_ref, seen_at = EXCLUDED.seen_at,"
     " source = EXCLUDED.source WHERE hub.subscription_account.seen_at <= EXCLUDED.seen_at"
     " AND NOT (hub.subscription_account.source = 'upload'"
-    " AND hub.subscription_account.account_ref IS NOT DISTINCT FROM EXCLUDED.account_ref)"
+    " AND hub.subscription_account.account_ref IS NOT DISTINCT FROM EXCLUDED.account_ref"
+    " AND EXISTS (SELECT 1 FROM hub.credential own WHERE own.id = EXCLUDED.credential_id"
+    f" AND NOT {RELEASABLE.format(c='own')}))"
 )
-"""A measurement that names the account an upload named already leaves that naming as it is (`same` reads it); one
-that names another account replaces it, the newer time winning."""
+"""A measurement that names the account an upload named already leaves that naming as it is while the record is a
+person's primary one (`same` reads it); one that names another account replaces it, the newer time winning. A primary
+record that moved to an organization is named by its measurements as every other one (`NAMED_NOW`). A reading of a
+record that can be an organization's subscription names nothing within `SETTLED` of a new version."""
+
+
+def _counting(opens: Collection[str]) -> dict[str, bool]:
+    """The records `_ORG_HOLDS` counts besides an organization's primary one: those the features `opens` open."""
+    return {"further": PROGRAM_RECORDS in opens, "lent": PROGRAM_PERSONAL in opens}
 
 
 def org_holds(connection: Connection, user: UUID, ref: str, kind: str = FIRST) -> bool:
     """`ref` is an organization's subscription of `kind` for the user (module docstring)."""
-    row = connection.execute(HOLDS, {"ref": ref, "user": user, "kind": kind}).fetchone()
+    row = connection.execute(HOLDS, {"ref": ref, "user": user, "kind": kind, **_counting(OPENS)}).fetchone()
     return bool(row is not None and row[0])
 
 
@@ -134,6 +169,17 @@ def login_kept(connection: Connection, owner: UUID, now: datetime, kind: str = F
     connection.execute(KEPT, (now, owner, kind))
 
 
+def login_renewed(connection: Connection, record: UUID, *, version: int, stored_at: datetime, now: datetime) -> None:
+    """After a device wrote the record again with the same login (a renewal, a re-seal): the account named for the
+    replaced version, `version` of `stored_at`, is the one of the new version as well (`NAMED_NOW`). A naming that was
+    of an older version stays one. It takes the naming's row after the write's audit rows, as an outbox push does."""
+    connection.execute(
+        "UPDATE hub.subscription_account SET seen_at = GREATEST(seen_at, %s)"
+        " WHERE credential_id = %s AND (%s OR seen_at >= %s)",
+        (now, record, version == 1, stored_at),
+    )
+
+
 def measured(
     connection: Connection, owner: UUID, subscription: UUID | None, ref: str, at: datetime, *, kind: str = FIRST
 ) -> None:
@@ -162,12 +208,25 @@ def same(connection: Connection, owner: UUID, ref: str | None, kind: str = FIRST
     return ref is not None and connection.execute(SAME, (kind, owner, ref)).fetchone() is not None
 
 
-def duplicates_read(owners: Iterable[UUID] | None = None, kind: str = FIRST) -> Read:
-    """The read of `duplicate_owners`."""
+def duplicates_read(owners: Iterable[UUID] | None = None, kind: str = FIRST, *, opens: Collection[str] = OPENS) -> Read:
+    """The read of `duplicate_owners`; `opens`: the features whose records count beside an organization's primary one,
+    by default every record."""
     asked = None if owners is None else [str(owner) for owner in owners]
-    return Read(DUPLICATES, {"owners": asked, "kind": kind})
+    return Read(DUPLICATES, {"owners": asked, "kind": kind, **_counting(opens)})
 
 
 def duplicate_owners(connection: Connection, owners: Iterable[UUID] | None = None, kind: str = FIRST) -> list[UUID]:
     """The owners whose primary record of `kind` is a duplicate, sorted (module docstring)."""
     return [UUID(str(row[0])) for row in kept.rows(connection, duplicates_read(owners, kind))]
+
+
+def own_duplicate(
+    connection: Connection, owner: UUID, family: str | None = None, *, opens: Collection[str] = ()
+) -> bool:
+    """The owner's own subscription of the provider `family` (None: of the program a task without a pin runs) gives way
+    to an organization's of the same account (module docstring). `opens`: those of `shared.OPENS` the session's device,
+    or one of those asked for, announced; without them only an organization's primary record of a further program
+    counts. Every device opens every record of the first program, so there each counts."""
+    kind = FIRST if family is None else BY_FAMILY[family].kind
+    read = duplicates_read([owner], kind, opens=OPENS if kind in walk_kinds() else opens)
+    return bool(kept.rows(connection, read))

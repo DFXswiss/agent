@@ -1,0 +1,110 @@
+// The routes of a person's own acts on GitHub (ADR-3726) on the scriptable client of the task world: the page of one pull
+// request, the order of an act with its sealed request, the runs of the branch, and a central executor of the verified log
+// that takes the request (`core/requests/devices-hub.ts`). Nothing is verified here: the hub's own tests do that.
+import { newHeader, sealCredential } from '../../../src/core/crypto/credential';
+import { bodyJson } from '../../../src/core/encoding/json';
+import { setLog } from '../../../src/core/store/slices/orgs';
+import { actor } from '../log/world';
+import type { TaskWorld } from '../tasks/world';
+
+export const PULL = { repo: 'DFXswiss/agent', number: 2274 };
+export const HEAD = '2'.repeat(40);
+export const NODE = 'PR_kwDOexample2274';
+export const AT = '2026-12-28T10:00:00.000Z';
+export const ACT_ID = '0193002d-0000-7000-8000-0000000000e1';
+
+export const right = (change: Record<string, unknown> = {}) => ({
+  account_id: 42,
+  role: 'admin',
+  read_at: AT,
+  reason: null,
+  ...change,
+});
+
+/** One act as the hub keeps it. */
+export const actRow = (person: string, change: Record<string, unknown> = {}) => ({
+  id: ACT_ID,
+  act: 'merge',
+  person_id: person,
+  head_sha: HEAD,
+  passed_over: [] as string[],
+  role: 'admin',
+  created_at: AT,
+  state: 'waiting',
+  outcome: null as string | null,
+  outcome_at: null as string | null,
+  ...change,
+});
+
+/** The hub's answer for an open pull request into `develop` whose merge passes over two conditions. */
+export const actsPage = (change: Record<string, unknown> = {}) => ({
+  repo: PULL.repo.toLowerCase(),
+  number: PULL.number,
+  state: 'open',
+  draft: false,
+  base: 'develop',
+  head: 'feature',
+  head_sha: HEAD,
+  node_id: NODE as string | null,
+  right: right(),
+  acts: [
+    { act: 'merge', refusal: null, conditions: ['checks_running', 'failed: platform / unit'] },
+    { act: 'ready', refusal: 'not_draft', conditions: [] },
+    { act: 'approve', refusal: null, conditions: [] },
+    { act: 'close', refusal: null, conditions: [] },
+    { act: 'reopen', refusal: 'not_closed', conditions: [] },
+  ],
+  release_wg: null as string | null,
+  newest: [] as unknown[],
+  ...change,
+});
+
+export const run = (change: Record<string, unknown> = {}) => ({
+  id: 77,
+  attempt: 1,
+  workflow: 'ci.yml',
+  head_sha: HEAD,
+  status: 'completed',
+  conclusion: 'failure',
+  created_at: AT,
+  ...change,
+});
+
+export const actsRoute = (t: TaskWorld) => `/v1/orgs/${t.org}/person-acts`;
+export const runsRoute = (t: TaskWorld) => `GET /v1/orgs/${t.org}/workflow-runs`;
+
+/** A central executor of the verified log that takes the acts of a person; `online` false: it is there and gone. */
+export async function withExecutor(t: TaskWorld, { online = true, features = ['github.person_act'] } = {}) {
+  const device = await actor('dev-central');
+  await t.world.admitDevice(t.me, device, [t.wg]);
+  setLog(t.store, t.org, t.world.log!);
+  const row = {
+    device_id: device.id,
+    kind: 'platform',
+    org_id: t.org,
+    wg_ids: [t.wg],
+    online,
+    last_seen_at: null,
+    features,
+  };
+  t.client.on('GET /v1/me/devices', () => ({ devices: [row], central: [device.id] }));
+  return { device, row };
+}
+
+/** Connects the GitHub account 42 of the person with a record they sealed themselves; the hub takes its number. */
+export async function connectAccount(t: TaskWorld) {
+  t.client.on('GET /v1/wraps', () => ({ wraps: [t.credWrap] }));
+  const header = newHeader({
+    id: '0190f000-0000-7000-8000-0000000000c1',
+    owner: t.me.id,
+    kind: 'github',
+    version: 2,
+    epoch: 1,
+    author: t.me.id,
+    ts: '2026-11-21T12:00:00.000Z',
+  });
+  const body = { token: 'gho_not_real', login: 'octo-cat', user_id: 42, scopes: [], created_at: header.ts };
+  const record = await sealCredential(t.credKey, header, bodyJson(body), t.me.identity.sig.privateKey);
+  t.client.on('GET /v1/me/credentials/github', () => ({ record }));
+  t.client.on('PUT /v1/me/github-account', () => ({}));
+}

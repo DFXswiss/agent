@@ -24,11 +24,18 @@ export const LIST_IDS = [
   'home.situation.organizations',
   // every open deploy request that waits for the user, below Home (ADR-849 section 7)
   'home.deploys',
+  // every GitHub identity of the platform with its free share, below Home (platform admins only)
+  'home.github-quota',
   'members',
+  'members.access',
   'members.invites',
   'devices',
   'devices.invites',
+  // the VMs of the workgroups of the user on one device with their sessions and work VMs, the page of the device
+  'devices.vms',
   'workgroups',
+  // the outdated VMs of one workgroup with what holds each, and the sessions a switch concerns
+  'workgroups.vms',
   'platform-invites',
   'platform.fleet',
   // every device with central work starts (WORK-DISK, the sub-page of the section "Scheduling")
@@ -52,7 +59,23 @@ export const LIST_IDS = [
   'open-pulls.every.release',
   // the VMs of one group of a device on its page (ADR-796)
   'platform.fleet.vms',
+  // the list pages of the billing of an organization (12-billing.md section 9)
+  'billing.credits',
+  'billing.days',
+  'billing.workgroups',
+  'billing.people',
+  'billing.prices',
+  'billing.market',
   'settings.agents.activity',
+  // every agent ever connected to the account, the list page of the card "Connected agents"
+  'settings.agents',
+  'settings.passkeys',
+  'settings.confirmations',
+  // every mailbox of the user, the workgroups one of them is released to, and every push device of the account, the
+  // list pages of the cards "Mailboxes" and "Push notifications"
+  'settings.mailboxes',
+  'settings.mailboxes.workgroups',
+  'settings.push',
   'monitoring.tree',
   // the full list of "Who used how much" of the monitoring page, the runner capacity per person (08-monitoring.md
   // section 6.3)
@@ -153,8 +176,11 @@ export const LIST_IDS = [
   'subscriptions.manage.org',
   // the refusals and limits of one own subscription, newest first, 50 a page from the hub (SUB-LIMITS)
   'subscriptions.limits',
+  // the organizations that hold a task by its urgency (ADR-1148)
+  'subscriptions.paused',
   // the record of the production log queries of a workgroup (ADR-775 section 3)
   'wg-settings.logs',
+  'wg-settings.profiles',
   // the merge grants of a workgroup and the merge managers of its organization (ADR-1660), 50 a page from the hub: the
   // sub-pages of the merge section of the settings of a workgroup
   'merge.grants',

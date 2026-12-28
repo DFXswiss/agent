@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/pr.parity.json",
   "title": "audit detail pr.parity",
-  "description": "detail of audit rows with action pr.parity (ADR-1661 section 6 step 3): the hub compared the recorded pull request intents of a core repository (the target) with what happened on one UTC day, in the default workgroup of the repository's organization. event begun: the first day of the repository, recorded before it is compared; counted: the cases of a kind, result and cause; difference: one unexplained case with its number, head, kind, cause and time; unread: a pull request that was not judged; compared, always the last row of a day: its totals, where compared leaves out the cases that were not judged and no_data says that none was compared. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action pr.parity (ADR-1661 section 6 step 3): the hub compared the recorded pull request intents of a core repository (the target) with what happened on one UTC day, in the default workgroup of the repository's organization. event begun: the first day of the repository, recorded before it is compared; counted: the cases of a kind, result and cause; difference: one unexplained case with its number, head, kind, cause and time; unread: a pull request that was not judged; compared, always the last row of a result: the day's totals, where compared leaves out the cases that were not judged and no_data says that none was compared; failed (the audit result failed): the comparison of the day ended with an error and stays due, recorded once until the repository has another row. A day is compared again when the rules changed: the newest compared row of a day and the rows right before it are its result. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "event": {
@@ -12,8 +12,14 @@
         "counted",
         "difference",
         "unread",
-        "compared"
+        "compared",
+        "failed"
       ]
+    },
+    "error": {
+      "description": "in failed: the class of the error that ended the comparison, never its text",
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
     },
     "repository": {
       "description": "the core repository as owner/name; a private one by its alias, where it has one",
@@ -60,6 +66,22 @@
     "happened_at": {
       "description": "the time of the intent, or without one the time of what happened",
       "$ref": "../common.json#/$defs/time"
+    },
+    "outcome": {
+      "description": "in difference with the cause write_failed: the code the hub's own write ended with, never a text; absent in every other row and in those of an older hub",
+      "type": "string",
+      "pattern": "^(failed|refused:[a-z0-9_]{1,40})$"
+    },
+    "rules": {
+      "description": "in compared: the number of the rules the day was compared by; absent in the rows of an older hub, which counts as older than every number",
+      "type": "integer",
+      "minimum": 1
+    },
+    "led_seconds": {
+      "description": "in compared: how many seconds of the day the kept rows prove that the hub led the pull requests of the workgroup the row stands in (its setting hub_leads, before 2026-12-28 the switch hub_leads_pulls); absent in the rows of an older hub",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 86400
     },
     "pulls": {
       "description": "the pull requests that were judged",

@@ -18,7 +18,6 @@ import { formatNumber } from '../../core/i18n';
 import { formatPercent } from '../../core/monitoring/units';
 import type { SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import { formatTokens } from '../../core/subscriptions/usage';
-import { usageCounts } from '../../core/subscriptions/usage-view';
 import { Disclosure } from '../calm/Disclosure';
 import { Info, InfoRow } from '../calm/Info';
 import { PAGE_TITLE } from '../calm/Page';
@@ -99,15 +98,16 @@ export function UsageOverview({ rows }: { readonly rows: readonly SubscriptionRo
   const { t, locale } = useTexts();
   const org = useStore((state) => state.session.activeOrg, app.store);
   const state = useUsagePeriod();
-  const usage = useUsage(state.period, state.range);
-  const names = useUsageNames(rows);
+  const usage = useUsage(state.period, state.range, undefined, undefined, PEOPLE_SHOWN);
+  // the answer holds no entry: the people's subscriptions carry the addresses
+  const names = useUsageNames(rows, usage.answer?.subscriptions, usage.answer?.people);
   const answer = usage.invalid ? null : usage.answer;
   const range = state.period === 'range';
   const items = useMemo(
-    () => (answer === null ? NO_ITEMS : personItems(answer.people, answer.subscriptions, names, state.query, range)),
+    () => (answer === null ? NO_ITEMS : personItems(answer.people, names, state.query, range)),
     [answer, names, state.query, range],
   );
-  const counts = usageCounts(answer?.subscriptions ?? []);
+  const unused = answer?.subscriptionsUnused ?? 0;
   const total = answer?.peopleTotal ?? null;
   const count = (value: number) => formatNumber(value, locale);
   const top = items[0];
@@ -140,7 +140,13 @@ export function UsageOverview({ rows }: { readonly rows: readonly SubscriptionRo
         </p>
       )}
       {answer !== null && items.length > 0 && (
-        <Overview figures={figures} total={items.length} limit={PEOPLE_SHOWN} allTo={people} testId="subusage.overview">
+        <Overview
+          figures={figures}
+          total={total?.people ?? null}
+          limit={PEOPLE_SHOWN}
+          allTo={people}
+          testId="subusage.overview"
+        >
           {/* the people as a collapsible section with its lock (`calm/Disclosure.tsx`): open, as the page is about
               them (the owner's decision of 2026-12-11), the figures and "Show all" in sight while closed; the usage
               carries no warning, so nothing reopens it by itself */}
@@ -163,20 +169,18 @@ export function UsageOverview({ rows }: { readonly rows: readonly SubscriptionRo
           </Disclosure>
         </Overview>
       )}
-      {answer !== null && answer.subscriptions.length > 0 && (
+      {answer !== null && answer.subscriptionsTotal > 0 && (
         <div className="flex min-w-0 flex-wrap gap-x-6" data-testid="subusage.secondary">
           <Link className={SECONDARY} to={bySubscription} data-testid="subusage.by-subscription">
             {t('subusage.by-subscription')}
           </Link>
-          {counts.unused > 0 && (
+          {unused > 0 && (
             <Link
               className={SECONDARY}
               to={`/subscriptions/usage/all${state.query === '' ? '?' : `${state.query}&`}use=unused`}
               data-testid="subusage.overview.remainder"
             >
-              {counts.unused === 1
-                ? t('subusage.unused.one')
-                : t('subusage.unused.many', { count: count(counts.unused) })}
+              {unused === 1 ? t('subusage.unused.one') : t('subusage.unused.many', { count: count(unused) })}
             </Link>
           )}
         </div>

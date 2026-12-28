@@ -23,7 +23,9 @@ of it as `effect`):
   named this access and was carried out - a first placement above all). Such a refusal is judged at once: a token
   that dies before a measuring device reports it and before a session older than `GRACE` is refused is hit only by
   new sessions, each fails within seconds, and every refusal fell within `GRACE` of the session's first order, so
-  none blocked the record and the next session was placed on it again (ADR-818 amendment of 2026-12-17);
+  none blocked the record and the next session was placed on it again (ADR-818 amendment of 2026-12-17); the same
+  holds for a `model_not_in_plan` of such a session (`FIRST_PLACEMENT_FACTS`, amendment of 2026-12-28): a model the
+  provider refuses at the session's start makes its `refused_model` limit at once, for both agent programs;
 - `402` of a DFX key: `exhausted` until `at + DFX_KEY`, again at each further one;
 - `model_not_in_plan` of a subscription: `refused_model` for that model until `at + REFUSED_MODEL`, and for a record
   only while its version is the refused one;
@@ -223,6 +225,12 @@ GRACE = timedelta(seconds=60)
 REFUSALS = frozenset({"401", "403"})
 """The provider's refusals of an access's credential: within `GRACE` they count for a session that ran on no other
 access before (`Observed.before`)."""
+FIRST_PLACEMENT_FACTS = REFUSALS | {MODEL_NOT_IN_PLAN}
+"""The observations that count within `GRACE` for a session that ran on no other access before: the refusals of the
+credential, and the refusal of the session's model (`model_not_in_plan`). No request of such a session can have carried
+another access, so a model refused at the session's start is a fact about this access and its model, for both agent
+programs alike (amendment of 2026-12-28: before it, every such refusal was graced, no `refused_model` limit was made,
+and the next session started on the same model again)."""
 REACH = timedelta(seconds=180)
 """How long after the hub's write of a renewed record a refusal that names its new version is still taken for a
 request that carried the former token: a runner names the version its gateway held when the guest journaled the
@@ -517,6 +525,23 @@ def renewed_marks(connection: Connection, owner: UUID | str, at: datetime, famil
     return int(connection.execute(_RENEWED_MARKS, (at, ENDED_BY_VERSION, own_key(owner, family), at)).rowcount)
 
 
+_CARRIED = (
+    "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at, reason)"
+    " SELECT gen_random_uuid(), %(record)s, l.kind, l.at, l.until, l.org_id, l.session_id, l.device_id, l.created_at,"
+    " l.reason FROM hub.access_limit l WHERE l.access_key = %(key)s AND l.kind = 'exhausted' AND l.ended_at IS NULL"
+    " AND (l.until IS NULL OR l.until > %(now)s)"
+)
+"""The `exhausted` marks of an own subscription that hold, once more under its record's ID (`carry`)."""
+
+
+def carry(connection: Connection, key: str, record: UUID, now: datetime) -> int:
+    """The own subscription kept under `key` (`own_key`) is limited under its record's ID from now on
+    (`agent_hub.subscriptions.store.carry`): its `exhausted` marks that still hold are kept there as well, without a
+    version, so the write that brought this about does not end them - the account is used up whoever it serves. A
+    block is not taken over: a new version of a record ends it. The number of marks."""
+    return int(connection.execute(_CARRIED, {"record": str(record), "key": key, "now": now}).rowcount)
+
+
 def renewed(
     connection: Connection,
     owner: UUID | str,
@@ -641,7 +666,7 @@ def _judge(seen: Observed, connection: Connection) -> tuple[str, datetime | None
     key = seen.key
     if key is None or key.startswith(OPERATOR):
         return NONE, None  # no access, or a token file, which is none any more (module docstring): never `grace`
-    if seen.at - seen.provisioned < GRACE and (seen.before or seen.status not in REFUSALS):
+    if seen.at - seen.provisioned < GRACE and (seen.before or seen.status not in FIRST_PLACEMENT_FACTS):
         return GRACED, None
     if key.startswith(DFX_KEY):
         return (EXHAUSTED, seen.at + DFX_KEY_TIME) if seen.status == "402" else (NONE, None)

@@ -18,7 +18,7 @@ import { ValueModelsScreen, ValuePeopleScreen, ValueTasksScreen } from '../../..
 import { ValueScreen } from '../../../src/ui/screens/costs/value/ValueScreen';
 import { ValueSubscriptionsScreen } from '../../../src/ui/screens/costs/value/ValueSubscriptionsScreen';
 import { AppEnvProvider } from '../../../src/ui/shell/context';
-import { ORG } from '../../core/costs/fixtures';
+import { answered, ORG } from '../../core/costs/fixtures';
 import { appStandIn } from '../app-stand-in';
 
 export { ORG };
@@ -86,8 +86,9 @@ export const PAGES = [
 ];
 
 export interface Options {
-  /** The signed-in person: an admin of the organization, a member (default), or one the store does not name yet. */
-  readonly role?: 'admin' | 'member' | 'anonymous';
+  /** The signed-in person: an admin of the organization, a member (`colleague`), a person whose organization's log is
+   *  not read yet (`member`, the default), or one the store does not name yet. */
+  readonly role?: 'admin' | 'colleague' | 'member' | 'anonymous';
   readonly locale?: 'en' | 'de';
   /** The organization's verified name (`org.profile`); not known without it. */
   readonly orgName?: string;
@@ -95,7 +96,7 @@ export interface Options {
 
 /** Names the signed-in person as an admin of `org` in the organization's log (`useOrgView`). */
 export function makeAdmin(store: ReturnType<typeof createStore>, org: string): void {
-  const state = { isAdmin: (id: string) => id === ADA, principals: new Map(), invites: new Map() };
+  const state = { isAdmin: (id: string) => id === ADA, principals: new Map(), invites: new Map(), epoch: () => 1 };
   store.update('orgs', (orgs) => ({
     ...orgs,
     byId: { ...orgs.byId, [org]: { ...orgEntry(orgs, org), log: { state } as never } },
@@ -135,9 +136,10 @@ export function open(path: string, answer: Answer, options: Options = {}) {
   if (role !== 'member') {
     makeAdmin(store, ORG);
     if (role === 'admin') store.update('me', (me) => ({ ...me, userId: ADA }));
+    if (role === 'colleague') store.update('me', (me) => ({ ...me, userId: BOB }));
   }
   const request = vi.fn(async (method: string, target: string, init?: { body?: unknown }) =>
-    answer(target, method, init?.body),
+    answered(target, await answer(target, method, init?.body)),
   );
   // as the session's `tasks` (`core/account/session.ts`): a getter that builds a new object on every access
   const app = {

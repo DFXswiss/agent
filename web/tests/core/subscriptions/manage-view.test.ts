@@ -1,11 +1,10 @@
 // U-WEB-subscriptions (KOR-69, calm pages ADR-796): how "Manage subscriptions" presents the user's subscriptions –
-// which ones need a login, the order "needs attention first", the use in one word and the counts the page opens with.
+// which ones need a login, the order "needs attention first" of the full list and the use in one word.
 import { describe, expect, it } from 'vitest';
 import type { Subscription, SubscriptionStatus } from '../../../src/core/credentials/subscriptions';
 import {
   attention,
   MANAGE_STATUSES,
-  manageCounts,
   needsLogin,
   shortList,
   USE_KINDS,
@@ -23,6 +22,7 @@ const sub = (id: string, status: SubscriptionStatus, extra: Partial<Subscription
   email: null,
   use: { pool: false, orgs: [] },
   reading: null,
+  failure: null,
   mailbox: null,
   ...extra,
 });
@@ -77,26 +77,5 @@ describe('the use of a subscription', () => {
     expect(kindOfUse(sub('a', 'logged_in'))).toBe('measure');
     expect(kindOfUse(sub('a', 'unverifiable', { use: null }))).toBeNull();
     expect(USE_KINDS).toEqual(['own', 'shared', 'measure']);
-  });
-});
-
-describe('the counts of the page', () => {
-  it('counts all and, per status, the rows that carry exactly that status (rule E-58: no rule of the page)', () => {
-    const items = [
-      sub('a', 'logged_in', { primary: true, use: null }),
-      sub('b', 'login_needed', { use: { pool: true, orgs: [] } }),
-      sub('c', 'not_logged_in'),
-      sub('d', 'unverifiable', { use: null }),
-      sub('e', 'unchecked', { use: null }),
-      sub('f', 'logged_in'),
-    ];
-    expect(manageCounts(items)).toEqual({
-      all: 6,
-      status: { login_needed: 1, not_logged_in: 1, unverifiable: 1, unchecked: 1, logged_in: 2 },
-    });
-    expect(manageCounts([])).toEqual({
-      all: 0,
-      status: { login_needed: 0, not_logged_in: 0, unverifiable: 0, unchecked: 0, logged_in: 0 },
-    });
   });
 });

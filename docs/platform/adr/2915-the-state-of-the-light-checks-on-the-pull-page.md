@@ -39,8 +39,11 @@ It extends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) to every r
      A run that reaches the mirror later, within a day after that end, still takes its place, also where only some workflows had none (#3643).
      One on a head pushed over stays as it is, since the page shows only the newest head's entries.
    - Amended on 2026-12-28 (#3667): the entry of a head whose pull request ended or moved on judges its runs as while it was open.
-     So a run that a start of another head sent there is left out then as well (decision 5), and a failed write of the last head is tried again for a day after the end.
-     An entry that links such a run ends with "ended without a run of the light checks".
+     So whose run it is follows the one rule of decision 5 then as well, and a failed write of the last head, also its first one, is tried again for a day after the end.
+     Amended on 2026-12-28 (#3766): that holds as well for an entry GitHub's rate limit refused and for one that found no room in the shared budget before the end.
+     The job keeps such a failed turn in `hub.core_head_light.failure`, also for a head without any entry yet.
+     Since #3841 the first entry of such a head whose pull request ended without a run is the ending one: `error`, "ended without a run of the light checks".
+     An entry that links a run of another commit ends with "ended without a run of the light checks".
      The entries that still wait are read apart from those that ended without a run, and a scan longer than one pass goes on in the next one, so many of the latter never keep a waiting one from its end (`cistatus._past_heads`).
    Amended on 2026-12-27 on the owner's decision (#3276): a head without a clean Review 1, or with a conflict, gets no entry while its own task works on it or the hub still reads or judges it.
    An entry comes only when it waits for something else, read from the state the coordinator keeps of exactly this head:
@@ -57,13 +60,24 @@ It extends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) to every r
    GitHub deletes no commit status, so a head that has an entry when its task works on it again keeps one, with true words ("not started: ...") until the next push.
    A head without the entry is neither merged early nor held: no gate, no merge path and no rule reads the entry (decision 6), and a required light check without a run stays missing by itself.
    Review 1 still comes before every light check, except for a pull request no task leads (above).
+   Amended on 2026-12-28 (#3780): while the hub refuses a row of the test runs the pull request ignores ([ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md)), the entry names the first row, its reason and how many more there are behind its own words, for example "the start is due; ignore_own_task: hub/tasks".
+   Two pull requests at the same commit share one entry, so it then counts the rows of both and names the number of the pull request before the row (#3801).
+   Such a head gets an entry at once, also before Review 1 and where GitHub lists its runs itself, because no check on the page is red for it and yet nothing merges it.
+   The state stays the one of the light checks alone.
 4. It belongs to exactly its commit, so a push starts again without an entry.
    No result of the checks is ever carried over; where the hub carries Review 1 to a later head (ADR-1525) the entry says so, and that head still needs its own run.
 5. The runs come from the hub's mirror of GitHub's deliveries (ADR-2032), so a run a person starts by hand shows in the same entry, and nothing polls GitHub.
    A head whose light checks all ran for the events of the pull request gets no entry: GitHub lists those runs itself.
-   A start names a branch, so one sent for the head before may run on the next one, where it is refused; the first run of a workflow within two minutes of such a start is left out unless it succeeded or the workflow ran on the head before.
-   A run by hand that comes before that refused run in those two minutes is left out in its place.
-   None is left out that was run again, or after a run of its workflow that succeeded on the head, so no failure hides behind a green run, and a start that surely started no run (never sent, or refused by GitHub for good or for its rate limit) leaves none out; any other failed one may have reached GitHub.
+   A start names a branch, so one sent for one head may run on the commit the branch is at by then, where it is refused.
+   Whose run it is therefore follows one rule for open, ended and pushed-over heads, by the facts of the run alone and never by the pull request the entry names or by other entries (`cistatus.own`):
+   - A run no dispatch made, or of which an attempt succeeded, belongs to the commit it is on.
+   - Else its title decides where it names a commit, as the light workflows of this repository do; the hub reads it from the stored delivery.
+   - Else it belongs to the commit unless a start of another head may have made it: one the hub sent for a pull request of the same branch in the two minutes before the run.
+     Then the run is in doubt.
+
+   A run in doubt claims nothing: the entry says neither that the checks failed nor that they passed, it waits for the run or ended without a result, and links the run.
+   Only where every possible answer says the same is it told: a start makes one run of a workflow, so the commit's newest run is among the last ones, one more than there are such starts, and all of these ended alike.
+   A start that surely started no run (never sent, or refused by GitHub for good or for its rate limit) puts none in doubt; any other failed one may have reached GitHub.
    With several light workflows only one refusal of a start is recorded, so there it is sure only when nothing was sent or GitHub's rate limit refused the whole start.
 6. It is no check of the head.
    Auto-merge, the merge executor, the approval gate, the release page and the Ready checks leave it out like `agent/hub`, `hub.core_pull.ci` does not count it, and it moves no `changed_at`.
@@ -75,7 +89,14 @@ It extends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) to every r
 
 ## Consequences
 
-- One GitHub request per change of the text, at most 60 a minute: about five per head from the order of Review 1 on, and none while its task works on it (no text holds a moving value); a failed one is tried again after 30 s, doubled up to 15 min.
+- One GitHub request per change of the text, within the budget the hub's writes share ([ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md), `live.PACE`; before: a bound of its own of 60 a minute).
+  An entry that finds no room waits and is judged anew by the next pass, so it may come later but is never outdated.
+  Since 2026-12-28 (#3766) the entries that say how the checks ended go first, then those that say they run, then those that say why they wait, and of each the one due longest (`cistatus._place`).
+  Since #3841 a head keeps its place also while a scan of more rows than one pass reads has not come back to it, for a day at most.
+  Before, the order of repositories and numbers decided, so in a busy hour the newest pull requests waited longest.
+  A state that another one replaced while it waited costs no request.
+  A refusal by GitHub's rate limit is no failure of the head: it uses up no try and lengthens no wait of it.
+  It is about five per head from the order of Review 1 on, and none while its task works on it (no text holds a moving value); a failed one is tried again after 30 s, doubled up to 15 min.
   One sent without a usable answer may show on the page, so the job keeps it as posted when it is the first of its head or says "runs", and corrects it later.
 - `hub.core_head_light` keeps the last entry of each head; what started a run the job reads from `hub.gh_workflow_run` (`event`, #2801).
 - A runner or a command line tool older than this change counts the entry as a check until it is updated: a head whose checks have not passed yet reads as pending there, one whose checks passed reads as before.

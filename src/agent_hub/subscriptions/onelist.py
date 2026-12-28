@@ -2,8 +2,9 @@
 /v1/orgs/{org}/subscriptions?list=one` and `GET /v1/me/subscriptions/summary?list=one`.
 
 `subscriptions` holds every subscription record of the owner, a person or an organization, newest change first (then ID
-descending), and every row has the same fields (`row_of`): what `store.rows_for` names - ID, provider, owner, version,
-epoch, times, `primary`, reading, state, `fable_state`, `duplicate`, need - and `kind`, `use` and `limits`. A value the
+descending), whose first measurement has an outcome and whose address is stored (ADR-1892 sections 6d and 6e), and every
+row has the same fields (`row_of`): what `store.rows_for` names - ID, provider, owner, version, epoch, times, `primary`,
+reading, `failure`, state, `fable_state`, `duplicate`, need - and `kind`, `use` and `limits`. A value the
 provider cannot have, or the hub cannot judge for it, is null in the same field, never a missing field: `fable_state`
 (only the first provider has a week of its own per model). `duplicate` is judged for both (the hub keeps the account of
 the logins of either provider, `agent_hub.subscriptions.accounts`).
@@ -12,12 +13,16 @@ The form is asked for with `list=one`; without it both routes answer as before, 
 what it knows. Both forms are built from the same reads (`read`): the records, the limits that hold for their keys and
 the rows are read once; the one list adds the mirror of the uses (`_USES`), one statement by the owner.
 
-An organization's sealed records come in one array for both kinds (`sealed`), made of the records read already.
+A page of it (`paged`, contracts/changes/LISTS-SUBSCRIPTIONS.md) holds at most as many rows as asked for, in the same
+order or in one the hub judges (`agent_hub.subscriptions.choice`), with the exact number of all.
+
+An organization's sealed records come in one array for both kinds (`sealed`), made of the records read already,
+also of those that have no row yet: a rotation seals every record again.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -35,8 +40,10 @@ from agent_hub.credentials.records import (
 )
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.events import ordered
 from agent_hub.models import limits
-from agent_hub.subscriptions.store import access_keys, rows_for
+from agent_hub.subscriptions import choice
+from agent_hub.subscriptions.store import access_keys, placed, rows_for
 
 Connection = psycopg.Connection[Any]
 ONE = "one"
@@ -139,6 +146,54 @@ def rows(connection: Connection, owner: UUID, found: Read) -> list[dict[str, Any
             held = [limit for key in access_keys(identity) for limit in found.active.get(key, [])]
             listed.append(row_of(identity, row, held, uses.get(identity.id)))
     return listed
+
+
+def reader(connection: Connection, owner: UUID, now: datetime) -> Callable[[list[Identity]], list[dict[str, Any]]]:
+    """The rows of some records of `owner` in the one shape, in their order; none for a record that stopped being listed
+    since the caller chose the records (a new login between two reads without a common snapshot)."""
+
+    def rows_of(records: list[Identity]) -> list[dict[str, Any]]:
+        found = {row["id"]: row for row in rows(connection, owner, read(connection, owner, now, records))}
+        return [found[str(record.id)] for record in records if str(record.id) in found]
+
+    return rows_of
+
+
+def paged(
+    stored: Sequence[Identity],
+    held: Sequence[Identity],
+    rows_of: Callable[[list[Identity]], list[dict[str, Any]]],
+    wanted: ordered.Wanted,
+    asked: choice.Choice,
+) -> dict[str, Any]:
+    """One page of the one list of `held`, newest change first or as `asked` orders it: with `limit` alone
+    `subscriptions_total`, with `part` `next_before` and `total`. Only the rows of the page are read, unless the request
+    filters or orders by what the hub judges, which needs every row once; in an order over all of them the answer also
+    says how many wait for a person (`waiting_total`: a need with a blocker, the first ones of `sort=attention`) and
+    names the records of `stored` no list shows yet (`unlisted`, by ID): a page that waits for a new login cannot tell
+    from its first rows whether the list holds it.
+    `held` are the listed records among `stored` (`store.listed`): a page is cut from them and counts them alone."""
+    waiting: dict[str, Any] = {}
+    if asked.judges:
+        judged = asked.chosen(held, rows_of)
+        found = ordered.page(
+            judged,
+            lambda item: placed(item[0]) if asked.sort is None else asked.place(*item),
+            choice.PLACE,
+            before=wanted.before,
+            limit=wanted.limit,
+        )
+        shown, total, extra = [dict(row) for _record, row in found.rows], found.total, found.extra()
+        if not asked.filters:
+            needs = [row["need"] for _record, row in judged]
+            waiting["waiting_total"] = sum(need is not None and need["blocker"] is not None for need in needs)
+            shown_ids = {record.id for record, _row in judged}
+            waiting["unlisted"] = sorted(str(record.id) for record in stored if record.id not in shown_ids)
+    else:
+        plain = ordered.page(held, placed, choice.PLACE, before=wanted.before, limit=wanted.limit)
+        shown, total, extra = rows_of(plain.rows), plain.total, plain.extra()
+    totals = {"subscriptions_total": total} if wanted.part is None else extra
+    return {"subscriptions": shown, **totals, **waiting}
 
 
 def sealed(identities: Sequence[Identity]) -> list[dict[str, Any]]:

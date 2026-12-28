@@ -1,0 +1,11 @@
+-- 20261228133052_work_start_vault_items: The ticket of a test run names the vault items its target may open
+-- requires: 20261219103000_run_placement
+--
+-- ADR-1776 section 5: the target of a placed `test.run` opens the vault items of the run itself. The hub cannot read the
+-- operation's sealed parameters, so the run's ticket names the IDs of its items, never a value; the hub places such a run
+-- by them and answers its target for exactly these items (`agent_hub.runplace.store.opens_item`). Written once with the
+-- ticket, never changed. NULL for a run without items, for every other kind and for every ticket of before this
+-- migration.
+--
+-- The previous hub code runs on this schema unchanged: it never names the column.
+ALTER TABLE hub.work_start ADD COLUMN vault_items uuid[];

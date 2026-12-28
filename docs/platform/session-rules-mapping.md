@@ -1126,3 +1126,11 @@ What left the entries of a pull request, a review and a merge before stands in s
 | topic `mode-coordinator` | start light checks a Review 1 job names | deleted | replaced: never start them yourself |
 | topic `run-order` | the head with the rows of heavy runs needs a new Review 1 | topic `run-order` | replaced: a CSV file is no change, so the reviews are carried |
 | `github.workflow_dispatch` | for the light checks a Review 1 job names | deleted | the hub refuses it, `light_not_coordinated` |
+
+## Tests and the 100 ms measurement are separate
+
+[ADR-3753](adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md) replaced this statement; the rule stands in `docs/a38.md`.
+
+| Entry | Statement | Now | Note |
+|---|---|---|---|
+| topic `tests` | red only for over 100 ms, no task: an ignore that names the overrun | topic `tests` | replaced: a time over a bound never makes a test run red and never ignores one of its rows |

@@ -25,7 +25,8 @@
     (`quotas.subscription_state` with the model's family: the 5 hours, the week and the week of that family; for Fable
     the week of Fable) - the earliest release among them, null when none is known; the own subscription whose current
     version its provider refused or that needs a login is `no_access`, and a further subscription that needs a login
-    offers nothing, as the hub's decision excludes them (`access.own_refusal`, `access.NEEDS_LOGIN`); a blocked one
+    offers nothing, as the hub's decision excludes them (`access.own_refusal`, `access.NEEDS_LOGIN`), and neither
+    does one of the pool the hub's verdict does not verify, of either agent program (`_verified`); a blocked one
     offers nothing, and a `deferred` one counts as used up until its deferral ends - or until the release of a window it
     has used up -: a task on the model waits for that time, as the hub's decision orders it
     (`agent_hub.models.access.pool`, ADR-818 section 3);
@@ -59,7 +60,8 @@
   (`agent_hub.agents.programs.FAMILY_MODELS`, the one table of them) follow the catalog's. For `openai` the accesses
   `subscription`, `operator` and `api_key` are judged by the rules above, over the family's records (`_family_access`):
   the caller's own records under `CK`, and as the pool the records the organization - and for an admin's private
-  organization those it is served for - holds of it (ADR-1882). A task is pinned to one access kind, so the caller's
+  organization those it is served for - holds of it and those persons released for them (ADR-1882, `_family_pool`). A
+  task is pinned to one access kind, so the caller's
   preference decides nothing here: the crossing rules are those of a task pinned to the subscription, whose own step an
   API key is not (`agent_hub.models.access.plan`). For the relayed `google` only the access `api_key` (the caller's own
   record of the family, sealed to the central executor). No output limit (null), and
@@ -92,9 +94,10 @@ from agent_hub.sessions.derive import FAILED, MODEL_OUTDATED
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, refresh_task
 from agent_hub.subscriptions import shared as shared_rule
-from agent_hub.subscriptions.accounts import duplicate_owners
+from agent_hub.subscriptions import verdict as verdict_rule
+from agent_hub.subscriptions.accounts import own_duplicate
 from agent_hub.subscriptions.shared import released_in, walk_kinds
-from agent_hub.subscriptions.store import FAMILY_KINDS, family_reading, reading_of
+from agent_hub.subscriptions.store import family_reading, reading_of
 from agent_hub.tasks.service import task_for_write
 from agent_hub.usage import binding
 
@@ -284,7 +287,7 @@ def _own_refused(connection: Connection, user: UUID, now: datetime, program: str
     """The own subscription's current version is refused by its provider or needs a login (`access.own_refusal`): the
     first program's, or with `program` that of this provider family."""
     key = limits.own_key(user, program)
-    kind = "claude_subscription" if program is None else FAMILY_KINDS[program]
+    kind = access.record_kind("subscription", program)
     held = limits.active(connection, [key], now).get(key, [])
     return access.own_refusal(connection, user, held, kind) is not None
 
@@ -347,11 +350,23 @@ def shared_with(
     """The further subscriptions the organization's pool serves: those the one rule
     of the list and of the placement releases for the organization (`agent_hub.subscriptions.shared.released_in`,
     ADR-788) - for an admin's private organization also for the organizations `admin` it is served for (ADR-1907,
-    `shared.admin_orgs`) -, as pool entries (`_entries`)."""
+    `shared.admin_orgs`) -, as pool entries (`_entries`): only those the hub's verdict verifies (`_verified`), and one
+    the operator's pool alone releases only while the organization has a platform device (`shared.startable`)."""
     # the read holds the volume bound itself for an admin's private organization (ADR-1907 section 7a)
     private = str(org) if admin else None
     releases = released_in(connection, [str(org), *admin], platform, kinds=walk_kinds(), private=private)
-    return _entries(connection, [release.id for release in releases], now)
+    owners = {release.id: release.owner for release in shared_rule.startable(connection, org, releases)}
+    return _entries(connection, _verified(connection, owners, platform, access.record_kind("subscription", None)), now)
+
+
+def _verified(
+    connection: Connection, owners: Mapping[UUID, UUID], platform: PlatformState | None, kind: str
+) -> list[UUID]:
+    """The records of `owners` (each with its owner), all of `kind`, that verify by the hub's one verdict of a
+    subscription record, asked for all of them at once (`agent_hub.subscriptions.verdict.of_records`): the decision
+    places no session on another one of either agent program (`access._shared`), so the list offers none."""
+    judged = verdict_rule.of_records(connection, owners.items(), platform, kinds=(kind,))
+    return [record for record in owners if judged[record] == verdict_rule.VERIFIED]
 
 
 def _entries(
@@ -449,12 +464,14 @@ def _family_model(
 ) -> dict[str, Any]:
     """A model of a further program's family (`programs.FAMILY_MODELS`, ADR-1027) in the form of a catalog model, its
     accesses `_family_access` judged as those of a catalog model (`_own`, `_operator`, `_crossing` with the fallback
-    settings `crossing`, `_summary`); an access the family does not have is `not_offered`, the family's table names no
-    output limit (null), and the list prices are the catalog's, null for a model it does not name."""
+    settings `crossing`, `_summary`); an access the family does not have, or whose provider does not run the model
+    (`programs.FamilyModel.kinds`, as a catalog model outside the kind's `allowed` list), is `not_offered`, the
+    family's table names no output limit (null), and the list prices are the catalog's, null for a model it does not
+    name."""
     priced = catalog.models().get(item.model_id)
     found: list[dict[str, Any]] = []
     for kind in ACCESSES:
-        if kind not in accesses:
+        if kind not in accesses or CATALOG_KIND[kind] not in item.kinds:
             found.append(_entry(kind, available=False, reason=NOT_OFFERED))
         elif kind == "subscription":
             found.append(_own(connection, accesses["user"], item.model_id, now, accesses[kind], program=family))
@@ -481,51 +498,74 @@ def _family_model(
 
 
 def _family_access(
-    connection: Connection, user: UUID, family: str, root_key: bytes, org: UUID, *, admin: Sequence[str], now: datetime
+    connection: Connection,
+    user: UUID,
+    family: str,
+    root_key: bytes,
+    org: UUID,
+    *,
+    admin: Sequence[str],
+    platform: PlatformState | None,
+    now: datetime,
 ) -> dict[str, Any]:
     """The accesses of a further program's family, in the form of the catalog models' (`org_models`): for a family that
     is not relayed (`openai`) the caller's own records of both kinds under `CK` (`access.has_record`; a refused own
-    subscription is no own access, `_own_refused`) and as the pool the organization's records (`_family_pool`). For the
-    relayed family (`google`) only the API key record sealed to a central executor
+    subscription is no own access, `_own_refused`, nor is a duplicate of an organization's, `own_duplicate`: of one that
+    needs a device feature while a device of `org` announced it) and as the pool the organization's records
+    (`_family_pool`).
+    For the relayed family (`google`) only the API key record sealed to a central executor
     (`agent_hub.agents.relay.has_record`)."""
     rows = {row.kind: row for row in combinations.ALLOWED if row.family == family}
     api_key = rows[combinations.API_KEY]
     if api_key.relayed:
         return {combinations.API_KEY: relay.has_record(connection, user, api_key, root_key)}
-    held = access.has_record(connection, user, FAMILY_KINDS[family])
+    held = access.has_record(connection, user, access.record_kind("subscription", family))
+    if held:
+        opens = {feature for feature in shared_rule.OPENS if shared_rule.takes_further(connection, org, feature)}
+        held = not own_duplicate(connection, user, family, opens=opens)
     refused = held and _own_refused(connection, user, now, family)
     return {
         "user": user,
         "refused": refused,
         "subscription": held and not refused,
-        "operator": _family_pool(connection, org, admin, family, now),
+        "operator": _family_pool(connection, org, admin, family, platform=platform, now=now),
         "api_key": access.has_record(connection, user, api_key.credential_kind),
     }
 
 
 def _family_pool(
-    connection: Connection, org: UUID, admin: Sequence[str], family: str, now: datetime
-) -> list[dict[str, Any]] | None:
+    connection: Connection,
+    org: UUID,
+    admin: Sequence[str],
+    family: str,
+    *,
+    platform: PlatformState | None,
+    now: datetime,
+) -> list[dict[str, Any]]:
     """The subscriptions of `family` the organization `org` holds (ADR-1882) and, for an admin's private organization,
     those of the organizations `admin` it is served for (ADR-1907; `shared.admin_records` and `shared.admin_further`
-    judge the volume bound again in their own statements and fail closed), as pool entries (`_entries`); None without
-    one. A further record counts while a device of `org` runs sessions on it (`shared.takes_further`, asked only when
-    there may be one). The limits of the record every runner of the program opens are kept under its organization's key
-    of the family as well."""
-    kind = FAMILY_KINDS[family]
+    judge the volume bound again in their own statements and fail closed), as pool entries (`_entries`): only
+    those the hub's verdict verifies (`_verified`). A further record counts while a device of `org` runs sessions on it
+    (`shared.takes_further`, asked only when there may be one). So does one a person released for these organizations,
+    by name or through the operator's pool, by the rule of the first program's (`shared.lent`), while a device of `org`
+    opens those, for one of the pool alone a platform device (`shared.startable`). The limits of the record every
+    runner of the program opens are kept under its organization's key of the family as well."""
+    kind = access.record_kind("subscription", family)
     primary = access.org_record(connection, org, kind)
-    owners: dict[UUID, UUID | str] = {} if primary is None else {primary: org}
-    owners |= {record: owner for owner, record in shared_rule.admin_records(connection, org, admin, kind).items()}
-    records = list(owners)
+    unnamed = {} if primary is None else {primary: org}
+    for owner, record in shared_rule.admin_records(connection, org, admin, kind).items():
+        unnamed[record] = UUID(owner)
+    owners = dict(unnamed)
     further = shared_rule.org_further(connection, org, kind)
     if (further or admin) and shared_rule.takes_further(connection, org):
-        records += further
-        for others in shared_rule.admin_further(connection, org, admin, kind).values():
-            records += others
-    if not records:
-        return None
-    unnamed = {str(record): limits.own_key(owner, family) for record, owner in owners.items()}
-    return _entries(connection, records, now, unnamed)
+        owners |= dict.fromkeys(further, org)
+        for owner, others in shared_rule.admin_further(connection, org, admin, kind).items():
+            owners |= dict.fromkeys(others, UUID(owner))
+    lent = shared_rule.lent(connection, [org, *admin], platform, kind, private=org)
+    owners |= {release.id: release.owner for release in shared_rule.startable(connection, org, lent)}
+    records = _verified(connection, owners, platform, kind)
+    by_family = {str(record): limits.own_key(unnamed[record], family) for record in records if record in unnamed}
+    return _entries(connection, records, now, by_family)
 
 
 def _family_models(
@@ -535,6 +575,7 @@ def _family_models(
     org: UUID,
     admin: Sequence[str],
     *,
+    platform: PlatformState | None,
     crossing: dict[str, bool],
     catalog: ModelCatalog,
     now: datetime,
@@ -543,7 +584,7 @@ def _family_models(
     over the family's accesses (`_family_access`), which are read once per family, with the list prices of `catalog`."""
     listed: list[dict[str, Any]] = []
     for family, items in programs.FAMILY_MODELS.items():
-        accesses = _family_access(connection, user, family, root_key, org, admin=admin, now=now)
+        accesses = _family_access(connection, user, family, root_key, org, admin=admin, platform=platform, now=now)
         listed.extend(
             _family_model(connection, family, item, accesses=accesses, crossing=crossing, catalog=catalog, now=now)
             for item in items
@@ -619,9 +660,7 @@ def org_models(
     # caller's reading of the switch (`admin_on`) is off
     admin = shared_rule.admin_orgs(connection, org, user, on=admin_on)
     pool = shared_with(connection, org, platform, now, admin)
-    held = access.has_record(connection, user, "claude_subscription") and user not in duplicate_owners(
-        connection, [user]
-    )
+    held = access.has_record(connection, user, "claude_subscription") and not own_duplicate(connection, user)
     refused = held and _own_refused(connection, user, now)
     accesses = {
         "refused": refused,
@@ -650,7 +689,17 @@ def org_models(
                 if not programs.offered(model)
             ),
             *(
-                _family_models(connection, user, root_key, org, admin, crossing=crossing, catalog=catalog, now=now)
+                _family_models(
+                    connection,
+                    user,
+                    root_key,
+                    org,
+                    admin,
+                    platform=platform,
+                    crossing=crossing,
+                    catalog=catalog,
+                    now=now,
+                )
                 if families
                 else ()
             ),

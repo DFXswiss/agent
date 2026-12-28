@@ -18,6 +18,7 @@ import {
   TITLE_PAGES,
   titleList,
   titles,
+  titleUnread,
 } from '../../../src/core/tasks/list';
 import { eventsTarget, NEWEST, PAGE_MAX } from '../../../src/core/net/pages';
 import { pullEvents, pullOnce, pullPages } from '../../../src/core/tasks/pull';
@@ -574,6 +575,25 @@ describe('directory and titles', () => {
     expect(read).toEqual([eventsTarget(t.wg, { kinds: ['task.meta'] }, { before: NEWEST }, PAGE_MAX)]);
     // one pass to find the workgroups and one per page read - asking per row was 1500 passes (over two million checks)
     expect(checks).toBeLessThanOrEqual(2 * rows.length);
+  });
+
+  it('names the workgroup whose titles could not be read, and no other', async () => {
+    const t = await taskWorld();
+    const rows = [taskRow(t, { task_id: 't1' }), taskRow(t, { task_id: 't2', wg_id: 'other' })] as TaskRow[];
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    t.client.on('GET /v1/scopes/other/events', () => ({ events: [], next_before: null, head: 1 }));
+    expect([...(await titles(t.context, rows))]).toEqual([[t.wg, 'unavailable']]);
+    const unread = () => rows.map((row) => titleUnread(t.store.getState(), row));
+    // the title of the first may still come; the pages of the other workgroup are read to their end without one
+    expect(unread()).toEqual([true, false]);
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      putEvents(t.store, t.wg, [entry(t.wg, 1, { kind: 'task.meta', task: 't1' }, { title: 'One' })]);
+      return { events: [], next_before: 1, head: 1 };
+    });
+    expect((await titles(t.context, rows)).size).toBe(0);
+    expect(unread()).toEqual([false, false]);
   });
 
   it('reads an evicted title again: the event store raises where the title pages go on', async () => {

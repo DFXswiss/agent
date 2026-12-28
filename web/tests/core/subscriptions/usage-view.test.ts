@@ -16,7 +16,6 @@ import {
   TOKEN_PARTS,
   tokenPart,
   topPeople,
-  usageCounts,
   usageTokens,
 } from '../../../src/core/subscriptions/usage-view';
 
@@ -48,6 +47,7 @@ function usage(
   return {
     subscriptionId: id,
     ownerId: 'owner',
+    address: null,
     primary: false,
     provider: 'claude',
     own: total !== undefined,
@@ -98,7 +98,7 @@ describe('the use of a subscription', () => {
   });
 });
 
-describe('the order and the counts', () => {
+describe('the order', () => {
   const list = [
     usage('c', null, [person('p', 50, 1)], 50),
     usage('b', 40, [person('p', 5, 1)], 5),
@@ -115,11 +115,6 @@ describe('the order and the counts', () => {
 
   it('orders by tokens, then as fullest first', () => {
     expect([...list].sort(byTokens).map((item) => item.subscriptionId)).toEqual(['c', 'a', 'b', 'd', 'e', 'f']);
-  });
-
-  it('counts the rows, the used and the unused ones – no level of its own (rule E-58)', () => {
-    expect(usageCounts(list)).toEqual({ all: 6, used: 3, unused: 3 });
-    expect(usageCounts([])).toEqual({ all: 0, used: 0, unused: 0 });
   });
 });
 

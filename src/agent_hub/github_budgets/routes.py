@@ -40,9 +40,9 @@ the job `github_budgets.fold`, `store.fold`); the answer to a report names `brea
 to send them. The agent tool's `github capacity --identity <id>` prints it.
 
 **The quota over time** (`GET /v1/platform/github-quota?range=<1h|5h|24h|7d|30d|90d>`, default `24h`): per identity with
-its name the lowest share of the hourly `core` quota left in each step, the current figure and the held requests
-(`quota` module docstring). The chart "GitHub quota" of the organization's page and the agent tool's `github quota`
-show it.
+its name the lowest share of the hourly `core` quota left in each step, the current figure and the held requests, and
+for all identities together the free share now (`quota` module docstring). The section "GitHub quota" of the
+organization's page and the agent tool's `github quota` show it.
 """
 
 from __future__ import annotations
@@ -433,6 +433,20 @@ def line_shown(found: quota.Line) -> dict[str, Any]:
     }
 
 
+def free_shown(found: quota.Free | None) -> dict[str, Any] | None:
+    """The free share of all identities (`contracts/api/platform-github-quota.response.json`)."""
+    if found is None:
+        return None
+    return {
+        "limit": found.limit,
+        "remaining": found.remaining,
+        "percent": found.percent,
+        "usable": found.usable,
+        "live": found.live,
+        "reset_at": format_time(found.reset),
+    }
+
+
 @router.get("/v1/platform/github-quota", auth="browser", right="platform:admin", read_resource="platform.github_quota")
 async def get_quota(
     context: Context,
@@ -462,6 +476,7 @@ async def get_quota(
             "resource": quota.RESOURCE,
             "held": found.held,
             "scarcest": found.scarcest,
+            "free": free_shown(found.free),
             "times": found.times,
             "lines": [line_shown(line) for line in found.lines],
             "next_after": found.next_after,

@@ -14,6 +14,7 @@ Amended by [ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md
 Amended by the addendum of 2026-12-27 ("A session leaves the mode on"): a session never switches the mode off while its task has an open pull request.
 Amended on 2026-12-27 by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): Review 2 waits for the light checks of the head, and missing rows of the heavy runs give the job `fix_checks` only after a Review 1 without a defect.
 Amended on 2026-12-28 by the same decision: light checks that are queued or run are never `checks_held`, rows nobody has judged yet are waited for, and `fix_checks` stays the job of its head while the checks are pending again.
+Amended on 2026-12-28 by [ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md) point 6: `fix_checks` names the rows of the test runs the hub refuses, and a row refused only after that job gives a new one for the same head, which counts a round.
 Amended on 2026-12-27 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): a head the hub carried a review record over to gets no review job of that run, also after a conflict in nothing but Markdown and CSV files or a commit of only CSV files ([ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
 Amended on 2026-12-27 by [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md): while the hub leads, a conflict, fix or `ask` job nobody works on is ordered again without an end, so `asked` is no last step.
 Amended on 2026-12-27 by [ADR-3370](3370-a-job-no-session-takes-starts-a-session.md): an unconfirmed job is told again at growing intervals, a resting session that never takes it is replaced after one hour, and a start that ended without taking it is repeated.
@@ -230,7 +231,8 @@ The session does not decide the next step; it ends its turn after each job.
 
 - Amended on 2026-12-24 ([ADR-1478](1478-coordinator-light-checks-on-push.md), amendment of that day): the light checks of a task in the mode start only after a Review 1 without a defect.
   The points below, and every later addendum that names light checks in a `review_1` job, hold only while the switch `coordinator_light_on_push` is on.
-- Behind the switch `coordinator_light_on_push`, the first job `review_1` of a head names the dispatch of its light checks with `github.workflow_dispatch`, so they run in parallel with Review 1 ([ADR-1478](1478-coordinator-light-checks-on-push.md) §1).
+- Behind the switch `coordinator_light_on_push`, the first job `review_1` of a head names the dispatch of its light checks with `github.workflow_dispatch` ([ADR-1478](1478-coordinator-light-checks-on-push.md) §1).
+  Since 2026-12-28 it names it as its last step, only once Review 1 of the head reported no defect, as the order of [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md) says; before, they ran in parallel with Review 1.
 - A red check of such a head before Review 2 ends the wait for the reviews: `rerun` (ADR-1467) or `fix_checks`, which tells the session to end a Review 1 still running (ADR-1478 §2).
 - The mode's operations gain `github.workflow_dispatch` and `subagent.stop`.
 
@@ -744,8 +746,11 @@ This amends the addendum "The hub leads every pull request": what it says for th
   - the coordinator's step, which reads it once per decision with the mode's row (`agent_hub.coordinator.store.STEP_ROW`), in the sweep (`coordinator.sweep`) and in the step of one pull request right after a build of its facts (`coordinator.jobs.step_pull`, called by `agent_hub.automerge.hubfacts`);
   - its enrolment (`coordinator.enrol`), which takes only tasks of a workgroup whose setting is on and reads nothing more while no workgroup has it on;
   - the flow of [ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md) for the second start of a light run that only its time limit ended, by the workgroup of the pull request's responsible task; a pull request without a responsible task counts as not led;
-  - auto-fix ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md)), which leaves a conflict to the coordinator only where the setting of the workgroup of the pull request's responsible task is on (`coordinator.store.leading`); a pull request without a responsible task gets no such check, so auto-fix orders it as before.
-  - Every reader puts the condition (`agent_hub.coordinator.hubleads.on`) into a statement it runs anyway; only auto-fix runs `leading` also while the setting is off, one statement that finds no row.
+  - auto-fix ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md)), which leaves a conflict to the coordinator where the setting of the workgroup of the pull request's responsible task is on (`coordinator.store.leading`); a pull request without a responsible task gets no such check, so auto-fix orders it as before.
+    A conflict the coordinator ordered on this very head while the setting was on stays the coordinator's after the setting goes off (`State.conflict_given`, a conflict job with `leads`, `machine.conflict_ordered_led`), so it is never ordered a second time.
+    Every new conflict of a workgroup whose setting is off, and every one of a task whose mode is off or that the hub never led, is auto-fix's, as before.
+  - Every reader puts the condition (`agent_hub.coordinator.hubleads.on`) into a statement it runs anyway; auto-fix runs `leading` also while the setting is off, the same one statement, which reads the setting as a column.
+  - The second start after a time limit that was planned while the hub led is stale at its claim once the reread pull request is no longer led: the setting went off or the pull request lost its responsible task (`prflow.live._revalidated`).
 - **On and off.**
   On, the addendum "The hub leads every pull request" holds for the tasks of the workgroup.
   Off, the hub switches no mode on there, and every decision is the one of the sections before that addendum.

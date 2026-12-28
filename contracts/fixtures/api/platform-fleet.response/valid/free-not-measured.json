@@ -1,0 +1,22 @@
+{
+  "devices": [],
+  "vms": [],
+  "orgs": [],
+  "summary": {
+    "devices": 0,
+    "online": 0,
+    "paused": 0,
+    "usable": 0,
+    "vms": 0,
+    "memory_alarms": 0,
+    "active_vms": 0,
+    "active_sessions": 0
+  },
+  "free": {
+    "pct": null,
+    "ts": "2026-12-01T21:15:00.000Z",
+    "devices": 0,
+    "measured": 0,
+    "cores": 0
+  }
+}

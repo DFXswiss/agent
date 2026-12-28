@@ -396,6 +396,15 @@ OLD_SSH_HELPER = (
     " Release it (request_operation type workvm.release) and call again once the device has built the current work"
     " image."
 )
+PLATFORM_DEVICE = (
+    "This VM runs on a device of the platform, or on one this device cannot prove to be its organization's own; such a"
+    " device may never read or use a credential (rule E-62). No vault item or SSH key was opened and nothing ran."
+)
+"""A placed VM whose target is no proven own device of the organization (`WorkVms.credentials_allowed`)."""
+RELEASE_IT = (
+    " Release it (request_operation type workvm.release) and call again: a new work VM of a session on a device of its"
+    " organization runs on such a device."
+)
 SSH_RELAY = "The SSH agent connection of the work VM did not start; no SSH key was forwarded, nothing ran. Try again."
 SSH_FULL = (
     f"At most {sshagent.MAX_PER_VM} jobs with SSH keys run at once in one work VM; no SSH key was forwarded and nothing"
@@ -458,7 +467,7 @@ STILL_ENDING = (
 SIZE_LIMIT = "This work VM size is above the limit of the device."
 """`limit_exceeded` of a size the device does not give: a requested size, or what a resource declaration needs."""
 TEST_SIZE_LIMIT = "This test VM size is above the limit of the device."
-"""`SIZE_LIMIT` for the test VM of a `test.run`, which is no work VM (ADR-2054, corrected on 2026-12-24)."""
+"""`SIZE_LIMIT` for the VM of a `test.run` or of a CI check, which is no work VM (`NO_WORK_SCOPES`, ADR-2054)."""
 IMPLICIT_TOOLS = frozenset({"workvm_exec", "workvm_browse"})
 VOLUME_TOOLS = frozenset({"workvm_exec", "workvm_browse", "workvm_sync"})
 """The tools that write in the VM: the task volume is opened before each of them (`open_volume`)."""
@@ -534,6 +543,9 @@ OWNED_SCOPES = frozenset({RUN_SCOPE, BROWSER_SCOPE, LOGIN_SCOPE, CI_SCOPE})
 17): no per-task limit, not torn down by the idle pass or stopped by the credit stop of this
 manager (their owner ends them). CI VMs are admitted as kind `ci` (`agent_runner.admission.CI`), the others as
 `work`."""
+NO_WORK_SCOPES = frozenset({RUN_SCOPE, CI_SCOPE})
+"""The VM of one `test.run` and of one CI check: no work VMs (ADR-2054), so the device's default limit of work VMs does
+not hold them (`Settings.largest`)."""
 PLACED_SCOPE = "placed"
 """The work VM the hub placed on this device for a session of any device (ML-18, `agent_runner.workvm.placed_target`).
 Not an owned scope: it idles, stops, keeps its disk and gives way like the device's own work VMs, by its last call. Its
@@ -598,13 +610,14 @@ class Settings:
     """`Config.vm_class`: the class of the device (`vm.device_class`); every work, test, browser, login and CI VM and
     every pool entry gets the RAM and disk of its row of that class (`sizes`)."""
     run_max_cpus: int | None = None
-    """The cores of the largest test VM of a `test.run`: what the device physically has, or fewer where a person limited
-    this one device (`service.run_max_cpus`); None: `max_cpus`."""
+    """The cores of the largest VM of a `test.run` or of a CI check (`NO_WORK_SCOPES`): what the device physically has,
+    or fewer where a person limited this one device (`service.run_max_cpus`); None: `max_cpus`."""
 
     def largest(self, scope: str) -> int:
-        """The cores of the largest VM of `scope`: the test VM of a `test.run` has a bound of its own, every other VM
-        the device's `max_cpus` (ADR-2054 as corrected on 2026-12-24)."""
-        return self.run_max_cpus if scope == RUN_SCOPE and self.run_max_cpus is not None else self.max_cpus
+        """The cores of the largest VM of `scope`: the VM of a `test.run` and of a CI check, which are no work VMs, have
+        a bound of their own, every other VM the device's `max_cpus` (ADR-2054 as corrected on 2026-12-24 and
+        2026-12-28)."""
+        return self.run_max_cpus if scope in NO_WORK_SCOPES and self.run_max_cpus is not None else self.max_cpus
 
     @property
     def sizes(self) -> Mapping[int, tuple[int, int, int]]:
@@ -1268,6 +1281,8 @@ class Starting:
     given_up: bool = False
     """Cancelled because its scope was given up (release, request of the task VM, session end, task close), not for a
     larger start: a call resizing it answers the cancellation and starts the scope no more (`_implicit`)."""
+    credentials: bool = False
+    """A call that waits for it names a vault item or an SSH key (`WorkVms.obtain`)."""
 
 
 @dataclass
@@ -1333,6 +1348,11 @@ def _vault_checks(arguments: Mapping[str, Any]) -> None:
         named = [*arguments.get("env", []), *arguments.get("vault", [])]
         if any(str(entry["name"]) == SSH_SOCKET for entry in named):
             raise CallFailed("params_invalid", SSH_CLASH)
+
+
+def _names_credentials(arguments: Mapping[str, Any]) -> bool:
+    """Whether a tool call names a vault item or an SSH key (`workvm_exec` alone takes them)."""
+    return bool(arguments.get("vault") or arguments.get("ssh_keys"))
 
 
 async def _no_emit(_identity: Identity, _kind: str, _body: Mapping[str, Any]) -> None:
@@ -1429,7 +1449,13 @@ class WorkVms:
     @cached_property
     def ssh_agents(self) -> sshagent.SshAgents:
         """The SSH agent connections of the jobs (ADR-904 stage S1d, `_ssh`)."""
-        link = sshagent.Link(spawn=self.deps.spawn, audit=self.deps.audit, log=self.deps.log, job_over=self._job_over)
+        link = sshagent.Link(
+            spawn=self.deps.spawn,
+            audit=self.deps.audit,
+            log=self.deps.log,
+            job_over=self._job_over,
+            may_use=self.credentials_allowed,
+        )
         return sshagent.SshAgents(link)
 
     async def _job_over(self, vm: WorkVm, job_id: str) -> bool:
@@ -2000,9 +2026,9 @@ class WorkVms:
         `test.run` sizes itself with its scope `run`) is held to the cap: more cores, from the call's `cpus` or from a
         resource declaration, are `vm_size_invalid` with the sentence that names each source and its cores.
         `any_class`: a placed run (rule E-92, ADR-1776), sized by every class's table and the largest size of all, never
-        by this device's class or cores limit - the hub judges the targets'. The sentences of a test VM (`run`) name the
-        sizes of the class table, those of a work VM only its 1 core (ADR-2054)."""
-        test_vm = scope == RUN_SCOPE
+        by this device's class or cores limit - the hub judges the targets'. The sentences of a VM that is no work VM
+        (`NO_WORK_SCOPES`) name the sizes of the class table, those of a work VM only its 1 core (ADR-2054)."""
+        test_vm = scope in NO_WORK_SCOPES
         try:
             settings = self.deps.settings
             if any_class:
@@ -2164,7 +2190,8 @@ class WorkVms:
         _cores(cpus, self.deps.settings.vm_class)
         largest = self.deps.settings.largest(scope)
         if cpus > largest:
-            text = SIZE_LIMIT if scope != RUN_SCOPE else f"{TEST_SIZE_LIMIT} It gives one at most {largest} CPU cores."
+            test_vm = scope in NO_WORK_SCOPES
+            text = f"{TEST_SIZE_LIMIT} It gives one at most {largest} CPU cores." if test_vm else SIZE_LIMIT
             raise OperationFailed("limit_exceeded", message=text)
 
     async def check_start(self, session: LocalSession, *, cpus: int, wait: bool = True, scope: str = "task") -> None:
@@ -2246,12 +2273,15 @@ class WorkVms:
         kind: str = WORK,
         hub_placed: bool = False,
         wait: bool = True,
+        credentials: Callable[[], bool] = lambda: False,
     ) -> WorkVm:
         """A new running VM of the scope (formal checks, warm pool, else the FIFO queue and a cold clone), admitted as
         `kind` by the device's admission. `wait` False: no wait for the volume of the slot homes (inside a tool call,
         `_ready_image`). An ordinary scope is held to the hub's cap first (`within_cap`, ADR-1836). A work VM this
         device cannot take now is asked of the hub first (`_elsewhere`), but never one the hub placed here
-        (`hub_placed`)."""
+        (`hub_placed`). `credentials`: whether a request that waits for the VM names a vault item or an SSH key, asked
+        once the VM runs. A VM whose device may not have one (`credentials_allowed`) is returned with its task volume
+        closed: the request is refused with that reason, and whoever uses the VM opens the volume first."""
         self.within_cap(scope, cpus)
         start = partial(
             self._obtain,
@@ -2283,6 +2313,8 @@ class WorkVms:
             if asks:
                 await self._ended_elsewhere(session, scope, workvm_id)
             vm = await start(image)
+        if credentials() and not self.credentials_allowed(vm):
+            return vm
         async with self._handed_over(vm):
             try:
                 await self.open_volume(vm, session.task_id)
@@ -6679,6 +6711,7 @@ class WorkVms:
                 vm = await self.ensure_running(found)
             except WorkVmError:
                 raise CallFailed("unavailable", NOT_RUNNING) from None
+            self._refuse_credentials(vm, session, arguments)  # before anything is opened in the VM or sent to it
             async with self._placed_call(vm, tool, arguments, begun):
                 await self._volume_for_call(vm, session.task_id, tool)
             self.last_call[vm.id] = self.deps.now()
@@ -6899,7 +6932,10 @@ class WorkVms:
         start = self._in_flight(session, vm)
         found: WorkVm | dict[str, Any] | None = vm
         if tool in IMPLICIT_TOOLS and (vm is None or start is not None):
-            found = await self._implicit(session, _join_seconds(tool, arguments, begun), choice, previous, scope)
+            wait = _join_seconds(tool, arguments, begun)
+            found = await self._implicit(
+                session, wait, choice, previous, scope, credentials=_names_credentials(arguments)
+            )
         elif start is not None:
             raise CallFailed("unavailable", NOT_RUNNING)
         if found is None:
@@ -6968,6 +7004,8 @@ class WorkVms:
         choice: Choice | None = None,
         previous: int | None = None,
         scope: str | None = None,
+        *,
+        credentials: bool = False,
     ) -> WorkVm | dict[str, Any] | None:
         """A VM of the cores of `choice` for a tool call without one: the start of the scope that is in flight is
         joined (also by a call without `choice`) - a start of fewer cores is cancelled first and a new one begins
@@ -6979,7 +7017,8 @@ class WorkVms:
         start goes on without the call. `scope` is the scope of the VM it replaces (ADR-390): a main session's own
         session VM is replaced by a session VM, and its start in flight is joined. While the call waits, and after the
         start ended until it returns the VM, the start stays in flight for it (`_resuming`, `_held_by`): a release in
-        between never deletes the VM before the call counted itself in `calls` (`_call`)."""
+        between never deletes the VM before the call counted itself in `calls` (`_call`). `credentials`: the call names
+        a vault item or an SSH key, which the start it begins or joins keeps for `obtain`."""
         key = _start_key(session, scope)
         if _start_key(session, "session") in self.starting:
             key = _start_key(session, "session")
@@ -6994,6 +7033,7 @@ class WorkVms:
                 raise CallFailed("unavailable", START_CANCELLED)
         if start is None:
             start = self._new_start(session, key, choice)
+        start.credentials = start.credentials or credentials
         if previous is not None:  # it replaces a smaller VM, begun here or joined: its first job records `enlarged`
             self.enlarged.setdefault(start.vm.id, previous)
         # the start stays in flight for this call (`_held_by`) after its marker in `starting` went (`_start_done`) until
@@ -7075,7 +7115,13 @@ class WorkVms:
         await self.check_start(session, cpus=cpus)
         try:
             return await self.obtain(
-                session, scope=scope, cpus=cpus, implicit=True, workvm_id=start.vm.id, triggered_by=stamp
+                session,
+                scope=scope,
+                cpus=cpus,
+                implicit=True,
+                workvm_id=start.vm.id,
+                triggered_by=stamp,
+                credentials=lambda: start.credentials,
             )
         except BaseException:  # a failure, an unexpected error or the cancellation: what it left goes, then re-raised
             reason = "resized" if start.resized else start.ended or "failed"
@@ -7257,11 +7303,32 @@ class WorkVms:
         result["resources"] = body
         return result
 
+    def credentials_allowed(self, vm: WorkVm) -> bool:
+        """Whether a job in `vm` may get a vault item or the use of an SSH key (rule E-62, ADR-101): the device that
+        runs the VM reads what its calls carry. A VM of this device may, by the hub's answer for each item; one on
+        another device only when this device's own verified logs prove an own device of the organization
+        (`PlacedSource.own_target`), whatever the hub placed. Everything else counts as a platform device."""
+        if vm.remote_placement is None:
+            return True
+        return self.deps.placed is not None and self.deps.placed.own_target(vm)
+
+    def _refuse_credentials(self, vm: WorkVm, session: LocalSession, arguments: Mapping[str, Any]) -> None:
+        """A call that names a vault item or an SSH key for a VM whose device may have none (`credentials_allowed`) is
+        `forbidden` before the task volume is opened and the workspace is sent: a VM of a device without verified keys
+        answers no call at all, which would read as a volume that did not open. `vault_items` and `_ssh` ask again
+        right before the use."""
+        if _names_credentials(arguments) and not self.credentials_allowed(vm):
+            self.deps.log(f"runner.workvm credentials_refused session_id={session.id} workvm_id={vm.id}")
+            raise CallFailed("forbidden", PLATFORM_DEVICE + RELEASE_IT)
+
     async def vault_items(
         self, context: Any, vm: WorkVm, session: LocalSession, entries: Sequence[Mapping[str, Any]], env_tool: str
     ) -> list[vault_vm.Placed]:
-        """The vault items of a job in `vm` (ADR-904 stage S1c): the VM's helper must place them (`OLD_HELPER`), then
-        each is asked from the hub for the session and opened (`vault_vm.place`); `CheckFailed` with the reason."""
+        """The vault items of a job in `vm` (ADR-904 stage S1c): the VM's device may read them (`credentials_allowed`)
+        and its helper must place them (`OLD_HELPER`), then each is asked from the hub for the session and opened
+        (`vault_vm.place`); `CheckFailed` with the reason."""
+        if not self.credentials_allowed(vm):
+            raise CheckFailed("rights_denied", message=PLATFORM_DEVICE + RELEASE_IT)
         await self._helper_at_least(vm, jobs.VAULT_HELPER, OLD_HELPER)
         return await vault_vm.place(context, session.id, entries, env_tool)
 
@@ -7280,7 +7347,11 @@ class WorkVms:
         (`ssh.open_keys`), and the relay is ready before the job starts; a refusal is the tool error of its code
         (`VAULT_ERRORS`) with the reason, a relay that does not answer `unavailable` (`SSH_RELAY`). Beyond
         `sshagent.MAX_PER_VM` running forwardings of the VM the call is `unavailable` (`SSH_FULL`) before the hub is
-        asked."""
+        asked. A VM whose device may not use a credential (`credentials_allowed`) gets none: that device could ask for
+        signatures while the relay is open."""
+        if not self.credentials_allowed(vm):
+            self.deps.log(f"runner.workvm ssh_refused session_id={session.id} error=platform_device")
+            raise CallFailed("forbidden", PLATFORM_DEVICE + RELEASE_IT)
         if not self.ssh_agents.room(vm):
             self.deps.log(f"runner.workvm ssh_refused session_id={session.id} error=full")
             raise CallFailed("unavailable", SSH_FULL)

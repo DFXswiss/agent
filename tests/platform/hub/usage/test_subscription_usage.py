@@ -21,6 +21,7 @@ from agent_hub.subscriptions import usage
 from agent_hub.subscriptions.outbox import slot_of
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import usage_body
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.usage.support import Meter, window
 
 COUNTS = {"input_tokens": 100, "output_tokens": 20, "cache_read_tokens": 1000, "cache_write_tokens": 30}
@@ -49,6 +50,7 @@ def _second(meter: Meter, owner: str, *, primary: bool = True, organization: boo
         meter.hub.clock(),
         primary,
     )
+    seen(meter.hub)
     return record
 
 
@@ -66,6 +68,7 @@ def _record(meter: Meter, owner: Actor, *, primary: bool, kind: str = "claude_su
         meter.hub.clock(),
         primary,
     )
+    seen(meter.hub)
     return record
 
 
@@ -864,6 +867,68 @@ def test_the_use_per_person_across_subscriptions(meter: Meter) -> None:
     assert [(p["user_id"], p["quota_percent"]) for p in seen["people"]] == [
         (user, pytest.approx(30.0)) for user in sorted([writer.id, reader.id])
     ]
+
+
+def test_the_first_people_come_without_the_entries(meter: Meter, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`people`: the first people of the whole answer with its figures, at most `PERSON_SUBSCRIPTIONS` subscriptions of
+    each with the number of all, and the entries only as their numbers (LISTS-ADMIN)."""
+    writer, agent, session = meter.scene.writer, new_id(), new_id()
+    primary, further = _record(meter, writer, primary=True), _record(meter, writer, primary=False)
+    _record(meter, writer, primary=False)  # used by nobody
+    _row(meter, primary, writer, user=writer.id, session=session, tokens=300)
+    _row(meter, further, writer, user=writer.id, session=session, tokens=200)
+    _row(meter, primary, writer, user=agent, session=session, tokens=100)
+    whole = _usage(writer, "period=week")
+    assert "subscriptions_total" not in whole
+    assert "subscriptions_total" not in whole["people"][0]
+    first = _usage(writer, "period=week&people=1")
+    assert first == {
+        "period": "week",
+        "subscriptions": [],
+        "subscriptions_total": 3,
+        "subscriptions_unused": 1,
+        "people": [{**whole["people"][0], "subscriptions_total": 2}],
+        "people_total": whole["people_total"],
+    }
+    assert first["people_total"]["people"] == 2
+    # more than one shows of each: the first ones, with the number of all
+    monkeypatch.setattr(usage, "PERSON_SUBSCRIPTIONS", 1)
+    [mine, other] = _usage(writer, "period=week&people=100")["people"]
+    assert (mine["subscriptions"], mine["subscriptions_total"]) == (whole["people"][0]["subscriptions"][:1], 2)
+    assert (other["user_id"], other["subscriptions_total"]) == (agent, 1)
+
+
+def test_the_first_people_name_the_address_of_another_owners_subscription(meter: Meter) -> None:
+    """No entry is there to name it, so a person's subscription of another owner carries the sealed address of its
+    entry (ADR-1892 section 6e); an own one carries none, and the whole answer names it with the entry alone."""
+    writer, reader, session = meter.scene.writer, meter.scene.reader, new_id()
+    own, shared = _record(meter, writer, primary=True), _record(meter, reader, primary=False)
+    _use(meter, shared, reader, orgs=[meter.desk.org])
+    _row(meter, own, writer, user=writer.id, session=session, tokens=300)
+    _row(meter, shared, reader, user=writer.id, session=session, tokens=100)
+    whole = _usage(writer, "period=week")
+    [address] = [entry["address"] for entry in whole["subscriptions"] if entry["subscription_id"] == shared]
+    assert address["sealed"]["org_id"] == meter.desk.org
+    assert not any("address" in use for use in whole["people"][0]["subscriptions"])
+    [person] = _usage(writer, "period=week&people=1")["people"]
+    uses = {use["subscription_id"]: use for use in person["subscriptions"]}
+    assert uses[shared]["address"] == address
+    assert "address" not in uses[own]
+
+
+@pytest.mark.parametrize("people", ["0", "101", "01", "x", "", "\u0661"])
+def test_a_number_of_people_that_does_not_fit_is_refused(people: str) -> None:
+    with pytest.raises(HubError) as refused:
+        usage.narrowed(None, None, None, None, people)
+    assert (refused.value.code, refused.value.detail) == ("request_invalid", {"pointers": ["/people"]})
+
+
+@pytest.mark.parametrize("name", ["session", "task", "subscription"])
+def test_the_first_people_are_not_asked_beside_a_filter(name: str) -> None:
+    with pytest.raises(HubError) as refused:
+        usage.narrowed(**{"session": None, "task": None, name: new_id()}, people="10")
+    assert (refused.value.code, refused.value.detail) == ("request_invalid", {"pointers": ["/people"]})
+    assert usage.narrowed(None, None, people="100").first == 100
 
 
 def test_the_filter_keeps_the_sessions_with_the_figures_of_the_same_subscriptions(meter: Meter) -> None:

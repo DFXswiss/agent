@@ -79,6 +79,11 @@
       },
       "stale": false,
       "cpu_share": 0.25,
+      "free_shares": {
+        "cpu": 0.75,
+        "memory": 0.75,
+        "disk": 0.75
+      },
       "disk_free_bytes": 6000,
       "group_counts": {
         "agent": 1,

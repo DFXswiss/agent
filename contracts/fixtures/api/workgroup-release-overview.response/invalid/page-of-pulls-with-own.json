@@ -1,0 +1,30 @@
+{
+  "pull": 2274,
+  "head": "2222222222222222222222222222222222222222",
+  "base": "1111111111111111111111111111111111111111",
+  "read_at": "2026-12-24T09:00:00.000Z",
+  "part": "pulls",
+  "pulls": [
+    {
+      "number": 2270,
+      "title": "A change"
+    }
+  ],
+  "total": 1,
+  "next_before": null,
+  "own": {
+    "act": "merge",
+    "refusal": null,
+    "conditions": [
+      "checks_red",
+      "failed: platform-static"
+    ],
+    "right": {
+      "account_id": 101,
+      "role": "write",
+      "read_at": "2026-12-28T12:30:00.000Z",
+      "reason": null
+    },
+    "node_id": "PR_kwDOexample41"
+  }
+}

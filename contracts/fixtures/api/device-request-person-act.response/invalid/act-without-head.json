@@ -1,0 +1,15 @@
+{
+  "state": "write",
+  "reason": null,
+  "act": {
+    "act": "merge",
+    "repo": "dfxswiss/services",
+    "number": 41,
+    "base": "develop",
+    "method": "squash",
+    "run_id": null,
+    "workflow": null,
+    "branch": null
+  },
+  "node_id": null
+}

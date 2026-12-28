@@ -263,10 +263,11 @@ def access(connection: Connection, config: HubConfig, user: UUID, *, org: UUID, 
     """Whether the canary `user` would create in the workgroup `wg` of `org` now has a model access to run on. It runs
     what every new task without a choice of its own runs (`agents.defaults.within`: the workgroup's default, else the
     person's current access), of either agent program: a subscription the placement counts for that program
-    (`reach.subscriptions`; for the first one the released ones of the operator's pool too - the grant of the pool alone
-    is none), the person's own API key of that program, or DFX access while the organization has credit. While the
-    feature `multi_agent` is off the person's access setting decides, as for every task then. It says nothing of a limit
-    that is used up right now, and nothing of one device: that the access decision answers at the start."""
+    (`reach.subscriptions`; the released ones of the operator's pool too - the grant of the pool alone is none), the
+    person's own API key of that program, or DFX access while the organization has credit. While the
+    feature `multi_agent` is off the person's access setting decides, as for every task then. An own subscription its
+    provider refused or that needs a login is none, by the rule of the access walk. It says nothing of a limit that is
+    used up right now, and nothing of one device: that the access decision answers at the start."""
     admin_on = config.features.enabled(ADMIN_PRIVATE_ACCESSES)
     if config.features.enabled(MULTI_AGENT):
         pinned, _model = defaults.within(connection, wg, user, config.platform_root_key, None, admin_on=admin_on)
@@ -274,8 +275,8 @@ def access(connection: Connection, config: HubConfig, user: UUID, *, org: UUID, 
     else:
         walk = reach.walked(connection, None, user)
     if walk.reaches():
-        platform = platform_state(connection, config.platform_root_key) if walk.program is None else None
-        if reach.subscriptions(connection, org, user, walk, private=admin_on, platform=platform).owners():
+        platform = platform_state(connection, config.platform_root_key)
+        if reach.subscriptions(connection, org, user, walk, now=now, private=admin_on, platform=platform).owners():
             return True
     elif walk.kind == combinations.API_KEY:
         kind = reach.OWN_API_KEY if walk.program is None else walk.program.credential_kind

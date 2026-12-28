@@ -1,4 +1,5 @@
-// The shell of a calm sub-page (ADR-796): the whole list a landing page shows only the first rows of. The link back
+// The shell of a list page (ADR-796): the whole list a landing page shows only the first rows of, or a list that is
+// the page of a menu entry itself (the audit log, the notifications), which has no way back. The link back
 // to the landing page, the heading, an optional introduction of the caller (the scope of the list, the facts of the
 // thing it belongs to), the filter bar (search and filters), the number of results, the order and the rows
 // in the shared windowed list (a window that brings further rows by itself), or the empty state. Search, order and filters
@@ -55,8 +56,10 @@ interface ShellProps {
   readonly title: string;
   /** The (i) of the heading (`calm/Info.tsx`), beside it: how the list works, never a sentence in `intro`. */
   readonly info?: ReactNode;
-  /** The landing page this list belongs to. */
-  readonly back: { readonly to: string; readonly label: string };
+  /** The controls at the right of the heading that act on the list as a whole ("Mark all read"). */
+  readonly tools?: ReactNode;
+  /** The landing page this list belongs to; none for a list that is the page of a menu entry itself. */
+  readonly back?: { readonly to: string; readonly label: string };
   /** The accessible name of the search field (default "Search"). */
   readonly searchLabel?: string;
   /** What the empty search field says it searches (default "Search"). */
@@ -121,6 +124,8 @@ export interface FullListPageProps<T> extends ShellProps {
   readonly sorts?: readonly SortDef<T>[];
   /** Whether an item passes the chosen values of the filters. */
   readonly matches?: (item: T, values: Readonly<Record<string, string>>) => boolean;
+  /** The hub holds no number of the entries: the page states none, also when every item is read (KONZEPT E-101). */
+  readonly uncounted?: boolean;
   /** The hub applied every filter to the items: nobody knows how many there are without them, so a filter alone leaves
    *  the number of the items; only the search, which looks through them here, makes it "x of y". */
   readonly filteredByHub?: boolean;
@@ -249,9 +254,12 @@ export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBo
           }
           info={props.info}
         />
-        <Link className={BACK} to={back.to} data-testid={`${testId}.back`}>
-          {back.label}
-        </Link>
+        {props.tools}
+        {back !== undefined && (
+          <Link className={BACK} to={back.to} data-testid={`${testId}.back`}>
+            {back.label}
+          </Link>
+        )}
       </header>
       {props.intro !== undefined && (
         <div className="flex min-w-0 flex-col gap-4" data-testid={`${testId}.intro`}>
@@ -325,14 +333,15 @@ function Listed<T>(
   const count = (value: number) => formatNumber(value, locale);
   // while the hub has a further page the loaded items are not the whole list: the page states no number of them
   const partial = props.hasMore === true;
+  const counted = !partial && props.uncounted !== true;
   // "x of y" where the search or a filter narrows the items here, not where the hub did
   const narrowed = props.filteredByHub === true ? query.trim() !== '' : props.filtered;
   return (
     <>
       <div
-        className={`flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 ${partial ? 'justify-end' : 'justify-between'}`}
+        className={`flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 ${counted ? 'justify-between' : 'justify-end'}`}
       >
-        {!partial && (
+        {counted && (
           <p className="text-sm text-gray-600" role="status" data-testid={`${testId}.count`} data-count={shown.length}>
             {narrowed
               ? t('calm.list.count.filtered', { shown: count(shown.length), total: count(items.length) })
@@ -369,6 +378,7 @@ function Listed<T>(
           {...(props.onLoadMore !== undefined && { onLoadMore: props.onLoadMore })}
           {...(props.failed !== undefined && { failed: props.failed })}
           loaded={items.length}
+          uncounted={props.uncounted === true}
           empty={
             partial ? (
               // no loaded item is shown while the hub has a further page: the page says nothing about the whole list

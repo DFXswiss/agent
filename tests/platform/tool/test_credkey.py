@@ -17,6 +17,7 @@ from agent_runner.crypto.credential import new_header, open_credential, seal_cre
 from agent_runner.crypto.encoding import b64u_encode, body_json, parse_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.keys import Identity
+from agent_runner.crypto.subaddress import open_owner_address
 from agent_runner.crypto.wrap import unwrap_key
 from agent_runner.quota import program_account
 from tests.platform.kind_cases import body_of, each_kind
@@ -179,10 +180,18 @@ def test_the_second_programs_credentials_are_records_under_ck(tool: Tool, hub: H
         "openai",
         "--expires-at",
         "2026-12-31T12:00:00.000Z",
+        "--email",
+        "gpt@example.com",
         stdin=STORED_TOKEN,
     )
     assert (code, answer["kind"]) == (0, "openai_subscription")
-    login_body = {"token": STORED_TOKEN, "expires_at": "2026-12-31T12:00:00.000Z"}
+    login_body = {"token": STORED_TOKEN, "expires_at": "2026-12-31T12:00:00.000Z", "email": "gpt@example.com"}
+    sent = hub.addresses[(account.id, "openai_subscription")]["address"]
+    record_id = hub.credentials[(account.id, "openai_subscription")]["record"]["header"]["id"]
+    address = open_owner_address(
+        account.cred_keys[1], owner_id=account.id, epoch=1, record_id=record_id, sealed=sent["sealed"]
+    )
+    assert address == "gpt@example.com"
     row = hub.credentials[(account.id, "openai_subscription")]
     assert parse_json(open_credential(account.cred_keys[1], row["record"], account.identity.sig_public())) == login_body
     # `credentials list` shows of the subscription login only its expiry (`creds.summary`), never the token
@@ -206,6 +215,10 @@ def test_the_second_programs_credentials_are_records_under_ck(tool: Tool, hub: H
         "credentials", "set-subscription", "--family", "openai", "--expires-at", "x", stdin=REFUSED_TOKEN
     )
     assert code != 0
+    # a token that names no address needs `--email`, else nothing is sent (ADR-1892 section 6e)
+    for argv, reason in (((), "email_required"), (("--email", "nobody"), "email")):
+        code, answer = tool.run("credentials", "set-subscription", "--family", "openai", *argv, stdin=REFUSED_TOKEN)
+        assert (code, answer["error"], answer["reason"]) == (1, "invalid_argument", reason)
     code, _ = tool.run("credentials", "set-api-key", "--family", "openai", stdin=REFUSED_KEY)
     assert code != 0
     assert stored() == before
@@ -225,7 +238,9 @@ def test_a_pasted_login_names_its_account(tool: Tool, hub: HubFake, account: Use
     pasted = NAMING_TOKEN if token is None else token
     ref = program_account.ref_of({"token": pasted})
     assert (ref is None) is (token is not None)
-    argv = ("credentials", "set-subscription", "--family", "openai")
+    # one that names no address needs `--email` (ADR-1892 section 6e), which names no account
+    named = () if token is None else ("--email", "seat@example.com")
+    argv = ("credentials", "set-subscription", "--family", "openai", *named)
     assert tool.run(*argv, stdin=pasted)[0] == 0
     assert hub.account_refs[(account.id, "openai_subscription")] == ref
     if ref is not None:

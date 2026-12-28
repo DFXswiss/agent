@@ -6,7 +6,7 @@
 import { Card } from '../../calm/Card';
 import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { BUTTON, CARD_BODY } from '../../screens/task/look';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   CHARGES_FIRST,
   formatRuntime,
@@ -59,13 +59,17 @@ export function ChargesTab({ orgId, taskId }: TaskTabProps) {
   // the hub's numbers of the two lists, from the same page
   const [counts, setCounts] = useState<Counts>({ sessions: null, people: null });
   const [reload, setReload] = useState(0);
+  // the reads of the newest page: an answer that a newer read replaced changes none of these figures
+  const newest = useRef(0);
   const read = useCallback(
     async (before: string | null) => {
+      if (before === null) newest.current += 1;
+      const asked = newest.current;
       const page = await loadTaskChargesPage(app.tasks, taskId, before, CHARGES_FIRST);
-      if (before === null) {
+      if (before === null && asked === newest.current) {
         setTotal(page.totalMicroUsd!);
         setPeople(page.people);
-        setCounts({ sessions: page.total, people: page.peopleTotal });
+        setCounts({ sessions: page.sessionsTotal, people: page.peopleTotal });
       }
       return page;
     },

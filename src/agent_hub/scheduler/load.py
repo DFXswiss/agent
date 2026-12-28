@@ -328,11 +328,15 @@ def load_use_json(found: Load | None, now: datetime) -> dict[str, Any] | None:
     time of that measurement and whether it is fresh at `now`, as `load_json` gives them. The same stored figure as
     `load.free` of every device list: `pct` is `100 * (1 - free)` rounded up. None (null) for a device that never
     reported a measurement and for a measurement without a free figure - a device that reports no disk figures or no
-    container size has none, and the hub never falls back to the CPU and memory alone (ADR-2020 D-2020-15)."""
+    container size has none, and the hub never falls back to the CPU and memory alone (ADR-2020 D-2020-15). `free_pct`
+    is what the pages show: 100 less `pct`, so the free figure in whole percent, rounded down
+    (contracts/changes/FLEET-FREE-CAPACITY.md)."""
     if found is None or found.free is None or found.free.milli is None or found.free.binding is None:
         return None
+    used = use_pct(found.free.milli)
     return {
-        "pct": use_pct(found.free.milli),
+        "pct": used,
+        "free_pct": 100 - used,
         "binding": found.free.binding,
         "measured_at": format_time(found.measured_at),
         "fresh": found.fresh(now),
@@ -705,7 +709,7 @@ def with_reach(
     one, the candidates stay as they are, as for every session: the session is placed as before and its decision there
     may find no access (`combination_unavailable` or `model_access_unavailable`) - the placement waits for no device
     that may never come, and the start failure names the reason."""
-    subscriptions = _reached(connection, found, wg_id, owner, task)
+    subscriptions = _reached(connection, found, wg_id, owner, task, now=now)
     return found if subscriptions is None else _marked(connection, found, subscriptions, now)
 
 
@@ -716,6 +720,7 @@ def _reached(
     owner: UUID | str | None,
     task: UUID | str | None,
     *,
+    now: datetime,
     session: UUID | str | None = None,
 ) -> reach.Subscriptions | None:
     """What a new session of `owner` may run on (`reach.subscriptions`), None when the reach is not judged: without an
@@ -726,7 +731,8 @@ def _reached(
     reads it, `agent_hub.models.access.facts_of`), the workgroup's organization is read with whether it is private, in
     the same one statement (`PRIVATE_ORG_OF`), and a session of a private organization is judged by device as its
     decision is, with the organizations its owner is an admin of (ADR-1907); while the switch is off the organization
-    alone is read (`ORG_OF`). The operator's pool counts by the verified platform state, as in the decision."""
+    alone is read (`ORG_OF`). The operator's pool counts by the verified platform state, as in the decision; the records
+    that may serve a hosted orchestrator of either program are verified by it as well (`reach._hosted`)."""
     if owner is None or len(found) < 2:
         return None
     walk = reach.walked(connection, task, owner, session)
@@ -739,9 +745,20 @@ def _reached(
     else:
         [(org,)] = connection.execute(ORG_OF, (wg_id,)).fetchall()
     devices = [item.device_id for item in found if usable(item)]
-    # the operator's pool releases subscriptions of the first program alone
-    platform = None if known is None or walk.program is not None else platform_state(connection, known.root_key)
-    return reach.subscriptions(connection, org, owner, walk, devices, private=bool(private), platform=platform)
+    # the operator's pool releases subscriptions of both programs, and the verdict of a hosted orchestrator's asks it
+    platform = None if known is None else platform_state(connection, known.root_key)
+    return reach.subscriptions(
+        connection,
+        org,
+        owner,
+        walk,
+        devices,
+        now=now,
+        private=bool(private),
+        task=task,
+        session=session,
+        platform=platform,
+    )
 
 
 ORG_OF = "SELECT org_id FROM hub.wg WHERE id = %s"
@@ -786,7 +803,7 @@ def choose_reaching(
     decision = choose(found, now=now, preferred=preferred, avoid=avoid)
     if not isinstance(decision, Placement):
         return decision
-    subscriptions = _reached(connection, found, wg_id, owner, task, session=session)
+    subscriptions = _reached(connection, found, wg_id, owner, task, now=now, session=session)
     if subscriptions is None or not reach.lacking(connection, [decision.device_id], subscriptions, now):
         return decision
     return choose(_marked(connection, found, subscriptions, now), now=now, preferred=preferred, avoid=avoid)
