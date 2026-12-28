@@ -260,10 +260,10 @@ def _seed_a_share(watch: Watch, owner: psycopg.Connection[Any]) -> None:
 def _route_plans(connection: Any) -> None:
     """The plan of every statement of the route but `NEWEST_GAPS` (asserted by `_gap_plans`), printed and asserted: the
     hooks' rows (`HEALTH`, one row per compared hook, at most `store.MAX_HOOKS`, which the planner may read whole), the
-    newest stored delivery by the primary key, and the mirror's figures (ADR-2032 S3a): its position by the keys of
-    `gh_position` and of the stored deliveries, and the running totals of `hub.gh_total` (at most `totals.ROWS_MAX`
-    rows, which the planner may read whole) - no row of `hub.gh_count`, `hub.gh_compare` or `hub.gh_sync_reason`,
-    whatever they hold."""
+    newest stored delivery by the primary key, and the mirror's figures (ADR-2032 S3a): its position in `gh_position`
+    (three rows, never more, which the planner reads whole once it has their statistics) and by the key of the stored
+    deliveries, and the running totals of `hub.gh_total` (at most `totals.ROWS_MAX` rows, which the planner may read
+    whole) - no row of `hub.gh_count`, `hub.gh_compare` or `hub.gh_sync_reason`, whatever they hold."""
     plans = {
         "store.HEALTH": mirror_timing._plan(connection, store.HEALTH, (store.MAX_HOOKS,)),
         "store.NEWEST_DELIVERY": mirror_timing._plan(connection, store.NEWEST_DELIVERY, ()),
@@ -279,7 +279,11 @@ def _route_plans(connection: Any) -> None:
     assert "gh_hook_health" in plans["store.HEALTH"]
     assert "Limit" in plans["store.HEALTH"]
     mirror_timing._uses(connection, store.NEWEST_DELIVERY, (), "github_delivery_raw_pkey")
-    mirror_timing._uses(connection, mirror_figures.POSITION, (), "gh_position_pkey", "github_delivery_raw_pkey")
+    assert set(re.findall(r" on (\w+)", plans["figures.POSITION"])) == {"gh_position", "github_delivery_raw"}
+    raw = _scans(connection, mirror_figures.POSITION, (), "github_delivery_raw")
+    assert len(raw) == 2, raw  # the newest stored delivery and the first one behind the position
+    assert all("Index" in kind and found == "github_delivery_raw_pkey" for kind, found, _ in raw), raw
+    assert connection.execute("SELECT count(*) FROM hub.gh_position").fetchall() == [(3,)]
     mirror_timing._uses(connection, mirror_figures.TOTALS, ())
     assert re.findall(r" on (\w+)", plans["figures.TOTALS"]) == ["gh_total"]
     assert mirror_timing._bounded_rows(connection) <= totals.ROWS_MAX
