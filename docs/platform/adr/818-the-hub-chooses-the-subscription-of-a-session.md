@@ -167,7 +167,7 @@ It supersedes every sentence above, and every sentence of another ADR, that give
 - A session of the second program that ran on an organization's record when this rule took effect keeps exactly that record while it stays eligible.
   The migration `20261227164741_session_access_crossed` marks these orders (`hub.session_access.crossed`), and an order for another subscription drops the mark.
 - What still differs follows from data the hub does not have for the second program.
-  It knows no account of such a record, so the duplicate rule has nothing to compare; it has no token file and no platform access for the family; and its models come from the family's table (`agents.combinations`), not from the catalog of the first program.
+  It knows no account of such a record, so the duplicate rule has nothing to compare; it has no platform access for the family; and its models come from the family's table (`agents.combinations`), not from the catalog of the first program.
 
 These rules move from the runner (`agent_runner.model.access.plan`, `_steps`, `walk`, `selection.order`,
 `model.policy`, `model.hosted`) into the hub **unchanged**.
