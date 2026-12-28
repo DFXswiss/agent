@@ -334,7 +334,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     reason:
       'the course of net free and the token use per hour one below the other on "My subscriptions" and (ADR-1189 ' +
       'sections 7 and 11) in the card "Model availability" of the start page: ' +
-      'one component with the same reads, the same range switch and one time axis',
+      'one component with the same reads and one time axis, there in the one period of the page (ADR-3861)',
   },
   TokenUseSection: {
     modules: ['src/ui/screens/home/ModelAvailability.tsx', 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx'],
@@ -343,20 +343,11 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'same reason as `NetFreeChart`',
   },
   TaskTable: {
-    modules: [
-      'src/ui/screens/home/HomeCards.tsx',
-      'src/ui/screens/home/OrgCard.tsx',
-      'src/ui/screens/tasks/OverviewScreen.tsx',
-      'src/ui/screens/tasks/TaskListScreen.tsx',
-    ],
+    modules: ['src/ui/screens/tasks/OverviewScreen.tsx', 'src/ui/screens/tasks/TaskListScreen.tsx'],
     reason:
       'the page "All tasks" and its scope of one workgroup – one navigation entry (`tasks`, `also`); each as a ' +
       'landing page with the first ten rows and the sub-page of the full list (ADR-796: the overview is the ' +
-      'beginning of the list, not a second form of it); on Home the tasks of the task state whose tile is pressed ' +
-      '(the organization card of the DFX Work design: the same list under the hub filter `work_state`, "Finished today" under ' +
-      '`done_today`), the reader\'s tasks that wait (the card "Waiting for you": the same list under the hub filters ' +
-      '`mine` and `overview=waiting`) and the ' +
-      'reader\'s own tasks (the card "My tasks": the same list under the hub filter `mine`)',
+      'beginning of the list, not a second form of it); the start page lists no task (ADR-3861)',
   },
   AttentionGroup: {
     modules: ['src/ui/screens/home/HomeScreen.tsx', 'src/ui/screens/tasks/OverviewScreen.tsx'],
@@ -445,37 +436,21 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
   },
   // the device capacity on the start page (ADR-1291): by the owner's order of 2026-12-15 ("das sind die 2 wichtigsten
   // Kernmarken") the devices' course of net free and the hourly charts of the used device capacity stand on the start
-  // page as well, from the same components, routes and range switch as on the monitoring page
+  // page as well, from the same components and routes as on the monitoring page, in the one period of the start page
+  // (ADR-3861)
   CapacityChart: {
     modules: ['src/ui/screens/monitoring/CapacityCharts.tsx', 'src/ui/screens/monitoring/StartDeviceCapacity.tsx'],
     reason:
       'the course of the free device capacity on the monitoring page (closed until asked for) and, by the ' +
       "owner's order of 2026-12-15, open on the start page while the hub has `start_device_capacity` on (ADR-1291): " +
-      'one component with the same read of `GET /v1/monitoring/capacity` and the same range switch',
+      'one component with the same read of `GET /v1/monitoring/capacity`, there in the one period of the page (ADR-3861)',
   },
   RunnerHoursChart: {
     modules: ['src/ui/screens/monitoring/MonitoringScreen.tsx', 'src/ui/screens/monitoring/StartDeviceCapacity.tsx'],
     reason:
       'the used device capacity per hour by person and by kind on the monitoring page (closed until asked for) and, ' +
       "by the owner's order of 2026-12-15, open on the start page below the devices' course of net free (ADR-1291): " +
-      'one component with the same read of `GET /v1/monitoring/runner-hours` and the same range switch',
-  },
-  // the open deploy requests that wait for the user (ADR-849 section 7, `screens/home/DeployApprovals.tsx`)
-  DeployApprovalList: {
-    modules: ['src/ui/screens/home/HomeScreen.tsx', 'src/ui/screens/home/NetFreeScreen.tsx'],
-    reason:
-      'the first ten open deploy requests of the user, shown like a decision of a task: on Home (in either form the ' +
-      'hub switch `start_net_free` chooses) - the beginning ' +
-      'of the one full list `/o/:org/deploys`, never a second form of it',
-  },
-  // the open steps of the reader across every organization (ADR-2911, `screens/home/OpenSteps.tsx`)
-  OpenStepList: {
-    modules: ['src/ui/screens/home/HomeScreen.tsx', 'src/ui/screens/home/NetFreeScreen.tsx'],
-    reason:
-      'what only the reader can do, the first ten on Home in either form the hub switch chooses (`start_net_free`) - ' +
-      'one component with the same read, never both at once; the full list is `/o/:org/situation?show=steps`. A step ' +
-      'whose task the reader owns may also stand in "Waiting for you", the task list of one organization by activity, ' +
-      'as every own waiting task stands in "My tasks"',
+      'one component with the same read of `GET /v1/monitoring/runner-hours`, there in the one period of the page',
   },
   // the organization card of Home in the DFX Work design (`screens/home/OrgCard.tsx`)
   OrgCard: {
@@ -1327,7 +1302,7 @@ const SUB_PAGES: Readonly<
   },
   '/o/:org/deploys': {
     landing: '/o/:org',
-    // every open deploy request that waits for the user (ADR-849 section 7): the rows Home shows the first ten of
+    // every open deploy request that waits for the user (ADR-849 section 7): Home shows their number (ADR-3861)
     module: 'src/ui/screens/home/DeploysScreen.tsx',
   },
   '/o/:org/github-quota': {

@@ -1,9 +1,9 @@
-"""U-HUB-tasks (ADR-906 section 6; work package WM-10): what the statement of a query costs at the bounds.
+"""U-HUB-tasks (ADR-906 section 6; work package WM-10): the statement of a query at the bounds.
 
 The bounds of a tree - its text, its depth, its clauses, the values of a list - bound what a request may ask, not
-what the database does for it. This suite seeds a large workgroup (`query_cost_scene`: 40,000 tasks, every situation,
-many topics and people, one task with as many links as a task holds) and runs the worst trees the bounds allow
-through the real routes on PostgreSQL:
+what the database does for it. This suite seeds a workgroup of `TASKS` tasks (`query_cost_scene`: every situation, many
+topics and people, one task with as many links as a task holds) and runs the worst trees the bounds allow through the
+real routes on PostgreSQL:
 
 - per field and operator the largest tree of that clause that fits the parameter - fifty clauses, or as many values
   per list as the text holds -, under `or`, under `and` and under `not`;
@@ -14,18 +14,15 @@ through the real routes on PostgreSQL:
 - the list of the organization (`GET /v1/orgs/{org}/tasks`) with each of these trees that has no order: its total is
   the counters' total up to its bound.
 
-Each request stays below `BUDGET` - chosen from measurement: on the machine the package was built on the slowest
-of them takes 0.7 s and all together 13 s, while before the statements were bounded fifty clauses of `linkedTasks`
-by handle took 104 s and fifty of `situation` 12 s. The plan of the statement is asserted without a clock as well:
-no sub-select of it is run once per task. Marked `timing` (`tests/platform/pytest.ini`): it compares wall-clock
-time with a bound.
+Each request is answered and selects the tasks it names. The plan of the statement is asserted as well: no sub-select of
+it is run once per task - before the statements were bounded, fifty clauses of `linkedTasks` by handle took 104 s over
+40,000 tasks and fifty of `situation` 12 s. No test here judges a time (ADR-3753).
 """
 
 from __future__ import annotations
 
 import json
 import re
-import time
 from collections.abc import Callable
 from typing import Any
 from uuid import UUID
@@ -38,28 +35,14 @@ from agent_hub.tasks import kept, query, read
 from agent_hub.tasks.query import Reader
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.quiet import quiet
 from tests.platform.hub.tasks import query_cost_scene as large
 from tests.platform.hub.tasks.support import Desk, settle_counts
 
-BUDGET = 5.0
-"""Seconds one request of the worst trees may take: seven times the slowest measured (0.7 s), so a slower machine
-passes, and a twentieth of what the worst tree took before its statement was bounded (104 s)."""
+TASKS = kept.PRESENT_MAX + 1_000
+"""The tasks of the workgroup `worst`: more than the counters count without the hub's kept counts, and more than the
+organization's list counts for its total (`read.ORG_TOTAL_MAX`)."""
 SOURCE = "0193a000-0000-7000-8000-00000000c001"
 ORDER = [{"field": "priority", "dir": "desc"}, {"field": "closed", "dir": "asc"}, {"field": "updated", "dir": "desc"}]
-SEEDED = ("hub.task", "hub.task_attention", "hub.task_link")
-"""The tables `query_cost_scene.seed` fills, quieted before the first timed request (`tests/platform/hub/quiet.py`,
-CONTRIBUTING)."""
-COUNTED = (
-    "hub.task_count_key",
-    "hub.task_count",
-    "hub.task_count_closed",
-    "hub.task_count_by",
-    "hub.task_count_by_closed",
-)
-"""The tables the job `tasks.counts` fills when it counts the seeded workgroup (`settle_counts`), quieted as well."""
-
-pytestmark = pytest.mark.timing
 
 
 def _leaf(field: str, op: str, **more: Any) -> dict[str, Any]:
@@ -150,41 +133,49 @@ def _lists_beside_derived(
     assert asked("(47 distinct linkedTasks or situation) and (status or overview)", {"where": both})["total"] > 0
 
 
-def _organizations_lists(desk: Desk, counted: list[tuple[str, dict[str, Any], int]]) -> list[tuple[float, str]]:
+def _organizations_lists(desk: Desk, counted: list[tuple[str, dict[str, Any], int]]) -> None:
     """The organization's list with every tree the counters answered (`counted`: name, tree and total): the same tasks,
-    counted up to the list's bound. Answers what each request took."""
-    taken: list[tuple[float, str]] = []
+    counted up to the list's bound."""
     for name, tree, total in counted:
         params = {"query": _text(tree), "limit": "10"}
-        started = time.perf_counter()
         response = desk.scene.writer.browser.get(f"/v1/orgs/{desk.org}/tasks", params=params)
-        taken.append((time.perf_counter() - started, f"organization's list: {name}"))
         assert response.status_code == 200, (name, response.text)
         body = response.json()
         assert (len(body["tasks"]), body["total"]) == (min(total, 10), min(total, read.ORG_TOTAL_MAX + 1)), name
-    return taken
 
 
-@pytest.fixture
-def seeded(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> tuple[Desk, large.Large]:
-    """The large workgroup, and no rate limit for the requests of one test. The seed's bulk inserts are the test's own
-    SQL, run as marked fixture setup (`tests/platform/hub/statement_budget.py`): reported with the test, not hub
-    work."""
+def _seeded(desk: Desk, monkeypatch: pytest.MonkeyPatch, name: str, tasks: int) -> tuple[Desk, large.Large]:
+    """A workgroup of `tasks` tasks for the fixture `name`, and no rate limit for the requests of one test. The seed's
+    bulk inserts are the test's own SQL, run as marked fixture setup (`tests/platform/hub/statement_budget.py`):
+    reported with the test, not hub work."""
     monkeypatch.setattr(limits.RateLimiter, "hit", lambda _self, _kind, _identity: None)
     writer = desk.scene.writer
     events = [desk.scene.wg_event(writer, "task.meta", task=SOURCE, scope_id=desk.wg, wg=desk.wg)]
     created = writer.browser.post("/v1/tasks", json={"task_id": SOURCE, "wg_id": desk.wg, "events": events})
     assert created.status_code == 200, created.text
-    with statement_budget.fixture_setup("seeded"):
-        return desk, large.seed(desk, SOURCE)
+    with statement_budget.fixture_setup(name):
+        return desk, large.seed(desk, SOURCE, tasks)
 
 
-def test_the_worst_trees_of_the_bounds_stay_in_their_budget(
-    seeded: tuple[Desk, large.Large], record_property: Callable[[str, object], None], migrated_db: HubDatabase
-) -> None:
-    """Every worst tree of the module docstring through the routes; the five slowest and the sum are recorded with
-    the test (`record_property`) and printed."""
-    desk, scene = seeded
+@pytest.fixture
+def seeded(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> tuple[Desk, large.Large]:
+    """The large workgroup of `query_cost_scene` (`large.TASKS`), for `test_query_cost_checks.py`."""
+    return _seeded(desk, monkeypatch, "seeded", large.TASKS)
+
+
+@pytest.fixture
+def worst(desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch) -> tuple[Desk, large.Large]:
+    """The workgroup of this suite (`TASKS`), its tables analyzed, so no plan depends on when autovacuum comes."""
+    found = _seeded(desk, monkeypatch, "worst", TASKS)
+    with migrated_db.admin() as admin:
+        admin.execute("ANALYZE hub.task, hub.task_attention, hub.task_link")
+    return found
+
+
+def test_the_worst_trees_of_the_bounds_answer_the_tasks_they_select(worst: tuple[Desk, large.Large]) -> None:
+    """Every worst tree of the module docstring through the routes: each is answered, with the totals of the tasks it
+    selects, and the organization's list names the same tasks as the counters."""
+    desk, scene = worst
     writer = desk.scene.writer
     # The counters without a query read the counts the hub keeps (ADR-108 section 1b, inventory V67). Until the job
     # `tasks.counts` has counted the workgroup they answer no figure over more than `kept.PRESENT_MAX` tasks, so the
@@ -193,17 +184,13 @@ def test_the_worst_trees_of_the_bounds_stay_in_their_budget(
     assert scene.tasks + 1 > kept.PRESENT_MAX
     assert (plain.status_code, plain.json()) == (200, {"counting": {"reason": "building"}}), plain.text
     settle_counts(desk)
-    quiet(migrated_db, *SEEDED, *COUNTED)  # the seed's and the job's checkpoints and autovacuum before the first call
-    taken: list[tuple[float, str]] = []
     counted: list[tuple[str, dict[str, Any], int]] = []
 
     def asked(name: str, tree: dict[str, Any] | None, *, listed: bool = False, **params: str) -> Any:
         path = f"/v1/workgroups/{desk.wg}/tasks" if listed else f"/v1/orgs/{desk.org}/tasks/counts"
         given = {**params, **({} if tree is None else {"query": _text(tree)})}
         assert len(given.get("query", "")) <= query.MAX_TEXT, name
-        started = time.perf_counter()
         response = writer.browser.get(path, params=given)
-        taken.append((time.perf_counter() - started, name))
         assert response.status_code == 200, (name, response.text)
         body = response.json()
         if not listed and tree is not None and not params:
@@ -233,7 +220,7 @@ def test_the_worst_trees_of_the_bounds_stay_in_their_budget(
     for name, tree in trees:
         asked(name, tree)
     assert len(counted) > len(trees)
-    taken += _organizations_lists(desk, counted)
+    _organizations_lists(desk, counted)
     # grouped counts and an order by three fields over such trees
     derived = _most(_leaf("situation", "empty"), "or")
     for name, entry in query.registered().items():
@@ -246,12 +233,6 @@ def test_the_worst_trees_of_the_bounds_stay_in_their_budget(
     ):
         assert len(asked(name, {**tree, "order": ORDER}, listed=True, limit="200")["tasks"]) == 200
     assert len(asked("list and situation", derived, listed=True, limit="200")["tasks"]) == 200
-    slowest = sorted(taken, reverse=True)[:5]
-    record_property("slowest", json.dumps([[round(seconds, 3), name] for seconds, name in slowest]))
-    record_property("total", round(sum(seconds for seconds, _name in taken), 1))
-    print("slowest:", [(round(seconds, 3), name) for seconds, name in slowest])  # the measurement
-    print("requests:", len(taken), "total seconds:", round(sum(seconds for seconds, _name in taken), 1))
-    assert slowest[0][0] < BUDGET, slowest
 
 
 def _plan(desk: Desk, tree: dict[str, Any]) -> str:
@@ -262,12 +243,12 @@ def _plan(desk: Desk, tree: dict[str, Any]) -> str:
     return "\n".join(str(row[0]) for row in desk.rows(statement, [UUID(desk.wg)], *params))
 
 
-def test_no_sub_select_of_a_query_is_run_once_per_task(seeded: tuple[Desk, large.Large]) -> None:
-    """Without a clock: the plan of a statement with `linkedTasks`. A sub-select the database runs for every task
-    appears in a plan as `SubPlan n` under the filter of the task scan; one it runs once is `hashed SubPlan n`, an
-    `InitPlan` or a join. The statement of a handle names no task of the row, so every sub-select of it is hashed -
-    in and not in, alone and fifty times."""
-    desk, scene = seeded
+def test_no_sub_select_of_a_query_is_run_once_per_task(worst: tuple[Desk, large.Large]) -> None:
+    """The plan of a statement with `linkedTasks`. A sub-select the database runs for every task appears in a plan as
+    `SubPlan n` under the filter of the task scan; one it runs once is `hashed SubPlan n`, an `InitPlan` or a join. The
+    statement of a handle names no task of the row, so every sub-select of it is hashed - in and not in, alone and
+    fifty times."""
+    desk, scene = worst
     by_handle = _leaf("task", "in", list={"fn": "linkedTasks", "args": [{"number": scene.hub_number}, "blocks"]})
     for tree in (
         {"where": by_handle},
