@@ -448,11 +448,17 @@ def _shared_meta(item: object) -> dict[str, Any]:
     return item
 
 
-def listing(account: Account) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def _older_figures(account: Account) -> dict[str, Any]:
+    """The figures in the form of a hub before the one list, for what the own login of the second provider needs."""
+    return subsummary.ordered(account, subsummary.ROUTE, {}, waiting="summary_waiting")
+
+
+def listing(account: Account, *, needs: bool = False) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """`GET /v1/me/subscriptions`: the own records of both providers (`sublist.mine`) and `shared` - every subscription
     of other owners the user's sessions may use (ADR-703, ADR-788; none from an older hub, whose `shared_truncated` is
-    not read); `response_invalid` when malformed."""
-    answer = sublist.mine(account)
+    not read); `response_invalid` when malformed. `needs`: the caller shows what each record needs, which an older hub
+    names of the second provider's in its figures alone (`sublist.mine`)."""
+    answer = sublist.mine(account, (lambda: _older_figures(account)) if needs else None)
     shared = answer.get("shared", [])
     if not isinstance(shared, list):
         raise unverified("response_invalid")
@@ -610,6 +616,24 @@ def _plan(body: dict[str, Any]) -> dict[str, Any] | None:
     return {"type": body.get("subscription_type"), "tier": body.get("rate_limit_tier")}
 
 
+UNCHECKED = "unchecked"
+"""The status of a login whose need an older hub's figures did not say (`sublist.UNREAD`)."""
+
+
+def _status(meta: dict[str, Any], body: dict[str, Any], unreadable: bool) -> str:
+    """The status of an opened own record of `list`."""
+    need = meta.get("need")
+    if isinstance(need, dict):
+        # what is to be done (SUB-NEED), never "not readable"
+        blocker = need.get("blocker")
+        return "renewing" if blocker is None else "check_needed" if blocker == "human_check" else "login_needed"
+    if "token" not in body:
+        return "relogin" if body.get("relogin") == RELOGIN else "not_logged_in"
+    if sublist.UNREAD in meta:
+        return UNCHECKED  # no verdict, never "logged in"
+    return "login_needed" if unreadable else "logged_in"
+
+
 def _entry(
     account: Account,
     meta: dict[str, Any],
@@ -642,14 +666,9 @@ def _entry(
         versions[str(meta["id"])] = (int(str(header["version"])), str(answer["record"]["sig"]))
     reading, need = meta.get("reading"), meta.get("need")
     unreadable = isinstance(reading, dict) and reading.get("unreadable") is True
-    if isinstance(need, dict):
-        # what is to be done (SUB-NEED), never "not readable"
-        blocker = need.get("blocker")
-        status = "renewing" if blocker is None else "check_needed" if blocker == "human_check" else "login_needed"
-    elif "token" not in body:
-        status = "relogin" if body.get("relogin") == RELOGIN else "not_logged_in"
-    else:
-        status = "login_needed" if unreadable else "logged_in"
+    status = _status(meta, body, unreadable)
+    if status == UNCHECKED:
+        entry["code"] = meta[sublist.UNREAD]
     entry.update(
         name=PRIMARY_NAME if meta["primary"] else body.get("name"),
         note=body.get("note"),
@@ -668,7 +687,7 @@ def _entry(
         # the address is the stored one because the login's token cannot be decoded: said beside it, never silent
         entry.update(subaddresses.fallback_field(subaddresses.address_fallback(body)))
     # the first provider's primary login is `claude login`; every other one is logged in by its ID
-    if status not in ("logged_in", "renewing") and (second or not meta["primary"]):
+    if status not in ("logged_in", "renewing", UNCHECKED) and (second or not meta["primary"]):
         entry["next"] = subsummary.login_command(meta["id"])
     if meta.get("duplicate") is True:
         # HOT-39: the account is already a subscription of one of the user's organizations; the selection skips it
@@ -789,7 +808,7 @@ def overview(
     `subsummary` for `summary` and `history`, `OwnNames`, `kas_mailbox`); `addresses` receives the hub's `address` of
     each shared row (`_shared_groups`); `versions` the version of the verified header and the signature of every
     own record that opened with a body `contract_body` admits (`subaddresses.store` names both in each write)."""
-    found, shared = listing(account)
+    found, shared = listing(account, needs=True)
     keys = account.cred_keys() if found else {}
     resigner = Resigner(account)  # reads the logs only for a record a former author wrote
     entries = [entry for meta in found if (entry := _entry(account, meta, keys, resigner, versions)) is not None]
@@ -1647,7 +1666,8 @@ def discard(account: Account, record_id: str) -> object:
 def remove(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     record_id = uuid_argument(args.id)
     # which provider's site ends the login: the hub names the kind it removed (also of a record it does not show while
-    # `multi_agent` is off); an older hub names none, so the record is asked before
+    # `multi_agent` is off); an older hub names none, so the record is asked before; the own login of
+    # the second provider is not removed at such a hub (`sublist.discard`)
     answer = fetch(account, record_id)
     asked = None if answer is None else sublist.kind_of(answer)
     by_kind = answer is not None and sublist.BY_KIND in answer
