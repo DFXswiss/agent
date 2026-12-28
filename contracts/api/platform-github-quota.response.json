@@ -31,12 +31,12 @@
       "const": "core"
     },
     "held": {
-      "description": "The sum of `held` of the lines.",
+      "description": "The requests held for the quota in the window by all identities, those of the other pages included.",
       "type": "integer",
       "minimum": 0
     },
     "scarcest": {
-      "description": "The identity with the smallest current share; null while none has a live window.",
+      "description": "The identity with the smallest current share of all, also when it is on another page, as of the last ten seconds; null while none has a live window.",
       "anyOf": [
         {
           "type": "null"
@@ -57,12 +57,24 @@
       }
     },
     "lines": {
-      "description": "Installations, Apps, accounts, tokens, each by name.",
+      "description": "A page of at most 16 identities: installations, Apps, accounts, tokens, each by name.",
       "type": "array",
-      "maxItems": 50,
+      "maxItems": 16,
       "items": {
         "$ref": "#/$defs/line"
       }
+    },
+    "next_after": {
+      "description": "The `after` of the next page; null on the last one.",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "pattern": "^((account|installation|app):[0-9]{1,20}|key:[0-9a-f]{32})$"
+        }
+      ]
     }
   },
   "required": [
@@ -74,7 +86,8 @@
     "held",
     "scarcest",
     "times",
-    "lines"
+    "lines",
+    "next_after"
   ],
   "additionalProperties": false,
   "$defs": {
@@ -148,7 +161,7 @@
           ]
         },
         "now": {
-          "description": "GitHub's word on the live window; null while no executor has one.",
+          "description": "GitHub's word on the live window; null while neither an executor nor the hub's own clients have one.",
           "anyOf": [
             {
               "type": "null"

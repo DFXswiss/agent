@@ -788,10 +788,12 @@ gh_workflow_run: webhooks | id:number repository_id:number head_sha:code attempt
 github_app_word: webhooks | device_id:uuid slug:code events:codes received_at:time
 github_budget_count: metrics | identity:code resource:code minute:time rate_limit:number remaining_min:number
   counted_write:number counted_read:number counted_background:number held_write:number held_read:number
-  held_background:number longest_write:number longest_read:number longest_background:number
+  held_background:number longest_write:number longest_read:number longest_background:number share_min:number
+  limit_live:flag
 github_budget_hour: metrics | identity:code resource:code hour:time rate_limit:number remaining_min:number
   counted_write:number counted_read:number counted_background:number held_write:number held_read:number
   held_background:number longest_write:number longest_read:number longest_background:number limit_live:flag
+  share_min:number hub_share_min:number
 github_budget_report: metrics | id:number device_id:uuid received_at:time budgets:json
 github_budget_window: metrics | identity:code resource:code reset_at:time sessions:uuids
 github_budget_word: metrics | device_id:uuid identity:code resource:code rate_limit:number remaining:number
@@ -803,11 +805,16 @@ github_delivery_count: webhooks | day:time outcome:code reason:code count:number
 github_delivery_raw: webhooks | seq:number delivery_id:code hook_id:uuid event:code action:code owner:code
   repository:code headers:clear body:bytes size:number digest:bytes received_at:time
 github_delivery_relay: webhooks | id:number seq:number relayed_at:time
+github_held_total: metrics | resource:code seconds:number start:time held:number
 github_hook: webhooks | id:uuid owner:code secret:bytes created_at:time created_by:uuid retired_at:time kind:code
   app_id:number
 github_hook_delivered: webhooks | hook_id:uuid deliveries:number last_received_at:time
+github_hub_word: metrics | identity:code resource:code rate_limit:number remaining:number reset_at:time
+  written_at:time
 github_limit_change: metrics | identity:code resource:code at:time rate_limit:number
 github_owner_word: webhooks | device_id:uuid owner:code open_changes:number received_at:time
+github_quota_identity: metrics | resource:code identity:code last_hour:time
+github_quota_scarcest: metrics | resource:code identity:code reset_at:time written_at:time
 github_quota_wait: metrics | identity:code resource:code lane:code waits:number longest_s:number first_at:time
   last_at:time
 github_task_hour: metrics | identity:code resource:code hour:time task_id:uuid calls:number

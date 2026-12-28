@@ -56,20 +56,14 @@ def test_every_token_of_a_fully_configured_runner_fits() -> None:
     """None of the tokens of the largest announcement is cut off by the bound, and the bound has room left."""
     assert len(set(FULL)) == len(FULL) < features.MAX_FEATURES
     assert features.parse_features(",".join(FULL)) == tuple(sorted(FULL))
-    assert features.CI_CHECKS in FULL
+    assert {features.CI_CHECKS, features.RUN_PLACED, runner_ws.PLACED_CHECK, features.ADMIN_PRIVATE} <= set(FULL)
+    assert {features.REVIEW_ENDED, features.RELEASE_REVIEW, features.PROGRAM_RECORDS} <= set(FULL)
     assert features.CHILD_PROGRAM in FULL
     assert features.REVIEW_ONCE in runner_ws.FEATURES  # ADR-1145 as amended 2026-12-15
     assert features.PROGRAM_LOGIN == runner_ws.PROGRAM_LOGIN
 
 
 LAST = (
-    features.REVIEW_ENDED,
-    features.REVIEW_ONCE,
-    features.RUN_PLACED,
-    features.START_CONFIRMED,
-    features.SUBAGENT_BESIDE,
-    features.SUBAGENT_RETRY,
-    "subscriptions",
     "subscriptions.parallel",
     features.TASK_MODEL,
     features.TELEGRAM,
@@ -79,39 +73,43 @@ LAST = (
     features.VM_CPUS,
     "vnc",
     features.SELF_PULL,
+    features.WORK_PLACED,
 )
 """The last tokens of the largest announcement in the order of the hub, the last one cut first: what a hub that is still
-on a smaller bound loses of a fully configured device until it is updated. Without `wait.self_pull` it sends every hint,
-without `vnc` it offers no screen of a login, without `vm.cpus` and `vm.choice` no size and no choice of a VM, without
-the ones before no terminal, no Telegram channel, no change of a task's model and no subscription login there."""
+on a smaller bound loses of a fully configured device until it is updated. Without `work.placed` it places no work VM
+from or to it, without `wait.self_pull` it sends it every hint, without `vnc` it offers no screen of a login, without
+`vm.cpus` and `vm.choice` no size and no choice of a VM, without the ones before no terminal, no Telegram channel, no
+change of a task's model and no parallel subscriptions there."""
 
 
 @pytest.mark.parametrize("bound", [48, 52, 56, 60, 64])
 def test_a_hub_of_a_smaller_bound_cuts_only_the_last_tokens(monkeypatch: pytest.MonkeyPatch, bound: int) -> None:
     """Mixed versions: a hub still on an earlier `MAX_FEATURES` (released after or rolled back behind the runners; 52
     since ADR-1776, 56 since ML-20, 60 since `mac.refusal`, 64 since `log.capacity`) refuses no longer announcement. It
-    keeps the first sorted tokens, `child.program` among them, and cuts the end of `LAST`; an announcement within its
-    bound stays whole."""
+    keeps the first sorted tokens and cuts the others, which end with `LAST`; an announcement within its bound stays
+    whole."""
     ordered = tuple(sorted(FULL))
     monkeypatch.setattr(features, "MAX_FEATURES", bound)
     kept = features.parse_features(",".join(FULL))
     assert kept == ordered[:bound]
     cut = ordered[bound:]
-    assert cut == LAST[len(LAST) - len(cut) :]
+    assert cut[-len(LAST) :] == LAST[max(0, len(LAST) - len(cut)) :]
     assert {features.CHILD_PROGRAM, features.LOG_CAPACITY, features.MAC_REFUSAL} <= set(kept)
     assert features.parse_features(",".join(FULL[:bound])) == tuple(sorted(FULL[:bound]))
 
 
-def test_a_hub_of_64_loses_no_function_of_an_announcement_of_one_token_more(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The rollout of the bound of 68 (ADR-1027): the last tokens of the largest announcement, with as many further ones
-    as make 65. A hub of 64 cuts `wait.self_pull` alone, whose absence only means every hint (ADR-1191); this hub keeps
-    all of them."""
+def test_a_hub_of_64_cuts_only_the_placed_work_vms_of_an_announcement_of_one_token_more(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The rollout of the bound of 72: the last tokens of the largest announcement, with as many further ones as make
+    65. A hub of 64 cuts `work.placed` alone, so it places no work VM from or to the device until it is updated
+    (contracts/changes/ML-18-ANNOUNCED.md); this hub keeps all of them."""
     last = sorted(FULL)[-65:]
     announced = (*last, *(f"further.{index}" for index in range(65 - len(last))))
     assert len(announced) == 65
     assert features.parse_features(",".join(announced)) == tuple(sorted(announced))
     monkeypatch.setattr(features, "MAX_FEATURES", 64)
-    assert set(announced) - set(features.parse_features(",".join(announced))) == {features.SELF_PULL}
+    assert set(announced) - set(features.parse_features(",".join(announced))) == {features.WORK_PLACED}
 
 
 def test_malformed_tokens_never_take_the_room_of_valid_ones() -> None:
@@ -122,11 +120,11 @@ def test_malformed_tokens_never_take_the_room_of_valid_ones() -> None:
 
 
 def test_the_bound_takes_the_longest_valid_header_whole_and_cuts_only_beyond_it() -> None:
-    """At the bound: 68 tokens of 32 characters (2,243 bytes of header value) are kept whole; a 69th valid token is cut,
+    """At the bound: 72 tokens of 32 characters (2,375 bytes of header value) are kept whole; a 73rd valid token is cut,
     always the same one (the tokens are sorted first), never a token of a shorter list."""
     longest = [f"{i:02d}" + "x" * 30 for i in range(features.MAX_FEATURES)]
     header = ",".join(longest)
-    assert (len(header), features.MAX_FEATURES) == (2243, 68)
+    assert (len(header), features.MAX_FEATURES) == (2375, 72)
     assert features.parse_features(header) == tuple(longest)
     extra = "zz" + "x" * 30
     assert features.parse_features(",".join([extra, *longest])) == tuple(longest)

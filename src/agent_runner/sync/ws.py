@@ -203,6 +203,7 @@ FEATURES = (
     "start.confirmed",
     "subagent.beside",
     "log.capacity",
+    "work.placed",
     "model.own_records",
     "child.program",
 )
@@ -295,6 +296,10 @@ its parent's own device after the registration (`subagents.remote.BESIDE`, ADR-2
 back to its parent's device only when it announced it;
 `log.capacity` - it verifies a `device_certify` whose capacity has the three counters alone
 (contracts/changes/VM-SLOTS.md), so the hub appends such an entry only once every active device announced it;
+`work.placed` - as a session's device it takes the answer `placed` of a work start and sends the VM's calls over the
+device sockets (`workvm.placed_source`), as the VM's device it carries out `work_placements` of its desired state
+(`workvm.placed_target`; ML-18, contracts/changes/ML-18-ANNOUNCED.md), so the hub places a work VM only from and to
+devices that announced it;
 `model.own_records` - it opens exactly the owner's subscription an order of the source `own` names (`subscription_id`,
 `model.ordered`, ADR-1882), so the hub orders another one than the forms without a record ID mean only to such a
 device; and it logs a person's subscription of the second agent program in by its ID (`login.program_login`);

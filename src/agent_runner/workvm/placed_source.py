@@ -25,7 +25,9 @@ that the placement ended.
 - **Attempts** (`_act`): every resume is an attempt the hub names (`resumed_at`), kept in the record. A stop and a
   resume name the newest one this device knows; one that names an older attempt changes nothing at the hub, however
   late it arrives, and its answer names the newer one, with which it is asked once more. A resume without an answer
-  may still arrive, so it is repeated until the hub answers and only then stopped (`unheard`).
+  may still arrive, so it is repeated until the hub answers and only then stopped (`unheard`). The stop of a VM the hub
+  holds stopped names the attempt anew there, so a resume that arrives after it starts nothing: also when the target was
+  offline for the repeated one, or when this daemon ended meanwhile and its `unheard` with it.
 - **End** (`end`): every end of the VM - release, session, task - tells the hub (`CANCEL`), which has the
   target delete the VM. A hub that does not answer leaves the record `deleting`, and `settle` tells it again.
   A start given up before its VM had a record keeps that end in `runner.workvm_placement_end` instead (`_give_up`).
@@ -218,7 +220,7 @@ class PlacedShell:
         finally:
             try:
                 await _stopped(call, watch)
-            finally:  # also when the caller is cancelled once more meanwhile
+            finally:  # only now nothing of the call writes to it any more
                 if sink is not None:
                     sink.close()
 
@@ -284,9 +286,22 @@ def _left() -> float:
 
 
 async def _stopped(*tasks: asyncio.Future[Any]) -> None:
-    """End the tasks of a call, every one cancelled before the first wait. A cancellation that comes while `RemoteShell`
-    drops a broken stream is swallowed there with the end of the stream's reader, so it is given again until the task
-    ended."""
+    """End the tasks of a call (`_end_all`) to the last one, also when the caller is cancelled meanwhile, however often:
+    its cancellation is raised only then, so no call goes on without a caller."""
+    ending = asyncio.ensure_future(_end_all(tasks))
+    cancelled = False
+    while not ending.done():
+        try:
+            await asyncio.shield(ending)
+        except asyncio.CancelledError:
+            cancelled = True
+    if cancelled:
+        raise asyncio.CancelledError
+
+
+async def _end_all(tasks: Sequence[asyncio.Future[Any]]) -> None:
+    """Every task is cancelled before the first wait. A cancellation that comes while `RemoteShell` drops a broken
+    stream is swallowed there with the end of the stream's reader, so it is given again until the task ended."""
     while going := [task for task in tasks if not task.done()]:
         for task in going:
             task.cancel()

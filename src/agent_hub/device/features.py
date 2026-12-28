@@ -173,6 +173,10 @@ store as before.
 capacity has the three counters alone (`LOG_CAPACITY`). The hub refuses to append one while an active device of any
 kind has not announced it (`agent_hub.platform.log`, `409 peer_outdated`): an older runner would stop at that entry
 and miss every later decertification.
+
+`work.placed` (ML-18, contracts/changes/ML-18-ANNOUNCED.md): the runner holds a work VM the hub placed on another device
+and serves one placed on itself (`WORK_PLACED`). While the switch `work_vm_anywhere` is on, the hub places a work start
+only of such a caller and only on such a device; every other runner keeps today's answers.
 """
 
 from __future__ import annotations
@@ -356,8 +360,8 @@ SELF_PULL = "wait.self_pull"
 """The runner asks for its own pull wherever it waits for one (`agent_runner.subagents.remote`, `_settled` and `_late`),
 so it needs no `events` hint of a kind it does not consume (ADR-1191): the hub leaves those hints out only for a
 connection that announced it, read from the socket in memory (`agent_hub.stream.service`, `UNCONSUMED` of
-`agent_hub.stream.publish`); every other runner still gets them. The name sorts after every other token, so a hub of an
-older, smaller `MAX_FEATURES`, which never reads it, cuts this token before any other."""
+`agent_hub.stream.publish`); every other runner still gets them. The name sorts after every other token but
+`work.placed`, so a hub of an older, smaller `MAX_FEATURES` cuts these two before any other."""
 LOKI_PENDING = "loki.pending"
 """The runner takes `{outcome: "pending"}` as the answer of `POST /v1/device/loki/query` and asks again with the same
 body (ADR-1191 section 4, contracts/changes/LOKI-PENDING.md): the hub then runs the query after the request
@@ -381,7 +385,7 @@ contracts/changes/ADR-1027-child-program.md) and starts the child on that agent 
 to such a device, whose parser takes it, and leaves a child of another program than the first one on its parent's device
 only when that device announced it (`agent_hub.operations.placement.parent_starts`): an older runner would start the
 first program on the other one's access."""
-MAX_FEATURES = 68
+MAX_FEATURES = 72
 """Room for every token a runner announces (its history: 44 with `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
 `review.once`, ADR-1145, `capacity.move`, ADR-1284, `login.program`, `vm.cpus`, ADR-1085, `mac.booking`, ADR-1106,
@@ -463,15 +467,16 @@ cuts only `wait.self_pull`, which it reads: until that hub is updated it sends a
 hint. A hub of 56, 52 or 48 cuts one more token each, `terminal.files`, `subscriptions.parallel` and `start.confirmed`,
 only of a fully configured central executor.
 
-68 since `child.program` (ADR-1027, contracts/changes/ADR-1027-child-program.md), which comes with
-`model.own_records` (ADR-1882): the largest valid announcement grows
-by one token with every feature of a release, and 64 has no room for all of those that come with it. 68 takes at most
-2,243 bytes of header value, and `devices[].features` of `GET /v1/me/devices` takes as many (`maxItems` 68). A hub that
-is still on a smaller bound keeps the first sorted tokens. `child.program` sorts early and stays in each of them. The
-first token such a hub cuts is `wait.self_pull`: without it the hub sends the device every hint, as before ADR-1191, so
-an announcement of one token more than 64 loses no function on a hub of 64. A hub of 60 or less may cut further ones of
-a fully configured device (`tests/platform/hub/device/test_features.py` names them in their order) until it is
-updated."""
+Since `work.placed` (ML-18, contracts/changes/ML-18-ANNOUNCED.md) `agent_runner.sync.ws.FEATURES` holds 45, so the
+largest valid announcement is 62 tokens and 64 still leaves room for two. The token sorts last, so a hub of 60, 56, 52
+or 48 cuts it beside the tokens it cut before, only of a fully configured central executor: until that hub is updated it
+places no work VM from or to that device.
+
+72 (contracts/changes/AGENT-FEATURES-BOUND.md): several features come at the same time, each with its own change, and 64
+has no room for all of them on a fully configured central executor. The bound leaves room beyond those, as every raise
+before did; a feature that fits needs no change here. At most 2,375 bytes of header value, and `devices[].features` of
+`GET /v1/me/devices` takes as many (`maxItems` 72). A hub that is still on a smaller bound keeps the first sorted tokens
+and cuts the last ones, `work.placed` first (`tests/platform/hub/device/test_features.py` names them in their order)."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 
