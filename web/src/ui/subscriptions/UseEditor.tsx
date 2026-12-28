@@ -2,8 +2,9 @@
 // the organizations of the user (and, for a user with the platform role `operator`, the operator's pool). Saved as the
 // sealed use of the record (`setSubscriptionUse`); nobody else's session uses the subscription otherwise. Only what the
 // person changed is written: what another device set while the form was open stays, and the form shows it after a save.
-// A subscription without a chosen use serves its owner's own sessions (`own`): the form says so and saves nothing before
-// the person chooses "only measure" or a place it serves, which ends that for good (ADR-1882, amendment of 2026-12-28).
+// The own sessions are one of the places (`OwnChoice`), which any number of the person's subscriptions can have. A
+// subscription without a chosen use serves them (`own`): the form opens with that place chosen, so that adding another
+// one takes nothing away, and saves nothing before the person changes a choice (ADR-1882, amendment of 2026-12-28).
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { meOrgs } from '../../core/account/session';
 import { type SubscriptionUse, setSubscriptionUse, UseChanged } from '../../core/credentials/subscriptions';
@@ -66,17 +67,8 @@ function PoolChoice({
 
 /** The own sessions as one of the choices: a use of the user's record that names the user itself (`servesOwn`), never
  *  an organization without a name. */
-function OwnChoice({
-  show,
-  own,
-  onOwn,
-}: {
-  readonly show: boolean;
-  readonly own: boolean;
-  readonly onOwn: () => void;
-}) {
+function OwnChoice({ own, onOwn }: { readonly own: boolean; readonly onOwn: () => void }) {
   const { t } = useI18n();
-  if (!show) return null;
   return (
     <label className="flex min-h-11 items-center gap-2">
       <input type="checkbox" checked={own} onChange={onOwn} data-testid="subuse.own-sessions" />
@@ -98,7 +90,7 @@ function Choices({
   readonly showPool: boolean;
   readonly pool: boolean;
   readonly onPool: () => void;
-  /** What can be chosen: organizations, and the user itself where the own sessions are a choice. */
+  /** The organizations to choose from; the user among them is no organization. */
   readonly orgs: readonly string[];
   readonly chosen: readonly string[];
   readonly onToggle: (org: string) => void;
@@ -106,11 +98,7 @@ function Choices({
   return (
     <div className="ml-6 flex flex-col gap-1">
       <AdminPrivateNote id="subuse" />
-      <OwnChoice
-        show={servesOwn({ orgs }, user)}
-        own={servesOwn({ orgs: chosen }, user)}
-        onOwn={() => user !== null && onToggle(user)}
-      />
+      {user !== null && <OwnChoice own={servesOwn({ orgs: chosen }, user)} onOwn={() => onToggle(user)} />}
       <PoolChoice show={showPool} pool={pool} onPool={onPool} />
       <OrgChecks id="subuse.org" orgs={orgsOf({ orgs }, user)} chosen={chosen} onToggle={onToggle} />
     </div>
@@ -160,7 +148,7 @@ export function UseEditor({
   writes,
 }: {
   readonly id: string;
-  /** The subscription serves its owner's own sessions: nobody chose its use yet. */
+  /** The subscription serves its owner's own sessions without a use that says so: nobody chose its use yet. */
   readonly own?: boolean;
   /** The use the form opens with, and what of it is in doubt; a later one changes no choice the person sees or made. */
   readonly from: UseStart;
@@ -192,17 +180,12 @@ export function UseEditor({
   const mark = joined({ pool: seen.pool, orgs: seen.orgs }, doubt, touched);
   const orgs = [...new Set([...meOrgs(profile).map((item) => item.org_id), ...mark.orgs])];
   const showPool = operator || mark.pool;
-  const [shared, setShared] = useState(use.pool || use.orgs.length > 0);
-  // whether the person still has to choose: the form opened with a subscription of the own sessions
-  const [unchosen, setUnchosen] = useState(own && !shared);
-  const choose = (forOthers: boolean) => {
-    setUnchosen(false);
-    setShared(forOthers);
-  };
+  const [shared, setShared] = useState(own || use.pool || use.orgs.length > 0);
   const [pool, setPool] = useState(use.pool);
-  const [chosen, setChosen] = useState<readonly string[]>(use.orgs);
-  // nobody loses the own sessions by a release without a place: that would be stored as "Only measure"
-  const undecided = unchosen || (own && shared && !pool && chosen.length === 0);
+  const [chosen, setChosen] = useState<readonly string[]>(own && userId !== null ? [...use.orgs, userId] : use.orgs);
+  // whether nothing is to be saved: the subscription of the own sessions with no other place chosen. Without any place
+  // it would be stored as "Only measure", and nobody loses the own sessions that way
+  const undecided = own && shared && !pool && orgsOf({ orgs: chosen }, userId).length === 0;
   const [state, setState] = useState<{ readonly kind: 'idle' | 'saving' | 'saved' } | { kind: 'error'; code: string }>({
     kind: 'idle',
   });
@@ -282,8 +265,8 @@ export function UseEditor({
         <input
           type="radio"
           name={`subuse-${id}`}
-          checked={!shared && !unchosen}
-          onChange={() => choose(false)}
+          checked={!shared}
+          onChange={() => setShared(false)}
           data-testid="subuse.measure"
         />
         {t('subscription-login.use.measure')}
@@ -293,7 +276,7 @@ export function UseEditor({
           type="radio"
           name={`subuse-${id}`}
           checked={shared}
-          onChange={() => choose(true)}
+          onChange={() => setShared(true)}
           data-testid="subuse.shared"
         />
         {t('subscription-login.use.shared')}

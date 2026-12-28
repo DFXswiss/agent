@@ -693,6 +693,23 @@ def test_the_organizations_own_use_ends_when_a_record_comes_back(account: Accoun
     assert _opened(account, rid, account.ck[1]).get("use") == (use if pool else None)
 
 
+@pytest.mark.parametrize("kind", [KIND, PROGRAM])
+def test_the_use_for_the_own_sessions_ends_with_the_move(account: Account, kind: str) -> None:
+    """ADR-1882, "Built: the own sessions as a use": no session of an organization is the person's own, so the moved
+    record names the person no more. One of the own sessions alone serves the organization; other places stay."""
+    if account.hub.older and kind == PROGRAM:
+        return  # it holds no further record of the second program
+    _with_key(account)
+    account.hub.own_program = _own_program(account, _login())
+    served, other = {"pool": False, "orgs": [account.org]}, uuid7()
+    for named, moved in (([account.user_id], served), ([other, account.user_id], {"pool": False, "orgs": [other]})):
+        rid = account.own(f"seat-{len(named)}@example.com", kind, use={"pool": False, "orgs": named})
+        orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
+        assert account.hub.uses[rid] == moved
+        held = account.hub.program[rid] if kind == PROGRAM else account.hub.records[rid]
+        assert _open_org(account, held)["use"] == moved
+
+
 def test_another_refusal_of_an_item_is_passed_on(account: Account) -> None:
     """`_put_item` leaves the use out only where the hub does not know a field of the body: `/use` is a hub that knows
     the field and refuses this use."""
