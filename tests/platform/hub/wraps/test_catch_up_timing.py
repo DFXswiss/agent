@@ -185,7 +185,9 @@ def _within_the_bound(took: dict[str, list[float]], seen: timing.Timings) -> Non
     """Every call and every statement of the route within the bound; prints the figures."""
     for name, durations in took.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
-    statements = [item for item in seen.snapshot().statements if item.owner.endswith("catch-up")]
+    # the route before and after its answer, `(late)`; a text that began with `/` would count as an address of this test
+    # in scripts/measure_response_time.py, which then took another one for the route
+    statements = [item for item in seen.snapshot().statements if "}/catch-up" in item.owner]
     assert statements, [item.owner for item in seen.snapshot().statements]
     for item in statements:
         print("statement ms largest", round(item.largest * 1000, 1), item.count, item.shape.text[:90])
