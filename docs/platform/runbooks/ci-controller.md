@@ -801,6 +801,8 @@ definition of the base with `error` "superseded by a changed .agent/ci.json on t
 `error` "stopped: the head is no longer checked", each on the check's status and the aggregate.
 Where the pull request is followed again and already reports one of these statuses under the new definition, for example
 because the check runs again, that status stays and gets no such `error`.
+Where another pull request has the same commit, the old head of one with a newer head gets no such `error` on the
+statuses the other one reports either: the other one posts its own again.
 A light check the command names runs also on a draft without the label `ci`, also
 one that waits there already (queued, or stopped when the pull request became such a draft).
 

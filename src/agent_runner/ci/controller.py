@@ -276,8 +276,10 @@ stay `pending`: at most `LEFTOVER_KEEP_S` (1 h) and `LEFTOVER_MAX` (200) of them
 good (`PERMANENT`: the commit is gone, or the client refuses its text, ADR-657) is dropped (`ci.leftover_dropped
 reason=<expired|full|kind>`). A followed head that posts a status drops the one of its commit on the same context
 (`_overtake`), and a restart loses them all. Where the same pull request is followed again on the same commit after a
-restart and reports the context itself, its earlier turn posts no last word there (`_reported`). Its link is
-the head's page, as for every status of a check.
+restart and reports the context itself, its earlier turn posts no last word there (`_reported`). Where
+another pull request reports the context on the same commit, the last word of one that has a newer head gives way to it,
+and so does a late `success` of one that stays; the other one's status is posted again (`_yields`). A `failure` of one
+that stays is always posted (`Leftover.stays`). Its link is the head's page, as for every status of a check.
 
 Every status of a check, the aggregate and the `error` on `agent/ci` start with the digest of the definition they
 belong to (`[<digest>] queued`, `definition.stamped`): the merge gate counts a `success` only under the digest of the
@@ -889,6 +891,10 @@ class Leftover:
     link: str | None
     since: float
     """When the head was superseded (the controller's clock)."""
+    stays: int | None = None
+    """The pull request it is of, when the commit was still its head then (its base changed the definition, or it is
+    refused). No status of another pull request drops its `failure` (`Controller._overtake`), else the merge gate would
+    not see it; once it has a newer head, the item gives way like any other (`Controller._flush`)."""
 
 
 LEDGER = "open-heads.json"
@@ -2083,8 +2089,10 @@ class Controller:
             contexts = [f"agent/{name}" for name in sorted(names)]
             contexts += [aggregate.CONTEXT] if repository.aggregated else []
             for context in contexts:
-                item = Leftover(repository, sha, context, "error", stamped(version, note), None, self.clock())
-                if not self._reported(item, number):
+                left = note == NEWER_HEAD
+                stays = None if left else number
+                item = Leftover(repository, sha, context, "error", stamped(version, note), None, self.clock(), stays)
+                if not self._reported(item, number) and not self._yields(item, number, left=left):
                     self._leave(item)
 
     def _waits(
@@ -2310,8 +2318,10 @@ class Controller:
             contexts += [aggregate.CONTEXT] if repository.aggregated else []
             description = stamped(orphan.version, note)
             for context in contexts:
-                item = Leftover(repository, orphan.sha, context, "error", description, orphan.link, self.clock())
-                if not self._reported(item, orphan.number):
+                left = note == NEWER_HEAD
+                stays = None if left else orphan.number
+                item = Leftover(repository, orphan.sha, context, "error", description, orphan.link, self.clock(), stays)
+                if not self._reported(item, orphan.number) and not self._yields(item, orphan.number, left=left):
                     self._leave(item)
                     await self._flush(item)
         self.log(f"ci.orphan_ended number={orphan.number} reason={reason}")
@@ -2713,7 +2723,7 @@ class Controller:
             if run.state in FINAL and not waited:
                 word = run.want if run.want != run.posted else None  # the final status GitHub had not taken
                 if reason == "superseded" and word is not None and posts_check(repository, run):
-                    await self._last_word(head, run.check.context, word)
+                    await self._last_word(head, run.check.context, word, left=note == NEWER_HEAD)
                 continue
             if not waited:
                 if run.check_id is not None:
@@ -2721,12 +2731,12 @@ class Controller:
                 run.state, run.reason = "cancelled", reason
                 self.metrics.ended["cancelled"] += 1
             if superseded and posts_check(repository, run):
-                await self._last_word(head, run.check.context, ("error", note))
+                await self._last_word(head, run.check.context, ("error", note), left=note == NEWER_HEAD)
             await self._audit_end(head, run, duration_ms=None, workvm_id=None)  # once: an ended run is audited already
         if reason == "superseded" and repository.aggregated and head.runs and last != head.summary_posted:
             # the last aggregate GitHub took may still be pending (its final post was refused): post the head's
             # last word, again on later ticks until GitHub takes it
-            await self._last_word(head, aggregate.CONTEXT, last)
+            await self._last_word(head, aggregate.CONTEXT, last, left=note == NEWER_HEAD)
         if not await self._report(head):
             self.ending.append((head, self.clock()))  # its last reports are asked again (`advance`)
         self._drop_archive(head)
@@ -2889,9 +2899,15 @@ class Controller:
         takes it, else that status would stay `pending` or lose its `failure`: a check the definition no longer names, a
         heavy one no command ordered again, a light one of a draft without the label `ci`, the aggregate of a head
         without checks, and the last word of another pull request on the same commit while this head's status is
-        unchanged."""
+        unchanged. A `failure` of another pull request whose head the commit still is stays in any case
+        (`Leftover.stays`)."""
         posted = (head.repository.key, head.sha, context)
-        self.leftovers = [item for item in self.leftovers if (item.repository.key, item.sha, item.context) != posted]
+        self.leftovers = [
+            item
+            for item in self.leftovers
+            if (item.repository.key, item.sha, item.context) != posted
+            or (item.state == "failure" and item.stays not in (None, head.number))
+        ]
 
     async def _accept(
         self, repository: Repository, pull: Pull, attribution: Attribution, *, light: bool | None = None
@@ -3622,9 +3638,10 @@ class Controller:
             ):
                 head.summary_posted = summary
 
-    async def _last_word(self, head: Head, context: str, word: tuple[str, str]) -> None:
+    async def _last_word(self, head: Head, context: str, word: tuple[str, str], *, left: bool) -> None:
         """Post the last status (`word`: state and description) of a superseded head on `context` (a check's own or
-        the aggregate), and keep it for later ticks until GitHub takes it (`_leave`, `_flush`)."""
+        the aggregate), and keep it for later ticks until GitHub takes it (`_leave`, `_flush`), unless it gives way to
+        another pull request on the commit (`_yields`). `left`: the pull request has a newer head now."""
         state, description = word
         item = Leftover(
             head.repository,
@@ -3634,9 +3651,11 @@ class Controller:
             stamped(head.version, description),
             self.target(head),
             self.clock(),
+            None if left else head.number,
         )
-        self._leave(item)
-        await self._flush(item)
+        if not self._yields(item, head.number, left=left):
+            self._leave(item)
+            await self._flush(item)
 
     def _leave(self, item: Leftover) -> None:
         """Keep a last word of a head no longer followed until GitHub takes it (`leftovers`, `_flush`); beyond
@@ -3649,8 +3668,8 @@ class Controller:
         """Whether the pull request `number`, whose turn of before a restart ends with `item`, is followed again on the
         same commit and reports that context itself (under a changed definition: the reason why it is invalid, its
         checks, the aggregate). Everything it posts is newer than the statuses of the earlier start, so `item` is not
-        posted: it would replace the newer status, which nothing would post again. Never asked for another pull request
-        on the same commit, whose status says nothing about this one's result (`merge.failed_earlier`)."""
+        posted: it would replace the newer status, which nothing would post again. Another pull request on the same
+        commit is judged by `_yields`."""
         head = self.heads.get((item.repository.key, number))
         if head is None or head.sha != item.sha:
             return False
@@ -3658,18 +3677,52 @@ class Controller:
             return True
         return any(run.check.context == item.context and posts_check(head.repository, run) for run in head.runs)
 
+    def _yields(self, item: Leftover, number: int, *, left: bool) -> bool:
+        """Whether `item`, the last word of the pull request `number`, gives way to another followed pull request that
+        reports the context on the same commit. That one posts its status once more on the next tick, since the newest
+        one GitHub has may be of `number`; of several, one that is no `success`, so none hides a `failure`.
+
+        - `left` (`number` has a newer head): the commit is a head of the others alone, so every word gives way.
+        - Else (its base changed the definition, or it is refused) only a `success` does: posted late it could hide the
+          other one's `failure`. A `failure` or `error` is posted: the merge gate refuses `number` by its newest result
+          (`merge.failed_earlier`), which the other one's older `success`, posted again, would hide."""
+        if not left and item.state != "success":
+            return False
+        found: list[tuple[str, Head | Run]] = []
+        for head in self.heads.values():
+            if head.number == number or (head.repository.key, head.sha) != (item.repository.key, item.sha):
+                continue
+            if item.context == aggregate.CONTEXT and head.repository.aggregated and head.runs:
+                found.append((head.summary()[0], head))
+            for run in head.runs:
+                if run.check.context == item.context and run.want is not None and posts_check(head.repository, run):
+                    found.append((run.want[0], run))
+        others = [one for state, one in found if state != "success"] or [one for _state, one in found]
+        for one in others:
+            if isinstance(one, Head):
+                one.summary_posted = None
+            else:
+                one.posted = None
+        return bool(found)
+
     def _drop(self, item: Leftover, reason: str) -> None:
         self.leftovers.remove(item)
         self.log(f"ci.leftover_dropped reason={reason}")
 
     async def _flush(self, only: Leftover | None = None) -> None:
         """Post the leftovers (`Leftover`), or `only` that one, again; each stays until GitHub takes it, refuses it for
-        good (`PERMANENT`) or `LEFTOVER_KEEP_S` passed."""
+        good (`PERMANENT`) or `LEFTOVER_KEEP_S` passed, or until its pull request, which had kept the commit
+        (`Leftover.stays`), has a newer head and another one reports the context there (`_yields`)."""
         now = self.clock()
         for item in list(self.leftovers) if only is None else [only]:
             if now - item.since >= LEFTOVER_KEEP_S:
                 self._drop(item, "expired")
                 continue
+            if item.stays is not None:
+                head = self.heads.get((item.repository.key, item.stays))
+                if head is not None and head.sha != item.sha and self._yields(item, item.stays, left=True):
+                    self._drop(item, "other_head")
+                    continue
             try:
                 await self.github.status(
                     item.repository,

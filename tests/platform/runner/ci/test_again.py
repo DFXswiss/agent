@@ -906,11 +906,57 @@ def test_the_last_status_of_a_heavy_check_survives_a_turn_that_does_not_post_it(
     assert _of(github, SHA, "agent/unit")[-1][0] == "failure"
 
 
-def test_the_success_of_another_pull_request_never_hides_a_failure_on_the_same_commit(tmp_path: Path) -> None:
+@pytest.mark.parametrize("late", [False, True])
+def test_the_success_of_another_pull_request_never_hides_a_failure_on_the_same_commit(
+    tmp_path: Path, late: bool
+) -> None:
     """Review 2 of #4134: pull requests 7 and 8 share a commit on two bases, and `unit` passed for 8. For 7 it is heavy
     and failed, GitHub refused that `failure`, and the base of 7 changes its definition, so nothing runs `unit` for 7
     again. The `failure` is still posted and stays the newest result, by which the merge gate refuses 7
-    (`merge.failed_earlier`); 8 does not post its older `success` again."""
+    (`merge.failed_earlier`); 8 does not post its older `success` again. A `success` that 8 posts only while the
+    `failure` waits (`late`) does not drop it either (Review 1 of #4148)."""
+    control, link, github, clock, _logs = _controller(tmp_path, repositories=[_statuses_entry("checks")])
+    github.files |= {"develop": ONE_HEAVY, "main": DEFINITION}
+    github.open = [Pull(7, SHA, "develop"), Pull(8, SHA, "main")]
+
+    async def commands(repository: Repository) -> Commands:
+        return Commands((Order(1, 7, SHA, ("unit",), 2_000_000.0),))
+
+    control.commands = commands
+    _tick(control)
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    others = [str(run.check_id) for run in control.heads[(REPO, 8)].runs]
+    if not late:
+        for check_id in others:
+            link.finish(check_id)
+        _tick(control, poll=False)
+        assert _of(github, SHA, "agent/unit")[-1][0] == "success"
+    [failed] = [run for run in control.heads[(REPO, 7)].runs if run.check.name == "unit"]
+    link.finish(str(failed.check_id), "failed")
+    github.fail["status"] = ["server_error"]
+    _tick(control, poll=False)
+    github.files["develop"] = ONE_HEAVY + b"\n"
+    github.fail["status"] = ["server_error"]
+    asyncio.run(control.poll())
+    assert [(item.context, item.state) for item in control.leftovers] == [("agent/unit", "failure")]
+    if late:
+        for check_id in others:
+            link.finish(check_id)
+        github.fail["status"] = ["server_error"]  # the failure is refused once more, the success of 8 is taken
+        _tick(control, poll=False)
+        assert _of(github, SHA, "agent/unit")[-1][0] == "success"
+        assert [(item.context, item.state) for item in control.leftovers] == [("agent/unit", "failure")]
+    for _ in range(2):
+        _tick(control)
+    assert control.leftovers == []
+    results = [state for state, _text in _of(github, SHA, "agent/unit") if state in ("success", "failure")]
+    assert results == ["success", "failure"]
+
+
+def test_a_failure_that_waits_gives_way_once_its_pull_request_moves_on(tmp_path: Path) -> None:
+    """As above, but 7 gets a newer head while its `failure` still waits: the commit is a head of 8 alone then, so the
+    `failure` is dropped and the `success` of 8 stays the newest status, else 8 could never be merged."""
     control, link, github, clock, _logs = _controller(tmp_path, repositories=[_statuses_entry("checks")])
     github.files |= {"develop": ONE_HEAVY, "main": DEFINITION}
     github.open = [Pull(7, SHA, "develop"), Pull(8, SHA, "main")]
@@ -925,7 +971,6 @@ def test_the_success_of_another_pull_request_never_hides_a_failure_on_the_same_c
     for run in control.heads[(REPO, 8)].runs:
         link.finish(str(run.check_id))
     _tick(control, poll=False)
-    assert _of(github, SHA, "agent/unit")[-1][0] == "success"
     [failed] = [run for run in control.heads[(REPO, 7)].runs if run.check.name == "unit"]
     link.finish(str(failed.check_id), "failed")
     github.fail["status"] = ["server_error"]
@@ -934,11 +979,14 @@ def test_the_success_of_another_pull_request_never_hides_a_failure_on_the_same_c
     github.fail["status"] = ["server_error"]
     asyncio.run(control.poll())
     assert [(item.context, item.state) for item in control.leftovers] == [("agent/unit", "failure")]
+    github.open = [Pull(7, NEW, "develop"), Pull(8, SHA, "main")]
+    asyncio.run(control.poll())
     for _ in range(2):
-        _tick(control)
+        _tick(control, poll=False)
     assert control.leftovers == []
-    results = [state for state, _text in _of(github, SHA, "agent/unit") if state in ("success", "failure")]
-    assert results == ["success", "failure"]
+    states = [state for state, _text in _of(github, SHA, "agent/unit")]
+    assert "failure" not in states
+    assert states[-1] == "success"
 
 
 def test_a_new_command_runs_a_check_that_ended_in_an_error_again(tmp_path: Path) -> None:

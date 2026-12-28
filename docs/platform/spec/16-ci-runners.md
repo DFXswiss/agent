@@ -2340,6 +2340,10 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    which keeps them in memory only), so it does not stay `pending`.
    Where the same pull request is followed again on the same commit after a restart with a changed definition and reports
    that context itself, its earlier turn posts no last word there: the newer status stays.
+   Where another pull request reports that context on the same commit, the last word of one that has a newer head gives
+   way to it, and so does a late `success` of one that keeps the commit: the other one's status is posted again.
+   A `failure` of a pull request that keeps the commit is always posted, and no status of another one drops it, since the
+   merge gate refuses by it; it gives way only once its own pull request has a newer head.
    Its link is the head's page, as for
    every status of a check.
    A check may not be named `ci` (`definition.RESERVED`).
