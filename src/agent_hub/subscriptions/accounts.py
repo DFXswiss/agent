@@ -97,7 +97,7 @@ DUPLICATES = (
     f" AND EXISTS (SELECT 1{_HOLDING.format(ref='p.account_ref', user='p.owner_id')}) ORDER BY p.owner_id"
 )
 SUBSTITUTES = (
-    "SELECT s.* FROM hub.subscription_account p"
+    "SELECT s.id, s.owner_id, s.owner_kind, s.is_primary FROM hub.subscription_account p"
     " JOIN hub.credential c ON c.id = p.credential_id AND c.kind = %(kind)s AND c.is_primary AND c.owner_kind = 'user'"
     " CROSS JOIN LATERAL (SELECT hc.id, hc.owner_id, hc.owner_kind, hc.is_primary"
     f"{_HOLDING.format(ref='p.account_ref', user='p.owner_id')}) s"

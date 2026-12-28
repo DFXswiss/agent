@@ -5658,6 +5658,7 @@
    "/$defs/body_job_memory/properties/step_ms/maximum": "time",
    "/$defs/body_metrics/properties/samples/maxItems": "answer",
    "/$defs/body_operator_quota/properties/subscriptions/maxItems": "answer",
+   "/$defs/body_quota/anyOf/0/properties/record_version/maximum": "integer",
    "/$defs/body_quota/anyOf/0/properties/windows/maxItems": "answer",
    "/$defs/body_quota/anyOf/2/properties/unopened/maximum": "integer",
    "/$defs/body_runtime/oneOf/0/properties/cpus/maximum": "integer",
