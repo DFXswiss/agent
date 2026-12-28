@@ -69,6 +69,8 @@ export const REASONS = [
   'read_failed',
   'unclear',
   'github_refused',
+  // ADR-1759 section 3: GitHub refused a merge that changes a workflow file for the missing `workflows` permission
+  'workflows_permission_missing',
   'not_found',
   'attempts_exhausted',
   'cancelled',

@@ -6,7 +6,9 @@ the event loop's thread that waited for the disk: on a quiet development machine
 0.2 to 0.3 s, on the device under the writeback of several exports at once seconds. `SlowDisk` makes that wait
 deterministic: every write to a file below its root that crosses a multiple of `every` bytes waits `wait_s`
 (`time.sleep`, as a write that waits for the disk: the thread blocks, the interpreter lock is free). Code that writes
-such a file in the loop's thread stops the loop for `wait_s`; code that writes it in a worker thread does not.
+such a file in the loop's thread stops the loop for `wait_s`; code that writes it in a worker thread does not. It also
+notes the threads that open a file below its root or write to one (`threads`), so a test can tell where the file work
+ran without a time.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ import contextlib
 import inspect
 import io
 import random
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -42,6 +45,7 @@ class SlowFile:
         self.written = 0
 
     def write(self, data: Any) -> int:
+        self.disk.threads.add(threading.get_ident())
         before, self.written = self.written, self.written + len(data)
         if self.written // self.disk.every > before // self.disk.every:
             self.disk.waits += 1
@@ -68,6 +72,8 @@ class SlowDisk:
         self.every = every
         self.wait_s = wait_s
         self.waits = 0
+        self.threads: set[int] = set()
+        """The threads that opened a file below `root`, for reading or writing, or wrote to one."""
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> SlowDisk:
         original: Callable[..., Any] = io.open
@@ -75,6 +81,8 @@ class SlowDisk:
         def opened(file: Any, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
             found = original(file, mode, *args, **kwargs)
             below = isinstance(file, str | Path) and Path(file).resolve().is_relative_to(self.root)
+            if below:
+                self.threads.add(threading.get_ident())
             return SlowFile(found, self) if below and ("w" in mode or "a" in mode) else found
 
         monkeypatch.setattr(builtins, "open", opened)

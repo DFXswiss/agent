@@ -1,5 +1,5 @@
 """ADR-1191: what the device's reads of the pull request records - `GET /v1/device/core-reviews/{owner}/{name}/{head}`
-and `GET /v1/device/core-pulls/{owner}/{name}/{number}` - cost the hub: their statements, and the time of every call.
+and `GET /v1/device/core-pulls/{owner}/{name}/{number}` - cost the hub: their statements.
 
 In production on 2026-12-24 (08:52 to 08:58 UTC) 74 of 75 core-reviews calls and all 25 core-pulls calls over 100 ms
 spent less than 100 ms in the database: the time went outside it, in a process with about 53 threads on 131 % of its two
@@ -10,18 +10,11 @@ level and `COMMIT` around them.
 
 Each test counts the statements of every call under the route's owner from the hub's own figures
 (`agent_hub.http.timing.TIMINGS`, a fresh instance) - the signature gate's key and nonce, the route's work and the read
-log's first row of a window included - and times every call around the hub app's whole ASGI stack (`Timer`). The route's
-own statements are pinned (`WORK_STATEMENTS`), and every single call stays within the bound. Marked `timing`: CI runs it
-without coverage tracing (CONTRIBUTING, "Tests marked `timing`").
-
-The calls run on a process without other work. Until #2967 each test measured them once more beside two threads that
-computed in Python without a pause (`busy`) and only printed those figures. Such threads take the interpreter from every
-statement of the hub as well, so its statements then took 102 to 146 ms and the statement budget failed the tests: it
-measured the threads, not a statement of the hub."""
+log's first row of a window included - and pins the route's own (`WORK_STATEMENTS`). No test here asserts a time
+(ADR-3753): the count is the same on every machine, so a few calls show it."""
 
 from __future__ import annotations
 
-import gc
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -34,7 +27,6 @@ from agent_hub.automerge.rules import policy
 from agent_hub.http import limits, timing
 from agent_hub.orgs import logs
 from agent_hub.pulls import device_pull, device_reviews, store
-from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures
 from tests.platform.hub.contexts.test_core_pull_read import kept
 from tests.platform.hub.contexts.test_core_pull_read import path as pull_path
 from tests.platform.hub.contexts.test_core_pull_task import (  # the fixtures by name, as pytest finds them here
@@ -51,7 +43,7 @@ from tests.platform.hub.contexts.test_core_reviews_read import path as reviews_p
 from tests.platform.hub.contexts.test_pr_involvement import REPO
 from tests.platform.hub.operations.support import Ops
 
-CALLS, WARM = 100, 10
+CALLS, WARM = 4, 2
 WORK_STATEMENTS = {"core-reviews": 2, "core-pulls": 2}
 """The statements of the route's own work per call (`_device_read`): the device's view, then the facts."""
 GATE = ("SELECT d.state, d.sig_pub", "INSERT INTO hub.request_nonce", "hub.audit", "hub.read_wait", "COMMIT", "BEGIN")
@@ -85,30 +77,21 @@ def busy(threads: int) -> Iterator[None]:
             thread.join()
 
 
-def measure(
-    route: str, call: Callable[[int], None], timer: Timer, monkeypatch: pytest.MonkeyPatch
-) -> tuple[float, float, float, float, float]:
-    """The ms max, p99 and median of `CALLS` calls, and the statements per call under the route's owner, all of them and
-    those of the route's work alone."""
+def work_statements(route: str, call: Callable[[int], None], monkeypatch: pytest.MonkeyPatch) -> float:
+    """The statements of the route's own work per call, counted over `CALLS` calls under the route's owner."""
     monkeypatch.setattr(timing, "TIMINGS", timing.Timings())
     for index in range(WARM):
         call(index)
-    gc.collect()
     figures_now = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures_now)
-    first = len(timer.seen)
     for index in range(CALLS):
         call(index)
-    durations = timer.seen[first:]
-    assert len(durations) == CALLS
     mine = [item for item in figures_now.snapshot().statements if route in item.owner]
-    every = sum(item.count for item in mine) / CALLS
-    work = sum(item.count for item in mine if not any(word in item.shape.text for word in GATE)) / CALLS
-    found = (*figures(durations), every, work)
-    print(route, "ms max/p99/median, statements per call, of them the route's work", found)
     for item in mine:
-        print("  ", item.count, round(item.largest * 1000, 1), item.shape.text[:100])
-    return found
+        print("  ", item.count, item.shape.text[:100])
+    work = sum(item.count for item in mine if not any(word in item.shape.text for word in GATE)) / CALLS
+    assert work > 0, "no statement was counted under the route's owner"
+    return work
 
 
 def unlimited(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -116,8 +99,7 @@ def unlimited(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
 
 
-@pytest.mark.timing
-def test_every_read_of_the_reviews_of_a_head_stays_within_the_bound(
+def test_a_read_of_the_reviews_of_a_head_runs_two_statements_of_its_own(
     ops: Ops,  # noqa: F811
     core_org: CoreOrg,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
@@ -130,8 +112,6 @@ def test_every_read_of_the_reviews_of_a_head_stays_within_the_bound(
     core_org(ops.scene.org)
     record(ops, repo_id, SHA, 1)
     record(ops, repo_id, SHA, 2, model="model-policy")
-    timer = Timer(ops.hub.app.middleware_stack)
-    monkeypatch.setattr(ops.hub.app, "middleware_stack", timer)
     client = ops.fleet.client(ops.device)
     asked = [reviews_path(), reviews_path(number=None)]
 
@@ -140,9 +120,7 @@ def test_every_read_of_the_reviews_of_a_head_stays_within_the_bound(
         assert response.status_code == 200, response.text
         assert response.json()["review2"]["clean"] is True
 
-    found = measure("core-reviews", call, timer, monkeypatch)
-    assert found[4] <= WORK_STATEMENTS["core-reviews"], found
-    assert found[0] < BOUND_SECONDS * 1000, found
+    assert work_statements("core-reviews", call, monkeypatch) <= WORK_STATEMENTS["core-reviews"]
 
 
 def test_the_statements_of_the_reads_are_served_by_their_indexes(
@@ -200,8 +178,7 @@ def test_the_statements_of_the_reads_are_served_by_their_indexes(
                 assert any(f"using {index} on pull_record x" in plan for index in HEAD_INDEXES), plan
 
 
-@pytest.mark.timing
-def test_every_read_of_the_state_of_a_core_pull_request_stays_within_the_bound(
+def test_a_read_of_the_state_of_a_core_pull_request_runs_two_statements_of_its_own(
     ops: Ops,  # noqa: F811
     core_org: CoreOrg,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
@@ -211,8 +188,6 @@ def test_every_read_of_the_state_of_a_core_pull_request_stays_within_the_bound(
     repo_id = repo(ops, REPO.lower())
     kept(ops, repo_id)
     core_org(ops.scene.org)
-    timer = Timer(ops.hub.app.middleware_stack)
-    monkeypatch.setattr(ops.hub.app, "middleware_stack", timer)
     client = ops.fleet.client(ops.device)
 
     def call(_index: int) -> None:
@@ -220,6 +195,4 @@ def test_every_read_of_the_state_of_a_core_pull_request_stays_within_the_bound(
         assert response.status_code == 200, response.text
         assert response.json()["kept"] is True
 
-    found = measure("core-pulls", call, timer, monkeypatch)
-    assert found[4] <= WORK_STATEMENTS["core-pulls"], found
-    assert found[0] < BOUND_SECONDS * 1000, found
+    assert work_statements("core-pulls", call, monkeypatch) <= WORK_STATEMENTS["core-pulls"]
