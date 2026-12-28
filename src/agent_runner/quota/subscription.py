@@ -268,9 +268,7 @@ class SubscriptionPoller:
 
     async def _moved(self, item: Subscription) -> bool:
         """Another version or record than `item` is cached now (the renewal read it at the hub)."""
-        async with store_session(self.context.pool) as conn:
-            current = await cache.cached(conn, item.owner, KIND)
-        return current is None or (current[1]["header"]["id"], current[0]) != (item.id, item.version)
+        return await self._login(item.owner) != (item.id, item.version)
 
     async def _token(self, owner: str) -> str | None:
         try:
@@ -318,8 +316,7 @@ class SubscriptionPoller:
     async def _login(self, owner: str) -> tuple[str, int] | None:
         """The ID and the version of the owner's cached record."""
         async with store_session(self.context.pool) as conn:
-            current = await cache.cached(conn, owner, KIND)
-        return None if current is None else (str(current[1]["header"]["id"]), current[0])
+            return await cache.login_of(conn, owner, KIND)
 
     async def _of_record(self, owner: str, state: OwnerState) -> OwnerState:
         """The state of the owner's cached record. Nothing known of a former record holds for another one, which is read
@@ -363,9 +360,8 @@ class SubscriptionPoller:
             self.line(f"no_windows owner={owner}")
             return
         state.refused_version = None
-        found = await self.facts_of(owner, version)
-        if found is not None:
-            await refusals.settled(self.context, found[0], version, now, refused=False)
+        if state.record_id is not None:  # the marks of the record that was read, whichever is cached by now
+            await refusals.settled(self.context, state.record_id, version, now, refused=False)
         await self.report(owner, windows, now, self.ref(owner, version), version)
 
     async def refused(self, owner: str, state: OwnerState, status: int, now: float, *, version: int) -> None:
@@ -409,7 +405,7 @@ class SubscriptionPoller:
         state.unavailable_until = now + UNAVAILABLE_S
         state.settled_at, state.tries = now, 0
         item = {"owner_id": owner, "unavailable": True, "fetched_at": time_text(now)}
-        await self.enqueue(await self.with_need(owner, version, item, now, refused=refused, read=False))
+        await self.enqueue(await self.with_need(owner, version, item, now, refused=refused, read=False), version)
 
     async def report(
         self,
@@ -424,7 +420,7 @@ class SubscriptionPoller:
             item["account_ref"] = account_ref
         if version is not None:
             item = await self.with_need(owner, version, item, now, refused=False, read=True)
-        if await self.enqueue(item):
+        if await self.enqueue(item, version):
             self.line(f"reported owner={owner} windows={len(windows)}")
 
     async def facts_of(self, owner: str, version: int) -> tuple[str, need.Facts] | None:
@@ -466,12 +462,19 @@ class SubscriptionPoller:
         self.line(f"need owner={owner} cause={wanted.cause} blocker={wanted.blocker}")
         return {**item, "need": wanted.body()}
 
-    async def enqueue(self, item: dict[str, Any]) -> bool:
-        """One `quota` outbox item; False without a sync runtime (not enrolled)."""
+    async def enqueue(self, item: dict[str, Any], version: int | None = None) -> bool:
+        """One `quota` outbox item; False without a sync runtime (not enrolled). The item names the owner alone, so the
+        hub counts it for the login it holds: nothing is sent of a `version` whose login was replaced meanwhile."""
         sync = runtime(self.context)
         if sync is None:
             return False
+        owner = str(item["owner_id"])
+        state = self.owners.get(owner)
+        read = None if version is None or state is None or state.record_id is None else (state.record_id, version)
         async with store_session(self.context.pool) as conn, conn.transaction():
+            if read is not None and await cache.login_of(conn, owner, KIND) != read:
+                self.line(f"item_dropped owner={owner}")
+                return False
             await sync.enqueue(conn, "quota", item)
         sync.pusher.notify()
         return True

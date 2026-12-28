@@ -49,7 +49,8 @@ openai_subscription`:
    tick, logged with the reason.
 5. **`invalid_grant`.** A `400`/`401` whose JSON names `error: "invalid_grant"`: the login is dead. The record is
    written as its next version without `token` and `refresh_token`, with `relogin: "renewal_refused"`, but only while
-   the current record still holds the refused refresh token. Any other answer is tried again after `renewal.RETRY_S`.
+   the current record still holds the refused refresh token and still is the same record; another one in its place is
+   left as it is, as in `quota.renewal`. Any other answer is tried again after `renewal.RETRY_S`.
 
 **The records by ID** (ADR-1882 as amended on 2026-12-24 and 2026-12-27). An organization and a person alike hold a
 primary record and further ones; each is renewed on its own by the same steps, and no pending renewal ever takes the
@@ -491,7 +492,8 @@ class ProgramRenewer:
             item["fetched_at"] = time_text(now)
             if wanted is not None:
                 item["need"] = wanted.body()
-            await self._enqueue(item)
+            if not await self._enqueue(item, version):
+                continue  # judged of a login that was replaced meanwhile: the new one is judged at the next tick
             self.sent[record_id] = (version, wanted)
             if wanted is not None:
                 _line(self.context, f"program_need_reported id={record_id} cause={wanted.cause}")
@@ -559,12 +561,19 @@ class ProgramRenewer:
             return await self._renew(slot, now, refused=(item.id, item.version))
         return item.primary and await self._flush(waiting, now)
 
-    async def _enqueue(self, item: dict[str, Any]) -> None:
+    async def _enqueue(self, item: dict[str, Any], version: int) -> bool:
+        """One `quota` outbox item; False when it was judged of another `version` than the cached one: the item names
+        the record alone, so the hub would count it for the login that took the place of the judged one."""
         sync = runtime(self.context)
         assert sync is not None  # the task runs on an enrolled device only
+        owner, record_id = str(item["owner_id"]), str(item["subscription_id"])
         async with store_session(self.context.pool) as conn, conn.transaction():
+            if not await subscriptions.stands(conn, owner, record_id, version):
+                _line(self.context, f"program_need_dropped id={record_id}")
+                return False
             await sync.enqueue(conn, "quota", item)
         sync.pusher.notify()
+        return True
 
     async def _fetch(self, slot: Slot) -> Mapping[str, Any] | None:
         """The current record of the slot at the hub, None when it is gone."""
@@ -632,7 +641,7 @@ class ProgramRenewer:
         answer = _answer(response)
         try:
             if response.status_code in (400, 401) and answer.get("error") == "invalid_grant":
-                return await self._refused(slot, body["refresh_token"], now)
+                return await self._refused(slot, login[0], body["refresh_token"], now)
             found = renewed(body, answer, now) if response.status_code == 200 else None
             if found is None:
                 _line(self.context, f"program_renew_failed {slot} status={response.status_code}")
@@ -753,14 +762,15 @@ class ProgramRenewer:
             now_body.clear()
             new.clear()
 
-    async def _refused(self, slot: Slot, refused: str, now: float) -> bool:
-        """Mark the record "log in again" while it still holds the refused refresh token (module docstring, step 5)."""
+    async def _refused(self, slot: Slot, record_id: str, refused: str, now: float) -> bool:
+        """Mark the record `record_id` "log in again" while it still holds the refused refresh token (module docstring,
+        step 5)."""
         _line(self.context, f"program_renew_refused {slot}")
         for _attempt in range(cache.PUT_ATTEMPTS):
             try:
                 current = await self._fetch(slot)
-                if current is None:
-                    return False
+                if current is None or _record_id(current) != record_id:
+                    return False  # gone, or another record in its place, which gets its own answer
                 body = await cache.open_record(self.context, slot.owner, KIND, current)
                 try:
                     if body.get("refresh_token") != refused:

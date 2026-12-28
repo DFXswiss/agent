@@ -178,6 +178,12 @@ async def cached(conn: AsyncConnection[Any], owner: str, kind: str) -> tuple[int
     return None if row is None else (int(row[0]), cast(dict[str, Any], row[1]))
 
 
+async def login_of(conn: AsyncConnection[Any], owner: str, kind: str) -> tuple[str, int] | None:
+    """`(record ID, version)` of the cached record: another record may take its place at the same version."""
+    current = await cached(conn, owner, kind)
+    return None if current is None else (str(current[1]["header"]["id"]), current[0])
+
+
 async def _store(conn: AsyncConnection[Any], owner: str, kind: str, version: int, record: Mapping[str, Any]) -> None:
     await conn.execute(
         "INSERT INTO runner.credential_cache (owner_id, kind, version, record) VALUES (%s, %s, %s, %s) "

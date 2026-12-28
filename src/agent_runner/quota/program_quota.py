@@ -429,7 +429,7 @@ class ProgramQuotaPoller:
         state.settled_at, state.failures = now, None
         if self.accounts and state.ref is not None:
             reading["account_ref"] = state.ref
-        if await self.enqueue({**reading, "windows": windows, "fetched_at": time_text(now)}):
+        if await self.enqueue(item, {**reading, "windows": windows, "fetched_at": time_text(now)}):
             self.line(f"program_reported owner={owner} windows={len(windows)} id={item.id}")
         await self._settled(item, now, None)
 
@@ -450,19 +450,24 @@ class ProgramQuotaPoller:
         state.unavailable_until = now + UNAVAILABLE_S
         state.settled_at, state.failures = now, None
         self.line(f"program_quota_unavailable owner={item.owner} status={status} id={item.id}")
-        await self.enqueue({**reading, "unavailable": True, "fetched_at": time_text(now)})
+        await self.enqueue(item, {**reading, "unavailable": True, "fetched_at": time_text(now)})
 
     async def _settled(self, item: Subscription, now: float, refusal: int | None) -> Outcome:
         """Hand a settled reading over (`settle`): what became of it."""
         return Outcome.SETTLED if self.settle is None else await self.settle(item, now, refusal)
 
-    async def enqueue(self, item: dict[str, Any]) -> bool:
-        """One `quota` outbox item; False without a sync runtime (not enrolled)."""
+    async def enqueue(self, item: Subscription, reading: dict[str, Any]) -> bool:
+        """One `quota` outbox item; False without a sync runtime (not enrolled). The hub counts it for the login the
+        record holds, or without a record ID (an older hub) for the one the owner holds: nothing is sent once another
+        login took the place of `item`, under its ID or another one."""
         sync = runtime(self.context)
         if sync is None:
             return False
         async with store_session(self.context.pool) as conn, conn.transaction():
-            await sync.enqueue(conn, "quota", item)
+            if not await subscriptions.stands(conn, item.owner, item.id, item.version):
+                self.line(f"program_item_dropped owner={item.owner} id={item.id}")
+                return False
+            await sync.enqueue(conn, "quota", reading)
         sync.pusher.notify()
         return True
 

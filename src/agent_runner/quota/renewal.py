@@ -36,8 +36,10 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    key keep it for the next tick, logged with the reason.
 5. **`invalid_grant`.** A `400`/`401` whose JSON names `error: "invalid_grant"` means the login is dead: the record is
    written as its next version without `token` and `refresh_token`, with `relogin: "renewal_refused"` ("log in
-   again"), but only while the current record still holds the refused refresh token. Any other answer, a malformed
-   one or a network error is tried again after `RETRY_S`.
+   again"), but only while the current record still holds the refused refresh token and still is the same record. One
+   that took its place is left as it is, also with the same refresh token: it keeps an access token that may still
+   work, is read at the next tick and marked only for an answer of its own, which costs one more request at most. Any
+   other answer, a malformed one or a network error is tried again after `RETRY_S`.
 5a. **Refused or waiting** (`Renewer.waits`, `Outcome`), for both programs: after a `401` of the usage endpoint the
    login is renewed once. Only the provider's own refusal of that renewal (`REFUSALS`: `400`, `401`) or a `401` for the
    renewed login settles that the login is refused. The settled login is renewed again after the next settled reading,
@@ -550,7 +552,7 @@ class Renewer:
                 return False
             finally:
                 body.clear()
-            if found is None:
+            if found is None or found.id != current.id:  # another record in its place gets its own answer
                 return False
             current = found
         return False
