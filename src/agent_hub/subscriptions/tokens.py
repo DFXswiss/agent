@@ -139,12 +139,13 @@ BY_SESSION = {"api_key": OWN_KEY, "subscription": OWN_SUBSCRIPTION, "platform": 
 """The access kind of a session's reported `model_access`, for an item of an older runner."""
 
 
-def _of_record(pooled: bool, primary: bool, released: bool) -> str | None:
-    """The access kind of a named record by the rule `subscription_usage` keeps a row by; None: it may not serve."""
+def _of_record(pooled: bool, own: bool, released: bool) -> str | None:
+    """The access kind of a named record by the rule `subscription_usage` keeps a row by; None: it may not serve. One
+    the session's owner uses for the own sessions is that person's own, whoever else its use names."""
+    if own:
+        return OWN_SUBSCRIPTION
     if pooled:
         return POOL
-    if primary:
-        return OWN_SUBSCRIPTION
     return SHARED if released else None
 
 

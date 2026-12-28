@@ -1360,7 +1360,7 @@
                   },
                   "orgs": {
                     "type": "array",
-                    "description": "ADR-788: the organizations the device serves whose sessions may use the subscription by the one rule of the list GET /v1/me/subscriptions and of the placement, sorted; the runner uses it only for a session of one of them (and only while the sealed use allows that organization as well); a row without it releases nothing",
+                    "description": "ADR-788: the organizations the device serves whose sessions may use the subscription by the one rule of the list GET /v1/me/subscriptions and of the placement, sorted; the runner uses it only for a session of one of them (and only while the sealed use allows that organization as well); a row without it releases nothing. To a device that announced subscriptions.own also the ID of the owner, when a person uses the record for the own sessions (ADR-1882, amendment of 2026-12-28): the runner then uses it for every session of that person, while the sealed use names the person as well",
                     "items": {
                       "$ref": "../common.json#/$defs/uuid"
                     },
