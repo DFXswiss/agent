@@ -1,0 +1,8 @@
+{
+  "source": "src/agent_platform/claude.py",
+  "why": "The command stores a login of one kind.",
+  "found": {
+    "kind": 1,
+    "alias": 1
+  }
+}

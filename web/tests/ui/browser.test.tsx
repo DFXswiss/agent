@@ -1,7 +1,7 @@
 // U-WEB-ui-browser (KOR-44, ADR-085): the chat card of `browser.state` in every state (countdown, "Delayed", reason,
 // "Watch live" into the Browser tab), the operation cards of `browser.open` / `browser.close`, and the Browser tab of
 // the session detail: the live picture ("Live", its age, only the newest open browser session), the bandwidth choice,
-// the windowed record newest first without pictures (typed text as stored, errors, notices, unreadable entries, older
+// the ten newest entries of the record without pictures (typed text as stored, errors, notices, unreadable entries, older
 // stored entries with their former picture fields), refusal, failures, the work VM note, and a record of 5 000 actions
 // with bounded rows.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -13,10 +13,12 @@ import { CryptoError } from '../../src/core/crypto/errors';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putEvents } from '../../src/core/store/slices/events';
 import { putSession, putTasks } from '../../src/core/store/slices/tasks';
-import BrowserTab, { RECORD_ROWS } from '../../src/ui/browser/BrowserTab';
+import BrowserTab from '../../src/ui/browser/BrowserTab';
+import { RECORD_FIRST, RECORD_READ, recordPath } from '../../src/ui/browser/record';
 import { chatItem } from '../../src/ui/chat-items/browser.state';
 import { KNOWN_TYPES } from '../../src/ui/chat-items/operation/Card';
 import { SessionScreen } from '../../src/ui/screens/session/SessionScreen';
+import { BrowserRecordScreen } from '../../src/ui/screens/task/BrowserRecordScreen';
 import { TaskOrg } from '../../src/ui/task-org';
 import {
   action,
@@ -32,6 +34,7 @@ import {
 } from '../core/browser/world';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK, verified } from './chat-world';
+import { readOn, toEnd } from './reach';
 
 const START = Date.parse('2026-11-25T12:00:00.000Z');
 
@@ -274,8 +277,6 @@ describe('browser tab', () => {
     expect(screen.queryByTestId('browser.live')).toBeNull();
     expect(screen.queryByTestId('browser.live.badge')).toBeNull();
     expect(screen.getByTestId('browser.picture.none')).toHaveTextContent('No live picture.');
-    expect(screen.getByTestId('browser.record.range')).toHaveTextContent('Entries 1–7 of 7, newest first');
-    expect(screen.getByTestId('browser.record.range')).toHaveAttribute('aria-live', 'off');
     expect(screen.queryByTestId('browser.record.older')).toBeNull();
     expect(t.watch).toHaveBeenCalledWith(t.t.org, SESSION, expect.anything(), 1000);
   });
@@ -414,9 +415,7 @@ describe('browser tab', () => {
       'en',
       context,
     );
-    expect(await screen.findByTestId('browser.record.loading')).toHaveTextContent(
-      'Loading the record… (0 entries so far)',
-    );
+    expect(await screen.findByTestId('browser.record.loading')).toHaveTextContent('Loading the record…');
     act(() => release());
     expect(await screen.findByTestId('browser.record.failed')).toHaveTextContent(
       'The record could not be loaded: Too many attempts. It is tried again.',
@@ -424,53 +423,75 @@ describe('browser tab', () => {
     expect(screen.queryByTestId('browser.record.loading')).toBeNull();
   });
 
-  it('pages the window, announces the position only after the user moved it and releases on unmount', async () => {
+  it('shows the ten newest entries, leads to the record and releases on unmount', async () => {
     const t = await tab(Array.from({ length: 45 }, (_, index) => read(index + 1)));
-    expect(rows()).toHaveLength(RECORD_ROWS);
+    expect(rows()).toHaveLength(RECORD_FIRST);
     expect(rows()[0]).toHaveAttribute('data-seq', '45');
-    // only the newest page was read: older ones are loaded as the window reaches them
+    // only the newest page was read, and nothing reads on here
     expect(t.hub.requests).toHaveLength(1);
-    expect(screen.getByTestId('browser.record.range')).toHaveTextContent(
-      'Entries 1–20, newest first; older ones are loaded as you page on',
-    );
-    expect(screen.getByTestId('browser.record.newest')).toBeDisabled();
-    expect(screen.getByTestId('browser.record.newer')).toBeDisabled();
-    fireEvent.click(screen.getByTestId('browser.record.older'));
-    await waitFor(() => expect(rows()[0]).toHaveAttribute('data-seq', '25'));
-    expect(screen.getByTestId('browser.record.range')).toHaveTextContent('Entries 21–40, newest first;');
-    expect(screen.getByTestId('browser.record.range')).toHaveAttribute('aria-live', 'polite');
-    fireEvent.click(screen.getByTestId('browser.record.older'));
-    await waitFor(() => expect(rows()).toHaveLength(5));
-    expect(screen.getByTestId('browser.record.range')).toHaveTextContent('Entries 41–45 of 45, newest first');
-    expect(screen.getByTestId('browser.record.older')).toBeDisabled();
-    expect(t.hub.requests).toHaveLength(3);
-    fireEvent.click(screen.getByTestId('browser.record.newer'));
-    expect(rows()[0]).toHaveAttribute('data-seq', '25');
-    fireEvent.click(screen.getByTestId('browser.record.newest'));
-    expect(rows()[0]).toHaveAttribute('data-seq', '45');
-    expect(shownPictures()).toBe(0);
+    expect(t.hub.requests[0]).toContain(`limit=${RECORD_FIRST}&`);
+    const link = screen.getByTestId('browser.record.show-all');
+    expect(link).toHaveTextContent(/^Show all$/);
+    expect(link).toHaveAttribute('href', recordPath(t.t.org, BROWSER_TASK, SESSION));
     t.unmount();
     expect(t.handle.release).toHaveBeenCalled();
     expect(shownPictures()).toBe(0);
   });
+
+  it('has no link while the ten entries are all', async () => {
+    await tab(Array.from({ length: RECORD_FIRST }, (_, index) => read(index + 1)));
+    expect(rows()).toHaveLength(RECORD_FIRST);
+    expect(screen.queryByTestId('browser.record.show-all')).toBeNull();
+  });
 });
 
 describe('record volume', () => {
-  it('opens a record of 5 000 actions with one request and keeps a window of rows', async () => {
+  it('opens a record of 5 000 actions with one request of ten', async () => {
     const t = await tab(Array.from({ length: 5000 }, (_, index) => read(index + 1)));
-    expect(rows()).toHaveLength(RECORD_ROWS);
-    expect(rows()[0]).toHaveAttribute('data-seq', '5000');
-    // opening costs one page, as for a record of 20 actions
+    expect(rows()).toHaveLength(RECORD_FIRST);
     expect(t.hub.requests).toHaveLength(1);
-    expect(t.hub.read.mock.calls.flatMap(([, , items]) => items)).toHaveLength(RECORD_ROWS);
-    for (let page = 0; page < 5; page += 1) fireEvent.click(screen.getByTestId('browser.record.older'));
-    await waitFor(() => expect(rows()[0]).toHaveAttribute('data-seq', '4900'));
-    expect(shownPictures()).toBe(0);
-    // paging back 100 entries read only the pages up to the window, not the record
-    const pages = t.hub.requests.filter((target) => target.includes(`limit=${RECORD_ROWS}&`));
-    expect(pages.length).toBe(6);
-    expect(document.querySelectorAll('li').length).toBeLessThanOrEqual(RECORD_ROWS);
+    expect(t.hub.read.mock.calls.flatMap(([, , items]) => items)).toHaveLength(RECORD_FIRST);
   }, 60_000);
+});
+
+describe('record page', () => {
+  it('reads every entry page by page while it is scrolled, and shows a new one by itself', async () => {
+    const t = await taskWorld();
+    const hub = new RecordHub(Array.from({ length: 130 }, (_, index) => read(index + 1)));
+    const listeners: BrowserListener[] = [];
+    const context: BrowserContext = {
+      ...hub.context(),
+      store: t.store,
+      watches: () => ({
+        watch: (_org, _session, listener) => {
+          listeners.push(listener);
+          return { setKbps: () => undefined, release: () => undefined };
+        },
+      }),
+      opener: () => () => Promise.reject(new Error('none')),
+    };
+    const task = taskRow(t, { task_id: BROWSER_TASK, wg_id: WG, main_session_id: SESSION });
+    t.client.on(`GET /v1/tasks/${BROWSER_TASK}`, () => ({ task, sessions: [] }));
+    mount(
+      t,
+      [{ path: '/o/:org/t/:task/sessions/:session/record', element: <BrowserRecordScreen /> }],
+      recordPath(t.org, BROWSER_TASK, SESSION),
+      'en',
+      context,
+    );
+    await waitFor(() => expect(rows()[0]).toHaveAttribute('data-seq', '130'));
+    expect(hub.requests).toHaveLength(1);
+    expect(hub.requests[0]).toContain(`limit=${RECORD_READ}&`);
+    expect(screen.getByTestId('browser.record.page.back')).toHaveAttribute(
+      'href',
+      `/o/${t.org}/s/${SESSION}?tab=browser`,
+    );
+    // the end is watched once the page is settled
+    await waitFor(() => toEnd('browser.record.page.rows'));
+    await waitFor(() => readOn('browser.record.page.rows'));
+    await waitFor(() => expect(hub.requests).toHaveLength(2));
+    expect(listeners).toHaveLength(1);
+  });
 });
 
 describe('session screen', () => {

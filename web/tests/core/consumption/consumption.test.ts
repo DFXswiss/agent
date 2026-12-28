@@ -2,7 +2,14 @@
 // malformed answer is `unavailable`), the row figures of a task list ordered by consumption, their order and the merge
 // of live rows that never carry them, and the runtime of the task's Macs from their sealed events.
 import { describe, expect, it } from 'vitest';
-import { cpu, loadTaskConsumption, memory, taskConsumption } from '../../../src/core/consumption/consumption';
+import {
+  cpu,
+  loadConsumptionSessions,
+  loadConsumptionWorkvms,
+  loadTaskConsumption,
+  memory,
+  taskConsumption,
+} from '../../../src/core/consumption/consumption';
 import { rowFigures } from '../../../src/core/consumption/figures';
 import { macRuntime, selectMachineStates } from '../../../src/core/consumption/runtime';
 import type { MacState } from '../../../src/core/mac/state';
@@ -145,6 +152,26 @@ describe('the answer', () => {
     expect((await loadTaskConsumption(t.context, TASK)).total.tokens).toBe(6500);
     answer = { task_id: TASK };
     await expect(loadTaskConsumption(t.context, TASK)).rejects.toEqual(new HubError('unavailable', 200));
+  });
+
+  it('asks for the newest rows only and reads the rows of each breakdown page by page', async () => {
+    const t = await taskWorld();
+    const body = consumptionBody(TASK);
+    const path = `GET /v1/tasks/${TASK}/consumption`;
+    t.client.on(path, () => body);
+    await loadTaskConsumption(t.context, TASK, 10);
+    expect(t.client.of(path)[0]!.target).toBe(`/v1/tasks/${TASK}/consumption?limit=10`);
+    t.client.on(`${path}/sessions`, () => ({ sessions: body.sessions, next_before: 'c1', total: 3 }));
+    const sessions = await loadConsumptionSessions(t.context, TASK, null);
+    expect(sessions.rows.map((row) => row.sessionId)).toEqual([CHILD, MAIN]);
+    expect(sessions.nextBefore).toBe('c1');
+    let workvms: unknown = body.workvms;
+    t.client.on(`${path}/workvms`, () => ({ workvms, next_before: null, total: 1 }));
+    const page = await loadConsumptionWorkvms(t.context, TASK, 'c1');
+    expect(page.rows.map((row) => row.workvmId)).toEqual(['wvm-0a1b2c3d']);
+    expect(t.client.of(`${path}/workvms`)[0]!.target).toBe(`/v1/tasks/${TASK}/consumption/workvms?before=c1&limit=100`);
+    workvms = [{ workvm_id: 1 }];
+    await expect(loadConsumptionWorkvms(t.context, TASK, null)).rejects.toEqual(new HubError('unavailable', 200));
   });
 });
 

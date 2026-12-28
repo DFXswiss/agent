@@ -4,9 +4,9 @@
 //
 // - Start: `POST /v1/community/join`, `GET /v1/community`; a hub without the community (`404`) makes the area `absent`
 //   and nothing further runs.
-// - Messages are read only while the community screen is open (`watch`): the client runs behind every page, and a page
-//   that shows no message asks for none (ADR-796). Meanwhile a frame reads the state alone, which carries the hub's
-//   figures (the unread badge); a visit of the screen reads the newest page (`visit`).
+// - Messages are read only while the community screen or its list page of the muted users is open (`watch`): the client
+//   runs behind every page, and a page that shows no message asks for none (ADR-796). Meanwhile a frame reads the state
+//   alone, which carries the hub's figures (the unread badge); a visit of the screen reads the newest page (`visit`).
 // - Key: no epoch → draw `CMK_1`, key check, self-wrap, `POST /v1/community/epochs` (`community_epoch_exists` → read
 //   again); a self-wrap → check its signature, open it, compare the key check; neither → a one-off X25519 request key
 //   (memory only), `PUT /v1/community/request`, wait for the frame `key` (and read again every minute); a wrapped
@@ -50,13 +50,14 @@ import {
 import type { Store } from '../store/store';
 import { selectDirectory } from '../tasks/directory';
 import { agentUser } from './agent-author';
+import { codeOf } from './codes';
 
 export const PAGE = 50;
 export const PULL = 100;
 /** The key requests of one page: serving runs behind every page, which asks for at most 10 entries (ADR-796). */
 export const REQUESTS = 10;
-/** The mutes of one page (the hub's most, 14-community.md section 4.1). */
-export const MUTES = 200;
+/** The mutes of one page of their list. */
+export const MUTES = 100;
 /** At most this many request pages are served in one run. */
 export const SERVE_ROUNDS = 10;
 export const POLL_MS = 60_000;
@@ -213,11 +214,6 @@ function timeOf(text: string): number {
   }
 }
 
-/** The `HubError`/`CryptoError` code of a failure, `unavailable` for anything else. */
-export function codeOf(error: unknown): string {
-  return error instanceof HubError || error instanceof CryptoError ? error.code : 'unavailable';
-}
-
 /** A hub without the community answers its routes with `404 not_found`. */
 const isAbsent = (error: unknown): boolean =>
   error instanceof HubError && error.status === 404 && error.code === 'not_found';
@@ -239,6 +235,19 @@ function create(deps: CommunityDeps): Community {
 export function communityOf(store: Store): Community | null {
   const known = engines.get(store);
   return known !== undefined && known.generation === store.generation ? known : null;
+}
+
+/** A muted user and the time of the mute (0: not readable). */
+export interface Mute {
+  readonly user: string;
+  readonly mutedAt: number;
+}
+
+export interface MutesPage {
+  readonly rows: readonly Mute[];
+  /** The hub's number of the muted users; null above the bound of its count. */
+  readonly total: number | null;
+  readonly nextBefore: string | null;
 }
 
 export class Community {
@@ -311,7 +320,10 @@ export class Community {
     return this.#deps.client.request(method, target, body === undefined ? {} : { body });
   }
 
-  /** The community screen is open until the returned function is called: only then messages are read and pulled. */
+  /**
+   * The community screen (or its list page of the muted users) is open until the returned function is called: only then
+   * messages are read and pulled.
+   */
   watch(): () => void {
     this.#watchers += 1;
     let open = true;
@@ -328,6 +340,16 @@ export class Community {
   async visit(): Promise<void> {
     if (this.#state.phase === 'ready') await Promise.all([this.refresh(), this.readLatest()]);
     else await this.start();
+  }
+
+  /**
+   * The read of a visit of the list page of the muted users, which is a part of the community screen and names them
+   * from the loaded messages: messages a visit of the screen loaded stay, with the older pages read there, and what is
+   * newer is pulled; without any it is the read of a visit of the screen.
+   */
+  async visitNames(): Promise<void> {
+    const { phase, loaded } = this.#state;
+    await (phase === 'ready' && loaded ? this.pullNew() : this.visit());
   }
 
   /**
@@ -664,7 +686,7 @@ export class Community {
   /**
    * The read of a visit of the screen (06-web.md section 12.2a): the newest page again, as the start reads it, with the
    * removals, actions and figures the hub holds now. The shown window becomes that page and what is newer than it; the
-   * older pages loaded before are dropped ("Load older messages" reads them again), so a visit reads one page however
+   * older pages loaded before are dropped (scrolling to them reads them again), so a visit reads one page however
    * far the reader went back. One read at a time, like the pulls; one that waited until the screen was left reads
    * nothing.
    */
@@ -789,23 +811,24 @@ export class Community {
     this.#figures(parseFigures(body));
   }
 
-  /** Every muted user, newest mute first (moderators): the hub's pages read to the last one. */
-  async mutes(): Promise<{ readonly user: string; readonly mutedAt: number }[]> {
-    const rows: unknown[] = [];
-    let before: string | null = null;
-    do {
-      const from: string = before === null ? '' : `&before=${encodeURIComponent(before)}`;
-      const body = await this.#call('GET', `/v1/community/mutes?limit=${MUTES}${from}`);
-      const page: unknown[] = isRecord(body) && Array.isArray(body.mutes) ? body.mutes : [];
-      for (const row of page) rows.push(row);
-      before = isRecord(body) && isText(body.next_before) && page.length > 0 ? body.next_before : null;
-    } while (before !== null);
-    return rows
+  /** One page of the muted users, newest mute first (moderators), with the hub's number of all of them. */
+  async mutes(limit: number, before: string | null = null): Promise<MutesPage> {
+    const from = before === null ? '' : `&before=${encodeURIComponent(before)}`;
+    const body = await this.#call('GET', `/v1/community/mutes?limit=${limit}${from}`);
+    if (!isRecord(body) || !Array.isArray(body.mutes)) invalid();
+    const { total, next_before: next } = body;
+    const rows = (body.mutes as unknown[])
       .filter((row) => isRecord(row) && isText(row.user))
-      .map((row) => {
+      .map((row): Mute => {
         const { user, muted_at: mutedAt } = row as { user: string; muted_at: unknown };
         return { user, mutedAt: isText(mutedAt) ? timeOf(mutedAt) : 0 };
       });
+    return {
+      rows,
+      // above `MUTES_COUNTED` (codes.ts) it says "more than" that bound
+      total: typeof total === 'number' ? total : null,
+      nextBefore: isText(next) ? next : null,
+    };
   }
 
   /** Mutes or unmutes a user (moderators). */

@@ -30,7 +30,7 @@ function setup() {
     },
     opener,
   };
-  const watch = new BrowserWatch(context, { org: ORG, wg: WG, task: TASK, session: SESSION }, 250);
+  const watch = new BrowserWatch(context, { org: ORG, wg: WG, task: TASK, session: SESSION }, 250, 10);
   return { store, hub, listeners, handle, opener, watchFn, watch };
 }
 
@@ -80,7 +80,7 @@ describe('BrowserWatch', () => {
   it('opens live frames with the keys of the store without an opener of its own', async () => {
     const t = setup();
     const context: BrowserContext = { ...t.hub.context(), store: t.store, watches: () => ({ watch: t.watchFn }) };
-    const watch = new BrowserWatch(context, { org: ORG, wg: WG, task: TASK, session: SESSION }, 1000);
+    const watch = new BrowserWatch(context, { org: ORG, wg: WG, task: TASK, session: SESSION }, 1000, 10);
     putEvents(t.store, WG, [read(10, { kind: 'browser.state', body: state() })]);
     await watch.live.receive({ session_id: SESSION, frame: { browser: BROWSER, seq: 1 } });
     expect(watch.live.state.error).toBe('header_invalid');

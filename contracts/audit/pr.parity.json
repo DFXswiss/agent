@@ -41,7 +41,7 @@
       ]
     },
     "cause": {
-      "description": "for agree matched or own_write (the hub carried the intent out itself), for explained an entry of the closed catalogue, for not_judged why the kept rows decide nothing, for unexplained nothing_followed, partly_followed, write_failed or no_intent (agent_hub.prflow.parity)",
+      "description": "for agree matched or own_write (the hub carried the intent out itself), for explained an entry of the closed catalogue, for not_judged why the kept rows decide nothing, for unexplained nothing_followed, partly_followed, write_failed, no_intent or merged_not_green (agent_hub.prflow.parity)",
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]{0,31}$"
     },
@@ -93,7 +93,12 @@
       "minimum": 0
     },
     "listed": {
-      "description": "the unexplained cases with a row difference of their own, at most 100",
+      "description": "the unexplained cases with a row difference of their own, at most 300, of which every kind and cause has a fair share",
+      "type": "integer",
+      "minimum": 0
+    },
+    "unlisted": {
+      "description": "how many have no row of their own: in counted the unexplained cases of the kind and cause, in compared all unexplained cases and the unread pull requests; absent in the rows of an older hub",
       "type": "integer",
       "minimum": 0
     },
