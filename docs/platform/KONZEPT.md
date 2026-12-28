@@ -4725,7 +4725,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     A refusal, or 14 days without a decision, ends that operation and not the task.
   - An admin sees every repository with its workgroups and people, every workgroup with its repositories, and on every admission of a person what that person gains.
     An admin is never locked out: they can make a missing assignment in one step, and a merge they ask for in person needs none ([E-102](#e-102)).
-  - Every page and every read route shows a repository and what the platform knows about it only to members of a workgroup it is assigned to and to admins; a count follows the same bound.
+  - Every page and every read route shows a repository and what the platform knows about it only to members of a workgroup it is assigned to and to admins.
+    A shown count follows the same bound: the hub computes it in the background for each reach and stores it ([E-101](#e-101)).
   - Rules that belong to a repository, such as its protected branches and merge criteria, are kept once per repository, carried over with today's values and, where several workgroups differ, with the strictest.
     Where no value is the stricter one, or the strictest would stop the merges of a workgroup, an admin settles it before the cutover.
   - At the cutover a workgroup with an empty list gets what the installations reach and what it verifiably used, and one with a list gets that list.

@@ -5,7 +5,7 @@ It changes no code, no runtime behaviour and no right by itself; the packages RA
 Lifts the owner's decision of 2026-11-23 in [ADR-054](054-repository-list-optional.md): an empty repository list means nothing, no longer everything.
 Section 9 names the points that are not the owner's decisions and wait for the owner's confirmation.
 
-- [KONZEPT](../KONZEPT.md): [E-103](../KONZEPT.md#e-103), [E-11](../KONZEPT.md#e-11), [E-29](../KONZEPT.md#e-29), [E-83](../KONZEPT.md#e-83), [E-87](../KONZEPT.md#e-87), [E-101](../KONZEPT.md#e-101), [E-102](../KONZEPT.md#e-102), [§8](../KONZEPT.md#k-8), [§9 Punkt 3](../KONZEPT.md#k-9-b3)
+- [KONZEPT](../KONZEPT.md): [E-103](../KONZEPT.md#e-103), [E-11](../KONZEPT.md#e-11), [E-29](../KONZEPT.md#e-29), [E-83](../KONZEPT.md#e-83), [E-87](../KONZEPT.md#e-87), [E-93](../KONZEPT.md#e-93), [E-101](../KONZEPT.md#e-101), [E-102](../KONZEPT.md#e-102), [§8](../KONZEPT.md#k-8), [§9 Punkt 3](../KONZEPT.md#k-9-b3)
 - Deviates from DESIGN.md: no
 - Summary: Whether a person or a task reaches a repository through the platform is decided by the platform alone.
   An admin of the organization assigns a repository to every workgroup whose people need it; without an assignment only admins reach it, and an empty list means nothing.
@@ -97,6 +97,7 @@ Read in the code at `develop` 09c2b48; the [inventory](../repository-access/inve
 - The hub's readers that act for the organization alone (the pull reader, webhooks, the lists of test runs) go on reading every repository of the organization's scope.
   What they store is shown and used only within the reach.
 - A device may keep its check as a second line, never as the only one.
+- That devices call GitHub for a task at all is the built state and an open deviation from [E-93](../KONZEPT.md#e-93); this decision bounds those calls and permits none.
 - Without a readable answer the decision is no.
 
 The main tables; the specification fixes their columns and the helper tables beside them:
@@ -113,11 +114,12 @@ The main tables; the specification fixes their columns and the helper tables bes
 **Within 100 ms.**
 The decision reads only the hub's own database and never asks GitHub ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)).
 The decision about **one repository** reads the live assignment by key, so it cannot be stale; a write that relies on it locks the assignment, so none commits after its removal.
-**Lists and counts** read the prepared reach, `hub.repository_reach`, which the hub rebuilds in the background on every change of a membership, an admin role, an assignment or a record, as [ADR-1963](1963-the-access-decision-reads-a-prepared-candidate-list.md) does for its candidates.
+**Lists** read the prepared reach, `hub.repository_reach`, which the hub rebuilds in the background on every change of a membership, an admin role, an assignment or a record, as [ADR-1963](1963-the-access-decision-reads-a-prepared-candidate-list.md) does for its candidates.
 Every such change raises a revision of the organization in its own transaction.
 As in ADR-1963, a stale row is never trusted: the statement that reads a row compares its revision with the organization's in the same snapshot, and where they differ it judges from the assignments and memberships themselves.
 A withdrawal therefore holds from its own commit on, not from the next rebuild.
 Only what GitHub already received finishes, and a token already minted lives for at most one hour.
+**A shown count, total or chart** is computed in the background per reach and stored with its revision; a request only reads it and computes nothing ([E-101](../KONZEPT.md#e-101)).
 
 ### 4. New repositories
 
@@ -130,7 +132,7 @@ Only what GitHub already received finishes, and a token already minted lives for
 
 - Any member of a workgroup may ask for a repository, for that workgroup only.
   Admins of the organization decide in person, never a session; a request and its decision are audited.
-  They can also release a repository the hub has no record of, such as one only a person's own account reaches; its record is made from the ID GitHub gives.
+  They can also release a repository the hub has no record of, such as one only a person's own account reaches; its record is made from the ID GitHub gives, which the central side reads and no device ([E-93](../KONZEPT.md#e-93) point 3).
 - An operation of a task on a repository that is not assigned is held, not failed; a read tries the public content first (section 9).
   The hub creates a request of the task's workgroup or joins the open one, and lets the operation go on by itself once the repository is assigned.
   The 15 minutes of [ADR-066](066-held-github-operations.md) do not bound this wait, because a person decides; after 14 days without a decision the wait and its request lapse.
@@ -302,6 +304,8 @@ So a new workgroup is worth it where the people differ, not where only the repos
 - [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md), [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md): the level of a deploy target (open for confirmation).
 - [ADR-1035](1035-central-repository-overview.md), [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md), [ADR-2032](2032-webhook-deliveries-replace-github-reads.md): who reads.
 - [ADR-2895](2895-the-overview-page-of-a-github-owner.md), [ADR-2925](2925-notes-about-a-pull-request-stay-on-the-platform.md), [ADR-3368](3368-every-open-pull-request-shows-its-next-step.md): who reads.
+- [ADR-1049](1049-milestones.md): the figures and the shown state of a milestone follow the reader's reach, and hidden pull requests are not counted.
+- [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md): the switch and the opt-out of auto-merge, and whose reach a merge request needs.
 - [ADR-1145](1145-one-review-comment-per-head.md): the claim of a review is unique per repository, no longer per workgroup.
 - [ADR-1759](1759-one-github-app-for-dfx-agent.md), [ADR-1778](1778-github-access-is-the-organizations-decision.md), [ADR-2842](2842-the-hub-acts-through-further-installations-of-its-app.md): the scope of the organization is the outer bound, and the assignment decides within it.
 

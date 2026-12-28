@@ -5,6 +5,7 @@ Supersedes the session refusal of [ADR-1433](1433-merging-is-the-hubs-work-merge
 It also supersedes the refusal of sessions in [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 2 and [ADR-1822](1822-an-authorized-agent-tells-the-hub-to-merge-now.md) section 2.
 Changed by [ADR-1939](1939-the-hub-decides-and-writes-ready.md) (2026-12-21, WP-29b of ADR-1932): the Ready rule of section 1 is the hub's (`agent_hub.operations.readying`), and the hub's own writer marks the draft ready; the rule itself, the draft hold and the accounts that hold nothing stay as this ADR decides them.
 It weakens no condition of ADR-1660 sections 4 and 5, [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), [ADR-1298](1298-no-ready-before-review-1-and-review-2.md) points 2 to 6 or [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md).
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): the auto-merge switch, the opt-out and the merge constraints belong to the repository or the pull request, and the reach decides beside the grant (amendment at the end).
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88), [E-91](../KONZEPT.md#e-91), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -97,3 +98,17 @@ The owner's words, verbatim: "diese merge verweigerung darf nicht nochmals passi
 - A grant into a release base, the freeze and the release route stay a person's.
 - No code changes: the hub refuses only sessions on these routes (`modes.choice.session_agent`), and the agent tool has the commands (`merge manager-set`, `merge grant-set`, `merge manager-end`).
   The hub does not tell a person from their local agent there, so the limit to a base that is no release base binds the agent by this text and not by a check.
+
+## Amendment of 2026-12-28 (ADR-3765)
+
+[ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) moves the rules of a repository out of the workgroup.
+Until its packages RA-05 and RA-06 are deployed, the sections above describe the built state.
+
+- **The switch** (section 2, `switch_off`) is the auto-merge switch of the repository, no longer the one of the workgroup.
+- **The opt-out** (sections 2 and 3, `opt_out`) is the one setting of the pull request, no longer one per link.
+- **Authorization** (section 3):
+  - A session's request needs write access in its task's workgroup, as before, and the repository's assignment to that workgroup, also when the task owner is an admin.
+  - A request a person makes is judged by that person's reach, no longer by the write right in one workgroup; an admin reaches every repository.
+  - The merge grant for exactly the repository and base stays a second condition for both, and it has effect only while the person reaches the repository.
+- **The merge constraints** (section 3) are the rules of the repository.
+- The hub's executor checks the reach again right before it writes.
