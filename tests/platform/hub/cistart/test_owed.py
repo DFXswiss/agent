@@ -133,7 +133,8 @@ def test_a_reviewed_head_without_its_light_checks_gets_their_start(checkpoints: 
     [start] = page["automatic"]
     assert set(start) == {"id", "repo", "number", "head_sha", "created_at"}
     assert (start["repo"], start["number"], start["head_sha"]) == (BACKEND, NUMBER, HEAD)
-    assert device_end(checkpoints, start["id"], "taken") == (200, {"state": "taken"})
+    for _asked in range(2):  # the repeat of a lost answer says again that the hub ordered it
+        assert device_end(checkpoints, start["id"], "taken") == (200, {"state": "taken", "automatic": True})
     query = {"repo": BACKEND, "number": str(NUMBER)}
     checkpoints.outbox.hub.clock.advance(1)
     status, page = error(scene.reader.browser.get(f"/v1/workgroups/{scene.wg}/ci-starts", params=query))
@@ -357,6 +358,26 @@ def test_what_happened_since_the_pass_began_leaves_no_second_and_no_stale_start(
         lock(*key)
 
     monkeypatch.setattr(store, "_lock", between)
+    assert _pass(checkpoints) == 0
+    assert (happened, _by_hub(checkpoints)) == ([name], (0, 0))
+
+
+@pytest.mark.parametrize("name", ["a push", "the review was withdrawn", "the checks began"])
+def test_what_is_committed_right_before_the_insert_leaves_no_stale_start(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """The order holds the lock of the starts, which these changes do not take, and has made the start's ID: the insert
+    itself asks whether the head is still owed one. Red on the old state: the statement that asked had already run, so
+    the start was stored and audited."""
+    repo = _scene(checkpoints)
+    make, happened = store.uuid7, []
+
+    def between(at: int) -> str:
+        MEANWHILE[name](checkpoints, repo)
+        happened.append(name)
+        return make(at)
+
+    monkeypatch.setattr(store, "uuid7", between)
     assert _pass(checkpoints) == 0
     assert (happened, _by_hub(checkpoints)) == ([name], (0, 0))
 

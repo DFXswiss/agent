@@ -40,6 +40,8 @@ from tests.platform.hub.merging.support import (
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
 
+TAKEN = {"state": "taken", "automatic": False}
+"""The answer to the end of a member's start."""
 
 def _refusal(reason: str) -> tuple[int, dict[str, object]]:
     return 409, {"error": "conflict", "detail": {"reason": reason}}
@@ -144,8 +146,8 @@ def test_the_controller_takes_a_start_once(checkpoints: Checkpoints) -> None:
     assert [(item["id"], item["repo"], item["number"], item["checks"]) for item in page["starts"]] == [
         (made["id"], "dfxswiss/agent", 48, ["e2e"])
     ]
-    assert device_end(checkpoints, made["id"], "taken") == (200, {"state": "taken"})
-    assert device_end(checkpoints, made["id"], "taken") == (200, {"state": "taken"})
+    assert device_end(checkpoints, made["id"], "taken") == (200, TAKEN)
+    assert device_end(checkpoints, made["id"], "taken") == (200, TAKEN)
     assert device_end(checkpoints, made["id"], "refused", "unknown_check") == _refusal("ended")
     assert device_open(checkpoints) == (200, {"starts": [], "automatic": [], "cut": False})
     events = [row[3]["event"] for row in audit_rows(desk, store.AUDIT)]
@@ -160,7 +162,8 @@ def test_the_controller_refuses_with_its_own_reason(checkpoints: Checkpoints) ->
     reviewed(checkpoints, 49)
     status, made = ask(checkpoints, writer, 49, checks=["nonexistent"])
     assert status == 200, made
-    assert device_end(checkpoints, made["id"], "refused", "unknown_check") == (200, {"state": "refused"})
+    answer = {"state": "refused", "automatic": False}
+    assert device_end(checkpoints, made["id"], "refused", "unknown_check") == (200, answer)
     shown = listed(checkpoints, writer, 49)[1]["starts"][0]
     assert (shown["state"], shown["reason"]) == ("refused", "unknown_check")
     rows = audit_rows(checkpoints.outbox.desk, store.AUDIT)
@@ -275,9 +278,9 @@ def test_of_two_devices_of_the_workgroup_only_the_first_end_counts(checkpoints: 
     assert status == 200, made
     for device in (None, other):
         assert [item["id"] for item in device_open(checkpoints, device)[1]["starts"]] == [made["id"]]
-    assert device_end(checkpoints, made["id"], "taken", device=other) == (200, {"state": "taken"})
+    assert device_end(checkpoints, made["id"], "taken", device=other) == (200, TAKEN)
     assert device_end(checkpoints, made["id"], "taken") == _refusal("ended")
-    assert device_end(checkpoints, made["id"], "taken", device=other) == (200, {"state": "taken"})
+    assert device_end(checkpoints, made["id"], "taken", device=other) == (200, TAKEN)
     rows = audit_rows(checkpoints.outbox.desk, store.AUDIT)
     assert [row[3]["event"] for row in rows] == ["requested", "taken"]
 

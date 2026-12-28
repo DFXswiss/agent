@@ -36,12 +36,14 @@ it, its end is `409 conflict` with that reason, and a new start of the head may 
 The hub orders a start itself when the controller owes a head its light checks (`order`, `agent_hub.cistart.jobs`,
 ADR-3419): such a start has no actor (`actor_id` null) and is ended like any other, but the device reads it in a list of
 its own (`automatic`) without names. It orders the light checks of the base's definition, which only the controller
-knows, so it never starts a heavy check; a runner or controller from before this list starts nothing for it.
+knows, so it never starts a heavy check; a runner or controller from before this list starts nothing for it. The answer
+to an end says with `automatic` whose start it was, so a controller that saved one with names before that list, and
+lost the answer to its end, still learns that it orders the light checks alone.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -355,27 +357,38 @@ def create(
     return view((*row, found.state, found.head_sha), now)
 
 
+def insert_owed(owed: str) -> str:
+    """The insert of the hub's own start for `order`: `owed` is the statement that finds the one head
+    (`org_id, wg_id, full_name, number, head_sha`) while it is owed the start. Both are one statement, so they see the
+    same moment, and no push and no withdrawn review comes between them."""
+    return (
+        "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, created_at)"
+        " SELECT %(ident)s::uuid, h.org_id, h.wg_id, h.full_name, h.number, h.head_sha, %(checks)s::text[], NULL,"
+        f" 'open', %(at)s::timestamptz FROM ({owed}) h RETURNING id"
+    )
+
+
 def order(
     connection: Connection,
+    statement: str,
+    asked: Mapping[str, Any],
     *,
     org: UUID,
     wg: UUID,
     repo: str,
     number: int,
-    head_sha: str,
     checks: Sequence[str],
     now: datetime,
-    owed: Callable[[], bool],
 ) -> bool:
     """The hub's own start of the light checks of a head the controller owes them (`agent_hub.cistart.jobs`): stored
-    `open` without an actor and audited `requested` by the hub, `checks` the names the hub knows them by. `owed` is
-    asked once the lock is held, so it sees every start stored before; False, and nothing is written, when it no longer
-    holds."""
+    `open` without an actor and audited `requested` by the hub, `checks` the names the hub knows them by. `statement`
+    (`insert_owed`, with the parameters `asked`) runs once the lock is held, so it sees every start stored before; False,
+    and nothing is written or audited, when it finds the head owed none any more."""
     _lock(connection, org, repo, number)
-    if not owed():
-        return False
     ident = UUID(uuid7(int(now.timestamp() * 1000)))
-    connection.execute(INSERT, (ident, org, wg, repo, number, head_sha, sorted(checks), None, now))
+    values = {**asked, "ident": ident, "checks": sorted(checks), "at": now}
+    if connection.execute(statement, values).fetchone() is None:
+        return False
     append_audit(
         connection,
         _row(
@@ -454,8 +467,9 @@ def open_starts(connection: Connection, found: DeviceView, now: datetime) -> dic
 def end(
     connection: Connection, found: DeviceView, device: UUID, start: UUID, body: EndRequest, *, now: datetime
 ) -> dict[str, Any]:
-    """`POST /v1/device/ci-starts/{start}` (module docstring): `{state}` after the end. A start of a workgroup the
-    device is not assigned to is `404 not_found`, as one that does not exist."""
+    """`POST /v1/device/ci-starts/{start}` (module docstring): `{state, automatic}` after the end; `automatic` says
+    whether the hub ordered the start itself, on the repeat of an end as well. A start of a workgroup the device is not
+    assigned to is `404 not_found`, as one that does not exist."""
     wgs = _wgs(found)
     since = now - timedelta(seconds=OPEN_FOR_S)
     state = "taken" if body.outcome == "taken" else "refused"
@@ -476,7 +490,7 @@ def end(
                 checks=len(row[6]),
             ),
         )
-        return {"state": state}
+        return {"state": state, "automatic": row[7] is None}
     known = connection.execute(ONE, (start, wgs)).fetchone()
     if known is None:
         raise HubError("not_found")
@@ -485,5 +499,5 @@ def end(
         raise HubError("conflict", detail={"reason": current})
     if (known[8], known[9], known[12]) == (state, body.reason, device):
         unchanged()  # the same end again by the same device (a lost answer): nothing changes, nothing is audited
-        return {"state": state}
+        return {"state": state, "automatic": known[7] is None}
     raise HubError("conflict", detail={"reason": "ended"})

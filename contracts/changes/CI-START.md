@@ -49,3 +49,9 @@ A start names checks, light or heavy, as the comment command does (ADR-889 secti
   An older runner or controller does not read the list and starts nothing for it.
 - A member's start is no `duplicate` of an open start the hub ordered.
 - A web client from before this change reads a page with such a start as unavailable until it is loaded again.
+
+## Addendum 2026-12-28: the end says whose start it was (ADR-3419 point 6)
+
+- `api/device-ci-start-post.response.json`: new required field `automatic` (boolean), true when the hub ordered the start itself, also on the repeat of an end.
+  An older runner does not read it.
+  From an older hub it is missing, and a newer controller then holds only a start it saved with names before it knew the list `automatic`.

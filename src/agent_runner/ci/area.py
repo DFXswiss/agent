@@ -20,7 +20,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `budgets` | `budgets`, `apps`, `owners` (ADR-1051) | the hub's shared view of the controller's GitHub budgets |
 | `retry` | `org`? | `retry`: the hub's schedule (`ci_retry` of the device state) or None; `org`: the named one |
 | `starts` | - | `starts`: the hub's open starts of heavy checks (`ci.starts`; none while its switch is off), `action` |
-| `start_end` | `start_id`, `outcome` (`taken`, `refused`), `reason` | `state`: the hub ended the start once |
+| `start_end` | `start_id`, `outcome` (`taken`, `refused`), `reason` | `state`: the hub ended the start once; `automatic` |
 
 - **cpus** (owner rule of 2026-12-14): the size of a CI VM is its number of CPU cores; the sizes and their RAM come only
   from `agent_runner.vm_size`, which reads the catalogue `contracts/vm/packages.json`: a size of the table of the
@@ -717,7 +717,8 @@ class Area:
 
     async def start_end(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         """End one of the hub's starts (`ci.starts.HubStarts.end`): `start_id`, `outcome` (`taken`, `refused`) and
-        `reason` (exactly with `refused`); `request_invalid` for another body."""
+        `reason` (exactly with `refused`); `request_invalid` for another body. `automatic`: whether the hub ordered the
+        start itself, None from a hub that does not say so yet."""
         if self.starts is None:
             raise LinkRefused("unknown_op")
         ident, outcome, reason = body.get("start_id"), body.get("outcome"), body.get("reason")
@@ -727,7 +728,8 @@ class Area:
             raise LinkRefused("request_invalid")
         if reason is not None and reason not in ci_starts.REASONS:
             raise LinkRefused("request_invalid")
-        return {"state": await self.starts.end(ident, str(outcome), None if reason is None else str(reason))}
+        state, automatic = await self.starts.end(ident, str(outcome), None if reason is None else str(reason))
+        return {"state": state, "automatic": automatic}
 
     async def github_budgets(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         """The controller's GitHub budgets, its App's webhook events and the open pull requests per owner to the hub

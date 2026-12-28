@@ -166,7 +166,7 @@ def test_the_largest_batch_fits_one_line_of_the_socket(short_dir: Path) -> None:
 
 def test_the_area_relays_an_end_and_refuses_one_that_does_not_fit(short_dir: Path) -> None:
     hub = FakeHub()
-    hub.answers = [{"state": "taken"}, {"state": "refused"}]
+    hub.answers = [{"state": "taken", "automatic": True}, {"state": "refused"}]
     area = _area(hub)
     refused: list[str] = []
 
@@ -195,7 +195,8 @@ def test_the_area_relays_an_end_and_refuses_one_that_does_not_fit(short_dir: Pat
 
     answers = asyncio.run(main())
     assert refused == ["request_invalid"] * 5
-    assert [answer["state"] for answer in answers] == ["taken", "refused"]
+    # an older hub does not say whose start it is
+    assert [(answer["state"], answer["automatic"]) for answer in answers] == [("taken", True), ("refused", None)]
     assert [call[2] for call in hub.calls] == [
         {"outcome": "taken", "reason": None},
         {"outcome": "refused", "reason": "unknown_check"},
@@ -270,8 +271,8 @@ def test_a_refused_end_names_why(failure: Exception, code: str) -> None:
 
 def test_an_end_reaches_the_hub_once() -> None:
     hub, clock = FakeHub(), [0.0]
-    hub.answers = [{"state": "refused"}]
-    assert asyncio.run(_starts(hub, clock).end(START, "refused", "unknown_check")) == "refused"
+    hub.answers = [{"state": "refused", "automatic": False}]
+    assert asyncio.run(_starts(hub, clock).end(START, "refused", "unknown_check")) == ("refused", False)
     assert hub.calls == [("POST", f"/v1/device/ci-starts/{START}", {"outcome": "refused", "reason": "unknown_check"})]
 
 
