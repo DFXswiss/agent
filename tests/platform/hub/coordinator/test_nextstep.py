@@ -779,6 +779,16 @@ def test_a_review_a_red_check_left_running_counts_like_its_own_job() -> None:
     assert (named.step, named.wait_reason) == ("review_1", machine.RERUN_PENDING)
     wait = derive(led, named.json(cases.NOW), None, end)
     assert (wait.step, wait.since, wait.until) == ("rerun_pending", given_at, given_at + machine.RERUN_WAIT)
+    # and it ends then too while the review works on. Red before: the field named the end of the review's longest wait
+    # (Review 2 of #3769)
+    works = derive(led, named.json(cases.NOW), Live(nextstep.REVIEW, REVIEW, began), end)
+    assert (works.kind, works.step, works.by, works.id) == ("running", "review_1", "review", REVIEW)
+    assert works.until == given_at + machine.RERUN_WAIT
+    late = given_at + machine.RERUN_WAIT - cases.NOW
+    steps = [cases.step(red, named, late + timedelta(seconds=second)).step for second in (0, 1)]
+    assert steps == ["review_1", machine.STEP_OF[machine.FIX_CHECKS]]
+    review = derive(led, again.json(cases.NOW), Live(nextstep.REVIEW, REVIEW, began), end)
+    assert (review.step, review.until) == ("review_1", cases.NOW + machine.REVIEW_WAIT)
 
 
 def test_the_first_review_job_waits_for_a_subagent_and_never_for_an_operation() -> None:
@@ -847,10 +857,10 @@ def test_where_the_hub_leads_only_a_review_of_the_pull_request_holds_its_first_j
     review = session(REVIEW, "working", main=False, reviews=True, created_at=NOW, moved=NOW)
     helper = session(SUB, "working", main=False, created_at=later, moved=later)
 
-    def named(*sessions: Session, number: int = 7) -> Next:
+    def named(*sessions: Session, number: int = 7, operations: Any = (test_run,)) -> Next:
         everyone = {item.id: item for item in (session(), *sessions)}
         written: list[nextstep.Link] = [(ident, REPO, 7, ago(hours=1)) for ident in (MAIN, SUB)]
-        task = Task(kept.value, {}).with_work([test_run], everyone, written, [(REVIEW, REPO, number, NOW)], later)
+        task = Task(kept.value, {}).with_work(operations, everyone, written, [(REVIEW, REPO, number, NOW)], later)
         works = task.lives()
         around = task.counted(kept, key, works, (False, None))
         return derive(Pull(HEAD), kept.value, task.tied(kept, key, works), later, around=around)
@@ -862,6 +872,12 @@ def test_where_the_hub_leads_only_a_review_of_the_pull_request_holds_its_first_j
     for others in ((helper,), (helper, replace(review, state="idle"))):
         assert (named(*others).step, named(*others).id, named(*others).until) == ("work", OP, None)
     assert named(review, number=9).id == OP  # a review of another pull request holds nothing here
+    # nor is a helper or the main session at work the review that just ended. Red before: each was named as that review
+    # with its bound until the machine's next pass (Review 2 of #3769)
+    ended = replace(review, state="idle")
+    for others, ident in (((helper, ended), SUB), ((session(state="working", moved=NOW), ended), MAIN)):
+        works = named(*others, operations=())
+        assert (works.kind, works.step, works.id, works.until) == ("running", "work", ident, None)
 
 
 def test_a_review_whose_reads_were_cut_off_counts_for_every_pull_request() -> None:
