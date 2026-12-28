@@ -115,7 +115,7 @@ class Runs:
         self.store = SimpleNamespace(now=lambda: NOW, db=Db())
         # nothing kept and nothing left by a runner before this one
         self.keep = None
-        self.placed_known = asyncio.Event()
+        self.placed_known, self.placed_news = asyncio.Event(), asyncio.Event()
         self.placed_here: dict[str, Any] = {}
         self.carrying: set[str] = set()
 
@@ -515,6 +515,7 @@ def test_a_restarted_target_never_starts_an_attempt_again_that_runs(tmp_path: Pa
     starts twice; an attempt still `placed` or `accepted` is carried as usual (nothing of it ran)."""
     made, _logs = make(tmp_path, Hub([{"state": "cancelled"}]))
     made.runs.placed_known.set()
+    made.runs.placed_news.set()
 
     async def body() -> list[str]:
         made.resumed = asyncio.get_running_loop().create_future()  # no kept results in this scene
@@ -787,6 +788,7 @@ def test_the_removal_of_left_files_spares_those_of_a_run_that_ends_meanwhile(tmp
         made.follow([{**ORDER, "state": "accepted"}])
         await sealed.wait()
         made.runs.placed_known.set()
+        made.runs.placed_news.set()
         assert made.taking is not None
         await made.taking
         assert made.sweeping is not None

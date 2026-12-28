@@ -29,12 +29,12 @@ For `GET /v1/me/subscriptions/usage/hours` and `GET /v1/orgs/{org}/usage/hours`:
 - The membership in the organization is checked in every request, also in one that only fetches the answer.
 - A made answer of the caller's own route is handed out only while the caller may still see every subscription it shows.
   When a membership, a release, the pool or a record is lost, the request leaves a new order for the same span.
-- The work begins after the request, so no figure is older than its request; a span without `until` ends when the work begins.
+- The work begins after the request, so no figure is older than its request; a span without `until` ends when the work begins, at the latest after the 2,210 hours an answer may hold.
 
 ## Clients
 
 - The web and the agent tool ask again after 0.1 s, then with longer pauses of at most 0.5 s.
-  They stop after a minute: the web shows the error it shows for an unreadable answer, the tool ends with `hub_refused` (`hours_waiting`).
+  They send no request later than a minute after their first one, however long the answers take, and then stop: the web shows the error it shows for an unreadable answer, the tool ends with `hub_refused` (`hours_waiting`).
 
 ## Fixtures
 

@@ -377,8 +377,8 @@ and the agent tool.
 - ID: E2E-58
   - Name: Situation view (KOR-39, ADR-076)
   - Topology: T1
-  - Steps (summary): A session tries `human.question` and is refused (ADR-2911), then records an open step with `person.request` for the task owner and ends its turn → the step stands under the open steps of Home with its title opened in the browser, one `task.attention` notification;
-    the person closes the step → it leaves Home and the platform wakes the same session, which finishes;
+  - Steps (summary): A session tries `human.question` and `person.request` and is refused both times (ADR-2911), decides itself and finishes; its last answer names what it did not do in one sentence → no task is captured, nothing waits and the task ends;
+    a person assigns a task to another → it stands under "Tasks assigned to you" of that person's Home with its title opened in the browser, one `task.attention` notification, and leaves it when it is closed;
     a main agent whose subagent still works → "Running" with "Helpers are working" and the subagent in the tree; plaintext scan
 - ID: E2E-59
   - Name: GitHub with every repository (rule E-29, KOR-65, ADR-077)
@@ -1125,7 +1125,8 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
   - Trigger: manual only, by a person
   - Jobs: `commit` fixes the tested commit of develop; one call per heavy suite and of `platform-hub-volume.yml`; `enter` enters the reports in `docs/platform/test-results.csv` without a write right; `open` runs no code of that commit, checks the file and opens the pull request with it (CONTRIBUTING, "Heavy test suites"); one hosted job at a time
 - Workflow: `due-tests.yml`
-  - Trigger: manual only, by a person or on a person's order, on any branch, with the optional input `runs` ([ADR-2968](../adr/2968-the-heavy-tests-a-branch-touches-run-on-one-github-runner.md))
+  - Trigger: manual only, by a person or on a person's order, on a pull request only after Review 1 and green light checks of the head ([ADR-3478](../adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md))
+  - Input: on any branch, with the optional input `runs` ([ADR-2968](../adr/2968-the-heavy-tests-a-branch-touches-run-on-one-github-runner.md))
   - Jobs: `due-tests` (360 minutes) names the heavy test runs with `scripts/due_tests.py select`, prepares what the workflows of their suites prepare, starts them one after the other with `scripts/due_tests.py run` and publishes the lines for `scripts/due_tests.py enter`; it commits nothing and posts no commit status
 - Workflow: `platform-heavy-results-check.yml` (`heavy results check`)
   - Trigger: manual only, by a person on `develop` who wants the same head judged again; it holds nothing, while `check` of `platform-pr-check` judges both lists by itself and holds this merge ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early)); on any other branch it fails
@@ -1134,7 +1135,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
 - Workflow: `platform-release-gate.yml` (`release gate`)
   - Trigger: the release pull request `staging` -> `main` (opened, reopened, new head) and a person's re-run, nothing else ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 13)
   - Jobs: `gate` judges the light checks, the items `heavy results` (the same script at the head of that pull request) and `response times` (`scripts/response_times_check.py` at that head) and the two review records, and posts the status `release gate`, which the hub's merge into `main` waits for and no ruleset requires; it starts no suite and no measurement
-    An administrator of the organization may approve the release past a failed or missing gate ([ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 12).
+    An administrator of the organization may approve the release past a gate that failed, is missing or still runs ([ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 12).
     A suite with an aggregator (`test.yml`, `platform-runner.yml`, `platform-web-e2e.yml`) ends with the job `cancelled`, which runs in every dispatched run and, when the run was cancelled before the aggregator started, posts `error` (`cancelled`) for the suite's status ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md), amendment of 2026-12-23).
 - Workflow: `platform-release-source.yml`
   - Trigger: every PR to `staging` or `main` (opened, reopened, new head, edited; not ready for review), and the dispatch of `auto-release-pr.yaml` on the head branch of each release pull request it opens, with the input `pr`, since GitHub holds the `pull_request` run of a pull request the workflow token opened ([ADR-943](../adr/943-release-pull-request-within-seconds.md), addendum)

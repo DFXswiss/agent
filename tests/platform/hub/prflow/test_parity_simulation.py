@@ -22,6 +22,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.automerge.rules import checks
 from agent_hub.coordinator import light
 from agent_hub.prflow import facts, parity, plan, routes
 from agent_hub.prflow.events import View
@@ -57,6 +58,9 @@ class World:
         self.keys: dict[str, tuple[str, str, datetime, dict[str, str]]] = {}
         self.did: set[tuple[str, str, str]] = set()
         self.runs: dict[tuple[int, int], Run] = {}
+        self.fate: dict[tuple[int, int], str] = {}
+        self.red: set[tuple[int, int]] = set()
+        self.rows = False
         self.intents: list[Intent] = []
         self.changes: list[Change] = []
         self.reviews: list[Review] = []
@@ -74,6 +78,7 @@ class World:
 
     def play(self) -> History:
         self.later(0, 60, self.look)
+        self.heavy()
         for hours, call in ((5, self.push), (5, self.clash), (6, self.wait), (5, self.hold), (9, self.close)):
             self.often(hours, call)
         self.often(6, self.again)
@@ -104,8 +109,20 @@ class World:
         if self.conflict:
             self.conflict = False
             self.changes.append(Change("mergeable", self.now, "conflict", "clean"))
+        self.heavy()
         if not self.person and self.random.random() < 0.3:
             self.start(dispatched=False)
+
+    def heavy(self) -> None:
+        """Now and then the head touches a heavy run without a row, which may come without a new head."""
+        self.rows = self.random.random() < 0.25
+        if self.rows and self.random.random() < 0.6:
+            self.later(60, 3 * 3600, lambda head=self.head: self.entered(head))  # type: ignore[misc]
+
+    def entered(self, head: str) -> None:
+        if head == self.head and self.rows:
+            self.rows = False
+            self.moved()
 
     def clash(self) -> None:
         if self.state == "open" and not self.conflict:
@@ -180,12 +197,21 @@ class World:
     def begin(self, run: Run) -> None:
         run = replace(run, status="in_progress", conclusion=None, ended=self.now)
         self.runs[run.id, run.attempt] = run
+        end = self.random.choices(("success", "failure", "timed_out"), (70, 20, 10))[0]
+        self.fate[run.id, run.attempt] = end
+        if end in RED and self.random.random() < 0.5:  # a job of it is red before the run has ended
+            self.later(30, 600, lambda: self.redden(run))
         self.later(60, 1500, lambda: self.finish(run))
+
+    def redden(self, run: Run) -> None:
+        if self.runs[run.id, run.attempt].conclusion is None:
+            self.red.add((run.id, run.attempt))
+            self.moved()
 
     def finish(self, run: Run, conclusion: str | None = None) -> None:
         if self.runs[run.id, run.attempt].status == "completed":
             return
-        end = conclusion or self.random.choices(("success", "failure", "timed_out"), (70, 20, 10))[0]
+        end = conclusion or self.fate[run.id, run.attempt]
         self.runs[run.id, run.attempt] = replace(run, status="completed", conclusion=end, ended=self.clocked())
         self.moved()
 
@@ -210,22 +236,24 @@ class World:
 
     def assessed(self) -> plan.Assessment:
         runs = self.newest()
-        red = any(run.conclusion in RED for run in runs)
+        red = any(run.conclusion in RED or (run.id, run.attempt) in self.red for run in runs)
         passed = len(runs) == len(FILES) and all(run.conclusion == "success" for run in runs)
+        light_checks = "success" if passed else "failure" if red else "pending"
+        kept = {checks.LIGHT_ALONE: {"red": red, "checks": light_checks}} if self.rows else {}
         given: dict[str, Any] = {
             "draft": self.draft,
             "draft_hold": "held" if self.held else "none",
             "review1": self.review(1),
             "review2": self.review(2),
-            "checks": "success" if passed else "failure" if red else "pending",
-            "red_checks": red,
+            "checks": "failure" if self.rows else light_checks,
+            "red_checks": red or self.rows,
             "light_missing": len(runs) < len(FILES),
             "mergeable": not self.conflict,
             "waits_for": self.waiting,
             "from_admin": self.admin,
         }
         found = replace(PASSING, head_sha=self.head, **given)
-        return facts.assessment_of(found, self.now, review2_after=self.person)
+        return facts.assessment_of(found, self.now, review2_after=self.person, kept=kept)
 
     def planned(self, done: plan.Done, assessment: plan.Assessment | None) -> plan.Plan:
         view = View(
@@ -300,6 +328,8 @@ class World:
     def follow(self, kind: str, head: str, *, again: bool = True) -> None:
         """Carry out the step once, as soon as the state asks for it, while the pull request is at the head."""
         run = "" if kind != "fix_review" else "1" if self.review(1) == "defects" else "2"
+        if kind == "fix_checks" and self.rows and self.assessed().light == "passed":
+            run = plan.HEAVY_ROWS
         step = (kind, head, str(self.cycle) if kind in parity.STARTS else run)
         if step in self.did or head != self.head or self.state == "merged":
             return

@@ -57,6 +57,11 @@ def test_the_hubs_rule_is_the_rule_of_adr_1298_only() -> None:
     assert readying.refusal_of(assessment(review1="missing")) == "review1_missing"
     assert readying.refusal_of(assessment(review1="defects")) == "review1_missing"
     assert readying.refusal_of(assessment(review2="defects")) == "review2_defects"
+    # the check of the rows of the heavy runs is the one check that holds a Ready a session asks for (ADR-3478)
+    assert readying.refusal_of(assessment(heavy_rows_open=True)) == "checks_not_green"
+    assert readying.refusal_of(assessment(heavy_rows_open=True, review2="missing")) == "checks_not_green"
+    assert readying.refusal_of(assessment(heavy_rows_open=True, review1="missing")) == "review1_missing"
+    assert "checks_not_green" in readying.REASONS
     assert readying.refusal_of(assessment(review2="missing")) == "review2_missing"
     assert readying.refusal_of(assessment(review2="invalid")) == "review2_missing"
     # where Review 2 follows the merge only a missing one holds nothing (ADR-1153, amendment of 2026-12-27)

@@ -24,16 +24,19 @@ It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositori
    The reader still builds everything, these included, so the job is no condition of anything.
 2. A delivery or a review record that changed a pull request names it (`agent_hub.pulls.told`) and begins a pass of the job at once.
    Named pull requests come before those a push to the base changed.
+   Amended on 2026-12-27 (#3536): a check that ended names its pull requests also when the CI state of the head stayed the same, because the merge may wait for that check alone; GitHub is asked nothing for it.
 3. Up to four builds run at once, each on answers it asked for beside each other: the hub remembers which reads the newest build of the repository needed and sends the same ones for the next build together.
    A build checks and decides as before; a remembered read that is missing or fails only costs time.
 4. The job reads with a client of its own under the reader's rate guard: one budget, one hold.
 5. Two builds of one pull request may overlap, and the facts of the older state never replace the newer ones.
 6. Each build is decided right after it was kept, and the jobs that write the Ready and the merge begin at once (`agent_hub.jobs.wake`).
    Their intervals stay as the net for a lost event.
+   Amended on 2026-12-27 (#3536): a decision a device's report made wakes them as well, and a wake also ends the delay before a job's first pass after a start of the hub.
 7. The job builds facts that stay missing or expire without a new event again by itself, because no event would do it.
    DFXswiss/agent#2924 had a clean Review 1, green checks and no conflict on 2026-12-26, and its Ready was refused `facts_unavailable` five times in six minutes.
    - A build that failed, and one that could not read who holds the draft, is built again at once, then after 4, 15 and 60 seconds, and no more until the pull request changes.
      Before, a failed build waited 60 seconds and an unread hold up to five minutes.
+     The job is woken when such a build is due, not when it is noted (amended on 2026-12-27, #3536).
    - The facts of a reviewed pull request are renewed three minutes before they are too old to decide on, also while the budget is low (amended on 2026-12-27, #3336).
    - Facts built over a read that failed for a moment (`timeout`, `unreachable`, `unavailable`) are built again at the same times (#3336).
      Such a read leaves a failing value, for example `checks` `failure` or no merge method, and it stood until the facts aged.
@@ -94,7 +97,21 @@ In the same 24 minutes it sent 1,016 counted comparisons and 1,214 counted reads
    - the delivery ledger compared every webhook with GitHub's own list, and none of the events that carry these facts is missing;
    - the reader read the repository without an error at most 120 seconds ago, and its row and the mirror's name the same state, draft, head, base and checks;
    - comments, reviews, draft events, the workflow runs of the head and the checks of the merge commit: the mirror holds the delivery that opened the pull request, and no delivery of the repository with such a fact was lost since.
-     A lost delivery is an open gap of the ledger, a gap closed without its delivery (`settled`, `expired`, `import`), or anything GitHub sent before the ledger's first walk or during a pause of more than three days (`gh_hook_health.unlisted_until`);
+     A lost delivery is an open gap of the ledger, a gap closed without its delivery (`settled`, `expired`, `import`), or anything GitHub sent before the ledger's first walk or during a pause of more than three days (`gh_hook_health.unlisted_until`).
+     Of the gaps closed without their delivery exactly two kinds are left out, and no other;
+   - left out is a gap that names another repository (`gh_delivery_gap.repository_id`), whatever its reason.
+     The ID comes from GitHub's own list, not from the payload or from the hook, so it shows that the delivery is not of this repository.
+     The answer of the route is no such evidence: `403` (`owner`) says only that the hub refused, so an owner refusal that names this repository or none counts.
+     A listed repository of a further installation ([ADR-2842](2842-the-hub-acts-through-further-installations-of-its-app.md)) and a transferred one are refused too.
+     Until 2026-12-27 the route also refused a delivery of the hook's own owner with `403` when it could not read the owner, for example a review whose repository lacked the owner's login.
+     It now refuses such a delivery as malformed (`400`, counted `owner_unread`), so the ledger keeps it as `request`, and `403` says that it read an owner, but another one or without an installation the platform bound.
+     The gaps from before the ledger kept the repository name none, and nothing stored at their time shows their owner; which hooks the hub held then shows who signed, not whose repository it was.
+     They therefore count for every repository, and a pull request opened before the last of them is asked at GitHub, as before.
+     This ends by itself: a gap counts only for a pull request opened before it, for workflow runs and checks at most three days after it;
+   - left out is a push refused for its size (`413`, `size`) once the reader made it good: it counts only until a reconciliation of the reader that began more than 65 seconds after it is complete.
+     No fact of this list comes from a push: a new head of a pull request has a delivery of its own.
+     The reconciliation reads the listed branches at GitHub, and a tip the newest delivered push does not name is not proven (point 4).
+     Every other event refused for its size counts for good;
    - the same facts: the ledger also compared every webhook at least 65 seconds beyond the newest change of the pull request.
      The reader reads none of them, so nothing else shows that one was lost, and a build right after a change asks GitHub for them;
    - the workflow runs of the head and the checks of the merge commit: the ledger also looked that far beyond the newest check, status or workflow run of the commit.

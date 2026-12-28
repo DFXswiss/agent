@@ -1727,10 +1727,10 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   The device that carries a placed run keeps its order, VM and job as `<task>.<attempt>.placed` before the job starts: when its runner restarts, the next process follows the job from there and reports its result ([ADR-3021](../adr/3021-a-restart-never-throws-away-a-test-run.md) point 9).
   The shutdown hook `placed-runs` leaves the attempts before the hub client closes and waits at most 3 seconds for one that is being settled; the record also holds the end of the output and, before the VM goes, the end of the run, so the next process settles one that was cut off.
   Keeping that end holds the VM for at most 10 seconds and never into the teardown window of its lifetime (`runner.testrun end_not_kept`).
-  The next process takes the attempts up, and renews their leases, before it judges the device's own runs; one whose VM is gone ends `vm_lost` at once, with the output kept last (`runner.testrun attempt_ended`).
+  The next process takes the attempts up, and renews their leases, each as soon as its own record is read and before it judges the device's own runs; one whose VM is gone ends `vm_lost` at once, with the output kept last (`runner.testrun attempt_ended`).
   A kept attempt nobody takes up has its VM deleted (`restart`) once its job's time and the time a lost attempt is waited for are over, and with a lifetime once its teardown window begins.
-  The daemon task `workvm_untaken` looks every 5 seconds, beside the other passes, and tries a deletion that failed again.
-  The attempt itself stays for 900 seconds after it was found, with the end that was kept or `vm_lost`, so a target that comes later still reports it.
+  The daemon task `workvm_untaken` looks every 5 seconds, beside the other passes, deletes several VMs side by side and tries a deletion that failed again.
+  The attempt itself stays until its VM is deleted, and for at least 900 seconds after it was found, with the end that was kept or `vm_lost`, so a target that comes later still reports it.
   A result of the process before that the session's device already took is never settled or offered again, also after one more restart, and a write that ends late never brings a removed record back.
   While the volume of the slot homes is away (§6.1, HOT-25) `TestRuns.reconcile` judges nothing (`runner.testrun reconcile_held cause=volume_not_in_place`): the runs stay `running` and the daemon task asks again every round.
   The tail stays (ADR-087 §5): the daemon task `workvm` first takes the live VMs, then reconciles the runs, and only after that reconciliation ran the work VM reconciliation deletes the VMs it took (a VM obtained meanwhile stays).
@@ -2134,7 +2134,7 @@ search is not switched on: open a search page with url, like a person."
   To
   look at an app running in the work VM, the session uses `workvm_browse` or a Playwright script there (not recorded,
   not live, E-09).
-- Watch only: a captcha or a second factor that needs a person is an open step of that person (`person.request`, reason `sign_in`, ADR-2911).
+- Watch only: a captcha or a second factor stops the session at that page: it finishes everything else and reports the page as not done (ADR-2911).
 - The record keeps every action as text like every event of the task (no own quota; an entry is a few hundred bytes
   up to a few KiB).
   It keeps no picture: the hub stores no pictures (ADR-085 amendment of 2026-12-12).

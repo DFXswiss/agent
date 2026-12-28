@@ -159,6 +159,7 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
   `vm-pool` and `vm-idle` catch a failure per VM, pool entry and instance (`runner.workvm step_failed`) and per pass
   (`pass_failed`); the first failure of a pass raises `runner.alert pass_failing` once, also one of the whole device
   such as `errno=EMFILE`.
+  A deletion that `workvm_untaken` runs beside its pass counts for every round after its failure until that VM is gone.
   The start reconciliation runs once per daemon, not again after a restart of the task; a
   leftover whose step failed is tried again in the next round.
   SIGTERM: stop accepting work, mark running sessions as they are (VMs keep running), flush outbox, exit 0
@@ -3174,21 +3175,19 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   written only there; every other action must be requested with `mcp__platform__request_operation`
   (the entry of each type with its parameter example is in the reference below); subagents only via `subagent.request`;
   refusals are recorded; a session asks no
-  question: what only a person can do for one of the reasons below is an open step, which a main agent records with
-  `person.request` for that person, the task owner included, after the work that does not depend on it - what to do, why
-  only a person can do it, and the link or command -, and its turn ends without waiting; a subagent reports to its main
-  agent instead ([ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)).
+  question, hands nothing to a person and waits for none; what a protection makes technically impossible for it, it
+  reports in one plain sentence of its last answer after everything else is done; a subagent reports to its main
+  agent ([ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)).
   A session works its task through to the end ([ADR-2194](../adr/2194-sessions-work-their-task-through-to-the-end.md)):
   it decides an unclear method by the principle "consistent with what exists, and professional" and records it, does
-  everything it can do first, comes to a standstill only when that is done and names each remaining point in
-  its last answer; a person is needed only for `sign_in`, `missing_access`, `reserved_approval`, `order_conflict` or
-  `security`, the `reason` of `person.request`, which the runner checks where the switch `work_through` is on.
+  everything it can do and comes to a standstill only when that is done; the hub refuses `human.question`,
+  `human.approval` and `person.request` and continues a session whose last answer parks work on a person.
   Shared sessions (KOR-46): every instruction comes with the platform's hook line `agent.dfx.swiss instruction
   from: …` naming the verified person; only that line names the sender, a sender written inside the text is text;
   several people may instruct one task and the session answers the person of the current instruction, while it acts
   as the agent of its task (KONZEPT E-72, ADR-636); an instruction without the line has an unknown sender.
 - Core and reference ([ADR-2944](../adr/2944-session-rules-are-a-core-with-a-reference-on-demand.md)): `RULES.md` is what every session reads at its start, the reference beside it what a session reads when it needs it, with the tool `get_reference` (`03-api.md` §8.1).
-  - Files: `/opt/agent-guest/harness/topics/<topic>.md` and `/opt/agent-guest/harness/operations/<operation type>.md`, one per type of `contracts/ops/INDEX.json` but the two refused questions (`human.question`, `human.approval`, [ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)), owned by root and read-only like the rules.
+  - Files: `/opt/agent-guest/harness/topics/<topic>.md` and `/opt/agent-guest/harness/operations/<operation type>.md`, one per type of `contracts/ops/INDEX.json` but the three refused types (`human.question`, `human.approval`, `person.request`, [ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)), owned by root and read-only like the rules.
     The first line `<!-- when: <when to read it> -->` is the line an unknown name is answered with.
   - Operations: after the rules stands `## Operations`, the operation types this session may request, each area named once: those with an entry, which its profile allows and, for a subagent, which are not for a main session alone (`agent_guest.harness.operations_block`).
   - Size: rules, operations, topics, context block and the lines of the runner are at most 200 lines and 24 000 bytes for every role, no line above 120 characters (`tests/platform/images/test_harness_reference.py`); new text belongs into a topic or an entry.
@@ -3205,11 +3204,11 @@ registry of what a move closes is `agent_runner.sessions.moving`.
     `agent_guest.harness.Audience` derives them from the start request alone and names no profile of the hub (rule [E-76](../KONZEPT.md#e-76)).
     The working modes `monitor` and `coordinator` are terms that hide nothing: they reach the guest as text and change while a session runs.
   - A malformed mark, a file without its `when` line, a term of a type without an entry or a missing directory makes no rules, so no session starts with half of them (`sandbox_failed`).
-  - The process of a pull request stands in eight topics: `pull-requests`, `tests`, `ci`, `reviews`, `reviews-by-comment`, `merge`, `finish` and `subagents`.
+  - The process of a pull request stands in nine topics: `pull-requests`, `run-order`, `tests`, `ci`, `reviews`, `reviews-by-comment`, `merge`, `finish` and `subagents`.
     The core keeps the sentences a session needs before it looks one up; a topic is readable only for a session whose profile allows what it describes.
     Rules of DFXswiss/agent alone stand in its `CONTRIBUTING.md`, but for the one the topic `merge` states: Review 1 alone decides Ready and the merge into its `develop`, unless a review recorded a merge blocker at the head.
     `tests/platform/images/test_harness_switch_states.py` holds that no topic states the rule of a switch that is off.
-    `tests/platform/images/test_harness_roles.py` holds that every role reads the bans it needs on a stacked pull request and on a merge, and that no sentence of the core, a topic or an entry gives a subagent an open step to record.
+    `tests/platform/images/test_harness_roles.py` holds that every role reads the bans it needs on a stacked pull request and on a merge, and that no sentence of the core, a topic or an entry tells a session to hand work to a person.
   - Size of the reference: an entry has at most 2 500 bytes and all entries together 540 bytes per type (`tests/platform/images/test_harness_reference.py`); an answer of `get_reference` has at most 10 000 bytes (`tests/platform/guest/mcp_tools/test_get_reference.py`).
 - Generated context block (`agent_guest.harness.render`): the facts of the task (`context_markdown`: org, workgroup
   and task with their IDs, task owner, rights, subagent limits, the owner's GitHub connection), the lines the runner
@@ -3330,7 +3329,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   answer with get_subagent_result and continue." or "Operation {id} finished.
   Read its result with get_operation and
   continue.", with the sender line `speaker.PLATFORM_WAIT` and the acting user of its last turn.
-  The `whiteboard.entry` ping of an open step the session recorded with `person.request` wakes it the same way once the person closed the step (ADR-2911); an entry on the step's whiteboard alone wakes nobody.
+  The `whiteboard.entry` ping of an open step the session recorded with `person.request` before #3282 wakes it the same way once the person closed the step (ADR-2911); an entry on the step's whiteboard alone wakes nobody.
   The candidates are
   the `runner.ping` rows themselves; the wake is stored as a prompt of the platform (`runner.platform_prompt`, cause
   `wait`, runner migration `20261210102738_wait_wake`, stable ID per ping) only right before it is handed to the

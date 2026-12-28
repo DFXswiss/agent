@@ -331,13 +331,14 @@ def test_the_lines_are_ordered_by_category_and_provider() -> None:
     ]
 
 
-def test_the_workspace_organizations_of_a_subscription() -> None:
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_workspace_organizations_of_a_subscription(kind: str) -> None:
     """The caller's organizations whose sessions may use a subscription of another owner: named by its use or reached
     through the operator's pool, each once, sorted."""
     record, owner = UUID(new_id()), UUID(new_id())
-    assert Shared(record, owner, True, ("b", "a"), ("c", "a")).workspace() == ["a", "b", "c"]
-    assert Shared(record, owner, False, ("b",)).workspace() == ["b"]
-    assert Shared(record, owner, True, (), ("c",)).workspace() == ["c"]
+    assert Shared(record, owner, kind, True, ("b", "a"), ("c", "a")).workspace() == ["a", "b", "c"]
+    assert Shared(record, owner, kind, False, ("b",)).workspace() == ["b"]
+    assert Shared(record, owner, kind, True, (), ("c",)).workspace() == ["c"]
 
 
 def test_the_span_starts_with_the_hour_that_holds_since_and_ends_before_until(
@@ -433,3 +434,8 @@ def test_the_longest_span_stays_within_the_contract() -> None:
     # and one more when the hour changes before the figures are read
     begun = query.begun(now + timedelta(hours=1))
     assert -(-(begun.until - begun.since) // hours.HOUR) == 2210
+    # but never another one, however long the work waited: with whole hours the longest span begins one hour earlier
+    late = now + timedelta(minutes=59, seconds=59)
+    query = hours.checked(format_time(late - timedelta(days=92)), None, "0", late)
+    begun = query.begun(late + timedelta(minutes=61))
+    assert (begun.since, begun.until) == (query.since, query.since + timedelta(hours=2210))

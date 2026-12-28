@@ -462,11 +462,11 @@ Since #3542 it also lists since when, until when and after which wait the planne
   - A fact stands for one intent at most, and only when it came after the intent, while the pull request was open at the head, and before the step was undone or planned again.
     That holds for every kind.
     Only a job of the coordinator may come first, in the same time at the head and after the state it answers began, and only a Review 2 may follow the merge (ADR-1153).
-    The state of Review 2 begins with the last of the clean Review 1 and the green light checks, that of a fix of red checks with the last of the clean Review 1, the red check and the recorded retry.
+    The state of Review 2 begins with the last of the clean Review 1, the green light checks and the rows of the heavy runs (ADR-3478), that of a fix of red checks with the last of the clean Review 1, the red check and the recorded retry.
   - A Ready, a draft hold or a merge answers no earlier intent once the planner's status refused the step for a pass.
     That holds for `review2_defects` where Review 2 follows the merge as well: the executor reads the same conditions right before it merges and refuses it (`automerge.conditions.review2_holds`).
     An intent whose status turned that way within the hour it could run is explained (`state_ended`).
-  - The planner records a review, a fix, a conflict, a re-run and a merge request once per head (a fix once for each run of the review; an invalid review is a missing one to it and brings no second record), also when the pull request is closed and reopened, returns to the head or goes back to draft.
+  - The planner records a review, a fix, a conflict, a re-run and a merge request once per head (a fix once for each run of the review, and one of red checks apart from one for missing rows; an invalid review is a missing one to it and brings no second record), also when the pull request is closed and reopened, returns to the head or goes back to draft.
     So no record of another time at the head stands for such a later step, and the step without a record of its own is no difference either: it is not judged (`recorded_once`).
     A start and a cancel are recorded anew in every open cycle and for every departure.
 - What happened without an intent is a difference only where the kept rows show that the planner had to record one.
@@ -479,6 +479,8 @@ Since #3542 it also lists since when, until when and after which wait the planne
     `waits_for`, `earlier_open` and `not_admin` refuse a Ready and a merge, `summary_missing` a Ready: the assessor allows neither there.
     Such a step is `between_passes` only within a pass after something that can end that very status (`parity.LIFTS`), so a light run that ends at a held head excuses nothing.
   - A fix of red checks waits for `RERUN_WAIT_SECONDS` after every recorded retry, also when the retry is red again already, since no assessor reports `light_red_after_rerun`.
+    A fix for missing rows of the heavy runs (`heavy_test_rows`) is a second step of the same kind, without a retry and a wait: neither one answers an intent of the other.
+  - A re-run is recorded as soon as one job is red, while other light runs may still go; it asks for each of those that ends red as well (`runs.going`).
   - A status `assessment_pending` decides nothing but the cancel, which needs no assessment; no status of the head by then is `planner_silent`.
   - A Review 1 is `planner_waited` as well while the light checks of a pull request no task leads are missing or red and the planner starts them without one (ADR-1921, amendment of 2026-12-27).
     Once they run or are green, the planner orders it.
@@ -493,6 +495,7 @@ Since #3542 it also lists since when, until when and after which wait the planne
     While the mirror is not current, that holds for every run, for a fix of red checks without an intent, and for who set Ready, returned a pull request to draft or merged it.
 - Never judged are `status` (nobody else writes it), `ask` (the coordinator's row keeps no reason) and `ci_approve` (the mirror keeps no approval).
 - A step whose state lasted less than one pass of the planner is not judged either (`between_passes`): the hub often merges within seconds of Ready, and the planner looks once a minute.
+  The same holds for a fix ordered on a red job before GitHub ended its run, when the pull request closed within that pass: no row keeps when the job turned red.
   The same holds for an order given before the planner had a pass to record it, when the pull request was then closed or left the head and the planner recorded the step only once it was back.
   It is no explained difference, so a day with many of them shows few compared cases instead of parity.
   A Review 2 that follows a merge (ADR-1153) is judged by the same rule: the planner orders it once the light checks are green, so it is a difference only when they were green for a pass before the merge.
@@ -512,6 +515,7 @@ Since #3542 it also lists since when, until when and after which wait the planne
   A planner that stood still shows as `planner_silent` or `planner_waited` and in the few compared cases, not as a difference.
   A session's act under a person's account reads as the person's.
   The hub keeps no end of `not_admin` and `summary_missing`, so a Ready or a merge within a pass after one reads as a difference.
+  Nor does it keep when the rows of the heavy runs came, which happens by itself at the same head: a Ready or a merge right after `heavy_test_rows` is not judged.
   Of a re-run the hub sends itself, the time it was sent is not kept, so the fix of red checks counts as due only after the hour it can be sent in and the wait.
   A pass that takes longer than its minute can leave a state unseen that lasted just over it.
 - The statuses are read for the heads the compared day can name or be judged by (`parity_store.touched`), so the heads a long-lived pull request left earlier do not make it `unread`.

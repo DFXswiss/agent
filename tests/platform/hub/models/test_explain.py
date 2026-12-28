@@ -305,15 +305,24 @@ def test_a_session_that_waits_on_a_used_up_subscription_does_not_run_on_the_most
 
 def test_every_candidate_names_its_provider_and_a_record_that_is_gone_none(keys: Keys) -> None:
     """ADR-1882 as amended on 2026-12-27: the provider of a record a decision looked at follows its kind, also for a
-    reader who gets no name; a record that no longer exists has none (null), and the owner's own subscription is the
-    first program's."""
+    reader who gets no name; a record that no longer exists has none (null) and no name, also while a record of
+    another kind has its ID, and the owner's own subscription is the first program's."""
     scene = keys.bill.scene
     writer = scene.writer
-    chosen, gone = _further(keys, writer.id, 10), uuid7()
+    chosen, gone, reused = _further(keys, writer.id, 10), uuid7(), uuid7()
+    keys.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
+        " is_primary) VALUES (%s, %s, 'github', 1, 1, 'h', %s, %s, now(), now(), false)",
+        reused,
+        writer.id,
+        bytes(40),
+        bytes(64),
+    )
     session = _session(keys)
     assert _decide(keys, session, AT, applied=True) is not None
     others = [
         access.Candidate(gone, SHARED, None, 40.0, T0).as_json(),
+        access.Candidate(reused, SHARED, None, 35.0, T0).as_json(),
         {**access.Candidate(uuid7(), SHARED, None, 30.0, T0).as_json(), "key": str(writer.id), "source": "own"},
     ]
     keys.execute(
@@ -328,6 +337,7 @@ def test_every_candidate_names_its_provider_and_a_record_that_is_gone_none(keys:
     for found in (_get(writer, session)["decision"], _as(keys, session, scene.stranger.id)):
         assert found["chosen"]["provider"] == "claude"
         assert [(item["source"], item["provider"]) for item in found["candidates"]] == [
+            ("shared", None),
             ("shared", None),
             ("own", "claude"),
         ]
