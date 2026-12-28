@@ -4,7 +4,7 @@
 // notice), file changes and their folds, single tool calls and hook decisions, prompts that were withdrawn, the
 // header of a session without model or version, an earlier start that failed, the session states, the queue's actions,
 // an empty and an unverifiable protocol. The look of each kind is fixed by `claude-look.test.tsx`.
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { TimelineItem } from '../../src/core/chat/timeline';
@@ -1008,6 +1008,25 @@ describe('prompts, sessions and the frame of the tab', () => {
     expect(within(header).getByTestId('claude.header.model')).not.toHaveTextContent('·');
     expect(within(header).getByTestId('claude.header.name')).toHaveTextContent('Claude Code v2.1.330');
     expect(within(header).getByTestId('claude.header.directory')).toHaveTextContent(`/srv/sessions/${MAIN}/work`);
+  });
+
+  it('shows a task of the second agent program in the same tab, under its name and without the logo', async () => {
+    const combination = {
+      agent_program: 'codex-app-server',
+      provider_family: 'openai',
+      access_kind: 'subscription',
+      model_id: null,
+    };
+    const t = await tab({ task: { combination }, session: { agent_version: '0.166.0' } });
+    const name = within(await screen.findByTestId('claude.header')).getByTestId('claude.header.name');
+    expect(name).toHaveTextContent(/^Codex v0\.166\.0$/);
+    expect(screen.getByTestId('claude.header').querySelector('[aria-hidden="true"]')).toBeNull();
+    const cut = { name: 'Write', input: '{"file_path":"/srv/sessions/x/work/b.ts"}', is_error: true };
+    put(t, event(t, 'session.tool', { ...cut, tool_use_id: 'cut', result_summary: 'interrupted' }));
+    expect(await screen.findByText('Interrupted · What should Codex do instead?')).toBeInTheDocument();
+    cleanup();
+    await tab({ task: { combination }, session: { state: 'vm_ready', agent_version: null } });
+    expect(screen.getByTestId('terminal.start.head')).toHaveTextContent('Starting Codex in a VM');
   });
 
   it("withdraws an own waiting prompt, reports a refusal, and offers no withdrawal of another person's", async () => {

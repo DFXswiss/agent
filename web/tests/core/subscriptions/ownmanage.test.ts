@@ -108,7 +108,7 @@ describe('an older hub that says later, or never, what the own login of the seco
       const answer = figures(sent, target.replace(/\?order=.*/, ''));
       return ready ? answer : { order: { id: 'o1' } };
     });
-    return { ...w, release: () => void (ready = true) };
+    return { ...w, release: () => void (ready = true), hold: () => void (ready = false) };
   }
 
   it('shows the whole list at once, that login without a verdict, and its need when it arrives', async () => {
@@ -129,6 +129,58 @@ describe('an older hub that says later, or never, what the own login of the seco
     const { needCode: _waited, ...opened } = waits;
     expect(found.items[0]).toMatchObject({ ...opened, status: 'login_needed' });
     expect(found.items[0]).not.toHaveProperty('needCode');
+  });
+
+  it.each([
+    { provider: 'first', id: SEAT },
+    { provider: 'second', id: MINE },
+  ])('keeps "login needed" of the $provider provider while the list is read again', async ({ id }) => {
+    const { t, needs, put, release, hold, at } = await slowHub();
+    needs.set(id, NEED);
+    release();
+    const shown = await loadOwnManaged(t.context);
+    const of = (found: OwnManaged) => found.items.find((item) => item.id === id)!;
+    expect(of(shown).status).toBe('login_needed');
+    hold();
+    const again = parts(shown);
+    const loading = loadOwnManaged(t.context, again.reading);
+    await vi.waitFor(() => expect(again.seen.at(-1)?.whole).toBe(true));
+    expect(new Set(again.seen.map((part) => of(part).status))).toEqual(new Set(['login_needed']));
+    // a further read before the figures are there keeps it as well
+    let live = true;
+    const third = parts(again.seen.at(-1)!, () => live);
+    const left = loadOwnManaged(t.context, third.reading);
+    await vi.waitFor(() => expect(third.seen.at(-1)?.whole).toBe(true));
+    expect(of(third.seen.at(-1)!).status).toBe('login_needed');
+    live = false;
+    await left;
+    // the new answer decides
+    needs.delete(id);
+    release();
+    expect(of(await loading).status).toBe(id === MINE ? 'logged_in' : 'login_needed');
+    expect(of(await loadOwnManaged(t.context, parts(shown).reading)).status).toBe('logged_in');
+    // a new version of the record begins without the verdict of the old one
+    hold();
+    const content = id === MINE ? LOGGED : body();
+    await put(id, content, { own: true, program: id === MINE, primary: id === MINE, ts: at(1000) });
+    const newer = parts(shown);
+    const last = loadOwnManaged(t.context, newer.reading);
+    await vi.waitFor(() => expect(newer.seen.at(-1)?.whole).toBe(true));
+    expect(of(newer.seen.at(-1)!).status).toBe(id === MINE ? 'unchecked' : 'logged_in');
+    release();
+    await last;
+  });
+
+  it('gives up the kept verdict when the new figures fail', async () => {
+    const { t, needs, release } = await slowHub();
+    needs.set(MINE, NEED);
+    release();
+    const shown = await loadOwnManaged(t.context);
+    expect(shown.items.find((item) => item.id === MINE)?.status).toBe('login_needed');
+    t.client.on(SUMMARY, unavailable);
+    const found = await loadOwnManaged(t.context, parts(shown).reading);
+    const mine = found.items.find((item) => item.id === MINE);
+    expect(mine).toMatchObject({ status: 'unchecked', code: null, needCode: 'unavailable' });
   });
 
   it('stops asking for the figures once the page is left', async () => {

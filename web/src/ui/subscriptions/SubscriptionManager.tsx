@@ -50,7 +50,8 @@ import { OrgManager, useOrgManaged } from './OrgManager';
 import { OrgName } from './UseEditor';
 import '../../core/i18n/lazy/subscription-login';
 
-/** The user's own subscriptions, or with `first` the first ones, each as soon as it is read. */
+/** The user's own subscriptions, or with `first` the first ones, each as soon as it is read. `ended`: a read has ended
+ *  before or a part of one held every row, so what is shown is no longer the first read's beginning. */
 function useManaged(first: boolean): {
   readonly state: Loaded<OwnManaged>;
   readonly reload: () => void;
@@ -58,7 +59,10 @@ function useManaged(first: boolean): {
 } {
   const { app } = useAppEnv();
   const load = useCallback((reading: Reading<OwnManaged>) => loadOwnManaged(app.tasks, reading, first), [app, first]);
-  return useLoaded<OwnManaged>(load);
+  const { state, reload, ended } = useLoaded<OwnManaged>(load);
+  const [every, setEvery] = useState(false);
+  if (!every && foundOf(state)?.whole === true) setEvery(true); // state derived during render
+  return { state, reload, ended: ended || every };
 }
 
 /** The full list of an organization's subscriptions: the page of the own ones with the organization in its address. */
@@ -88,8 +92,9 @@ export function SubscriptionManager() {
   const room = useAdminOrgs().length > 0 ? ROWS_TOGETHER : OVERVIEW_LIMIT;
   const { count: listed, shown, limit } = useShortList(items, room, reload, moved);
   const whole = own?.whole === true;
-  // what the own list leaves; none during the first read, so no row goes away again. While the list is read again its
-  // rows stay, and so does what they leave
+  // what the own list leaves; none until the first read has every row, so no row goes away again: what an older hub
+  // still has to say of a login's need changes no number of rows. While the list is read again its rows stay, and so
+  // does what they leave
   const left = ended ? Math.max(0, room - listed) : 0;
   const total = own?.numbers?.total ?? null;
   const waiting = own?.numbers?.waiting ?? null;

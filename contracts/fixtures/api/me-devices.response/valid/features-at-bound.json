@@ -73,7 +73,15 @@
         "f60.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
         "f61.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
         "f62.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
-        "f63.xxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        "f63.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f64.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f65.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f66.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f67.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f68.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f69.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f70.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f71.xxxxxxxxxxxxxxxxxxxxxxxxxxx"
       ],
       "can": [
         "github_sign_in"

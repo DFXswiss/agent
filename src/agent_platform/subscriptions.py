@@ -1751,7 +1751,7 @@ class OwnNames:
             self.opener, record_id, self.addresses.get(record_id), owner if isinstance(owner, str) else None
         )
 
-    def named(self, entry: dict[str, Any]) -> dict[str, Any]:
+    def named(self, entry: dict[str, Any], org: str | None = None) -> dict[str, Any]:
         """`entry` (a record's `subscription_id`, `owner_id` and `primary`) with `own`, the `name` the user may read and
         its `title` (owner order of 2026-12-23: its address, else why there is none with its ID and repair,
         `agent_platform.subaddresses`): an own record's name as `list` shows it (one that does not verify with its
@@ -1759,8 +1759,9 @@ class OwnNames:
         the list; `foreign_label`), never by its owner's name. Whether it is the user's own is what the hub says (`own`
         of `subscriptions usage`): `owner_id` is the owner at the use, also after the user gave the subscription away.
         An entry without `own` (a session's) is the user's own when the user held it at the use and still holds it: the
-        list holds it, or it is `primary`, which the hub says only while that owner holds it. One given away or removed
-        since is named like every other shared one, by the address it carries."""
+        list holds it, or it is `primary`, which the hub says only while that owner holds it. One given away since is
+        named like every other shared one, by the address it carries. `org` is the organization of the session the entry
+        belongs to (`carried`)."""
         said = entry.get("own")
         own = said if isinstance(said, bool) else entry["owner_id"] == self.account.user_id
         found = self.get(entry["subscription_id"]) if own else {}
@@ -1780,19 +1781,24 @@ class OwnNames:
         if own:
             if found:
                 return {**shown, **subaddresses.own_title({"id": entry["subscription_id"], **found})}
-            title = self.carried(entry) if "address" in entry else self.title(str(entry["subscription_id"]))
+            title = self.carried(entry, org) if "address" in entry else self.title(str(entry["subscription_id"]))
             return {**shown, **title}
         if "address" not in entry:
             # an answer without the address of its rows (`subscriptions usage`): the row of the list names it
             return {**foreign_label(shown), **self.title(str(entry["subscription_id"]))}
-        return {**foreign_label(shown), **self.carried(entry)}
+        return {**foreign_label(shown), **self.carried(entry, org)}
 
-    def carried(self, entry: dict[str, Any]) -> dict[str, Any]:
-        """The title by the address the hub returned with `entry`, else the reason it gives. Its repair names the owner
-        as the organization, never the user, who held the subscription at the use: who holds it now is not known."""
-        owner = entry.get("owner_id")
-        org = owner if isinstance(owner, str) and owner != self.account.user_id else None
-        return subaddresses.named(self.opener, str(entry["subscription_id"]), entry["address"], org)
+    def carried(self, entry: dict[str, Any], org: str | None) -> dict[str, Any]:
+        """The title by the address the hub returned with `entry` of a session of the organization `org`, else the
+        reason it gives. The hub gives the reason by the present holder and `owner_id` is the owner at the use, so an
+        admin's step names `org`: the hub says `admins` only when that organization holds the record now. For an address
+        that does not open the owner at the use is named, and only when it is an organization (`subaddresses.named`)."""
+        address, owner = entry["address"], entry.get("owner_id")
+        if isinstance(address, dict) and address.get("missing") is not None:
+            owner = org
+        return subaddresses.named(
+            self.opener, str(entry["subscription_id"]), address, owner if isinstance(owner, str) else None
+        )
 
 
 TITLE_DETAIL = "{title} ({detail})"
@@ -1860,11 +1866,11 @@ def _record_and_owner(entry: dict[str, Any]) -> tuple[str, str]:
     return str(entry["subscription_id"]), str(entry["owner_id"])
 
 
-def session_served(block: object, names: OwnNames) -> dict[str, Any] | None:
+def session_served(block: object, names: OwnNames, org: str | None) -> dict[str, Any] | None:
     """The hub's `subscriptions` of a session (ADR-103 section 5) as the tool shows it: every subscription that served
     it named (`OwnNames.named`), `now` the one in use now or `none` beside the session's `access` (an API key, the
     platform), and the tokens no subscription holds; each with its `provider`, null from a hub that names none. None
-    from an older hub that sends none; a malformed one is `response_invalid`."""
+    from an older hub that sends none; a malformed one is `response_invalid`. `org` is the session's organization."""
     if block is None:
         return None
     if not isinstance(block, dict) or not _served_valid(block):
@@ -1877,8 +1883,8 @@ def session_served(block: object, names: OwnNames) -> dict[str, Any] | None:
         current = {**current, "address": carried[_record_and_owner(current)]}
     shown = {
         "access": block.get("access"),
-        "now": "none" if current is None else names.named({"provider": None, **current}),
-        "served": [names.named({"provider": None, **item}) for item in block["served"]],
+        "now": "none" if current is None else names.named({"provider": None, **current}, org),
+        "served": [names.named({"provider": None, **item}, org) for item in block["served"]],
         "unattributed_tokens": block.get("unattributed_tokens"),
     }
     if "decision" in block:

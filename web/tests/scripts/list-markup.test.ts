@@ -665,12 +665,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the organisations of the user that keep the release (a handful); the reviews of each are an OverviewList',
   },
-  'src/ui/release/ReleaseSection.tsx': {
-    count: 1,
-    reason:
-      'the release section per organisation and workgroup that links the release pull request (a handful, ' +
-      'ADR-1821 section 4)',
-  },
   'src/ui/records/TodoList.tsx': {
     count: 1,
     reason:

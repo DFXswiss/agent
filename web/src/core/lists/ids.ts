@@ -120,7 +120,8 @@ export const LIST_IDS = [
   'task.pulls',
   // the full list of the pull requests of the task at a glance (TASK-GLANCE, at most 100, calm pages C4)
   'task.glance.pulls',
-  // every link of one pull request opened by its GitHub-shaped address (PR-DEEP-LINK), the sub-page of its overview
+  // every link of one pull request opened by its GitHub-shaped address (PR-DEEP-LINK), the sub-page of its overview;
+  // with `?list=release` every workgroup of its release action (ADR-1821)
   'pulls.deeplink',
   // every start of checks of one pull request in one workgroup, newest first, 20 a page from the hub (the sub-page of
   // the section "Heavy checks" of its page; docs/platform/pull-request-records.md, "The comments end")

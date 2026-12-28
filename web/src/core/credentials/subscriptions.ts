@@ -170,8 +170,11 @@ export interface Subscription {
   /** The crypto or form code of an `unverifiable` record, or why an `unchecked` one has no verdict. */
   readonly code: string | null;
   /** Why what a login needs is not known although its record opened: `NEED_LOADING` until an older hub's figures are
-   *  there, else their code. Only the verdict is missing (`unchecked`, `code` null); absent for every other one. */
+   *  there, else their code. Only the verdict is missing (`unchecked`, `code` null), or it is the one shown before the
+   *  list was read again (`keptNeed`); absent for every other one. */
   readonly needCode?: string;
+  /** The version of the record whose need an older hub names in its figures alone; absent for every other one. */
+  readonly needVersion?: number;
   readonly name: string | null;
   readonly note: string | null;
   readonly email: string | null;
@@ -452,7 +455,7 @@ export async function entryFrom(
     provider: opened.provider,
     status,
     code: null,
-    ...(unread !== null && { needCode: unread }),
+    ...(unread !== null && { needCode: unread, needVersion: opened.header.version as number }),
     name: textOr(body.name),
     note: textOr(body.note),
     email: emailOf(opened.provider, body),
@@ -472,8 +475,16 @@ function withNeed(item: Subscription, found: NeedFound): Subscription {
   const { needCode, ...rest } = item;
   if (needCode === undefined) return item;
   return 'need_code' in found
-    ? { ...rest, needCode: found.need_code }
+    ? { ...rest, status: 'unchecked', needCode: found.need_code }
     : { ...rest, status: statusOf(listedNeed(found.need)) };
+}
+
+/** `item`, whose need is still to come, with the verdict that `before` (an earlier read) has on the same version of its
+ *  record, so a page that reads again does not lose it for the time the figures take (`keptNeeds` of "My
+ *  subscriptions"). */
+function keptNeed(item: Subscription, before: Subscription | undefined): Subscription {
+  if (item.needCode !== NEED_LOADING || before === undefined || before.status === 'unchecked') return item;
+  return before.needVersion === item.needVersion ? { ...item, status: before.status } : item;
 }
 
 /** Every own subscription (module comment), most room first (`openListed`). */
@@ -509,8 +520,8 @@ export async function loadFirstSubscriptions(
  *  of `shown` (an earlier read) for the listed records that are still to come; one that cannot be read is a row of its
  *  own (`unchecked` with the code), only a list or keys that cannot be read fail the whole. What a login needs that an
  *  older hub names in its figures alone (`needIn`) is read beside the records and holds back none: until it is there
- *  that login is opened and without a verdict (`needCode`), and `all` says that every record is read and only such a
- *  need was still to come. The figures are asked for only while `live`. */
+ *  that login is opened and has the verdict of `shown` (`keptNeed`) or none (`needCode`), and `all` says that every
+ *  record is read and only such a need was still to come. The figures are asked for only while `live`. */
 async function openListed(
   context: RequestsContext,
   listed: readonly Meta[],
@@ -527,7 +538,8 @@ async function openListed(
     orgs,
     meOrgs(me.profile).map((item) => item.org_id),
   );
-  const known = new Map(shown.map((item): [string, Subscription | null] => [item.id, item]));
+  const before = new Map(shown.map((item) => [item.id, item]));
+  const known = new Map<string, Subscription | null>(before);
   const rows = () =>
     listed
       .map((meta) => known.get(meta.id) ?? null)
@@ -549,7 +561,8 @@ async function openListed(
   /** Sets the row `id` with the need read for it so far. */
   const keep = (id: string, item: Subscription | null) => {
     const found = needs.get(id);
-    known.set(id, item !== null && found !== undefined ? withNeed(item, found) : item);
+    if (item === null) known.set(id, null);
+    else known.set(id, found === undefined ? keptNeed(item, before.get(id)) : withNeed(item, found));
     onPart(rows(), left === 0 && waiting.length > 0);
   };
   const records = inTurn(listed, RECORD_READS, async (meta) => {
