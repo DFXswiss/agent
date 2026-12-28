@@ -521,7 +521,8 @@ def continuing(connection: Connection, newest: Newest, switches: Switches | None
 _LEADING = (
     f"SELECT tm.driver_state, r.full_name, p.number, p.head_sha, {UNCHANGED}, {hubleads.on('lt.wg_id')}"
     " FROM hub.task_mode tm JOIN hub.task lt ON lt.id = tm.task_id"
-    " JOIN hub.core_pull_task ct ON ct.task_id = tm.task_id JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
+    " JOIN hub.core_pull_task ct ON ct.task_id = tm.task_id"
+    " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
     f" WHERE tm.task_id = %s AND tm.mode = '{MODE}' AND tm.state = 'on' AND p.id = %s"
     f" AND {_TASK_LINK}{UNHANDED}{SOLE} LIMIT 1"
 )
