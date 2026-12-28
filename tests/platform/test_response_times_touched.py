@@ -1033,6 +1033,29 @@ def test_the_slowest_lines_leave_out_a_line_that_does_not_parse() -> None:
     assert measure.slowest(["noise", request(NEW, "/b", "x")]) == []
 
 
+def test_the_slowest_lines_fed_again_keep_one_volume_mark_and_their_value() -> None:
+    """`slowest` is idempotent: its own output, each line already marked `scene=volume`, fed through it again gives
+    the same lines, each with exactly one mark and the same duration, for requests and measured work alike."""
+    lines = [
+        request(OLD, "/a", "40.0"),
+        request(NEW, "/a", "5.0"),
+        figure(MIDDLE, "x.y", "12.5"),
+        request(MIDDLE, "/b", "7.0"),
+    ]
+    once = measure.slowest(lines)
+    assert once == [
+        marked(request(NEW, "/a", "40.0")),
+        marked(request(MIDDLE, "/b", "7.0")),
+        marked(figure(MIDDLE, "x.y", "12.5")),
+    ]
+    twice = measure.slowest(once)
+    assert twice == once
+    assert measure.slowest(twice) == once
+    for line in twice:
+        assert line.count(measure.times.VOLUME_MARK) == 1
+    assert [measure.times.measurement(line).duration_ms for line in twice] == ["40.0", "7.0", "12.5"]
+
+
 def test_the_scenes_run_as_one_pytest_of_the_tests_marked_volume_with_the_recorder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
