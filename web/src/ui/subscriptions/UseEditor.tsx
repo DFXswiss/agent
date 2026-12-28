@@ -87,21 +87,15 @@ function Choices({
   );
 }
 
-/** The orgs that stand in one of the two lists only. */
-const apart = (one: readonly string[], other: readonly string[]): string[] => [
-  ...one.filter((org) => !other.includes(org)),
-  ...other.filter((org) => !one.includes(org)),
-];
-
-/** The use a save of `mine` counts as seen. An access is given or withdrawn only by a choice the person toggled in the
- *  open form, or by "Only measure" when that is saved: these are `decided`. Of one in `doubt` it is the opposite of the
- *  present choice, so it is written as the form shows it, whether or not the hub holds it; of any other in `doubt` it is
- *  the present one, so it stays as the hub holds it: neither given again nor withdrawn. */
-const assumed = (seen: SubscriptionUse, doubt: Doubt, decided: Doubt, mine: SubscriptionUse): SubscriptionUse => ({
-  pool: doubt.pool ? mine.pool !== decided.pool : seen.pool,
+/** The use a save of `mine` counts as seen. An access is given or withdrawn only by a choice the person `touched` in the
+ *  open form, or by "Only measure" when that is saved. Of a touched one it is the opposite of what the form shows, so it
+ *  is written as shown, whatever the hub holds; of any other it is what the form shows, so it stays as the hub holds it:
+ *  neither given again nor withdrawn. What is known to be in doubt has no part in this: it is never known in full. */
+const assumed = (mine: SubscriptionUse, touched: Doubt): SubscriptionUse => ({
+  pool: mine.pool !== touched.pool,
   orgs: [
-    ...seen.orgs.filter((org) => !doubt.orgs.includes(org)),
-    ...doubt.orgs.filter((org) => mine.orgs.includes(org) !== decided.orgs.includes(org)),
+    ...mine.orgs.filter((org) => !touched.orgs.includes(org)),
+    ...touched.orgs.filter((org) => !mine.orgs.includes(org)),
   ],
 });
 
@@ -144,7 +138,7 @@ export function UseEditor({
   const platform = useStore((state) => (state.orgs.platform === null ? null : state.orgs.platform.state), app.store);
   const userId = useStore((state) => state.me.userId, app.store);
   const operator = isPlatformOperator(platform, userId);
-  // what the choices started from: only a choice changed against it is written (`setSubscriptionUse`)
+  // what the choices started from: "Only measure" withdraws these and what is in doubt (`setSubscriptionUse`)
   const [seen, setSeen] = useState(use);
   // the choices whose write had no answer when the form started, or got none for an own save: the hub may hold them
   const [left, setLeft] = useState(open);
@@ -154,8 +148,8 @@ export function UseEditor({
   // with them what the other saves of the subscription do, also while this form is open; the choices stay as they are
   const saves = useSyncExternalStore(writes.subscribe, writes.useSaves);
   const doubt = joined(left, sinceRound(saves, round, sending));
-  // the choices the person toggled in this form, also back again, and never what "Only measure" stands for: of the ones
-  // in doubt only these are written
+  // the choices the person toggled in this form, also back again, and never what "Only measure" stands for: only these
+  // are written, each as the form shows it
   const [touched, setTouched] = useState(NO_DOUBT);
   // an organization the user left, or the pool after losing the role, stays visible so it can be switched off, also while
   // it is only in doubt; one the person toggled stays once the doubt is over, as it is saved
@@ -210,18 +204,12 @@ export function UseEditor({
     setState({ kind: 'saving' });
     writes.start();
     const wanted = shared ? { pool, orgs: chosen } : null;
-    const mine = wanted ?? { pool: false, orgs: [] };
-    const changed: Doubt = { pool: mine.pool !== seen.pool, orgs: apart(mine.orgs, seen.orgs) };
-    // also what another form of the subscription sent just now
-    const unsure = joined(left, sinceRound(writes.useSaves(), round));
-    // "Only measure" decides every choice while it is the one that is saved
-    const decided = wanted === null ? unsure : touched;
-    const from = assumed(seen, unsure, decided, mine);
-    // a choice in doubt the person left alone is not written, so this save leaves nothing of it in doubt
-    const sent = joined(changed, {
-      pool: unsure.pool && decided.pool,
-      orgs: unsure.orgs.filter((org) => decided.orgs.includes(org)),
-    });
+    // what "Only measure" withdraws: every release the form names, also what another form of the subscription sent just
+    // now; it is refused for any other one the record holds (`UseChanged`)
+    const named = joined({ pool: seen.pool, orgs: seen.orgs }, left, sinceRound(writes.useSaves(), round));
+    const from = wanted === null ? named : assumed(wanted, touched);
+    // a choice the person left alone is not written, so this save leaves nothing of it in doubt
+    const sent = wanted === null ? named : touched;
     setSending(sent);
     try {
       start(await writes.chooseUse(app.tasks, sent, (context) => setSubscriptionUse(context, id, from, wanted)));

@@ -5175,13 +5175,14 @@ At its turn it leaves nothing out and reads no row, because the row it was sent 
 An organization's primary subscription of the second provider logs in without its ID only when it surely has no name, no note and no mailbox: while a save of one of them runs, waits or got no answer, it logs in by its ID.
 Without the ID a device keeps the name, the note and the mailbox of the stored record when it can open it; an older device, and any device when the record does not open, keeps none of them.
 A save with nothing to write closes its form, sends nothing and leaves the messages of what failed before.
-A choice of the form "Use" whose save got no answer is in doubt until a later read.
+A choice of the form "Use" that an own save may have changed after what the form shows was read is in doubt, until the list the form stands in is read again; a read of another list of the same subscription ends no doubt here.
 In an open form a choice is in doubt as well while another save of it runs or waits, and once that save was stored or got no answer; when that save ends with nothing sent, the form names it no longer.
 The form follows this while it is open and keeps every choice as it is shown and what the person toggled.
 The form names it, with its check box also when the person is no member of the organization or no operator any more, as long as the person did not toggle it there.
 An access is given or withdrawn only by a choice the person toggled in the open form, or by "Only measure" when that is the choice saved.
-So a choice in doubt that was toggled is written as the form shows it, and a release that was stored without an answer is withdrawn when the person takes it back.
-"Only measure" withdraws every one; when its save got no answer and the person goes back to "For sessions of…", every choice they did not toggle is in doubt again.
+A choice the person toggled, also there and back, is always written as the form shows it, whatever the hub holds by then and whether or not the form names it in doubt: a release the form did not know of is withdrawn when the person toggled it on and off again.
+The doubt decides only what the form names, never what of these choices is written, because no browser knows every save.
+"Only measure" withdraws every one the form shows or names in doubt; when its save got no answer and the person goes back to "For sessions of…", every choice they did not toggle is in doubt again.
 One the person left alone stays as the hub's record holds it: a release that was withdrawn is not given again, and one that was given is not withdrawn.
 When several saves of the use got no answer, this holds for the choices of all of them, also of the ones another form of the subscription sent since this one opened; a save that failed before anything was sent leaves none in doubt.
 A save that still waits when the browser is locked or unlocked with other keys is not sent.
@@ -5192,7 +5193,7 @@ The form "Use" stays open with what the person chose there when the record canno
 Every own subscription has it, the one of the own sessions too, of either provider (ADR-1882 as amended on 2026-12-28): there the form opens with nothing chosen, says that the own sessions use the subscription now and only in the chosen organizations afterwards, and saves nothing before a choice is made.
 It says that of the own sessions only while the record on the screen does and no other save of the use may have changed it since; the form stays without a choice all the same.
 After that save it is a subscription like any other, and its form stays open too when the record cannot be read or opened again.
-Saving it writes only what the person changed there onto the use the record holds then: a release another device withdrew meanwhile is not given again, and one it added stays; the form then shows the result.
+Saving it writes only what the person toggled there onto the use the record holds then: a release another device withdrew meanwhile is not given again, and one it added stays, unless the person toggled that choice; the form then shows the result.
 "Only measure" is refused with its reason when another device released the subscription further meanwhile; nothing is written, and the form shows the current use.
 A save that would release it to more than 50 organizations, because another device added one meanwhile, is refused with that reason; nothing is written, the choices stay, and the form opens with the current use the next time.
 A use that could not be saved is said in its form, and on the row when that form was closed before.

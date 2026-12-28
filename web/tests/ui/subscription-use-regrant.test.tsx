@@ -98,6 +98,10 @@ async function scene(one: One, before: (A: string) => Use | null, cards = 1) {
     /** What the next write waits for before the hub stores it, or before its read fails (`never sent`). */
     hold: null as Promise<void> | null,
     list: 'arrives' as 'arrives' | 'fails' | 'waits',
+    /** The page whose list alone cannot be read (null: every one is read as `list` says). Each reload reads the lists
+     *  in the order of the pages. */
+    stale: null as number | null,
+    reads: 0,
     arrived: new Promise<void>((resolve) => (arrive = resolve)),
     puts: [] as unknown[],
     /** How the record is read once a write reached the hub: it cannot be read, or does not open (null: as it is). */
@@ -105,7 +109,9 @@ async function scene(one: One, before: (A: string) => Use | null, cards = 1) {
   };
   w.t.client.request = async (method: string, target: string, options?: RequestOptions) => {
     if (method === 'GET' && /\/subscriptions(\?|$)/.test(target)) {
-      if (hub.list === 'fails') throw new HubError('unavailable', 503);
+      const page = hub.reads % cards;
+      hub.reads += 1;
+      if (hub.list === 'fails' || page === hub.stale) throw new HubError('unavailable', 503);
       if (hub.list === 'waits') await hub.arrived;
       return request(method, target, options);
     }
@@ -419,6 +425,135 @@ describe('an open form when the save of another one ends', () => {
       // left alone it stays as the hub holds it
       expect(await held()).toEqual(only(use(A, !given)));
       expect(second.card.queryByTestId('subuse.doubt')).toBeNull();
+    },
+  );
+});
+
+/** What the person does in the open form: nothing, toggles the choice once, or there and back, or takes "Only measure". */
+const ACTS = ['leaves it', 'toggles it', 'toggles it there and back', 'takes "Only measure"'] as const;
+
+/** Every state a choice can have when a form is saved: what the form shows, what the hub holds then, whether the form
+ *  knows of a save that may have changed it (another form's; else another device did), and how the list of the form was
+ *  read after that. `then`: what the hub holds after the save; null: the save is refused and the form shows the state. */
+const STATES = [true, false].flatMap((shown) =>
+  [true, false].flatMap((stored) =>
+    [true, false].flatMap((known) =>
+      (['is read', 'fails'] as const).flatMap((list) =>
+        ACTS.map((act) => {
+          const then = {
+            'leaves it': stored,
+            'toggles it': !shown,
+            'toggles it there and back': shown,
+            'takes "Only measure"': stored && !shown && !known ? null : false,
+          }[act];
+          return { shown, stored, known, list, act, then };
+        }),
+      ),
+    ),
+  ),
+);
+
+describe('a choice is written as the open form shows it once the person toggled it, else it stays', () => {
+  describe.each(CHOICES)('$provider, $kind', ({ name, use, ...one }) => {
+    it.each(STATES)(
+      'shown $shown, held $stored, doubt known $known, the list $list, the person $act: $then',
+      async ({ shown, stored, known, list, act, then }) => {
+        role.operator = true;
+        const row = one as unknown as One;
+        const { w, A, hub, formOf, held } = await scene(row, (org) => use(org, shown), 2);
+        const [other, form] = [formOf(0), formOf(1)];
+        const choice = name(A);
+        form.open();
+        other.open();
+        hub.stale = list === 'fails' ? 1 : null;
+        if (known) {
+          other.toggle(choice);
+          await other.saved();
+          await settle();
+        }
+        // another device made the change, or took back the one of the other form
+        if (known ? stored === shown : stored !== shown) await store(w, row, use(A, stored));
+        // a save that changes nothing: the lists are read again after all that
+        await other.saved();
+        await settle();
+        expect(await held()).toEqual(use(A, stored));
+        expect(form.box(choice).matches(':checked')).toBe(shown);
+        expect(form.card.queryByTestId('subuse.doubt') !== null).toBe(known);
+        if (act === 'toggles it') form.toggle(choice);
+        if (act === 'toggles it there and back') form.toggle(choice, choice);
+        if (act === 'takes "Only measure"') fireEvent.click(form.card.getByTestId('subuse.measure'));
+        const sent = hub.puts.length;
+        if (then === null) {
+          form.send();
+          expect(await form.card.findByTestId('subuse.failed')).toHaveAttribute('data-code', 'use_changed');
+          expect(hub.puts).toHaveLength(sent);
+          expect((await w.opened(row.id)).use).toEqual(use(A, stored));
+          expect(form.box(choice)).toBeChecked();
+          return;
+        }
+        await form.saved();
+        const all = act === 'takes "Only measure"';
+        expect(await held()).toEqual(all ? { pool: false, orgs: [] } : use(A, then));
+      },
+    );
+  });
+});
+
+describe('a list that is still old while another one was read', () => {
+  const SIDES = CHOICES.flatMap((row) =>
+    [0, 1].flatMap((stale) => [true, false].map((given) => ({ ...row, stale, given }))),
+  );
+
+  /** The other form changes the choice (`given`: from released) and its list alone is read again; the form of the old
+   *  list then changes only B without an answer, every later read fails, and it is opened again. */
+  const reopenedBelowOld = async ({ stale, given, name, use, ...one }: (typeof SIDES)[number]) => {
+    role.operator = true;
+    const s = await scene(one as unknown as One, (A) => use(A, given), 2);
+    const [other, form] = [s.formOf(1 - stale), s.formOf(stale)];
+    const choice = name(s.A);
+    form.open();
+    other.open();
+    s.hub.stale = stale;
+    other.toggle(choice);
+    await other.saved();
+    await settle();
+    // the list of the other form was read: it has no doubt
+    other.close();
+    other.open();
+    expect(other.box(choice).matches(':checked')).toBe(!given);
+    expect(other.card.queryByTestId('subuse.doubt')).toBeNull();
+    s.hub.list = 'fails';
+    s.hub.next = 'answer lost';
+    form.toggle(B);
+    form.send();
+    await form.card.findByTestId('subuse.failed');
+    await settle();
+    form.close();
+    form.open();
+    expect(form.box(choice).matches(':checked')).toBe(given);
+    return { ...s, form, choice };
+  };
+
+  it.each(SIDES)(
+    'names the choice, and writes it as shown once toggled ($provider, $kind, old list $stale, released before: $given)',
+    async (row) => {
+      const { A, form, choice, held } = await reopenedBelowOld(row);
+      const named = form.card.queryByTestId('subuse.doubt');
+      expect.soft(named, 'the choice is in doubt').not.toBeNull();
+      form.toggle(B, B);
+      expect.soft(form.card.queryByTestId('subuse.doubt'), 'also when B is toggled').not.toBeNull();
+      form.toggle(B, choice, choice);
+      await form.saved();
+      expect(await held()).toEqual(only(row.use(A, row.given)));
+    },
+  );
+
+  it.each(SIDES)(
+    'leaves the choice as the hub holds it when it is not toggled ($provider, $kind, old list $stale, released before: $given)',
+    async (row) => {
+      const { A, form, held } = await reopenedBelowOld(row);
+      await form.saved();
+      expect(await held()).toEqual(only(row.use(A, !row.given)));
     },
   );
 });
