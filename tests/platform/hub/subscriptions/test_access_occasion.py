@@ -21,6 +21,7 @@ import pytest
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.credentials import records
 from agent_hub.models import limits, occasions
+from agent_hub.sessions import model_retry
 from agent_hub.subscriptions import accounts
 from tests.platform.hub.central.test_renewals import online, polls
 from tests.platform.hub.credentials.support import Desk
@@ -186,10 +187,13 @@ def test_a_renewal_of_the_stored_login_by_its_device_is_the_same_account(
     assert (_marks_open(desk, key), _marks_open(desk, first_program)) == (1, 1)
 
 
-def test_a_new_name_or_note_of_the_own_second_login_is_no_new_login(desk: Desk, calls: list[Call]) -> None:
+def test_a_new_name_or_note_of_the_own_second_login_is_no_new_login(
+    desk: Desk, calls: list[Call], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """PR-3381: the owner's client says that a write left the login alone (`same_login`), since the hub cannot open the
-    record. Such a write keeps the used-up marks and is no occasion, so no block ends either; the same write without
-    the word is a new login, as an older client's is."""
+    record. Such a write keeps the used-up marks and is no occasion, so no block ends either, and it continues no task
+    that waits for an access (ADR-079 section 4); the same write without the word is a new login, as an older client's
+    is. The first program's kind does not take the word (the next test)."""
     kind, writer = "openai_subscription", desk.scene.writer
     first = desk.record(writer, kind, body=PROGRAM_LOGIN)
     key = str(first["header"]["id"])
@@ -204,12 +208,14 @@ def test_a_new_name_or_note_of_the_own_second_login_is_no_new_login(desk: Desk, 
         assert (answer.status_code, answer.json()) == (200, {"version": version})
         return _marks_open(desk, key) == 1
 
+    continued: list[str] = []
+    monkeypatch.setattr(model_retry, "after_credential", lambda _c, _owner, kind, *_rest: continued.append(kind))
     _mark(desk, key)
     assert write(2, same_login=True) is True
-    assert len(calls) == 1
+    assert (len(calls), continued) == (1, [])
     assert _open(desk) == 0
     assert write(3) is False
-    assert calls[1:] == [(writer.id, kind, None, False)]
+    assert (calls[1:], continued) == ([(writer.id, kind, None, False)], [kind])
 
 
 @pytest.mark.parametrize(("kind", "expected"), [(KIND, 1), ("openai_subscription", 0)])

@@ -18,6 +18,7 @@ Amended (2026-12-27, #3392), section 4 (g): the attempt after a stored credentia
 A session that finds no access fails `model_access_unavailable`, or `combination_unavailable` with the detail `credential` when its task is pinned to a combination ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md)).
 A stored credential continues exactly the tasks it serves: a pinned task the kind of its pin, any other task a kind its owner's preference walks (`agent_hub.sessions.model_kinds`).
 A subscription counts only while it serves its owner's own sessions ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md)), whether its write names the record or not, and a device's renewal of a stored login continues no task that already waits.
+Neither does a write whose client says that the login is the stored one (`same_login`, which `PUT /v1/me/credentials/{kind}` takes for the second program's subscription alone); every other write of the owner counts as a login.
 
 - [KONZEPT](../KONZEPT.md): [Grundprinzip](../KONZEPT.md#k-gp), [§1](../KONZEPT.md#k-1), [§3](../KONZEPT.md#k-3), [§4](../KONZEPT.md#k-4), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
