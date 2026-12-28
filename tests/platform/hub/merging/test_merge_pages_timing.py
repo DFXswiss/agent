@@ -121,10 +121,11 @@ MORE = pages.TOTAL_MAX + 1
 FULL = {"requests": 100_000, "pulls": 5_000, "live": 500, "many": 12_000, "others": 50_000}
 FULL |= {"grants": 30_000, "managers": 20_000}
 """The rows of the volumes the timed tests measure at (module docstring)."""
-SMALL = {"requests": 3_000, "pulls": 100, "live": 300, "many": 1_000, "others": 500}
-SMALL |= {"grants": 20_000, "managers": 20_000}
-"""The rows of the volumes every test run reads. With fewer revoked grants and ended managers, or more open ones of
-others, PostgreSQL reads those tables whole to count the open grants and the live managers, though an index fits."""
+SMALL = {"requests": 3_000, "pulls": 100, "live": 300, "many": 1_000, "others": 3_000}
+SMALL |= {"grants": 60_000, "managers": 60_000}
+"""The rows of the volumes every test run reads. The open grants and the live managers of others, a fifth of `others`
+each, are more than twice `SMALL_MORE`, so a count that walks their whole index passes its bound. With fewer revoked
+grants and ended managers beside them, PostgreSQL reads those tables whole for these counts, though an index fits."""
 SMALL_MORE = 251
 """The most a count reads on the small volumes: fewer rows than each list whose count is to stop early, and more than
 the open grants and the live managers the hub allows at most, which are read whole."""
