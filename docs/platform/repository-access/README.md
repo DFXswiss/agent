@@ -47,7 +47,7 @@ The number is a name, not the place in the order: RA-08 is deployed before RA-05
 |---|---|---|---|
 | 1 | RA-01 Repository records of the organization and their discovery | – | admins see new repositories |
 | 2 | RA-02 Assignments, prepared reach and the admin views | RA-01 | admins see who reaches what and what an admission gives |
-| 3 | RA-03 Cutover proposal | RA-01, RA-02 | admins check the proposal |
+| 3 | RA-03 Cutover proposal | RA-01, RA-02 | admins check and confirm the proposal |
 | 4 | RA-04 Repository rules at repository level | RA-03 | nothing |
 | 5 | RA-08 Access requests | RA-02 | members can ask for a repository |
 | 6 | RA-05 The cutover and the hub's access decision | RA-03, RA-04, RA-08, runner release of RA-02 on every active device (1) | new repositories are closed until they are assigned (2) |
@@ -62,5 +62,7 @@ The number is a name, not the place in the order: RA-08 is deployed before RA-05
 2. `web.request` no longer sends a vault item to GitHub, and `repos allow` and `repos disallow` end.
 3. A person's own act on GitHub needs that person's reach, and a merge request in person needs their own write access to the repository.
 
-No package before RA-05 refuses anything, and RA-05 assigns what every workgroup reaches today, so no step locks anybody out.
+No package before RA-05 refuses anything.
+RA-05 assigns what every workgroup reaches today, as an admin confirmed it, and is released only when every confirmation is there, so no step locks anybody out.
+The full protection stands once RA-05 to RA-09 are deployed, and no revert takes back the check of a deployed package.
 There is no feature switch: each package is active where it is deployed.

@@ -21,7 +21,7 @@ The word "closed" means: after the named package the platform refuses it, and a 
 | T1 | A task of another workgroup names the repository | passes when its sealed list is empty or names it; only the device checks | RA-05: ask before GitHub and binding registration |
 | T2 | A person's own GitHub account, released to a workgroup, reaches more than the workgroup may | the device checks the same sealed list | RA-05: the same decision for every identity |
 | T3 | A token minted for the whole installation | runner: metadata only; reader App and CI controller: not narrowed | RA-05 for tasks, RA-11 for the rest |
-| T4 | An operation reaches a second repository: `upstream`, or a fork it writes through | the named fields are checked on the device, the fork is not | RA-05: both are decided (below) |
+| T4 | An operation reaches a second repository: `upstream`, or a fork it writes through | the named fields are checked on the device, the fork is not | RA-05: both are decided, also a parent the session left out (below) |
 | T5 | An old name that GitHub redirects, or a new repository under a released name | the list compares names | RA-01 and RA-05: decision and token by repository ID |
 | T6 | A subagent, or a session of another workgroup, asks for it | a subagent has the workgroup of its task | RA-05: workgroup from the session, never from the request |
 | T7 | A session of an organization admin reads with the admin's reach | the session acts for its owner on organization routes | RA-05 for operations, RA-07 for reads: a session has the reach of its workgroup |
@@ -38,9 +38,13 @@ The word "closed" means: after the named package the platform refuses it, and a 
 | T67 | A key or token from the agent vault, released to the task, opens a repository without the hub's decision | possible from the work VM, a test VM and by `web.request` | RA-05 for `web.request`; **cannot be closed** for the VMs (below) |
 | T68 | An operation that is not of GitHub names a repository (`review.verdict`, `security.report`, `pull.note`) | the device checks the sealed list | RA-05: every type that names a repository is decided (section 4.2 of the specification) |
 
-- **T4:** the runner finds the fork only in the pre-check, and the session never names it.
+- **T4:** the runner finds a fork it writes through only in the pre-check, and the session does not name it.
   From RA-05 on it reports fork ID, parent ID, owner and account after the routing and in the registration (section 4.2 of the specification).
   The fork passes only when its parent is assigned and the writing account owns it.
+  `github.rebase` names the fork and may leave out `upstream`; the runner then takes the parent from GitHub's answer.
+  From RA-05 on that parent is a second decision with its ID and the action `read`, before any access to it and bound in the registration.
+  Without it a task could read a private parent that is not assigned, also through the shared objects of the fork network.
+  Severity until RA-05: high.
   The hub cannot read a person's private fork, so a manipulated device could report wrong IDs; section 6, point 6, covers it.
 - **T10:** the kept answers are kept per installation and repository, for all workgroups of the device.
 - **T16:** the secret was given to that repository at GitHub, so the platform cannot take it back.
@@ -149,18 +153,26 @@ All of these are closed by RA-07 unless another package is named; until then the
 | T56 | A public fork of a private repository | a commit may be readable through the fork; **cannot be closed** by the platform (below) |
 | T57 | A new repository appears | no assignment, admins only (RA-01, from RA-05 on enforced) |
 | T58 | The discovery misses an event | the list is read every 5 minutes; an unknown repository is not released, so a miss closes and never opens |
-| T59 | The sealed list is empty at the cutover | the proposal is computed at the cutover; from then on empty means nothing (RA-05) |
+| T59 | The sealed list is empty at the cutover | only the confirmed proposal is assigned; from then on empty means nothing (RA-05) |
 | T60 | A list nobody published is taken as empty | it is shown as unknown and never opens everything (RA-03, RA-05) |
 | T61 | A repository with sensitive content that everybody reaches today | stays open after the cutover, because today's state is restored; an admin takes it out in the proposal (RA-03) or later |
 | T62 | A repository is assigned to the default workgroup | everybody in the organization reaches it, also everybody admitted later; the page says so before the assignment (RA-02) |
-| T63 | A revert of RA-05 | opens every empty list again, new repositories included; section 10.5 of the specification says when a revert is right |
+| T63 | A revert of RA-05 opens every empty list again | no revert returns to the sealed list; the decision stays in every revert (below) |
 | T69 | A revert of RA-06 forgets an `off` and auto-merge merges | the `off` is also in the old table, and a query proves it before the revert (section 10.5) |
-| T70 | A revert of RA-07 shows every member everything | a faulty route is repaired forward and answers `404` to everybody but admins until then (section 10.5) |
-| T71 | A revert of RA-09 lets a workgroup without a release roll out again | the migration of the revert retires such a target (section 10.5) |
+| T70 | A revert of RA-07 shows every member everything | the filters are no part of a revert; a faulty route answers `404` to everybody but admins until it is repaired |
+| T71 | A revert of RA-09 lets a workgroup without a release roll out again | the check stays, and the migration of the revert retires such a target (section 10.5) |
+| T74 | One writer of a workgroup publishes a list with more repositories before the cutover | only what an admin confirmed in person is assigned (RA-03, RA-05; below) |
 
 - **T50:** a registration under way excludes the removal (section 3.5 of the specification).
   A request already at GitHub finishes, and a token already minted lives at most one hour (section 4.6 of the specification).
 - **T54:** what was public before was public.
+- **T63:** each package has a floor that stays in every revert, also in one of an earlier package (section 10.5 of the specification).
+  A runner that got the hub's decision once takes an older hub's answer for none, so a rollback of the hub stops operations and opens nothing.
+- **T74:** the list of a workgroup is sealed, so a person of the workgroup publishes it, and one writer is enough.
+  Whatever that person adds would become an assignment for the whole workgroup, also after the admins looked at the proposal.
+  Therefore an admin confirms one version with its source event, its repository IDs and its exclusions.
+  The cutover assigns nothing outside it and withholds what was added since (sections 2.9 and 10.3 of the specification).
+  Without the confirmation the severity would be high.
 - **T56:** GitHub keeps the objects of a fork network together.
 
 ## 6. What cannot be closed, and why
@@ -206,6 +218,8 @@ Each line is a test of the named package, beside its acceptance criteria.
 - RA-02: assignment, access, membership and admin role are removed one by one between the decision and the commit; nothing commits after the removal.
 - RA-05: a member of another workgroup, with a personal account that reaches the private repository, tries every `github.*` type with its name, its old name, its name in capitals, as `upstream` and as the head of a pull request; no request with an able credential leaves the device.
 - RA-05: an account that may only read writes through a fork whose parent is not assigned, a fork of another account, a fork made during the operation and a record of the connection reported as a fork.
+- RA-05: `github.rebase` without `upstream` on a fork whose private parent is not assigned, with a person's account and with a company account's App; nothing of the parent is asked for, also not through the fork.
+- RA-05: after the admin confirmed, a writer publishes a list with one more private repository, before and during the migration; it is not assigned.
 - RA-05: the registration names another fork than the ask did, one that is not allowed; it is refused.
 - RA-05: an assignment is removed at every point between the decision and the commit of a registration; no registration commits after the removal.
 - RA-05: for every type that names a repository, a device registers the operation without `repositories`, with a wrong list, with a foreign session and with a foreign ID.
@@ -219,6 +233,7 @@ Each line is a test of the named package, beside its acceptance criteria.
 - RA-07: an assignment is removed while the job of the figures is stopped; no answer holds a number that counts the repository.
 - RA-07: two databases that differ only in one hidden private repository; every answer of every route, every notification and every frame for a member is the same in both, except the missing notification of a milestone (T64).
 - RA-07: an admin asks for an owner nobody has and for one another organization has; the two answers differ only in the ID and the name asked for.
+- RA-05 to RA-09: each package is reverted alone on a database with all of them deployed, and every attack of this section is still refused.
 - RA-08: requests for an existing, a missing and a deleted name by a member, a session and a member of another workgroup.
 - RA-09: a rollout by a workgroup with the assignment and without the release, and one with the release and without the assignment.
 - RA-10: a rollout of a target without a repository.
