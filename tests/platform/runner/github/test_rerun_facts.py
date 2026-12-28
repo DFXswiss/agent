@@ -5,7 +5,6 @@ ADR-552 (`tests/platform/runner/github/test_actions.py`)."""
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -14,13 +13,13 @@ import httpx
 import pytest
 
 from agent_doubles.github.repos import WorkflowJob, WorkflowRun
-from agent_runner.github import actions, rerun_facts
-from agent_runner.github.client import GitHubError, GitHubOptions
+from agent_runner.github import rerun_facts
+from agent_runner.github.client import GitHubOptions
 from agent_runner.operations import register
 
 from .conftest import REPO, GitHub
 from .run10_kit import R10, MockDouble, known_user, refused, run10
-from .test_actions import PULL, actions_world, client, hello, ok, run_answer, runs_of_feature
+from .test_actions import PULL, actions_world, hello, ok, run_answer, runs_of_feature
 
 MINE = {"full_name": "Octo-Org/Hello"}
 PUSH = {
@@ -31,11 +30,11 @@ PUSH = {
 }
 PUSHED = {
     "repo": REPO,
+    "run_id": 8100,
     "own": False,
     "fork": False,
     "event": "push",
     "branch": "develop",
-    "tag": None,
     "workflow": "release.yml",
 }
 
@@ -55,63 +54,37 @@ PUSHED = {
         ({"path": ".github/workflows/ci.yml@refs/heads/develop"}, {"workflow": "ci.yml"}),
         ({"path": "dynamic/pages/pages-build-deployment"}, {"workflow": None}),
         ({"path": None}, {"workflow": None}),
+        ({"path": ".github/workflows/ci@release.yml@refs/heads/develop"}, {"workflow": "ci@release.yml"}),
     ],
 )
 def test_the_facts_of_a_run(changes: dict[str, Any], expected: dict[str, Any]) -> None:
-    assert rerun_facts.facts(REPO, {**PUSH, **changes}, own=False) == {**PUSHED, **expected}
+    assert rerun_facts.facts(REPO, 8100, {**PUSH, **changes}, own=False) == {**PUSHED, **expected}
 
 
 @pytest.mark.parametrize(
-    ("changes", "reads"),
+    ("name", "found"),
     [
-        ({}, True),
-        ({"event": None}, True),
-        ({"own": True}, False),
-        ({"fork": True}, False),
-        ({"branch": None}, False),
-        ({"event": "release"}, False),
-        ({"event": "pull_request_target"}, False),
+        ("ci.yml", "ci.yml"),
+        ("ci@release.yml", "ci@release.yml"),  # red on the old state: `ci`, which hides the word
+        ("tests@v2-deploy-prd.yaml", "tests@v2-deploy-prd.yaml"),
+        ("ci.yml@release.yml", "ci.yml@release.yml"),
+        ("@.yml", "@.yml"),
+        ("ci.yml@release", None),  # neither a workflow file nor a whole ref
+        ("ci.yml@refs/remotes/x", None),
+        ("ci.yml@", None),
+        ("sub/ci.yml", None),
+        ("ci.json", None),
+        ("ci\n.yml", None),
+        ("", None),
     ],
 )
-def test_the_refs_are_read_only_where_the_hub_needs_them(changes: dict[str, Any], reads: bool) -> None:
-    assert rerun_facts.reads_tag({**PUSHED, **changes}) is reads
-
-
 @pytest.mark.parametrize(
-    ("tags", "heads", "found"),
-    [
-        (404, 200, False),
-        (200, 200, True),
-        (200, 404, True),
-        (404, 404, None),  # the branch is gone, and no tag has its name
-        (404, 403, None),
-        (403, 200, None),
-    ],
+    "ref",
+    ["", "@refs/heads/develop", "@refs/heads/user@host/x.yml", "@refs/heads/a.yml@refs/heads/b", "@refs/tags/v@1"],
 )
-def test_a_tag_of_the_branch_s_name(tags: int, heads: int, found: bool | None) -> None:
-    codes = {"tags": tags, "heads": heads}
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        kind, name = request.url.path.removeprefix(f"/repos/{REPO}/git/ref/").split("/", 1)
-        assert name == "feature/x"
-        return httpx.Response(codes[kind], json={"message": "x"})
-
-    async def main() -> bool | None:
-        async with client(handle) as github:
-            return await actions._tag(github, REPO, "feature/x")
-
-    assert asyncio.run(main()) is found
-
-
-def test_a_failure_of_the_moment_is_no_answer_about_the_refs() -> None:
-    """It is held and checked again by the pipeline, never named as a fact."""
-
-    async def main() -> None:
-        async with client(lambda _request: httpx.Response(502, json={"message": "x"})) as github:
-            await actions._tag(github, REPO, "develop")
-
-    with pytest.raises(GitHubError):
-        asyncio.run(main())
+def test_the_whole_name_of_the_workflow_file_is_named(name: str, found: str | None, ref: str) -> None:
+    """An `@` in the file name, in the ref and in both: only a whole ref behind the ending is taken away."""
+    assert rerun_facts.workflow_file(f".github/workflows/{name}{ref}") == found
 
 
 def test_the_registration_names_the_facts_only_to_a_hub_that_takes_them() -> None:
@@ -194,7 +167,6 @@ def test_a_run_of_another_branch_runs_again_when_the_hub_lets_it(
     pushed = WorkflowRun(8100, "release", str(repo.branch("topic")), "topic", event="push", created=70)
     pushed.jobs.append(WorkflowJob(7100, "release", conclusion="failure"))
     repo.workflow_runs.append(pushed)
-    repo.refs["refs/tags/v1"] = str(repo.branch("topic"))
     tagged = WorkflowRun(8200, "release", str(repo.branch("topic")), "v1", event="push", created=80)
     repo.workflow_runs.append(tagged)
 
@@ -203,14 +175,15 @@ def test_a_run_of_another_branch_runs_again_when_the_hub_lets_it(
         hub_decides(r, None)
         done = ok(await r.run(sid, "github.rerun", {"repo": REPO, "run_id": 8100}), "github.rerun")
         assert (done["run_attempt"], done["failed_only"], pushed.run_attempt) == (2, True, 2)
-        assert named(r) == {**PUSHED, "branch": "topic", "tag": False}
+        assert named(r) == {**PUSHED, "branch": "topic"}
         hub_decides(r, "tag")
         held = await r.run(sid, "github.rerun", {"repo": REPO, "run_id": 8200})
         assert refused(held) == "rights_denied"
         assert held.answer is not None
         assert held.answer["error"]["message"] == rerun_facts.SENTENCES["tag"]
-        assert named(r) == {**PUSHED, "branch": "v1", "tag": True}
+        assert named(r) == {**PUSHED, "run_id": 8200, "branch": "v1"}
         assert tagged.run_attempt == 1
+        assert not any("/git/ref/" in line for line in r.journal())  # the hub tells a tag from a branch (E-93)
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -269,8 +242,6 @@ def test_the_hub_s_refusal_reaches_the_session_and_the_own_run_goes_on(
         assert refused(held) == "rights_denied"
         assert held.answer is not None
         assert held.answer["error"]["message"] == rerun_facts.SENTENCES["coordinated"]
-        assert named(r)["tag"] is False  # a pull request's run: no ref is read
-        assert not any("/git/ref/" in line for line in r.journal())
         assert run.run_attempt == 1
         ok(await r.run(sid, "github.create_pull_request", PULL), "github.create_pull_request")
         ok(await r.run(sid, "github.rerun", {"repo": REPO, "run_id": 9001}, key="own"), "github.rerun")
@@ -299,7 +270,7 @@ def test_a_run_of_a_deleted_fork_is_named_a_fork_s(store_dsn: str, tmp_path: Pat
         hub_decides(r, "fork")
         held = await r.run(sid, "github.rerun", {"repo": REPO, "run_id": 9001})
         assert refused(held) == "rights_denied"
-        assert (named(r)["fork"], named(r)["tag"]) == (True, None)
+        assert named(r)["fork"] is True
         assert posted == []
 
     run10(store_dsn, MockDouble(), tmp_path, body)

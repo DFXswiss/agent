@@ -33,11 +33,11 @@
   "github_identity": "01930050-0000-7000-8000-000000000050",
   "rerun_target": {
     "repo": "Octo/Repo",
+    "run_id": 5001,
     "own": true,
     "fork": false,
     "event": null,
     "branch": null,
-    "tag": null,
     "workflow": null
   }
 }

@@ -3901,6 +3901,7 @@
    "/oneOf/0/properties/review_record/properties/passes/maximum": "integer",
    "/oneOf/0/properties/release_record/properties/findings/maximum": "answer",
    "/oneOf/0/properties/release_record/properties/number/maximum": "integer",
+   "/oneOf/0/properties/rerun_target/properties/run_id/maximum": "integer",
    "/oneOf/0/properties/task_todo/properties/after/maximum": "integer",
    "/oneOf/0/properties/local_ci_record/oneOf/0/properties/number/maximum": "integer",
    "/oneOf/0/properties/local_ci_record/oneOf/0/properties/jobs/maxItems": "answer",

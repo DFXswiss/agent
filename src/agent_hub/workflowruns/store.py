@@ -1,5 +1,5 @@
-"""The requests to start or re-run a workflow (`agent_hub.workflowruns`; migration
-`20261226100904_workflow_run_request`).
+"""The requests to start or re-run a workflow (`agent_hub.workflowruns`; migrations
+`20261226100904_workflow_run_request` and `20261228190500_workflow_run_outside`).
 
 `create` checks a request on the hub's own facts and stores it `queued`, within the request and without GitHub:
 
@@ -16,7 +16,8 @@
   dispatch made, or one the hub started, runs again;
 - the slot of the branch is free (`slots.take`).
 
-In a repository the hub does not coordinate, an admin of the organization re-runs any run instead (`outside`).
+In a repository the hub does not coordinate, an admin of the organization re-runs any run instead (`outside`). Such a
+request stands in a table of its own, and `REPEATED` and `ONE` read both.
 
 The same user with the same `idempotency_key` and the same fields gets the first request back; with other fields it is
 `409 conflict` `idempotency_mismatch`. A refusal after the rights is audited `denied` in a transaction of its own, a
@@ -32,7 +33,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, NamedTuple, cast
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -56,20 +57,24 @@ SHOWN = 30
 """The newest kept runs `overview` answers; `cut` says when older ones were left out."""
 COLUMNS = (
     "id, org_id, repo, action, workflow, branch, number, head_sha, heavy, run_id, run_attempt, failed_only, actor_id,"
-    " agent_id, idempotency_key, state, reason, created_at, claimed_at, ended_at, made_run_id, lead_agent, lead_name,"
-    " outside"
+    " agent_id, idempotency_key, state, reason, created_at, claimed_at, ended_at, made_run_id, lead_agent, lead_name"
 )
+"""A request as every reader takes it is these columns and whether it is one outside the list (`outside.COLUMNS`)."""
 KEY_LOCK = "SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(%s::text, 1260))"
-REPEATED = (
-    f"SELECT {COLUMNS} FROM hub.workflow_run_request WHERE org_id = %s AND actor_id = %s AND idempotency_key = %s"
+_PLACES = ((f"{COLUMNS}, false", "hub.workflow_run_request"), (outside.COLUMNS, outside.TABLE))
+REPEATED = " UNION ALL ".join(
+    f"SELECT {columns} FROM {table} WHERE org_id = %(org)s AND actor_id = %(user)s AND idempotency_key = %(key)s"
+    for columns, table in _PLACES
 )
 INSERT = (
     "INSERT INTO hub.workflow_run_request (id, org_id, repo, action, workflow, branch, number, head_sha, heavy, run_id,"
-    " run_attempt, failed_only, actor_id, agent_id, idempotency_key, state, created_at, lead_agent, lead_name,"
-    " outside) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued', %s, %s, %s, %s)"
-    f" RETURNING {COLUMNS}"
+    " run_attempt, failed_only, actor_id, agent_id, idempotency_key, state, created_at, lead_agent, lead_name)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued', %s, %s, %s)"
+    f" RETURNING {COLUMNS}, false"
 )
-ONE = f"SELECT {COLUMNS} FROM hub.workflow_run_request WHERE id = %s AND org_id = %s"
+ONE = " UNION ALL ".join(
+    f"SELECT {columns} FROM {table} WHERE id = %(id)s AND org_id = %(org)s" for columns, table in _PLACES
+)
 KEPT = (
     "SELECT w.attempt, w.workflow_file, w.head_branch, w.head_sha, w.status, w.conclusion, w.head_repository_id,"
     " w.event <> 'workflow_dispatch' OR EXISTS (SELECT 1 FROM hub.workflow_run_request r WHERE r.made_run_id = w.id"
@@ -126,14 +131,15 @@ class Run:
 
 def _made(connection: Connection, row: tuple[Any, ...]) -> tuple[Any, ...] | None:
     """The run a request that went to GitHub made, None while the hub sees none or no longer knows its repository."""
-    org, repo, claimed = row[1], row[2], row[18]
+    org, repo = row[1], row[2]
     if row[15] not in ("sent", "unsettled"):
         return None
     if row[23]:
-        place = outside.reached(connection, org, repo)
+        # an unsettled one may have made none, so the next attempt could be somebody else's
+        place = outside.reached(connection, org, repo) if row[15] == "sent" else None
         if place is None:
             return None
-        return outside.run_of(connection, place, run_id=row[9], attempt=row[10], claimed_at=claimed)
+        return outside.run_of(connection, place, run_id=row[9], attempt=row[10])
     found = target.kept(connection, org, repo)
     if found is None:
         return None
@@ -145,7 +151,7 @@ def _made(connection: Connection, row: tuple[Any, ...]) -> tuple[Any, ...] | Non
         branch=row[5],
         run_id=row[9],
         run_attempt=row[10],
-        claimed_at=claimed,
+        claimed_at=row[18],
         made=row[20],
     )
 
@@ -305,7 +311,7 @@ def create(
     if session:
         raise HubError("mode_needs_instruction")
     connection.execute(KEY_LOCK, (f"{org}:{user}:{body.idempotency_key}",))
-    again = connection.execute(REPEATED, (org, user, body.idempotency_key)).fetchone()
+    again = connection.execute(REPEATED, {"org": org, "user": user, "key": body.idempotency_key}).fetchone()
     if again is not None:
         if not _same(again, body):
             raise HubError("conflict", detail={"reason": "idempotency_mismatch"})
@@ -314,8 +320,7 @@ def create(
     name, rerun = body.repo.lower(), body.action == catalog.RERUN
     found = target.kept(connection, org, name)
     if found is None:
-        fields = _outside(connection, user, org, name, body)
-        return _stored(connection, user, org, body, repo=name, fields=fields, now=now, holder=holder)
+        return _outside(connection, user, org, name, body, now=now)
     try:
         entry, aim, run = judge(
             connection,
@@ -332,68 +337,45 @@ def create(
         )
     except target.Refused as refusal:
         raise Refused(refusal, org=org, user=user, action=body.action) from None
-    attempt = None if run is None else run.attempt
-    fields = Fields(entry.file, aim.branch, aim.number, aim.head_sha, entry.heavy, attempt)
-    return _stored(connection, user, org, body, repo=name, fields=fields, now=now, holder=holder)
-
-
-class Fields(NamedTuple):
-    """What a permitted request is stored with beside what its body names."""
-
-    workflow: str | None
-    branch: str | None
-    number: int | None
-    head_sha: str | None
-    heavy: bool
-    attempt: int | None
-    outside: bool = False
-
-
-def _outside(connection: Connection, user: UUID, org: UUID, repo: str, body: RunRequest) -> Fields:
-    """What a re-run in a repository the hub does not coordinate is stored with (`agent_hub.workflowruns.outside`);
-    `Refused` for a start there."""
-    place = outside.repository(connection, user, org, repo)
-    if body.run_id is None:
-        raise Refused(target.Refused("start_outside"), org=org, user=user, action=body.action)
-    attempt, workflow, branch, head = outside.kept_run(connection, place, body.run_id)
-    return Fields(workflow, branch, None, head, False, attempt, outside=True)
-
-
-def _stored(
-    connection: Connection,
-    user: UUID,
-    org: UUID,
-    body: RunRequest,
-    *,
-    repo: str,
-    fields: Fields,
-    now: datetime,
-    holder: Holder | None,
-) -> dict[str, Any]:
-    """Store the permitted request `queued`, with its audit row; its answer form."""
     ident = UUID(uuid7(int(now.timestamp() * 1000)))
     values = (
         ident,
         org,
-        repo,
+        found.name,
         body.action,
-        fields.workflow,
-        fields.branch,
-        fields.number,
-        fields.head_sha,
-        fields.heavy,
-        body.run_id,
-        fields.attempt,
-        not body.all if body.action == catalog.RERUN else None,
+        entry.file,
+        aim.branch,
+        aim.number,
+        aim.head_sha,
+        entry.heavy,
+        None if run is None else run.id,
+        None if run is None else run.attempt,
+        not body.all if rerun else None,
         user,
         ACTING_AGENT.get(),
         body.idempotency_key,
         now,
         None if holder is None else holder.agent,
         None if holder is None else holder.name,
-        fields.outside,
     )
     row = cast(tuple[Any, ...], connection.execute(INSERT, values).fetchone())
+    audit(connection, org=org, user=user, event="requested", action=body.action, reason=None, request=ident, now=now)
+    return view(connection, row)
+
+
+def _outside(
+    connection: Connection, user: UUID, org: UUID, repo: str, body: RunRequest, *, now: datetime
+) -> dict[str, Any]:
+    """Store the re-run of a run in a repository the hub does not coordinate (`agent_hub.workflowruns.outside`);
+    `Refused` for a start there."""
+    place = outside.repository(connection, user, org, repo)
+    if body.run_id is None:
+        raise Refused(target.Refused("start_outside"), org=org, user=user, action=body.action)
+    attempt, workflow, branch, head = outside.kept_run(connection, place, body.run_id)
+    ident = UUID(uuid7(int(now.timestamp() * 1000)))
+    ran = (workflow, branch, head, body.run_id, attempt, not body.all)
+    values = (ident, org, repo, *ran, user, ACTING_AGENT.get(), body.idempotency_key, now)
+    row = cast(tuple[Any, ...], connection.execute(outside.INSERT, values).fetchone())
     audit(connection, org=org, user=user, event="requested", action=body.action, reason=None, request=ident, now=now)
     return view(connection, row)
 
@@ -403,7 +385,7 @@ def show(connection: Connection, user: UUID, org: UUID, request: UUID) -> dict[s
     coordinated repositories (ADR-3800) only the user who asked and an admin read: it names a repository, a branch and
     a commit no other member learns of (`outside`), so everybody else gets the answer of an unknown request."""
     member(connection, user, org)
-    row = connection.execute(ONE, (request, org)).fetchone()
+    row = connection.execute(ONE, {"id": request, "org": org}).fetchone()
     if row is None:
         raise HubError("not_found")
     actor, beyond = row[12], row[23]

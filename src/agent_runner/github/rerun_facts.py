@@ -3,14 +3,13 @@ E-76, ADR-820).
 
 Which run a session may re-run beside the runs of its own task's pull requests is the **hub's** decision
 (`agent_hub.operations.rerun`, check H4d of the registration). The hub never sees the parameters and does not read
-GitHub, so the pre-check (`actions.rerun_check`) reads the run and names its facts in the registration
-(`rerun_target`): the repository, `own`, `fork`, `event`, `branch`, `tag` and `workflow`. The runner refuses nothing by
-them.
+GitHub, so the pre-check (`actions.rerun_check`) names the facts of the run it reads anyway in the registration
+(`rerun_target`): the repository, `run_id`, `own`, `fork`, `event`, `branch` and `workflow`. Whether the branch is one
+or a tag the hub tells by the deliveries it keeps (KONZEPT E-93). The runner refuses nothing by the facts.
 
-- `facts(repo, run, own=, tag=)`: the facts of GitHub's answer `run`; a value that does not have the form of the
+- `facts(repo, run_id, run, own=)`: the facts of GitHub's answer `run`; a value that does not have the form of the
   contract is null, which the hub refuses as `unknown`.
-- `reads_tag(found)`: whether the hub needs to know if the run's branch name is also a tag's: not for the task's own
-  run, a fork's run, a release event, a run without a branch and a pull request's event, whose branch is never a tag.
+- `workflow_file(path)`: the whole file name in a run's path, also one that holds an `@`; None for any other path.
 - `field(op_type, noted, enabled=)`: `rerun_target` of the registration, only towards a hub that takes it
   (`hub_takes`, `limits.api` `HUB_API` or more).
 - `older_hub(op_type, noted, desired)`: towards an older hub, which decides nothing here, a run that is not the task's
@@ -33,9 +32,9 @@ DATA = "rerun_target"
 HUB_API = 20
 """`limits.api` of a hub that takes `rerun_target` in a registration."""
 EVENT_RE = re.compile(r"[a-z_]{1,64}")
-WORKFLOWS = ".github/workflows/"
-RELEASE_EVENTS = frozenset({"release", "deployment", "deployment_status"})
-"""The events the hub refuses whatever the refs say: no ref is read for them."""
+PATH_RE = re.compile(r"\.github/workflows/([^/\x00-\x1f]+\.ya?ml)(?:@refs/(?:heads|tags|pull)/[^\x00-\x1f]+)?")
+"""The path of a run: a file directly below `.github/workflows/`, and in some answers the ref it was read at. The name
+of the file may hold an `@` and holds no slash, so the ref begins at the one `@refs/` behind the file's ending."""
 NOT_OWN = (
     "The run does not belong to a pull request of this task: github.rerun re-runs only a run of the head repository"
     " and head branch (or head commit) of a pull request this task opened or found with github.create_pull_request."
@@ -58,8 +57,9 @@ SENTENCES = {
         " slot of each branch and the order of the runs." + WAY
     ),
     "unknown": (
-        "GitHub's answers do not tell whether the run is a release (its event, its branch, its workflow file, or"
-        " whether the branch name is a tag's), so the hub refuses it." + WAY
+        "Nothing the hub has proves that the run belongs to a branch and is no release: GitHub names no event, branch"
+        " or workflow file of it, or the hub keeps no delivery of the push that started it, or it was started by hand"
+        " or by another event a tag can start. So the hub refuses it." + WAY
     ),
 }
 """The hub's reasons of a refusal of H4d (`rerun_target: {refused}` of a rejected answer) and their sentences."""
@@ -77,35 +77,28 @@ def _text(value: object) -> str | None:
     return value if isinstance(value, str) and 0 < len(value) <= 255 else None
 
 
-def facts(repo: str, run: Mapping[str, Any], *, own: bool, tag: bool | None = None) -> dict[str, Any]:
+def workflow_file(path: object) -> str | None:
+    """The file name in the `path` of a run (`PATH_RE`), None when it cannot be told: it is never shortened, so no word
+    of a release in it is lost."""
+    found = PATH_RE.fullmatch(path) if isinstance(path, str) else None
+    return None if found is None else _text(found[1])
+
+
+def facts(repo: str, run_id: int, run: Mapping[str, Any], *, own: bool) -> dict[str, Any]:
     """`rerun_target` of the run GitHub answered (module docstring); a missing head repository (a deleted fork's is
-    `null`) counts as a fork. The path of a run may name the ref it was read at (`...yml@refs/heads/x`)."""
+    `null`) counts as a fork."""
     head = run.get("head_repository")
     name = head.get("full_name") if isinstance(head, Mapping) else None
     event = run.get("event")
-    path = run.get("path")
-    file = path.split("@", 1)[0] if isinstance(path, str) else ""
     return {
         "repo": repo,
+        "run_id": run_id,
         "own": own,
         "fork": not isinstance(name, str) or name.lower() != repo.lower(),
         "event": event if isinstance(event, str) and EVENT_RE.fullmatch(event) else None,
         "branch": _text(run.get("head_branch")),
-        "tag": tag,
-        "workflow": _text(file.removeprefix(WORKFLOWS)) if file.startswith(WORKFLOWS) else None,
+        "workflow": workflow_file(run.get("path")),
     }
-
-
-def of_pull(event: object) -> bool:
-    """The event is one of a pull request (`pull_request`, `pull_request_target`, `pull_request_review`, ...)."""
-    return isinstance(event, str) and event.startswith("pull_request")
-
-
-def reads_tag(found: Mapping[str, Any]) -> bool:
-    """Whether the pre-check reads if the branch name of the facts `found` is a tag's (module docstring)."""
-    if found["own"] or found["fork"] or found["branch"] is None:
-        return False
-    return found["event"] not in RELEASE_EVENTS and not of_pull(found["event"])
 
 
 def field(op_type: str, noted: Mapping[str, Any], *, enabled: bool) -> dict[str, Any]:

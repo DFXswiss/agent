@@ -1878,17 +1878,25 @@ The backup exports none of them: a restored hub projects its audit again.
     An open start reads `not_open` once its pull request closed, `not_the_head` once its head was pushed over (both from `core_pull`) and `expired` after one hour; the job `cistart.ended` stores that state as its end, every minute for at most 100 starts.
     Ended, never deleted (rule E-66), every update kept in `row_history`
 - Table: `workflow_run_request`
-  - Columns: `id` PK, `org_id`, `repo` text (`owner/name` in lower case, a repository the hub keeps, listed and coordinated, or with `outside` any other the organization's installation reaches), `action` (`start`, `rerun`),
-    `workflow` text NULL (the file name below `.github/workflows/`), `branch` text NULL, `number` integer NULL (the open pull request whose head branch it is), `head_sha` text NULL, `heavy` boolean,
-    `outside` boolean (a `rerun` in a repository the hub does not coordinate, ADR-3800; only then `workflow`, `branch`, `head_sha` and `run_attempt` may be NULL, where the mirror held none),
+  - Columns: `id` PK, `org_id`, `repo` text (`owner/name` in lower case, a repository the hub keeps, listed and coordinated), `action` (`start`, `rerun`), `workflow` text (the file name below `.github/workflows/`), `branch` text, `number` integer NULL (the open pull request whose head branch it is), `head_sha` text, `heavy` boolean,
     `run_id` bigint NULL, `run_attempt` integer NULL and `failed_only` boolean NULL (all three exactly for a `rerun`), `made_run_id` bigint NULL (the run GitHub's answer to a `start` named),
     `actor_id`, `agent_id` uuid NULL (the user's agent that asked), `lead_agent` uuid NULL and `lead_name` text NULL (the orchestrator that asked, as `orchestrator_lead` names a holder), `idempotency_key` text (UNIQUE with `org_id` and `actor_id`),
     `state` (`queued`, `claimed`, `sent`, `refused`, `unsettled`), `reason` text NULL (exactly when `refused` or `unsettled`), `created_at`, `claimed_at` NULL, `ended_at` NULL (exactly when ended);
     partial indexes of the queued (`created_at`, `id`), the claimed (`claimed_at`, `id`), the not refused requests of a branch (`org_id`, `repo`, `branch`, `created_at` DESC) and the runs made (`made_run_id`)
-  - Notes: a user's start or re-run of a permitted GitHub workflow by the hub (contracts/changes/WORKFLOW-RUNS.md; hub migrations `20261226100904_workflow_run_request` and `20261228190500_workflow_run_outside`, `agent_hub.workflowruns`).
+  - Notes: a user's start or re-run of a permitted GitHub workflow by the hub (contracts/changes/WORKFLOW-RUNS.md; hub migration `20261226100904_workflow_run_request`, `agent_hub.workflowruns`).
     The job `workflowruns.send` commits the claim before its call to GitHub, so a request is sent at most once; a call without a usable answer ends `unsettled` and is never sent again.
     A claim whose write sent nothing because GitHub's answer no longer decides on the repository goes back to `queued` with `claimed_at` NULL (ADR-2842).
     Of the run a start made only the ID GitHub named is written here; what became of it is read from `gh_workflow_run`.
+    Ended, never deleted (rule E-66), every update kept in `row_history`
+- Table: `workflow_run_outside`
+  - Columns: `id` PK, `org_id`, `repo` text (`owner/name` in lower case, a repository the hub does not coordinate but the organization's installation reaches),
+    `workflow` text NULL (the file name below `.github/workflows/`), `branch` text NULL and `head_sha` text NULL (each NULL where the mirror held none), `run_id` bigint,
+    `run_attempt` integer NULL (the attempt the re-run follows, as the mirror held it at the request, else at the claim), `failed_only` boolean, `actor_id`, `agent_id` uuid NULL, `idempotency_key` text (UNIQUE with `org_id` and `actor_id`),
+    `state`, `reason`, `created_at`, `claimed_at` and `ended_at` as in `workflow_run_request`; partial indexes of the queued (`created_at`, `id`) and the claimed (`claimed_at`, `id`)
+  - Notes: an admin's re-run of a workflow run in a repository the hub does not coordinate ([ADR-3800](../adr/3800-re-run-of-workflow-runs-in-every-repository.md); hub migration `20261228190500_workflow_run_outside`, `agent_hub.workflowruns.outside`).
+    The job `workflowruns.send` sends it as the requests of `workflow_run_request`.
+    Only the user who asked and the admins of the organization read it.
+    The hub code before the migration shows and sends every row of `workflow_run_request`; it never names this table, so after a rollback a request here stays hidden and unsent, and the newer code ends it `expired`.
     Ended, never deleted (rule E-66), every update kept in `row_history`
 - Table: `release_canary`
   - Columns: `task_id` PK, `release_id` UNIQUE (→ `release_request`), `org_id`, `wg_id`, `person_id` (the approving person who created the task), `state` (`waiting`, `passed`, `failed`, `ended`), `reason` text NULL (1-40 of `[a-z_]`, exactly when `failed` or `ended`),

@@ -5517,7 +5517,7 @@ Pipeline for every `request_operation`:
    `github.get_pull_request`, the default, also `checks` and `statuses` read); `github.get_checks` `checks` and `statuses` read;
    `github.get_job_logs` `actions` read, for a pull request `number` also `pull_requests` read and for a `ref` also
    `contents` read (`app.ACTIONS_HEAD`); `github.rerun` `actions` write and `pull_requests` read (the run, the task's
-   pull requests, the re-run; the refs of a run's branch name, ADR-3800, with the read token); `github.workflow_dispatch` `actions` write, `contents` read and `pull_requests` read
+   pull requests, the re-run); `github.workflow_dispatch` `actions` write, `contents` read and `pull_requests` read
    (the task's pull requests, the workflow file on the head, the comparisons with the default branch, the dispatch;
    ADR-1259); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULLS`: the outcomes,
    `pull_requests` read - the moved-target check reads nothing of GitHub on the runner since ADR-1316 P9b, the hub
@@ -5747,8 +5747,7 @@ Pipeline for every `request_operation`:
     With `number` or `ref` the head and its runs come from the hub first (`GET /v1/device/github-mirror/{owner}/{name}/actions/runs`, ADR-2032 S9e, #3054, `github.mirror`), and the jobs are then asked only for the runs the hub names `failed`.
     What the hub does not answer, and `run_id`, is read at GitHub as described above.
 - Type: `github.rerun` (ADR-552)
-  - Steps: pre-check: `GET /repos/{r}` → `GET /actions/runs/{run_id}` (finished) → the pull requests of the task (`results.task_pulls`: this device's `github.create_pull_request` operations, then the hub's registration) → `GET /pulls/{n}` until one's head repository and branch (or head commit) are the run's →
-    for another run that could be a tag's `GET /git/ref/tags/{branch}`, and on `404` `GET /git/ref/heads/{branch}`;
+  - Steps: pre-check: `GET /repos/{r}` → `GET /actions/runs/{run_id}` (finished) → the pull requests of the task (`results.task_pulls`: this device's `github.create_pull_request` operations, then the hub's registration) → `GET /pulls/{n}` until one's head repository and branch (or head commit) are the run's;
     registration: these facts as `rerun_target` (towards a hub with `limits.api` 20), on which the hub decides (H4d, rule E-76, ADR-3800): `rights_denied` with its reason, whose sentence the pipeline names; towards an older hub a run that is not the task's own is `rights_denied` on the device ·
     the run's attempt is a dedupe field · executor: `GET /actions/runs/{run_id}` again (a higher attempt: started already, success) → `POST /actions/runs/{run_id}/rerun-failed-jobs` or `…/rerun`; `403` without an access step, `409`, `422` → `rights_denied`
 - Type: `github.workflow_dispatch` (ADR-1259)

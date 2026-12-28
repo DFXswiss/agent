@@ -256,8 +256,10 @@ class Estate:
         return error(getattr(actor, "browser", actor).get(self.listed, params=params))
 
     def stored(self) -> list[tuple[Any, ...]]:
+        """The state and the reason of every request, those outside the list among them, the oldest first."""
         found: list[tuple[Any, ...]] = self.desk.rows(
-            "SELECT state, reason FROM hub.workflow_run_request ORDER BY created_at, id"
+            "SELECT state, reason FROM (SELECT id, created_at, state, reason FROM hub.workflow_run_request UNION ALL"
+            " SELECT id, created_at, state, reason FROM hub.workflow_run_outside) r ORDER BY created_at, id"
         )
         return found
 

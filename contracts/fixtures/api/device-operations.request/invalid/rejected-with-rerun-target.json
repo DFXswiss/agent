@@ -34,11 +34,11 @@
   "error_code": "rights_denied",
   "rerun_target": {
     "repo": "Octo/Repo",
+    "run_id": 5001,
     "own": false,
     "fork": false,
     "event": "push",
     "branch": "develop",
-    "tag": false,
     "workflow": "tests.yml"
   }
 }

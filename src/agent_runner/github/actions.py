@@ -42,8 +42,8 @@ conclusion, html_url, steps: [{name, conclusion}], log, excerpts: [{line, text}]
    (`head_branch`) or its head commit the run's (`head_sha`), so also an earlier run of that branch counts. A side
    without a value never matches (GitHub answers `null` for the repository of a deleted fork; two missing names are
    no match). The run's own `pull_requests` list is never trusted (GitHub leaves it empty for a fork, and anybody may
-   push a branch of that name elsewhere). For another run whose branch name could be a tag's the refs of that name
-   are read (`GET /git/ref/tags/{b}`, then `GET /git/ref/heads/{b}`, `_tag`). The pre-check data names the run's
+   push a branch of that name elsewhere). Nothing more is read for another run: whether its branch name is a tag's
+   the hub tells by the deliveries it keeps. The pre-check data names the run's
    attempt; the dedupe fields are `repo`, `run_id`, `run_attempt` and `jobs` (`failed` for `failed_only`, the
    default, else `all`; 24 h): a repeated request for the same attempt is a duplicate, the re-run of a later attempt
    a new operation.
@@ -62,7 +62,6 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from typing import Any, cast
-from urllib.parse import quote
 
 from agent_runner import bulkio
 from agent_runner.github import access, joblogs, mirror, objects, ops, reach, rerun_facts
@@ -300,29 +299,6 @@ async def _own_pull(github: GitHubClient, repo: str, run: dict[str, Any], pulls:
     return False
 
 
-async def _ref(github: GitHubClient, repo: str, kind: str, name: str) -> bool | None:
-    """Whether the ref `kind` (`tags`, `heads`) of that name exists; None when GitHub does not let the account see
-    it. Another failure is the pre-check's (`access.client`)."""
-    try:
-        await github.request("GET", f"/repos/{repo}/git/ref/{kind}/{quote(name, safe='/')}")
-    except GitHubError as error:
-        if error.kind == "not_found":
-            return False
-        if error.kind == "forbidden":
-            return None
-        raise
-    return True
-
-
-async def _tag(github: GitHubClient, repo: str, name: str) -> bool | None:
-    """Whether a tag has the name of the run's branch: GitHub names a tag's run by it as well. False only when the
-    branch exists and no tag does, None when neither is known (`rerun_facts`)."""
-    tag = await _ref(github, repo, "tags", name)
-    if tag is not False:
-        return tag
-    return False if await _ref(github, repo, "heads", name) else None
-
-
 async def rerun_check(request: PrecheckRequest) -> PrecheckResult:
     repo, run_id = str(request.params["repo"]), int(request.params["run_id"])
     session = request.session
@@ -352,11 +328,7 @@ async def rerun_check(request: PrecheckRequest) -> PrecheckResult:
                 request.context, pool, session.task_id, wg_id=session.wg_id, storage_key=storage_key, hub=True
             )
             own = await _own_pull(github, repo, run, every - local)
-        found = rerun_facts.facts(repo, run, own=own)
-        if rerun_facts.reads_tag(found):
-            found["tag"] = await _tag(github, repo, found["branch"])
-        elif rerun_facts.of_pull(found["event"]):
-            found["tag"] = False
+        found = rerun_facts.facts(repo, run_id, run, own=own)
     return PrecheckResult(dedupe={"run_attempt": attempt}, data={"run_attempt": attempt, rerun_facts.DATA: found})
 
 

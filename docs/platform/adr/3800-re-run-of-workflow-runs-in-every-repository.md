@@ -24,7 +24,8 @@ This decision covers the others.
 ### 1. The hub re-runs a run outside its list for an admin
 
 `POST /v1/orgs/{org}/workflow-run-requests` with `action` `rerun` takes a repository the hub does not coordinate, once the organization's GitHub installation reaches it (`hub.installation_reach`, `Coordination.reachable`).
-It reuses the table `hub.workflow_run_request`, its routes, its job `workflowruns.send` and its sender (`agent_hub.workflowruns.outside`); the new column `outside` marks such a request.
+It reuses the routes, the job `workflowruns.send` and the sender of the other requests (`agent_hub.workflowruns.outside`), and keeps such a request in a table of its own, `hub.workflow_run_outside`.
+The reason is section 4: a hub rolled back to the code before this decision must not show it.
 
 - Who may: an admin of the organization, the right develop, staging and main already ask for ([ADR-1259](1259-sessions-start-allowed-workflows.md)).
   The write goes out with the App, so it must give nobody a right that person does not have.
@@ -37,6 +38,8 @@ It reuses the table `hub.workflow_run_request`, its routes, its job `workflowrun
 - Who reads the request afterwards: the user who asked and the admins of the organization.
   It names a repository, a branch and a commit, so every other member gets `404 not_found`, as for an unknown ID.
 - Right before the call the hub checks again: the user's right, the reach of the installation, that the repository is still not coordinated (`repository_kept` otherwise), and, where the mirror named the attempt, that the attempt is the same (`run_changed`).
+- The request shows the attempt it made: the one right after the attempt it followed, which the mirror held at the request or by the claim.
+  When the mirror did not hold that attempt by then, the request shows none, because a later one could be somebody else's re-run.
 - `workflow-run start` outside the list stays refused, with the new reason `start_outside`.
   A session's agent stays refused as before.
 
@@ -49,30 +52,44 @@ An older run may therefore be missing; the tool says so, and a re-run takes the 
 ### 3. The session operation `github.rerun`
 
 The runs of the task's own pull requests stay as they were.
-Beside them the hub decides, from the facts the device read at GitHub (`rerun_target` of the registration, check H4d, `agent_hub.operations.rerun`), whether a session may re-run a run.
+Beside them the hub decides, from the facts of the run the device names (`rerun_target` of the registration) and from the deliveries it keeps (check H4d, `agent_hub.operations.rerun`), whether a session may re-run a run.
 The device decides nothing here ([E-76](../KONZEPT.md#e-76)).
 
 | Run that is not of the task's own pull request | Decision |
 |---|---|
 | Head in a fork, or in a repository GitHub does not name any more | refused `fork` |
 | Event `release`, `deployment` or `deployment_status` | refused `release_event` |
-| A tag has the name GitHub gives as the branch | refused `tag` |
-| Event, branch, or whether it is a tag, not known; workflow file not known, but for a push run | refused `unknown` |
+| Event or branch not known; workflow file not known, but for a push run | refused `unknown` |
 | Branch `main`, `master`, `staging`, or one whose name holds a word of the hard deny | refused `release_branch` |
 | Every event but `push`, and a workflow file whose name the hard deny holds | refused `release_workflow` |
 | Listed, coordinated repository of the task's organization | refused `coordinated` |
+| The hub's deliveries say that the run is a tag's | refused `tag` |
+| The hub's deliveries do not prove that the run is a branch's | refused `unknown` |
 | Every other run of the repository itself | passes, and GitHub judges it |
 
 A release to production stays with a person, and in a coordinated repository the hub gives the one heavy slot of each branch and the order of the runs.
 Each refusal names its reason and the way that works: `agent-platform workflow-run rerun` by an admin, or GitHub.
 The hard deny is the list of words of [ADR-1259](1259-sessions-start-allowed-workflows.md) (`deploy`, `release`, `prd`, `prod`, `production`, `publish`), also inside a longer word: a branch `production`, `prod` or `release/1.2` is a release branch.
 A push run is judged by its branch alone, so one on `develop` of a workflow whose file is named after a release passes.
-The branch of a run of any other event does not tell what it releases: of a `workflow_run`, a `schedule` or a `repository_dispatch` run GitHub names the default branch or that of the run that triggered it.
+The branch of a run of any other event does not tell what it releases: of a `workflow_run`, a `schedule` or a `repository_dispatch` run GitHub names the default branch.
 Such a run is therefore judged by its workflow file too, whichever branch GitHub names.
 A name is all the hub sees: a release whose workflow file and branch are both named neutrally is not recognized, and GitHub's own rights and environment protection hold it.
 
-GitHub names a tag as the `head_branch` of a tag's run, so the device asks for the refs of that name, only for a run that could be a tag's.
-A deleted branch is `unknown`, because nothing tells it from a deleted tag.
+The device names the whole file name of the workflow, also one that holds an `@`, and takes away only a ref behind its ending (`.yml@refs/heads/...`).
+Any other path is a workflow file not known.
+
+GitHub names a tag as the `head_branch` of a tag's run, and no field of a run tells the two apart.
+The hub tells them by what it keeps of GitHub's deliveries, as rule E-93 wants it (`agent_hub.workflowruns.origin`):
+
+- A run of `pull_request` and its kin is always a branch's.
+- A run of an event that always runs on the default branch, such as `schedule`, `workflow_run`, `repository_dispatch` or `issue_comment`, is a branch's when the mirror keeps the named branch as the repository's default one.
+- A run of `push` is a branch's when a push delivery stored around the time GitHub made the run names `refs/heads/<branch>` at the run's commit, and none in that time names `refs/tags/<branch>`.
+  The time is from 10 minutes before to 5 minutes after.
+- A run of every other event, `workflow_dispatch` among them, is never proven to be a branch's: no delivery the App's webhook sends names its ref.
+
+So a push run on `develop` of any repository whose deliveries the hub has passes, also after its branch was deleted.
+A run is `unknown` when it is older than the stored deliveries, when its push reached the hub only later, or when somebody started it by hand.
+Subscribing the App to `workflow_dispatch` would close the last gap; that is a change of the App's settings, not of this decision.
 
 The hub checks only the list of the task's own organization.
 A repository another organization has listed is therefore judged as outside the list for a task whose GitHub account may write to it: `coordinated` does not refuse its run, while every other row of the table holds.
@@ -81,7 +98,9 @@ A repository another organization has listed is therefore judged as outside the 
 
 - `limits.api` 20 says that the hub takes `rerun_target`; towards an older hub the runner re-runs only the task's own runs, as before.
 - A runner before this change names no facts and refuses every other run itself; the hub lets its registration pass.
-- The previous hub code runs on the migration: its inserts take the default of `outside`, and it ends a queued request outside the list `refused` with `rights_lost` without sending it.
+- The previous hub code runs on the migration, which changes no existing table.
+  It shows every row of `hub.workflow_run_request` to every member and sends every queued one, but it never names `hub.workflow_run_outside`: when it serves again after a rollback, a request outside the list stays hidden and unsent.
+  The newer code ends what waited longer than an hour `expired`.
 
 ## Consequences
 
@@ -95,3 +114,5 @@ A repository another organization has listed is therefore judged as outside the 
 - **Put the repository on the hub's list first** (`repo watch add`): it brings the hub's rules on a repository nobody asked to coordinate, only to repeat one run.
 - **Read the runs of the repository at GitHub on demand and keep them**: a second way to synchronize beside the mirror, against E-93; the mirror already takes the deliveries of every repository.
 - **Judge a session's re-run on the device**: refused by E-76.
+- **Read the refs of the run's branch name at GitHub**, on the device: a direct read of a fact the deliveries hold, against E-93, and it tells how the refs are now, not what started the run.
+- **A column `outside` in `hub.workflow_run_request`**: the previous hub code does not know it and shows such a request to every member after a rollback.

@@ -49,6 +49,7 @@ The same three routes serve a repository the hub does not coordinate, once the o
   The hub reads nothing at GitHub for it (KONZEPT E-93), so an older run may be missing; the re-run takes its ID all the same.
 - A stored request also ends `refused` with `repository_kept` (the hub coordinates the repository by then), `rights_lost` or `run_changed` (the mirror holds a newer attempt than at the request).
 - Every answer names the new required field `outside`; of a request with `outside` true `workflow`, `branch` and `head_sha` are null while the hub's mirror holds none of the run.
+  Its `run` is the attempt right after the one the re-run followed; it stays null when the mirror did not hold that one by the time the hub sent it, since a later attempt could be somebody else's.
   An older client ignores the field and prints an empty workflow; no older client could ask for such a request.
 
 ## Audit
@@ -59,5 +60,6 @@ The same three routes serve a repository the hub does not coordinate, once the o
 ## Storage
 
 - New table `hub.workflow_run_request` (migration `20261226100904_workflow_run_request`), its row history kept per organization, in the organization's backup; the hub deletes no row.
-- It gains the column `outside` (migration `20261228190500_workflow_run_outside`), and its columns `workflow`, `branch`, `head_sha` and `run_attempt` may be NULL of a request with `outside` true alone.
+- New table `hub.workflow_run_outside` (migration `20261228190500_workflow_run_outside`): the requests with `outside` true, kept and backed up like the others.
+  They stand apart because only who asked and the admins read them; a hub before ADR-3800 never names the table, so after a rollback it neither shows nor sends one.
 - `hub.gh_workflow_run` gains three indexes (migration `20261226100903_github_mirror_run_branch`) on the columns of `20261226095416_github_mirror_run_origin`: a branch is the repository's own only when `head_repository_id` is its ID.

@@ -794,6 +794,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "ci_start": (Kept(WG, ("id",)),),
         # a user's start or re-run of a workflow (20261226100904_workflow_run_request): ended once, never deleted
         "workflow_run_request": (Kept(ORG, ("id",)),),
+        # an admin's re-run outside the coordinated repositories (20261228190500_workflow_run_outside): likewise
+        "workflow_run_outside": (Kept(ORG, ("id",)),),
         # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, 20261218190121_merge_managers):
         # ended, never deleted
         "merge_manager": (Kept(ORG, ("id",)),),

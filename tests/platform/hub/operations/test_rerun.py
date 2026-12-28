@@ -1,12 +1,15 @@
 """U-HUB-operations (ADR-3800, rule E-76): check H4d of `POST /v1/device/operations` - the hub decides from the facts of
-the run the device names (`rerun_target`) which run beside those of the task's own pull requests a session re-runs: any
-branch of the repository itself, no fork, no release to production, and nothing in a repository the hub coordinates.
-Every refusal answers its reason, also on a repetition. The decision is at most one probe of `hub.core_repo`
-(ADR-1191)."""
+the run the device names (`rerun_target`) and the deliveries it keeps which run beside those of the task's own pull
+requests a session re-runs: any branch of the repository itself, no fork, no tag, no release to production, and nothing
+in a repository the hub coordinates. Every refusal answers its reason, also on a repetition. The decision is at most
+four statements, each by an index (ADR-1191); what proves a branch is `agent_hub.workflowruns.origin`
+(`tests/platform/hub/workflowruns/test_origin.py`)."""
 
 from __future__ import annotations
 
+import json
 import time
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -14,29 +17,82 @@ import pytest
 from agent_hub.operations import rerun
 from agent_hub.operations.device_state import API
 from agent_hub.operations.rerun import RerunFacts
-from tests.platform.hub.conftest import contracts_registry
+from agent_hub.workflowruns import origin
+from tests.platform.hub.conftest import HubDatabase, contracts_registry
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.operations.support import NO_IDENTITY, Ops
 from tests.platform.hub.operations.test_pullpage import REPO, TYPED, seed
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.quiet import quiet
 
 OUTSIDE = "Invented-Org/Not-Listed"
 BY_FILE = ("workflow_dispatch", "workflow_run", "repository_dispatch", "schedule", "pull_request")
 """Events whose run the name of its workflow file judges: every one but `push`."""
+RUN, TAGGED, BESIDE, UNSEEN = 9001, 9002, 9003, 9004
+"""Push runs: on `develop` and on `feature/x` (`BESIDE`), of the tag `v1.0.0`, and one the hub does not keep."""
+GITHUB = 4713
+HEAD = "d" * 40
 
 
 def facts(**changes: Any) -> dict[str, Any]:
     """The measured case: a push on `develop` whose workflow file is named `release.yml`."""
     found: dict[str, Any] = {
         "repo": OUTSIDE,
+        "run_id": RUN,
         "own": False,
         "fork": False,
         "event": "push",
         "branch": "develop",
-        "tag": False,
         "workflow": "release.yml",
     }
     return found | changes
+
+
+def delivered(ops: Ops) -> None:
+    """What the hub keeps of GitHub's deliveries of `OUTSIDE`, whose default branch is `develop`: the runs above and the
+    push that started each."""
+    now, name = ops.hub.clock(), OUTSIDE.lower()
+    owner = name.partition("/")[0]
+    ops.desk.execute(
+        "INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived, default_ref,"
+        " fact_digest, seq, as_of, written_at, source) VALUES (%s, %s, 70, %s, %s, false, false, false, 'develop',"
+        " sha256('a'), 1, %s, %s, 'delivery')",
+        GITHUB,
+        owner,
+        owner,
+        name,
+        now,
+        now,
+    )
+    pushed = ((RUN, "develop", "heads"), (TAGGED, "v1.0.0", "tags"), (BESIDE, "feature/x", "heads"))
+    for run, branch, kind in pushed:
+        ops.desk.execute(
+            "INSERT INTO hub.gh_workflow_run (id, owner, repository_id, head_sha, attempt, status, conclusion, event,"
+            " linked_numbers, created_at, head_branch, head_repository_id, fact_digest, as_of, written_at, source)"
+            " VALUES (%s, %s, %s, %s, 1, 'completed', 'failure', 'push', '{}', %s, %s, %s, sha256('a'), %s, %s,"
+            " 'read')",
+            run,
+            owner,
+            GITHUB,
+            HEAD,
+            now,
+            branch,
+            GITHUB,
+            now,
+            now,
+        )
+        body = json.dumps({"ref": f"refs/{kind}/{branch}", "before": "0" * 40, "after": HEAD}).encode()
+        ops.desk.execute(
+            "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, owner, repository, headers, body,"
+            " size, digest, received_at) VALUES (%s, gen_random_uuid()::text, gen_random_uuid(), 'push', %s, %s, '{}',"
+            " %s, %s, sha256('a'), %s)",
+            run,
+            owner,
+            name,
+            body,
+            len(body),
+            now - timedelta(seconds=2),
+        )
 
 
 def decide(ops: Ops, named: dict[str, Any] | None) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -58,16 +114,18 @@ def test_the_hub_takes_the_facts_from_limits_api_20() -> None:
         facts(),
         facts(workflow="deploy-prd.yml"),  # a push run is judged by its branch
         facts(workflow=None),
-        facts(branch="feature/x"),
-        *(facts(event=event, workflow="tests.yml") for event in BY_FILE),
-        facts(branch="feature/x", event="workflow_run", workflow="tests.yml"),
+        facts(branch="feature/x", run_id=BESIDE),
+        *(facts(event=event, workflow="tests.yml") for event in BY_FILE if event != "workflow_dispatch"),
+        # its pull request proves the branch, whatever the hub keeps
+        facts(event="pull_request", branch="feature/y", workflow="tests.yml", run_id=UNSEEN, repo="other/any"),
         # the task's own run passes as before, whatever it is
-        facts(own=True, fork=True, event=None, branch=None, tag=None, workflow=None),
+        facts(own=True, fork=True, event=None, branch=None, workflow=None, run_id=UNSEEN),
         facts(own=True, repo=TYPED),
     ],
 )
 def test_a_run_the_platform_does_not_hold_is_accepted(ops: Ops, named: dict[str, Any] | None) -> None:
     seed(ops)
+    delivered(ops)
     body, answer = decide(ops, named)
     assert answer == {"state": "accepted"}
     assert ops.register(body).json() == {"state": "accepted", "replayed": True}
@@ -78,10 +136,14 @@ REFUSED = [
     (facts(event="release"), "release_event"),
     (facts(event="deployment"), "release_event"),
     (facts(event="deployment_status"), "release_event"),
-    (facts(tag=True, branch="v1.0.0"), "tag"),
+    (facts(branch="v1.0.0", run_id=TAGGED), "tag"),
     (facts(event=None), "unknown"),
     (facts(branch=None), "unknown"),
-    (facts(tag=None), "unknown"),
+    (facts(run_id=UNSEEN), "unknown"),  # nothing the hub keeps tells what started it
+    (facts(run_id=BESIDE), "unknown"),  # the hub keeps it on another branch
+    (facts(repo="other/any"), "unknown"),
+    (facts(event="workflow_run", branch="v1.0.0", workflow="tests.yml"), "unknown"),  # not the default branch
+    *((facts(event=event, workflow="tests.yml"), "unknown") for event in ("workflow_dispatch", "create")),
     *((facts(event=event, workflow=None), "unknown") for event in BY_FILE),
     (facts(branch="main"), "release_branch"),
     (facts(branch="Master"), "release_branch"),
@@ -97,6 +159,7 @@ REFUSED = [
 @pytest.mark.parametrize(("named", "reason"), REFUSED)
 def test_a_run_the_platform_holds_is_rejected_with_its_reason(ops: Ops, named: dict[str, Any], reason: str) -> None:
     seed(ops)
+    delivered(ops)
     body, answer = decide(ops, named)
     refused = {"state": "rejected", "error_code": "rights_denied", "rerun_target": {"refused": reason}}
     assert answer == refused
@@ -116,17 +179,13 @@ def test_a_run_the_platform_holds_is_rejected_with_its_reason(ops: Ops, named: d
 
 
 @pytest.mark.parametrize("branch", ["develop", "feature/x", "main", "production", "v1.0.0", None])
-@pytest.mark.parametrize("tag", [True, False, None])
-def test_a_release_after_another_run_is_refused_whatever_branch_github_names(
-    ops: Ops, branch: str | None, tag: bool | None
-) -> None:
-    """GitHub names the default branch or that of the triggering run as the branch of a `workflow_run` run."""
-    named = RerunFacts.model_validate(facts(event="workflow_run", workflow="deploy-prd.yml", branch=branch, tag=tag))
+def test_a_release_after_another_run_is_refused_whatever_branch_github_names(ops: Ops, branch: str | None) -> None:
+    delivered(ops)
+    named = RerunFacts.model_validate(facts(event="workflow_run", workflow="deploy-prd.yml", branch=branch))
     with ops.hub.pool.connection() as connection:
         reason = rerun.decide(connection, rerun.TYPE, named, org=ops.desk.org)
-    assert reason in {"tag", "unknown", "release_branch", "release_workflow"}
-    if branch in ("develop", "feature/x") and tag is False:
-        assert reason == "release_workflow"
+    expected = {None: "unknown", "main": "release_branch", "production": "release_branch"}
+    assert reason == expected.get(branch, "release_workflow")
 
 
 def test_every_reason_is_one_of_the_contract() -> None:
@@ -136,16 +195,16 @@ def test_every_reason_is_one_of_the_contract() -> None:
 @pytest.mark.parametrize("case", ["uncoordinated", "unlisted", "foreign"])
 def test_only_a_coordinated_repository_of_the_organization_holds_the_run(ops: Ops, case: str) -> None:
     seed(ops, coordinated=case != "uncoordinated", listed=case != "unlisted")
-    named = RerunFacts.model_validate(facts(repo=REPO))
+    named = RerunFacts.model_validate(facts(repo=REPO, event="pull_request", workflow="tests.yml"))
     with ops.hub.pool.connection() as connection:
         org = new_id() if case == "foreign" else ops.desk.org
         assert rerun.decide(connection, rerun.TYPE, named, org=org) is None, case
 
 
-def test_a_repetition_names_no_reason_once_the_facts_would_pass(ops: Ops) -> None:
+def test_a_repetition_names_no_reason_once_the_run_would_pass(ops: Ops) -> None:
     """The stored refusal stands; the repository left the hub's list in between, so the reason is not true any more."""
     seed(ops)
-    body, answer = decide(ops, facts(repo=TYPED))
+    body, answer = decide(ops, facts(repo=TYPED, event="pull_request", workflow="tests.yml"))
     assert answer["rerun_target"] == {"refused": "coordinated"}
     ops.desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE full_name = %s", REPO)
     assert ops.register(body).json() == {"state": "rejected", "error_code": "rights_denied", "replayed": True}
@@ -157,6 +216,7 @@ def test_a_repetition_names_no_reason_once_the_facts_would_pass(ops: Ops) -> Non
         ("github.comment", facts(), "/rerun_target"),
         (rerun.TYPE, facts(event="Push!"), "/rerun_target/event"),
         (rerun.TYPE, facts(repo="no-owner"), "/rerun_target/repo"),
+        (rerun.TYPE, facts(run_id=0), "/rerun_target/run_id"),
     ],
 )
 def test_another_type_or_form_is_refused(ops: Ops, op_type: str, named: dict[str, Any], pointer: str) -> None:
@@ -176,26 +236,95 @@ def test_a_refusal_the_device_decided_names_no_facts(ops: Ops) -> None:
     assert response.json()["detail"] == {"pointers": ["/rerun_target"]}
 
 
-@pytest.mark.timing
-def test_the_one_statement_stays_below_100_ms_in_every_run(ops: Ops) -> None:
-    """ADR-1191: the probe of `hub.core_repo` with 2,000 listed repositories in the organization; every single decision
-    is timed, for a coordinated repository and for one outside the list."""
-    with ops.hub.pool.connection() as connection, connection.transaction():
+DELIVERIES, RUNS, REPOSITORIES = 60_000, 100_000, 2_000
+NEAR = 2_400
+"""The deliveries around the run: half more than arrive in 15 minutes at the measured peak."""
+
+
+def volume(ops: Ops, database: HubDatabase) -> None:
+    """The deliveries, runs and repositories of a served hub: `NEAR` deliveries in the ten minutes before the run, every
+    20th a push of the run's repository with a body of 20 kB."""
+    name = OUTSIDE.lower()
+    values = {"now": ops.hub.clock(), "org": ops.desk.org, "name": name, "owner": name.partition("/")[0]}
+    values |= {"near": NEAR, "deliveries": DELIVERIES, "runs": RUNS, "repositories": REPOSITORIES, "github": GITHUB}
+    with database.connect(database.owner_role, autocommit=True) as connection:
         connection.execute(
             "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private,"
-            " coordinated) SELECT gen_random_uuid(), %s, 'invented-org/repo-' || n, now(), 'ok', 60, false, true"
-            " FROM generate_series(1, 2000) AS n",
-            (ops.desk.org,),
+            " coordinated) SELECT gen_random_uuid(), %(org)s, 'invented-org/repo-' || n, now(), 'ok', 60, false, true"
+            " FROM generate_series(1, %(repositories)s) AS n",
+            values,
         )
-        connection.execute("ANALYZE hub.core_repo")
+        connection.execute(
+            "INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived,"
+            " default_ref, fact_digest, seq, as_of, written_at, source) SELECT 700000 + n, %(owner)s, 70, %(owner)s,"
+            " %(owner)s || '/repo-' || n, false, false, false, 'develop', sha256('a'), 1, %(now)s, %(now)s, 'delivery'"
+            " FROM generate_series(1, %(repositories)s) AS n",
+            values,
+        )
+        connection.execute(
+            "INSERT INTO hub.gh_workflow_run (id, owner, repository_id, head_sha, attempt, status, conclusion, event,"
+            " linked_numbers, created_at, head_branch, head_repository_id, fact_digest, as_of, written_at, source)"
+            " SELECT 1000000 + n, %(owner)s, %(github)s, lpad(to_hex(n), 40, '0'), 1, 'completed', 'failure', 'push',"
+            " '{}', %(now)s, 'develop', %(github)s, sha256('a'), %(now)s, %(now)s, 'read'"
+            " FROM generate_series(1, %(runs)s) AS n",
+            values,
+        )
+        connection.execute(
+            "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, owner, repository, headers, body,"
+            " size, digest, received_at) SELECT 100000 + n, 'volume-' || n, gen_random_uuid(),"
+            " CASE WHEN n %% 20 = 1 THEN 'push' ELSE 'check_run' END, %(owner)s, %(name)s, '{}', b.body,"
+            " octet_length(b.body), sha256('a'), CASE WHEN n <= %(near)s THEN %(now)s - n * interval '0.2 seconds'"
+            " ELSE %(now)s - interval '1 hour' - n * interval '1 second' END"
+            " FROM generate_series(1, %(deliveries)s) AS n, LATERAL (SELECT convert_to(CASE WHEN n %% 20 = 1 THEN"
+            ' \'{"ref":"refs/heads/branch-\' || n || \'","before":"\' || repeat(\'0\', 40) || \'","after":"\''
+            " || repeat('e', 40) || '\",\"text\":\"' || CASE WHEN n <= %(near)s THEN (SELECT"
+            " string_agg(md5((n * k)::text), '') FROM generate_series(1, 625) k) ELSE '' END"
+            " || '\"}' ELSE '{}' END, 'UTF8')) AS b (body)",
+            values,
+        )
+    quiet(database, "hub.core_repo", "hub.gh_repo", "hub.gh_workflow_run", "hub.github_delivery_raw")
+
+
+@pytest.mark.timing
+def test_every_statement_stays_below_100_ms_in_every_run(ops: Ops, migrated_db: HubDatabase) -> None:
+    """ADR-1191: the whole decision at the volume of a served hub, 100 times for a coordinated repository, a branch's
+    run, a tag's and an unknown one, every single one below 100 ms; each statement of the proof goes by an index."""
     seed(ops)
-    for repo, reason in ((REPO, "coordinated"), (OUTSIDE, None)):
-        named = RerunFacts.model_validate(facts(repo=repo))
-        times: list[float] = []
-        with ops.hub.pool.connection() as connection:
-            for _ in range(100):
-                started = time.perf_counter()
-                assert rerun.decide(connection, rerun.TYPE, named, org=ops.desk.org) == reason
-                times.append((time.perf_counter() - started) * 1000)
-        print(f"rerun.decide {repo}: max {max(times):.2f} ms of {len(times)}")
-        assert max(times) < 100, (repo, times)
+    delivered(ops)
+    volume(ops, migrated_db)
+    cases = {
+        "coordinated": facts(repo=REPO),
+        "tag": facts(branch="v1.0.0", run_id=TAGGED),
+        "unknown": facts(run_id=UNSEEN),
+        None: facts(),
+    }
+    since = ops.hub.clock()
+    values = {"repo": OUTSIDE.lower(), "owner": OUTSIDE.lower().partition("/")[0], "github": GITHUB, "run": RUN}
+    values |= {"branch": "develop", "since": since - origin.BEFORE, "until": since + origin.AFTER}
+    values |= {"look": origin.LOOK, "most": origin.MOST + 1, "head": origin.HEAD}
+    statements = {"REPOSITORY": origin.REPOSITORY, "PUSH_RUN": origin.PUSH_RUN, "PUSHES": origin.PUSHES}
+    over: dict[str, float] = {}
+    with ops.hub.pool.connection() as connection:
+        for name, sql in statements.items():
+            plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + sql, values).fetchall())
+            assert "Seq Scan" not in plan, (name, plan)
+            over[name] = _longest(lambda sql=sql: connection.execute(sql, values).fetchall())
+        for reason, named in cases.items():
+            found = RerunFacts.model_validate(named)
+
+            def decided(found: RerunFacts = found, reason: str | None = reason) -> None:
+                assert rerun.decide(connection, rerun.TYPE, found, org=ops.desk.org) == reason
+
+            over[f"decide {reason}"] = _longest(decided)
+    print("ms max", {name: round(value, 2) for name, value in over.items()})
+    assert max(over.values()) < 100, over
+
+
+def _longest(call: Any) -> float:
+    """The longest of 100 calls, in ms."""
+    times = []
+    for _ in range(100):
+        started = time.perf_counter()
+        call()
+        times.append((time.perf_counter() - started) * 1000)
+    return max(times)

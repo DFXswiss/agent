@@ -12,7 +12,12 @@ E-102): one its organization's GitHub installation reaches, listed by nobody or 
   (`start_outside`), since the reviewed list alone names what the hub starts.
 - **What is kept**: the workflow, branch, commit and attempt the mirror holds of the run, each NULL where it holds none.
   The mirror takes the deliveries of every repository the App's webhook names, also of these, so most runs are held. The
-  hub reads nothing at GitHub for a request (KONZEPT E-93).
+  hub reads nothing at GitHub for a request (KONZEPT E-93). The requests are kept in a table of their own
+  (`hub.workflow_run_outside`): only who asked and the admins read them, and the hub code before ADR-3800, which shows
+  every row of `hub.workflow_run_request` to every member, never names it.
+- **The attempt it made**: the one right after the attempt it followed (`run_of`), which the mirror held at the request
+  or by the claim (`Rerun.attempt`). Of a run whose attempt the hub did not know by then no later one is shown: it could
+  be somebody else's re-run.
 
 A stored request is judged once more at its claim and right before the write (`judged`): the right and the reach
 (`rights_lost`), and the attempt the mirror held when it was asked: `run_changed` once it holds a newer one, so a run
@@ -24,7 +29,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -33,7 +37,7 @@ import psycopg
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 
-from . import slots, target
+from . import target
 
 Connection = psycopg.Connection[Any]
 KEPT = "repository_kept"
@@ -50,11 +54,25 @@ RUN = (
     " WHERE w.id = %(run)s AND w.owner = %(owner)s AND w.repository_id = %(github)s ORDER BY w.attempt DESC LIMIT 1"
 )
 """The run as the mirror keeps it at its newest attempt, a range of the primary key."""
-AGAIN = (
+MADE = (
     "SELECT w.id, w.attempt, w.status, w.conclusion FROM hub.gh_workflow_run w WHERE w.id = %(run)s"
-    " AND w.owner = %(owner)s AND w.repository_id = %(github)s AND w.as_of >= %(since)s ORDER BY w.attempt DESC LIMIT 1"
+    " AND w.owner = %(owner)s AND w.repository_id = %(github)s AND w.attempt = %(made)s"
 )
-"""The attempt a re-run made whose own attempt the hub did not know: the newest one GitHub named since the claim."""
+"""One attempt of a run, by the primary key."""
+TABLE = "hub.workflow_run_outside"
+COLUMNS = (
+    "id, org_id, repo, 'rerun'::text, workflow, branch, NULL::integer, head_sha, false, run_id, run_attempt,"
+    " failed_only, actor_id, agent_id, idempotency_key, state, reason, created_at, claimed_at, ended_at, NULL::bigint,"
+    " NULL::uuid, NULL::text, true"
+)
+"""A row in the order and the types of `store.COLUMNS`: a re-run of no pull request, without the heavy slot and without
+a lead."""
+INSERT = (
+    f"INSERT INTO {TABLE} (id, org_id, repo, workflow, branch, head_sha, run_id, run_attempt, failed_only, actor_id,"
+    " agent_id, idempotency_key, state, created_at)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued', %s)"
+    f" RETURNING {COLUMNS}"
+)
 FILE_RE = re.compile(r"\.github/workflows/([A-Za-z0-9._-]{1,95}\.ya?ml)")
 """The path of a workflow file; a run GitHub makes itself (`dynamic/...`) has none."""
 
@@ -79,6 +97,8 @@ class Rerun:
     repo: str
     run_id: int
     failed_only: bool
+    attempt: int | None = None
+    """The attempt it follows: the newest one the mirror holds; None while it holds none."""
 
 
 def reached(connection: Connection, org: UUID, repo: str) -> Outside | None:
@@ -112,7 +132,7 @@ def kept_run(connection: Connection, found: Outside, run_id: int) -> tuple[Any, 
 
 def judged(connection: Connection, row: tuple[Any, ...], *, attempt: int | None) -> Rerun | str:
     """The order of a stored request (`store.COLUMNS`) that still applies, else the reason it does not; `attempt` is the
-    one the mirror held when it was asked."""
+    one it is known to follow, from the request or the claim."""
     org, repo, run_id, failed_only, user = row[1], row[2], row[9], row[11], row[12]
     if target.kept(connection, org, repo) is not None:
         return KEPT
@@ -123,18 +143,13 @@ def judged(connection: Connection, row: tuple[Any, ...], *, attempt: int | None)
     newest = kept_run(connection, found, run_id)[0]
     if attempt is not None and newest is not None and newest > attempt:
         return "run_changed"
-    return Rerun(org, repo, int(run_id), bool(failed_only))
+    return Rerun(org, repo, int(run_id), bool(failed_only), newest if attempt is None else attempt)
 
 
-def run_of(
-    connection: Connection, found: Outside, *, run_id: int, attempt: int | None, claimed_at: datetime
-) -> tuple[Any, ...] | None:
-    """The attempt a sent re-run made (`id`, `attempt`, `status`, `conclusion`), None while the hub sees none."""
-    values = {
-        "run": run_id,
-        "owner": found.owner,
-        "github": found.github_id,
-        "attempt": attempt,
-        "since": claimed_at - slots.SKEW,
-    }
-    return connection.execute(AGAIN if attempt is None else slots.RERUN, values).fetchone()
+def run_of(connection: Connection, found: Outside, *, run_id: int, attempt: int | None) -> tuple[Any, ...] | None:
+    """The attempt a sent re-run made (`id`, `attempt`, `status`, `conclusion`): the one right after `attempt`, which it
+    followed. None while the hub does not hold it, and always when it did not know which attempt the re-run followed."""
+    if attempt is None:
+        return None
+    values = {"run": run_id, "owner": found.owner, "github": found.github_id, "made": attempt + 1}
+    return connection.execute(MADE, values).fetchone()

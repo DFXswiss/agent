@@ -19,7 +19,8 @@ The estate is `support.Estate` with
 - `RUNS_OUTSIDE` runs of a repository the hub does not coordinate, among `REACHED` ones its installation reaches and
   the mirror names;
 - `REQUESTS` ended requests of the organization, every fourth on develop, and `RECENT` refused ones on develop within
-  the last two hours, which the slot's read must pass over.
+  the last two hours, which the slot's read must pass over;
+- `REQUESTS` ended requests outside the list, in their own table.
 
 Measured, `CALLS` calls each, by the auto-fix timing test's timer around the hub app's whole ASGI stack (`Timer`,
 `Bench`), every one below 100 ms: a start stored, a start refused `run_active` with its audit row in a transaction of
@@ -137,13 +138,19 @@ SELECT gen_random_uuid(), %(org)s, '{AGENT}', 'start', '{SUITE}', CASE WHEN n %%
 INSERT INTO hub.workflow_run_request (id, org_id, repo, action, workflow, branch, head_sha, heavy, actor_id,
   idempotency_key, state, reason, created_at, ended_at)
 SELECT gen_random_uuid(), %(org)s, '{AGENT}', 'start', '{SUITE}', 'develop', '{LEAD}', true, %(user)s, 'recent-' || n,
-  'refused', 'runs_unknown', %(now)s - n * interval '5 seconds', %(now)s FROM generate_series(1, %(recent)s) n
+  'refused', 'runs_unknown', %(now)s - n * interval '5 seconds', %(now)s FROM generate_series(1, %(recent)s) n;
+INSERT INTO hub.workflow_run_outside (id, org_id, repo, workflow, branch, head_sha, run_id, run_attempt, failed_only,
+  actor_id, idempotency_key, state, created_at, claimed_at, ended_at)
+SELECT gen_random_uuid(), %(org)s, '{OUTSIDE}', 'release.yaml', 'develop', '{LEAD}', 5000000 + n, 1, true, %(user)s,
+  'beyond-' || n, 'sent', %(now)s - interval '3 hours' - n * interval '1 minute', %(now)s - interval '3 hours',
+  %(now)s - interval '3 hours' FROM generate_series(1, %(requests)s) n
 """
 FREE = (
     "UPDATE hub.workflow_run_request SET state = 'refused', reason = 'expired', ended_at = now(), claimed_at = NULL"
     " WHERE state = 'queued'"
 )
 SEEDED = (
+    "hub.workflow_run_outside",
     "hub.gh_workflow_run",
     "hub.workflow_run_request",
     "hub.gh_sync_reason",
@@ -191,7 +198,7 @@ def prepare(
     failed = estate.run()
     again = estate.rerun(admin, 5_000_040, repo=OUTSIDE)[1]["id"]
     owner.execute(
-        "UPDATE hub.workflow_run_request SET state = 'sent', claimed_at = %s, ended_at = %s WHERE id = %s",
+        "UPDATE hub.workflow_run_outside SET state = 'sent', claimed_at = %s, ended_at = %s WHERE id = %s",
         (now, now, again),
     )
     estate.run(ident=5_000_040, attempt=2, name=OUTSIDE, ago=timedelta(0))
@@ -267,11 +274,11 @@ def slowest(route: str, count: int = 5) -> list[tuple[str, int, float]]:
     return [(item.shape.text, item.count, round(item.largest * 1000, 1)) for item in found[:count]]
 
 
-def reopened(owner: psycopg.Connection[Any], now: datetime) -> tuple[Any, Any]:
+def reopened(owner: psycopg.Connection[Any], now: datetime, table: str) -> tuple[Any, Any]:
     """A request that waits and one whose claim is older than `jobs.STUCK`: the rows the job's statements change."""
-    found = owner.execute("SELECT id FROM hub.workflow_run_request WHERE state = 'sent' LIMIT 2").fetchall()
+    found = owner.execute(f"SELECT id FROM {table} WHERE state = 'sent' LIMIT 2").fetchall()
     queued, claimed = found[0][0], found[1][0]
-    reopen = "UPDATE hub.workflow_run_request SET state = %s, claimed_at = %s, ended_at = NULL WHERE id = %s"
+    reopen = f"UPDATE {table} SET state = %s, claimed_at = %s, ended_at = NULL WHERE id = %s"
     owner.execute(reopen, ("queued", None, queued))
     owner.execute(reopen, ("claimed", now - 2 * jobs.STUCK, claimed))
     return queued, claimed
@@ -283,7 +290,8 @@ def statements(estate: Estate, owner: psycopg.Connection[Any], now: datetime) ->
     asked = {"org": estate.org, "repo": AGENT, "branch": "develop", "without": slots.NOBODY, "file": SUITE}
     files = [slots.PATH + SUITE, slots.PATH + "test.yml"]
     run = {"run": 1_000_500, "attempt": 0}
-    queued, claimed = reopened(owner, now)
+    queued, claimed = reopened(owner, now, jobs.TABLES[False])
+    waiting, taken = reopened(owner, now, jobs.TABLES[True])
     repo = repo_id(estate.checkpoints, name=AGENT)
     pull = {**of, "branch": "feature", "repo": repo, "name": AGENT, "limit": target.PULLS_MAX}
     mirrored = {**pull, "ahead": target.AHEAD, "now": now, "late": now - timedelta(seconds=ci.LAG_SECONDS)}
@@ -293,7 +301,7 @@ def statements(estate: Estate, owner: psycopg.Connection[Any], now: datetime) ->
     pushes = {"since": read[0] - target.GRACE, "look": target.LOOK, "name": AGENT, "ref": "refs/heads/feature"}
     pushes["bytes"] = target.PUSH_BYTES
     beyond = {"org": estate.org, "repo": OUTSIDE, "owner": "dfxswiss", "github": IDS[OUTSIDE], "run": 5_000_040}
-    beyond["since"] = now - timedelta(days=1)
+    settle = {"now": now, "before": now - jobs.STUCK, "limit": jobs.LIMIT, "rerun": "rerun"}
     page = {"after": jobs.FIRST[0], "last": jobs.FIRST[1], "open": now - store.OPEN_FOR, "limit": jobs.LIMIT}
     return {
         "POSITION": (ci.POSITION, None),
@@ -321,16 +329,21 @@ def statements(estate: Estate, owner: psycopg.Connection[Any], now: datetime) ->
         "NEWEST_OF_BRANCH": (store.NEWEST_OF_BRANCH, {**of, "limit": store.SHOWN + 1}),
         "REACHED": (outside.REACHED, beyond),
         "RUN outside": (outside.RUN, beyond),
-        "AGAIN outside": (outside.AGAIN, beyond),
-        "REPEATED": (store.REPEATED, (estate.org, estate.scene.admin.id, "volume-77")),
-        "ONE": (store.ONE, (queued, estate.org)),
+        "MADE outside": (outside.MADE, {**beyond, "made": 2}),
+        "REPEATED": (store.REPEATED, {"org": estate.org, "user": estate.scene.admin.id, "key": "volume-77"}),
+        "ONE": (store.ONE, {"id": queued, "org": estate.org}),
         "QUEUED": (jobs.QUEUED, {**page, "orgs": [], "repos": []}),
         "QUEUED past a waiting repository": (jobs.QUEUED, {**page, "orgs": [estate.org], "repos": [AGENT]}),
-        "HELD": (jobs.HELD, (queued,)),
+        "HELD": (jobs.HELD[False], (queued,)),
+        "HELD outside": (jobs.HELD[True], (waiting,)),
         "CLAIM": (jobs.CLAIM, (now, LEAD, queued)),
-        "RELEASE": (jobs.RELEASE, (claimed,)),
+        "CLAIM outside": (jobs.CLAIM_OUTSIDE, (now, 1, waiting)),
+        "RELEASE": (jobs.RELEASE[False], (claimed,)),
+        "RELEASE outside": (jobs.RELEASE[True], (taken,)),
         "END": (jobs.END, ("sent", None, 1_000_500, now, claimed, "claimed")),
-        "SETTLE": (jobs.SETTLE, {"now": now, "before": now - jobs.STUCK, "limit": jobs.LIMIT}),
+        "END outside": (jobs.END_OUTSIDE, ("sent", None, now, taken, "claimed")),
+        "SETTLE": (jobs.SETTLE[False], settle),
+        "SETTLE outside": (jobs.SETTLE[True], settle),
     }
 
 

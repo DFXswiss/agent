@@ -1133,10 +1133,13 @@ work_start: operations | seq:number session_id:uuid caller:uuid ticket:code cpus
   operation_id:uuid granted_at:time room_elsewhere:flag rollout_at:time vault_items:uuids
 workflow: workflows | id:uuid org_id:uuid version:number created_by:uuid created_at:time archived_at:time
   archived_by:uuid
+workflow_run_outside: corepulls | id:uuid org_id:uuid repo:code workflow:code branch:clear head_sha:code run_id:number
+  run_attempt:number failed_only:flag actor_id:uuid agent_id:uuid idempotency_key:code state:code reason:code
+  created_at:time claimed_at:time ended_at:time
 workflow_run_request: corepulls | id:uuid org_id:uuid repo:code action:code workflow:code branch:clear number:number
   head_sha:code heavy:flag run_id:number run_attempt:number failed_only:flag made_run_id:number actor_id:uuid
   agent_id:uuid lead_agent:uuid lead_name:code idempotency_key:code state:code reason:code created_at:time
-  claimed_at:time ended_at:time outside:flag
+  claimed_at:time ended_at:time
 workflow_status: workflows | id:uuid workflow_id:uuid org_id:uuid category:code position:number category_default:flag
   archived_at:time archived_by:uuid move_to:uuid archive_noted_at:time
 workflow_transition: workflows | id:uuid workflow_id:uuid org_id:uuid from_status_id:uuid to_status_id:uuid

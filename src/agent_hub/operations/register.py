@@ -181,7 +181,8 @@ registration runs in one transaction:
    repetition. The decision is one lookup per registration, reused for refusal and answer (ADR-1191).
    H4d (ADR-3800, rule E-76, `agent_hub.operations.rerun`): a `github.rerun` whose facts (`rerun_target`) name a run
    that is not of a pull request of the task is `rejected` `rights_denied` with its reason (`rerun_target:
-   {refused}`) when it is a fork's, a release's, or of a repository the hub coordinates, else it passes. An accepted
+   {refused}`) when it is a fork's, a release's, of a repository the hub coordinates, or not known to the hub as a
+   branch's, else it passes. An accepted
    `subagent.request` creates the child
    session (`agent_hub.operations.children`; its `github_identity` is the registration's, else the parent session's,
    its `triggered_by` the registration's while it names an active member of the org, else nobody -
@@ -938,17 +939,8 @@ def _replay(
         lambda facts: dispatch.matched(connection, facts, wg_id=session.wg_id, task_id=session.task_id) is not None,
     )
     body.update(dispatch.refused_field(refused))
-    body.update(
-        rerun.refused_field(
-            rerun.replayed_refusal(
-                connection,
-                request.type,
-                request.rerun_target,
-                (str(decision[0]), decision[1]),
-                org=session.org_id,
-            )
-        )
-    )
+    outcome = (str(decision[0]), decision[1])
+    body.update(rerun.replayed(connection, request.type, request.rerun_target, outcome, org=session.org_id))
     if decision[0] == "accepted":
         body.update(readying.answer(request.type, request.ready_target))
         # PR-2279: the page address as the facts give it now
@@ -2527,7 +2519,6 @@ def _register(
     dispatched = dispatch.decide(
         connection, request.type, request.dispatch_pull, wg_id=task.wg_id, task_id=task.id, switches=switches
     )
-    # H4d (ADR-3800): at most one probe of `hub.core_repo`, reused for the refusal and its reason
     rerun_refused = rerun.decide(connection, request.type, request.rerun_target, org=task.org_id)
     # ADR-2778: one read of the entry, reused for the refusal and the assignment - its target may close in between
     entry = repairs.read(connection, request.task_capture, task)
@@ -2642,8 +2633,7 @@ def _register(
         refused=(dispatched, readied, record_outcome),
         ended=ended,
     )
-    if (state, error_code) == ("rejected", rerun.CODE):
-        outcome.body.update(rerun.refused_field(rerun_refused))
+    outcome.body.update(rerun.answered(rerun_refused, (state, error_code)))
     # step 5c: which of the two refusals of the code `workvm_unavailable`, only to a device whose parser takes the field
     outcome.body.update(
         mac_registration.refused_field(mac_refused, (state, error_code), announced=MAC_REFUSAL in announced_now)

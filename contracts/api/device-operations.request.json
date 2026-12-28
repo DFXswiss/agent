@@ -829,12 +829,17 @@
         },
         "rerun_target": {
           "type": "object",
-          "description": "for a github.rerun that passed the local checks, only to a hub with limits.api >= 20 (ADR-3800, check H4d, rule E-76): the facts of the run the device read at GitHub, in plaintext because the hub never sees the parameters - own: the run belongs to a pull request of the session's task; fork: its head is in another repository; event, branch and workflow (the file below .github/workflows/) as GitHub names them, null when it does not; tag: a tag has the name of the branch, false when only a branch has it, null when the device could not tell. The hub lets the task's own runs pass, refuses a fork's run, a release (rerun_target of the answer) and in a repository it coordinates every other run; absent: the device judged the run itself",
+          "description": "for a github.rerun that passed the local checks, only to a hub with limits.api >= 20 (ADR-3800, check H4d, rule E-76): the facts of the run the device read at GitHub, in plaintext because the hub never sees the parameters - own: the run belongs to a pull request of the session's task; fork: its head is in another repository; event, branch and workflow (the file below .github/workflows/) as GitHub names them, null when it does not. The hub lets the task's own runs pass, refuses a fork's run, a release (rerun_target of the answer), in a repository it coordinates every other run, and a run of which the deliveries it keeps do not prove that it is a branch's (run_id names it there); absent: the device judged the run itself",
           "properties": {
             "repo": {
               "type": "string",
               "pattern": "^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$",
               "maxLength": 201
+            },
+            "run_id": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
             },
             "own": {
               "type": "boolean"
@@ -865,16 +870,6 @@
                 }
               ]
             },
-            "tag": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
             "workflow": {
               "anyOf": [
                 {
@@ -890,11 +885,11 @@
           },
           "required": [
             "repo",
+            "run_id",
             "own",
             "fork",
             "event",
             "branch",
-            "tag",
             "workflow"
           ],
           "additionalProperties": false

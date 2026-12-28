@@ -7,7 +7,7 @@ re-runs the run on GitHub's page."""
 
 from __future__ import annotations
 
-import shutil
+import re
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -17,12 +17,10 @@ import psycopg
 import pytest
 
 from agent_hub.db import migrate
-from agent_hub.db.migrate import load_migrations, run_migrate
 from agent_hub.dfx_app.provider import DfxAppError
-from agent_hub.workflowruns import jobs, outside
+from agent_hub.workflowruns import jobs, outside, store
 from agent_hub.workflowruns.outside import Rerun
 from agent_hub.workflowruns.sender import request_of
-from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.merging.support import hosted_client, local_client, repo_id, session_client
 
 from .support import AGENT, FORK, IDS, LEAD, OUTSIDE, Coordinating, Estate, Provider, refusal, sender
@@ -164,21 +162,65 @@ def test_the_job_sends_it_once_and_shows_the_attempt_it_made(reached: Estate, ev
     assert provider.clients == [("coordinator", "actions.runs", OUTSIDE)]
     assert reached.sweep(sender(reached, provider)) == {}
     assert reached.show(admin, made)[1]["run"] is None
+    reached.run(ident=run, attempt=3, name=OUTSIDE, ago=timedelta(0))  # somebody else's, before the own one is seen
+    assert reached.show(admin, made)[1]["run"] is None
     reached.run(ident=run, attempt=2, name=OUTSIDE, status="queued", ago=timedelta(0))
     assert reached.show(admin, made)[1]["run"] == {"id": run, "attempt": 2, "status": "queued", "conclusion": None}
     reached.reach(mirrored=False)  # the installation reaches it no longer
     assert reached.show(admin, made)[1]["run"] is None
 
 
-def test_the_attempt_of_a_run_the_hub_had_not_seen_is_the_one_named_since(reached: Estate) -> None:
+def test_a_later_attempt_of_a_run_the_hub_had_not_seen_is_never_shown_as_its_own(reached: Estate) -> None:
+    """Nothing tells which attempt the re-run followed. Red on the old state: the newest attempt named since the claim
+    was shown, also one somebody else made later."""
     admin = reached.scene.admin
     made = rerun(reached, admin, 77)[1]["id"]
     assert reached.sweep(sender(reached, Provider(201))) == {"sent": 1}
+    for attempt in (3, 4, 5):
+        reached.run(ident=77, attempt=attempt, name=OUTSIDE, ago=timedelta(0))
+        assert reached.show(admin, made)[1]["run"] is None
+
+
+def test_the_attempt_the_mirror_learns_by_the_claim_is_the_one_it_followed(reached: Estate) -> None:
+    admin = reached.scene.admin
+    made = rerun(reached, admin, 77)[1]["id"]
+    reached.run(ident=77, attempt=3, name=OUTSIDE)
+    assert reached.sweep(sender(reached, Provider(201))) == {"sent": 1}
     assert reached.show(admin, made)[1]["run"] is None
-    reached.run(ident=77, attempt=3, name=OUTSIDE)  # named before the claim: the attempt that failed
+    reached.run(ident=77, attempt=5, name=OUTSIDE, ago=timedelta(0))
     assert reached.show(admin, made)[1]["run"] is None
     reached.run(ident=77, attempt=4, name=OUTSIDE, status="in_progress", ago=timedelta(0))
     assert reached.show(admin, made)[1]["run"]["attempt"] == 4
+
+
+def test_a_rerun_without_a_usable_answer_shows_no_attempt(reached: Estate) -> None:
+    """GitHub may have made none, so the next attempt can be somebody else's."""
+    admin, run = reached.scene.admin, reached.run(name=OUTSIDE)
+    made = rerun(reached, admin, run)[1]["id"]
+    assert reached.sweep(sender(reached, Provider(502))) == {"unsettled": 1}
+    reached.run(ident=run, attempt=2, name=OUTSIDE, ago=timedelta(0))
+    assert reached.show(admin, made)[1]["run"] is None
+
+
+def test_a_claim_without_an_outcome_ends_unsettled_and_is_never_sent_again(reached: Estate) -> None:
+    rerun(reached, reached.scene.admin, 5)
+    reached.desk.execute(
+        "UPDATE hub.workflow_run_outside SET state = 'claimed', claimed_at = %s", reached.hub.clock() - 2 * jobs.STUCK
+    )
+    provider = Provider()
+    assert reached.sweep(sender(reached, provider)) == {"unsettled": 1}
+    assert (reached.stored(), provider.calls) == ([("unsettled", "no_outcome")], [])
+    assert reached.results()[-1] == ("failed", "workflow_run_request", "unsettled", "no_outcome")
+
+
+def test_the_requests_of_both_tables_go_out_in_the_order_they_were_asked(reached: Estate) -> None:
+    admin, provider = reached.scene.admin, Provider(201)
+    rerun(reached, admin, 5)
+    reached.start(admin)
+    rerun(reached, admin, 6)
+    assert reached.sweep(sender(reached, provider)) == {"sent": 3}
+    paths = [path.removeprefix("/repos/") for _method, path, _body in provider.calls]
+    assert [path.split("/actions/")[0] for path in paths] == [OUTSIDE, AGENT, OUTSIDE]
 
 
 @pytest.mark.parametrize(
@@ -286,71 +328,92 @@ def test_a_repository_the_mirror_does_not_hold_is_never_shown_as_current(estate:
     assert (body["runs"], body["current"], body["outside"]) == ([], False, True)
 
 
-# --- the table ---
+# --- the table, and the hub code before it ---
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
-NAME = "workflow_run_outside"
+OLD_COLUMNS = (
+    "id, org_id, repo, action, workflow, branch, number, head_sha, heavy, run_id, run_attempt, failed_only, actor_id,"
+    " agent_id, idempotency_key, state, reason, created_at, claimed_at, ended_at, made_run_id, lead_agent, lead_name"
+)
 OLD_INSERT = (
     "INSERT INTO hub.workflow_run_request (id, org_id, repo, action, workflow, branch, number, head_sha, heavy, run_id,"
     " run_attempt, failed_only, actor_id, agent_id, idempotency_key, state, created_at, lead_agent, lead_name)"
-    " VALUES (%(id)s, %(id)s, 'dfxswiss/agent', %(action)s, %(workflow)s, %(branch)s, NULL, %(head)s, true, %(run)s,"
-    " %(attempt)s, %(failed)s, %(id)s, NULL, 'migration-0001', 'queued', now(), NULL, NULL)"
+    " VALUES (gen_random_uuid(), %(org)s, 'dfxswiss/agent', 'start', 'test.yml', 'develop', NULL, %(head)s, true, NULL,"
+    " NULL, NULL, %(user)s, NULL, 'previous-0001', 'queued', %(now)s, NULL, NULL)"
+    f" RETURNING {OLD_COLUMNS}"
 )
-"""The statement of the hub code before this migration."""
-START: dict[str, Any] = {"action": "start", "workflow": "test.yml", "branch": "develop", "head": LEAD}
-START |= {"run": None, "attempt": None, "failed": None}
-AGAIN = {**START, "action": "rerun", "run": 5, "attempt": 1, "failed": True}
+OLD_QUEUED = (
+    "SELECT id, org_id, repo, created_at FROM hub.workflow_run_request WHERE state = 'queued'"
+    " AND (created_at, id) > (%(after)s, %(last)s) AND NOT (created_at > %(open)s AND (org_id, repo) IN"
+    " (SELECT w.org_id, w.repo FROM unnest(%(orgs)s::uuid[], %(repos)s::text[]) AS w (org_id, repo)))"
+    " ORDER BY created_at, id LIMIT %(limit)s"
+)
+OLD_SETTLE = (
+    "UPDATE hub.workflow_run_request SET state = 'unsettled', reason = 'no_outcome', ended_at = %(now)s WHERE id IN"
+    " (SELECT id FROM hub.workflow_run_request WHERE state = 'claimed' AND claimed_at < %(now)s"
+    " ORDER BY claimed_at, id LIMIT %(limit)s FOR NO KEY UPDATE SKIP LOCKED) RETURNING id, org_id, action, actor_id,"
+    " agent_id"
+)
+OLD_READS = {
+    "ONE": f"SELECT {OLD_COLUMNS} FROM hub.workflow_run_request WHERE id = %(id)s AND org_id = %(org)s",
+    "REPEATED": f"SELECT {OLD_COLUMNS} FROM hub.workflow_run_request WHERE org_id = %(org)s AND actor_id = %(user)s"
+    " AND idempotency_key = %(key)s",
+    "HELD": f"SELECT {OLD_COLUMNS} FROM hub.workflow_run_request WHERE id = %(id)s AND state = 'queued'"
+    " FOR NO KEY UPDATE SKIP LOCKED",
+    "QUEUED": OLD_QUEUED,
+    "SETTLE": OLD_SETTLE,
+    "REQUESTS": "SELECT id, state, action, workflow, run_id, run_attempt, claimed_at, made_run_id"
+    " FROM hub.workflow_run_request WHERE org_id = %(org)s AND repo = %(repo)s AND branch = %(branch)s"
+    " AND state <> 'refused'",
+}
+"""The statements with which the hub code before ADR-3800 (`agent_hub.workflowruns` of `limits.api` 19) shows, repeats,
+lists, holds, settles and counts requests."""
 
 
-def test_the_previous_hub_code_runs_on_the_new_table(hub_db: HubDatabase, tmp_path: Path) -> None:
-    """Rows of the previous schema stay as they were, and what the previous code writes meets the old demands: a row it
-    could not write before it cannot write now."""
-    previous = tmp_path / "previous"
-    previous.mkdir()
-    own = next(path.name for path in MIGRATIONS.glob("*.sql") if NAME in path.name)
-    files = [path for path in sorted(MIGRATIONS.glob("*.sql")) if path.name < own]
-    for path in files:
-        shutil.copy(path, previous / path.name)
-    assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"applied {len(files)}", 0)
-    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
-        for fields in (START, AGAIN):
-            writer.execute(OLD_INSERT, {**fields, "id": uuid4()})
-        before = writer.execute("SELECT * FROM hub.workflow_run_request ORDER BY id").fetchall()
-        assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
-        after = writer.execute("SELECT * FROM hub.workflow_run_request ORDER BY id").fetchall()
-        assert after == [(*row, False) for row in before]
-        for fields in (START, AGAIN):
-            writer.execute(OLD_INSERT, {**fields, "id": uuid4()})
-        for wrong in ("workflow", "branch", "head", "attempt"):
-            with pytest.raises(psycopg.errors.CheckViolation, match="workflow_run_request_kept"):
-                writer.execute(OLD_INSERT, {**AGAIN, wrong: None, "id": uuid4()})
-        with pytest.raises(psycopg.errors.CheckViolation, match="workflow_run_request_attempt"):
-            writer.execute(OLD_INSERT, {**START, "attempt": 1, "id": uuid4()})
-        assert writer.execute("SELECT count(*) FROM hub.workflow_run_request").fetchone() == (4,)
+@pytest.mark.parametrize("state", ["queued", "claimed", "sent"])
+def test_the_previous_hub_code_finds_no_request_outside_the_list(reached: Estate, state: str) -> None:
+    """A hub rolled back to it would show every row it finds to every member and send every queued one. Red on the old
+    state: the request stood in the table these statements read."""
+    admin = reached.scene.admin
+    run = reached.run(name=OUTSIDE)
+    made = rerun(reached, admin, run, idempotency_key="rollback-0001")[1]["id"]
+    now = reached.hub.clock()
+    ended, claimed = now if state == "sent" else None, None if state == "queued" else now - 2 * jobs.STUCK
+    reached.desk.execute(
+        "UPDATE hub.workflow_run_outside SET state = %s, claimed_at = %s, ended_at = %s", state, claimed, ended
+    )
+    values = {"id": made, "org": reached.org, "user": admin.id, "key": "rollback-0001", "repo": OUTSIDE, "now": now}
+    values |= {"branch": "develop", "after": jobs.FIRST[0], "last": jobs.FIRST[1], "open": now, "limit": jobs.LIMIT}
+    values |= {"orgs": [], "repos": [], "head": LEAD}
+    with reached.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+        for name, statement in OLD_READS.items():
+            assert connection.execute(statement, values).fetchall() == [], name
+        own = connection.execute(OLD_INSERT, values).fetchone()  # and it works on with its own table
+        assert own is not None
+        assert [row[0] for row in connection.execute(OLD_QUEUED, values).fetchall()] == [own[0]]
+    assert reached.stored() == [(state, None)]
 
 
-@pytest.mark.parametrize("change", ["number = 7", "heavy = true"])
-def test_a_request_outside_has_no_pull_request_and_no_slot(reached: Estate, change: str) -> None:
+def test_what_waited_through_a_rollback_ends_expired(reached: Estate) -> None:
     rerun(reached, reached.scene.admin, 5)
-    with pytest.raises(psycopg.errors.CheckViolation, match="workflow_run_request_outside"):
-        reached.desk.execute(f"UPDATE hub.workflow_run_request SET {change}")
-
-
-def test_the_previous_hub_code_ends_a_queued_one_and_sends_nothing(
-    reached: Estate, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """After a rollback the previous job reads a queued request without `outside` and judges it as one of a kept
-    repository, which it is not."""
-    rerun(reached, reached.scene.admin, 5)
+    reached.hub.clock.advance(store.OPEN_FOR.total_seconds())
     provider = Provider()
-
-    def previous(connection: Any, row: Any, *rest: Any) -> Any:
-        return judged(connection, (*row[:23], False), *rest)
-
-    judged = jobs._judged
-    monkeypatch.setattr(jobs, "_judged", previous)
     assert reached.sweep(sender(reached, provider)) == {"refused": 1}
-    assert (reached.stored(), provider.calls) == ([("refused", "rights_lost")], [])
+    assert (reached.stored(), provider.calls) == ([("refused", "expired")], [])
+
+
+def test_the_migration_changes_no_existing_table() -> None:
+    [path] = MIGRATIONS.glob("*_workflow_run_outside.sql")
+    code = "\n".join(line for line in path.read_text().splitlines() if not line.startswith("--"))
+    assert "ALTER" not in code
+    assert set(re.findall(r"hub\.workflow_run_\w+", code)) == {outside.TABLE}
+
+
+def test_a_request_there_names_a_run_and_a_state_that_fits(reached: Estate) -> None:
+    rerun(reached, reached.scene.admin, 5)
+    for change in ("run_id = NULL", "failed_only = NULL", "state = 'sent'", "reason = 'expired'", "run_attempt = 0"):
+        with pytest.raises(psycopg.errors.IntegrityError):
+            reached.desk.execute(f"UPDATE hub.workflow_run_outside SET {change}")
 
 
 def test_the_reach_is_the_organizations_own(reached: Estate) -> None:
