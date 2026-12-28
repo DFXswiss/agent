@@ -256,7 +256,9 @@ function spend(budget: Budget, characters = 0): void {
  *  read as if it were not there where it sets a width, and never as a growth (`classWidths`). */
 const MARK = '\u0001';
 
-/** Every text the parts may give together: each text of a part with each of the others, joined by `separator`. */
+/** Every text the parts may give together: each text of a part with each of the others, joined by `separator`. Every
+ *  part is read through `values`, which never gives nothing, and `texts`, which gives at least one text of every
+ *  value, so a part never takes the whole text with it; no parts give no text. */
 function joined(parts: readonly (readonly string[])[], separator: string, budget: Budget): string[] {
   const [first = [], ...rest] = parts;
   let done = [...first];
@@ -274,18 +276,19 @@ function joined(parts: readonly (readonly string[])[], separator: string, budget
  *  (`constantOf`), both sides of a condition, the property of an object literal or the element of an array literal it
  *  reads (`W.sm`, `W['sm']`, `W[1]`; each for another key such as `W[size]`), every text a template or a `+` may give
  *  (`texts`), and of any other form (a call, a method, `&&`, `||`, `??`) each part on its own, all parts joined by a
- *  space (the elements of `.join` of an array literal also by its separator, a comma without one) and the empty text;
- *  none for a name it cannot read (a prop, a `let`). With `classes` (a `className`) that name is a mark, and so are any
- *  property or element read and the empty result of any other form, every class of whose parts touches a mark (so an
- *  array literal glued into a class text gives its elements, and nothing where it is empty). Past `ALTERNATIVES` values
- *  it is reported. */
+ *  space (the elements of `.join` of an array literal also by its separator, a comma without one) and the empty text.
+ *  It never gives nothing: where it reads no value (a prop, a `let`, `undefined`) it gives the empty text, and with
+ *  `classes` (a `className`) a mark, so whatever is read as a part of a text always has an alternative (`joined`). With
+ *  `classes` any property or element read and the empty result of any other form are a mark too, and every class of a
+ *  part of such a form, also of the result of `.join`, touches a mark (so an array literal glued into a class text
+ *  gives its elements, and nothing where it is empty). Past `ALTERNATIVES` values it is reported. */
 function values(node: ts.Expression, budget: Budget, classes = false, depth = 0): Value[] {
   const found = valuesOf(node, budget, classes, depth);
   if (found.length > ALTERNATIVES) throw new Unjudged();
-  return classes && found.length === 0 ? [MARK] : found;
+  return found.length === 0 ? [classes ? MARK : ''] : found;
 }
 
-/** `values` before a mark stands in for what it cannot read. */
+/** `values` before the empty text or a mark stands in for what it cannot read. */
 function valuesOf(node: ts.Expression, budget: Budget, classes: boolean, depth: number): Value[] {
   spend(budget);
   const plain = unwrap(node);
@@ -328,13 +331,19 @@ function valuesOf(node: ts.Expression, budget: Budget, classes: boolean, depth: 
   const parts: ts.Node[] = [];
   if (ts.isPropertyAccessExpression(plain) || ts.isElementAccessExpression(plain)) parts.push(plain.expression);
   else ts.forEachChild(plain, (part) => void parts.push(part));
-  // in a class every class of a part as if a mark touched it: the form may glue to it or change it, so no growth in it
-  // excuses anything
-  const marked = (value: Value) => (classes ? String(value).replace(/\S+/g, `$&${MARK}`) : value);
+  // in a class every class of a part, and of the result of `.join`, as if a mark touched it: the form may glue to it or
+  // change it, so no growth in it excuses anything; its characters are charged before it is copied
+  const marked = (value: Value): Value => {
+    if (!classes) return value;
+    const text = String(value);
+    spend(budget, text.length);
+    return text.replace(/\S+/g, `$&${MARK}`);
+  };
   const found = parts.map((part) => next(part as ts.Expression).map(marked));
   const each = found.map((list) => list.flatMap((value) => texts(value, budget, depth + 1)));
   // `….join(separator)`, also `['join']` and through `!` or parentheses, of an array that is for certain one: also its
-  // elements joined by the separator, a comma without one, a mark where it is no literal
+  // elements joined by the separator, a comma without one, the empty text where it is no literal (where it is a space,
+  // the elements on their own are read above)
   const callee = ts.isCallExpression(plain) ? unwrap(plain.expression) : undefined;
   const join =
     callee !== undefined &&
@@ -342,10 +351,10 @@ function valuesOf(node: ts.Expression, budget: Budget, classes: boolean, depth: 
       (ts.isElementAccessExpression(callee) && literalText(callee.argumentExpression) === 'join'));
   const array = join ? certainly((callee as ts.AccessExpression).expression) : null;
   const [first] = ts.isCallExpression(plain) ? plain.arguments : [];
-  const separator = first === undefined ? ',' : (literalText(first) ?? MARK);
+  const separator = first === undefined ? ',' : (literalText(first) ?? '');
   const glued =
     array !== null && ts.isArrayLiteralExpression(array)
-      ? joined(items(array, null, budget, depth + 1).map(read), separator, budget)
+      ? rows(array, budget, depth + 1).flatMap((row) => joined(row.map(read), separator, budget).map(marked))
       : [];
   return either(...found, joined(each, ' ', budget), glued, [classes ? MARK : '']);
 }
@@ -361,16 +370,37 @@ function certainly(node: ts.Expression): ts.ObjectLiteralExpression | ts.ArrayLi
   return init === undefined ? null : certainly(init);
 }
 
-/** What a value gives where JavaScript makes a text of it: a number or a text itself, an array literal its elements
- *  joined by commas (each read like a value), and an array or object literal also the empty text. */
+/** What a value gives where JavaScript makes a text of it, never nothing: a number or a text itself, an array literal
+ *  the elements of each of its lists (`rows`) joined by commas (each read like a value), and an array or object literal
+ *  also the empty text. */
 function texts(value: Value, budget: Budget, depth: number): string[] {
   if (typeof value !== 'object') return [String(value)];
   if (depth >= DEPTH) throw new Unjudged();
   if (ts.isObjectLiteralExpression(value)) return [''];
-  const elements = items(value, null, budget, depth + 1).map((item) =>
-    values(item, budget, false, depth + 1).flatMap((one) => texts(one, budget, depth + 1)),
-  );
-  return [...joined(elements, ',', budget), ''];
+  const each = (item: ts.Expression) =>
+    values(item, budget, false, depth + 1).flatMap((one) => texts(one, budget, depth + 1));
+  return [...rows(value, budget, depth + 1).flatMap((row) => joined(row.map(each), ',', budget)), ''];
+}
+
+/** The lists of elements an array literal may have where all of them are taken (made a text, `.join`): the elements in
+ *  their order, and for an array spread into it each array it may be in a list of its own (`[...(c ? A : B)]`; a spread
+ *  of none adds nothing); each element is a step of the budget, and more lists than `ALTERNATIVES` are reported. */
+function rows(array: ts.ArrayLiteralExpression, budget: Budget, depth: number): ts.Expression[][] {
+  let all: ts.Expression[][] = [[]];
+  for (const item of array.elements) {
+    spend(budget);
+    // an element is added to each list in place, so that a long array is not copied element by element
+    if (!ts.isSpreadElement(item)) {
+      for (const row of all) row.push(item);
+      continue;
+    }
+    const inner = literals(item.expression, budget, depth + 1)
+      .filter(ts.isArrayLiteralExpression)
+      .flatMap((spread) => rows(spread, budget, depth + 1));
+    if (inner.length > 0) all = all.flatMap((row) => inner.map((choice) => [...row, ...choice]));
+    if (all.length > ALTERNATIVES) throw new Unjudged();
+  }
+  return all;
 }
 
 /** The object and array literals an expression may stand for (`values`), and the object literals alone. */
@@ -462,13 +492,16 @@ function attribute(element: ts.JsxOpeningLikeElement, name: string, budget: Budg
   });
 }
 
-/** The lengths in pixels the values of an expression may give (`values`, `pixels`), each with its text. */
+/** The lengths in pixels the values of an expression may give (`values`, `pixels`), each with its text without the
+ *  spaces around it: React writes a number with `px` and makes a text of anything else, so an object or array literal
+ *  gives what `texts` reads of it (`width: ['120px']` is 120 px). */
 const lengths = (node: ts.Expression, budget: Budget): { readonly text: string; readonly px: number }[] =>
-  values(node, budget).flatMap((value) => {
-    // an object or array literal is no length: `pixels` reads its text, `[object Object]` or its elements, as none
-    const px = pixels(value as number | string);
-    return px === null ? [] : [{ text: String(value), px }];
-  });
+  values(node, budget)
+    .flatMap((value) => (typeof value === 'object' ? texts(value, budget, 1) : [value]))
+    .flatMap((value) => {
+      const px = pixels(value);
+      return px === null ? [] : [{ text: String(value).trim(), px }];
+    });
 
 /** The classes that let a flex item grow into the rest of its line. */
 const GROW = /^(?:flex-1|grow|flex-grow)$/;
@@ -483,8 +516,10 @@ interface Width {
 /** The widths one class string sets, each with its class: `w-0` beside `flex-1`, `grow` or `flex-grow` of the same
  *  variant in the same string lets the element fill the rest of its line and sets none. A class touching a mark is
  *  never a growth, and sets the width of every class it may be: each mark in it either nothing or a space (each such
- *  class a step of the budget). */
+ *  class a step of the budget). The characters of the text, and of each class it may be, are charged before they are
+ *  copied. */
 function classWidths(text: string, budget: Budget): Width[] {
+  spend(budget, text.length);
   const names = text.split(/\s+/);
   const plain = (name: string) => name.slice(name.lastIndexOf(':') + 1).replace(/^!/, '');
   const variant = (name: string) => name.slice(0, name.lastIndexOf(':') + 1);
@@ -651,6 +686,16 @@ describe('every chart spans its card (ADR-3670)', () => {
     // arrays nested `depth` deep in a template, and `count` choices of two in one template
     const nestedArrays = (depth: number) =>
       `<div style={{ width: \`\${${'['.repeat(depth)}120${']'.repeat(depth)}}px\` }}><Chart id="t" /></div>`;
+    // an array made the text of a style width; `count` spreads of two empty arrays each before `120px` in a style width
+    const inText = (array: string) => `<div style={{ width: \`\${${array}}px\` }}><Chart id="t" /></div>`;
+    // `count` constants, each naming the one before, the first an element read at any index of an array with `spread`
+    const indexed = (count: number, spread: string) =>
+      [...Array(count).keys()]
+        .map((at) => (at === 0 ? 'const K1 = W[i];' : `const K${at + 1} = K${at};`))
+        .concat('const S = [40];', `const W = [${spread}];`, `<Chart id="t" height={K${count}} />`)
+        .join('\n');
+    const spreadChoices = (count: number) =>
+      `<div style={{ width: [${'...(c ? [] : []), '.repeat(count)}'120px'] }}><Chart id="t" /></div>`;
     const choices = (count: number) =>
       `<div className={\`w-32 ${[...Array(count).keys()].map((at) => `\${c${at} ? 'p-1' : 'p-2'}`).join(' ')}\`}><Chart id="t" /></div>`;
     const offenders: readonly (readonly [string, string])[] = [
@@ -826,6 +871,41 @@ describe('every chart spans its card (ADR-3670)', () => {
       ["<div className={['w', 32].join('-')}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
       ['<div className={[\'w-\', 32].join(sep)}><Chart id="t" /></div>', 'a fixed width (w-32)'],
       ["<div className={['w-0 flex-', 1, open && ' p-2'].join('')}><Chart id=\"t\" /></div>", 'a fixed width (w-0)'],
+      // the result of `.join` is marked like that of every other call: a growth in it excuses nothing
+      ["<div className={['w-', '0 flex-1'].join('')}><Chart id=\"t\" /></div>", 'a fixed width (w-0)'],
+      // a part of a text the guard cannot read is the empty text outside a class: it never takes the text with it
+      ['let x = \'\';\n<div style={{ width: `120${x}px` }}><Chart id="t" /></div>', 'a fixed width (width: 120px)'],
+      [
+        "let x = '';\n<div style={{ width: '120' + x + 'px' }}><Chart id=\"t\" /></div>",
+        'a fixed width (width: 120px)',
+      ],
+      [
+        'const G = { get s() { return \'\'; } };\n<div style={{ width: `120${G.s}px` }}><Chart id="t" /></div>',
+        'a fixed width (width: 120px)',
+      ],
+      [
+        "<div style={{ width: [120, undefined, 'px'].join('') }}><Chart id=\"t\" /></div>",
+        'a fixed width (width: 120px)',
+      ],
+      ["<div style={{ width: ['120', 'px'].join('') }}><Chart id=\"t\" /></div>", 'a fixed width (width: 120px)'],
+      ['<div style={{ width: [\'120px\'].find(Boolean) }}><Chart id="t" /></div>', 'a fixed width (width: 120px)'],
+      // an array as a style value is a text to React, and each array a spread may be gives a list of its own
+      ['<div style={{ width: [\'120px\'] as any }}><Chart id="t" /></div>', 'a fixed width (width: 120px)'],
+      [
+        '<div style={{ width: `${[...(c ? [120] : [120])]}px` }}><Chart id="t" /></div>',
+        'a fixed width (width: 120px)',
+      ],
+      ['<div style={{ width: `${[...[], 120]}px` }}><Chart id="t" /></div>', 'a fixed width (width: 120px)'],
+      ['<div style={{ width: `${[120, ...props.x]}px` }}><Chart id="t" /></div>', 'a fixed width (width: 120px)'],
+      [
+        "const W = [...['p-2', 'w-32'], 'w-full'];\n<div className={W[1]}><Chart id=\"t\" /></div>",
+        'a fixed width (w-32)',
+      ],
+      ["const W = ['p-2', ...[], 'w-32'];\n<div className={W[1]}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
+      ['const S = [40, 200];\nconst W = [...S];\n<Chart id="t" height={W[i]} />', 'height of 40 px'],
+      // a separator the guard cannot read is the empty text, and so is the empty result of a call outside a class
+      ["<div style={{ width: ['120', 'px'].join(sep) }}><Chart id=\"t\" /></div>", 'a fixed width (width: 120px)'],
+      ['<div style={{ width: `120${\' \'.trim()}px` }}><Chart id="t" /></div>', 'a fixed width (width: 120px)'],
       // a part glued into a template or a `+` that is false, not readable or no text is a mark: the class it touches
       // sets its width and is no growth
       ['<div className={`w-0 flex-1${open && \' p-2\'}`}><Chart id="t" /></div>', 'a fixed width (w-0)'],
@@ -893,6 +973,35 @@ describe('every chart spans its card (ADR-3670)', () => {
       [elements(4999), 'is given a height the guard cannot judge'],
       [nestedArrays(7), 'a fixed width (width: 120px)'],
       [nestedArrays(8), 'stands in an element with a width the guard cannot judge'],
+      // the depth of an element, of a spread and of a spread in a spread of an array made a text, each inside and past
+      [`const X = 120;\n${inText(`${'['.repeat(6)}X${']'.repeat(6)}`)}`, 'a fixed width (width: 120px)'],
+      [`const X = 120;\n${inText(`${'['.repeat(7)}X${']'.repeat(7)}`)}`, 'with a width the guard cannot judge'],
+      [`const S = [120];\n${inText(`${'['.repeat(5)}...S${']'.repeat(5)}`)}`, 'a fixed width (width: 120px)'],
+      [`const S = [120];\n${inText(`${'['.repeat(6)}...S${']'.repeat(6)}`)}`, 'with a width the guard cannot judge'],
+      [`const S = [120];\n${inText(`${'['.repeat(4)}...[...S]${']'.repeat(4)}`)}`, 'a fixed width (width: 120px)'],
+      [
+        `const S = [120];\n${inText(`${'['.repeat(5)}...[...S]${']'.repeat(5)}`)}`,
+        'with a width the guard cannot judge',
+      ],
+      // an array read at an index behind constants, with a spread and a spread in a spread at the depth, an array in a
+      // part of a call made a text, and objects spread into each other eight deep, each inside and past
+      [indexed(5, '...S'), 'height of 40 px'],
+      [indexed(6, '...S'), 'is given a height the guard cannot judge'],
+      [indexed(4, '...[...S]'), 'height of 40 px'],
+      [indexed(5, '...[...S]'), 'is given a height the guard cannot judge'],
+      [inText(`pick(${'['.repeat(6)}120${']'.repeat(6)})`), 'a fixed width (width: 120px)'],
+      [inText(`pick(${'['.repeat(7)}120${']'.repeat(7)})`), 'with a width the guard cannot judge'],
+      [spreads(8, 1), 'is given a height the guard cannot judge'],
+      // 64 lists of the spreads of an array and 128, and an array as a style value nested seven deep and eight
+      [spreadChoices(6), 'a fixed width (width: 120px)'],
+      [spreadChoices(7), 'with a width the guard cannot judge'],
+      [`<div style={{ width: ${'['.repeat(7)}'120px'${']'.repeat(7)} }}><Chart id="t" /></div>`, 'width: 120px'],
+      [`<div style={{ width: ${'['.repeat(8)}'120px'${']'.repeat(8)} }}><Chart id="t" /></div>`, 'cannot judge'],
+      // the characters of a text are charged before it is copied: a class of a call marked, a class text split, and
+      // each element of an array made a text, also a spread of an empty array
+      [`<div className={cn('${'x'.repeat(135_000)}')}><Chart id="t" /></div>`, 'with a width the guard cannot judge'],
+      [`<div className="${'x'.repeat(600_000)}"><Chart id="t" /></div>`, 'with a width the guard cannot judge'],
+      [`const E = [];\n${inText(`[${'...E, '.repeat(4000)}]`)}`, 'with a width the guard cannot judge'],
       // object literals spread ten deep into each other are bounded by the steps alone, and read
       [`<Chart id="t" {...${'{ ...'.repeat(10)}{ height: 40 }${' }'.repeat(10)}} />`, 'height of 40 px'],
       // a condition between two objects spread into the chart or given as its style, and quoted keys
@@ -970,6 +1079,10 @@ describe('every chart spans its card (ADR-3670)', () => {
       "<div className={['w', 32].concat('-')}><Chart id=\"t\" /></div>",
       "<div className={['w', 32]['concat']('-')}><Chart id=\"t\" /></div>",
       '<div style={{ width: `${[1, 20]}px` }}><Chart id="t" /></div>',
+      "<div style={{ width: ['120px', ''].join() }}><Chart id=\"t\" /></div>",
+      // a wide maximum width in a style, and objects spread into each other seven deep
+      '<div style={{ maxWidth: 320 }}><LineChart title="t" series={[]} xLabels={[]} /></div>',
+      spreads(7, 1),
       // a name declared by a parameter, a catch, a loop or a pattern (also with a hole) is no constant: left to the review
       'try {\n  f();\n} catch (H) {\n  g(<Chart id="t" height={H} />);\n}\nconst H = 40;',
       'for (const H of [1]) g(<Chart id="t" height={H} />);\nconst H = 40;',
