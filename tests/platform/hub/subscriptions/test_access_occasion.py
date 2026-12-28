@@ -187,8 +187,8 @@ def test_a_renewal_of_the_stored_login_by_its_device_is_the_same_account(
 
 def test_both_routes_that_store_the_second_login_end_the_block_of_its_own_key(desk: Desk) -> None:
     """A stored login of the second program ends the open block of its family's key, with the decision right after the
-    answer (`agent_hub.models.pending`): the owner's write and the device's one that answers `program.login` alike.
-    The block of the first program's key holds."""
+    answer (`agent_hub.models.pending`): the owner's first one, the device's one that answers `program.login` and the
+    owner's one that replaces it alike. The block of the first program's key holds."""
     writer, device = desk.scene.writer, desk.scene.device
     key, first_program = limits.own_key(writer.id, "openai"), limits.own_key(writer.id)
     program_device(desk, device)
@@ -203,6 +203,12 @@ def test_both_routes_that_store_the_second_login_end_the_block_of_its_own_key(de
         writer, "openai_subscription", author=device, version=2, record_id=first["header"]["id"], body=PROGRAM_LOGIN
     )
     assert _own_device_put(desk.client(device), writer, newer, 1, request_id).status_code == 200
+    assert (_blocks_open(desk, key), _blocks_open(desk, first_program)) == (0, 1)
+    _block(desk, key)
+    replaced = desk.record(
+        writer, "openai_subscription", version=3, record_id=first["header"]["id"], body=PROGRAM_LOGIN
+    )
+    assert desk.put(writer, replaced, 2).json() == {"version": 3}
     assert (_blocks_open(desk, key), _blocks_open(desk, first_program)) == (0, 1)
     assert _open(desk) == 0
 
