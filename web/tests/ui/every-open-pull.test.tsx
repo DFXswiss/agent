@@ -7,7 +7,7 @@
 // workgroup's linked list keeps its actions below. With the switch `pulls_age_filter` the lists take the age of
 // the filter at the top (ADR-1516 section 11) and show no age control of their own.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EVERY_KEYS, queryOf, STATE_TONE, WORK_TONE } from '../../src/ui/screens/open-pulls/EveryOpenPull';
 import { routes as entryRoutes } from '../../src/ui/screens/open-pulls/routes';
 import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
@@ -265,7 +265,17 @@ describe('every open pull request on the one page', () => {
     expect(within(idle).getByTestId('pulls.every.work.kind')).toHaveAttribute('data-tone', 'bad');
     expect(within(idle).queryByTestId('pulls.every.work.by')).toBeNull();
     expect(within(idle).getByTestId('pulls.every.work.until')).toHaveTextContent('The hub acts again at the latest');
-    expect(within(unknown).getByTestId('pulls.every.work.step')).toHaveTextContent('does not know: fork_head');
+    // a word this page has no text for stands behind a copy control only, as the ID of who has the step does
+    expect(within(unknown).getByTestId('pulls.every.work.step')).toHaveTextContent(/^A step this page does not know$/);
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    fireEvent.click(within(unknown).getByRole('button', { name: 'Copy the code of the step' }));
+    fireEvent.click(within(runs).getByRole('button', { name: 'Copy the ID of A review' }));
+    await waitFor(() => expect(writeText.mock.calls).toEqual([['fork_head'], [TASK]]));
+    expect(await within(unknown).findByText('Code copied')).toBeInTheDocument();
+    expect(feature).not.toHaveTextContent('fork_head');
+    expect(feature).not.toHaveTextContent(TASK);
+    for (const none of [owner, idle, hidden]) expect(within(none).queryByRole('button')).toBeNull();
     expect(within(hidden).getByTestId('pulls.every.work.kind')).toHaveTextContent('Work of another workgroup');
     expect(within(hidden).queryByTestId('pulls.every.work.step')).toBeNull();
     const unanswered = within(feature).getAllByTestId('pulls.every.row')[works.length - 1]!;
@@ -287,6 +297,9 @@ describe('every open pull request on the one page', () => {
     for (const texts of [en.default, de.default] as Record<string, string>[]) {
       expect(keys.filter((key) => !texts[key])).toEqual([]);
     }
+    // one German word for one thing (ADR-796, C10): a session is a "Session"
+    const german = de.default as Record<string, string>;
+    expect(keys.filter((key) => german[key]?.includes('Sitzung'))).toEqual([]);
     expect(Object.keys(WORK_TONE)).toEqual([...WORK_KINDS]);
   });
 

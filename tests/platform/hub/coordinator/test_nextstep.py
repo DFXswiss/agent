@@ -173,6 +173,11 @@ def test_a_job_is_ordered_until_its_session_takes_it() -> None:
     assert shown(found) == ("ordered", "review_1", "session", *times(at, ago(minutes=4) + bound))
     before = derive(Pull(HEAD), delivered, None, NOW, given=session(began=ago(minutes=9)))
     assert before.kind == "ordered"
+    # the kept state has milliseconds, so a turn of the same millisecond is none after the delivery (`store._running`);
+    # red before: the microseconds of the transition ended the order
+    for later, kind in ((456, "ordered"), (1000, "idle")):
+        began = session(began=ago(minutes=4) + timedelta(microseconds=later))
+        assert derive(Pull(HEAD), delivered, None, NOW, given=began).kind == kind
 
 
 def test_a_job_that_waits_for_the_end_of_a_turn_says_so() -> None:
