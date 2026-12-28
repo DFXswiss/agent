@@ -754,16 +754,16 @@ describe('every chart spans its card (ADR-3670)', () => {
       ["<div className={cn({ 'w-': grow, p: open }) + '32'}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
       ["<div className={`pre-${ext('p-2', 'w-32')}`}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
       ["<div className={['w', 32].join('-')}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
-      ["<div className={['w-', 32].join(sep)}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
+      ['<div className={[\'w-\', 32].join(sep)}><Chart id="t" /></div>', 'a fixed width (w-32)'],
       ["<div className={['w-0 flex-', 1, open && ' p-2'].join('')}><Chart id=\"t\" /></div>", 'a fixed width (w-0)'],
       // a part glued into a template or a `+` that is false, not readable or no text is a mark: the class it touches
       // sets its width and is no growth
-      ["<div className={`w-0 flex-1${open && ' p-2'}`}><Chart id=\"t\" /></div>", 'a fixed width (w-0)'],
-      ["<div className={`w-0 flex-1${x}`}><Chart id=\"t\" /></div>", 'a fixed width (w-0)'],
-      ["<div className={`w-0 flex-1${{}}`}><Chart id=\"t\" /></div>", 'a fixed width (w-0)'],
-      ["<div className={`w-32${size}`}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
+      ['<div className={`w-0 flex-1${open && \' p-2\'}`}><Chart id="t" /></div>', 'a fixed width (w-0)'],
+      ['<div className={`w-0 flex-1${x}`}><Chart id="t" /></div>', 'a fixed width (w-0)'],
+      ['<div className={`w-0 flex-1${{}}`}><Chart id="t" /></div>', 'a fixed width (w-0)'],
+      ['<div className={`w-32${size}`}><Chart id="t" /></div>', 'a fixed width (w-32)'],
       [
-        "const W = { ...(wide ? { lg: ' p-2' } : {}) };\n<div className={`w-0 flex-1${W.lg}`}><Chart id=\"t\" /></div>",
+        'const W = { ...(wide ? { lg: \' p-2\' } : {}) };\n<div className={`w-0 flex-1${W.lg}`}><Chart id="t" /></div>',
         'a fixed width (w-0)',
       ],
       // a thousand elements joined by a separator of 600,000 characters: the length of a text is charged before it is
@@ -842,7 +842,7 @@ describe('every chart spans its card (ADR-3670)', () => {
       '<LineChart title="t" series={[]} xLabels={[]} height={compact ? 180 : 220} />',
       "<div className={grow ? 'w-0 flex-1' : 'w-full'}><Chart id=\"t\" {...props} /></div>",
       // an empty text leaves no mark; `.join` keeps its separator, a comma without one, also beside an empty element
-      "<div className={`w-0 flex-1${''}`}><Chart id=\"t\" /></div>",
+      '<div className={`w-0 flex-1${\'\'}`}><Chart id="t" /></div>',
       "<div className={`w-0 flex-1${open ? ' p-2' : ''}`}><Chart id=\"t\" /></div>",
       "<div className={['w-', '32'].join()}><Chart id=\"t\" /></div>",
       "<div className={['w', '', '32'].join('-')}><Chart id=\"t\" /></div>",
