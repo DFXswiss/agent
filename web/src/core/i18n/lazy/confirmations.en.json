@@ -26,6 +26,7 @@
   "step.orchestrator-handover": "Hand a session's orchestrator your identity",
   "step.org-trust": "Confirm an organization",
   "step.org-admin": "Make someone an admin of an organization",
+  "step.person-act": "Act on GitHub with your account",
   "field.account": "Account",
   "field.allow": "Allow the held message",
   "field.confirm": "You confirm each one",

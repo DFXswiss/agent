@@ -288,6 +288,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.github_entries",  # ADR-2895
         "read.org.pull_notes",  # ADR-2925
         "read.org.person_acts",  # ADR-3726
+        "read.org.person_act",  # ADR-3819
         "read.org.release_reviews",  # the review buttons of a release (`agent_hub.release.review_page`)
         "task.due",
         "read.org.topic.timeline",

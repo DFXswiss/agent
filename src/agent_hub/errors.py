@@ -135,6 +135,7 @@ DETAIL_KEYS = frozenset(
         "checks",
         "conditions",
         "open_conditions",
+        "allowed_methods",
         "readers",
         "status",
         "reasons",

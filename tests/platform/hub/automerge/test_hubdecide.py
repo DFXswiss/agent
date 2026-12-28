@@ -542,13 +542,14 @@ def analyzed(admin: psycopg.Connection[Any]) -> None:
 
 
 def plan(admin: psycopg.Connection[Any], statement: str, now: datetime) -> list[str]:
-    """The lines of the plan of one statement of the pull requests to decide, as a sweep asks it."""
+    """The lines of the plan of one statement of the pull requests to decide, as a sweep that leaves none alone asks
+    it."""
     values = {
         "fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S),
-        "limit": hubdecide.SCAN_LIMIT,
         "tried_repos": [],
         "tried_numbers": [],
         "tried_builts": [],
+        "limit": hubdecide.SCAN_LIMIT,
     }
     return [line for (line,) in admin.execute("EXPLAIN " + statement.replace("{pulls}", ""), values).fetchall()]
 

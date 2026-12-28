@@ -2,8 +2,11 @@
 
 - **Named** (`name`, `PUT /v1/me/github-account`): the person's client names the account of the person's own record,
   which the hub cannot open. A name proves nothing: it decides what the page offers. The central executor, which opens
-  the record, **confirms** it before every write (`confirm`); another account than the named one takes its place, so
-  the right is always judged for the account that writes.
+  the record, names it before every write (`confirm`); another account than the named one takes its place, so the right
+  is always judged for the account that writes.
+- **Proven** (`prove`, `POST /v1/device/requests/{id}/github-account`): the person writes their record themselves, so
+  the number in it proves nothing either. The central executor asks GitHub whose token it opened (`GET /user`) and names
+  that account. Only while the person's account is that one it counts as `confirmed`; another name ends it.
 - **Read in the background** (`run_pass`, the job `personacts.rights`): the collaborators of each coordinated repository
   of the App's organization in which a member named an account, and the role GitHub gives each named one; an account
   GitHub does not list has none (`none`). A failed read leaves the rights to age out. A pass takes the repositories
@@ -35,23 +38,35 @@ MAX_AGE = timedelta(minutes=15)
 PAGES = 10
 REPOS_PER_PASS = 50
 UNNAMED, UNREAD, MISSING = "account_unknown", "right_unread", "right_missing"
+UNCONFIRMED = "account_unconfirmed"
+UNPROVEN = frozenset({UNNAMED, UNCONFIRMED})
 """Why no right is known or enough."""
 AUTHOR, CONFIRMED = ":author", ":confirmed"
 """The marks of a kind of person beside the role (`Right.kind`)."""
 _NAME = (
     "INSERT INTO hub.github_account (user_id, account_id, named_at) VALUES (%(user)s, %(account)s, %(now)s)"
     " ON CONFLICT (user_id) DO UPDATE SET account_id = EXCLUDED.account_id, named_at = EXCLUDED.named_at,"
-    " confirmed_at = NULL WHERE hub.github_account.account_id <> EXCLUDED.account_id RETURNING account_id"
+    " confirmed_at = NULL, proven_account = NULL WHERE hub.github_account.account_id <> EXCLUDED.account_id"
+    " RETURNING account_id"
 )
 _CONFIRM = (
     "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at) VALUES (%(user)s, %(account)s,"
     " %(now)s, %(now)s) ON CONFLICT (user_id) DO UPDATE SET account_id = EXCLUDED.account_id, named_at ="
     " CASE WHEN hub.github_account.account_id = EXCLUDED.account_id THEN hub.github_account.named_at"
-    " ELSE EXCLUDED.named_at END, confirmed_at = EXCLUDED.confirmed_at"
+    " ELSE EXCLUDED.named_at END, confirmed_at = EXCLUDED.confirmed_at, proven_account ="
+    " CASE WHEN hub.github_account.account_id = EXCLUDED.account_id THEN hub.github_account.proven_account END"
+)
+_PROVE = (
+    "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at, proven_account) VALUES (%(user)s,"
+    " %(account)s, %(now)s, %(now)s, %(account)s) ON CONFLICT (user_id) DO UPDATE SET account_id ="
+    " EXCLUDED.account_id, named_at = CASE WHEN hub.github_account.account_id = EXCLUDED.account_id THEN"
+    " hub.github_account.named_at ELSE EXCLUDED.named_at END, confirmed_at = EXCLUDED.confirmed_at,"
+    " proven_account = EXCLUDED.proven_account"
 )
 _OF = (
-    "SELECT a.account_id, a.confirmed_at IS NOT NULL, g.role, g.read_at FROM hub.github_account a"
-    " LEFT JOIN hub.github_right g ON g.account_id = a.account_id AND g.repo_id = (SELECT r.id FROM hub.core_repo r"
+    "SELECT a.account_id, a.proven_account IS NOT DISTINCT FROM a.account_id, g.role, g.read_at"
+    " FROM hub.github_account a LEFT JOIN hub.github_right g ON g.account_id = a.account_id"
+    " AND g.repo_id = (SELECT r.id FROM hub.core_repo r"
     " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated)"
     " WHERE a.user_id = %(user)s"
 )
@@ -110,6 +125,11 @@ def name(connection: Connection, user: UUID, account: int, now: datetime) -> boo
 def confirm(connection: Connection, user: UUID, account: int, now: datetime) -> None:
     """The central executor opened the person's record and found `account` in it."""
     connection.execute(_CONFIRM, {"user": user, "account": account, "now": now})
+
+
+def prove(connection: Connection, user: UUID, account: int, now: datetime) -> None:
+    """GitHub named `account` for the token of the person's own record, which the central executor opened."""
+    connection.execute(_PROVE, {"user": user, "account": account, "now": now})
 
 
 def of(connection: Connection, user: UUID, org: UUID, repo: str, now: datetime) -> Right:
