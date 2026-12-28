@@ -14,7 +14,11 @@ volume by `test_review_child_refusal_timing.py`, a file of its own so each stays
 (`scripts/affected_tests.py`, `TIMING_SECONDS`).
 
 The \"before\" figures of ADR-1191 section 6 are taken by this same file on the base branch's source with
-`AGENT_HUB_E87_BEFORE=1`: there only the calls the base has run (`AFTER_ONLY` marks the others). CI never sets it."""
+`AGENT_HUB_E87_BEFORE=1`: there only the calls the base has run (`AFTER_ONLY` marks the others). CI never sets it.
+
+The bound is judged only by a measuring run (ADR-3753). That the outside check of a log query looks its rows up by key
+(`_keyed_lookups`) is judged in every test run as well, over fewer rows
+(`test_the_outside_check_of_a_log_query_scans_no_session_and_no_combination`)."""
 
 from __future__ import annotations
 
@@ -45,11 +49,17 @@ from tests.platform.hub.images.occupancy_switch import Switched
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_pinned import CLAUDE_LOGIN, _desk, _obeying, _pooled
 from tests.platform.hub.models.test_program_limits import _pinned, _record
-from tests.platform.hub.models.test_program_limits_timing import SEEDED, _estate, _plan
+from tests.platform.hub.models.test_program_limits_timing import (
+    _COMBINATIONS,
+    _SESSION,
+    _TASK,
+    SEEDED,
+    _estate,
+    _plan,
+    clone,
+)
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.quiet import quiet
-
-pytestmark = pytest.mark.timing
 
 BEFORE = os.environ.get("AGENT_HUB_E87_BEFORE") == "1"
 HUB_LINE = re.compile(
@@ -179,6 +189,26 @@ def _keyed_lookups(connection: Any, task: str) -> None:
     assert scanned == [], scanned
 
 
+def test_the_outside_check_of_a_log_query_scans_no_session_and_no_combination(
+    keys: Keys, owner: psycopg.Connection[Any]
+) -> None:
+    """`_keyed_lookups` in every test run, for a task pinned to the second program beside 1,000 other pinned tasks,
+    20,000 sessions and 2,000 review children of their own combination."""
+    _record(keys, "subscription")
+    session = _pinned(keys, "subscription")
+    [(task,)] = keys.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)
+    tasks = 1_000
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        clone(connection, "task", task, tasks, _TASK)
+        connection.execute(_COMBINATIONS, {"now": keys.hub.clock()})
+        clone(connection, "session", session, 20_000, _SESSION, live=200, owners=1_000, tasks=tasks)
+        connection.execute(_CHILDREN, {"count": 2_000})
+    owner.execute("ANALYZE hub.session, hub.task_combination, hub.session_combination")
+    with keys.hub.pool.connection() as connection:
+        _keyed_lookups(connection, task)
+
+
+@pytest.mark.timing
 @pytest.mark.usefixtures("estate")
 def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
     keys: Keys,
