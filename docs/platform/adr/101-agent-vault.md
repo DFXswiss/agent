@@ -376,7 +376,8 @@ on, no host key or alias names in public repositories.
   plainly:** that device's runner process holds the private key in memory while the job runs, as it holds every other
   credential of that device; the VM's root - the session - can use the agent (have it sign) while the job runs, but
   never read the key.
-  With a work VM the hub placed on another device (ML-18 of [runner-host-inventory.md](../runner-host-inventory.md), behind the switch `work_vm_anywhere`), a key is forwarded only when that device is an own device of the session's organization; for a platform device, or one that is not proven an own one, the call is refused `forbidden` before a key is opened (`WorkVms.credentials_allowed`, section S1c).
+  With a work VM the hub placed on another device (ML-18 of [runner-host-inventory.md](../runner-host-inventory.md), behind the switch `work_vm_anywhere`), a key is forwarded only when that device is an own device of the session's organization.
+  For a platform device, or one that is not proven an own one, the call is refused `forbidden` before a key is opened (`WorkVms.credentials_allowed`, section S1c).
   The reason is that rule E-62 lets a platform device neither read nor use a credential, and a signature on request is a use.
   An own device that holds the VM can do the same while the relay of the job is open: it can ask for signatures, and it reads the messages of the agent and the browser's screencast in the clear.
   It never gets the key, which stays on the session's device; the hub's decision on each use, the hosts of a key and the end of the relay bound that device as they bound the VM's root, and it can open no relay the session's device did not open for the job.

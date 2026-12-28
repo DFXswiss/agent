@@ -6,6 +6,9 @@ migrated store, a fake Lima, a fake job helper and a fake guest.
   it against the hub) and reach the VM only in the job spec on the helper's stdin; the log names their count;
 - a refusal is the tool error or the operation failure of its code, with the reason, and nothing starts;
 - a test run asks for its items before its VM is obtained; the duplicate key names them;
+- a VM on another device gets an item or an SSH key only when the runner's own verified logs prove that device an own
+  device of the organization (rule E-62, ADR-101 section S1c, `WorkVms.credentials_allowed`), whatever the hub placed;
+  SSH keys of a VM on an own device: `test_placed_lost_calls.py`;
 - a dedicated Mac takes no item."""
 
 from __future__ import annotations
@@ -21,12 +24,15 @@ from agent_runner.github import snapshot
 from agent_runner.mac import manager as mac_manager
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
 from agent_runner.store.migrate import migrate
+from agent_runner.vaultuse import ssh
 from agent_runner.vaultuse import vm as vault_vm
 from agent_runner.workvm import jobs, journal, testrun
 from agent_runner.workvm.jobs import ShellResult
-from agent_runner.workvm.manager import OLD_HELPER, CallFailed, WorkVms
+from agent_runner.workvm.manager import OLD_HELPER, PLATFORM_DEVICE, RELEASE_IT, CallFailed, WorkVms
 
 from .kit import World, session
+from .test_placed_source import HubSide, party_knowing, recorded, wire
+from .test_ssh_jobs import Relays
 
 ITEM = "0193000c-0000-7000-8000-0000000000a1"
 SECRET = "s3cr3t-value-of-the-item"
@@ -326,6 +332,116 @@ def test_a_test_run_without_items_asks_nothing(world: World, placed: list[Any], 
     result = world.run(lambda vms: runs(vms).execute(run_ctx({"cpus": 4, "kind": "unit", "command": "npm test"})))
     assert (result["state"], steps, placed) == ("passed", ["obtain"], [])
     assert "vault" not in world.started[0]
+
+
+# -- a VM on another device ------------------------------------------------------------------------------------------
+
+
+EXEC: dict[str, Any] = {"cpus": 4, "command": "./deploy.sh", "sync": "none"}
+NOT_OWN = pytest.mark.parametrize("own", [False, None], ids=["platform-device", "unknown-device"])
+
+
+async def refused(vms: WorkVms, **arguments: Any) -> tuple[str, str]:
+    with pytest.raises(CallFailed) as failed:
+        await vms.call(ENV, session(), "workvm_exec", EXEC | arguments)
+    return failed.value.error, failed.value.message
+
+
+@NOT_OWN
+def test_no_item_is_opened_for_a_vm_on_a_device_that_is_not_proven_an_own_one(
+    world: World, placed: list[Any], own: bool | None
+) -> None:
+    async def body(vms: WorkVms) -> tuple[str, str]:
+        wire(world, vms, HubSide(), party_knowing(own))
+        await recorded(vms)
+        return await refused(vms, vault=VAULT)
+
+    assert world.run(body) == ("forbidden", PLATFORM_DEVICE + RELEASE_IT)
+    assert (placed, world.started, world.shell_calls) == ([], [], [])
+    assert f"vault_refused session_id={session().id} error=rights_denied" in "\n".join(world.logs)
+
+
+@NOT_OWN
+def test_no_ssh_key_is_opened_for_a_vm_on_a_device_that_is_not_proven_an_own_one(
+    world: World, monkeypatch: pytest.MonkeyPatch, own: bool | None
+) -> None:
+    """The device that runs the VM could ask for signatures while the relay is open."""
+    opened: list[Any] = []
+
+    async def open_keys(*asked: Any) -> list[ssh.Key]:
+        opened.append(asked)
+        return []
+
+    monkeypatch.setattr(ssh, "open_keys", open_keys)
+    relays = Relays()
+
+    async def body(vms: WorkVms) -> tuple[str, str]:
+        wire(world, vms, HubSide(), party_knowing(own))
+        relays.wire(vms)
+        await recorded(vms)
+        return await refused(vms, ssh_keys=[ITEM])
+
+    assert world.run(body) == ("forbidden", PLATFORM_DEVICE + RELEASE_IT)
+    assert (opened, relays.started, world.started, world.shell_calls) == ([], [], [], [])
+    assert f"ssh_refused session_id={session().id} error=platform_device" in "\n".join(world.logs)
+
+
+def test_a_runner_that_cannot_take_part_opens_no_item_for_a_placed_vm(world: World) -> None:
+    """No placed side, or one without this device's identity and logs: nothing proves the target."""
+
+    async def body(vms: WorkVms) -> list[bool]:
+        wire(world, vms, HubSide())  # no party
+        vm = await recorded(vms)
+        found = [vms.credentials_allowed(vm)]
+        vms.deps.placed = None
+        return [*found, vms.credentials_allowed(vm)]
+
+    assert world.run(body) == [False, False]
+
+
+def test_a_vm_on_an_own_device_of_the_organization_gets_the_items(world: World, placed: list[Any]) -> None:
+    world.scripts["./deploy.sh"] = (b"deployed\n", "exited", 0)
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        wire(world, vms, HubSide(), party_knowing(own=True))
+        await recorded(vms)
+        return await vms.call(ENV, session(), "workvm_exec", EXEC | {"vault": VAULT})
+
+    assert world.run(body)["output"] == "deployed\n"
+    assert len(placed) == 1
+    assert [entry["value"] for entry in world.started[0]["vault"]] == [SECRET, SECRET]
+
+
+def test_a_command_without_a_credential_runs_on_every_device(world: World, placed: list[Any]) -> None:
+    world.scripts["./deploy.sh"] = (b"deployed\n", "exited", 0)
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        wire(world, vms, HubSide(), party_knowing(own=False))
+        await recorded(vms)
+        return await vms.call(ENV, session(), "workvm_exec", dict(EXEC))
+
+    assert world.run(body)["output"] == "deployed\n"
+    assert placed == []
+
+
+@pytest.mark.parametrize("own", [True, False, None], ids=["own-device", "platform-device", "unknown-device"])
+def test_a_test_run_opens_its_items_only_for_a_vm_on_an_own_device(
+    world: World, placed: list[Any], steps: list[str], own: bool | None
+) -> None:
+    """The VM of a run the hub placed as a work VM: the run ends unstarted with the reason as its tail."""
+    world.scripts["npm test"] = (b"1 passed\n", "exited", 0)
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        wire(world, vms, HubSide(), party_knowing(own))
+        return await runs(vms).execute(run_ctx(dict(RUN)))
+
+    result = world.run(body)
+    if own:
+        assert (result["state"], steps) == ("passed", ["precheck", "obtain", "place"])
+        assert [entry["value"] for entry in world.started[0]["vault"]] == [SECRET]
+        return
+    assert (result["state"], result["reason"], result["tail"]) == ("error", "vault_refused", PLATFORM_DEVICE)
+    assert (steps, placed, world.started) == (["precheck", "obtain"], [], [])
 
 
 # -- the dedicated Mac -----------------------------------------------------------------------------------------------

@@ -37,11 +37,12 @@ key's signatures and refusals and the result - never the key, a host or a comman
 `runner.workvm ssh_agent_ended`.
 
 A VM on another device gets a relay only when that device is an own device of the organization, never on a platform
-device (`manager.WorkVms.credentials_allowed`, rule E-62). The relay is a `remote.RemoteProcess` then: the keys and every
-decision stay here, only the helper's frames travel, sealed; a stream that breaks ends the forwarding like a channel to the VM that breaks (`stopped`
-while the job runs). The device that holds the VM ends the seal, so while the relay is open it can ask this module for
-signatures like the VM's root and read the agent's messages; it never sees a key, and the hub's decision on each use,
-the hosts of a key and the end of the relay bound it like the VM's root (ADR-101, "Residual, stated plainly").
+device (`manager.WorkVms.credentials_allowed`, rule E-62). The relay is a `remote.RemoteProcess` then: the keys and
+every decision stay here, only the helper's frames travel, sealed; a stream that breaks ends the forwarding like a
+channel to the VM that breaks (`stopped` while the job runs). The device that holds the VM ends the seal, so while the
+relay is open it can ask this module for signatures like the VM's root and read the agent's messages; it never sees a
+key, and the hub's decision on each use, the hosts of a key and the end of the relay bound it like the VM's root
+(ADR-101, "Residual, stated plainly").
 """
 
 from __future__ import annotations
