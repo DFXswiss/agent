@@ -9,6 +9,8 @@ account to the hub only as `account_ref`, and the hub compares it with records o
   person who signed in. Both parts are needed: the members of a team share one account ID, and each member has a quota
   of its own. None for a record that names no account or no address, which is then never compared. Nothing is asked of
   the provider: both parts are in the record.
+- `account_of(body)`: that account ID alone, which the clients that open two records compare as well
+  (`agent_platform.orgsubs`).
 - `address_of(body)`: that address: the one the access token names (`token_address`), else the `email` the record keeps
   (a token that names none, a logged-out login).
 - `token_address(token)`: the address in the payload of the token, a JWT that is only read - the record holding it was
@@ -68,12 +70,18 @@ def address_of(body: Mapping[str, object]) -> str | None:
     return token_address(body.get("token")) or (str(kept) if is_address(kept) else None)
 
 
-def ref_of(body: Mapping[str, object]) -> str | None:
-    """The account's reference of an opened login (module docstring), None without an account or an address."""
-    account, address = body.get("account_id"), address_of(body)
+def account_of(body: Mapping[str, object]) -> str | None:
+    """The account ID of an opened login (module docstring), None for one that names none."""
+    account = body.get("account_id")
     if account is None:  # a token pasted by its owner: the record names no account
         auth = (claims(body.get("token")) or {}).get(AUTH_CLAIM)
         account = auth.get("chatgpt_account_id") if isinstance(auth, dict) else None
-    if not isinstance(account, str) or not account or address is None:
+    return account if isinstance(account, str) and account else None
+
+
+def ref_of(body: Mapping[str, object]) -> str | None:
+    """The account's reference of an opened login (module docstring), None without an account or an address."""
+    account, address = account_of(body), address_of(body)
+    if account is None or address is None:
         return None
     return hashlib.sha256(f"{PREFIX}{account}:{address.lower()}".encode()).hexdigest()

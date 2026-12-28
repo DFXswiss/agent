@@ -36,7 +36,18 @@ import {
   setSubscriptionMailbox,
   setSubscriptionUse,
 } from '../../../src/core/credentials/subscriptions';
-import { fill, manageWorld, MINE, P1, P2, P3, programBody, PROGRAM_TOKEN, SEAT } from '../credentials/manage-hub';
+import {
+  fill,
+  manageWorld,
+  MINE,
+  P1,
+  P2,
+  P3,
+  pastedToken,
+  programBody,
+  PROGRAM_TOKEN,
+  SEAT,
+} from '../credentials/manage-hub';
 import { A, B, body, TOKEN } from '../credentials/sub-hub';
 import { actor, T0 } from '../log/world';
 
@@ -185,6 +196,17 @@ describe('two logins of one account', () => {
     // a login of the first provider names no account and its token no address: the stored address alone tells
     const first = { token: 't', email: 'Team@example.com', account_id: 'one' };
     expect(accountOf(first, 'claude')).toEqual({ email: 'team@example.com', account: null });
+    // the record of a pasted token names no account: the token does; the record's own comes first
+    const named = pastedToken('Team@example.com', 'two');
+    for (const [login, account] of [
+      [{ token: named }, 'two'],
+      [{ token: named, account_id: 'one' }, 'one'],
+      [{ token: pastedToken('team@example.com', '') }, null],
+      [{ token: pastedToken('team@example.com', 7) }, null],
+      [{ token: 'not-a-jwt', email: 'team@example.com' }, null],
+    ] as const)
+      expect(accountOf(login, 'openai')).toEqual({ email: 'team@example.com', account });
+    expect(accountOf({ token: named, email: 'team@example.com' }, 'claude').account).toBeNull();
     for (const provider of ['claude', 'openai'] as const)
       for (const nothing of [null, {}, { email: null }])
         expect(accountOf(nothing, provider)).toEqual({ email: null, account: null });

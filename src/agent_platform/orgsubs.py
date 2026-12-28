@@ -122,6 +122,7 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.crypto.log.state import DEVICE
 from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers, revoked_agents
+from agent_runner.quota.program_account import account_of
 from agent_runner.subscription_kinds import BY_KIND
 
 KAS = sublist.KAS
@@ -261,10 +262,11 @@ def _org_logins(
             yield record_id, version, body
 
 
-Login = tuple[str | None, object, str | None]
-"""What tells two logins of one program apart - the address in lower case and the account the login names - and why that
-address is the stored one (`subaddresses.address_fallback`). A login of the first program names no account and its token
-no address, so its stored address alone tells, which is no fallback."""
+Login = tuple[str | None, str | None, str | None]
+"""What tells two logins of one program apart - the address in lower case and the account the login names, for a pasted
+token the one the token names (`program_account.account_of`) - and why that address is the stored one
+(`subaddresses.address_fallback`). A login of the first program names no account and its token no address, so its stored
+address alone tells, which is no fallback."""
 
 
 def _account_of(body: dict[str, Any], kind: str) -> Login:
@@ -273,7 +275,7 @@ def _account_of(body: dict[str, Any], kind: str) -> Login:
         stored = body.get("email")
         return stored.lower() if isinstance(stored, str) else None, None, None
     email = subaddresses.program_address(body)
-    return None if email is None else email.lower(), body.get("account_id"), subaddresses.address_fallback(body)
+    return None if email is None else email.lower(), account_of(body), subaddresses.address_fallback(body)
 
 
 def _holds_login(body: dict[str, Any]) -> bool:

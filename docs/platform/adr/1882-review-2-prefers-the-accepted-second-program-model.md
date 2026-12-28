@@ -459,6 +459,7 @@ It must work in production as it is now, without the relay.
    The record is one row whose owner changes only in the item's write, and that write holds the person's lock (`orgowned._lock_owners`), which every start, item and renewal of the login takes as well, so no release makes a second copy.
    An identical repeat of a start, also one at the same time, is answered with the stored job; another body under the same ID is `409 id_conflict`.
    Such an item takes no place of the bound of `MAX_SUBSCRIPTIONS` further subscriptions, which counts pending items of further subscriptions only, those of one agent program (`further_kind`, since the owner decision of 2026-12-24 below).
+   *Amended 2026-12-28: it takes one as well, since the limit counts the primary record too ("Built: a limit per program", point 3).*
    A start reserves every record it moves, the primary and the further ones (`orgowned.start_transfer`), and the database holds at most one pending item per record (`subscription_transfer_item_one_pending`), so the bound never counts one login twice.
    The bound reads them by their own partial index (`orgowned._PENDING_FURTHER`, the mark `further` set on insert).
    A deleted record ends its pending items (`failed`, reason `deleted`, the trigger `credential_ends_transfer_items`), so every row the count reads is outstanding.
@@ -686,6 +687,8 @@ The owner decision of 2026-12-24 in point 1 of "Design"; it had to be built befo
 3. **The transfer.**
    A start counts what the new owner holds of the program it moves and the pending items of that program (`orgowned._PENDING_FURTHER`); an item is judged again at its write.
    The migration `20261224204425_transfer_item_program` adds `subscription_transfer_item.further_kind`, which the trigger `subscription_transfer_item_further` sets with the mark, and the partial index that starts with the target and the program.
+   *Amended 2026-12-28: a start marks every item it inserts with its program, also one that becomes the new owner's primary record.
+   Before, two jobs could both reserve the last place while the owner held 199 further records and no primary one, and one accepted job could not finish.*
    The previous hub code runs on this schema unchanged.
 4. **What relied on one limit over both programs.**
    - A rotation of the organization's key carries every record: 400 further subscriptions, 20 company GitHub records, the primary record of the second program and the KAS login, 422 in all.
@@ -766,6 +769,7 @@ Build it complete in one go: add, move, move back, list, delete for both program
 2. **The check of point 8.**
    The client that opens both records compares them, since the hub cannot: the same address, ignoring case, and no two different accounts.
    The account ID alone decides nothing, because the members of a team share it, each with a quota of their own; a login without an address is compared with none.
+   *Amended 2026-12-28: a pasted token names its account in its own claims, since its record holds no account ID; the clients read it there, as the `account_ref` does.*
    A move of such a login is refused before any job (`same_account`).
    *Amended 2026-12-28: a move by domain (`transfer --domain`) compares every match for both programs, also with the other matches, leaves the ones of a known account out and moves the others; a login of the first program names no account, so its address alone decides.*
    *Amended 2026-12-28: a move of one subscription (`transfer --id`, `--program` and the web) compares it for both programs with the same refusal (`same_account`).

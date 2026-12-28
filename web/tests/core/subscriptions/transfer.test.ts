@@ -10,7 +10,18 @@ import type { Sealed } from '../../../src/core/crypto/signed';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { setIdentity } from '../../../src/core/store/slices/me';
 import { MOVE_MARGIN_MS, moveBack, moveToOrg, RENEW_BEFORE_MS } from '../../../src/core/subscriptions/transfer';
-import { fill, type ManageWorld, manageWorld, MINE, P1, P2, P3, programBody, SEAT } from '../credentials/manage-hub';
+import {
+  fill,
+  type ManageWorld,
+  manageWorld,
+  MINE,
+  P1,
+  P2,
+  P3,
+  pastedToken,
+  programBody,
+  SEAT,
+} from '../credentials/manage-hub';
 import { A, body } from '../credentials/sub-hub';
 import { idOf } from '../log/world';
 
@@ -191,6 +202,24 @@ describe('a move to an organization', () => {
       expect(await moveToOrg(w.t.context, w.t.org, next)).toEqual([{ id: FURTHER, provider, code: 'decrypt_failed' }]);
     },
   );
+
+  it.each([
+    ['claude', body, false],
+    ['openai', programBody, true],
+  ] as const)('compares a pasted token of %s by the account it names', async (provider, login, program) => {
+    const w = await manageWorld();
+    const pasted = (account: string) =>
+      login({ email: 'seat@example.com', token: pastedToken('seat@example.com', account) });
+    const move = () => moveToOrg(w.t.context, w.t.org, { provider, id: FURTHER });
+    await w.put(ELSEWHERE, pasted('one'), { program });
+    await w.put(FURTHER, pasted('one'), { program, own: true });
+    await expect(move()).rejects.toMatchObject({ code: 'same_account' });
+    // another account with the same address is no duplicate; the first provider's token names none: its address decides
+    await w.put(FURTHER, pasted('two'), { program, own: true });
+    if (program) expect(await move()).toEqual([]);
+    else await expect(move()).rejects.toMatchObject({ code: 'same_account' });
+    expect(w.owner(FURTHER)).toBe(program ? 'org' : 'me');
+  });
 
   it.each([
     ['claude', body, false, 'TESSA@example.com', { kind: 'setup_token', email: null }],

@@ -24,6 +24,7 @@ from agent_runner.crypto.encoding import body_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
 from agent_runner.crypto.log.verify import VerifiedLog, verify_log
+from agent_runner.quota.program_account import AUTH_CLAIM
 
 from .fakes import onelist
 
@@ -1529,6 +1530,43 @@ def test_a_transfer_by_domain_leaves_out_a_second_login_of_an_account(account: A
     nothing = orgsubs.transfer(account, _domain_args(account), None)  # type: ignore[arg-type]
     assert {item["id"]: item["same_account_as"] for item in nothing["subscriptions"]} == {again: held, twin: first}
     assert set(account.hub.jobs) == jobs
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM])
+def test_a_pasted_token_is_compared_by_the_account_it_names(account: Account, kind: str) -> None:
+    """Review 2 of #3378: the record of a pasted token holds no account ID, its token names the account. Two accounts
+    with one address are no duplicate, by the ID and by the domain; one account still is, also beside a login whose
+    record names it. A login of the first program names no account, so its address alone decides."""
+    if account.hub.older and kind == PROGRAM:
+        return  # a hub before the one list names no further record of the second provider
+    _with_key(account)
+
+    def pasted(name: str) -> str:
+        """An own record of a token pasted by hand for the account `name`."""
+        rid = account.own("seat@example.com", kind)
+        if kind == PROGRAM:
+            claims = {"email": "seat@example.com", AUTH_CLAIM: {"chatgpt_account_id": name}}
+            account.hub.further[rid] = _own_program(account, {"token": _jwt(claims), "kind": "oauth_login"}, rid=rid)
+        return rid
+
+    def same(rid: str) -> object:
+        args = _one_args(account, rid, dry_run=True)
+        [entry] = orgsubs.transfer(account, args, None)["subscriptions"]  # type: ignore[arg-type]
+        return entry.get("same_account_as")
+
+    held = pasted("one")
+    orgsubs.transfer(account, _one_args(account, held), None)  # type: ignore[arg-type]
+    again, other, login = pasted("one"), pasted("two"), account.own("seat@example.com", kind)  # its record names "acc"
+    apart = kind == PROGRAM
+    assert [same(rid) for rid in (again, other, login)] == [held, *([None] * 2 if apart else [held] * 2)]
+    twin = pasted("acc")
+    planned = orgsubs.transfer(account, _domain_args(account, dry_run=True), None)  # type: ignore[arg-type]
+    assert {item["id"]: item.get("same_account_as") for item in planned["subscriptions"]} == {
+        again: held,
+        other: None if apart else held,
+        login: None if apart else held,
+        twin: login if apart else held,
+    }
 
 
 @pytest.mark.parametrize("kind", [KIND, PROGRAM])
