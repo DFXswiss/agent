@@ -2,19 +2,20 @@
 query, measured through its route over the large workgroup of `query_cost_scene` (40,000 tasks).
 
 The trees are the worst ones of `test_query_cost.py`, which judges their answers in every test run; here each is asked
-as a list, and each request stays below `BUDGET`. In a file of its own and marked `timing`
-(`tests/platform/pytest.ini`), so `scripts/measure_response_time.py` picks this test for the route: it takes every test
-of a file with that mark for a measurement. The last request is the page of 200 tasks with the tree of `situation`,
-because the script enters the newest answer.
+as a list. Every single request, the first one too, stays below 100 ms, measured around the hub app's whole ASGI stack
+(`Timer`, ADR-1191 section 2). In a file of its own and marked `timing` (`tests/platform/pytest.ini`), so
+`scripts/measure_response_time.py` picks this test for the route: it takes every test of a file with that mark for a
+measurement. The script enters the newest answer, the page of 200 tasks with the tree of `situation`; an earlier request
+over the bound fails the test and so the measuring run, which names it.
 """
 
 from __future__ import annotations
 
-import time
 from typing import Any
 
 import pytest
 
+from tests.platform.hub.auth.test_approval_passkeys_timing import BOUND_SECONDS, Timer
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.tasks import query_cost_scene as large
@@ -28,27 +29,26 @@ from tests.platform.hub.tasks.test_query_cost import (
     seeded,  # noqa: F401 - the fixture of test_query_cost.py
 )
 
-BUDGET = 5.0
-"""Seconds one request of the worst trees may take, the bound these trees had until ADR-3753. The rule of 100 ms
-(ADR-1191) is judged by the row of the route, and for each statement by the guard of a measuring run."""
 SEEDED = ("hub.task", "hub.task_attention", "hub.task_link")
 """The tables `query_cost_scene.seed` fills, quieted before the first timed request (`tests/platform/hub/quiet.py`)."""
 
 
 @pytest.mark.timing
-def test_a_page_of_the_worst_trees_stays_in_its_budget(
+def test_every_page_of_the_worst_trees_answers_within_100_ms(
     seeded: tuple[Desk, large.Large],  # noqa: F811
     migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     desk, scene = seeded
     quiet(migrated_db, *SEEDED)
-    taken: list[tuple[float, str]] = []
+    timer = Timer(desk.hub.app.middleware_stack)  # before the first request at this volume
+    monkeypatch.setattr(desk.hub.app, "middleware_stack", timer)
+    asked_for: list[str] = []
 
     def listed(name: str, tree: dict[str, Any], limit: int) -> int:
+        asked_for.append(name)
         params = {"query": _text(tree), "limit": str(limit)}
-        started = time.perf_counter()
         response = desk.scene.writer.browser.get(f"/v1/workgroups/{desk.wg}/tasks", params=params)
-        taken.append((time.perf_counter() - started, name))
         assert response.status_code == 200, (name, response.text)
         return len(response.json()["tasks"])
 
@@ -74,7 +74,8 @@ def test_a_page_of_the_worst_trees_stays_in_its_budget(
         ("list and situation", derived),
     ):
         assert listed(name, tree, 200) == 200, name
-    slowest = sorted(taken, reverse=True)[:5]
-    print("slowest:", [(round(seconds, 3), name) for seconds, name in slowest])  # the measurement
-    print("requests:", len(taken), "total seconds:", round(sum(seconds for seconds, _name in taken), 1))
-    assert slowest[0][0] < BUDGET, slowest
+    taken = sorted(zip(timer.seen, asked_for, strict=True), reverse=True)
+    print("ms, the slowest:", [(round(seconds * 1000, 1), name) for seconds, name in taken[:5]])  # the measurement
+    print("requests:", len(taken), "total seconds:", round(sum(timer.seen), 1))
+    late = [f"{name}: {seconds * 1000:.1f} ms" for seconds, name in taken if seconds >= BOUND_SECONDS]
+    assert not late, late
