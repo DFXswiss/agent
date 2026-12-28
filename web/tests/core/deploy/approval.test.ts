@@ -66,6 +66,7 @@ async function targetOf(by: Device, changes: Partial<DeployTarget> = {}): Promis
     deviceKem: by.kem.publicKey,
     readerKem: reader.publicKey,
     ask: [],
+    asked: 0,
     version: 1,
     createdBy: ME,
     createdAt: '2026-12-19T09:00:00.000Z',

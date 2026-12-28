@@ -26,6 +26,10 @@ export interface PeopleList {
   readonly rows: Readonly<Record<string, PersonRow>>;
   /** The cursor of the next page (`next_after`), null at the end. */
   readonly nextAfter: string | null;
+  /** The number of the read the list started over with (`core/agents/state.ts` `nextRead`), 0 before the first one. */
+  readonly read: number;
+  /** The read that starts the list over failed: the rows held are those of an earlier one. */
+  readonly stale: boolean;
   readonly status: ListStatus;
   readonly code: string | null;
 }
@@ -34,6 +38,10 @@ export interface PeopleList {
 export interface AgentList {
   readonly ids: readonly string[];
   readonly nextBefore: string | null;
+  /** As in `PeopleList`. */
+  readonly read: number;
+  /** The read that starts the list over failed: the rows held are those of an earlier one. */
+  readonly stale: boolean;
   readonly status: ListStatus;
   readonly code: string | null;
 }
