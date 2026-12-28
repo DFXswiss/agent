@@ -502,6 +502,9 @@ CORE_REPO_REFERRERS = (
     # docs/platform/pull-request-records.md, "Releases" (migration `20261226105959_release_review_run`): a review of a
     # release a person started, by its task - the release pull request of a listed core repository by its number
     "release_review_run",
+    # ADR-3726 (migration `20261228123000_person_acts`): the role GitHub gives a named account in a listed core
+    # repository, no pull request state
+    "github_right",
 )
 """The tables outside `CORE_PULL_TABLES` that reference `hub.core_repo`: no pull request table, but each names a core
 pull request only of a listed core repository of one organization (`org_id`)."""

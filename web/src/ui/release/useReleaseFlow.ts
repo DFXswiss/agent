@@ -106,10 +106,13 @@ export function useReleasePull(
   return { release: known?.release, code: known?.code ?? null, reload };
 }
 
+/** The refusals the hub's own jobs lift. */
+const WAITING: readonly string[] = ['right_unread', 'account_unknown', 'facts_missing'];
+
 /** Whether the person may use the release action of the workgroup: with a live merge grant of the platform (`granted`),
  *  or, where the page asks for it (`own`), because the hub offers them their own act (ADR-3726), also once it was taken.
- *  Null while unknown; a failed read says no, with its code. While the hub has not read the person's right on GitHub,
- *  the offer is read again every `RIGHT_MS`. */
+ *  Null while unknown; a failed read says no, with its code. While the hub has not read the person's right on GitHub
+ *  or not worked out the offer, it is read again every `RIGHT_MS`. */
 export function useReleaseRight(
   wg: string,
   number: number,
@@ -132,7 +135,7 @@ export function useReleaseRight(
     loadOverview(app.tasks, wg, number, 1).then(
       (overview) => {
         const refusal = overview.own === null ? 'none' : overview.own.refusal;
-        const waits = refusal === 'right_unread' || refusal === 'account_unknown';
+        const waits = refusal !== null && WAITING.includes(refusal);
         if (live) setFound({ held: refusal === null || refusal === 'request_ordered', code: null, waits });
       },
       (error: unknown) => {
@@ -328,8 +331,8 @@ export function useReleaseFlow(org: string, wg: string, number: number) {
           setException(null);
           reload();
         }
-        // more is open than the page showed: it reads the present conditions, and the person decides on them
-        if (reason === 'conditions_changed') reload();
+        // more is open than the page showed, or another account writes: it reads what holds now, and the person decides
+        if (reason === 'conditions_changed' || reason === 'account_changed') reload();
         setNotice({ kind: 'error', code: requestErrorCode(cause), reason });
         return;
       }

@@ -673,7 +673,7 @@ core_pull_ignore: corepulls | id:uuid org_id:uuid user_id:uuid core_pull_id:uuid
 core_pull_intent: corepulls | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code kind:code key:code mode:code
   detail:clear recorded_at:time
 core_pull_intent_run: corepulls | id:uuid org_id:uuid key:code outcome:code ran_at:time
-core_pull_acts: corepulls | pull_id:uuid org_id:uuid state:code author_id:number acts:json changed_at:time
+core_pull_acts: corepulls | pull_id:uuid org_id:uuid state:code head_sha:code author_id:number acts:json changed_at:time
 core_pull_next: corepulls | pull_id:uuid org_id:uuid wgs:uuids work:json outside:json changed_at:time
 core_pull_open_person: corepulls | snapshot_id:uuid org_id:uuid slot:time person_id:uuid wg_id:uuid open:number
   older_24h:number older_3d:number older_7d:number

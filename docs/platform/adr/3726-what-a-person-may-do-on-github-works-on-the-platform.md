@@ -98,6 +98,7 @@ Read in the source at `d4304cc5`, before any change.
    A job reads the collaborators of each kept repository with the App every 120 seconds, never inside a request, and keeps the right of the named accounts.
    The name proves nothing: it decides only what the page offers.
    Before every write the central executor names the account it really opened, and the hub confirms the named one or replaces it and judges the right again.
+   The page names the account that writes before the person confirms, and the order is bound to it: another account by then writes nothing (`account_changed`), and the person confirms again.
    GitHub judges the real account at the write.
    What the pages show of an act - its conditions, what refuses it, the person's right and what came of it - is worked out outside the request and stored (rule [E-101](../KONZEPT.md#e-101)).
    The job `personacts.offers` does that every five seconds for every kind of person at once, that is for each role GitHub knows, so a page only selects the row of the asking person.
@@ -140,6 +141,12 @@ There is no feature switch.
   GitHub pins the head of a merge and of an approval only; Ready, a close and a reopening take the pull request as it stands at the write, also after a new push, and the dialog says so.
 - The merge of a draft is two writes: Ready, then the merge.
   When GitHub refuses the merge, the draft stays ready, and the dialog says so before the confirmation.
+  A draft is a condition of its own also while the assessment of its head is unread, so nobody marks one ready unseen.
+- GitHub pins the head of a merge, never the branch it goes into.
+  The hub compares the branch when it lets the act be written, and for a draft the executor compares GitHub's answer to Ready once more before the merge.
+  A pull request whose base changes in the moment after that is still merged into the new one, as on github.com.
+- The same act on the same pull request ends the one before it that nothing was written for, on every executor.
+  One that already has its permission stays as it is, because it may have been written.
 - The outcome of an act is the central executor's report of GitHub's answer; only the merge of a release is confirmed by the hub's own facts before it counts as merged.
   When the answer is lost, the page says so, and the page of the pull request shows what the hub reads of it next.
 - A change of the right at GitHub shows on the page after the next read; the write is judged by GitHub at once.

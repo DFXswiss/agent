@@ -1,9 +1,12 @@
 // The words of an act of a person on GitHub (ADR-3726): what the hub names as open before it, why it is refused, and
 // why nothing came of it, with the code on request (calm pages C8). A condition is a code, or for a release a check that
 // did not pass as `<state>: <name>` (`agent_hub.release.exception.label`).
+import { useSyncExternalStore } from 'react';
 import { reasonKey, reasonValues } from '../../core/merges/model';
+import { accountStore } from '../../core/personacts/acts';
 import { CHECK_STATES } from '../../core/release/overview';
 import { useI18n } from '../i18n';
+import { useAppEnv } from '../shell/context';
 import '../../core/i18n/lazy/acts';
 import '../../core/i18n/lazy/merge';
 import '../../core/i18n/lazy/release';
@@ -12,6 +15,7 @@ import '../../core/i18n/lazy/release';
 export const OWN = [
   'account_unknown',
   'account_unconfirmed',
+  'account_changed',
   'right_unread',
   'right_missing',
   'own_pull',
@@ -78,6 +82,20 @@ export function reasonText(t: T, code: string): string {
   if (among(OF_RELEASE, code)) return t(`release.lock.${code}`);
   const key = reasonKey(code);
   return key === 'merge.reason.other' ? t('acts.reason.other', { code }) : t(key, reasonValues(code));
+}
+
+/** The GitHub account that writes the act: its login where the person's own record names this number, else the number. */
+export function ActingAccount({ id }: { readonly id: number | null }) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const known = useSyncExternalStore(accountStore.subscribe, () => accountStore.of(app.tasks));
+  if (id === null) return null;
+  const account = known?.id === id ? known.login : String(id);
+  return (
+    <p className="m-0 text-sm text-gray-800 [overflow-wrap:anywhere]" data-testid="acts.account" data-account={id}>
+      {t('acts.account', { account })}
+    </p>
+  );
 }
 
 /** Everything the person passes over, whole: nothing is confirmed unseen. */

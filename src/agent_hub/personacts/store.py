@@ -15,12 +15,14 @@ own connected account, so GitHub judges the right at the write and nobody gains 
   only an assessment that was not read (`checks_unread`) has to be named itself.
   Never an agent (`agents.scope.EXCEPTIONS`), never a session. A release of DFXswiss/agent goes with its approval
   (`release`), never here (`release_approval_required`).
+  The same act of the person on the same subject ends the one before it that nothing was written for, whichever
+  executor holds it (`_superseded`); one that has its permission stays, since it may have been written.
 - **Written once** (`ask`, `POST /v1/device/requests/{id}/person-act`): the executor names the account it opened, which
-  confirms or replaces the named one (`rights.confirm`); the hub judges everything again, the person's membership
-  included, and answers the stored act,
-  which the executor compares with the sealed one. A check that moved since the order holds nothing
-  (`uncovered`). `written_at` is set in the same transaction, and a request that has
-  one gets no second permission: an answer that was lost is never followed by a blind second write.
+  confirms or replaces the named one (`rights.confirm`). Another account than the act was ordered for writes nothing
+  (`ACCOUNT_CHANGED`): the person confirmed the act for the account the page named. The hub judges everything again,
+  the person's membership included, and answers the stored act, which the executor compares with the sealed one. A
+  check that moved since the order holds nothing (`uncovered`). `written_at` is set in the same transaction, and a
+  request that has one gets no second permission: an answer that was lost is never followed by a blind second write.
 - **Settled** (`record`): the executor's outcome, a plain code beside its sealed answer. What came of the act on GitHub
   the hub's own reader keeps, which is asked to read the pull request anew.
 
@@ -90,6 +92,8 @@ ANSWER_WITHIN = timedelta(minutes=16)
 SHOWN = 10
 RIGHTS_LOST = "rights_lost"
 """The person left the organization, or lost the workgroup of a release, after the order."""
+ACCOUNT_CHANGED = "account_changed"
+"""Another GitHub account than the one the person confirmed the act for."""
 OF_CHECKS = re.compile(r"checks(?:_[a-z_]+)?|release_gate|(?:failed|missing|running|skipped|passed): .*", re.DOTALL)
 """The conditions the checks of the head make: their summaries, the gate over them, and each check with its state."""
 SLOTS = uuid.UUID("5f0b3c1e-3726-5a00-8000-000000003726")
@@ -133,10 +137,10 @@ PULLS = {records: _pull(records, page=True) for records in (False, True)}
 _PAGE = (
     "SELECT p.state, p.draft, p.base, p.head, p.head_sha, p.node_id, a.author_id, a.acts"
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
-    " LEFT JOIN hub.core_pull_acts a ON a.pull_id = p.id"
+    " LEFT JOIN hub.core_pull_acts a ON a.pull_id = p.id AND a.head_sha = p.head_sha"
     " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
 )
-"""The pull request as its page shows it, with the offers `personacts.offers` stored."""
+"""The pull request as its page shows it, with the offers `personacts.offers` stored for its present head."""
 _INSERT = (
     f"INSERT INTO hub.person_act ({', '.join(_FIELDS[:20])}) VALUES ({', '.join(['%s'] * 20)}) RETURNING {_COLUMNS}"
 )
@@ -145,6 +149,15 @@ _NEWEST = (
     " ORDER BY created_at DESC, id DESC LIMIT %s"
 )
 _TARGET = "SELECT wg_id FROM hub.deploy_target WHERE id = %s AND org_id = %s AND retired_at IS NULL"
+_BEFORE = (
+    "SELECT id, request_id FROM hub.person_act WHERE person_id = %s AND act = %s AND repo = %s AND release_id IS NULL"
+    " AND outcome IS NULL AND number IS NOT DISTINCT FROM %s AND run_id IS NOT DISTINCT FROM %s"
+    " AND workflow IS NOT DISTINCT FROM %s AND branch IS NOT DISTINCT FROM %s ORDER BY created_at, id"
+)
+_REPLACED = (
+    "UPDATE hub.person_act SET outcome = 'act_stale', outcome_at = %s, state = 'failed' WHERE id = %s"
+    f" AND written_at IS NULL AND outcome IS NULL RETURNING {_COLUMNS}"
+)
 _ASKED = f"SELECT {_COLUMNS} FROM hub.person_act WHERE request_id = %s FOR UPDATE"
 _WRITTEN = "UPDATE hub.person_act SET written_at = %s, account_id = %s, role = %s, role_read_at = %s WHERE id = %s"
 _RECORD = (
@@ -156,9 +169,14 @@ _FINISH = (
 )
 _UNANSWERED = (
     f"UPDATE hub.person_act SET outcome = '{UNANSWERED}', outcome_at = created_at + %s, state = 'failed'"
-    " WHERE id IN (SELECT id FROM hub.person_act WHERE outcome IS NULL AND created_at < %s ORDER BY created_at"
-    f" LIMIT %s FOR UPDATE SKIP LOCKED) RETURNING {_COLUMNS}"
+    " WHERE id IN (SELECT id FROM hub.person_act WHERE state = 'waiting' AND outcome IS NULL AND created_at < %s"
+    f" ORDER BY created_at LIMIT %s FOR UPDATE SKIP LOCKED) RETURNING {_COLUMNS}"
 )
+_STATE = (
+    f"UPDATE hub.person_act SET state = CASE WHEN outcome = '{DONE}' THEN 'done' ELSE 'failed' END"
+    " WHERE state = 'waiting' AND outcome IS NOT NULL"
+)
+"""The state of the acts the previous hub code ended, which writes the outcome alone."""
 _MOVED = (
     "UPDATE hub.core_pull p SET changed_at = %(at)s FROM hub.core_repo r WHERE r.org_id = %(org)s"
     " AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated AND p.repo_id = r.id"
@@ -423,6 +441,26 @@ def insert(
     return cast(tuple[Any, ...], connection.execute(_INSERT, values).fetchone())
 
 
+def same_account(right: rights.Right, account: int | None) -> None:
+    """Refuse an act the page offered for another `account` than the person's present one."""
+    if account is not None and account != right.account:
+        raise HubError("conflict", detail={"reason": ACCOUNT_CHANGED})
+
+
+def _superseded(connection: Connection, scope: Scope, asked: Asked) -> list[tuple[Any, ...]]:
+    """End the acts `asked` takes the place of (module docstring), on every executor; their rows for the audit, which
+    the caller writes after its own locks. Each request is locked before its act, as `ask` locks them."""
+    store.lock_user(connection, scope.person)
+    subject = (scope.person, asked.act, asked.repo, asked.number, asked.run_id, asked.workflow, asked.branch)
+    ended = []
+    for act, request in connection.execute(_BEFORE, subject).fetchall():
+        connection.execute("SELECT 1 FROM hub.device_request WHERE id = %s FOR UPDATE", (request,))
+        row = connection.execute(_REPLACED, (scope.now, act)).fetchone()
+        if row is not None:
+            ended.append(row)
+    return ended
+
+
 def create(
     connection: Connection,
     scope: Scope,
@@ -432,6 +470,7 @@ def create(
     *,
     root_key: bytes,
     session: bool = False,
+    account: int | None = None,
 ) -> tuple[dict[str, Any], store.RequestRow]:
     """`POST /v1/orgs/{org}/person-acts` (module docstring): the stored act and its device request."""
     org_rights.require(connection, scope.person, org_rights.ORG_MEMBER, org_id=scope.org)
@@ -440,11 +479,13 @@ def create(
     if asked.act == MERGE and release_text.governs(asked.repo, str(asked.base)):
         raise HubError("forbidden", detail={"reason": "release_approval_required"})
     right = rights.of(connection, scope.person, scope.org, asked.repo, scope.now)
+    same_account(right, account)
     judged, found = judge(connection, scope, asked, right)
     if judged.refusal is not None:
         raise HubError("conflict", detail={"reason": judged.refusal})
     if uncovered(judged.conditions, passed_over):
         raise HubError("conflict", detail={"reason": "conditions_changed", "open_conditions": list(judged.conditions)})
+    before = _superseded(connection, scope, asked)
     created = store.create_request(
         connection,
         scope.person,
@@ -458,6 +499,11 @@ def create(
         raise HubError("id_conflict")
     node = None if found is None else found.node_id
     row = insert(connection, scope, asked, right, judged.conditions, request=created.row.id, node_id=node)
+    for old in before:
+        actor = store.Actor("user", scope.person)
+        replaced = dict(zip(_FIELDS, old, strict=True))["request_id"]
+        store.end_chain(connection, replaced, store.FAILED, now=scope.now, actor=actor)
+        audit(connection, old, "ended", scope.now)
     audit(connection, row, "ordered", scope.now)
     return view((*row, "waiting")), created.row
 
@@ -576,6 +622,8 @@ def ask(connection: Connection, request: UUID, account: int, switches: runs.Swit
     right = rights.of(connection, scope.person, scope.org, asked.repo, now)
     judged, found = judge(connection, scope, asked, right)
     reason = judged.refusal
+    if act["account_id"] != account:
+        reason = ACCOUNT_CHANGED
     if not org_rights.can(connection, scope.person, org_rights.ORG_MEMBER, org_id=scope.org):
         reason = RIGHTS_LOST
     if reason is None and act["release_id"] is not None:
@@ -610,6 +658,7 @@ def record(connection: Connection, request: UUID, outcome: str, now: datetime) -
 
 def unanswered(connection: Connection, now: datetime, limit: int) -> int:
     """End at most `limit` acts whose time to answer passed (`ANSWER_WITHIN`) as `act_unanswered`; how many."""
+    connection.execute(_STATE)
     rows = connection.execute(_UNANSWERED, (ANSWER_WITHIN, now - ANSWER_WITHIN, limit)).fetchall()
     for row in rows:
         audit(connection, row, "ended", now)

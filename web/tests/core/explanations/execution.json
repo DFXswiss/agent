@@ -45,11 +45,13 @@
   ],
   "open": 0,
   "texts": {
+    "acts.account": "consent",
     "acts.failed": "error",
     "acts.limit.draft": "warning",
     "acts.limit.head": "warning",
     "acts.logged": "consent",
     "acts.named": "state",
+    "acts.reason.account_changed": "state",
     "acts.reason.account_unconfirmed": "state",
     "acts.reason.account_unknown": "state",
     "acts.reason.act_invalid": "error",

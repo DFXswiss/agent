@@ -2053,10 +2053,14 @@ describe("the person's own act (ADR-3726)", () => {
     expect(items.map((item) => item.dataset.code)).toEqual(own().conditions);
     expect(screen.getByTestId('release.own')).toHaveTextContent('Your own GitHub account merges this pull request');
     expect(screen.queryByTestId('release.approve.withheld')).toBeNull();
+    // the account that writes is named, and the approval carries its number
+    const account = own().right.account_id;
+    expect(screen.getByTestId('acts.account')).toHaveAttribute('data-account', String(account));
     fireEvent.click(await give());
     await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'ordered'));
     expect(made.auth.state.gestures).toBe(1);
-    const act = made.bodies[0]!.act as { passed_over: unknown; request: { header: unknown } };
+    const act = made.bodies[0]!.act as { passed_over: unknown; account_id: unknown; request: { header: unknown } };
+    expect(act.account_id).toBe(account);
     expect(act.passed_over).toEqual(own().conditions);
     expect(act.request.header).toMatchObject({ kind: 'github.person_act', device: device.id });
     expect('exception' in made.bodies[0]! || 'review' in made.bodies[0]!).toBe(false);
@@ -2107,9 +2111,9 @@ describe("the person's own act (ADR-3726)", () => {
     expect(await give()).toBeEnabled();
   });
 
-  it('opens by itself once the hub has read the right of the person', async () => {
+  it.each(['right_unread', 'facts_missing'])('opens by itself once the hub has read it (%s)', async (refusal) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const made = await ready({ own: own({ refusal: 'right_unread' }) }, { grant: false });
+    const made = await ready({ own: own({ refusal }) }, { grant: false });
     onPage(made);
     const route = `GET /v1/workgroups/${made.t.wg}/release-overview`;
     await waitFor(() => expect(made.t.client.of(route)).toHaveLength(1));

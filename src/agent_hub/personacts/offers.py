@@ -3,13 +3,14 @@
 Every `INTERVAL_SECONDS` it works out, for every kind of person at once (`rights.KINDS`), what holds each act:
 
 - **Of a pull request** (`keep`, `hub.core_pull_acts`): each act of `store.PULL_ACTS` with its conditions and one
-  refusal per kind of person. Every open pull request, each that was open at the last pass, and those without an
-  answer yet.
+  refusal per kind of person. Every open pull request, each whose state or head moved since its answer, and those
+  without an answer yet.
 - **Of a release** (`keep_release`, `hub.release_own`): the person's own act on a release pull request
   (`release.offer`), for each workgroup with a live deploy target. Every open one, one that changed within `RECENT`,
   and those without an answer yet.
 
-The requests only select the stored answer of the asking person's kind (`store.of_page`, `release.offered`). They decide
+The requests only select the stored answer of the asking person's kind (`store.of_page`, `release.offered`), and only
+while it is one for the present head: the checks of a head say nothing about the next one. They decide
 nothing with it: an order and the write are judged again from the tables themselves, each in its own transaction, so an
 answer that is a few seconds old never lets anything through.
 
@@ -46,7 +47,7 @@ RECENT = timedelta(days=2)
 OPEN: LiteralString = "SELECT id FROM hub.core_pull WHERE state = 'open' ORDER BY id"
 ENDED: LiteralString = (
     "SELECT p.id FROM hub.core_pull_acts a JOIN hub.core_pull p ON p.id = a.pull_id"
-    " WHERE a.state = 'open' AND p.state <> 'open' ORDER BY p.id"
+    " WHERE p.state <> 'open' AND (a.state <> p.state OR a.head_sha <> p.head_sha) ORDER BY p.id"
 )
 MISSING: LiteralString = (
     "SELECT p.id FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id AND r.unlisted_at IS NULL"
@@ -54,12 +55,14 @@ MISSING: LiteralString = (
     " (SELECT FROM hub.core_pull_acts a WHERE a.pull_id = p.id) ORDER BY p.id DESC LIMIT %s"
 )
 KEEP: LiteralString = (
-    "INSERT INTO hub.core_pull_acts AS k (pull_id, org_id, state, author_id, acts, changed_at)"
-    " SELECT p.id, p.org_id, v.value ->> 'state', (v.value ->> 'author')::bigint, v.value -> 'acts', %(now)s"
+    "INSERT INTO hub.core_pull_acts AS k (pull_id, org_id, state, head_sha, author_id, acts, changed_at)"
+    " SELECT p.id, p.org_id, v.value ->> 'state', v.value ->> 'head',"
+    " (v.value ->> 'author')::bigint, v.value -> 'acts', %(now)s"
     " FROM jsonb_each(%(rows)s) AS v JOIN hub.core_pull p ON p.id = v.key::uuid ORDER BY p.id"
-    " ON CONFLICT (pull_id) DO UPDATE SET state = EXCLUDED.state, author_id = EXCLUDED.author_id,"
-    " acts = EXCLUDED.acts, changed_at = EXCLUDED.changed_at"
-    " WHERE (k.state, k.author_id, k.acts) IS DISTINCT FROM (EXCLUDED.state, EXCLUDED.author_id, EXCLUDED.acts)"
+    " ON CONFLICT (pull_id) DO UPDATE SET state = EXCLUDED.state, head_sha = EXCLUDED.head_sha,"
+    " author_id = EXCLUDED.author_id, acts = EXCLUDED.acts, changed_at = EXCLUDED.changed_at"
+    " WHERE (k.state, k.head_sha, k.author_id, k.acts)"
+    " IS DISTINCT FROM (EXCLUDED.state, EXCLUDED.head_sha, EXCLUDED.author_id, EXCLUDED.acts)"
 )
 DUE: LiteralString = (
     "SELECT r.org_id, w.wg_id, p.number FROM hub.core_repo r"
@@ -81,7 +84,12 @@ def keep(connection: Connection, ids: Sequence[UUID], now: datetime, *, records:
     """Work out and store the answers of the pull requests `ids`; how many changed. `records` is the switch
     `records_decide` (`pulls.review_source`)."""
     rows = {
-        str(ident): {"state": found.state, "author": found.author, "acts": store.offers(found, repo)}
+        str(ident): {
+            "state": found.state,
+            "head": found.head_sha,
+            "author": found.author,
+            "acts": store.offers(found, repo),
+        }
         for ident, repo, found in store.pulls(connection, ids, records=records)
     }
     return connection.execute(KEEP, {"rows": Jsonb(rows), "now": now}).rowcount

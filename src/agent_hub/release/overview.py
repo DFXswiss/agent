@@ -187,7 +187,8 @@ def admit_own(
     if merged is None:
         found = exception.read(connection, scope.org, release.pull, scope.now, wg)
         shown = shown_of(connection, scope.org, release.pull, scope.now)
-        judged = personal.conditions(connection, scope.org, shown, found)
+        draft = personal.drafted(connection, scope.org, release.pull)
+        judged = personal.conditions(connection, scope.org, shown, found, draft=draft)
     return personal.admit(connection, scope, judged, given, merged=merged, wg=wg)
 
 

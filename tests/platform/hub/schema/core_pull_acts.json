@@ -3,6 +3,7 @@
     ["pull_id", "uuid"],
     ["org_id", "uuid"],
     ["state", "text"],
+    ["head_sha", "text"],
     ["author_id", "bigint"],
     ["acts", "jsonb"],
     ["changed_at", "timestamp with time zone"]

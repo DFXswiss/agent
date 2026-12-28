@@ -18,6 +18,7 @@ from agent_hub.release.exception import Check, Found
 from agent_hub.release.rules import Rules
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.merging.support import pull
+from tests.platform.hub.personacts.support import worked_out
 from tests.platform.hub.release.support import (
     BASE,
     HEAD,
@@ -241,6 +242,7 @@ def test_a_pair_the_hub_has_not_read_names_no_total(checkpoints: Checkpoints) ->
 def test_a_closed_release_names_no_check_and_still_what_it_brought(checkpoints: Checkpoints) -> None:
     filled(checkpoints)
     release_pull(checkpoints, state="closed")
+    worked_out(checkpoints.outbox.hub)
     right = {"account_id": None, "role": None, "read_at": None, "reason": "account_unknown"}
     own: dict[str, Any] = {"act": "rollout", "refusal": "not_merged", "conditions": [], "right": right, "node_id": None}
     confirmed: dict[str, Any] = {
