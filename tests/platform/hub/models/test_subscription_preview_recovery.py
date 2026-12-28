@@ -333,6 +333,7 @@ def test_the_moments_of_a_subscription_lie_in_now_exclusive_to_the_end_inclusive
     assert (x, values) == ([NOW, NOW + D, NOW + summary.PREVIEW_MS], [40.0, 100.0, 100.0])
 
 
+@pytest.mark.parametrize("ended", [NOW - MINUTE, NOW], ids=["passed", "exactly-now"])
 def test_a_release_that_already_passed_counts_just_after_now(ended: int) -> None:
     windows = (Window("five_hour", 30, NOW + 2 * H),)
     row = record("d0", windows, state="exhausted", release=ended)

@@ -790,6 +790,26 @@ def test_a_move_off_the_pool_interrupted_before_its_delivery_withdraws_the_sessi
     run(store_dsn, body)
 
 
+def test_an_unbind_without_a_pool_deletes_the_binding_an_earlier_daemon_stored(store_dsn: str) -> None:
+    """`operator.unbind` on a fresh daemon that has no pool, over the real store: the row of an earlier daemon goes all
+    the same - the session's usage would else be taken for that entry's -, its origin on the pool stays
+    (`operator.used_pool`), and no pool is made for it."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        context = env.context
+        name = "sub-01930005-0000-7000-8000-0000000000a1"
+        await holding(env, "entry:" + name)
+        await operator.bind(context, Pool(), SID, name)
+        assert operator.pool_for(context) is None
+        assert await operator.stored_binding(context, SID) == name
+        await operator.unbind(context, SID)
+        assert await operator.stored_binding(context, SID) is None
+        assert await operator.used_pool(context, SID)
+        assert operator.pool_for(context) is None
+
+    run(store_dsn, body)
+
+
 def test_an_unknown_holder_on_a_device_without_a_pool_or_identity_keeps_what_it_holds(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
