@@ -27,7 +27,10 @@ import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
 import type { StoreState } from '../store/store';
 
-export { isAddress, PROFILE_CLAIM, PROGRAM_KIND, programEmail, tokenAddress } from '../credentials/address';
+export { isAddress, PROFILE_CLAIM, programEmail, tokenAddress } from '../credentials/address';
+
+/** The record kind of the second program's subscription login (`contracts/credentials/openai_subscription.json`). */
+export const PROGRAM_KIND = 'openai_subscription';
 
 /** An address sealed for the members of one organization. */
 export interface SealedAddress {

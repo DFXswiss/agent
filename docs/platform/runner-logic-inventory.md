@@ -112,7 +112,7 @@ On 2026-12-27 #3146 added the module line of `src/agent_runner/workvm/runkeep.py
 On 2026-12-27 #3228 added the module lines of `src/agent_runner/operations/pull_note.py` and `src/agent_runner/queries/notes.py` (#2925), neither of which names an item, and removed the second line of `src/agent_runner/workvm/runkeep.py`: 603 items, 1042 module lines, of which 529 name no item.
 On 2026-12-27 #3351 added the module line of `src/agent_runner/runplace/shutdown.py`, which names no item: 603 items, 1043 module lines, of which 530 name no item.
 On 2026-12-27 #3422 added the module line of `src/agent_runner/github/rights.py` (#3069), which names no item, and counted the module table again, with module lines no count above included: 603 items, 1049 module lines, of which 536 name no item.
-On 2026-12-27 #3327 counted the module table again and added no item: the device reports that a record holds no login and nothing a login left, and the hub decides when it goes (ADR-1892 section 6e): 603 items, 1054 module lines, of which 540 name no item, with the two of #3390 included.
+On 2026-12-27 #3327 counted the module table again and added no item: the device reports that a record holds no login and nothing a login left, and the hub decides when it goes (ADR-1892 section 6e): 603 items, 1056 module lines, of which 542 name no item, with the two of #3390 and `src/agent_runner/subscription_kinds.py` (#3383) included.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -6670,6 +6670,10 @@ covers that.
   - Items: RV-09, SE-27, SE-31, SE-56, SE-57, SE-58
 - Module: `src/agent_runner/subagents/vm_retire.py`
   - Items: SE-58
+- Module: `src/agent_runner/subscription_address.py`
+  - Items: none - table of the providers' address sources
+- Module: `src/agent_runner/subscription_kinds.py`
+  - Items: none - registry of the subscription kinds (ADR-3383), the twin of the hub's
 - Module: `src/agent_runner/supervisor.py`
   - Items: SE-07
 - Module: `src/agent_runner/sync/__init__.py`

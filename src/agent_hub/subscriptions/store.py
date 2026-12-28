@@ -77,6 +77,7 @@ from agent_hub.models import limits
 from agent_hub.models.quotas import further_state, own_usage, unread
 from agent_hub.subscriptions import need, outcomes
 from agent_hub.subscriptions.accounts import duplicate_owners
+from agent_hub.subscriptions.reported import by_owner
 from agent_hub.subscriptions.shared import released_in
 from agent_hub.usage.routes import quota_rows
 
@@ -314,10 +315,9 @@ def rows_for(
     keys = {identity.id: access_keys(identity) for identity in records}
     asked = [own, *(key for found in keys.values() for key in found)]
     active = limits.active(connection, asked, now) if held is None else held
-    own_reading = (
-        _primary_reading(connection, user) if any(i.primary and i.kind == SUBSCRIPTION for i in records) else None
-    )
-    read = {i.id: own_reading if i.primary and i.kind == SUBSCRIPTION else readings.get(i.id) for i in records}
+    owned = {identity.id for identity in records if by_owner(identity.kind, identity.primary)}
+    own_reading = _primary_reading(connection, user) if owned else None
+    read = {i.id: own_reading if i.id in owned else readings.get(i.id) for i in records}
     # a record is listed only with an outcome of its measurement (ADR-1892 section 6d): its reading, its failure or both
     # and only as a finished one with an address (`outcomes.LISTED`, section 6e)
     failed = outcomes.failures(connection, read)

@@ -59,10 +59,10 @@ export function UnlistedLogin({
       className="flex flex-col gap-1"
       data-testid="subscriptions.login"
       data-key={id}
-      data-mode={found.kind === 'claude' ? found.input.mode : 'manual'}
+      data-mode={found.kind === 'link' ? found.input.mode : 'manual'}
     >
       <h2 className="font-semibold [overflow-wrap:anywhere]">{found.name ?? t('subscription-login.login-now')}</h2>
-      {found.kind === 'claude' ? (
+      {found.kind === 'link' ? (
         <SubscriptionLogin
           input={found.input}
           {...(found.org !== undefined && { org: found.org })}

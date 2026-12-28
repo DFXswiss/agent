@@ -24,16 +24,16 @@ describe('the login of a subscription no list holds', () => {
     const { t, hub } = await world();
     await hub.add(A, nameless({ name: 'Former' }));
     const input = { subscriptionId: A, mode: 'manual' };
-    expect(await unlistedLogin(t.context, A)).toEqual({ kind: 'claude', name: 'Former', input });
+    expect(await unlistedLogin(t.context, A)).toEqual({ kind: 'link', name: 'Former', input });
     await hub.add(A, nameless({ mailbox: MAILBOX }));
     expect(await unlistedLogin(t.context, A)).toEqual({
-      kind: 'claude',
+      kind: 'link',
       name: null,
       input: { subscriptionId: A, mode: 'automatic', ownMailbox: true },
     });
     // one that does not open here is logged in all the same: the login needs its ID only
     await hub.add(A, nameless({ name: 'Shut' }), { key: Secret.random() });
-    expect(await unlistedLogin(t.context, A)).toEqual({ kind: 'claude', name: null, input });
+    expect(await unlistedLogin(t.context, A)).toEqual({ kind: 'link', name: null, input });
   });
 
   it('is on "Model access" for the own subscription of either provider', async () => {
@@ -61,16 +61,16 @@ describe('the login of a subscription no list holds', () => {
     await w.put(P1, programBody(), { program: true, primary: true });
     await w.put(P2, programBody({ name: 'Second' }), { program: true });
     expect(await unlistedLogin(w.t.context, A)).toEqual({
-      kind: 'claude',
+      kind: 'link',
       name: 'Tessa',
       org,
       input: { subscriptionId: A, mode: 'manual' },
     });
     // the plain login is the primary one's; a further one is named by its ID, and so is one that does not open here
-    expect(await unlistedLogin(w.t.context, P1)).toEqual({ kind: 'openai', name: null, org });
-    expect(await unlistedLogin(w.t.context, P2)).toEqual({ kind: 'openai', name: 'Second', org, subscriptionId: P2 });
+    expect(await unlistedLogin(w.t.context, P1)).toEqual({ kind: 'device', name: null, org });
+    expect(await unlistedLogin(w.t.context, P2)).toEqual({ kind: 'device', name: 'Second', org, subscriptionId: P2 });
     await w.put(P1, programBody(), { program: true, primary: true, key: Secret.random() });
-    expect(await unlistedLogin(w.t.context, P1)).toEqual({ kind: 'openai', name: null, org, subscriptionId: P1 });
+    expect(await unlistedLogin(w.t.context, P1)).toEqual({ kind: 'device', name: null, org, subscriptionId: P1 });
   });
 
   it('is not guessed when the hub does not answer', async () => {

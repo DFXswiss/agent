@@ -70,13 +70,15 @@ from agent_runner.crypto.subaddress import (
     token_address,
     token_claims,
 )
+from agent_runner.subscription_address import source_of
+from agent_runner.subscription_kinds import SUBSCRIPTION_KINDS
 
 __all__ = ["is_address", "token_address"]
 
 CLAUDE_KIND = "claude_subscription"
 PROGRAM_KIND = "openai_subscription"
 """The kind of the second provider's login (`PROGRAM_KIND` of the web)."""
-KINDS = frozenset({CLAUDE_KIND, PROGRAM_KIND})
+KINDS = SUBSCRIPTION_KINDS
 """The kinds stored only with an address; the hub refuses the fields for every other one."""
 KIND_PROVIDERS = {CLAUDE_KIND: "claude", PROGRAM_KIND: "openai"}
 """The provider family of each kind of subscription record (SUB-PROVIDER)."""
@@ -103,7 +105,7 @@ def program_address(body: dict[str, Any]) -> str | None:
 
 def body_address(kind: str, body: dict[str, Any]) -> str | None:
     """The address the opened body of a record of `kind` names, None when it names none."""
-    if kind == PROGRAM_KIND:
+    if source_of(kind).token:
         return program_address(body)
     email = body.get("email")
     return email if is_address(email) else None

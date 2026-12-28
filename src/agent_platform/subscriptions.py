@@ -222,6 +222,9 @@ REVOKE_PAGES = {KIND: REVOKE_AT, PROGRAM_KIND: PROGRAM_REVOKE_AT}
 FULL = frozenset({"first_program_full", "second_program_full"})
 """The hub's reasons for a new further subscription beyond the program's limit (`size_exceeded`)."""
 PRIMARY_NAME = "own sessions"
+OWN_LOGINS = {"claude": "agent-platform claude login --email <email>", "openai": None}
+"""The command that logs the user's own primary record in again, by provider; None: by its ID like every other one
+(`subsummary.login_command`)."""
 DEFAULT_WAIT_S = 30
 IMAP_PORT = 993
 """The IMAP port of an own mailbox when none is named (IMAP over TLS)."""
@@ -834,9 +837,8 @@ def overview(
         if entry.get("email") is None and entry["id"] in seen:
             version = seen[entry["id"]][0]
             entry["email"] = subaddresses.stored_address(opener, owner, stored.get(entry["id"]), version)
-        first = entry["primary"] and entry["provider"] == FIRST_PROVIDER
-        own = "agent-platform claude login --email <email>"
-        subaddresses.needs_login(entry, own if first else subsummary.login_command(entry["id"]))
+        own = OWN_LOGINS.get(entry["provider"]) if entry["primary"] else None
+        subaddresses.needs_login(entry, own or subsummary.login_command(entry["id"]))
         entry.update(subaddresses.own_title(entry))
     unread = [meta[sublist.UNREAD] for meta in found if sublist.UNREAD in meta]
     return {
@@ -1587,7 +1589,7 @@ def change(
         version = int(str(header["version"]))
         try:
             named = _released(account, header, body, before, org)
-            if primary and org is None and kind == PROGRAM_KIND and not same:
+            if primary and org is None and not same:
                 named = _new_login(account, header, email, keys)
             stored = _seal_put(
                 account,

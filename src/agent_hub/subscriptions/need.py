@@ -45,6 +45,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.notifications import rules
 from agent_hub.notifications.rules import Notification
 from agent_hub.subscriptions.outcomes import ADDRESS_UNKNOWN, INCOMPLETE, UNSHOWN
+from agent_hub.subscriptions.reported import KEPT_BY_OWNER, kind_of
 
 Connection = psycopg.Connection[Any]
 KIND = "subscription.attention"
@@ -73,7 +74,7 @@ REFUSED = (
     " FROM hub.credential c WHERE c.id = %(id)s AND c.owner_id = %(owner)s AND c.kind = %(kind)s"
     " AND NOT EXISTS (SELECT 1 FROM hub.subscription_quota q"
     " WHERE q.credential_id = c.id AND NOT q.unreadable AND q.fetched_at > %(fetched)s)"
-    " AND NOT (c.is_primary AND c.kind = 'claude_subscription' AND EXISTS (SELECT 1 FROM hub.quota_snapshot s"
+    f" AND NOT ({KEPT_BY_OWNER} AND EXISTS (SELECT 1 FROM hub.quota_snapshot s"
     " WHERE s.owner_id = c.owner_id AND s.fetched_at > %(fetched)s))"
     " ON CONFLICT (credential_id) DO UPDATE SET cause = EXCLUDED.cause, blocker = EXCLUDED.blocker,"
     " fetched_at = EXCLUDED.fetched_at, device_id = EXCLUDED.device_id, record_version = NULL"
@@ -82,7 +83,6 @@ REFUSED = (
     " RETURNING credential_id"
 )
 """The hub's own need of a refused reading (module docstring); none for a refusal older than a reading that worked."""
-FAMILY_KIND = "openai_subscription"
 
 
 def record_of(connection: Connection, owner: UUID, subscription: UUID | None) -> UUID | None:
@@ -135,21 +135,20 @@ def refused(
     fetched_at: datetime,
     device: UUID,
     now: datetime,
-    program: bool = False,
+    family: str | None = None,
 ) -> list[Notification]:
     """Keep the hub's need of a reading the provider refused, which its device reported without one (module docstring);
-    the notification rows written. `program`: a reading of the second program, where the device that renews the record
-    reports its needs apart, so a stored one stands; for the first program the report says that the need before it has
-    ended."""
-    record = subscription if program else record_of(connection, owner, subscription)
+    the notification rows written. `family`: what the item of the reading names (`reported.kind_of`). With one, the
+    device that renews the record reports its needs apart, so a stored one stands; without one the report says that the
+    need before it has ended."""
+    record = record_of(connection, owner, subscription) if family is None else subscription
     if record is None:
         return []
     before = connection.execute(
         "SELECT blocker FROM hub.subscription_need WHERE credential_id = %s FOR UPDATE", (record,)
     ).fetchone()
-    kind = FAMILY_KIND if program else "claude_subscription"
-    values = {"id": record, "owner": owner, "kind": kind, "fetched": fetched_at, "device": device}
-    if connection.execute(REFUSED, {**values, "replace": not program}).fetchone() is None:
+    values = {"id": record, "owner": owner, "kind": kind_of(family), "fetched": fetched_at, "device": device}
+    if connection.execute(REFUSED, {**values, "replace": family is None}).fetchone() is None:
         return []
     if before is not None and before[0] == MANUAL:
         return []

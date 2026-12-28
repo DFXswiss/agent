@@ -4,10 +4,11 @@ section 11.8).
 No login of either agent program is stored without its account's address: the writers of a login
 (`subscriptions.store_login`, `cache.put`) call this module themselves, so no caller can leave the address out.
 
-- `named(context, kind, body)`: `body` with its `email`. The second program's access token names it
-  (`subaddress.token_address`), else the login's own `email` counts, else - the first program - the provider's profile
-  asked with the new token (`quota.account.read_address`). `CredentialUnavailable("no_address")` when the account names
-  none, `("address_unread")` when the provider gave no answer now; nothing is stored then.
+- `named(context, kind, body)`: `body` with its `email`. The access token names it where the provider's do
+  (`subscription_address.source_of`, `subaddress.token_address`), else the login's own `email` counts, else the
+  provider's profile where it has one, asked with the new token (`quota.account.read_address`).
+  `CredentialUnavailable("no_address")` when the account names none, `("address_unread")` when the provider gave no
+  answer now; nothing is stored then.
 - `sealed(context, record, email, body)`: the fields `address` and `addresses` of the request that writes `record`:
   the address under the owner's credential key of the record's own epoch, and once per organization the record concerns
   whose current scope key this device holds - the owning organization, the ones its `use` names and the ones the hub
@@ -38,11 +39,11 @@ from agent_runner.orgs.keys import load_scope_key, newest_held
 from agent_runner.quota.account import read_address
 from agent_runner.quota.reader import client_of
 from agent_runner.reconcile import wire
+from agent_runner.subscription_address import source_of
+from agent_runner.subscription_kinds import SUBSCRIPTION_KINDS
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
-FIRST = "claude_subscription"
-SECOND = "openai_subscription"
-KINDS = frozenset({FIRST, SECOND})
+KINDS = SUBSCRIPTION_KINDS
 """The kinds whose records carry an address; the hub refuses the fields for every other one."""
 TARGET = "/v1/device/subscription-addresses"
 MAX_WRITE = 50
@@ -65,11 +66,11 @@ def failure_code(reason: str) -> str:
 
 async def named(context: Any, kind: str, body: Mapping[str, object]) -> dict[str, object]:
     """`body` with the address of its account (module docstring)."""
-    token, own = body.get("token"), body.get("email")
-    email = token_address(token) if kind == SECOND else None
+    token, own, source = body.get("token"), body.get("email"), source_of(kind)
+    email = token_address(token) if source.token else None
     if email is None and is_address(own):
         email = str(own)
-    if email is None and kind == FIRST and isinstance(token, str) and token:
+    if email is None and source.profile and isinstance(token, str) and token:
         known, email = await read_address(client_of(context), context.config.anthropic_usage_url, token)
         if not known:
             raise CredentialUnavailable(UNREAD)

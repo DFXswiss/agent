@@ -46,19 +46,12 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { EMAIL_RE } from '../requests/bodies';
 import { type RequestsContext, RequestError } from '../requests/client';
-import {
-  ADDRESS_REQUIRED,
-  addressFields,
-  bodyEmail,
-  ownOrgs,
-  PROGRAM_KIND,
-  SUBSCRIPTION_KIND,
-  tokenAddress,
-} from './address';
+import { ADDRESS_REQUIRED, addressFields, bodyEmail, ownOrgs, tokenAddress } from './address';
 import { type CredentialEntry, setCredentials } from '../store/slices/credentials';
 import { logsIncomplete } from '../store/slices/orgs';
 import type { Store } from '../store/store';
 import { programEmail } from '../subscriptions/addresses';
+import { isSubscriptionKind, type SubscriptionKind } from '../subscriptions/kinds';
 import { isInstructionsBody, isMissionBody, isRepositoriesBody, isStateBody, missionEntries } from './mission-body';
 import { isTelegramBotBody } from './telegram-body';
 import { ownStored } from '../subscriptions/addresses';
@@ -744,8 +737,6 @@ export async function fetchRecord(context: RequestsContext, kind: CredentialKind
 export const openCode = (error: unknown): string =>
   error instanceof CryptoError || error instanceof RequestError ? error.code : 'unavailable';
 
-const isSubscription = (kind: CredentialKind): boolean => kind === SUBSCRIPTION_KIND || kind === PROGRAM_KIND;
-
 /** The summary of an opened subscription login by its account's address: the one the hub holds when the body names none
  *  (`ownStored`), null when it holds none either - such a login is not listed (ADR-1892 section 6e). An address that
  *  could not be read is not "none". */
@@ -755,12 +746,12 @@ async function namedSummary(
   { header, body, summary }: Awaited<ReturnType<typeof openRecord>>,
   keys: readonly OwnKey[],
 ): Promise<Summary | null> {
-  if (!isSubscription(kind) || bodyEmail(kind, body) !== null) return summary;
+  if (!isSubscriptionKind(kind) || bodyEmail(kind, body) !== null) return summary;
   const record = { id: String(header.id), version: header.version as number, owner: String(header.owner) };
   const found = await ownStored(context, record, keys).catch(() => ({ email: null, missing: false }));
   if (found.missing) return null;
   // the summary of a subscription of either provider has its address (`summarize`)
-  const named = summary as Extract<Summary, { kind: 'claude_subscription' | 'openai_subscription' }>;
+  const named = summary as Extract<Summary, { kind: SubscriptionKind }>;
   return { ...named, email: found.email };
 }
 
@@ -828,7 +819,7 @@ async function putOnce(context: RequestsContext, kind: CredentialKind, body: unk
   const id = typeof storedId === 'string' ? storedId : uuid7(context.now());
   const sealedFor = { id, owner: userId, epoch: key.epoch, key: key.key };
   const state = context.store.getState();
-  const address = isSubscription(kind)
+  const address = isSubscriptionKind(kind)
     ? await addressFields(state, sealedFor, bodyEmail(kind, body), [], ownOrgs(state))
     : {};
   const record = await sealRecord({
@@ -853,7 +844,7 @@ async function putOnce(context: RequestsContext, kind: CredentialKind, body: unk
 /** Stores `body` as the user's `kind` credential (module comment); returns the new version. */
 export async function putCredential(context: RequestsContext, kind: CredentialKind, body: unknown): Promise<number> {
   if (!validBody(kind, body)) refuse('params_invalid');
-  if (isSubscription(kind) && bodyEmail(kind, body) === null) refuse(ADDRESS_REQUIRED);
+  if (isSubscriptionKind(kind) && bodyEmail(kind, body) === null) refuse(ADDRESS_REQUIRED);
   try {
     return await putOnce(context, kind, body);
   } catch (error) {

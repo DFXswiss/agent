@@ -8,7 +8,8 @@
 //   (`readById` of `onelist.ts`): the own subscription of either provider logs in on "Model access" (`startLoginPath`),
 //   a further one here, automatically when the opened record holds its own mailbox; an organization's on a device of
 //   its key.
-// - any other ID - removed meanwhile, or not the reader's to log in - is null: nothing opens.
+// - any other ID - removed meanwhile, not the reader's to log in, or of no kind this version knows - is null: nothing
+//   opens.
 //
 // A record that does not open here is logged in by link and code: the login needs its ID only.
 import { orgKeys } from '../credentials/orgkeys';
@@ -22,15 +23,20 @@ import {
 } from '../credentials/subscriptions';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext } from '../requests/client';
+import type { Subscription } from './kinds';
 import { startLoginPath } from './subscriptions';
 
 export type UnlistedLogin =
   /** It runs on another page. */
   | { readonly kind: 'page'; readonly path: string }
-  /** A further subscription of the first provider, own or with `org` that organization's; `name` its own name. */
-  | { readonly kind: 'claude'; readonly name: string | null; readonly org?: string; readonly input: LoginInput }
-  /** An organization's subscription of the second provider; without `subscriptionId` its plain primary one. */
-  | { readonly kind: 'openai'; readonly name: string | null; readonly org: string; readonly subscriptionId?: string };
+  /** By link and code or from a mailbox: a further subscription, own or with `org` that organization's; `name` its own
+   *  name. */
+  | { readonly kind: 'link'; readonly name: string | null; readonly org?: string; readonly input: LoginInput }
+  /** On a device of the organization's key; without `subscriptionId` its plain primary one. */
+  | { readonly kind: 'device'; readonly name: string | null; readonly org: string; readonly subscriptionId?: string };
+
+/** How an organization's subscription of each provider logs in. */
+const ORG_LOGIN: Readonly<Record<Subscription['family'], 'link' | 'device'>> = { claude: 'link', openai: 'device' };
 
 const headerOf = (record: unknown): Record<string, unknown> =>
   isRecord(record) && isRecord(record.header) ? record.header : {};
@@ -43,10 +49,10 @@ export async function unlistedLogin(context: RequestsContext, id: string): Promi
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) throw new RequestError('unauthorized');
   const answer = await fetchSubscription(context, id, true);
-  if (!isRecord(answer) || typeof answer.owner_id !== 'string') return null;
+  const provider = isRecord(answer) ? providerOfKind(headerOf(answer.record).kind) : null;
+  if (!isRecord(answer) || typeof answer.owner_id !== 'string' || provider === null) return null;
   const primary = answer.primary === true;
   const org = answer.owner_id === userId ? undefined : answer.owner_id;
-  const provider = providerOfKind(headerOf(answer.record).kind) ?? 'claude';
   if (org === undefined && primary)
     return { kind: 'page', path: startLoginPath({ key: id, source: 'record', primary, provider }) };
   const body = await (org === undefined ? ownKeys(context, userId, identity) : orgKeys(context, org))
@@ -55,14 +61,14 @@ export async function unlistedLogin(context: RequestsContext, id: string): Promi
       (opened) => opened.body,
       () => null,
     );
-  if (org !== undefined && provider === 'openai') {
+  if (org !== undefined && ORG_LOGIN[provider] === 'device') {
     // the plain login is the primary one's without a name and a note; one that does not open is named by its ID
     const plain = primary && body !== null && body.name === undefined && body.note === undefined;
-    return { kind: 'openai', name: nameOf(body), org, ...(!plain && { subscriptionId: id }) };
+    return { kind: 'device', name: nameOf(body), org, ...(!plain && { subscriptionId: id }) };
   }
   const own = body !== null && isMailbox(body.mailbox);
   return {
-    kind: 'claude',
+    kind: 'link',
     name: nameOf(body),
     ...(org !== undefined && { org }),
     input: { subscriptionId: id, mode: own ? 'automatic' : 'manual', ...(own && { ownMailbox: true }) },

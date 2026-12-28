@@ -29,10 +29,10 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.subscription_kinds import SUBSCRIPTION_KINDS
+from agent_hub.subscriptions.reported import KEPT_BY_OWNER
 
 Connection = psycopg.Connection[Any]
-KINDS = ("claude_subscription", "openai_subscription")
-"""The kinds of subscription records (`hub.credential.kind`)."""
 Cause = Literal["rate_limited", "unreachable", "provider_error", "invalid_answer", "no_windows", "unopened", "no_login"]
 """Why a device's measurement gave no reading: the provider's `429`, no connection or a timeout, another status, a
 document out of form, a document without a window, a record that does not open on the device, a record without a
@@ -48,12 +48,12 @@ EXPIRED_AT_ONCE = 200
 HAS_OUTCOME = (
     "(EXISTS (SELECT 1 FROM hub.subscription_quota oq WHERE oq.credential_id = c.id)"
     " OR EXISTS (SELECT 1 FROM hub.subscription_failure ox WHERE ox.credential_id = c.id)"
-    " OR (c.is_primary AND c.kind = 'claude_subscription' AND ("
+    f" OR ({KEPT_BY_OWNER} AND ("
     "EXISTS (SELECT 1 FROM hub.quota_snapshot os WHERE os.owner_id = c.owner_id)"
     " OR EXISTS (SELECT 1 FROM hub.quota_unreadable ou WHERE ou.owner_id = c.owner_id))))"
 )
-"""Over a record `c` of `hub.credential`: its measurement has an outcome. Each branch is a probe of a primary key (the
-readings of a person's own first-program record are kept by owner)."""
+"""Over a record `c` of `hub.credential`: its measurement has an outcome. Each branch is a probe of a primary key (some
+readings are kept by owner, `reported.KEPT_BY_OWNER`)."""
 INCOMPLETE = "login_incomplete"
 ADDRESS_UNKNOWN = "address_unknown"
 UNSHOWN = (INCOMPLETE, ADDRESS_UNKNOWN)
@@ -117,7 +117,8 @@ def primary(connection: Connection, owner: UUID, kind: str) -> UUID | None:
 def fail(connection: Connection, *, record: UUID, owner: UUID, cause: str, at: datetime, device: UUID) -> None:
     """Keep the failure a device reported (module docstring); dropped without an error when the owner holds no such
     subscription record (it may have been deleted meanwhile)."""
-    names = {"id": record, "owner": owner, "cause": cause, "at": at, "device": device, "kinds": list(KINDS)}
+    kinds = sorted(SUBSCRIPTION_KINDS)
+    names = {"id": record, "owner": owner, "cause": cause, "at": at, "device": device, "kinds": kinds}
     connection.execute(FAIL, names)
 
 
@@ -147,5 +148,5 @@ def beside(failure: dict[str, Any] | None, reading: dict[str, Any] | None) -> di
 def expire(connection: Connection, now: datetime) -> list[tuple[UUID, UUID]]:
     """Name `NO_DEVICE` for at most `EXPIRED_AT_ONCE` records that waited longer than `WAIT` (module docstring); the
     records with their owners."""
-    names = {"now": now, "before": now - WAIT, "kinds": list(KINDS), "most": EXPIRED_AT_ONCE}
+    names = {"now": now, "before": now - WAIT, "kinds": sorted(SUBSCRIPTION_KINDS), "most": EXPIRED_AT_ONCE}
     return [(UUID(str(record)), UUID(str(owner))) for record, owner in connection.execute(EXPIRE, names).fetchall()]

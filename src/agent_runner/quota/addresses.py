@@ -16,15 +16,15 @@ record has its address when it is first listed:
 - **what**: each organization the hub names due (`due`) and whose current scope key this device holds, and the owner's
   own address (`owner_due`) under the owner's key of the record's epoch. An epoch the hub does not take yet, or a record
   another version of which was stored meanwhile, is written with the next round;
-- **the address** is the one the record names (`email`), for the second program the one its access token names first
-  (`subaddress.token_address`). A record of the first program from before without one is asked for at the provider's
-  profile endpoint with its own token (`account.read_address`). The address the hub already holds for the owner under
-  an older epoch is opened with that epoch's key and sealed again (`_stored`): a rotated key never makes a record
-  nameless, whatever became of its login. When nothing names one, nothing is written and the
-  record is logged by its ID (`address_unknown id=…`), once per version, since the same login gets the same answer: its
-  owner logs it in again. While the hub holds no address of such a record, the readings report it with the need
-  `address_unknown`
-  (`need.unnamed`, `need.with_address`). An address the record names is stored whatever became of its login;
+- **the address** is the one the record names (`email`), before it the one its access token names where the provider's
+  do (`subscription_address.source_of`, `subaddress.token_address`). A record from before without one is asked for at
+  the provider's profile endpoint, where it has one, with its own token (`account.read_address`). The address the hub
+  already holds for the owner under an older epoch is opened with that epoch's key and sealed again (`_stored`): a
+  rotated key never makes a record nameless, whatever became of its login. When nothing names one, nothing is written
+  and the record is logged by its ID (`address_unknown id=…`), once per version, since the same login gets the same
+  answer: its owner logs it in again. While the hub holds no address of such a record, the readings report it with the
+  need `address_unknown` (`need.unnamed`, `need.with_address`). An address the record names is stored
+  whatever became of its login;
 - **before the reading**: the versions this round judged are kept (`need.judged`), and a version it has not judged is
   read only after the next round (`need.waits`). When the hub or the provider gives no answer about a new version of a
   record nobody named before, that version stays unjudged and is asked about with the next round; every other record is
@@ -42,7 +42,7 @@ from typing import Any
 
 from agent_runner.credentials import cache, subscriptions
 from agent_runner.credentials.addresses import MAX_WRITE, TARGET
-from agent_runner.credentials.subscriptions import KIND, PROGRAM_KIND, Subscription
+from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.subaddress import (
     is_address,
@@ -58,6 +58,8 @@ from agent_runner.quota.account import read_address
 from agent_runner.quota.reader import ClientFactory, default_client
 from agent_runner.quota.subscription import POLL_S
 from agent_runner.reconcile import wire
+from agent_runner.subscription_address import source_of
+from agent_runner.subscription_kinds import BY_KIND
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
@@ -103,7 +105,7 @@ class AddressWriter:
         """Every subscription record of the owner this device caches, by ID."""
         found: dict[str, Subscription] = {}
         async with store_session(self.context.pool) as conn:
-            for kind in (KIND, PROGRAM_KIND):
+            for kind in BY_KIND:
                 found |= {item.id: item for item in await subscriptions.cached_of(conn, owner, kind)}
                 primary = await cache.cached(conn, owner, kind)
                 if primary is not None:
@@ -184,7 +186,8 @@ class AddressWriter:
         for a record that names none (logged once per version, module docstring)."""
         async with subscriptions.opened(self.context, item) as body:
             token, email = body.get("token"), body.get("email")
-        named = token_address(token) if item.kind == PROGRAM_KIND else None
+        source = source_of(item.kind)
+        named = token_address(token) if source.token else None
         if named is not None or is_address(email):
             return named or str(email)
         stored = await self._stored(item, kept)
@@ -193,7 +196,7 @@ class AddressWriter:
         if self.absent.get(item.id) == item.version:
             return None
         known, found = True, None
-        if item.kind != PROGRAM_KIND and isinstance(token, str) and token:
+        if source.profile and isinstance(token, str) and token:
             known, found = await read_address(self.client, self.usage_url, token)
         if not known:
             self.unread[item.id] = item.version

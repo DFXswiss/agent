@@ -24,13 +24,12 @@ import { isRecord } from '../registry';
 import { RequestError } from '../requests/client';
 import { orgEntry } from '../store/slices/orgs';
 import type { StoreState } from '../store/store';
+import { isSubscriptionKind, type Subscription, subscriptionOf } from '../subscriptions/kinds';
 
 export { isAddress };
 
-/** The record kind of the first program's subscription login. */
-export const SUBSCRIPTION_KIND = 'claude_subscription';
-/** The record kind of the second program's subscription login (`contracts/credentials/openai_subscription.json`). */
-export const PROGRAM_KIND = 'openai_subscription';
+/** Whether the access token of a provider's login names the account (`tokenAddress`), before its record's `email`. */
+const IN_TOKEN: Readonly<Record<Subscription['family'], boolean>> = { claude: false, openai: true };
 /** The claim of the provider's access token that names the account's profile (`{email}`), beside a plain `email`. */
 export const PROFILE_CLAIM = 'https://api.openai.com/profile';
 
@@ -76,8 +75,10 @@ export function programEmail(body: unknown): string | null {
 }
 
 /** The address the opened body of a record of `kind` names, null when it names none. */
-export const bodyEmail = (kind: string, body: unknown): string | null =>
-  kind === PROGRAM_KIND ? programEmail(body) : isRecord(body) && isAddress(body.email) ? body.email : null;
+export function bodyEmail(kind: string, body: unknown): string | null {
+  if (isSubscriptionKind(kind) && IN_TOKEN[subscriptionOf(kind).family]) return programEmail(body);
+  return isRecord(body) && isAddress(body.email) ? body.email : null;
+}
 
 /** The member key of `org` at `epoch` the browser holds, null when it holds none (not loaded, or not a member). */
 export function memberKey(state: StoreState, org: string, epoch: number): Secret | null {

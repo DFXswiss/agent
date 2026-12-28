@@ -20,8 +20,9 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_hub.errors import HubError
+from agent_hub.subscription_kinds import SUBSCRIPTION_KINDS
 
-KINDS = ("claude_subscription", "openai_subscription")
+KINDS = SUBSCRIPTION_KINDS
 """The kinds of subscription records, which are stored only with their address (`hub.credential.kind`)."""
 REASON = "address_required"
 MAX_ADDRESSES = 50

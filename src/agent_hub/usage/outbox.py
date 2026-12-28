@@ -106,7 +106,8 @@ from agent_hub.errors import HubError
 from agent_hub.outbox.base import Handler, ItemContext, PushContext, moment, session_facts
 from agent_hub.outbox.bodies import QuotaBody, RunUsageBody, UsageBody
 from agent_hub.subscriptions import accounts, history, need, outcomes
-from agent_hub.subscriptions.store import FAMILY_KINDS, store_family_reading, store_reading
+from agent_hub.subscriptions.reported import kind_of
+from agent_hub.subscriptions.store import store_family_reading, store_reading
 from agent_hub.usage import binding
 from agent_hub.usage.budget import utc_day
 from agent_hub.usage.polling import polls_for, reads_family, subscription_kinds
@@ -279,7 +280,7 @@ def _gave_none(item: ItemContext, body: QuotaBody, subscription: UUID | None, fe
     """Keep the cause of a measurement that gave no reading, or end the kept one with this report (module
     docstring); True for a failure, whose item changes nothing else."""
     owner = UUID(body.owner_id)
-    kind = "claude_subscription" if body.family is None else FAMILY_KINDS[body.family]
+    kind = kind_of(body.family)
     record = subscription or outcomes.primary(item.connection, owner, kind)
     if record is not None and body.failure is not None:
         outcomes.fail(item.connection, record=record, owner=owner, cause=body.failure, at=fetched, device=item.device)
@@ -331,7 +332,7 @@ def _program_need(item: ItemContext, body: QuotaBody, record: UUID, fetched: dat
             fetched_at=fetched,
             device=item.device,
             now=item.now,
-            program=True,
+            family=body.family,
         )
     )
 
