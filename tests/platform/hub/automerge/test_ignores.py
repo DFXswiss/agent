@@ -311,10 +311,9 @@ def run(
     monkeypatch: pytest.MonkeyPatch, writer: Any, scene: Scene, read: Read, before: Built, *, repo: str = REPO
 ) -> Built:
     monkeypatch.setattr(pool, "transaction", lambda _pool: nullcontext(writer))
-    context = SimpleNamespace(pool=None)
-    return asyncio.run(
-        ignores.with_ignores(context, read, repo, NUMBER, before, org_id=scene.org, repo_id=scene.repo, now=NOW)
-    )
+    context, repairing = SimpleNamespace(pool=None), mergerules.repairing(writer, scene.org, repo)
+    named: dict[str, Any] = {"org_id": scene.org, "repo_id": scene.repo, "now": NOW, "repairing": repairing}
+    return asyncio.run(ignores.with_ignores(context, read, repo, NUMBER, before, **named))
 
 
 def test_a_refused_row_is_a_failed_check_of_the_head(
@@ -400,6 +399,16 @@ def test_the_setting_of_the_repository_and_the_base_decides(
     assert run(monkeypatch, writer, scene, read, before, repo="example-org/other") is before
     writer.execute("UPDATE hub.core_merge_rule SET org_id = %s", (uuid7(),))  # another organization's
     assert run(monkeypatch, writer, scene, Read(added(text), text=text), before) is before
+
+
+def test_a_build_judges_by_the_setting_it_began_with(writer: psycopg.Connection[Any], scene: Scene) -> None:
+    """Review 2 of #3649. Red before: the setting was read again here, so a Ready compared another value than the one
+    the build had judged by."""
+    assert mergerules.repairing(writer, scene.org, REPO) == ("develop",)
+    text, before = entry(), built()
+    named: dict[str, Any] = {"org_id": scene.org, "repo_id": scene.repo, "now": NOW, "repairing": ()}
+    read = Read(added(text), text=text)
+    assert asyncio.run(ignores.with_ignores(None, read, REPO, NUMBER, before, **named)) is before
 
 
 def test_a_newer_failure_of_the_change_does_not_hide_behind_its_overrun(
@@ -489,8 +498,9 @@ def test_a_judged_build_is_never_taken_as_unchanged(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(hubfacts, "_drafted", lambda *_args: None)  # what a Ready carries keeps its build's time
     monkeypatch.setattr(unchanged.UNCHANGED, "keep", lambda _key, seen: kept.append(seen))
     job: Any = SimpleNamespace(pull=SimpleNamespace(repo_id=uuid7(), number=NUMBER))
+    named: dict[str, Any] = {"finished": False, "used": hubfacts.Used()}
     for facts in (built(), ignores.with_reasons(built(), [])):
-        hubfacts._remember(None, None, job, facts, [], finished=False)  # type: ignore[arg-type]
+        hubfacts._remember(None, None, job, facts, [], **named)  # type: ignore[arg-type]
     assert kept == ["seen", None]
 
 
@@ -551,7 +561,7 @@ def test_every_statement_reads_by_key(
     ]  # fmt: skip
     with writer.transaction():
         writer.execute("SET LOCAL enable_seqscan = off")
-        assert mergerules.repair_ignores(explaining, scene.org, REPO, "develop")
-    assert explaining.plans[-1][0] == mergerules.IGNORES
+        assert mergerules.repairing(explaining, scene.org, REPO) == ("develop",)
+    assert explaining.plans[-1][0] == mergerules.REPAIRING
     for query, plan in explaining.plans:
         assert "Seq Scan" not in plan, (query, plan)
