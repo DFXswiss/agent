@@ -9,6 +9,7 @@ import threading
 import time
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime
+from itertools import pairwise
 from typing import Any
 from uuid import UUID
 
@@ -527,8 +528,10 @@ def test_the_inputs_of_a_task_are_read_beside_many_rows_of_another_one(
             found = psycopg.ClientCursor(admin).execute("EXPLAIN EXECUTE inputs(%s, %s)", ([task], now)).fetchall()
             plan = "\n".join(str(line) for (line,) in found)
             assert not [scan for scan in test_inputs_timing.SCANNED if scan in plan], (mode, plan)
-            assert "pr_link_task_open" in plan, (mode, plan)
-            assert "operation_task_running" in plan, (mode, plan)
+            for index in ("pr_link_task_open", "operation_task_running"):
+                # an index named without this condition would be walked over the rows of every task
+                keys = {key.strip() for scan, key in pairwise(plan.splitlines()) if index in scan}
+                assert keys == {"Index Cond: (task_id = t.id)"}, (mode, index, plan)
         reads = store.read_inputs_all(admin, [task, other], now)
     # no link of the other task is named, so nothing is known of its pull requests
     assert (reads[task].inputs.pull, reads[task].inputs.operation_running) == (None, False)

@@ -13,6 +13,7 @@ The bound is judged only by a measuring run (ADR-3753). The plans are judged in 
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
@@ -142,14 +143,17 @@ def _plan(keys: Keys, statement: str, params: Any) -> str:
 
 def _read_by_index(keys: Keys, admin: str) -> dict[str, Any]:
     """The newest order without a wait is one row read backwards from the end of its partial index, and the notice of
-    an outage is found by its own partial index; the values of the read `rules._TOLD` for `admin`."""
+    an outage is found by its own partial index, each index probed by its keys; the values of the read `rules._TOLD`
+    for `admin`."""
     org = UUID(keys.org)
     served = _plan(keys, rules._SERVED, (org,))
     assert "Limit" in served, served
     assert "Backward using access_decision_served" in served, served
+    assert "Index Cond: (org_id = " in served, served
     told = {"admin": admin, "kind": rules.MODEL_ACCESS_NONE, "org": org, "since": datetime.min.replace(tzinfo=UTC)}
     plan = _plan(keys, rules._TOLD, told)
     assert "notification_access_none" in plan, plan
+    assert re.search(r"Index Cond: \(\(recipient_id = .* AND \(org_id = ", plan), plan
     return told
 
 
@@ -170,10 +174,10 @@ def estate(keys: Keys, migrated_db: HubDatabase) -> list[str]:
 
 
 def test_the_outage_notice_reads_one_row_by_the_partial_indexes(keys: Keys, migrated_db: HubDatabase) -> None:
-    """`_read_by_index` in every test run, over a log and notifications of `SMALL` rows."""
+    """`_read_by_index` in every test run, over a log and notifications of `SMALL` rows, vacuumed as well as analyzed:
+    without the visibility map the planner rates another index of the notifications nearly the same."""
     admins = _estate(keys, **SMALL)
-    with migrated_db.admin() as admin:  # only the owner of a table or a superuser may analyze it
-        admin.execute(f"ANALYZE {', '.join(SEEDED)}")
+    quiet(migrated_db, *SEEDED)
     _read_by_index(keys, admins[0])
 
 
