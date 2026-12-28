@@ -4,6 +4,7 @@ and a develop that renewed another row and changed other lines of the code, so a
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import random
@@ -17,6 +18,7 @@ import pytest
 
 from agent_hub.pulls import own_change, review_carry
 from tests.platform.conftest import REPO_ROOT
+from tests.platform.hub.pulls.github_double import blob_id
 from tests.platform.hub.pulls.markdown_merges import MERGES
 
 SCRIPT = REPO_ROOT / "scripts" / "review_carry_proof.py"
@@ -250,6 +252,39 @@ def test_a_markdown_file_with_repeated_lines_is_in_conflict_where_git_says_so(cl
     assert (code, found.get("proof"), found.get("reason")) == (
         (0, "lists", None) if conflict else (1, None, "own_change")
     )
+
+
+def test_a_merge_with_more_than_one_merge_base_proves_nothing(clone: Clone) -> None:
+    """Develop took a commit of the pull request itself in, and the pull request develop. The hub reads the same from
+    the numbers of commits its head is ahead by (`Reads.one_base`)."""
+    first, base = clone.reviewed, clone.git("rev-parse", "develop")
+    clone.git("switch", "-q", "develop")
+    clone.git("merge", "-q", "--no-ff", "--no-commit", first, check=False)
+    clone.commit(MERGED)
+    clone.reviewed = clone.merge(MERGED, onto=first, other=base)
+    assert set(clone.git("merge-base", "--all", "develop", clone.reviewed).split()) == {first, base}
+    ahead = [clone.git("rev-list", "--count", f"{place}..{clone.reviewed}") for place in ("develop", first, base)]
+    assert ahead[0] not in ahead[1:]
+    code, found = clone.judge(clone.merge())
+    assert (code, found["reason"]) == (1, "unreadable")
+
+
+def test_the_script_judges_the_place_by_the_whole_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A patch with one place that does not make the file of each head is left to its texts, as in the hub."""
+    spec = importlib.util.spec_from_file_location("review_carry_proof", SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    base, head = "top\na\nb\n", "top\na\nc whole\n"
+    monkeypatch.setattr(script, "content", lambda place, name: base)
+    monkeypatch.setattr(script, "settled", lambda file, places: "judged by its texts")
+    entries = tuple(("100644", blob_id(text)) for text in (base, head, base, head))
+    for last, proofs in (("c whole", {}), ("c", {"a.py": "judged by its texts"})):
+        file = script.own_change.File("a.py", "modified", None, f"@@ -1,3 +1,3 @@\n top\n a\n-b\n+{last}")
+        found = script.own_change.Difference((), (), (file,))
+        assert script.own_change.placed(file, base, base) is True
+        assert script.proven(found, ("1", "2", "3", "4"), {"a.py": entries}) == proofs
 
 
 def in_conflict(clone: Clone, head: str) -> set[str]:

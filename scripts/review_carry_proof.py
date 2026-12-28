@@ -48,7 +48,7 @@ STATUS = {"A": "added", "D": "removed", "R": "renamed", "C": "copied"}
 
 class Unproven(Exception):
     """What the comparison needs proves nothing: `too_large` (a text over `MAX_TEXT_BYTES`, a commit of `MAX_FILES` CSV
-    files) or `unreadable` (a text that is no UTF-8)."""
+    files) or `unreadable` (a text that is no UTF-8, a merge with more than one merge base)."""
 
 
 def output(*arguments: str) -> bytes:
@@ -183,6 +183,8 @@ def compared(parent: str, merged: str, commit: str) -> dict[str, Any]:
     first, second = files(old_base, parent), files(new_base, commit)
     if max(len(first), len(second)) >= MAX_FILES:
         return {"reason": "too_large"}
+    if len(git("merge-base", "--all", merged, parent).split()) > 1:
+        return {"reason": "unreadable"}  # Git merged them first, into texts no commit holds
     before, after = own_change.plain(first, second), own_change.plain(second, first)
     shared = {file.name: entries(file, places) for file in own_change.common(before, after)}
     found = own_change.difference(before, after, shared)

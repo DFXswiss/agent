@@ -33,10 +33,12 @@ list, file or switch names one.
      file near each other because it is their automatic merge (`patch`), or but for CSV files and for Markdown files
      that were in conflict in this very merge (`lists`). Another difference, a conflict resolved in any other file
      included, is `own_change`. So a conflict of one merge excuses nothing in another one, and an edit a later merge
-     takes back counts. A Markdown file the merged commit no longer has was in conflict only when GitHub's comparison
-     of the merge base with it names it removed (`Reads.removed`): a renamed one merges into its new name;
-     a comparison GitHub may have cut (`MAX_FILES` files, a next page) proves nothing (`too_large`), nor does a file
-     over `MAX_TEXT_BYTES` whose text it needs. Of a file over 1 MB GitHub names the blob only, which is read then;
+     takes back counts. Two parents with more than one merge base prove nothing (`Reads.one_base`, `unreadable`): Git
+     merges those first, into texts no commit holds. A Markdown file the merged commit no longer has was in conflict
+     only when GitHub's comparison of the merge base with it names it removed (`Reads.removed`): a renamed one merges
+     into its new name; a comparison GitHub may have cut (`MAX_FILES` files, a next page) proves nothing (`too_large`),
+     nor does a file over `MAX_TEXT_BYTES` whose text it needs. Of a file over 1 MB GitHub names the blob only, which is
+     read then;
   3. the pull request never changed its base branch, and that branch was never rewritten under its name (a forced
      push, a deletion), by GitHub's own history of it (`retargeted`), read last: a review given while it went into a
      side branch, or while the base held commits a rewrite dropped since, read its change against that state only, so
@@ -226,10 +228,12 @@ class Judged:
 
 @dataclass(frozen=True)
 class OwnChange:
-    """The own change of a head: its merge base with a commit of the base branch and its files, as GitHub names them."""
+    """The own change of a head: its merge base with a commit of the base branch and its files, as GitHub names them,
+    and the number of commits the head is `ahead` of that commit by."""
 
     base: str
     files: tuple[own_change.File, ...]
+    ahead: object = None
 
 
 @dataclass(frozen=True)
@@ -374,7 +378,13 @@ class Reads:
             raise Unproven(UNREADABLE)
         if answer.has_next or len(files) >= MAX_FILES:
             raise Unproven(TOO_LARGE)
-        return OwnChange(base, files)
+        return OwnChange(base, files, answer.data.get("ahead_by"))
+
+    async def one_base(self, sha: str, change: OwnChange) -> bool:
+        """Whether the merge base of an own change of the commit `sha` is the only one. GitHub names one alone; a commit
+        both sides have beside it is one `sha` is ahead of that base by, but not of the merged commit."""
+        ahead = (await self.compare(sha, change.base)).data.get("ahead_by")
+        return type(ahead) is int and ahead == change.ahead
 
     async def retargeted(self) -> bool:
         """Whether the base branch of the pull request was ever changed or rewritten (`RETARGETS`)."""
@@ -534,6 +544,8 @@ async def _merged(reads: Reads, merge: Merge) -> tuple[str | None, str, str]:
     """What proves that one merge leaves the own change as it was (module docstring, "Judged", 2), `PATCH` or `LISTS`,
     None when nothing does, and the merge bases of its two sides."""
     first, second = await reads.own(merge.parent, merge.merged), await reads.own(merge.commit, merge.merged)
+    if not await reads.one_base(merge.parent, first):
+        raise Unproven(UNREADABLE)  # Git merged several merge bases first, a text no answer holds
     before, after = own_change.plain(first.files, second.files), own_change.plain(second.files, first.files)
     places = (first.base, merge.parent, second.base, merge.commit)
     shared = await reads.entries(own_change.common(before, after), places)

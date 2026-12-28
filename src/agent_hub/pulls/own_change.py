@@ -59,13 +59,15 @@ time of the comparison grows with the square of them."""
 MAX_CHAIN = 64
 """How often a line may stand in a text for Git's histogram comparison to split the text at it."""
 MAX_WORK = 5_000_000
-"""The lines looked at for one file at most to tell whether Git finds a conflict in it."""
+"""The steps, each one line looked at or passed, for one file at most to tell whether Git finds a conflict in it."""
 BINARY_BYTES = 8000
 """The bytes at the start of a file in which Git looks for a zero byte, which makes it binary."""
 MAX_COST = 256
 """The steps from each end of a part after which Git's classic comparison goes on by estimates."""
 Marks = tuple[list[bool], list[bool]]
 """The changed lines of two texts, each with a last False."""
+Side = tuple[list[str], list[bool]]
+"""A text and its changed lines (`Marks`)."""
 Hunk = tuple[int, int, int, int]
 """A change between two texts: its place and its lines in the first one, and both in the second one."""
 REGULAR = "100644"
@@ -321,10 +323,10 @@ def _joined(sides: tuple[list[str], list[str]], hunks: tuple[list[Hunk], list[Hu
 
 def _hunks(old: list[str], new: list[str], marks: Marks, again: bool, work: list[int]) -> list[Hunk] | None:
     """The changes between two texts as Git's merge sees them, from the lines `_histogram` marked, which stay as they
-    are; None where a second comparison (`again`, `_slide`) does not tell."""
+    are; None where `_slide` does not tell."""
     gone, come = list(marks[0]), list(marks[1])
     sides = (old, gone), (new, come)
-    if not all(_slide(*one, *other, work if again else None) for one, other in (sides, sides[::-1])):
+    if not all(_slide(one, other, again, work) for one, other in (sides, sides[::-1])):
         return None
     found: list[Hunk] = []
     at = at_new = 0
@@ -409,18 +411,20 @@ def _rarest(
 class _Group:
     """A group of changed lines of a text, from `start` to `end`, empty before an unchanged line, and the group of the
     other text that belongs to it, which ends at `beside`. In both `marks`, True for a changed line, the last False also
-    stands before the first line."""
+    stands before the first line. Every line passed counts in `work`; once it runs out no group moves any more."""
 
-    def __init__(self, text: list[str], marks: list[bool], other: list[bool]) -> None:
-        self.text, self.marks, self.other = text, marks, other
+    def __init__(self, text: list[str], marks: list[bool], other: list[bool], work: list[int]) -> None:
+        self.text, self.marks, self.other, self.work = text, marks, other, work
         self.start = self.end = self.beside = 0
         self._widen()
 
     def _widen(self) -> None:
+        end, beside = self.end, self.beside
         while self.marks[self.end]:
             self.end += 1
         while self.other[self.beside]:
             self.beside += 1
+        self.work[0] -= 1 + self.end - end + self.beside - beside
 
     def next(self) -> None:
         self.start = self.end = self.end + 1
@@ -436,22 +440,24 @@ class _Group:
         first = self.beside
         while self.other[first - 1]:
             first -= 1
+        self.work[0] -= 1 + self.beside - first
         return first
 
     def up(self) -> bool:
         """Moves the group one line up, joined with one it meets, where the lines allow it."""
-        if not self.start or self.text[self.start - 1] != self.text[self.end - 1]:
+        if self.work[0] < 0 or not self.start or self.text[self.start - 1] != self.text[self.end - 1]:
             return False
         self.start, self.end = self.start - 1, self.end - 1
         self.marks[self.start], self.marks[self.end] = True, False
         while self.marks[self.start - 1]:
             self.start -= 1
+            self.work[0] -= 1
         self.beside = self.first_beside() - 1
         return True
 
     def down(self) -> bool:
         """Moves the group one line down, joined with one it meets, where the lines allow it."""
-        if self.end == len(self.text) or self.text[self.start] != self.text[self.end]:
+        if self.work[0] < 0 or self.end == len(self.text) or self.text[self.start] != self.text[self.end]:
             return False
         self.marks[self.start], self.marks[self.end] = False, True
         self.start, self.end = self.start + 1, self.end + 1
@@ -470,29 +476,31 @@ class _Group:
             paired = self.paired()
             while self.down():
                 paired = paired or self.paired()
-        while paired and not self.paired():
-            self.up()
+        while paired and not self.paired() and self.up():
+            pass
 
 
-def _slide(text: list[str], marks: list[bool], beyond: list[str], other: list[bool], work: list[int] | None) -> bool:
+def _slide(side: Side, opposite: Side, again: bool, work: list[int]) -> bool:
     """Moves each group of changed lines of a text as Git does where the lines around it repeat (`_Group.settle`); the
-    lines of the other text are `beyond`. Newer versions of Git then compare a moved group once more with the change
-    beside it, because the two may have lines in common now, and older ones do not: that is done with `work` alone.
-    False when it does not tell (`_classic`)."""
-    group = _Group(text, marks, other)
-    while True:
+    `opposite` side is the other text. Newer versions of Git then compare a moved group `again` with the change
+    beside it, because the two may have lines in common now, and older ones do not. False when `work` runs out or
+    `_classic` does not tell."""
+    (text, marks), (beyond, other) = side, opposite
+    group = _Group(text, marks, other, work)
+    while work[0] >= 0:
         was = group.start, group.end
         if group.start < group.end:
             group.settle()
-        if work is not None and (group.start, group.end) != was and group.paired():
+        if again and (group.start, group.end) != was and group.paired():
             first = group.first_beside()
             found = _classic(text[group.start : group.end], beyond[first : group.beside], work)
             if found is None:
                 return False
             marks[group.start : group.end], other[first : group.beside] = found[0][:-1], found[1][:-1]
         if group.end == len(text):
-            return True
+            return work[0] >= 0
         group.next()
+    return False
 
 
 def _classic(old: list[str], new: list[str], work: list[int]) -> Marks | None:
@@ -505,7 +513,12 @@ def _classic(old: list[str], new: list[str], work: list[int]) -> Marks | None:
     end = 0
     while end < min(len(old), len(new)) - start and old[-1 - end] == new[-1 - end]:
         end += 1
-    mine, theirs = _kept(old, new, start, end, gone), _kept(new, old, start, end, come)
+    work[0] -= len(old) + len(new)
+    if work[0] < 0:
+        return None
+    mine, theirs = _kept((old, gone), new, start, end, work), _kept((new, come), old, start, end, work)
+    if work[0] < 0:
+        return None
     one, two = [old[at] for at in mine], [new[at] for at in theirs]
     parts = [(0, len(one), 0, len(two))]
     while parts:
@@ -527,10 +540,11 @@ def _classic(old: list[str], new: list[str], work: list[int]) -> Marks | None:
     return gone, come
 
 
-def _kept(text: list[str], other: list[str], start: int, end: int, marks: list[bool]) -> list[int]:
+def _kept(side: Side, other: list[str], start: int, end: int, work: list[int]) -> list[int]:
     """The lines of a text the classic comparison looks at, without the `start` and `end` lines both texts begin and end
     with. It marks the others as changed first: those the other text does not have, and those it has often that stand
-    among many such ones."""
+    among many such ones. It stops once `work` runs out."""
+    text, marks = side
     counts = Counter(other)
     often = 1
     size = len(text)
@@ -541,19 +555,22 @@ def _kept(text: list[str], other: list[str], start: int, end: int, marks: list[b
     kinds = [min(counts[line], 1) + (counts[line] >= often) for line in text]  # 0 for none, 2 for often
     found: list[int] = []
     for at in range(start, last):
-        if kinds[at] == 1 or (kinds[at] == 2 and not _aside(kinds, at, start, last)):
+        if work[0] < 0:
+            break
+        if kinds[at] == 1 or (kinds[at] == 2 and not _aside(kinds, at, start, last, work)):
             found.append(at)
         else:
             marks[at] = True
     return found
 
 
-def _aside(kinds: list[int], at: int, start: int, end: int) -> bool:
+def _aside(kinds: list[int], at: int, start: int, end: int, work: list[int]) -> bool:
     """Whether a line the other text has often stands among lines it does not have, on both sides (`_kept`)."""
     none, often = 0, 2
     for way in (range(at - 1, max(start, at - 100) - 1, -1), range(at + 1, min(end, at + 101))):
         before = none
         for place in way:
+            work[0] -= 1
             if kinds[place] == 1:
                 break
             none, often = none + (kinds[place] == 0), often + (kinds[place] == 2)

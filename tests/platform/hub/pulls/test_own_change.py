@@ -512,10 +512,54 @@ def test_a_comparison_that_costs_too_much_tells_no_conflict(monkeypatch: pytest.
     assert own_change.conflicted(BEFORE, MINE, MINE.replace("own", "base")) is False
 
 
-def test_where_the_versions_of_git_differ_there_is_no_conflict() -> None:
-    """Newer ones compare a moved change once more and merge this, older ones find a conflict."""
-    old, own = "b\nb\nc\nc\nb\nb\na\n", "b\nb\na\n\n\n\nc\nc\nb\nb\nb\na\n"
-    assert own_change.conflicted(old, own, "b\nb\nc\nc\nb\nc\nc\nb\nb\na\n") is False
+@pytest.mark.parametrize(
+    ("old", "own", "new"),
+    [
+        # newer versions compare a moved change once more and merge these, older ones find a conflict
+        ("b\nb\nc\nc\nb\nb\na\n", "b\nb\na\n\n\n\nc\nc\nb\nb\nb\na\n", "b\nb\nc\nc\nb\nc\nc\nb\nb\na\n"),
+        ("\n\na\n", "\na\n\na\n", "\n\n"),
+        # the other way round
+        ("\n\n\n\n", "\n\na\n\n\n\n", "\n\na\n"),
+    ],
+)
+def test_where_the_versions_of_git_differ_there_is_no_conflict(old: str, own: str, new: str) -> None:
+    assert own_change.conflicted(old, own, new) is False
+
+
+def slow(kind: str, lines: int) -> tuple[str, str, str]:
+    """A text of `lines` lines and both sides, in conflict, whose comparison passes many lines again and again."""
+    if kind == "often among others":
+        old, own, new = (
+            "".join("x\n" if at % 5 == 0 else f"{side} {at}\n" for at in range(lines)) for side in ("old", "own", "new")
+        )
+        return old, own, new
+    own = "".join("x\ny\nx\n" if at % 400 == 0 else "x\n" for at in range(lines))
+    old = "x\n" * lines
+    return f"top\n{old}end\n", f"top\n{own}end own\n", f"top\n{old}x\nend new\n"
+
+
+@pytest.mark.parametrize("kind", ["often among others", "changes among equal lines"])
+def test_every_step_of_a_comparison_counts(monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    """The lines a change is moved over and those looked at around a line that stands often count as well: a large text
+    of the kind is given up, and a small one is not."""
+    assert own_change.conflicted(*slow(kind, 4000)) is True
+    monkeypatch.setattr(own_change, "MAX_WORK", own_change.MAX_WORK // 50)
+    assert own_change.conflicted(*slow(kind, 4000)) is False
+
+
+@pytest.mark.parametrize("part", ["_slide", "_kept"])
+def test_the_moves_and_the_lines_set_aside_are_bound_by_themselves(part: str) -> None:
+    kind = "often among others" if part == "_kept" else "changes among equal lines"
+    old, own, _ = (text.splitlines(keepends=True) for text in slow(kind, 4000))
+    work = [2_000]
+    if part == "_kept":
+        own_change._kept((old, [False] * (len(old) + 1)), own, 0, 0, work)
+        assert -200 < work[0] < 0
+        return
+    marks = own_change._histogram(old, own, [own_change.MAX_WORK])
+    assert marks is not None
+    assert own_change._slide((own, marks[1]), (old, marks[0]), False, work) is False
+    assert -1000 < work[0] < 0
 
 
 def test_a_conflict_resolves_a_markdown_file_alone() -> None:

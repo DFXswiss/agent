@@ -139,6 +139,7 @@ class App:
         self.answers[f"compare/{self.base}...{sha}"] = {
             "status": status,
             "merge_base_commit": {"sha": merge_base},
+            "ahead_by": 1,
             "files": list(files),
         }
 
@@ -533,6 +534,20 @@ def test_a_markdown_file_with_repeated_lines_is_in_conflict_where_git_says_so(ap
     texts(app, old, own, new, "written by hand\n")
     kept = Judged("lists", None, OLD_BASE, MAIN)
     assert judge(app) == (kept if conflict else Judged(None, "own_change", OLD_BASE, MAIN))
+
+
+def test_a_merge_with_more_than_one_merge_base_proves_nothing(app: App) -> None:
+    """The reviewed head has a commit the merged one has too, but not the merge base GitHub names."""
+    whole = app.answers[f"compare/develop...{OTHER}"]
+    assert whole["ahead_by"] == 1
+    for ahead in (2, None):
+        app.answers[f"compare/{OLD_BASE}...{OTHER}"] = whole | {"ahead_by": ahead}
+        assert judge(app) == Judged(reason="unreadable")
+    app.answers[f"compare/{OLD_BASE}...{OTHER}"] = whole
+    assert judge(app).proof == "patch"
+    app.answers[f"compare/develop...{OTHER}"] = whole | {"ahead_by": None}
+    app.answers[f"compare/{OLD_BASE}...{OTHER}"] = whole | {"ahead_by": None}
+    assert judge(app) == Judged(reason="unreadable")
 
 
 def test_a_markdown_file_the_base_removed_was_in_conflict_unless_it_was_renamed(app: App) -> None:
@@ -1061,11 +1076,12 @@ def test_a_pass_compares_both_runs_at_once_and_carries_them(
     reviewed(writer, scene, run=2)
     hub, pace = Hub(writer), Pace()
     assert hub.judge(app, scene, pace) == {scene.org}
-    assert len(app.asked) == len(set(app.asked)) == 6  # one commit, the merged one, both changes, their files, the base
+    assert len(app.asked) == len(set(app.asked)) == 7
+    # one commit, the merged one, both changes, whether their merge base is the only one, their files, the base
     assert told == [(signals.RECORDED, NUMBER)] * 2
     assert [found.run for found in store.head_records(writer, scene.org, scene.repo, NUMBER, HEAD)] == [1, 2]
     assert hub.judge(app, scene, pace, review_carry.PASS_SECONDS) == set()
-    assert len(app.asked) == 6
+    assert len(app.asked) == 7
 
 
 def test_a_pass_carries_both_reviews_to_a_head_that_only_adds_rows(

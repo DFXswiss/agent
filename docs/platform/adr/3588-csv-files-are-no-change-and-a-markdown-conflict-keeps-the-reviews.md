@@ -51,6 +51,8 @@ It amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1
    The file entries of both sides of that commit show it, so a changed mode counts also when a later commit takes it back.
 9. Every merge on that way is judged by itself, against its own two parents and their merge base (`_merged`, `agent_hub.pulls.own_change`).
    The two ends alone prove nothing: a conflict of the first merge would then excuse a later edit of the same file.
+   - Two parents with more than one merge base prove nothing, because Git merges those first, into texts no commit holds.
+     Such a head gets a new review (`unreadable`); it takes a commit of the pull request itself in the base branch.
    - A CSV file is left out when it is a plain data file at all four commits: mode `100644`, no program, link or submodule.
    - Every other file has to be the same change or the automatic merge of both sides, as ADR-2930 says.
    - A Markdown file that is neither is judged by its texts at the merge base and at both parents (`conflicted`).
@@ -84,6 +86,8 @@ It amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1
 - Some conflicts the hub cannot prove get a new review.
   They are the few where the versions of Git differ, a file whose comparison costs more than 5 million steps, and a part Git itself compares only by estimates.
   So do a Markdown file one side renamed while the other removed or renamed it, one the base branch renamed, and one over 5 MiB.
+  So does a Markdown file in conflict that the pull request renamed, when its resolved text is so different that Git and GitHub name no rename any more.
+  So does a new Markdown file that is in conflict only because the base branch renamed its directory: its texts hold no conflict.
 - The reduced review of ADR-3099 reads merges alone, so a conflict in code that is resolved after a commit of only CSV files gets the full review.
 - Repositories whose reviews are comments keep their rules (`docs/a38.md`, "Reduced review of a later head").
 - A commit of only CSV files costs two more reads of GitHub, one of its files and one of their modes per 50 files.

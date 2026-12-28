@@ -2788,7 +2788,10 @@
    "IGNORE_MAX": "open"
   },
   "src/agent_hub/pulls/own_change.py": {
-   "MAX_EDITS": "rate"
+   "MAX_CHAIN": "external",
+   "MAX_COST": "external",
+   "MAX_EDITS": "rate",
+   "MAX_WORK": "rate"
   },
   "src/agent_hub/pulls/review_carry.py": {
    "MAX_FILES": "external",

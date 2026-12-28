@@ -47,4 +47,11 @@ MERGES: dict[str, tuple[str, str, str, bool]] = {
         paragraphs("one", "two", "base", "three"),
         False,
     ),
+    # both sides moved and added the same lines, which the comparison cuts into other changes on the side with more
+    "the same change beside another one": (
+        "keep\nb\na\nc\n\nkeep one\nkeep two\n",
+        "keep\nnew\na\nb\nc\nkeep one\nkeep two\n",
+        "x\nc\nkeep\nnew\na\nb\nc\nkeep one\nkeep two\n",
+        False,
+    ),
 }
