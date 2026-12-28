@@ -465,7 +465,9 @@ def merges(told: Told) -> None:
         recorded = -told.some(1, 6000)
         told.intent("merge_request", recorded, {NO} if not fit else {YES} if hub else known)
     else:
-        told.steps["merge_request", 0] = {NO} if not fit or hub else known
+        # so soon after the last check no pass of the planner may have seen the head green
+        lately = any(-2 * PASS < one.ended <= 0 for one in told.tries)
+        told.steps["merge_request", 0] = {NO, *((OPEN,) if fit and lately else ())} if not fit or hub else known
 
 
 def fixes(told: Told) -> None:

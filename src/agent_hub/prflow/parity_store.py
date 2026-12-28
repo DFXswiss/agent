@@ -445,7 +445,8 @@ def read(
     files = _light_files(connection, repo, number)
     mirror = _mirror(connection, repo, now, mirrored)
     events: list[Any] = []
-    actors = runs = None
+    actors = None
+    runs: tuple[parity.Run, ...] | None = None
     elsewhere = frozenset[str]()
     if mirror is not None:
         events = _all(connection, MIRRORED, (mirror[0], number, mirror[1]))

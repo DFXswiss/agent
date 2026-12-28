@@ -1885,7 +1885,7 @@ def test_the_end_of_a_second_attempt_that_began_after_the_cancel_answers_none(cl
 @pytest.mark.parametrize("ended", [parity.PERSON, parity.EARLIER])
 def test_only_the_end_of_the_hold_the_status_names_gives_a_merge_its_pass(said: str, ended: str) -> None:
     """Two holds at once: the other one ended half a minute before the merge, and this one goes on."""
-    merged = {"changes": (Change("merged", AT, "open", "merged"),), "requests": (("auto_merge", A),)}
+    merged: Rows = {"changes": (Change("merged", AT, "open", "merged"),), "requests": (("auto_merge", A),)}
     merged["runs"] = _both(-250, -200)
     history = _reads(intents=(_says(-3600, said),), lifted=((ended, _secs(-30)),), **merged)
     assert _judged("merge_request", history) == [("not_judged", "between_passes") if said == ended else NO_INTENT]
@@ -1912,7 +1912,7 @@ def test_who_merged_comes_before_every_agreement(
     planned: bool, origins: tuple[str, ...], by: str | None, expected: tuple[str, str]
 ) -> None:
     """A person's order minutes after the hub had recorded its merge request: that shows nothing of the hand-over."""
-    fields = {"requests": tuple((origin, A) for origin in origins), "merged_by": by}
+    fields: dict[str, Any] = {"requests": tuple((origin, A) for origin in origins), "merged_by": by}
     rows = (_merged(5, A), *((_intent("merge_request"),) if planned else ()))
     history = _history("merge_request", *rows, **fields)
     assert _judged("merge_request", history) == [expected if planned or expected[0] != "agree" else NO_INTENT]
@@ -1956,7 +1956,9 @@ def test_a_merge_of_a_head_that_was_not_green_is_a_difference_whoever_merged_it(
         for planned in (True, False):
             rows = [_merged(5, A), *([_intent("merge_request")] if planned else [])]
             history = _history("merge_request", *rows, runs=runs, requests=((origin, A),))
-            right = green if planned or green == PERSONS else NO_INTENT
+            # its last attempt ended less than a pass before the merge: the planner may not have seen the head since
+            unplanned = ("not_judged", "between_passes") if lights == "one was red within the clocks" else NO_INTENT
+            right = green if planned or green == PERSONS else unplanned
             assert _judged("merge_request", history) == [RED_MERGE if seen else right], (origin, planned)
 
 
@@ -2042,9 +2044,7 @@ def _second(minutes: float, result: str = "defects") -> Rows:
     ],
 )
 @pytest.mark.parametrize("name", ["fix_checks", "ci_rerun"])
-def test_the_fix_of_a_review_2_holds_the_steps_of_a_red_check(
-    name: str, more: Rows, expected: tuple[str, str]
-) -> None:
+def test_the_fix_of_a_review_2_holds_the_steps_of_a_red_check(name: str, more: Rows, expected: tuple[str, str]) -> None:
     """The fix of a red check was planned while the one of the Review 2 ran, and no job of it came."""
     history = _history(name, _intent(name), LEFT, more, drives=_fixes("fix_review"))
     assert _judged(name, history) == [expected]
@@ -2125,7 +2125,7 @@ def test_every_kind_and_cause_has_a_fair_share_of_the_rows_and_the_rest_is_count
     monkeypatch.setattr(parity_store, "LISTED", 6)
     repo = parity_store.Repo(UUID(int=1), UUID(int=2), "a/b", "a/b", UUID(int=3))
     rows = parity_store.rows_of(repo, AT.date(), AT, _unexplained(*groups), judged=5, unread=range(1, 9))
-    details = [row.detail for row in rows]
+    details: list[dict[str, Any]] = [dict(row.detail) for row in rows]
     differences = [d for d in details if d["event"] == "difference"]
     assert [d["number"] for d in differences] == sorted(d["number"] for d in differences)
     shown = Counter((d["kind"], d["cause"]) for d in differences)

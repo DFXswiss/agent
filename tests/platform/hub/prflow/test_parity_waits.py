@@ -171,7 +171,9 @@ def test_a_running_fix_holds_the_orders_the_state_of_the_head_says(reason: str) 
             assert one.held(kind, HEAD) is None
             lifted = one.held(kind, HEAD, lambda name: False)
             assert lifted is (None if (reason, kind) == ("work_running", "review_1") else False)
-    assert Standing(NOW, "fixing", reason, own="fix_checks").held("review_2", HEAD) is (reason == "checks_pending")
+        assert Drive((one,)).waited(kind, HEAD, NOW, None) is (True if fact is None and sure else None)
+    # the fix waits in a step of its own only while the check is red: once it is green the Review 2 comes
+    assert Standing(NOW, "fixing", reason, own="fix_checks").held("review_2", HEAD) is False
 
 
 @pytest.mark.parametrize("kind", WANTS)
