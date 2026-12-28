@@ -73,9 +73,10 @@ const sources = () =>
 describe('every chart spans its card (ADR-3670)', () => {
   it('draws every chart of web/src with the shared chart or the line chart', () => {
     const found = sources().flatMap(({ path, text }) => offences(path, text));
-    expect(found, 'a chart drawn past `Chart` or `LineChart`: see CONTRIBUTING.md "Every chart spans its card"').toEqual(
-      [],
-    );
+    expect(
+      found,
+      'a chart drawn past `Chart` or `LineChart`: see CONTRIBUTING.md "Every chart spans its card"',
+    ).toEqual([]);
   });
 
   it('keeps the list of accepted places to what the code holds', () => {
@@ -101,7 +102,8 @@ describe('every chart spans its card (ADR-3670)', () => {
 
   it('fails on a new offender', () => {
     const fixtures: readonly (readonly [string, string, string])[] = [
-      ['ui/screens/x/Trend.tsx', '<svg><polyline points={line(values)} /></svg>', 'an SVG polyline'],
+      ['ui/screens/x/Trend.tsx', '<svg><polyline className="trend" /></svg>', 'an SVG polyline'],
+      ['ui/screens/x/Trend.tsx', '<Line points={line(values)} />', 'points of an SVG shape'],
       ['ui/screens/x/Trend.tsx', 'const d = values.map((v, i) => `L${i} ${v}`);', 'built from values'],
       ['ui/screens/x/Trend.tsx', "const d = 'M' + x + ' ' + y;", 'built from values'],
       ['ui/screens/x/Trend.tsx', "canvas.getContext('2d')!.lineTo(x, y);", 'a canvas drawing'],
@@ -121,9 +123,9 @@ describe('every chart spans its card (ADR-3670)', () => {
       expect(found[0], text).toContain(what);
     }
     // what the shared components do themselves, and a chart drawn with them, is no finding
-    expect(offences('ui/screens/x/Trend.tsx', "import { Chart } from '../../charts/Chart';\n<Chart id=\"t\" />")).toEqual(
-      [],
-    );
+    expect(
+      offences('ui/screens/x/Trend.tsx', 'import { Chart } from \'../../charts/Chart\';\n<Chart id="t" />'),
+    ).toEqual([]);
     expect(offences('ui/charts/UPlotChart.tsx', "import uPlot from 'uplot';")).toEqual([]);
     expect(offences('ui/calm/LineChart.tsx', '<polyline points={linePoints(values, count, max)} />')).toEqual([]);
     expect(offences('ui/screens/timeline/TimelineScreen.tsx', 'path: `M${x1},${y1} H${x2}`')).toEqual([]);

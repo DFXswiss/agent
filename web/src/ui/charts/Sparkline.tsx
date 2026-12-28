@@ -210,7 +210,16 @@ export function Sparkline(
   );
   // the hairlines of the top and of 0
   const hairline = (y: number) => (
-    <line x1={0} x2={box.width} y1={y} y2={y} stroke={colors.hairline} strokeWidth="1" data-part="hairline" {...stroke} />
+    <line
+      x1={0}
+      x2={box.width}
+      y1={y}
+      y2={y}
+      stroke={colors.hairline}
+      strokeWidth="1"
+      data-part="hairline"
+      {...stroke}
+    />
   );
   const drawing = () => {
     if (tops !== null) {

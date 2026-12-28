@@ -151,9 +151,7 @@ describe('the narrow drawing', () => {
     const labels = ['A', 'B', 'C'];
     const dashes = () =>
       [...document.querySelectorAll('svg path')].map((path) => path.getAttribute('stroke-dasharray'));
-    const own = render(
-      wrap(<Sparkline {...props} data={lines} labels={labels} emptyLabel="none" palette={palette} />),
-    );
+    const own = render(wrap(<Sparkline {...props} data={lines} labels={labels} emptyLabel="none" palette={palette} />));
     expect(dashes()).toEqual([null, null, '8 4']);
     own.unmount();
     // the chart tokens in turn stay as they are

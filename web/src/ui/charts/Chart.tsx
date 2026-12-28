@@ -98,9 +98,7 @@ export function Chart({
           {emptyText?.text ?? t('monitoring.chart.empty')}
         </p>
       ) : wide ? (
-        <ChunkBoundary
-          fallback={<Sparkline {...props} compact={compact} emptyLabel={t('monitoring.value.none')} />}
-        >
+        <ChunkBoundary fallback={<Sparkline {...props} compact={compact} emptyLabel={t('monitoring.value.none')} />}>
           <Suspense fallback={<p className="text-sm text-gray-600">{t('monitoring.chart.loading')}</p>}>
             <UPlotChart {...props} />
           </Suspense>
