@@ -31,7 +31,7 @@ from tests.platform.hub.quiet import quiet
 
 ORDERS = 100
 ENDED_ORDERS = 20_000
-ORDERS_SEEDED = ("core_repo", "core_pull", "core_pull_task", "core_pull_order", "task_mode")
+ORDERS_SEEDED = ("core_repo", "core_pull", "core_pull_facts", "core_pull_task", "core_pull_order", "task_mode")
 """The tables of schema `hub` `_orders` fills beside those of `_seed` (`SEEDED`), quieted with them."""
 
 
@@ -73,6 +73,15 @@ def _orders(ops: Ops, owner: psycopg.Connection[Any]) -> None:
             link,
         )
         _session(ops, session, "idle", now)
+    # each with kept facts of a real size and refused rows, which the listing reads and names (ADR-3374)
+    owner.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT p.repo_id, p.number, p.org_id, p.head_sha, 'develop', jsonb_build_object("
+        " 'check_details', jsonb_build_object('ignores', (SELECT jsonb_agg(jsonb_build_array('row ' || n,"
+        " 'ignore_own_task')) FROM generate_series(1, 100) n)), 'more', (SELECT jsonb_agg(md5(n::text))"
+        " FROM generate_series(1, 1000) n)), true, now(), now() FROM hub.core_pull p WHERE p.repo_id = %s",
+        (repo,),
+    )
     assert _sweep(ops, now + LATER) == {"notice": ORDERS}
     # then every task in the working mode coordinator with its pull request handed back (ADR-1417 addendum "The
     # hand-back"): its order is still listed, and the listing reads the hand-back of each

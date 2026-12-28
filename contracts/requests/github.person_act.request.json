@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/github.person_act.request.json",
+  "title": "device request body github.person_act",
+  "description": "Plaintext body of the device request kind github.person_act inside the HPKE ciphertext (04-crypto.md section 4.5, ADR-3726): the act the person decided on; every field that is not of the act is null. approval goes only with the merge of a release of DFXswiss/agent: the release text the person approved, its armored WebAuthn SSHSIG and the key's point, as in github.release_review; the central executor verifies it and merges only exactly the text's head. Only a central executor takes the request, and it writes the act only when the hub names the same one (api/device-request-person-act.response.json).",
+  "type": "object",
+  "properties": {
+    "act": {
+      "type": "string",
+      "enum": [
+        "merge",
+        "ready",
+        "approve",
+        "close",
+        "reopen",
+        "rerun",
+        "dispatch"
+      ]
+    },
+    "repo": {
+      "type": "string",
+      "pattern": "^[a-z0-9_.-]{1,100}/[a-z0-9_.-]{1,100}$"
+    },
+    "number": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "base": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._/-]{1,255}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "head_sha": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "method": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "merge",
+            "squash",
+            "rebase"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "run_id": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "workflow": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,95}\\.ya?ml$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "branch": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._/-]{1,255}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "approval": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "signature": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 16384
+            },
+            "key": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{87}$"
+            }
+          },
+          "required": [
+            "text",
+            "signature",
+            "key"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "act",
+    "repo",
+    "number",
+    "base",
+    "head_sha",
+    "method",
+    "run_id",
+    "workflow",
+    "branch",
+    "approval"
+  ],
+  "additionalProperties": false
+}

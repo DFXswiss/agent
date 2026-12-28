@@ -253,7 +253,7 @@ Settings of the hub without a text of the specification:
   A lock taken only by a job still makes a request that takes the same lock wait (section 3).
   The places are given as file and line of `src/agent_hub`, as the repository's documents cite code elsewhere; they hold at the snapshot of section 6, whose `src/` this pull request carries unchanged, and the lock keys and modules stay the way to find them when lines move.
 
-Tests that hold a hub route, or the work behind it, to a bound that does not fit the rule; the Python tests are marked `timing` except `tests/platform/hub/stream/test_latency.py`, and the end-to-end specs of `e2e/platform/perf` are Playwright specs:
+Tests that hold a hub route, or the work behind it, to a bound that does not fit the rule; the Python tests are marked `timing`, and the end-to-end specs of `e2e/platform/perf` are Playwright specs:
 
 - `tests/platform/hub/tasks/test_query_cost.py`: a request of the worst task-query trees within 5 s (`BUDGET`).
 - `tests/platform/hub/contexts/test_pr_who_timing.py` and `tests/platform/hub/contexts/test_pr_who.py`: `GET /v1/me/pr-involvement` within 100 ms at the 95th percentile and at the median (`BOUND_S`), not for every request.
@@ -262,7 +262,7 @@ Tests that hold a hub route, or the work behind it, to a bound that does not fit
 - `tests/platform/hub/pulls/routes/test_pulls_read_timing.py`: the four read routes of the core pull requests within 100 ms at the 95th percentile of 200 signed requests each (`P95_SECONDS`), not for every request.
 - `tests/platform/hub/pulls/test_pulls_read_timing.py`: the read behind each of these routes (`agent_hub.pulls.read`) within 100 ms at the 95th percentile of 200 calls each (`P95_SECONDS`), not for every request.
 - `tests/platform/hub/models/test_subscription_summary_rules.py`: the computation of `GET /v1/me/subscriptions/summary` (`agent_hub.subscriptions.summary`) within 0.5 s, 2 s and 2.5 s.
-- `tests/platform/hub/stream/test_latency.py` (not marked `timing`): an event from the hub's receive to the browser's frame within 300 ms at the 95th percentile (`P95_LIMIT_SECONDS`).
+- `tests/platform/hub/stream/test_latency.py` (not marked `timing`) held an event from the hub's receive to the browser's frame to 300 ms at the 95th percentile until ADR-3753; since then it only prints the latency and judges no bound.
 - `tests/platform/hub/stream/test_terminal_e2e.py`: the median time from a key to its echo through the hub's terminal WebSocket `/v1/sessions/{session}/terminal/{request}` below 1000 ms (line 436).
 - `e2e/platform/perf/perf-03-event-latency.spec.ts` (PERF-03) with `e2e/platform/orchestrator/routes/latency.py:38`: runner outbox write to browser frame within 300 ms at the 95th percentile (`EVENT_LIMIT_MS`), a chain through the outbox push and the live channel of the hub.
 - `e2e/platform/perf/perf-03-reconnect-latency.spec.ts:26`: the catch-up of a turn's backlog after a reconnect ("a few seconds of pushes and one gap pull" by the spec's comment) within 5 s (`CATCH_UP_LIMIT_MS`), a chain of hub calls; its reconnect wait (`RECONNECT_LIMIT_MS`, line 24) is the clients' backoff before any call and bounds no call.

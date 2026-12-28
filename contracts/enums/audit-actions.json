@@ -1578,6 +1578,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.person_act",
+      "group": "pr"
+    },
+    {
       "action": "pr.release_approval",
       "group": "pr"
     },
@@ -2688,6 +2692,10 @@
     {
       "action": "pr.note",
       "group": "pr"
+    },
+    {
+      "action": "read.org.person_acts",
+      "group": "read"
     },
     {
       "action": "read.org.release_reviews",

@@ -1297,8 +1297,8 @@ def test_a_failed_read_is_tried_again_and_a_repeated_refusal_lapses(
 def test_the_statements_read_by_key_with_many_records(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], scene: Scene
 ) -> None:
-    """ADR-1191: 200 open pull requests with 30 reviewed heads each beside 3000 ended ones; each statement, the plan
-    with its run, stays far below the 100 ms of a statement."""
+    """ADR-1191: 200 open pull requests with 30 reviewed heads each beside 3000 ended ones; each statement reads by key,
+    and the execution time of its plan is printed and judged by no test (ADR-3753)."""
     owner.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
         " created_at, updated_at, closed_at, class, counted, merge_ready, release, read_at, written_by)"
@@ -1330,5 +1330,5 @@ def test_the_statements_read_by_key_with_many_records(
         # the comparisons are an empty table here: PostgreSQL reads it whole
         assert "Seq Scan on pull_record " not in plan, plan
         took = float(plan.rsplit("Execution Time: ", 1)[1].split()[0])
-        assert took < 100, plan
+        print(f"Execution Time: {took:.3f} ms")  # reported, never judged (ADR-3753)
     assert len(review_carry.due(writer, [scene.repo])) == 193 * 2

@@ -384,16 +384,18 @@ def _owners(pull: Pull) -> bool:
 
 def _working(live: Live, kept: Kept | None) -> Next:
     """Somebody works on it: the machine's step where the state is of this head, with the machine's bound of it. While
-    the machine waits for a re-run, also in a review step, it acts again after that wait (`_rerun`), whoever works."""
+    the machine waits for a re-run, with or without a job of the step, it acts again after that wait (`_rerun`), whoever
+    works."""
     if kept is None or kept.step in (machine.START, machine.CLOSED):
         return Next(RUNNING, WORK, live.by, live.id, live.since)
+    rerun = _rerun(kept).until if kept.reason == machine.RERUN_PENDING else None
     if kept.job is not None:
-        until = _rerun(kept).until if kept.reason == machine.RERUN_PENDING else _bound(kept)
+        until = rerun if kept.reason == machine.RERUN_PENDING else _bound(kept)
         return Next(RUNNING, kept.job, live.by, live.id, live.since, until)
     if kept.reason in WORK_BOUNDS and not live.beside:
         return Next(RUNNING, kept.reason, live.by, live.id, live.since, _bound(kept))
     step = WORK if kept.step in machine.STEPS else kept.step
-    return Next(RUNNING, step, live.by, live.id, live.since)
+    return Next(RUNNING, step, live.by, live.id, live.since, rerun)
 
 
 WORK_BOUNDS: Mapping[str | None, timedelta] = {

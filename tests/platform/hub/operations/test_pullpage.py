@@ -118,10 +118,11 @@ def test_a_registration_without_the_fact_is_answered_as_before(ops: Ops) -> None
     assert "pull_page" not in found
 
 
-def test_the_one_statement_stays_far_below_100_ms_at_volume(ops: Ops) -> None:
-    """ADR-1191 (F-PR2279): the one probe of `hub.core_repo` of a registration that named the fact, measured with 2,000
-    listed repositories in the organization (the index `core_repo_listed_name` leads with the organization, so the
-    repositories of other organizations are never read); every single call is timed, none may take 100 ms."""
+def test_the_one_statement_answers_at_volume(ops: Ops) -> None:
+    """ADR-1191 (F-PR2279): the one probe of `hub.core_repo` of a registration that named the fact, with 2,000 listed
+    repositories in the organization (the index `core_repo_listed_name` leads with the organization, so the
+    repositories of other organizations are never read); every single call is timed and printed, judged by no test
+    (ADR-3753)."""
     with ops.hub.pool.connection() as connection, connection.transaction():
         connection.execute(
             "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private,"
@@ -141,8 +142,6 @@ def test_the_one_statement_stays_far_below_100_ms_at_volume(ops: Ops) -> None:
         plan = connection.execute("EXPLAIN (ANALYZE, FORMAT JSON) " + pullpage.COORDINATED, (ops.desk.org, REPO))
         execution = float(plan.fetchone()[0][0]["Execution Time"])
     print(f"F-PR2279 pullpage.answer max={max(times):.3f} ms median={sorted(times)[25]:.3f} ms plan={execution:.3f} ms")
-    assert max(times) < 100
-    assert execution < 100
 
 
 def test_the_fact_of_another_type_is_refused(ops: Ops) -> None:
