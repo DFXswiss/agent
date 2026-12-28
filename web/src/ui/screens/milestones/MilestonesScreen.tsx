@@ -11,8 +11,9 @@
 // - `/o/:org/milestones/all` (`MilestonesAllScreen`), every milestone in the shared sub-page shell: open, of these
 //   only those at risk or overdue, or ended (the hub's `state` and `status`, each choice with the hub's count of its
 //   list), one workgroup or all (the hub's `wg`) and one task (`?task=`, the way from a task) as filters, read from
-//   the hub page by page as it is scrolled, a search over the opened titles, in the hub's order. No order by title is
-//   offered: the titles are sealed, so the hub cannot order by them, and the page never sorts a list it read in part.
+//   the hub page by page as it is scrolled, a search over the opened titles and the order by target or by title. The
+//   titles are sealed, so the hub cannot order by them: while the order by title is chosen, the page reads the whole
+//   list and keeps the hub's order until it holds it, so it never sorts a list it read in part.
 // Every value is the hub's; the page reloads it with the data and keeps nothing.
 import '../../../core/i18n/lazy/calm';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -25,7 +26,8 @@ import { creatableScopes } from '../../../core/milestones/rights';
 import { appendRows } from '../../../core/org/pages';
 import type { Directory } from '../../../core/tasks/directory';
 import type { FilterDef } from '../../calm/FilterBar';
-import { FullListPage } from '../../calm/FullListPage';
+import { FullListPage, type SortDef } from '../../calm/FullListPage';
+import { asGiven, byText, useWholeList } from '../../calm/orders';
 import { Card } from '../../calm/Card';
 import { OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { RingMark, TONE_RING } from '../../calm/ring';
@@ -565,6 +567,21 @@ export function MilestonesAllScreen() {
     ],
     [t, locale, counts, workgroups, page.directory],
   );
+  const whole = all.next === null;
+  const sorts = useMemo<readonly SortDef<Row>[]>(
+    () => [
+      // the hub's order: open ones by target, ended ones the newest change first
+      { id: 'target', label: t('milestone.sort.target'), compare: asGiven },
+      {
+        id: 'title',
+        label: t('milestone.sort.title'),
+        // the hub's order until the whole list is read
+        compare: whole ? byText<Row>((row) => name(row.listed.profile), locale) : asGiven,
+      },
+    ],
+    [t, name, locale, whole],
+  );
+  useWholeList(sorts, { hasMore: !whole, loading: all.loading, failed: all.code !== null, loadMore: all.more });
   const noneOpen = status === null ? 'milestone.overview.empty' : 'calm.list.none';
   // a first page that could not be read is the shared error page (06-web.md section 12.6); a further page
   // (asked for by scrolling) keeps the rows read so far with its failure above them
@@ -582,6 +599,7 @@ export function MilestonesAllScreen() {
       rowAttributes={rowAttributes}
       text={(row) => name(row.listed.profile)}
       searchLabel={t('milestone.all.search')}
+      sorts={sorts}
       filters={filters}
       filteredByHub
       ready={all.ready}

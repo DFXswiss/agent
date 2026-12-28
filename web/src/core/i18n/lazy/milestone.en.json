@@ -41,6 +41,8 @@
   "tiles.label": "Show the milestones of a state",
   "tiles.clear": "Clear",
   "wg.unnamed": "Workgroup",
+  "sort.target": "By target",
+  "sort.title": "By title",
   "sort.position": "Order of the milestone",
   "sort.unmerged": "Not merged first",
   "all.title": "Every milestone",

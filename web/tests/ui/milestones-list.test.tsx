@@ -1,6 +1,6 @@
 // The milestone list in jsdom (ADR-1049 section 9, calm pages of ADR-796): the overview with the hub's counts and at
 // most ten open milestones, "Create" for whoever may create one, the way to every milestone; the full list with the
-// hub's state and workgroup as filters, its pages, the search over the opened titles and no order but the hub's;
+// hub's state and workgroup as filters, its pages, the search over the opened titles and the order by title;
 // loading, failures and their retry.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
@@ -269,15 +269,31 @@ describe('every milestone', () => {
     expect(titles()).toEqual(['Title e2']);
   });
 
-  it('keeps the order of the hub in a list read in part, also for an address that names another one', async () => {
+  it('orders by title only once the whole list is read, and keeps the order of the hub until then', async () => {
     const t = await milestoneWorld();
-    const first = await listAnswer(t, [milestoneRow(t, { id: M2 }), milestoneRow(t)], { next_cursor: 'c1' });
-    t.client.on(`GET ${listPath(t)}`, () => first);
-    open(t, `/o/${t.org}/milestones/all?sort=title`);
-    await waitFor(() => expect(screen.getAllByTestId('milestones.row')).toHaveLength(2));
-    const titles = screen.getAllByTestId('milestones.row.link').map((link) => link.textContent);
-    expect(titles).toEqual(['Title e2', 'Title e1']);
-    expect(screen.queryByTestId('milestones.all.sort')).toBeNull();
+    const M3 = '0190f000-0000-7000-8000-0000000000e3';
+    const first = await listAnswer(t, [milestoneRow(t, { id: M3 }), milestoneRow(t, { id: M2 })], {
+      next_cursor: 'c1',
+    });
+    const last = await listAnswer(t, [milestoneRow(t)]);
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    t.client.on(`GET ${listPath(t)}`, async (_body, target) => {
+      if (!target.includes('cursor=')) return first;
+      await gate;
+      return last;
+    });
+    open(t, `/o/${t.org}/milestones/all`);
+    const shown = () => screen.getAllByTestId('milestones.row').map((row) => row.dataset.milestone);
+    await waitFor(() => expect(shown()).toEqual([M3, M2]));
+    fireEvent.change(screen.getByTestId('milestones.all.sort'), { target: { value: 'title' } });
+    // the further page is read without scrolling, and the part read so far is not sorted
+    await waitFor(() => expect(lastList(t)).toContain('cursor=c1'));
+    expect(shown()).toEqual([M3, M2]);
+    await act(async () => release());
+    await waitFor(() => expect(shown()).toEqual([M1, M2, M3]));
   });
 
   it('reads the ended ones and one workgroup from the hub when the filters ask for them', async () => {

@@ -83,13 +83,6 @@ function LinksPage({ row }: { readonly row: TaskRow }) {
       live = false;
     };
   }, [app, searching, links, attempt]);
-  const unread = (link: TaskLink): boolean => {
-    const answer = answers.get(otherTask(link));
-    return answer !== 'known' && answer !== 'refused';
-  };
-  const failed = searching
-    ? links.map((link) => answers.get(otherTask(link))).find((answer) => typeof answer === 'object')
-    : undefined;
   const others = useMemo(() => links.map(otherTask), [links]);
   const rows = useStore(
     useMemo(() => selectTaskRows(others), [others]),
@@ -97,6 +90,13 @@ function LinksPage({ row }: { readonly row: TaskRow }) {
   );
   const name = useTaskNames(row.org_id, rows, false);
   const named = useMemo(() => new Map(rows.map((other) => [other.task_id, other])), [rows]);
+  // a task that another read brought meanwhile is known, whatever came of the read here
+  const answerOf = (task: string): LinkedRead | undefined => (named.has(task) ? 'known' : answers.get(task));
+  const unread = (link: TaskLink): boolean => {
+    const answer = answerOf(otherTask(link));
+    return answer !== 'known' && answer !== 'refused';
+  };
+  const failed = searching ? others.map(answerOf).find((answer) => typeof answer === 'object') : undefined;
   const items = links.map((link): LinkItem => ({
     link,
     org: row.org_id,

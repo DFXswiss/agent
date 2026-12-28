@@ -555,7 +555,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: milestones: the overview, the full list, the form, one milestone and the full lists of its three sections (ADR-1049 §9; hidden while the feature `milestones` is off).
     The page of one milestone reads and shows at most ten rows of each section and of "What is missing", with the hub's numbers on the ways to the lists; `?missing=1` on `…/prs` and `…/items` lists only what is missing.
     The full list `…/all` has a search over the titles and stands in the hub's order (the open ones by target, the ended ones by their newest change).
-    Neither it nor the overview offers an order by title: titles are sealed, so the hub cannot order by them, and no page sorts a list it read in part.
+    It can be ordered by title as well: titles are sealed, so the hub cannot order by them, and the page reads the whole list first and keeps the hub's order until then.
+    The overview offers no order, because it reads only the first ten.
     The lists of the sections have a search; the pull requests stand with the not merged ones first, the tasks in the order they were added (or the newest first), the checklist in its own order, and each list can be ordered by name.
   - Right: org:member (a workgroup milestone: wg:read)
 - Route: `/platform/invites`
@@ -3081,8 +3082,8 @@ The task list links here
 - The charges per person: the highest amount first or by name.
 - Another order than the hub's is one of the whole list: while it is chosen, the page reads the hub's further pages one after the other.
 - The page of a whiteboard (`…/whiteboard`): newest first or oldest first, with a search over text and author.
-  The notes stand in the oldest-first order only once every page of the board is read; until then the page says that it reads them.
-  An entry a person edits there stays while the search is on.
+  The notes stand in the oldest-first order only once every page of the board is read; until then they stay newest first and the page says that it reads them.
+  An entry a person edits there stays in the page with its draft, whatever the search, the order and the scrolling show.
 
 ### 5.2e The tab Details in two columns (work management, WM-08; [ADR-906](../adr/906-work-management.md) §§1, 2, 10)
 

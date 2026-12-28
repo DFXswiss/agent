@@ -119,8 +119,9 @@ export function Board({ location, card = false, preview = false, list }: BoardPr
   const paging = useMemo(() => boardPaging(app.tasks, location, load), [app, location, load]);
   const writer = canWriteBoard(state, userId, location);
   const name = useCallback((principal: string) => personName(t, directory, principal), [directory, t]);
-  // the entries a person edits here: the search keeps them whatever they say, so nothing typed is lost
+  // the entries a person edits here stay in the document, whatever the search and the window say: nothing typed is lost
   const [editing, setEditing] = useState<ReadonlySet<string>>(() => new Set());
+  const edited = useCallback((item: BoardItem) => item.type === 'entry' && editing.has(item.id), [editing]);
   const onEditing = useCallback(
     (id: string, on: boolean) =>
       setEditing((known) => {
@@ -134,14 +135,17 @@ export function Board({ location, card = false, preview = false, list }: BoardPr
   const query = list?.query.trim() ?? '';
   const oldest = list?.sort === OLDEST;
   // "oldest first" is an order of the whole board: its pages are read first, and no part of it is shown in that order
+  // (the notes stay newest first until then)
   useWholeList(list?.sorts ?? NO_SORTS, paging);
   const unread = oldest && (checked === null || more);
+  const reversed = oldest && !unread;
   const shown = useMemo(() => {
-    const kept = (item: BoardItem) =>
-      (item.type === 'entry' && editing.has(item.id)) || searchMatches(wordsOf(item, name, t), query, locale);
-    const found = query === '' ? view.items : view.items.filter(kept);
-    return oldest ? [...found].reverse() : found;
-  }, [view.items, query, oldest, editing, name, t, locale]);
+    const found =
+      query === ''
+        ? view.items
+        : view.items.filter((item) => edited(item) || searchMatches(wordsOf(item, name, t), query, locale));
+    return reversed ? [...found].reverse() : found;
+  }, [view.items, query, reversed, edited, name, t, locale]);
   const actions: EntryActions = useMemo(
     () => ({
       writer,
@@ -191,6 +195,11 @@ export function Board({ location, card = false, preview = false, list }: BoardPr
             {t('whiteboard.empty')}
           </p>
         )}
+        {unread && load?.status !== 'error' && (
+          <p className="pb-4 text-sm text-gray-600" role="status" data-testid="whiteboard.whole">
+            {t('whiteboard.page.whole')}
+          </p>
+        )}
         <EntryContext.Provider value={actions}>
           {preview ? (
             <Overview
@@ -208,15 +217,10 @@ export function Board({ location, card = false, preview = false, list }: BoardPr
                 ))}
               </ul>
             </Overview>
-          ) : unread ? (
-            load?.status !== 'error' && (
-              <p className="text-sm text-gray-600" role="status" data-testid="whiteboard.whole">
-                {t('whiteboard.page.whole')}
-              </p>
-            )
           ) : (
             <BoardEntries
               items={shown}
+              edited={edited}
               paging={paging}
               // an empty board says so above: no second sentence of the search
               searched={query === '' || view.items.length === 0 ? null : view.items.length}

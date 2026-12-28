@@ -13,8 +13,8 @@ import { entry, meta, mountPath, TASK } from '../ticketing-kit';
 const BOARDS = 'GET /v1/whiteboards';
 const TEXTS = ['Alpha plan', 'Beta plan', 'Gamma notes'];
 
-/** The board of the task with three entries, the last one of another person; the hub has a second page behind `gate`. */
-async function world(gate: Promise<void> | null = null) {
+/** The board of the task with `texts`, the third one of another person; the hub has a second page behind `gate`. */
+async function world(gate: Promise<void> | null = null, texts: readonly string[] = TEXTS) {
   const t = await boardWorld();
   putTasks(t.store, [taskRow(t, { number: 7 }) as TaskRow]);
   meta(t, 10, TASK, { title: 'Own task' });
@@ -33,7 +33,7 @@ async function world(gate: Promise<void> | null = null) {
     putEvents(
       t.store,
       t.wg,
-      TEXTS.map((text, n) => {
+      texts.map((text, n) => {
         const author = n === 2 ? t.bob.id : t.ada.id;
         const at = { org: t.org, scope: 'wg', scope_id: t.wg, wg: t.wg, task: TASK };
         return entry(
@@ -51,6 +51,15 @@ async function world(gate: Promise<void> | null = null) {
 
 const shown = () => screen.queryAllByTestId('whiteboard.item').map((item) => item.dataset.entry);
 const search = (value: string) => fireEvent.change(screen.getByRole('searchbox'), { target: { value } });
+/** Opens the editor of the note at `index` and types a draft that is not saved. */
+function draft(index: number, value: string) {
+  const note = within(screen.getAllByTestId('whiteboard.item')[index]!);
+  fireEvent.click(note.getByTestId('whiteboard.note.more'));
+  fireEvent.click(note.getByTestId('whiteboard.item.edit'));
+  fireEvent.change(note.getByTestId('whiteboard.editor.text'), { target: { value } });
+}
+const drafted = (index: number) =>
+  within(screen.getAllByTestId('whiteboard.item')[index]!).getByTestId('whiteboard.editor.text');
 
 describe('the page of the whiteboard of a task', () => {
   it('searches text and author, and says when no entry matches', async () => {
@@ -77,20 +86,28 @@ describe('the page of the whiteboard of a task', () => {
 
   it('keeps an entry that is being edited while the search is on', async () => {
     await world();
-    const alpha = screen.getAllByTestId('whiteboard.item')[2]!;
-    fireEvent.click(within(alpha).getByTestId('whiteboard.note.more'));
-    fireEvent.click(within(alpha).getByTestId('whiteboard.item.edit'));
-    fireEvent.change(within(alpha).getByTestId('whiteboard.editor.text'), { target: { value: 'Alpha draft' } });
+    draft(2, 'Alpha draft');
     search('gamma');
     await waitFor(() => expect(shown()).toEqual(['ref-2', 'ref-0']));
-    expect(within(screen.getAllByTestId('whiteboard.item')[1]!).getByTestId('whiteboard.editor.text')).toHaveValue(
-      'Alpha draft',
-    );
+    expect(drafted(1)).toHaveValue('Alpha draft');
     fireEvent.click(screen.getByTestId('whiteboard.editor.cancel'));
     await waitFor(() => expect(shown()).toEqual(['ref-2']));
   });
 
-  it('stands oldest first only once the whole board is read', async () => {
+  it('keeps an entry that is being edited where the window of the entries does not reach it', async () => {
+    await world(null, [...TEXTS, ...Array.from({ length: 70 }, (_, n) => `Filler ${n}`)]);
+    search('alpha');
+    await waitFor(() => expect(shown()).toEqual(['ref-0']));
+    draft(0, 'Alpha draft');
+    // 71 entries stay, the edited one last of them, and the window holds at most the first 60
+    search('filler');
+    await waitFor(() => expect(shown()[0]).toBe('ref-72'));
+    expect(shown().length).toBeLessThanOrEqual(61);
+    expect(shown().at(-1)).toBe('ref-0');
+    expect(drafted(shown().length - 1)).toHaveValue('Alpha draft');
+  });
+
+  it('stands oldest first only once the whole board is read, and keeps a draft meanwhile', async () => {
     let release = () => {};
     const t = await world(
       new Promise<void>((resolve) => {
@@ -98,12 +115,15 @@ describe('the page of the whiteboard of a task', () => {
       }),
     );
     expect(shown()).toEqual(['ref-2', 'ref-1', 'ref-0']);
+    draft(2, 'Alpha draft');
     fireEvent.change(screen.getByTestId('task.whiteboard.page.sort'), { target: { value: 'oldest' } });
     expect(await screen.findByTestId('whiteboard.whole')).toHaveTextContent('Reading every entry …');
-    expect(shown()).toEqual([]);
+    expect(shown()).toEqual(['ref-2', 'ref-1', 'ref-0']);
+    expect(drafted(2)).toHaveValue('Alpha draft');
     await waitFor(() => expect(t.client.of(BOARDS).at(-1)!.target).toContain('before=c1'));
     await act(async () => release());
     await waitFor(() => expect(shown()).toEqual(['ref-0', 'ref-1', 'ref-2']));
     expect(screen.queryByTestId('whiteboard.whole')).toBeNull();
+    expect(drafted(0)).toHaveValue('Alpha draft');
   });
 });

@@ -9,7 +9,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { loadOperation, pullOperationEvents } from '../../../core/operations/load';
 import { HubError } from '../../../core/net/signedFetch';
-import { type IssueComment, type ListEntry, operationView, selectOperation } from '../../../core/operations/view';
+import {
+  type IssueComment,
+  type ListEntry,
+  operationView,
+  selectOperation,
+  selectOperationTask,
+} from '../../../core/operations/view';
 import type { OperationRow } from '../../../core/store/slices/operations';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { TasksContext } from '../../../core/tasks/pull';
@@ -68,8 +74,12 @@ export function ResultPage({
     app.store,
   );
   const nothing = useMemo(() => operationView([], operation, null), [operation]);
+  const taskOf = useStore(
+    useMemo(() => selectOperationTask(row.wg_id, operation), [row.wg_id, operation]),
+    app.store,
+  );
   // the address names a task and an operation: the answer to one of another task is not shown below this one
-  const view = found.row?.task_id === row.task_id ? found : nothing;
+  const view = taskOf === row.task_id ? found : nothing;
   const [round, setRound] = useState(0);
   const [read, setRead] = useState<{ readonly done: boolean; readonly code: string | null }>({
     done: false,

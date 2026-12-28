@@ -43,14 +43,14 @@ async function world(type: string, result: unknown) {
   };
   // the device of the operation writes its events; the page takes no result of another author
   const author = operation.device_id;
-  const answered = () =>
+  const answered = (task = TASK) =>
     act(() =>
       putEvents(t.store, t.wg, [
         entry(
           t,
           t.wg,
           20,
-          { kind: 'operation.params', task: TASK, ref: 'op-1', author },
+          { kind: 'operation.params', task, ref: 'op-1', author },
           {
             operation_id: 'op-1',
             type,
@@ -61,7 +61,7 @@ async function world(type: string, result: unknown) {
           t,
           t.wg,
           21,
-          { kind: 'operation.result', task: TASK, ref: 'op-1', author },
+          { kind: 'operation.result', task, ref: 'op-1', author },
           {
             operation_id: 'op-1',
             status: 'succeeded',
@@ -144,6 +144,28 @@ describe('the full list an operation answered with', () => {
     expect(await screen.findByTestId('task.result.page.failed')).toHaveAttribute('data-code', 'not_found');
     expect(screen.queryByTestId('operation.entry')).toBeNull();
     expect(screen.getByTestId('task.result.page.title')).not.toHaveTextContent('List issues');
+  });
+
+  it('shows the answer the store holds while the operation itself cannot be read, unless it is of another task', async () => {
+    const result = { issues: [issue(1)], next_page: null };
+    const own = await world('github.list_issues', result);
+    own.t.client.on(READ, () => {
+      throw new HubError('unavailable', 503);
+    });
+    own.answered();
+    const page = own.show();
+    await waitFor(() => expect(own.t.client.of(READ)).toHaveLength(1));
+    expect(await screen.findByTestId('operation.entry')).toHaveAttribute('data-number', '1');
+    expect(screen.queryByTestId('task.result.page.failed')).toBeNull();
+    page.view.unmount();
+    const foreign = await world('github.list_issues', result);
+    foreign.t.client.on(READ, () => {
+      throw new HubError('unavailable', 503);
+    });
+    foreign.answered(OTHER);
+    foreign.show();
+    expect(await screen.findByTestId('task.result.page.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('operation.entry')).toBeNull();
   });
 
   it('says a failed read with Read again, then that the operation answered with no list', async () => {

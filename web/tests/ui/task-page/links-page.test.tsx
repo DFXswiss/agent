@@ -116,6 +116,23 @@ describe('the full list of the links of a task', () => {
     expect(await screen.findByTestId('task.links.page.none')).toBeInTheDocument();
   });
 
+  it('takes the failure back once another read brought the linked task', async () => {
+    const t = await world();
+    t.client.on(`GET /v1/tasks/${other(1)}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    meta(t, 12, other(1), { title: 'Beta payroll' });
+    t.client.on(LINKS, () => ({ links: [link('a', OTHER), link('b', other(1))], next_before: null, total: 2 }));
+    show(t);
+    await waitFor(() => expect(items()).toHaveLength(2));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'nowhere' } });
+    expect(await screen.findByTestId('task.links.page.titles-failed')).toBeInTheDocument();
+    await waitFor(() => expect(items().map((item) => item.dataset.task)).toEqual([other(1)]));
+    act(() => putTasks(t.store, [taskRow(t, { task_id: other(1), number: 13 }) as TaskRow]));
+    await waitFor(() => expect(screen.queryByTestId('task.links.page.titles-failed')).toBeNull());
+    expect(await screen.findByTestId('task.links.page.none')).toBeInTheDocument();
+  });
+
   it('says a failed first read instead of the list, then no links, and an older hub in its own words', async () => {
     const t = await world();
     let failure: HubError | null = new HubError('unavailable', 503);

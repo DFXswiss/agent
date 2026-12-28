@@ -16,10 +16,13 @@ export const MAX_ROWS = 60;
 
 export function BoardEntries({
   items,
+  edited,
   paging,
   searched = null,
 }: {
   readonly items: readonly BoardItem[];
+  /** Whether a person edits the entry here: its row stays in the document wherever the window stands. */
+  readonly edited: (item: BoardItem) => boolean;
   readonly paging: ListPaging;
   /** While a search narrows the entries: how many it looks through. */
   readonly searched?: number | null;
@@ -36,6 +39,7 @@ export function BoardEntries({
       size={WINDOW}
       page={PAGE}
       maxRows={MAX_ROWS}
+      kept={edited}
       className={NOTES}
       rowAttributes={entryAttributes}
       rowHeight="lg"
