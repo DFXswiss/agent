@@ -12,6 +12,7 @@ left for it (`ItemContext.together`).
 
 from __future__ import annotations
 
+import secrets
 import threading
 import time
 from collections.abc import Callable
@@ -277,6 +278,30 @@ def _requests(outbox: Outbox, session: str) -> int:
     return int(outbox.desk.rows("SELECT requests FROM hub.usage_counter WHERE session_id = %s", session)[0][0])
 
 
+def _own_record(outbox: Outbox, owner: str) -> None:
+    """A subscription record that serves its owner's own sessions, written an hour ago: an own order that names no
+    record means it (`hub.subscription_unnamed`). Without one such an order has no access key, and its observation
+    locks nothing (`agent_hub.models.limits`)."""
+    record, written = new_id(), outbox.now(-3600)
+    outbox.desk.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
+        " is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, 'h', %s, %s, %s, %s, false)",
+        record,
+        owner,
+        secrets.token_bytes(32),
+        secrets.token_bytes(64),
+        written,
+        written,
+    )
+    outbox.desk.execute(
+        "INSERT INTO hub.subscription_own_use (credential_id, owner_id, kind, since)"
+        " VALUES (%s, %s, 'claude_subscription', %s)",
+        record,
+        owner,
+        written,
+    )
+
+
 def _first(outbox: Outbox, kind: str, session: str) -> tuple[list[Json], tuple[str, str]]:
     """What a push begins with, from the device's next number on, and the row its handler locks (table and ID):
     nothing for `usage`, else an item whose handler locks a row other writers lock before the audit lock - the VM's
@@ -287,6 +312,7 @@ def _first(outbox: Outbox, kind: str, session: str) -> tuple[list[Json], tuple[s
         return [outbox.vm(4, vm, "stopped")], ("vm", vm)
     if kind == "access_observation":  # a refusal of the owner's own subscription, by an order made two minutes ago
         [(owner,)] = outbox.desk.rows("SELECT owner_id::text FROM hub.session WHERE id = %s", session)
+        _own_record(outbox, owner)
         outbox.desk.execute(
             "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source,"
             " candidates, applied, decided_at) VALUES (%s, %s, 1, %s, %s, 'start', 'subscription', 'own', '[]', true,"
