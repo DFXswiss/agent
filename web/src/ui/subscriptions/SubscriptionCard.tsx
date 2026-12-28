@@ -181,14 +181,22 @@ export function SubscriptionCard({
   useEffect(() => {
     latest.current = item;
   }, [item]);
-  const wrote = (labels: Partial<Labels>) => {
+  // the edit forms are counted: a save goes on when its form is closed, and then changes none opened after it
+  const [form, setForm] = useState(0);
+  const lastForm = useRef(form);
+  useEffect(() => {
+    lastForm.current = form;
+  }, [form]);
+  const wrote = (labels: Partial<Labels>, shown: boolean) => {
     const over = latest.current;
-    setSeen((before) => ({ ...before, ...labels }));
+    if (shown) setSeen((before) => ({ ...before, ...labels }));
     setWritten((before) => ({ over, labels: { ...(before?.over === over && before.labels), ...labels } }));
   };
-  // a record that could not be read again has no use to change: the form goes, so the card has its actions
+  // a record that could not be read again has no use to change: the form goes, and does not come back by itself; the
+  // card has its actions again once the record is read
   if (open === 'use' && item.use === null) setOpen('none');
   const edit = () => {
+    setForm(form + 1);
     const labels = { name: item.name ?? '', note: item.note ?? '', ...(written?.over === item && written.labels) };
     setSeen(labels);
     setName(labels.name);
@@ -209,11 +217,12 @@ export function SubscriptionCard({
   };
   const saveLabels = (event: FormEvent) => {
     event.preventDefault();
-    void run(async () => {
+    const shown = () => lastForm.current === form;
+    const save = async () => {
       const renamed = edited(name, seen.name);
       if (renamed) {
         await renameManaged(app.tasks, item, name);
-        wrote({ name: name.trim() });
+        wrote({ name: name.trim() }, shown());
       }
       if (!edited(note, seen.note)) return;
       try {
@@ -223,7 +232,11 @@ export function SubscriptionCard({
         if (renamed) onChanged();
         throw error;
       }
-      wrote({ note: note.trim() });
+      wrote({ note: note.trim() }, shown());
+    };
+    void run(save, () => {
+      // closes its own form alone, neither a later one nor another form opened meanwhile
+      if (shown()) setOpen((now) => (now === 'edit' ? 'none' : now));
     });
   };
   // a new name has to be one; one nobody changed stays as it is, also none (the subscription is titled by its address)

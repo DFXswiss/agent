@@ -4803,10 +4803,11 @@ The Claude one is changed there only, so its link reads "Log in now" and opens t
 Every form opens below the line and works
 as before; while one is open the actions are away.
 A subscription with an open form stays among the rows of the landing page until the form is closed, also when others come before it meanwhile; the last row without an open form makes way.
-In the full list it stays as well when a read changes its state, its use or its place in the order: it passes the filters "State" and "Use", and while a form is open the list shows every row.
+In the full list it stays as well when a read changes its name, its state, its use or its place in the order: it passes the search and the filters "State" and "Use", and while a form is open the list shows every row.
 "Name and note" opens with what the record holds now, or with what was just written until the record is read again, and saving writes only the field the person changed there.
 A name that was written stays written when the note could not be saved; the form then compares with that name.
-The form "Use" closes when the record cannot be read again, so the row has its actions.
+A save whose form was closed goes on and changes no form opened after it.
+The form "Use" closes when the record cannot be read again and does not come back by itself; the row, "Not checked yet" until then, has its actions again once the record is read.
 German addresses the person as "du" and says "Session".
 
 - Preference (`auto`, `subscription`, `api_key`, `platform`) and model choice (`PUT /v1/me/settings`).
@@ -5033,7 +5034,8 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
 - A row is the row of an own subscription (`SubscriptionCard`), which names its provider in both lists ("Provider not reported" for one the web does not know, whose record does not open here).
   A subscription without a name is titled by its address; a second login of one account says whose quota it shares ("Same account as {title}").
 - "Add a subscription" asks for the provider, a name (optional for the second program) and a note, and logs it in on an online device that holds the organization's key.
-  The first subscription of the second program without a name and note is the primary one and takes a plain `program.login`; every other one is logged in by its new record ID.
+  Every new one is logged in by its new record ID, also the first one of the second program without a name and note: a login without an ID would replace a subscription this page does not know yet, after a failed read of the list or when another admin added one meanwhile.
+  A device that does not keep the records of the second program by their ID is refused with its reason before anybody signs in.
   After a login of the second program the page checks whether the organization already has that account.
   If so it takes the login back and names the other subscription and the place to end the login; a check that failed is said, with "Try again" and never as a success (ADR-1882).
   Subscriptions that do not open in this browser could not be compared: the page names each with its short ID and reason after the login, and after a move of the own login to the organization, until the admin closes the message.

@@ -81,7 +81,7 @@ function OrgList({
   const whole = state.kind === 'ready';
   return (
     <div className="flex min-w-0 flex-col gap-4" data-testid="orgmanage.org" data-org={org}>
-      {/* what the organization holds decides how the second provider's login is named, so the form waits for the list */}
+      {/* once the list was read; an adding never relies on it, so it is there beside a failed read, too */}
       {found !== null && !adding && (
         <button
           type="button"
@@ -95,7 +95,6 @@ function OrgList({
       {found !== null && adding && (
         <AddOrgSubscription
           org={org}
-          primaryHeld={found.primaryHeld}
           onAdded={() => {
             setAdding(false);
             reload();

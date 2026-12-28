@@ -117,6 +117,8 @@ export interface FullListPageProps<T> extends ShellProps {
   readonly rowAttributes?: (item: T) => RowAttributes;
   /** The text the search matches; without it the page has no search. */
   readonly text?: (item: T) => string;
+  /** Whether an item passes the search whatever its text (a stable function): a row a person works in stays. */
+  readonly held?: (item: T) => boolean;
   /** The orders to choose from; without them the page has no order control. */
   readonly sorts?: readonly SortDef<T>[];
   /** Whether an item passes the chosen values of the filters. */
@@ -355,18 +357,18 @@ function Listed<T>(
     readonly byHand?: boolean;
   },
 ) {
-  const { items, text, matches, sorts, query, values, testId = 'calm.list' } = props;
+  const { items, text, held, matches, sorts, query, values, testId = 'calm.list' } = props;
   const { t, locale } = useI18n();
   const [sortValue] = useQueryParam(SORT_KEY);
   const sort = chosen(sorts, sortValue);
   const shown = useMemo(() => {
     const found = items.filter(
       (item) =>
-        (text === undefined || searchMatches(text(item), query, locale)) &&
+        (text === undefined || held?.(item) === true || searchMatches(text(item), query, locale)) &&
         (matches === undefined || matches(item, values)),
     );
     return sort === undefined ? found : [...found].sort(sort.compare);
-  }, [items, text, query, locale, matches, values, sort]);
+  }, [items, text, held, query, locale, matches, values, sort]);
   const count = (value: number) => formatNumber(value, locale);
   // while the hub has a further page the loaded items are not the whole list: the page states no number of them
   const partial = props.hasMore === true;
