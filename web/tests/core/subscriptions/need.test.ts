@@ -144,15 +144,11 @@ describe('the need of a subscription', () => {
     // else exactly the rows the hub names (`owner_requests`), whatever their status, the longest waiting first
     expect(ownerRequests(rows, ['b', 'c', 'gone']).map((found) => found.key)).toEqual(['c', 'b']);
     expect(rows.filter(ownerAsks([])).map((found) => found.key)).toEqual([]);
-    expect(loginPath({ key: 'a b', source: 'record', provider: 'claude', primary: false })).toBe(
-      '/subscriptions/all?login=a%20b',
-    );
-    expect(loginPath({ key: 'own', source: 'record', provider: 'claude', primary: true })).toBe(
+    expect(loginPath({ key: 'a b', source: 'record', primary: false })).toBe('/subscriptions/all?login=a%20b');
+    expect(loginPath({ key: 'own', source: 'record', primary: true })).toBe(
       '/subscriptions/access#settings-credentials',
     );
-    expect(loginPath({ key: 'operator:x', source: 'operator', provider: 'claude', primary: false })).toBe(
-      '/subscriptions/all',
-    );
+    expect(loginPath({ key: 'operator:x', source: 'operator', primary: false })).toBe('/subscriptions/all');
     // a click that starts a login opens the own subscription's login at once ("Log in again"); every other way is
     // `loginPath`
     // of either provider: the mark names the login to open
@@ -163,9 +159,12 @@ describe('the need of a subscription', () => {
     own('claude', '1');
     own('openai', 'openai');
     const further = (provider: string) => startLoginPath({ key: 'a b', source: 'record', primary: false, provider });
-    expect(further('claude')).toBe('/subscriptions/all?login=a%20b');
-    // every login of the second provider stands on that page; the mark opens the own one alone
-    expect(further('openai')).toBe('/subscriptions/access#settings-credentials');
+    // a further one of either provider logs in by its ID on the list: the login of "Model access" fills the primary one
+    for (const provider of ['claude', 'openai']) expect(further(provider)).toBe('/subscriptions/all?login=a%20b');
+    // no login of the first provider is opened for one this version does not know
+    expect(startLoginPath({ key: 'own', source: 'record', primary: true, provider: 'further' })).toBe(
+      '/subscriptions/access#settings-credentials',
+    );
   });
 });
 

@@ -126,6 +126,8 @@ describe('the query', () => {
       row('operator:kuno', { source: 'operator', name: 'kuno' }),
       // a token file is never the second provider's
       row(id(6), { name: 'Second', provider: 'openai' }),
+      // nor one of a provider this version does not know, which is never taken for the first one
+      row(id(7), { name: 'Third', provider: 'further' }),
     ];
     const target = await summaryTarget(rows, null, true);
     const query = new URLSearchParams(target.split('?')[1]);
@@ -135,6 +137,16 @@ describe('the query', () => {
     });
     // the keys of the names only where the hub can use them (`operatorOrgs`): never else - and then nothing at all
     expect(await summaryTarget(rows, null, false)).toBe(SUMMARY);
+  });
+
+  it('sends at most the 200 names the hub takes for a user with 200 subscriptions of each provider', async () => {
+    const rows = ['claude', 'openai'].flatMap((provider) =>
+      Array.from({ length: 200 }, (_, n) => row(`${provider}-${n}`, { provider, name: `Seat ${n}` })),
+    );
+    const query = new URLSearchParams((await summaryTarget(rows, null, true)).split('?')[1]);
+    const names = query.get('names')!.split(',');
+    expect(names).toHaveLength(200);
+    expect(names.every((name) => name.startsWith('claude-'))).toBe(true);
   });
 
   it('asks for the course of the window of the chosen range', async () => {

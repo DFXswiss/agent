@@ -1671,11 +1671,12 @@ def remove(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     # `multi_agent` is off); an older hub names none, so the record is asked before; the own login of
     # the second provider is not removed at such a hub (`sublist.discard`)
     answer = fetch(account, record_id)
-    asked = None if answer is None else sublist.kind_of(answer)
+    asked = None if answer is None else sublist.named_kind(answer)
     by_kind = answer is not None and sublist.BY_KIND in answer
     kind = sublist.discard(account, record_id, by_kind=by_kind) or asked
     removed = {"subscription_id": record_id, "status": "removed"}
-    # nobody knows the provider of a record that was gone before: no page is named rather than the wrong one
+    # nobody knows the provider of a record that was gone before or whose kind is not known here: no page is named
+    # rather than the wrong one
     return removed if kind not in REVOKE_PAGES else {**removed, "revoke_at": REVOKE_PAGES[str(kind)]}
 
 

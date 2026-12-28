@@ -12,12 +12,15 @@ import {
   fetchSubscription,
   isSubscriptionRecord,
   isUse,
+  kindOfProvider,
+  listedProvider,
   loadSubscriptions,
   logoutSubscription,
   mirrorOfUse,
   newSubscriptionId,
   noteSubscription,
   openSubscription,
+  providerOfKind,
   readingOf,
   removeSubscription,
   renameSubscription,
@@ -104,6 +107,26 @@ describe('bodies', () => {
       windowResetsAt: null,
     });
     expect(readingOf({ fetched_at: TS, device_id: ORG, windows: 'x' })?.weekPercent).toBeNull();
+  });
+});
+
+describe('the provider of a subscription', () => {
+  it.each([
+    { provider: 'claude' as const, kind: 'claude_subscription' as const },
+    { provider: 'openai' as const, kind: 'openai_subscription' as const },
+  ])('$provider is told by the kind of its records and as the hub names it', ({ provider, kind }) => {
+    expect([providerOfKind(kind), kindOfProvider(provider), listedProvider(provider)]).toEqual([
+      provider,
+      kind,
+      provider,
+    ]);
+  });
+
+  it('is not known for any other one, and never the first one instead', () => {
+    // only a hub from before the providers names none: it lists the first one's alone
+    expect(listedProvider(undefined)).toBe('claude');
+    for (const other of ['further', '', null, 1]) expect(listedProvider(other)).toBeNull();
+    for (const other of ['further_subscription', 'kas', undefined, null]) expect(providerOfKind(other)).toBeNull();
   });
 });
 

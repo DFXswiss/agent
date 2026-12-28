@@ -316,8 +316,8 @@ export async function summaryTarget(
   only: VariantName | null = null,
   cursor: string | null = null,
 ): Promise<string> {
-  // a token file is always the first provider's
-  const records = rows.filter((row) => row.source === 'record' && row.provider !== 'openai');
+  // a token file is always the first provider's, so no name of another one, a provider not known here included
+  const records = rows.filter((row) => row.source === 'record' && row.provider === 'claude');
   const named = withNames ? records.filter((row) => !unverifiable(row) && !unloaded(row) && row.name !== null) : [];
   const names = await Promise.all(named.map(async (row) => `${row.key}:${await nameKey(row.name!)}`));
   const query = new URLSearchParams();

@@ -116,6 +116,18 @@ def test_the_query_names_only_the_keys_of_the_names_never_a_verdict_of_the_tool(
     assert "unloaded" not in query
 
 
+def test_the_query_holds_the_names_the_hub_takes_with_200_records_of_each_provider() -> None:
+    """The hub takes 200 names; a token file is the first provider's, so a name of the second provider's or of a provider
+    this version does not know is never sent."""
+    entries = [
+        {"id": f"{provider}-{n}", "provider": provider, "primary": False, "name": f"Seat {n}", "status": "logged_in"}
+        for provider in ("claude", "openai", "further")
+        for n in range(200)
+    ]
+    names = subsummary.query(entries, names=True)["names"].split(",")
+    assert [name.split(":")[0] for name in names] == [f"claude-{n}" for n in range(200)]
+
+
 def test_no_key_of_a_name_without_token_files(tool: Tool, hub: HubFake, account: User) -> None:
     """Only the holder of the role `operator` with a granted organization has token files the hub could match: nobody
     else sends the key of a name (it would tell the hub a guessable name for nothing)."""

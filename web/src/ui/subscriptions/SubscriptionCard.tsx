@@ -306,7 +306,7 @@ export function SubscriptionCard({
                       // organization's its own
                       ...(item.use === null ? [] : [action('use', t('subscription-login.use.open'))]),
                       // the second provider's automatic login from a mailbox comes with #3379
-                      ...(item.provider === 'openai' ? [] : [action('mailbox', t('subscription-login.mailbox'))]),
+                      ...(item.provider === 'claude' ? [action('mailbox', t('subscription-login.mailbox'))] : []),
                       ...(owned !== undefined
                         ? [action('move', t('subscription-login.move.back'))]
                         : adminOf.length > 0

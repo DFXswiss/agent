@@ -247,10 +247,15 @@ def discard(account: Account, record_id: str, *, by_kind: bool = False) -> objec
     return None
 
 
+def named_kind(answer: dict[str, Any]) -> object:
+    """The kind the header of a record of `fetch` names as the hub sent it, whatever it is; None without one."""
+    return _header(answer).get("kind")
+
+
 def kind_of(answer: dict[str, Any]) -> str:
-    """The kind of a record of `fetch`, from the header as the hub sent it, which `subscriptions.open_own` then checks
-    against the record's signature."""
-    return PROGRAM_KIND if _header(answer).get("kind") == PROGRAM_KIND else CLAUDE_KIND
+    """The kind a record of `fetch` is opened as (`named_kind`): `subscriptions.open_own` checks it against the record's
+    signature, so a record of any other kind is refused there (`header_invalid`), never taken for the first one's."""
+    return PROGRAM_KIND if named_kind(answer) == PROGRAM_KIND else CLAUDE_KIND
 
 
 def checked(row: dict[str, Any]) -> dict[str, Any]:

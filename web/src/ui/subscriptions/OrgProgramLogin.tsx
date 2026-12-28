@@ -1,7 +1,7 @@
-// The login of a subscription of the second provider on "Manage subscriptions" (ADR-1882 as amended on 2026-12-25 and
-// 2026-12-27), the twin of `SubscriptionLogin`: the user's own one (`target` null or without `org`) on a device of the
-// user (`programLoginDevices`), an organization's by an active admin. Then the device is chosen by itself among those
-// that hold the organization's key (`orgLoginDevices`), and the `program.login` request names the organization. For
+// The login of a subscription of the second provider on "Manage subscriptions" and, a further one of the user, on the
+// list `/subscriptions/all` (ADR-1882 as amended on 2026-12-25 and 2026-12-27), the twin of `SubscriptionLogin`: the
+// user's own one (`target` null or without `org`) on a device of the user (`programLoginDevices`), an organization's by
+// an active admin. Then the device is chosen by itself among those that hold the organization's key (`orgLoginDevices`), and the `program.login` request names the organization. For
 // every record but an owner's plain primary one the request names the record's ID; then the address and the code to
 // confirm (`ProgramLoginRequest`). The device stores the record itself, the token never reaches this page. Once the
 // login ended, `refuseSameAccount` compares its account with the organization's others: a second login of one account

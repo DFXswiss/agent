@@ -6,11 +6,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
-from agent_platform import sublist
+from agent_platform import sublist, subscriptions
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_platform.subaddresses import CLAUDE_KIND, PROGRAM_KIND
 
@@ -200,6 +201,40 @@ def test_an_organizations_rows_of_both_providers_stand_newest_first_together(sea
 
 
 NEED = {"cause": "provider_refused", "blocker": "manual", "since": "2026-12-21T12:00:00.000Z"}
+
+
+@pytest.mark.parametrize("form", ["one-list", "older-hub"])
+def test_a_list_with_200_records_of_each_provider_loses_none(form: str) -> None:
+    """Every row of either provider stands in the one array, checked, in the one order and with its sealed record; an
+    older hub answers the same in two arrays."""
+    template = fixture("org-subscriptions.response", "one-list")["subscriptions"]
+    given: dict[str, list[Json]] = {}
+    for offset, kind in enumerate((CLAUDE_KIND, PROGRAM_KIND)):
+        row = next(row for row in template if row["kind"] == kind)
+        given[kind] = [
+            {**row, "id": f"{n:03}-{kind}", "updated_at": f"2026-12-21T12:{n // 60:02}:{n % 60:02}.{offset}00Z"}
+            for n in range(200)
+        ]
+    every = sorted([*given[CLAUDE_KIND], *given[PROGRAM_KIND]], key=lambda row: str(row["updated_at"]), reverse=True)
+    path = f"{OF_ORG}?records=sealed"
+    records = {
+        kind: [{"id": row["id"], "record": login(id=row["id"], kind=kind)} for row in rows]
+        for kind, rows in given.items()
+    }
+    if form == "one-list":
+        both = [*records[CLAUDE_KIND], *records[PROGRAM_KIND]]
+        answers: dict[tuple[str, str], Any] = {("GET", f"{path}&list=one"): {"subscriptions": every, "records": both}}
+    else:
+        seconds = [
+            {**row, "record": item["record"]}
+            for row, item in zip(given[PROGRAM_KIND], records[PROGRAM_KIND], strict=True)
+        ]
+        before = {"subscriptions": given[CLAUDE_KIND], "records": records[CLAUDE_KIND], "program_records": seconds}
+        answers = {("GET", f"{path}&list=one"): OLDER, ("GET", path): before}
+    listed = sublist.of_org(at(answers), ORG, sealed=True)
+    assert [row["id"] for row in listed["subscriptions"]] == [row["id"] for row in every]
+    assert [sublist.checked(row)["kind"] for row in listed["subscriptions"]] == [PROGRAM_KIND, CLAUDE_KIND] * 200
+    assert set(sublist.records_by_id(listed)) == {row["id"] for row in every}
 
 
 def figures_of(*rows: Json) -> Json:
@@ -431,6 +466,27 @@ def test_the_kind_of_a_record_is_its_headers() -> None:
     assert sublist.kind_of({"record": login()}) == PROGRAM_KIND
     for record in (login(kind=CLAUDE_KIND), login(kind="github"), {"header": None}, None):
         assert sublist.kind_of({"record": record}) == CLAUDE_KIND
+    for kind in (CLAUDE_KIND, PROGRAM_KIND, "further_subscription"):
+        assert sublist.named_kind({"record": login(kind=kind)}) == kind
+    assert [sublist.named_kind({"record": record}) for record in ({"header": None}, None)] == [None, None]
+
+
+@pytest.mark.parametrize(
+    ("kind", "page"),
+    [
+        (CLAUDE_KIND, subscriptions.REVOKE_AT),
+        (PROGRAM_KIND, subscriptions.PROGRAM_REVOKE_AT),
+        ("further_subscription", None),
+    ],
+)
+def test_a_removal_names_the_page_of_its_provider_alone(kind: str, page: str | None) -> None:
+    """At a hub that names no kind it is the record's; one this version does not know is never the first provider's."""
+    answers = {
+        ("GET", BY_ID): {"owner_id": USER, "primary": False, "record": login(kind=kind)},
+        ("DELETE", BY_ID): {},
+    }
+    removed = subscriptions.remove(at(answers), SimpleNamespace(id=RECORD), cast(Any, None))
+    assert (removed["status"], removed.get("revoke_at")) == ("removed", page)
 
 
 @pytest.mark.parametrize("kind", [CLAUDE_KIND, PROGRAM_KIND])
