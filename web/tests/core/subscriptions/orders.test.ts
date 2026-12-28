@@ -226,13 +226,43 @@ describe('a read through a passing failure', () => {
     expect(Date.now() - start).toBe(5000);
   });
 
-  it('counts only the failures in a row: an answer starts the count anew', async () => {
+  it('asks passing failures again at most four times over the whole read, answers between them included', async () => {
     const down = new HubError('unavailable', 0);
-    const { asked, context } = hub(down, down, down, down, waiting, down, down, down, down, FIGURES);
+    const { asked, context } = hub(down, down, waiting, down, down, FIGURES);
     const read = ordered(context, '/v1/figures', () => true);
-    await vi.advanceTimersByTimeAsync(11_000);
+    await vi.advanceTimersByTimeAsync(5000);
     await expect(read).resolves.toEqual(FIGURES);
-    expect(asked).toHaveLength(10);
+    expect(asked).toHaveLength(6);
+    const fifth = hub(down, down, waiting, down, down, down, FIGURES);
+    const failed = expect(ordered(fifth.context, '/v1/figures', () => true)).rejects.toBe(down);
+    await vi.advanceTimersByTimeAsync(5000);
+    await failed;
+    expect(fifth.asked).toHaveLength(6);
+  });
+
+  it('ends with the failure of work that fails every time, though each failure is followed by a new order', async () => {
+    // the hub hands a failed order out once and answers the next request that names it with a new order
+    const down = new HubError('unavailable', 503);
+    const asked: string[] = [];
+    const context = {
+      client: {
+        request: async (_method: string, target: string) => {
+          asked.push(target);
+          if (asked.length % 2 === 0) throw down;
+          return { order: { id: `order-${asked.length}`, state: 'waiting' } };
+        },
+      },
+    } as never;
+    let failure: unknown = null;
+    const read = ordered(context, '/v1/figures', () => true).catch((error: unknown) => {
+      failure = error;
+    });
+    await vi.advanceTimersByTimeAsync(2399); // the pauses 100, 150, 250, 400 and 500 ms, and four times 250 ms
+    expect(failure).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    await read;
+    expect(failure).toBe(down);
+    expect(asked).toHaveLength(10); // five orders and five failures, the last one shown
   });
 
   it.each([

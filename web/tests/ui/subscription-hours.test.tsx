@@ -472,6 +472,25 @@ describe('the token use per hour', () => {
     expect(within(section).getByTestId('uplot')).toBeVisible();
   });
 
+  it('shows the failure of work that fails every time with its code, though the hub follows each one with a new order', async () => {
+    vi.useFakeTimers({ now: NOW, shouldAdvanceTime: true });
+    const t = await world();
+    // the hub hands a failed order out once and answers the next request that names it with a new order
+    t.client.on(HOURS, () => {
+      const asked = t.client.of(HOURS).length;
+      if (asked % 2 === 0) throw new HubError('internal_error', 500);
+      return { order: { id: `order-${asked}`, state: 'waiting' } };
+    });
+    mount(t, [{ path: '/subscriptions', element: <HoursChart range={historyRange('24h')} /> }], '/subscriptions');
+    const section = await screen.findByTestId('subscriptions.hours');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2500); // five orders and their pauses, and four times 250 ms
+    });
+    const failed = await within(section).findByTestId('subscriptions.hours.failed');
+    expect(failed).toHaveAttribute('data-code', 'internal_error');
+    expect(t.client.of(HOURS)).toHaveLength(10); // five orders and five failures, the last one shown
+  });
+
   it('shows a failure that lasts with its code and the reload, and keeps the bars read before', async () => {
     vi.useFakeTimers({ now: NOW, shouldAdvanceTime: true });
     const t = await world();
