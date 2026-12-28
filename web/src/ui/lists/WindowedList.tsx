@@ -68,7 +68,16 @@ import {
 } from '../../core/lists/window';
 import { LiveRegion } from '../a11y/LiveRegion';
 import { useI18n } from '../i18n';
-import { type EndName, endMark, nearView, scrollParent, watchEdges, watchEnds, watchReturn } from './ends';
+import {
+  type EndName,
+  endMark,
+  lineBelowFirst,
+  nearView,
+  scrollParent,
+  watchEdges,
+  watchEnds,
+  watchReturn,
+} from './ends';
 
 export interface RowProps<T> {
   readonly item: T;
@@ -186,6 +195,8 @@ interface KeeperProps {
   readonly follows: boolean;
   /** The list stands below the head of its page (`headAbove`). */
   readonly head: boolean;
+  /** The oldest row is the first one: older rows come in at the top. */
+  readonly ascends: boolean;
   readonly children: ReactNode;
 }
 
@@ -201,7 +212,9 @@ function sameStart(previous: readonly string[], next: readonly string[]): boolea
  * position of the first row that stays and is in view (its bottom below the top edge of the scroll box or window),
  * else of the first row that stays; after the change it scrolls by the distance that row moved. The row in view counts,
  * not the first row of the list: rows may come in below a row above the view (older lines of a session load below its
- * header, pull request #1014), and browsers without scroll anchoring (Safari before 27) move nothing themselves.
+ * header, pull request #1014), and browsers without scroll anchoring (Safari before 27) move nothing themselves. While
+ * that header is still partly in view, rows that come in right below it would push the lines being read out of the view:
+ * then the first line that begins in view stays (`partedLine`).
  *
  * A reader at the start of a newest-first list (its newest row begins in or below the view) stays there: held at the
  * row in view, live inflow would carry the reader down to the oldest row shown, where the window moves on to older rows
@@ -214,7 +227,9 @@ class ScrollKeeper extends Component<KeeperProps> {
     const stays = new Set(this.props.shown);
     const list = this.props.list.current!;
     const parent = scrollParent(list);
-    const edge = parent === window ? 0 : (parent as Element).getBoundingClientRect().top;
+    const view =
+      parent === window ? { top: 0, bottom: window.innerHeight } : (parent as Element).getBoundingClientRect();
+    const edge = view.top;
     let first: Snapshot | null = null;
     const rows = [...list.querySelectorAll<HTMLElement>('[data-key]')];
     // a window of its own may hold no row with a key
@@ -226,10 +241,25 @@ class ScrollKeeper extends Component<KeeperProps> {
     for (const row of rows) {
       if (!stays.has(row.dataset.key!)) continue;
       const box = row.getBoundingClientRect();
-      if (box.bottom > edge) return { row, top: box.top };
+      if (box.bottom > edge) {
+        const line = row === rows[0] && this.props.ascends ? this.partedLine(rows, view) : undefined;
+        return line === undefined ? { row, top: box.top } : { row: line, top: line.getBoundingClientRect().top };
+      }
       first ??= { row, top: box.top };
     }
     return first;
+  }
+
+  /** The line in view below the first row, when this update puts rows between the two (`lineBelowFirst`). */
+  private partedLine(
+    rows: readonly HTMLElement[],
+    view: { readonly top: number; readonly bottom: number },
+  ): HTMLElement | undefined {
+    const at = lineBelowFirst(rows, view.top, view.bottom);
+    const line = rows[at];
+    if (line === undefined) return undefined;
+    const { shown } = this.props;
+    return shown.indexOf(line.dataset.key!) - shown.indexOf(rows[0]!.dataset.key!) > at ? line : undefined;
   }
 
   override componentDidUpdate(_props: KeeperProps, _state: unknown, snapshot: Snapshot | null): void {
@@ -714,6 +744,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
           shown={shownKeys}
           follows={newest === 'start' && settled.mode === 'follow'}
           head={head}
+          ascends={newest === 'end'}
         >
           <List
             ref={list}
