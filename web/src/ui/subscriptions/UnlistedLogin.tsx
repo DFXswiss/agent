@@ -9,7 +9,6 @@ import { type UnlistedLogin as Found, unlistedLogin } from '../../core/subscript
 import { useI18n } from '../i18n';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
-import { OrgProgramLogin } from './OrgProgramLogin';
 import { SubscriptionLogin } from './SubscriptionLogin';
 import '../../core/i18n/lazy/subscription-login';
 
@@ -59,26 +58,15 @@ export function UnlistedLogin({
       className="flex flex-col gap-1"
       data-testid="subscriptions.login"
       data-key={id}
-      data-mode={found.kind === 'link' ? found.input.mode : 'manual'}
+      data-mode={found.input.mode}
     >
       <h2 className="font-semibold [overflow-wrap:anywhere]">{found.name ?? t('subscription-login.login-now')}</h2>
-      {found.kind === 'link' ? (
-        <SubscriptionLogin
-          input={found.input}
-          {...(found.org !== undefined && { org: found.org })}
-          onDone={onDone}
-          onClose={onClose}
-        />
-      ) : (
-        <OrgProgramLogin
-          target={{
-            ...(found.org !== undefined && { org: found.org }),
-            ...(found.subscriptionId !== undefined && { subscriptionId: found.subscriptionId }),
-          }}
-          onDone={onDone}
-          onClose={onClose}
-        />
-      )}
+      <SubscriptionLogin
+        input={found.input}
+        {...(found.org !== undefined && { org: found.org })}
+        onDone={onDone}
+        onClose={onClose}
+      />
     </section>
   );
 }

@@ -25,7 +25,7 @@ import contextlib
 import imaplib
 import re
 import ssl
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from email import message_from_bytes
 from email import policy as email_policy
@@ -141,6 +141,17 @@ def newest_sign_in(
     finally:
         with contextlib.suppress(imaplib.IMAP4.error, OSError):
             conn.logout()
+
+
+def newest_code_of(
+    mailbox: Mailbox, since: float, *, senders: Sequence[str], imap_factory: Callable[..., Any] = imaplib.IMAP4_SSL
+) -> str | None:
+    """`newest_code` for a provider that sends from several domains, the first of `senders` with a code."""
+    for mail_from in senders:
+        found = newest_code(mailbox, since, mail_from=mail_from, imap_factory=imap_factory)
+        if found is not None:
+            return found
+    return None
 
 
 def newest_link(

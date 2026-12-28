@@ -1162,9 +1162,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   Opening it, like every other page, stores no address: the write that stores a record stores its address ("The address of a subscription", §8.2).
   `/subscriptions/manage/all?org=<id>` stays another list: every subscription of one organization to manage it, without the hub's set of the waiting ones and without these notices.
   While the hub has not checked the signature of some records yet (`unchecked`), the notice says how many checks are open and offers "Read again", because one of them can wait as well (ADR-1882, "Built: a limit per program" point 7).
-  Each waiting one has "Log in now", one of the first agent program also "Own mailbox": the login goes to a device the hub names for the organization's key and its verified log confirms (`orgLoginDevices`), names the organization (`owner`, `org_id`), and its check for humans is shown and clicked here with the admin's own identity like an own one.
+  Each waiting one has "Log in now" and "Own mailbox", whatever its provider: the login goes to a device the hub names for the organization's key and its verified log confirms (`orgLoginDevices`), names the organization (`owner`, `org_id`), and its check for humans is shown and clicked here with the admin's own identity like an own one.
   The own mailbox is set, removed and checked under the organization's key.
-  A subscription of the second agent program is logged in with its link and code, as on "Manage subscriptions" (`OrgProgramLogin`).
+  The login is the one of "Manage subscriptions" for both providers (`SubscriptionLogin`), with the check for a second login of one account.
   A key whose rotation is due says so in words, with the command that rotates it only behind a copy control (C9); the logins go on meanwhile.
   A plain member and another organization show nothing of it, and with the switch off the address is the not-found page.
   The number "action needed: {n}" in the line of every category and provider of the overview is the hub's `asking` of that line (SUB-OVERVIEW-COUNTS): its subscriptions whose key `owner_requests` names; an older hub sends none, so the line then has no such number.
@@ -5086,13 +5086,14 @@ German addresses the person as "du" and says "Session".
   `claude.login` with "automatic" mode; progress responses are displayed; fallback to the manual relay on
   `login_automation_failed`.
 - **ChatGPT subscription** (only while the hub has `multi_agent` on; the owner decision of
-  2026-12-14): "Connect subscription" ("Connect again" once connected) offers only devices that run this login (`programLoginDevices`:
+  2026-12-14): "Connect subscription" ("Connect again" once connected) offers only devices that run this login (`loginDevices`:
   `GET /v1/me/devices?purpose=program_login`, a device that announced `login.program` and
   `subscriptions.addresses`; when the user's devices can't,
   the section says that a newer release of the device is needed) and sends the device request
   `program.login {kind: "openai_subscription"}`; the response `authorize` shows the address (opened in a new tab) and,
   where the program shows one, the code to confirm there; the device stores the `openai_subscription` record under
   `CK` itself and answers `done`, and the credentials list reads it again - the token never appears in the UI.
+  It is the dialog of the first program's login (`LoginFlow`): on a device that announced `login.program_options` (`purpose=program_parallel`) it offers the automatic login with its progress, its check for humans in the picture and its fallback, too.
   Alternatively a login's token is pasted (password type, optional expiry) and stored by the browser with the address the token names.
   A token that names none is not stored: the field says so and points to the login on a device.
   Both keep the name, the note and the use of the record they replace (PR-3381); the address of a pasted token replaces the stored one.
@@ -5231,8 +5232,7 @@ offers only "Remove"; one whose author the logs do not name while a log of the u
 log one of them needs, is missing is "Noch nicht geprüft" and offers nothing until it is checked (ADR-091 §1, ADR-082
 §9.14).
 A subscription of the second provider logs in with its link and code, a further one by its ID; a further one offers "Use" like one of the first provider.
-Its automatic login with a mailbox of its own comes with #3379, so it offers no "Mailbox" yet.
-"Add a subscription" adds one of the first provider; the own one of the second provider is first logged in on "Model access", until #3379 adds it here too.
+Its own mailbox and its automatic login are those of the first provider, and "Add a subscription" asks for the provider while the hub has the second one.
 "Add a subscription" and "Add several" are on this page only; "Add subscription" of the page "My
 subscriptions" (KOR-68) leads here (ADR-642), and its "Log in now" of a further subscription that is not logged in or
 not readable opens the same login dialog.
@@ -5284,15 +5284,17 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
   Where the own list leaves no row, "Add a subscription" and "Show all {n}" of the organization stay.
 - A row is the row of an own subscription (`SubscriptionCard`), which names its provider in both lists ("Provider not reported" for one the web does not know, whose record does not open here).
   It is titled with its address, its own name the second line; a second login of one account says whose quota it shares ("Same account as {title}").
-- "Add a subscription" asks for the provider, a name (optional for the second program) and a note, and logs it in on an online device that holds the organization's key.
-  Every new one is logged in by its new record ID, also the first one of the second program without a name and note: a login without an ID would replace a subscription this page does not know yet, after a failed read of the list or when another admin added one meanwhile.
-  A device that does not keep the records of the second program by their ID is refused with its reason before anybody signs in.
-  After a login of the second program the page checks whether the organization already has that account.
+- "Add a subscription" asks for the provider, an optional name and a note, and logs it in on an online device that holds the organization's key.
+  Its card then offers the own mailbox and the automatic login, for both providers alike.
+  Every new one is logged in by its new record ID, also the first one of either provider without a name and note: a login without an ID would replace a subscription this page does not know yet, after a failed read of the list or when another admin added one meanwhile.
+  A device that does not keep the records of the provider by their ID is refused with its reason before anybody signs in.
+  After a login, once its record is listed, the page checks whether the organization already has that account at the same provider (`refuseSameAccount`).
   If so it takes the login back and names the other subscription and the place to end the login; a check that failed is said, with "Try again" and never as a success (ADR-1882).
-  Subscriptions that do not open in this browser could not be compared: the page names each with its short ID, provider and reason after the login, until the admin closes the message.
+  Subscriptions that do not open in this browser, or of which one of the two logins names no address, were not compared: the page names each with its short ID, provider and reason after the login, until the admin closes the message.
+  A login without an address is never taken for a second one and never refused.
   A move of a subscription of either provider to the organization compares the account before it starts and says the same, also of one that names no address, or of all of them when the moved one names none.
-- The actions are the same for both programs: "Log in now" or "Log in again", "Name and note", "Log out" (with the place to end the login at the provider), "Move back to me" and "Remove".
-  "Mailbox" is there for the first program only, which logs in through a mailbox; "Use" for none: whom an organization's subscription serves is what its use mirror names, by default the organization, and an admin changes it with `subscriptions use` of the agent tool.
+- The actions are the same for both programs: "Log in now" or "Log in again", "Mailbox", "Name and note", "Log out" (with the place to end the login at the provider), "Move back to me" and "Remove".
+  "Use" is there for none: whom an organization's subscription serves is what its use mirror names, by default the organization, and an admin changes it with `subscriptions use` of the agent tool.
   A record that does not verify offers only "Remove".
 - "Move to an organization" is an action on the card of every own subscription that can move, on this page alone (rule E-61): every further one of either provider, and the own primary one of the second provider.
   It asks for the organization, says what changes, and moves the record without a new login (`core/subscriptions/transfer.ts`, `POST /v1/orgs/{org}/subscription-transfers`).
@@ -5327,18 +5329,20 @@ device can run logins side by side (`can` `subscription_parallel`: it announced 
   `MailboxFields`), the **organizations** that may use it (`use.orgs`, E-31) and, for the automatic login through the user's own
   mailbox (a checkbox), the address to sign in with and the data of a **new account** (full name, date of birth, and three consents – terms, minimum age, product
   e-mails – each unticked and worded as given by the account holder, the person whose address it is).
-  Nothing is written before the login: `claude.login` goes out with `extended: true`, the name, the note and the subscription as plaintext `slot`; an automatic one
+  Both providers take all of this; for the second one the device needs `can` `program_parallel`, with a screen `program_screen`.
+  Nothing is written before the login: `claude.login` or `program.login` goes out with `extended: true`, the name, the note and the subscription as plaintext `slot`; an automatic one
   may carry `account`.
   A subscription with its own mailbox always logs in automatically: the request carries `mailbox`.
-  The device stores the record with it; the use for the organizations follows ("The address of a subscription" above).
-- "Add several subscriptions" (`AddSeveral`, shown only with such a device): at most `MAX_BATCH` (200) rows (label,
+  The device stores the record with it; the use for the organizations follows ("The address of a subscription" above), and closing the page before that says that it is not saved (`CloseLogin`).
+- "Add several subscriptions" (`AddSeveral`, shown only with such a device): at most `MAX_BATCH` (200) rows (provider, label,
   automatic login with address and new account, own mailbox) and one choice of organizations for all; "Log them all in" starts the logins one
   after another, `START_SPACING_MS` (2 s: five requests a start with the row's first read, 150 a minute, a quarter of
   the hub's limit per browser session) apart (`addSubscriptions`, one request and slot each; a start refused
   for the rate waits its `Retry-After`, 1 s without one, and is tried again, three attempts in all), shows each row
   as soon as its login started with the progress of that subscription (stages, the check for humans, link and code,
   done or failed; "again" restarts that row's login) and starts no further login once the dialog is closed.
-  Each row of the progress names its provider (`subbatch.provider`), always the first program's: the dialog adds no other.
+  Each row chooses its provider while the hub has both, and names it in its progress (`subbatch.provider`); its login
+  goes to the device of its provider, and none starts while one of the chosen providers has no such device.
   The rows'
   fallback reads together stay within 150 a minute (`watchRequest`, `tickEvery`; a read refused for the rate shows
   "read failed" and is read again on the row's next tick); after finished rows the list is read again at most every
@@ -5350,9 +5354,10 @@ device can run logins side by side (`can` `subscription_parallel`: it announced 
   click into it goes out as the follow-up `{click: {x, y}}` (fractions of the picture), "Sign in myself in my own
   browser" sends `{relay: true}`.
   The text says the owner does the check and the platform only carries the click.
-  To a device with `can` `subscription_screen` an automatic login says `vnc: true`; while its check waits and its newest `needs_human` says `vnc_available: true`, the button "Take over the screen" of §5.4b stands below the picture (`LoginTakeOver`).
+  To a device with `can` `subscription_screen` (`program_screen` for the second provider) an automatic login says `vnc: true`; while its check waits and its newest `needs_human` says `vnc_available: true`, the button "Take over the screen" of §5.4b stands below the picture (`LoginTakeOver`).
   It sends `vnc.open {kind: "login", id}` with the login's request to the login's device (ADR-106 section 3a); while the person works on the screen no picture comes, and the login goes on by itself.
   The login of one subscription closes by itself once it is done; when its screen was taken over it stays with the reason of the connection's end until the person closes it, and the list is read again then.
+  While a login of the second provider still has to give its new subscription the chosen use, "Close" first says that the use is not saved yet and where to set it, with "Close anyway" and "Keep open" (`CloseLogin`, also in "Add several").
   The organizations' list reads itself again also when another action takes the login's place; `/subscriptions/all` has its own refresh for that.
   A
   fallback names its `reason`.

@@ -47,6 +47,7 @@
 - `src/agent_runner/quota/further.py` | MQ-47, MQ-49, MQ-50, MQ-51, MQ-52
 - `src/agent_runner/quota/need.py` | MQ-49
 - `src/agent_runner/quota/openrouter.py` | MQ-47
+- `src/agent_runner/quota/own_logins.py` | MQ-50
 - `src/agent_runner/quota/parsers.py` | none - parsing only
 - `src/agent_runner/quota/reader.py` | MQ-47
 - `src/agent_runner/quota/refusals.py` | MQ-49, MQ-51
@@ -701,8 +702,8 @@
 - risk: medium
 
 ### MQ-50  Starting a login at the provider by itself
-- where: `src/agent_runner/quota/further.py` `FurtherPoller.attend` (272), `FurtherPoller.harvest` (240), `FurtherPoller.can_sign_in` (228)
-- names: `agent_runner.quota.further:FurtherPoller.attend`, `agent_runner.quota.further:FurtherPoller.harvest`, `agent_runner.quota.further:FurtherPoller.can_sign_in`, `agent_runner.quota.further:RETRY_S`, `agent_runner.quota.further:FurtherPoller.logins`
+- where: `src/agent_runner/quota/own_logins.py` `OwnLogins` (`can_sign_in`, `start`, `ended`, `blocker`, both programs); `src/agent_runner/quota/further.py` `FurtherPoller.attend`, `FurtherPoller.harvest`; `src/agent_runner/quota/program_renewal.py` `ProgramRenewer._report`
+- names: `agent_runner.quota.further:FurtherPoller.attend`, `agent_runner.quota.further:FurtherPoller.harvest`, `agent_runner.quota.program_renewal:ProgramRenewer._report`, `agent_runner.quota.own_logins:OwnLogins.can_sign_in`, `agent_runner.quota.own_logins:OwnLogins.start`, `agent_runner.quota.own_logins:RETRY_S`
 - kind: schedule, retry-policy, choose
 - decides: logs a subscription in again without a person when it has a need and a mailbox, one login per record, again after 1 h or 6 h by blocker.
 - inputs: MQ-49, the mailbox record, memory, the failure kept in `runner.login_refusal`.

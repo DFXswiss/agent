@@ -22,7 +22,6 @@ import {
   newSubscriptionId,
   noteSubscription,
   openSubscription,
-  programLoginDevices,
   providerOfKind,
   readingOf,
   removeSubscription,
@@ -322,28 +321,31 @@ describe('the login', () => {
     });
     const { features: _none, ...bare } = item([], true);
     t.client.on('GET /v1/me/devices', () => ({ devices: [item([], true), bare] }));
-    expect((await subscriptionDevices(t.context)).preselected).toBeNull();
+    expect((await subscriptionDevices(t.context, 'claude')).preselected).toBeNull();
     // a runner that would store the login without its account's address (ADR-1892 section 6e)
     t.client.on('GET /v1/me/devices', () => ({ devices: [item(['subscriptions', 'login.program'], true)] }));
-    expect(await loginDevices(t.context)).toMatchObject({ devices: [], preselected: null, cause: 'device_outdated' });
-    expect(await programLoginDevices(t.context)).toEqual({ devices: [], preselected: null, cause: 'device_outdated' });
+    const outdated = { devices: [], preselected: null, cause: 'device_outdated' };
+    for (const program of ['claude', 'openai'] as const)
+      expect(await loginDevices(t.context, program)).toMatchObject(outdated);
     const logins = ['subscriptions', 'subscriptions.addresses'];
     t.client.on('GET /v1/me/devices', () => ({ devices: [item(logins, false)] }));
-    expect(await subscriptionDevices(t.context)).toMatchObject({ preselected: null });
+    expect(await subscriptionDevices(t.context, 'claude')).toMatchObject({ preselected: null });
     t.client.on('GET /v1/me/devices', () => ({ devices: [item(logins, true)] }));
-    expect((await subscriptionDevices(t.context)).preselected).toBe(t.device.id);
+    expect((await subscriptionDevices(t.context, 'claude')).preselected).toBe(t.device.id);
     t.client.on('POST /v1/device-requests', (sent) => ({
       request_id: (sent as { envelope: { header: { id: string } } }).envelope.header.id,
       state: 'pending',
     }));
     const id = newSubscriptionId();
     await startSubscriptionLogin(t.context, t.device.id, {
+      program: 'claude',
       subscriptionId: id,
       mode: 'manual',
       name: ' Team ',
       note: '',
     });
     await startSubscriptionLogin(t.context, t.device.id, {
+      program: 'claude',
       subscriptionId: id,
       mode: 'automatic',
       email: 'a@example.com',

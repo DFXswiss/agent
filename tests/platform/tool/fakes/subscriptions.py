@@ -29,8 +29,8 @@
   record's owner only, else `404 not_found`; the record and query of every read in `limits_queries`;
 - `GET /v1/me/devices` lists `features` once `announce` is on: `subscriptions` for every device but those in
   `outdated` (none) and `cli_missing` (`login.cli_missing`), both with `subscriptions.addresses` (ADR-1892 section 6e),
-  `subscriptions.parallel` (KOR-73) for the devices in `parallel`, `vnc` for those in `screens` and `login.program` for
-  those in `programs`.
+  `subscriptions.parallel` (KOR-73) for the devices in `parallel`, `vnc` for those in `screens`, `login.program` for
+  those in `programs` and `login.program_options` for those in `options`.
 """
 
 from __future__ import annotations
@@ -71,6 +71,8 @@ class Subscriptions:
     """Devices that announce `vnc` (ADR-106 section 6)."""
     programs: set[str] = field(default_factory=set)
     """Devices that announce `login.program`: they run the second agent program's login (`program.login`)."""
+    options: set[str] = field(default_factory=set)
+    """Devices that announce `login.program_options`: they take the options of that login."""
     puts: list[Json] = field(default_factory=list)
     kind_puts: list[Json] = field(default_factory=list)
     """The bodies of `PUT /v1/me/credentials/{kind}`, refused ones too."""
@@ -348,6 +350,8 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
                         row["features"].append("vnc")
                     if device in found.programs:
                         row["features"].append("login.program")
+                    if device in found.options:
+                        row["features"].append("login.program_options")
         return status, answer
 
     def usage(request: Request, body: Any) -> tuple[int, Any]:

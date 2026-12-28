@@ -72,9 +72,14 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     The guard checks the platform run (`-c tests/platform/pytest.ini`) only: this hook also sees the items of the legacy
     run (plain `pytest`), which collects no platform suite (`pytest_ignore_collect`) and whose own tests marked `timing`
     run in the job `timing` of `test.yml`, never in a part of the plan of `platform-runner.yml`. The tests marked
-    `volume` leave every run, the legacy one too."""
+    `volume` leave every run, the legacy one too.
+
+    Every test marked `timing` is skipped outside a measuring run of the response times
+    (`timing_guard.skip_time_bounds`, docs/a38.md, ADR-3753): a test of the software never fails for a time over a
+    bound."""
     if config.inipath == PLATFORM_INI:
         timing_guard.check(config, items)
+    timing_guard.skip_time_bounds(config, items)
     deselect_volume(config, items)
     for item in items:
         if item.get_closest_marker("timeout") is not None:
@@ -252,11 +257,13 @@ def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool 
 def budget_plugin(config: pytest.Config) -> statement_budget.Plugin | None:
     """Register the hooks of the statement budget for every test of the platform run (`-c tests/platform/pytest.ini`),
     once: a hub statement over 100 ms in any platform test - also one that serves a hub in its process outside
-    `tests/platform/hub` - fails that test (`tests/platform/hub/statement_budget.py`); the router of the timing logger
+    `tests/platform/hub` - is reported with that test, and fails it only in a measuring run of the response times
+    (`statement_budget.JUDGES`, `timing_guard.measuring`; docs/a38.md, ADR-3753); the router of the timing logger
     is in place before any test file is collected. With them come the hooks that keep the collector's pauses in a test
     short (`tests/platform/heap.py`). The legacy run gets none."""
     if config.inipath != PLATFORM_INI:
         return None
+    statement_budget.JUDGES = timing_guard.measuring(config)
     statement_budget.install()
     if not config.pluginmanager.has_plugin(heap.PLUGIN):
         config.pluginmanager.register(heap.Plugin(), heap.PLUGIN)
