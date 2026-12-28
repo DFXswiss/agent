@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Container, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, NamedTuple, cast
@@ -38,6 +38,7 @@ from uuid import UUID
 
 from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, append_audits
 from agent_hub.coordinator import light
+from agent_hub.coordinator import store as coordinator
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.features import GITHUB_MIRROR, GITHUB_MIRROR_CHECKS_MODEL, HUB_PR_ORCHESTRATION
@@ -45,7 +46,7 @@ from agent_hub.ghmirror import ci
 from agent_hub.ghmirror import runs as mirror_runs
 from agent_hub.jobs import Job
 
-from . import dispatch, measured, parity, routes
+from . import dispatch, measured, parity, parity_waits, routes
 from . import runs as own_runs
 
 LOG = logging.getLogger("agent_hub.prflow")
@@ -59,6 +60,8 @@ BACK = 7
 LISTED = 100
 """The most unexplained cases, and the most unread pull requests, one day of a repository lists; the totals count
 all."""
+MOST = 2**63 - 1
+"""The highest position of the audit."""
 PAGE = 500
 """The pull requests one statement reads."""
 ROWS = 2_000
@@ -66,7 +69,9 @@ ROWS = 2_000
 LATE = timedelta(days=1)
 """How long after its end the light runs of a pull request still end: a run that waits is given up after a day."""
 JOB_ROWS = 1_000
-"""The newest rows of the coordinator read of one task."""
+"""The rows of the coordinator one statement reads of a task."""
+BEFORE_PAGES = 5
+"""The statements that look before the time in question for the row that stood when it began."""
 HEADS = 100
 """The heads whose runs one statement reads."""
 
@@ -140,13 +145,30 @@ REVIEWS = (
 """The reviews of a pull request, each with whether its record was carried over from an earlier head (ADR-2930)."""
 TASKS = "SELECT DISTINCT t.task_id FROM hub.core_pull_task t WHERE t.repo_id = %s AND t.number = %s LIMIT %s"
 JOBS = (
-    "SELECT a.at, a.detail ->> 'mode', a.detail ->> 'job', a.detail ->> 'head', a.detail ->> 'number'"
-    " FROM hub.task t CROSS JOIN LATERAL"
-    " (SELECT b.at, b.detail FROM hub.audit b WHERE b.org_id = t.org_id AND b.target_id = t.id::text"
-    "   AND b.action = 'task.mode_driver' ORDER BY (- b.seq) LIMIT %s) a WHERE t.id = %s"
+    "SELECT a.seq, a.at, a.detail ->> 'mode', a.detail ->> 'step', a.detail ->> 'reason', a.detail ->> 'job',"
+    " a.detail ->> 'head', (a.detail ->> 'number')::integer FROM hub.task t CROSS JOIN LATERAL"
+    " (SELECT b.seq, b.at, b.detail FROM hub.audit b WHERE b.org_id = t.org_id AND b.target_id = t.id::text"
+    "   AND b.action = 'task.mode_driver' AND (- b.seq) > %s ORDER BY (- b.seq) LIMIT %s) a WHERE t.id = %s"
 )
-"""The newest rows of the coordinator of a task, newest first, by the index `audit_org_target_action_newest`; a row
-names the number of its pull request unless that is the task's newest one."""
+"""The rows of the coordinator of a task before a position, the newest first, by the index
+`audit_org_target_action_newest`: page by page back to the time in question, however many there are."""
+STOPS = (
+    "SELECT x.at FROM hub.task_transition x WHERE x.task_id = %s AND x.state = 'closed' UNION ALL SELECT a.at"
+    " FROM hub.task t CROSS JOIN LATERAL (SELECT b.at, b.detail FROM hub.audit b WHERE b.org_id = t.org_id"
+    "   AND b.target_id = t.id::text AND b.action = 'task.mode_off' ORDER BY (- b.seq) LIMIT %s) a"
+    " WHERE t.id = %s AND a.detail ->> 'mode' = 'coordinator'"
+)
+"""When the task was closed, by the key of its transitions, and when its mode was switched off, by the index above."""
+LINKS = (
+    "SELECT ct.number, min(ct.at), bool_or(ct.repo_id = %s), bool_and(coalesce(p.responsible_task = ct.task_id, true))"
+    " FROM hub.core_pull_task ct JOIN hub.core_repo r ON r.id = ct.repo_id LEFT JOIN hub.core_pull p"
+    " ON p.repo_id = ct.repo_id AND p.number = ct.number WHERE ct.task_id = %s AND "
+    + coordinator._TASK_LINK
+    + " GROUP BY ct.repo_id, ct.number ORDER BY min(ct.at) LIMIT %s"
+)
+"""The pull requests of the task by the links the coordinator drives one by (`coordinator.store._TASK_LINK`), by the
+index `core_pull_task_task`: each with the time of its first link, whether it is of the repository, and whether no other
+task is the responsible one, which then drives it alone (`coordinator.store.SOLE`)."""
 FIXES = (
     "SELECT f.head_sha, f.ordered_at FROM hub.pr_fix f WHERE f.pull_id = %s AND f.text IS NOT NULL"
     " ORDER BY f.ordered_at LIMIT %s"
@@ -179,8 +201,8 @@ MERGED = (
     " AND m.state = 'merged' LIMIT %s"
 )
 STATEMENTS = (
-    REPOS, NEWEST, OPEN, ENDED, PULL, INTENTS, STATUSES, CHANGES, REVIEWS, TASKS, JOBS, FIXES, MIRRORED, RUNS, OTHERS,
-    MERGED,
+    REPOS, NEWEST, OPEN, ENDED, PULL, INTENTS, STATUSES, CHANGES, REVIEWS, TASKS, JOBS, STOPS, LINKS, FIXES, MIRRORED,
+    RUNS, OTHERS, MERGED,
 )  # fmt: skip
 """Every statement of the comparison; `tests/platform/hub/prflow/test_parity_timing.py` times each."""
 
@@ -321,21 +343,45 @@ def touched(history: parity.History, since: datetime) -> list[str]:
     return sorted(heads)
 
 
-def _jobs(
-    connection: Any, tasks: Sequence[UUID], responsible: UUID | None, number: int, since: datetime
-) -> tuple[list[tuple[str, str, datetime]], bool, bool]:
-    """The jobs of the coordinator of the tasks but those it names another pull request for, whether it drove the
-    responsible one, and whether rows are missing."""
-    found: list[tuple[str, str, datetime]] = []
-    drove = cut = False
-    for task in tasks:
-        rows = connection.execute(JOBS, (JOB_ROWS, task)).fetchall()
-        own = [row for row in rows if row[1] == "coordinator"]
-        drove = drove or (task == responsible and bool(own))
-        cut = cut or (len(rows) == JOB_ROWS and rows[-1][0] >= since)
-        named = [row for row in own if row[2] is not None and row[3] is not None and row[4] in (None, str(number))]
-        found += [(str(row[2]), str(row[3]), row[0]) for row in named]
-    return found, drove, cut
+def _begin(history: parity.History, since: datetime) -> datetime:
+    """Since when the rows of the coordinator decide a case from `since` on: the begin of the first stay at one of the
+    heads such a case can name (`touched`), since the orders of a head are judged over all of its stays."""
+    begins = [stay.since for head in touched(history, since) for stay in parity._stays(history, head)]
+    return min(begins, default=since)
+
+
+def _driven(
+    connection: Any, repo: Repo, task: UUID, number: int, heads: Container[str], since: datetime
+) -> tuple[list[tuple[str, str, datetime]], parity_waits.Drive]:
+    """The jobs of the pull request the coordinator of the task gave from `since` on, and what it did with it then. The
+    rows are read page by page back to `since`, and at most `BEFORE_PAGES` further for the one that stood then; before
+    its link to the task there is none."""
+    links = _all(connection, LINKS, (repo.id, task))
+    linked = min((link[1] for link in links if link[0] == number and link[2]), default=None)
+    if linked is None:
+        return [], parity_waits.Drive()
+    newest = [(int(link[0]), link[1]) for link in links if link[3]]
+    begin = max(since, linked) - parity_waits.PASS
+    stops = [parity_waits.Row(row[0], parity_waits.OFF) for row in connection.execute(STOPS, (task, ROWS, task))]
+    rows: list[Any] = []
+    before, ends, position = 0, False, -MOST
+    drive = parity_waits.Drive()
+    while not ends:
+        page = connection.execute(JOBS, (position, JOB_ROWS, task)).fetchall()
+        rows += [row for row in page if row[2] == coordinator.MODE]
+        whole = len(page) < JOB_ROWS
+        if not whole:
+            position = -int(page[-1][0])
+        if whole or page[-1][1] < begin:
+            before += 1
+            kept = [parity_waits.Row(row[1], *row[3:]) for row in reversed(rows)]
+            kept += [stop for stop in stops if whole or stop.at >= page[-1][1]]
+            kept.sort(key=lambda row: row.at)
+            whole = whole or linked >= since
+            drive = parity_waits.Drive.of(kept, number, heads, newest, whole=whole)
+            ends = whole or drive.at(begin) is not None or before > BEFORE_PAGES
+    jobs = [(str(row[5]), str(row[6]), row[1]) for row in rows if row[5] is not None and row[7] in (None, number)]
+    return [job for job in jobs if job[1] in heads], drive
 
 
 def read(
@@ -363,10 +409,8 @@ def read(
     changes = tuple(parity.Change(*row) for row in _all(connection, CHANGES, pull))
     reviews = tuple(parity.Review(*row) for row in _all(connection, REVIEWS, pull))
     tasks = {row[0] for row in _all(connection, TASKS, pull)} | ({responsible} if responsible else set())
-    jobs, drove, cut = _jobs(connection, sorted(tasks), responsible, number, since)
     heads = {str(head), *(i.head for i in intents)}
     heads |= {value for c in changes if c.kind == "head" for value in (c.old, c.new) if value is not None}
-    jobs = [job for job in jobs if job[1] in heads]
     orders = [("conflict", str(row[0]), row[1]) for row in _all(connection, FIXES, (pull_id,)) if row[0] in heads]
 
     files = _light_files(connection, repo, number)
@@ -384,9 +428,7 @@ def read(
         intents=tuple(intents),
         changes=changes,
         reviews=reviews,
-        jobs=(*jobs, *orders),
-        coordinated=drove or bool(jobs),
-        jobs_cut=cut,
+        jobs=tuple(orders),
         runs=runs,
         light=tuple(files),
         route=route,
@@ -400,6 +442,10 @@ def read(
         requests=tuple((str(row[0]), str(row[1])) for row in merged),
         lifted=tuple(lifted),
     )
+    begin = _begin(history, since - parity.LEFT_WITHIN)
+    driven = [_driven(connection, repo, task, number, heads, begin) for task in sorted(tasks)]
+    jobs = [job for given, _ in driven for job in given]
+    history = replace(history, jobs=(*jobs, *orders), drives=tuple(drive for _, drive in driven))
     seen = _all(connection, STATUSES, (*pull, touched(history, since - parity.LEFT_WITHIN)))
     statuses = [parity.Intent("status", row[0], row[1], detail={"description": row[2] or ""}) for row in seen]
     return replace(history, intents=(*history.intents, *statuses))

@@ -72,13 +72,20 @@ write that failed for the hub but reached GitHub all the same shows as a differe
   (`owner_not_kept`).
 
 A fact stands for one intent at most, and only in that time. Only a job of the coordinator may come before its intent,
-since both decide on their own: in the same stay, and after the state it answers began (`_begun`). A review the hub
+since both decide on their own: in the same stay, and after the state it answers began (`_begun`), less one pass of the
+coordinator (`parity_waits.PASS`), whose rows have the time the pass began. A review the hub
 carried over explains one intent, by the same rule. The hub's own write and the planner's record of the same transition,
 in one stay and with nothing undone between them, are one. A part of what an intent asks for is no agreement
 (`partly_followed`). A Ready, a hold or a merge at a time the planner's status had come to refuse it answers no
 earlier intent (`_turned`): the hub's executor reads the same conditions right before it merges, a Review 2 with
 defects among them also where Review 2 follows the merge (`automerge.conditions.review2_holds`). An intent whose state
 ended that way within the hour it could run is explained (`state_ended`).
+
+**An order nothing answered** is judged by what the coordinator's rows say of the pull request at that time
+(`parity_waits.Drive`). Nobody decided the step where no coordinator drove it for a pass from the intent on
+(`no_coordinator`). It is explained where a reason that by the coordinator's own code forbids the order stood without a
+gap from at most a pass after the intent until its state ended (`coordinator_waited`), and again each time the state
+came back (`_standing`); it stays a difference where the rows name none for a part of that time.
 
 **The states**: since when the planner orders a step, until when, and what it waits for beyond the state.
 
@@ -127,7 +134,9 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
-from .plan import HEAVY_ROWS, PENDING, RERUN_WAIT_SECONDS, TIME_LIMIT
+from . import parity_waits
+from .parity_waits import Drive
+from .plan import HEAVY_ROWS, NO_CHANGE, PENDING, RERUN_WAIT_SECONDS, TIME_LIMIT
 from .runs import CLOCKS as CLAIM_CLOCKS
 from .runs import RED
 
@@ -168,6 +177,11 @@ EXPLAINED: Mapping[str, tuple[str, str]] = {
         f"{ADR} step 5",
         "The hub's own start was refused or failed, and every light workflow was started at the head within the hour"
         " the intent could still run: the head got its light checks by the start given again.",
+    ),
+    "coordinator_waited": (
+        "ADR-1417 section 3",
+        "The coordinator's kept rows show a wait, an open conflict job or a question to a person that by its own rules"
+        " forbids this order of the head, from the intent on until its state ended or the coordinator let go of it.",
     ),
     "review_carried": (
         "ADR-2930 section 12",
@@ -219,12 +233,12 @@ EXPLAINED: Mapping[str, tuple[str, str]] = {
 """The differences that are intended, each with the rule that intends it and one sentence (module docstring)."""
 NOT_JUDGED: Mapping[str, str] = {
     "no_counterpart": "Nothing but the planner writes this status, so there is nothing to compare it with.",
-    "reason_not_kept": "The kept row of the coordinator's question does not name its reason.",
+    "reason_not_kept": "No kept row says why the coordinator asked a person, or which of two waits one reason named.",
     "approver_not_kept": "The mirror does not keep whether and by whom a held run was approved.",
     "mirror_not_current": "The mirror of GitHub is off, behind or without the repository: no run or actor is known.",
     "no_light_workflows": "The hub knows no light workflow of the repository.",
-    "no_coordinator": "No coordinator drove a task of the pull request, so nobody decided the step.",
-    "jobs_cut": "The task has more rows of the coordinator than the comparison reads.",
+    "no_coordinator": "No coordinator drove the pull request when the intent was recorded: nobody decided it.",
+    "jobs_cut": "The comparison did not read back to the row that says whether a coordinator drove it then.",
     "planner_silent": "The planner had recorded no status of the head by then, so nothing says that it saw it.",
     "planner_waited": "The planner's statuses of the head are none in which it plans the step, or they decide nothing.",
     "route_not_kept": "The hub does not keep the route the pull request had then, or whether its head is a fork's.",
@@ -280,7 +294,7 @@ PASSED = (
 """The statuses of a head with a clean Review 1, green light checks and the rows of its heavy runs that no Review 2
 holds: it is clean, or it follows the merge (ADR-1153) and may be missing."""
 STATUSES = (
-    *("held", "conflict", "review1_missing", "review1_invalid", "review1_defects"),
+    *("held", "conflict", NO_CHANGE, "review1_missing", "review1_invalid", "review1_defects"),
     *("light_missing", "light_pending", "light_failed", "light_unreadable", HEAVY_ROWS),
     *("review2_missing", "review2_invalid", "review2_defects", *PASSED, "release_needs_person"),
 )
@@ -319,7 +333,7 @@ REVIEWED_1, REVIEWED_2, RAN, JUDGED, LIFTED = "review_1", "review_2", "run", "me
 LIFTS: Mapping[str, tuple[str, ...]] = {
     "held": (REVIEWED_1,),
     "conflict": (JUDGED,),
-    **dict.fromkeys(("review1_missing", "review1_invalid", "review1_defects"), (REVIEWED_1,)),
+    **dict.fromkeys((NO_CHANGE, "review1_missing", "review1_invalid", "review1_defects"), (REVIEWED_1,)),
     **dict.fromkeys(("light_missing", "light_pending", "light_failed", "light_unreadable"), (RAN,)),
     **dict.fromkeys(("review2_missing", "review2_invalid", "review2_defects"), (REVIEWED_2,)),
     **dict.fromkeys(("waits_for", "earlier_open"), (LIFTED,)),
@@ -410,10 +424,8 @@ class History:
     reviews: tuple[Review, ...] = ()
     jobs: tuple[tuple[str, str, datetime], ...] = ()
     """The kind of intent, the head and the time of each job of the coordinator and each auto-fix order."""
-    coordinated: bool = False
-    """The coordinator drove a task of the pull request."""
-    jobs_cut: bool = False
-    """More rows of the coordinator exist than were read."""
+    drives: tuple[Drive, ...] = ()
+    """What the coordinator of each task of the pull request did with it."""
     runs: tuple[Run, ...] | None = None
     """The runs of the light workflows; None while the mirror does not say them."""
     light: tuple[str, ...] = ()
@@ -847,13 +859,51 @@ def _for_rows(history: History, head: str, at: datetime) -> bool:
 
 def _unanswered(history: History, intent: Intent, free: Sequence[Fact], end: datetime | None) -> tuple[str, str]:
     """The result of an order nothing answered before `end`; `free`: what else happened in its stay."""
-    if not history.coordinated:
-        return NOT_JUDGED_RESULT, "no_coordinator"
-    if history.jobs_cut:
-        return NOT_JUDGED_RESULT, "jobs_cut"
+    driven = [(drive.driven(intent.at), drive) for drive in history.drives]
+    drove = [drive for known, drive in driven if known]
+    if not drove:
+        return NOT_JUDGED_RESULT, "jobs_cut" if any(known is None for known, _ in driven) else "no_coordinator"
     result = _unfollowed(history, intent)
-    cause = _undecided(history, intent, free, end) if result[0] == UNEXPLAINED else None
-    return result if cause is None else (NOT_JUDGED_RESULT, cause)
+    if result[0] != UNEXPLAINED:
+        return result
+    cause = _undecided(history, intent, free, end)
+    if cause is not None:
+        return NOT_JUDGED_RESULT, cause
+    waited = {_waits(history, drive, intent) for drive in drove}
+    if True in waited:
+        return EXPLAINED_RESULT, "coordinator_waited"
+    return (NOT_JUDGED_RESULT, parity_waits.NOT_SAID) if None in waited else result
+
+
+def _waits(history: History, drive: Drive, intent: Intent) -> bool | None:
+    """`Drive.waited` for every time the state of the order stood long enough for a pass of the coordinator; for the
+    first one where none did."""
+    stood = _standing(history, intent)
+    drive = drive.cleared(c.at for c in history.changes if c.kind == "mergeable" and c.new != "conflict")
+    long = [(since, until) for since, until in stood if until is None or until - since >= parity_waits.PASS]
+    said = {drive.waited(intent.kind, intent.head, *span) for span in long or stood[:1]}
+    return False if False in said else None if None in said else True
+
+
+def _standing(history: History, intent: Intent) -> list[tuple[datetime, datetime | None]]:
+    """Every time the state of an order nothing answered stood while the pull request was at the head, from the intent
+    on: it ends where the planner's status refuses the step, GitHub reports no conflict any more or a light run begins
+    again, and comes back where a later status or report of GitHub says so (None: it still stands)."""
+    marks = [(at, not refuses) for at, _, refuses in _later(history, intent)]
+    if intent.kind == "conflict":
+        marks += [(c.at, c.new == "conflict") for c in history.changes if c.kind == "mergeable"]
+    if intent.kind == "fix_checks":
+        marks += [(_began(run), False) for run in history.runs or () if run.head == intent.head]
+    left = _left(history, intent.head, intent.at)
+    found: list[tuple[datetime, datetime | None]] = []
+    since: datetime | None = intent.at
+    for at, stands in sorted(mark for mark in marks if mark[0] > intent.at and (left is None or mark[0] < left)):
+        if since is not None and not stands:
+            found.append((since, at))
+            since = None
+        elif since is None and stands:
+            since = at
+    return found if since is None else [*found, (since, left)]
 
 
 def _undecided(history: History, intent: Intent, free: Sequence[Fact], end: datetime | None) -> str | None:
@@ -904,7 +954,15 @@ def _answers(history: History, intent: Intent, fact: Fact, until: datetime | Non
         return False
     if not job or at >= intent.at:
         return at >= intent.at - CLOCKS
-    return _begun(history, intent).since <= at
+    return at >= max(_begun(history, intent).since - parity_waits.PASS, _before(history, intent))
+
+
+def _before(history: History, intent: Intent) -> datetime:
+    """Since when a job is of no earlier conflict of the head: the last time GitHub reported none; `EVER` without it."""
+    if intent.kind == "conflict":
+        times = [c.at for c in history.changes if c.kind == "mergeable" and c.new != "conflict" and c.at <= intent.at]
+        return max(times, default=EVER)
+    return EVER
 
 
 def _begun(history: History, intent: Intent) -> Span:

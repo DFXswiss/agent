@@ -1,0 +1,289 @@
+"""U-HUB-prflow parity (waits): what the coordinator's kept rows say of one pull request
+(`agent_hub.prflow.parity_waits`, ADR-1417 section 3), without a database.
+
+The table `FORBIDS` is held against the coordinator's own machine (`coordinator.machine.decide`): `WANTS` says of every
+order the facts that make the machine give it, `WAITS` how each reason comes about, and every pair of them is asked.
+The rows of `Drive.of` are invented ones in the forms the coordinator writes.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Sequence
+from dataclasses import replace
+from datetime import timedelta
+from typing import Any
+
+import pytest
+
+from agent_hub.audit.detail_schemas import DETAIL_SCHEMAS
+from agent_hub.coordinator import jobs, machine
+from agent_hub.coordinator.machine import Order, Review, State
+from agent_hub.prflow import parity, parity_waits
+from agent_hub.prflow.parity_waits import FORBIDS, OFF, PASS, Drive, Row, Standing
+from tests.platform.hub.coordinator.test_leads_machine import led
+from tests.platform.hub.coordinator.test_machine import HEAD, NOW, OTHER, REPO, clean, delivered, make_id, step
+
+MINUTE = timedelta(minutes=1)
+WANTS: dict[str, dict[str, Any]] = {
+    "review_1": {},
+    "review_2": {"review1": clean(1), "ci": "success"},
+    "fix_review": {"review1": Review(machine.DEFECTS, 201, NOW)},
+    "fix_checks": {"review1": clean(1), "ci": "failure"},
+    "conflict": {"mergeable": "conflict"},
+}
+"""The facts of a head the machine gives each order for."""
+
+
+def _asked(reason: str, run: int | None = None) -> State:
+    """The state after a question to the person was ordered, which no session got yet."""
+    order = Order(id=make_id(), kind="ask", head=HEAD, at=NOW, reason=reason, run=run, leads=True)
+    return State(step="asked", repo=REPO, number=7, head=HEAD, since=NOW, order=order)
+
+
+def _ident(state: State) -> object:
+    return None if state.order is None else state.order.id
+
+
+def _given(kind: str) -> State:
+    """The state after the job `kind` of the head was given, which no session got yet."""
+    return step(led(**WANTS[kind]), State())
+
+
+OPEN: dict[str, Any] = {"turn_ended": False}
+WORKS: dict[str, Any] = {"helpers_read": True, "helper_busy_since": NOW, "reviewing_since": NOW}
+WAITS: tuple[tuple[State, dict[str, Any]], ...] = (
+    *(
+        (State(), holds)
+        for holds in (
+            *({"held": True}, {"unchanged": True}, {"change_read": False}, OPEN, {"writing": True}, WORKS),
+            *({"mergeable": "unknown"}, {"scopable": True}, {"review2_unread": True}),
+            {"mergeable": "conflict", "fix_open": True},
+        )
+    ),
+    *(
+        (delivered(_given(kind)), holds)
+        for kind in WANTS
+        # GitHub reports a head clean and ends its conflict job (`Drive.cleared`)
+        for holds in (OPEN, {"mergeable": "unknown"}, *(() if kind == "conflict" else ({}, {"writing": True}, WORKS)))
+    ),
+    *(
+        (delivered(_asked(reason, run)), holds)
+        for reason, run in (("no_verdict", 1), ("no_verdict", 2), ("checks", None), ("rounds", None), ("no_push", None))
+        for holds in ({}, OPEN)
+    ),
+)
+"""States of the machine and facts beside those of an order that make it wait."""
+
+
+def _answers() -> dict[tuple[str, str, str | None], dict[str, set[bool]]]:
+    """Per step, reason and job given last: whether the machine gives each order, or waits for that reason instead."""
+    found: dict[tuple[str, str, str | None], dict[str, set[bool]]] = defaultdict(lambda: defaultdict(set))
+    waited: dict[int, list[tuple[str, State]]] = defaultdict(list)
+    for n, (state, holds) in enumerate(WAITS):
+        for kind, wants in WANTS.items():
+            facts = {**wants, **holds}
+            if kind == "conflict":
+                facts |= wants
+            waited[n].append((kind, step(led(**facts), state, MINUTE)))
+    for n, answers in waited.items():
+        before = WAITS[n][0].order
+        given = {kind for kind, after in answers if after.order is not None and _ident(after) != _ident(WAITS[n][0])}
+        for kind, after in answers:
+            if after.wait_reason is None:
+                continue
+            own = None if before is None or after.step != WAITS[n][0].step else before.kind
+            for other in {kind, *given}:  # the orders that come although the reason stands for another one
+                found[after.step, after.wait_reason, own][other].add(other == kind)
+    return found
+
+
+def test_the_machine_gives_no_order_the_table_forbids_and_the_table_names_every_wait() -> None:
+    """Where the machine always waits for a reason the table may forbid the order, and only there."""
+    seen = set()
+    for (at, reason, own), answers in _answers().items():
+        one = Standing(NOW, at, reason, own=own)
+        for kind, waits in answers.items():
+            held = one.held(kind, HEAD)
+            if waits == {True}:
+                assert held is not False, (at, reason, own, kind)
+                seen.add(reason)
+            else:
+                assert held is not True, (at, reason, own, kind)
+    named = {"person_wait", "no_change_yet", "change_unread", "turn_open", "work_running", "review_running", "auto_fix"}
+    assert seen >= named | {"merge_unknown", "carry_pending", "review2_unread", "fix_running", "person_asked"}
+
+
+@pytest.mark.parametrize("kind", WANTS)
+def test_the_machine_gives_nothing_but_a_conflict_beside_a_job_no_session_got(kind: str) -> None:
+    state = _given(kind)
+    assert state.order is not None
+    one = Standing(NOW, state.step, None, state.order.kind, HEAD, state.order.kind)
+    for other, wants in WANTS.items():
+        after = step(led(**wants), state, MINUTE).order
+        assert after is not None
+        assert one.held(other, HEAD) is (after.id == state.order.id), other
+    assert [one.held(other, OTHER) for other in WANTS] == [False] * len(WANTS)
+    question = _asked("rounds")
+    assert _ident(step(led(**WANTS[kind]), question, MINUTE)) == _ident(question)
+    assert Standing(NOW, "asked", None, "ask", HEAD).held(kind, HEAD) is (None if kind == "conflict" else True)
+
+
+def test_every_reason_the_coordinator_can_write_is_in_the_table() -> None:
+    """A reason the coordinator newly names fails here, and so does one of the audit's contract."""
+    kept = DETAIL_SCHEMAS["task.mode_driver"]["properties"]["reason"]["enum"]
+    assert set(FORBIDS) == set(kept)
+    assert set(FORBIDS) >= set(machine.WAITS)
+    assert parity_waits.ALL == set(parity.ORDERS) == set(WANTS)
+    for always, in_step in FORBIDS.values():
+        for held in (always, *in_step.values()):
+            assert held.orders | held.unsure <= {*parity.ORDERS, parity_waits.OWN}
+            assert not held.orders & held.unsure
+    assert {**machine._BY_STEP, machine.QUICK: machine.QUICK_RUNNING} == dict(parity_waits.DELIVERED)
+    assert parity_waits.NOT_SAID in parity.NOT_JUDGED
+
+
+def test_a_pass_of_the_coordinator_is_twice_its_interval() -> None:
+    assert timedelta(seconds=2 * jobs.SWEEP_INTERVAL_SECONDS) == PASS
+
+
+# --- the rows in their order
+
+
+LINKED = ((7, -90),)
+
+
+def _of(*rows: tuple[float, str, dict[str, Any]], links: Sequence[tuple[int, float]] = LINKED, **more: Any) -> Drive:
+    kept = [Row(NOW + minutes * MINUTE, name, **fields) for minutes, name, fields in rows]
+    return Drive.of(kept, 7, (HEAD,), [(number, NOW + at * MINUTE) for number, at in links], **more)
+
+
+def _told(drive: Drive) -> list[tuple[float, str, str | None]]:
+    return [((one.at - NOW) / MINUTE, one.step, one.job or one.reason) for one in drive.stood]
+
+
+JOB = {"job": "review_1", "head": HEAD}
+
+
+def test_a_row_stands_until_the_next_one_of_the_same_pull_request() -> None:
+    drive = _of(
+        (0, "observe", {}),
+        (0, "observe", {"reason": "turn_open"}),
+        (5, "review_1", JOB),
+        (6, "review_1", {**JOB, "reason": "undelivered"}),
+        (7, "review_1", {}),  # a session got it
+        (8, "review_1", {"reason": "review_late"}),
+        (9, "review_1", {"reason": "review_running"}),
+        (20, "review_1", {"reason": "turn_open", "number": 8}),  # another pull request of the task
+        (30, "checks", {}),
+    )
+    assert _told(drive) == [
+        (0, "observe", "turn_open"),
+        (5, "review_1", "review_1"),
+        (6, "review_1", "review_1"),
+        (7, "review_1", "review_running"),
+        (9, "review_1", "review_running"),
+        (30, "checks", None),
+    ]
+    assert drive.at(NOW - MINUTE) is None
+    assert drive.at(NOW + 6.5 * MINUTE) == Standing(NOW + 6 * MINUTE, "review_1", None, "review_1", HEAD, "review_1")
+    # without a job in the step a row without a reason says nothing
+    assert _told(_of((0, "review_1", {}))) == [(0, "review_1", None)]
+
+
+def test_a_row_without_a_number_is_of_the_newest_pull_request() -> None:
+    """The highest number linked by then that was not handed back, or the one whose head the row names."""
+    links = ((7, -90), (9, 10), (3, -90))
+    drive = _of(
+        (0, "observe", {}),
+        (20, "review_1", {"job": "review_1", "head": OTHER}),  # of #9
+        (21, "review_1", {"number": 7, "reason": "turn_open"}),
+        (30, "handed_back", {"number": 9}),
+        (31, "checks", {}),  # #7 is the newest one again
+        (32, "handed_back", {"number": 7}),
+        (33, "observe", {}),  # of #3
+        links=links,
+    )
+    assert _told(drive) == [
+        (0, "observe", None),
+        (21, "review_1", "turn_open"),
+        (31, "checks", None),
+        (32, "handed_back", None),
+    ]
+    # a row that names the head of #7 while a higher one is linked: the coordinator does not drive that one
+    assert _told(_of((20, "review_1", JOB), (21, "review_1", {}), links=links))[0] == (20, "review_1", "review_1")
+    # the numbered row of the pull request with the highest number says that it is not the newest one
+    beside = _of((0, "observe", {"number": 7}), (1, "checks", {}), links=((7, -90), (3, -90)))
+    assert _told(beside) == [(0, "observe", None)]
+    # a job of a head the pull request never had is of another one with that number
+    assert _told(_of((0, "review_1", {"job": "review_1", "head": OTHER, "number": 7}))) == []
+
+
+def test_without_facts_of_the_newest_pull_request_the_coordinator_decides_none() -> None:
+    drive = _of(
+        (0, "observe", {"number": 7}),
+        (5, "start", {"reason": "not_read_yet"}),
+        (6, "checks", {"number": 7}),  # still paused
+        (9, "observe", {}),  # the newest one has facts again
+        links=((7, -90), (9, -90)),
+    )
+    assert _told(drive) == [(0, "observe", None), (5, "start", None), (9, "checks", None)]
+    assert drive.waited("review_1", HEAD, NOW + 5 * MINUTE, NOW + 9 * MINUTE) is True
+    assert _told(_of((0, "start", {}), (1, "observe", {}))) == [(0, "start", None), (1, "observe", None)]
+    handed = _of((0, "start", {}), (1, "handed_back", {"number": 7}))
+    assert _told(handed) == [(0, "start", None), (1, "handed_back", None)]
+
+
+@pytest.mark.parametrize("ends", ["handed_back", "closed", OFF])
+def test_a_pull_request_is_driven_until_the_coordinator_lets_go_of_it(ends: str) -> None:
+    drive = _of((0, "observe", {"reason": "turn_open"}), (60, ends, {}))
+    for minutes, expected in (
+        *((-5, False), (-2, False), (-1.9, True), (0, True)),
+        *((57.9, True), (58, True), (58.1, False), (60, False), (70, False)),
+    ):
+        assert drive.driven(NOW + minutes * MINUTE) is expected, minutes
+    # what was read begins with a row of that time: nobody knows what stood before
+    assert replace(drive, whole=False).driven(NOW - MINUTE) is None
+    assert replace(drive, whole=False).driven(NOW) is True
+    assert Drive().driven(NOW) is False
+    assert Drive(whole=False).driven(NOW) is None
+    # a row of another step in between makes no gap, and one of another task's end none either
+    parts = _of((0, "observe", {}), (1, "checks", {}), (1.5, "observe", {}))
+    assert parts.driven(NOW) is True
+
+
+def test_an_order_waits_only_while_the_reasons_name_it_without_a_gap() -> None:
+    since, until = NOW, NOW + 90 * MINUTE
+
+    def waited(*rows: tuple[float, str, dict[str, Any]], kind: str = "review_1", end: Any = until) -> bool | None:
+        return _of(*rows).waited(kind, HEAD, since, end)
+
+    turn = {"reason": "turn_open"}
+    assert waited((-5, "observe", turn)) is True
+    assert waited((-5, "observe", turn), end=None) is True
+    assert waited((-5, "observe", {}), (2, "observe", turn)) is True  # a pass after the intent
+    assert waited((-5, "observe", {}), (2.1, "observe", turn)) is False
+    assert waited((2.1, "observe", turn)) is False
+    assert waited() is False
+    assert waited((-5, "observe", turn), (40, "observe", {"reason": "silent"})) is False
+    assert waited((-5, "observe", turn), (40, "observe", {"reason": "merge_unknown"})) is True
+    assert waited((-5, "observe", turn), (89, "observe", {})) is False  # it had begun to go on
+    assert waited((-5, "observe", turn), (90, "observe", {})) is True
+    # from the hand-back on nobody owes the order
+    assert waited((-5, "observe", turn), (40, "handed_back", {}), (50, "observe", {"number": 7})) is True
+    assert waited((-5, "handed_back", {})) is True
+    # the wait for a turn names a fix of red checks in some of its cases only
+    assert waited((-5, "observe", turn), kind="fix_checks") is None
+    assert waited((-5, "observe", turn), (40, "observe", {}), kind="fix_checks") is False
+
+
+def test_a_conflict_job_holds_the_head_until_github_reports_it_clean() -> None:
+    job = {"job": "conflict", "head": HEAD}
+    drive = _of((0, "conflict", job), (1, "conflict", {}), (2, "conflict", {"reason": "fix_running"}))
+    for kind in parity.ORDERS:
+        assert drive.waited(kind, HEAD, NOW, None) is True, kind
+        assert drive.cleared([NOW + 30 * MINUTE]).waited(kind, HEAD, NOW, None) is False, kind
+        assert drive.cleared([NOW + 30 * MINUTE]).waited(kind, HEAD, NOW, NOW + 31 * MINUTE) is True, kind
+    # the coordinator went on within the pass, or stood in another step then
+    after = _of((0, "conflict", job), (31, "observe", {"reason": "turn_open"}))
+    assert after.cleared([NOW - MINUTE, NOW + 30 * MINUTE, NOW + 40 * MINUTE]) == after

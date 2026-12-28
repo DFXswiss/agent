@@ -12,8 +12,14 @@ a path that decide the same, and for all of them, for a repository with its own 
 person's:
 
 - none of its cases is `unexplained`, but a write that failed and what GitHub took of it;
+- a refused start another path gives again at the same head is one explained case;
+- without the coordinator's rows no order it did not give is explained by a wait;
 - without one of its intents nothing agrees in that intent's place, and without a fact nothing agrees for it;
 - every intent is one case, and the days it is cut into have together the cases of the whole, each once.
+
+In the worlds of `COORDINATED` the orders come from a coordinator that keeps its rows (`Coordinated`): it answers within
+a pass, waits now and then for a reason it names, and may hand the pull request back; GitHub refuses some starts of the
+hub, the mirror keeps no event of the runs of the first hours, and some heads add nothing to their base.
 """
 
 from __future__ import annotations
@@ -30,9 +36,10 @@ import pytest
 
 from agent_hub.automerge.rules import checks
 from agent_hub.coordinator import light
-from agent_hub.prflow import facts, parity, parity_store, plan, routes
+from agent_hub.prflow import facts, parity, parity_store, parity_waits, plan, routes
 from agent_hub.prflow.events import View
 from agent_hub.prflow.parity import Change, History, Intent, Review, Run
+from agent_hub.prflow.parity_waits import Drive, Row, Standing
 from agent_hub.prflow.runs import CLOCKS, RED
 from tests.platform.hub.automerge.test_conditions import PASSING
 
@@ -45,6 +52,8 @@ APP, PERSON = "invented-app[bot]", "dev-one"
 SEEDS = (*range(40), 58, 73, 220)
 """The first ones, two in which a cancel is answered - by the hub's own write and by another path -, and one in which
 the kept rows do not say whose a run was."""
+COORDINATED = range(1000, 1040)
+"""The worlds of `Coordinated`."""
 HOURS = 8
 """How long things happen at random; then what still waits is let go and the pull request is brought to its end."""
 MORE = 6
@@ -319,9 +328,13 @@ class World:
             elif intent.kind == "ci_cancel":
                 self.later(1, 50, lambda head=intent.head_sha: self.cancel(head))  # type: ignore[misc]
             elif intent.kind not in parity.NO_FACT:
-                high = 300 if intent.kind in parity.STARTS else 900
+                high = self.soon(intent.kind)
                 self.later(1, high, lambda kind=intent.kind: self.follow(kind, self.head))  # type: ignore[misc]
         self.later(60, 60, self.look)
+
+    def soon(self, kind: str) -> float:
+        """How long after the planner's record the other path carries the step out at the latest, in seconds."""
+        return 300 if kind in parity.STARTS else 900
 
     # --- the hub's own writes
     def write(self, place: int, key: str) -> None:
@@ -449,6 +462,10 @@ class World:
         if origin:
             self.requests.append((origin, self.head))
 
+    def drive(self) -> Drive:
+        """A coordinator that drove the pull request all along."""
+        return Drive((Standing(parity.EVER, "observe"),))
+
     def history(self) -> History:
         return History(
             head=self.head,
@@ -456,7 +473,7 @@ class World:
             changes=tuple(self.changes),
             reviews=tuple(self.reviews),
             jobs=tuple(self.jobs),
-            coordinated=True,
+            drives=(self.drive(),),
             runs=tuple(self.runs.values()),
             light=FILES,
             person_retries=self.person,
@@ -465,6 +482,134 @@ class World:
             requests=tuple(self.requests),
             lifted=tuple(self.lifted),
         )
+
+
+class Coordinated(World):
+    """A world whose orders a coordinator gives that keeps its rows as `coordinator.store` does."""
+
+    def __init__(self, seed: int, repo: str) -> None:
+        super().__init__(seed, repo)
+        self.rows_kept: list[Row] = [Row(AT, "observe")]
+        self.waits: tuple[str, str] | None = None
+        """The step and reason of the wait that stands."""
+        self.driven = True
+        self.empty: set[str] = set()
+        """The heads that add nothing to their base."""
+        self.dark = AT + timedelta(hours=self.random.choice((0, 0, 3)))
+        """Until when the mirror keeps no event of a run."""
+        self.again_at: set[tuple[str, datetime]] = set()
+        """The refused starts, by head and record, another path gave again at that head."""
+
+    def play(self) -> History:
+        self.often(3, self.stall)
+        if self.random.random() < 0.3:
+            self.later(3600, HOURS * 3600, self.hand_back)
+        return super().play()
+
+    def push(self) -> None:
+        super().push()
+        if self.random.random() < 0.15:
+            self.empty.add(self.head)
+
+    def assessed(self) -> plan.Assessment:
+        return replace(super().assessed(), unchanged=self.head in self.empty)
+
+    # --- the coordinator
+    def stall(self) -> None:
+        """The coordinator waits for a while, in one of the steps and for one of the reasons of its table."""
+        if not self.driven or self.waits is not None:
+            return
+        reasons = [reason for reason, (held, _) in parity_waits.FORBIDS.items() if held.orders - {parity_waits.OWN}]
+        reason = self.random.choice(sorted(reasons))
+        steps = {"person_asked": "asked", "auto_fix": "conflict", "conflict_list": "conflict"}
+        at = steps.get(reason, "observe")
+        self.waits = at, reason
+        self.rows_kept.append(Row(self.now, at, reason))
+        self.later(5, 9000, lambda waits=self.waits: self.go_on(waits))  # type: ignore[misc]
+
+    def go_on(self, waits: tuple[str, str]) -> None:
+        """The wait is over; the coordinator writes its next row with its next job or wait."""
+        if self.waits == waits:
+            self.waits = None
+
+    def hand_back(self) -> None:
+        self.driven, self.waits = False, None
+        self.rows_kept.append(Row(self.now, "handed_back", "not_named", number=7))
+
+    def gives(self, kind: str) -> bool:
+        """The coordinator gives the order now: it drives the pull request, and no wait holds it for sure or by what no
+        row says."""
+        if not self.driven or self.waits is None:
+            return self.driven
+        step, reason = self.waits
+        return Standing(self.now, step, reason).held(kind, self.head) is False
+
+    def ordered(self, kind: str) -> None:
+        at = {"fix_review": "fixing", "fix_checks": "fixing"}.get(kind, kind)
+        self.waits = None
+        self.rows_kept.append(Row(self.now, at, None, kind, self.head))
+        self.later(1, 50, lambda head=self.head: self.taken(at, head))  # type: ignore[misc]
+
+    def taken(self, at: str, head: str) -> None:
+        """A session gets the job, if it is still the newest row and the head is the same."""
+        last = self.rows_kept[-1]
+        if last.job is not None and last.head == head == self.head:
+            self.rows_kept.append(Row(self.now, at))
+
+    def follow(self, kind: str, head: str, *, again: bool = True) -> None:
+        """An order comes within a pass of the coordinator, unless one of its waits holds it."""
+        if kind in JOBS and not self.gives(kind):
+            if again and self.state != "merged" and head == self.head:
+                self.later(50, 60, lambda: self.follow(kind, head))
+            return
+        super().follow(kind, head, again=again)
+
+    def act(self, kind: str) -> None:
+        if kind in JOBS:
+            self.ordered(kind)
+        super().act(kind)
+
+    def ordered_again(self, run: int, head: str) -> None:
+        if self.gives(f"review_{run}"):
+            if head == self.head and self.state == "open":
+                self.ordered(f"review_{run}")
+            super().ordered_again(run, head)
+
+    def soon(self, kind: str) -> float:
+        return 50 if kind in JOBS else super().soon(kind)
+
+    def drive(self) -> Drive:
+        heads = {self.head, *self.left}
+        return Drive.of(self.rows_kept, 7, heads, ((7, AT - timedelta(hours=1)),))
+
+    # --- the starts GitHub refuses, and the runs without an event
+    def write(self, place: int, key: str) -> None:
+        intent = self.intents[place]
+        here = intent.head == self.head and self.state == "open" and intent.detail["cycle"] == str(self.cycle)
+        if intent.kind == "ci_dispatch" and here and intent.kind in self.wanted() and self.random.random() < 0.3:
+            refused = replace(intent, mode="live", outcomes=frozenset({"refused:github_403"}), claimed=self.now)
+            self.intents[place] = refused
+            if self.random.random() < 0.7:  # another path starts the light checks at the head
+                self.later(90, 200, lambda: self.start_again(refused, self.cycle))
+            return
+        super().write(place, key)
+
+    def start_again(self, refused: Intent, cycle: int) -> None:
+        if (self.head, self.state, self.cycle) == (refused.head, "open", cycle) and not self.newest():
+            self.start()
+            self.again_at.add((refused.head, refused.at))
+
+    def history(self) -> History:
+        found = super().history()
+        runs = [
+            replace(run, dispatched=None) if run.created_at is not None and run.created_at < self.dark else run
+            for run in found.runs or ()
+        ]
+        return replace(found, runs=tuple(runs))
+
+
+def _world(seed: int, repo: str) -> World:
+    return Coordinated(seed, repo) if seed in COORDINATED else World(seed, repo)
 
 
 def _cases(history: History) -> list[parity.Case]:
@@ -548,14 +693,36 @@ def _without_a_fact(history: History) -> list[tuple[str, str, History]]:
     return found
 
 
+def _coordinated(world: Coordinated, history: History, cases: list[parity.Case]) -> None:
+    """What the coordinator's rows, a start given again and an unknown origin may say, and no more."""
+    by = {(case.head, case.at): case for case in cases if case.kind == "ci_dispatch"}
+    begun = [by[key] for key in world.again_at if key in by]
+    wrong = [case for case in begun if case.cause not in ("start_repeated", "event_not_kept")]
+    assert not wrong, _told(history, wrong)
+    # a coordinator that drove the pull request and named no wait explains nothing
+    bare = _cases(replace(history, drives=(World.drive(world),)))
+    assert not [case for case in bare if case.cause in ("coordinator_waited", "no_coordinator", parity_waits.NOT_SAID)]
+    waited = {(case.kind, case.head, case.at) for case in cases if case.cause == "coordinator_waited"}
+    left = [case for case in bare if (case.kind, case.head, case.at) in waited and case.cause != "nothing_followed"]
+    assert not left, _told(history, left)
+    # the rows say nothing of an order that was followed, nor of any other step
+    same = [Counter((c.kind, c.head, c.at) for c in found if c.result == "agree") for found in (cases, bare)]
+    assert same[0] == same[1]
+    known = history.runs or ()
+    if all(run.dispatched is not None for run in known):
+        assert "event_not_kept" not in {case.cause for case in cases}
+
+
 def played(seed: int, repo: str) -> tuple[Counter[tuple[str, str, str]], Counter[tuple[str, str, str]]]:
     """The cases of a history whose every intent was followed, and what became of the agreements without their
     intents."""
-    world = World(seed, repo)
+    world = _world(seed, repo)
     history = world.play()
     cases = _cases(history)
     wrong = [case for case in cases if case.result == "unexplained" and not _expected(world, case)]
     assert not wrong, _told(history, wrong)
+    if isinstance(world, Coordinated):
+        _coordinated(world, history, cases)
     over = [case for case in cases if _passed_over(history, case)]
     assert not over, _told(history, over)
     known = Counter((case.kind, case.head, case.at) for case in cases)
@@ -605,7 +772,7 @@ def _told(history: History, about: list[Any]) -> str:
 
 
 @pytest.mark.parametrize("repo", REPOS)
-@pytest.mark.parametrize("seed", SEEDS)
+@pytest.mark.parametrize("seed", [*SEEDS, *COORDINATED])
 def test_a_history_that_was_followed_has_no_difference_and_no_intent_stands_for_another(seed: int, repo: str) -> None:
     played(seed, repo)
 
@@ -623,3 +790,15 @@ def test_the_simulation_reaches_what_it_is_for() -> None:
     assert {kind for kind, _, cause in found if cause == "own_write"} >= set(WRITES) - {"ci_recover"}
     assert {"stale", "write_failed", "run_shared", "owner_not_kept"} <= {cause for _, _, cause in found}
     assert {kind for kind, result, _ in lost if result == "unexplained"} >= {"review_1", "review_2", "ci_dispatch"}
+
+
+def test_the_simulation_of_the_coordinator_reaches_what_it_is_for() -> None:
+    """Its waits, a hand-back, a refused start with and without a later one, and runs without an event."""
+    found = Counter[tuple[str, str, str]]()
+    for repo in REPOS:
+        for seed in COORDINATED:
+            found += played(seed, repo)[0]
+    causes = {cause for _, _, cause in found}
+    assert causes >= {"coordinator_waited", "no_coordinator", "start_repeated", "write_failed", "event_not_kept"}
+    assert {kind for kind, _, cause in found if cause == "coordinator_waited"} >= {"review_1", "fix_checks"}
+    assert {kind for kind, result, _ in found if result == "agree"} >= set(JOBS)
