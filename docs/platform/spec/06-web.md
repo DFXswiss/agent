@@ -371,7 +371,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - each row: repository and number (a link to the pull request on GitHub), title, author, responsible task and person or "No task", age, last change, the state in plain words, what blocks it and who acts next
     - filters repository, state, age and "No task" (while no person is chosen), orders newest, oldest, last change and state, all sent to the hub and kept in the address (`orepo`, `ostate`, `oage`, `otask`, `osort`); "Show all {n}" takes them to the list page
     - then the workgroup's list of linked pull requests (`#list`, "Linked to tasks of {wg}") with filters, orders and its first ten rows with their actions, and the link "Search pull requests" to its list page, however few there are
-    - an address with a search text (`#q=`, `#list&q=`) goes on to the list page of the linked pull requests; one that names another section stays
+    - an address with a search text (`#q=`, `#list&q=`) goes on to the list page of the linked pull requests, and `#obligations&q=` to that of the merged ones; one that names another section stays
     - then the first ten merged ones with reviews or fixes pending (`#obligations`), "Who worked on a pull request?", the production release and "Link a pull request"
     - the chosen person reaches the hub as the query `person` of the workgroup's lists (contracts/changes/PULLS-ONE-PAGE.md) and of the list of every open pull request, on the page and on the list pages alike
     - without the feature `pulls_one_page` the hub answers no list of every open pull request, and `/o/:org/pulls/open` leads to the landing page
@@ -554,7 +554,10 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/milestones`, `…/all`, `…/new`, `…/:milestone`, `…/:milestone/edit`, `…/:milestone/prs`, `…/:milestone/tasks`, `…/:milestone/items`
   - Screen: milestones: the overview, the full list, the form, one milestone and the full lists of its three sections (ADR-1049 §9; hidden while the feature `milestones` is off).
     The page of one milestone reads and shows at most ten rows of each section and of "What is missing", with the hub's numbers on the ways to the lists; `?missing=1` on `…/prs` and `…/items` lists only what is missing.
-    The lists have a search; the pull requests stand with the not merged ones first, the tasks in the order they were added (or the newest first), the checklist in its own order, and each list can be ordered by name.
+    The full list `…/all` has a search over the titles and stands in the hub's order (the open ones by target, the ended ones by their newest change).
+    It can be ordered by title as well: titles are sealed, so the hub cannot order by them, and the page reads the whole list first and keeps the hub's order until then.
+    The overview offers no order, because it reads only the first ten.
+    The lists of the sections have a search; the pull requests stand with the not merged ones first, the tasks in the order they were added (or the newest first), the checklist in its own order, and each list can be ordered by name.
   - Right: org:member (a workgroup milestone: wg:read)
 - Route: `/platform/invites`
   - Screen: platform invitations (§7.4)
@@ -3020,7 +3023,8 @@ The task list links here
 - **Links** (ADR-455 §4, `TaskLinks`): `GET /v1/tasks/{task}/links`, both directions ("blocks", "is blocked by",
   "relates to", "duplicates", "is duplicated by"), newest first: the first ten, and "Show all {n}" leads to
   their list page `/o/:org/t/:task/links` (`LinksScreen.tsx`, §12.3c C3; at most 1000, the hub's bound per task, read in pages of 100 with the hub's cursor in the windowed list `task.links`), with the other task's number and title (a
-  linked task not loaded is read with `GET /v1/tasks/{task}` when its link is shown, at most 8 at a time); "Remove"
+  linked task not loaded is read with `GET /v1/tasks/{task}` when its link is shown, at most 8 at a time; on the list page a search and the order by name read those of every loaded link,
+  and a link whose task could not be read just now stays in the search, with the failure and "Read again" above the list); "Remove"
   for writers (`DELETE /v1/tasks/{task}/links/{link}`; "Removing …" while it runs, every "Remove" waits meanwhile; the
   links are read again after it, also after a refusal – the link may be gone already);
   "Add link": the kind and a
@@ -3081,7 +3085,9 @@ The task list links here
 - Custom fields, labels and people: the order of the task or by name.
 - The charges per person: the highest amount first or by name.
 - Another order than the hub's is one of the whole list: while it is chosen, the page reads the hub's further pages one after the other.
-- Exception: the page of a whiteboard (`…/whiteboard`) has no search and no order, because it is the board itself, where people write and edit, with its notes newest first.
+- The page of a whiteboard (`…/whiteboard`): newest first or oldest first, with a search over text and author.
+  The notes stand in the oldest-first order only once every page of the board is read; until then they stay newest first and the page says that it reads them.
+  An entry a person edits there stays in the page with its draft, whatever the search, the order and the scrolling show.
 
 ### 5.2e The tab Details in two columns (work management, WM-08; [ADR-906](../adr/906-work-management.md) §§1, 2, 10)
 

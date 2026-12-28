@@ -340,4 +340,51 @@ describe('a hub list read page by page', () => {
     expect(result.current.code).toBeNull();
     expect(result.current.paging).toMatchObject({ hasMore: false, failed: false });
   });
+
+  it('shows the number of the hub only with the list and the read it belongs to', async () => {
+    type Answer = (page: ListPage<string>) => void;
+    const open: Record<string, Answer[]> = { a: [], b: [] };
+    const reads = Object.fromEntries(
+      Object.entries(open).map(([list, waiting]) => [
+        list,
+        () => new Promise<ListPage<string>>((resolve) => waiting.push(resolve)),
+      ]),
+    );
+    const page = (row: string, total?: number): ListPage<string> => ({
+      rows: [row],
+      nextBefore: 'more',
+      truncated: false,
+      total,
+    });
+    const answer = (list: string, index: number, found: ListPage<string>) =>
+      act(async () => open[list]![index]!(found));
+    const { result, rerender } = renderHook(({ list, version }) => usePagedList(reads[list]!, id, version), {
+      initialProps: { list: 'a', version: 0 },
+    });
+    expect(result.current.total).toBeNull();
+    await answer('a', 0, page('a1', 14));
+    expect(result.current).toMatchObject({ rows: ['a1'], total: 14 });
+    // the list is read again twice: the older answer arrives last and changes nothing
+    rerender({ list: 'a', version: 1 });
+    rerender({ list: 'a', version: 2 });
+    await answer('a', 2, page('a3', 16));
+    await answer('a', 1, page('a2', 15));
+    expect(result.current).toMatchObject({ rows: ['a3'], total: 16 });
+    // a further page names the number anew
+    act(() => result.current.paging.loadMore());
+    await answer('a', 3, page('a4', 17));
+    expect(result.current).toMatchObject({ rows: ['a3', 'a4'], total: 17 });
+    // another list starts without a number, also while a further page of the list before is on its way
+    act(() => result.current.paging.loadMore());
+    rerender({ list: 'b', version: 2 });
+    expect(result.current).toMatchObject({ rows: null, total: null });
+    await answer('a', 4, page('a5', 18));
+    expect(result.current).toMatchObject({ rows: null, total: null });
+    // a hub that names no number
+    await answer('b', 0, page('b1'));
+    expect(result.current).toMatchObject({ rows: ['b1'], total: null });
+    act(() => result.current.paging.loadMore());
+    await answer('b', 1, page('b2'));
+    expect(result.current).toMatchObject({ rows: ['b1', 'b2'], total: null });
+  });
 });
