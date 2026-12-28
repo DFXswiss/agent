@@ -167,7 +167,8 @@ Decision:
      In single test runs of 2026-12-27 34 of 368 requests over 100 ms, slowest 513.4 ms, one request of 116.0 ms and one `COMMIT` of 579.3 ms.
    - [V7](../hub-call-inventory/V7.md), `POST /v1/tasks`: the entry holds no production value.
      In single test runs one `COMMIT` of 150.6 ms on 2026-12-26 and one of 107.3 ms on 2026-12-27.
-   - [V66](../hub-call-inventory/V66.md), the report and the cancel of a placed run: no production value, because the switch is off everywhere.
+   - [V66](../hub-call-inventory/V66.md), the report and the cancel of a placed run: the entry holds no production value.
+     The two routes exist only while the switch `placed_test_runs` is on (its environments in `src/agent_hub/features.json`); the acceptance run of point 2 is the condition for switching it on.
      In a single test run of 2026-12-19 one cancel of 111.2 ms; in the run measured with #2845, on a small scene, the slowest report took 17.5 ms.
 4. No repair of these overruns is planned, by the owner's instruction; that is the answer to who repairs an ignored row of these calls.
 5. The rows of these calls in `docs/platform/measurements/response-times.csv` are within the bound today and carry no ignore entry, because that list measures the hub of the tests, not production.

@@ -29,7 +29,8 @@ its open calls under their IDs on a new stream, each run once by the target.
 
 The daemon's wiring is `placed_source` on the source (`Deps.shell_for`), and `placed_target` (the placements of the
 desired state) and `hints` (the hint `work.call`) on the target. The hub places a work VM only while its switch
-`work_vm_anywhere` is on, so until then none of them calls anything here.
+`work_vm_anywhere` is on (its environments in `src/agent_hub/features.json`); while it is off, none of them calls
+anything here.
 """
 
 from __future__ import annotations
