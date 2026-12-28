@@ -1,0 +1,12 @@
+{
+  "items": [],
+  "next_cursor": null,
+  "counts": {
+    "open": 3,
+    "conflict": 0,
+    "untold": 0,
+    "waiting": 0,
+    "stale": 3
+  },
+  "stale_people_total": 3
+}

@@ -10,6 +10,10 @@
     },
     "limit": {
       "$ref": "../common.json#/$defs/q_limit_list"
+    },
+    "people": {
+      "$ref": "../common.json#/$defs/q_limit_list",
+      "description": "at most that many `people`, the first ones of GET /v1/tasks/{task}/charges/people (LISTS-HUB-PARTS); a request with it is paged"
     }
   },
   "additionalProperties": false
