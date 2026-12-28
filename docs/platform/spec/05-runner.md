@@ -3908,10 +3908,17 @@ Otherwise the runner provisions the direct form:
   (`PUT /v1/device/credentials/{org}/openai_subscription`) -, never in the central
   store; any other body fails
   `upstream_error`.
+  The body takes the options of `claude.login` (§11.2, §11.3; ADR-1882 as amended on 2026-12-27): `mode` (`manual` without it), `email`, `account`, `extended`, `vnc`, `mailbox` (only `automatic` with `subscription_id`; kept in the record) and the follow-ups `{click}` and `{relay: true}`.
+  With `mode: "automatic"` the automation of §11.3 confirms at the address in the person's place, enters the one-time code and consents until the program ends; where it cannot, the answer is `authorize {url, user_code, automation: "failed", reason?}` and the person confirms.
+  A login the automation finished is stored only for the address it signed in with (`token_invalid` otherwise) and ends with `done {email}`.
+  Every automatic login, also one that ends only after that answer, is stored only for the address the request names, and without one only over a login of the same account (`token_invalid` otherwise).
+  Every runner of the release announces `login.program_options`; the hub offers `program_parallel` and `program_screen` only for a device that announced it and `login.program`.
+- **Check.**
+  `credential.check {kind: "openai_subscription"}` checks the owner's primary record with one `GET` of the usage endpoint (§10.6) and answers as for the first program's subscription (ADR-1882 as amended on 2026-12-27): 2xx `done {valid: true}`, a refusal of the login `done {valid: false}`, anything else `failed`.
+  It reports no quota and renews and writes no login; clients send it only to a device of `program_parallel`.
   `model.login` stays only the central executor's (`central_models.handlers.model_login`).
   The program's command runs like the first program's login command, as a process of the device in a
-  directory of its own; a login VM (`LOGIN_SANDBOX=vm`) serves only the first program's mailbox automation, which a
-  device-code login does not have.
+  directory of its own; a login sandbox (§11.3) holds only the browser of the automation, for both programs.
   The program is never one of the device's own `PATH`: the installation downloads the build of the golden's pin
   (`images/versions.json` `codex`, tag `rust-v0.166.0`) for the device's system and architecture from the signed
   manifest (`fetch` entries `codex-darwin-arm64`, `codex-darwin-x86-64`, pinned in `scripts/macos-package/lock.json`),
@@ -3945,7 +3952,8 @@ Otherwise the runner provisions the direct form:
   The owner's primary record stays in `runner.credential_cache`; every further one is kept by its ID in `runner.subscription_cache` (`credentials.program_records`).
   An order opens exactly the record it names, else `unreadable`, and a deleted record is withdrawn from the sessions that hold exactly it.
   `program.login` takes `subscription_id`, `name` and `note`, for an organization and for the sender alike; without `subscription_id` it writes the primary record.
-  A login over a stored record, by its ID or the primary one, a person's too (PR-3381), keeps its `name`, `note` and `use`, and for the same account its `email`; a record the device cannot open is replaced.
+  A login over a stored record, by its ID or the primary one, a person's too (PR-3381), keeps its `name`, `note`, `mailbox` and `use`, and for the same account its `email`; a record the device cannot open is replaced.
+  The elected device also logs a record in again by itself (§11.7), an organization's and a person's, the primary one too.
   A person's records are listed towards a hub with `subscriptions.api >= 11`.
   **The sealed use, for both programs** (`model.operator`): a record serves a session only for an organization its use names or its pool reaches; without a `use` a person's record serves nobody else and an organization's that organization, and an empty use serves nobody.
   A login that creates an organization's record of the first program seals the use that names the organization, because a runner from before 2026-12-27 refuses one without a use (`credentials.subscriptions.new_fields`).
@@ -4071,13 +4079,17 @@ An entry under `models` opens no access: the second program's models are listed 
   CLAUDE_TOKEN_URL` (JSON `{grant_type: "refresh_token", refresh_token, client_id: CLAUDE_OAUTH_CLIENT_ID, scope}`,
   30 s, no redirects).
   The answer is sealed as the next record version and stored in `runner.subscription_renewal`
-  (with the sealed record it replaces) **before** it is written with `PUT /v1/device/subscriptions/{id}` without a
+  (with the sealed record it replaces) before anything else happens - the key is read before the request, and a stop of the daemon cancels neither the request nor the storing while the stop lasts (at most 7 s) and lets no request begin, since the row is the only copy of the new login (`cache.sealer`, `renewal.to_end`) -
+  and **before** it is written with `PUT /v1/device/subscriptions/{id}` without a
   request; the row is written again on every tick (the token endpoint is not asked again for the record meanwhile)
   until the hub confirmed it, the record is gone (after `403` or `404` the owner's list does not name it;
   the hub answers a write with `403` and a read by ID with `404` also to a device that lost the owner's key, so without a list the row stays) or a newer login replaced it (after a `version_conflict` the
   current record decides: still the replaced refresh token, or marked `relogin` → merged into it; else dropped).
   A refused login uses up one refresh token at most: once the renewed login is refused as well, no further `401` renews it until the usage endpoint took its token again or 24 h passed (`renewal.REFUSED_AGAIN_S`; §10.6a), and a `403` never renews.
   Meanwhile the record is read every 900 s and reported with its need; a renewal for a `401` that failed for a passing reason is tried with the next refused reading.
+  Right before the request the device claims the renewal at the hub (`quota/claims.py`, `POST /v1/device/renewal-claims`, 03-api.md §6.1), for the version it opened; the second program's renewer does the same, for primary and further records alike.
+  It asks the provider only within 60 s of a granted claim; without one it reports nothing of the login and tries again after 60 s (log `runner.renewal renewal_not_claimed`).
+  Towards a hub without `subscriptions.renewal_claims` it reads its device state anew instead and renews only while that answer names it for the owner.
   `invalid_grant` → the next version without `token` and `refresh_token`, with `relogin: "renewal_refused"` (only
   while the same record still holds the refused refresh token); any other failure → again after 60 s. Rows of owners the
   device no longer measures are still written (the hub accepts the device that wrote the stored version) - unless
@@ -4112,6 +4124,11 @@ An entry under `models` opens no access: the second program's models are listed 
   the hub keeps them with the record and decides from them under the record's own access keys (03-api.md §6.1); while its feature `multi_agent` is off it drops them like an item it ignores.
   After a `401` the login is renewed once before the refusal counts (§10.6a).
   After a `429` of a session on such a subscription, a person's own or an organization's, its record is read at once (`quota/after_limit.py`, `key_of`).
+- A record of either program the elected device cannot open is tried again with its rounds (`quota/unopened.py`).
+  A record it refuses while it fetches it (an author it does not know, a signature that does not verify) is never cached; it is fetched again every 900 s, and each refused fetch counts as a failure to open it, also while an older version is cached (`credentials/cache.py`, `refused`).
+  When it still does not open 300 s after its first failure, the device reports it once per hour towards a hub with `subscriptions.renewal_claims`: `quota {owner_id, subscription_id, unopened: <version>, fetched_at}`, no reading.
+  The hub then elects a candidate that opens it (03-api.md §6.1, ADR-1027); the failures are forgotten when the record opens or has a new version.
+  The cause `failure: "unopened"` (`quota/outcome.py`, below) is sent beside it at the first failure: it names no version and moves no duty.
   The hub refuses an item of either program from a device it did not elect with `403 forbidden` and keeps nothing of it (03-api.md §6.1).
 - A login is measured at once (`quota/after_login.py`; amendment of 2026-12-27 of ADR-1882): when the owner's records were read again on the hub's change notice, and when this device stored a login itself, one round of the task `quota` runs without waiting for the next tick, for both programs.
   A central executor whose last desired state does not name it for the owner yet - the first subscription of an owner - fetches the state first; a device the hub does not name reads nothing.
@@ -4246,9 +4263,9 @@ from the usage endpoint's answer (`quota/need.py`):
     A record logged out by its owner keeps what its login left, so it is never one.
   - A login that completed and has ended since - its renewal refused, its token over - is never one, also when nobody names its address: the record keeps its name, use and history and waits for its owner's login.
 - **blocker** - what stops the platform: none (the platform logs it in again itself, §11.7), `mailbox_missing`,
-  `human_check`, `login_failed` (the platform's last own login of this record version), `manual` (the primary record, `address_unknown` and `login_incomplete`:
-  its owner logs it in; every record of the second agent program: its login is a code its owner, or an admin of the
-  organization, enters at the provider).
+  `human_check`, `login_failed` (the platform's last own login of this record version), `manual` (the primary record
+  of the first program, `address_unknown` and `login_incomplete`: its owner logs it in).
+  A record of the second program is judged by the same rules (`quota.program_renewal`, `quota.own_logins`).
 
 Towards a hub with `subscriptions.api >= 4` every `quota` item of such a record carries `need {cause, blocker}`; a
 record without token that must log in again is reported `unavailable` with its need whenever the need changes, and a
@@ -4290,7 +4307,8 @@ A `401` renews only the version it was for: a login that replaced it, and that t
 An answer that arrives after another record took the place of the login it was for, also at the same version, says nothing about the new login: that one is neither renewed nor reported because of it, and is read at the next tick.
 The same holds when the login is replaced only while the renewal after its `401` is under way, whatever that renewal ends with; only the wait after a `429` holds on for the owner's login of the first program.
 An item names no version, and towards some hubs no record ID, so the hub counts it for the login it holds: the record and its version are compared once more when a reading or a need is stored for sending, for every login of both programs.
-A new login under the same record ID therefore never gets the need of the one before it; the marks of a reading go to the record and version that were read.
+Once the device has cached a new login under the same record ID, it therefore stores no need of the one before it any more; the marks of a reading go to the record and version that were read.
+The comparison knows only what the device has cached: until it has cached the new login, a need for the old login can still reach the hub, and so can one that was stored before and still waits in the outbox of an offline device.
 A refresh token the provider calls dead (`invalid_grant`) is removed only from the record it was sent for: another record in its place keeps its tokens, also with the same refresh token, and is marked only for an answer of its own.
 A waiting renewal counts as written only when the record at the hub holds both its tokens: a provider may rotate the refresh token alone, and then the new one is merged into the record that was edited meanwhile.
 It is never merged into another record that took its place, for both programs: it stays until the owner's list proves its own record gone.
@@ -4382,6 +4400,7 @@ what the runner does: it carries the order out and reports facts.
   after its own `429` (`max(Retry-After, 300 s)`) and none for a record whose token the endpoint refused; a read
   the endpoint did not answer is asked for again every 60 s until it answered, a request of the access succeeded or
   900 s passed since the `429` (log `runner.quota read_after_limit key=…`).
+  The access is the subscription that served that very request (`model.served.of_request`, ADR-103 §1), for either program: a late answer of a request from before a change of the subscription hastens or ends no read of the one the session runs on by now, and a request whose subscription is not known changes nothing.
   The gateway's own `429` of the daily budget (`gateway_refusal`) is no limit of the provider and brings no read forward.
 - **Wait.**
   An order with `wait {until, dfx_choice}`: a new main session starts on the access the order names and is
@@ -4657,7 +4676,7 @@ what the runner does: it carries the order out and reports facts.
 `request` hint → fetch, verify (§2.4), decrypt, process by kind; respond with encrypted, signed responses
 (`seq` 1..n).
 Expiry 15 min (12 hours for `terminal.attach`, 10 minutes for `telegram.link`, `EXPIRY_BY_KIND`); at most one active request of each kind and slot per user per device (the hub keeps one `telegram.link` per user on any device, `03-api.md` §4.10; KOR-73, ADR-100
-§2: the slot of `claude.login` is the `subscription_id` of the decrypted body, so logins of different subscriptions run
+§2: the slot of `claude.login` and `program.login` is the `subscription_id` of the decrypted body, so logins of different subscriptions run
 side by side; the slot of `process.profile` is its `vm` and `target`, ADR-465; at most 200 slots per user and kind -
 `MAX_SLOTS`, the subscriptions a user may hold -, a further root is `busy`).
 
@@ -4671,6 +4690,18 @@ Only when the hub lets it, it submits one review `APPROVE` with that head as `co
 The hub's facts confirm the review; after an unclear answer it writes again only when the hub lets it, which bounds the writes to 3, and after an answer that names the review as made never.
 Such a review is `given`, whatever the hub answers afterwards, except for an account that may not push (`review_no_access`).
 It answers `done` with the outcome, which it also posts beside the sealed response; its slot at the runner is the release text (at the hub the release request), and every runner of the release announces the feature `github.release_review`, which the hub uses only for a central executor.
+
+`github.person_act` (`agent_runner.github.person_act`, [ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)) carries out one act of a person on GitHub through that person's own connected account: `merge`, `ready`, `approve`, `close`, `reopen`, `rerun` or `dispatch`.
+Only a central executor carries it out (E-62); any other device answers `failed` `forbidden` before it reads anything.
+It refuses a request an agent or a session signed (`act_invalid`) and a body that is not exactly the form of its act.
+The merge of a release of DFXswiss/agent carries the approval of the release text, which it verifies as `github.release_review` does and which must name exactly this pull request, head and a merge commit; no other act carries one.
+It opens the person's `github` record; a GitHub App's record and the operator's account are never used.
+It then asks the hub once whether it may write and names the account it opened (`POST /v1/device/requests/{id}/person-act`); the hub gives one permission per request and names the act, which must be the one of the body.
+A draft the hub names to mark ready must be the `node_id` of the body, which only a merge and `ready` carry, and GitHub's answer must name the pull request of the act before it is merged.
+GitHub pins the head of a merge and an approval only: `ready`, `close` and `reopen` take the pull request as it stands then, and a draft stays ready when GitHub refuses its merge.
+Then it writes the act within 60 seconds, a merge with the head pinned and a draft marked ready first, with no read before or after it (E-93).
+A lost answer is never followed by a second write.
+It answers `done` with the outcome, which it also posts beside the sealed response: `done`, `act_not_connected`, `act_no_access`, `act_refused`, `act_stale`, `act_invalid` or `act_unclear`.
 
 ### 11.2 `claude.login` – setup-token relay (default)
 
@@ -4761,6 +4792,7 @@ golden's Claude Code pin; a pin change re-checks them (`runbooks/claude-code-upg
 ### 11.3 `claude.login` – mailbox automation (`LOGIN_AUTOMATION=on`; default on platform devices, off on org devices)
 
 KOR-73, ADR-100.
+It serves `program.login` as well (§10.2b, ADR-1882 as amended on 2026-12-27); "Second program" below names what its pages need besides.
 Same PTY start; instead of step 3 the runner drives the provider's pages itself:
 
 - **Mailbox:** the `mailbox` the request brings for its subscription (only with `subscription_id`, sealed to the device; stored with the login), else the own `mailbox` of the further subscription's record, else the owner's single
@@ -4790,6 +4822,7 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   the sign-in link (`https://` only), else – when the page has a code input – the six-digit code of the mail.
 - **Account:** the login is stored for the address the automation signed in with; a full login whose program reports
   no address or another address ends `token_invalid` and stores nothing.
+  Without `email` in the root it also replaces only a login of the same account (`token_invalid`), and a record whose former account nobody knows is never logged in with the general mailbox (`credential_missing`); a `program.login` without `subscription_id` takes the mailbox and the address of the owner's primary record (ADR-1882 as amended on 2026-12-28).
 - **Registration:** `account {name, birth_date?, consents?}` of the root (never stored or logged): name and date of
   birth are filled, only boxes whose consent was given are ticked (`account_missing`, `consent_missing` otherwise).
 - **Check for humans** (never circumvented): the sandbox's picture, sealed to the requester like a response (`seq` =
@@ -4810,6 +4843,10 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
 - **VNC** (ADR-106, a root with `vnc: true`): the check first answers `{step:"needs_human", vnc_available}` and, when
   the sandbox has a screen (a login VM, or a login container whose image has the label `agent.login.vnc=x11vnc`), offers it to the owner (`vnc/screens.py`) until the check is gone or given
   up; while a VNC connection is open no picture is sent and the 180 s start again at every look.
+- **Second program** (`automation.confirm`): the address its program shows is opened instead of the authorization link.
+  Three more pages are recognised: `password` (the button that sends a code by mail instead is pressed, the platform holds no password of an account), `device_code` (the one-time code is typed; the consent page after it is `authorize`) and `device_off` (`device_code_off`: the account does not allow such a login, a setting only its holder or its workspace's administrator changes).
+  Its mail counts from exactly `tm.openai.com` or `tm1.openai.com` and gives a code only; no link of it is opened.
+  The login is through when the program ends by itself, whatever page is shown.
 - Progress `browser_started`, `email_entered`, `magic_link_received`, `mail_code_received`, `registered`,
   `verified`, `authorized`; the last three, `mail_code_received` and the `reason` only for a root with `extended`.
 
@@ -5259,6 +5296,9 @@ is never answered: the login gives up at once (`human_check`) and the owner is a
 `claude.login` (`extended`) starts a new check and shows it - also when the provider's check has run out meanwhile.
 Every other failure (`LOGIN_AUTOMATION` off, no sandbox, an unknown page, no mail in time, the program, the write) is
 `login_failed`; without a mailbox nothing starts (`mailbox_missing`).
+The record's address is the one its token names, else its `email`; a record that holds or held a login and names neither is logged in only with its own mailbox (`mailbox_missing` otherwise), and a login of another account than the record's at the time of the write is not stored (`token_invalid`, ADR-1882 as amended on 2026-12-28).
+The write is bound to the record's ID and the version the login began with: a record logged out, deleted or changed meanwhile stays as it is (`store_refused`).
+A record of the second program, the primary one too, is logged in again the same way with its own program and the confirmation of §11.3 (`quota.program_renewal`, ADR-1882 as amended on 2026-12-27); `quota.own_logins` keeps the waits for both, also through a restart of the daemon.
 The poller tries again after 6 h (`human_check`)
 or 1 h (the others), one login per record at a time, in the background; the logins end with the daemon.
 A login that succeeded but whose token the usage endpoint refuses counts as `login_failed` of the new version, so repeated refusals never start one login after the other.
@@ -5853,7 +5893,7 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   The device caches no token and
   schedules nothing; no token, secret, token address or IMAP host appears in a message, log line, audit row or
   answer.
-  The automatic Claude login and `mailbox.check` sign in with a password only; a mailbox with `oauth` is no
+  The automatic login of a subscription and `mailbox.check` sign in with a password only; a mailbox with `oauth` is no
   login mailbox for them.
 
 `mail.draft`, `mail.send`, `mail.label` (ADR-904 stage S2a; `agent_runner.mail.executors`, `writer`):
@@ -6055,6 +6095,9 @@ the owner's release of the item for this task (reason `vm`).
   (`403`, `vm.WORDS.central`) and nothing is placed; on a device of an organization (ADR-538 section 6) that device
   places them, and its runner process holds the plain value in memory while it does - the residual of ADR-101
   section S1c.
+  A `test.run` the hub placed on another own device of the organization has its items opened there: the source names
+  their IDs with the run's ticket (`runplace.source`), and the hub answers the target for exactly these while its
+  attempt runs (ADR-1776 section 5).
 
 ### 12.3d SSH keys forwarded into a work VM job (ADR-904 stage S1d, decision 9; ADR-101 section S1d)
 

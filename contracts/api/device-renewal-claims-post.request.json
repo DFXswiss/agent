@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-renewal-claims-post.request.json",
+  "title": "POST /v1/device/renewal-claims request",
+  "description": "The device claims the renewal of a stored subscription login of either agent program, primary or further, right before it asks the provider for it (03-api.md section 6.1, ADR-092 section 2): the owner, the record and the version it opened. Only towards a hub whose device state carries subscriptions.renewal_claims.",
+  "type": "object",
+  "properties": {
+    "owner_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "subscription_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    }
+  },
+  "required": [
+    "owner_id",
+    "subscription_id",
+    "version"
+  ],
+  "additionalProperties": false
+}

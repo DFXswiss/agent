@@ -4,6 +4,7 @@ pull request is the same at two of its heads. Every difference it does not know 
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 
 import pytest
 
@@ -510,6 +511,135 @@ def test_a_comparison_that_costs_too_much_tells_no_conflict(monkeypatch: pytest.
     assert own_change.conflicted(BEFORE, MINE, MINE.replace("own", "base")) is True
     monkeypatch.setattr(own_change, "MAX_WORK", 10)
     assert own_change.conflicted(BEFORE, MINE, MINE.replace("own", "base")) is False
+
+
+class Whole(str):
+    """A text nobody may take apart."""
+
+    __slots__ = ()
+
+    def split(self, *given: object, **more: object) -> list[str]:
+        raise AssertionError("split before its lines were counted")
+
+
+def test_a_text_of_too_many_lines_is_never_taken_apart(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(own_change, "MAX_LINES", 5)
+    most, more = "1\n2\n3\n4\n", Whole("1\n2\n3\n4\n5\n")
+    assert own_change.conflicted(most, "own\n" + most[2:], "base\n" + most[2:])
+    assert not own_change.conflicted(more, "own\n", "base\n")
+    assert not own_change.automatic(more, "own\n", "base\n", "own\n")
+    assert not own_change.placed(code(), more, "text")
+    assert not own_change.placed(code(more), "text", "text")
+    assert not own_change.merged_by_default(code(name="a.md"), [more])
+    monkeypatch.setattr(own_change, "MAX_LINES", 100)
+    monkeypatch.setattr(own_change, "MAX_WORK", 5)  # the lines count as steps as well
+    assert not own_change.automatic(more, "own\n", "base\n", "own\n")
+
+
+def blocks(count: int) -> tuple[File, str, str, Entries]:
+    """A file of `count` hunks whose patch the base branch moved one line down."""
+    old = "first\n" + "".join(f"a{at}\nb{at}\nc{at}\n" for at in range(count))
+    patch = "\n".join(f"@@ -1 +1 @@\n a{at}\n-b{at}\n+own{at}\n c{at}" for at in range(count))
+    heads = [blob_id(text.replace("b", "own")) for text in (old, "top\n" + old)]
+    found = places(None, heads[0], None, heads[1])
+    return code(patch), old, "top\n" + old, found
+
+
+def test_every_question_ends_within_its_steps(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each hunk, each pass of the shortest diffs, each merge and each line of an attribute file takes from the steps;
+    with one step less than the question needs it has no answer, and nothing more is taken from the comparison."""
+    file, old, new, found = blocks(40)
+    own, base = old.replace("b7\n", "own\n"), "top\n" + old
+    named = ["*.py text\n" * 50]
+    questions: dict[str, Callable[[list[int]], bool]] = {
+        "certain": lambda total: own_change.certain(file, old, new, found, total),
+        "placed": lambda total: own_change.placed(file, old, new, total),
+        "automatic": lambda total: own_change.automatic(old, own, base, "top\n" + own, total),
+        "conflicted": lambda total: own_change.conflicted(old, own, old.replace("b7\n", "base\n"), total),
+        "attributes": lambda total: own_change.merged_by_default(code(name="a.md"), named, total),
+    }
+    for name, question in questions.items():
+        total = own_change.budget()
+        assert question(total) is True, name
+        needed = own_change.MAX_TOTAL_WORK - total[0]
+        assert needed > 0, name
+        for left, answer in ((needed, True), (needed - 1, False), (0, False)):
+            total = [left]
+            assert question(total) is answer, (name, left)
+            assert total == [0], (name, left)
+        with monkeypatch.context() as patch:
+            patch.setattr(own_change, "MAX_WORK", needed - 1)
+            total = own_change.budget()
+            assert question(total) is False, name
+            assert total == [own_change.MAX_TOTAL_WORK - needed + 1], name
+    # each hunk is looked for in the whole text, so twice the hunks take four times the steps
+    spent = []
+    for count in (40, 80):
+        total = own_change.budget()
+        file, old, new, found = blocks(count)
+        assert own_change.certain(file, old, new, found, total)
+        spent.append(own_change.MAX_TOTAL_WORK - total[0])
+    assert spent[1] > 3 * spent[0]
+
+
+def test_a_large_change_costs_no_more_than_its_steps() -> None:
+    """Thousands of hunks in a long file, a file of equal lines and one with a new text: each is given up."""
+    file, old, new, found = blocks(20_000)
+    total = own_change.budget()
+    assert not own_change.certain(file, old, new, found, total)
+    assert total == [own_change.MAX_TOTAL_WORK - own_change.MAX_WORK]
+    equal = "x\n" * 100_000
+    part = code("@@ -1 +1 @@\n" + " x\n" * 1000 + "-y\n+z")
+    assert not own_change.placed(part, equal + "y\n", equal + "y\nq\n", total)
+    assert total == [own_change.MAX_TOTAL_WORK - 2 * own_change.MAX_WORK]
+
+
+def test_a_conflict_resolves_no_file_once_the_steps_of_the_comparison_are_gone() -> None:
+    texts = [BEFORE, MINE, MINE.replace("own", "base"), "resolved\n"]
+    assert own_change.resolved(code(name="a.md"), texts, NEW, own_change.budget()) == own_change.CONFLICT
+    assert own_change.resolved(code(name="a.md"), texts, NEW, [0]) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "kept"),
+    [
+        ("", True),
+        ("* text=auto eol=lf\n", True),
+        ("*.png binary\n*.lock merge=ours\n/other.md merge=union\n", True),
+        ("# *.md merge=union\n", True),
+        ("docs/ merge=union\n", True),  # Git matches no directory
+        ("*.md merge=union\n", False),
+        ("\ufeff*.md merge=union", False),
+        (" \t*.md\ttext\t merge=union\r\n", False),
+        ("*.md -merge\n", False),
+        ("*.md !merge\n", False),
+        ("*.md merge\n", False),
+        ("*.MD merge=union\n", False),  # as where names of any letter case are the same
+        ("*.md binary\n", False),
+        ("* merge=union\n", False),
+        ("docs/** merge=union\n", False),
+        ("/docs/a.md merge=union\n", False),
+        ("a.md merge=union\n", False),
+        ("*.[mM][dD] merge=union\n", False),
+        ("a\\.md merge=union\n", False),
+        ('"docs/a.md" merge=union\n', False),
+        ('"other.md" merge=union\n', False),  # not read, so not told
+        ("[attr]joined merge=union\n", False),
+        ("[attr]joined diff\n*.png joined\n", True),
+        ("[attr]joined diff\n*.md joined\n", False),
+        ("*.md mergex=union text\n", True),
+    ],
+)
+def test_only_attributes_that_name_no_merge_leave_git_its_default_one(text: str, kept: bool) -> None:
+    assert own_change.merged_by_default(code(name="docs/a.md"), [text]) is kept
+    assert own_change.merged_by_default(code(name="docs/a.md"), ["* text\n", text]) is kept
+    assert own_change.merged_by_default(code(None, "docs/b.md", "renamed", "docs/a.md"), [text]) is kept
+
+
+def test_the_attributes_of_a_file_lie_in_each_directory_above_it() -> None:
+    assert own_change.attribute_files(code(name="a.md")) == (".gitattributes",)
+    names = own_change.attribute_files(code(None, "docs/x/b.md", "renamed", "old/a.md"))
+    assert names == (".gitattributes", "docs/.gitattributes", "docs/x/.gitattributes", "old/.gitattributes")
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,71 @@
+"""The request bodies of the acts of a person on GitHub (ADR-3726), strict like their contracts: an unknown field or
+value is `400 request_invalid`, and so is a field that belongs to another act."""
+
+from __future__ import annotations
+
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+from agent_hub.automerge.models import Branch, Repo
+from agent_hub.workflowruns.models import RUN_ID_MAX, WorkflowFile
+
+Condition = Annotated[str, StringConstraints(min_length=1, max_length=2112)]
+"""One condition as the page names it: a code, or `<state>: <check>` of a release (`release.exception.label`)."""
+Head = Annotated[str, StringConstraints(pattern=r"^([0-9a-f]{40}|[0-9a-f]{64})$")]
+PassedOver = Annotated[list[Condition], Field(max_length=80)]
+ACCOUNT_MAX = 9_007_199_254_740_991
+PULL_FIELDS = frozenset({"number", "base", "head_sha"})
+FIELDS = {
+    "merge": PULL_FIELDS | {"method"},
+    "ready": PULL_FIELDS,
+    "approve": PULL_FIELDS,
+    "close": PULL_FIELDS,
+    "reopen": PULL_FIELDS,
+    "rerun": frozenset({"run_id"}),
+    "dispatch": frozenset({"workflow", "branch"}),
+}
+"""The fields of each act; every other one is absent."""
+COMMON = frozenset({"act", "repo", "passed_over", "request", "account_id"})
+
+
+class PersonActBody(BaseModel):
+    """Body of `POST /v1/orgs/{org}/person-acts`."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    act: Literal["merge", "ready", "approve", "close", "reopen", "rerun", "dispatch"]
+    repo: Repo
+    number: int | None = Field(default=None, ge=1, le=2_147_483_647)
+    base: Branch | None = None
+    head_sha: Head | None = None
+    method: Literal["merge", "squash", "rebase"] | None = None
+    run_id: int | None = Field(default=None, ge=1, le=RUN_ID_MAX)
+    workflow: WorkflowFile | None = None
+    branch: Branch | None = None
+    passed_over: PassedOver
+    request: dict[str, Any]
+    """The device request envelope of kind `github.person_act` (form checked by `requests.store`)."""
+    account_id: int | None = Field(default=None, ge=1, le=ACCOUNT_MAX)
+    """The GitHub account the page named to the person; another one by now refuses (`store.ACCOUNT_CHANGED`)."""
+
+    @model_validator(mode="after")
+    def _fields_of_the_act(self) -> PersonActBody:
+        named = {field for field in self.model_fields_set - COMMON if getattr(self, field) is not None}
+        if named != FIELDS[self.act]:
+            raise ValueError("the fields of the act")
+        return self
+
+
+class AccountBody(BaseModel):
+    """Body of `PUT /v1/me/github-account`: the number of the person's connected GitHub account, which the person's
+    client reads from the sealed record."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    account_id: int = Field(ge=1, le=ACCOUNT_MAX)
+
+
+class AskBody(BaseModel):
+    """Body of `POST /v1/device/requests/{id}/person-act`: the account of the record the executor opened."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    account_id: int = Field(ge=1, le=ACCOUNT_MAX)

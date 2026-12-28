@@ -1,0 +1,168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-request-person-act.response.json",
+  "title": "POST /v1/device/requests/{id}/person-act response",
+  "description": "Whether the central executor may write its github.person_act now (ADR-3726, rule E-93), judged again from the hub's database alone. state write: exactly one write, recorded before this answer, of the stored act (act), which must equal the sealed one; node_id is the pull request's GraphQL ID while it is a draft that a merge or ready marks ready first. ended: nothing is written any more, for reason.",
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "write",
+        "ended"
+      ]
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "act": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "act": {
+              "type": "string",
+              "enum": [
+                "merge",
+                "ready",
+                "approve",
+                "close",
+                "reopen",
+                "rerun",
+                "dispatch"
+              ]
+            },
+            "repo": {
+              "type": "string",
+              "pattern": "^[a-z0-9_.-]{1,100}/[a-z0-9_.-]{1,100}$"
+            },
+            "number": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "base": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._/-]{1,255}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "head_sha": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "method": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "merge",
+                    "squash",
+                    "rebase"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "run_id": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "workflow": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._-]{1,95}\\.ya?ml$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "branch": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._/-]{1,255}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "act",
+            "repo",
+            "number",
+            "base",
+            "head_sha",
+            "method",
+            "run_id",
+            "workflow",
+            "branch"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "node_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_=+/-]{1,128}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "state",
+    "reason",
+    "act",
+    "node_id"
+  ],
+  "additionalProperties": false
+}

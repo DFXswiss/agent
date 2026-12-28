@@ -3,7 +3,9 @@ mailbox - no request, no person. It signs in with the record's own mailbox (else
 address the record names, drives the pages with the mailbox automation in the login's own sandbox, writes the new login
 as the record's next version without a request (name, note, use and mailbox stay, `relogin` goes), never answers a
 check for humans (`human_check`: the owner is asked) and names every other failure `login_failed`; without a mailbox it
-does not start (`mailbox_missing`). The sandbox and the temporary directory go on every path; no secret is logged."""
+does not start (`mailbox_missing`). The sandbox and the temporary directory go on every path; no secret is logged.
+Every test runs for a record of either program (`KINDS`): the second one's login is `program_login.ProgramLogin`,
+confirmed by `automation.confirm`."""
 
 from __future__ import annotations
 
@@ -16,11 +18,13 @@ from typing import Any, cast
 
 import pytest
 
-from agent_runner.credentials.subscriptions import Subscription
-from agent_runner.login import automation, full_login, unattended
+from agent_doubles.login_cli import codes
+from agent_runner.credentials.subscriptions import KIND, PROGRAM_KIND, Subscription
+from agent_runner.login import automation, full_login, program_login, unattended
 from agent_runner.login.automation import AutomationFailed, Plan
 from agent_runner.login.full_login import FullLogin
 from agent_runner.login.pages import parse
+from agent_runner.login.program_login import ProgramLogin
 from agent_runner.login.pty import PtyProcess
 from agent_runner.login.relay import LoginFailed, LoginOptions, LoginSession
 from agent_runner.login.sandbox import SandboxError
@@ -40,6 +44,17 @@ MAILBOX = {
 }
 CODE = "authorization-code#state"
 NEW_TOKEN = "renewed-access-token-0123456789"
+USER_CODE = "ABCD-EFGHJ"
+KINDS = (KIND, PROGRAM_KIND)
+both = pytest.mark.parametrize("kind", KINDS)
+"""Every test takes a record of either program."""
+
+
+def new_token(kind: str, email: str = "team@example.test") -> str:
+    """The token of the login the program made for `email`."""
+    return NEW_TOKEN if kind == KIND else codes.device_token("renewed", 1, email)
+
+
 Body = Callable[[Env, SubscriptionHub, "World"], Awaitable[None]]
 
 
@@ -72,10 +87,24 @@ def program_store(config: Path, email: str) -> None:
     (config / full_login.ACCOUNT_FILE).write_text(json.dumps({"oauthAccount": {"emailAddress": email}}))
 
 
+class EndedProgram:
+    """The second program after its confirmation: it ended with status 0."""
+
+    async def wait_eof(self, _seconds: float) -> bool:
+        return True
+
+    async def reap(self) -> int:
+        return 0
+
+    def kill(self) -> None:
+        return None
+
+
 class World:
     """The seams of the login: the program, the sandbox and the page automation."""
 
-    def __init__(self) -> None:
+    def __init__(self, kind: str) -> None:
+        self.kind = kind
         self.argv: tuple[str, ...] | None = None
         self.started: list[str] = []
         self.closed = 0
@@ -119,6 +148,37 @@ class World:
 
         return Session(tmp_dir, job_id, argv, path, full=full)
 
+    def program(self, tmp_dir: Path, job_id: str, argv: tuple[str, ...], path: str) -> Any:
+        """A `ProgramLogin` whose program is replaced; it reads the login with its own `finish`."""
+        world = self
+        world.argv = argv
+
+        class Program(ProgramLogin):
+            async def start(self, seconds: float) -> tuple[str, str]:
+                world.started.append(job_id)
+                if world.start_error is not None:
+                    raise world.start_error
+                self.process = cast(PtyProcess, EndedProgram())
+                return "https://auth.example.test/codex/device", USER_CODE
+
+            async def finish(self, seconds: float, now: float, email: str | None = None) -> dict[str, Any]:
+                world.signed_in = email
+                assert world.plan is not None
+                tokens = {
+                    "access_token": new_token(PROGRAM_KIND, world.reported or world.plan.email),
+                    "refresh_token": "renewed-refresh-token-0123456789",
+                    "account_id": "account-1",
+                }
+                self.home.mkdir(parents=True)
+                (self.home / program_login.AUTH_FILE).write_text(json.dumps({"tokens": tokens}))
+                return await super().finish(seconds, now, email)
+
+            def close(self) -> None:
+                super().close()
+                world.closed += 1
+
+        return Program(tmp_dir, job_id, argv, path)
+
     async def make_sandbox(self, job: Any, url: str, workdir: Path, opts: LoginOptions) -> Sandbox:
         self.job = job
         if self.sandbox_error is not None:
@@ -133,10 +193,16 @@ class World:
             return await self.pages(kwargs)
         return CODE
 
+    async def confirm(self, url: str, plan: Plan, **kwargs: Any) -> str:
+        assert kwargs["device"].code == USER_CODE
+        return await self.authorize(url, plan, **kwargs)
 
-def run(dsn: str, body: Body, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    world = World()
+
+def run(dsn: str, body: Body, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str) -> None:
+    world = World(kind)
     monkeypatch.setattr(unattended, "LoginSession", world.session)
+    monkeypatch.setattr(unattended, "ProgramLogin", world.program)
+    monkeypatch.setattr(automation, "confirm", world.confirm)
     monkeypatch.setattr(unattended, "_sandbox", world.make_sandbox)
     monkeypatch.setattr(automation, "authorize", world.authorize)
 
@@ -147,38 +213,41 @@ def run(dsn: str, body: Body, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
             config.tmp_dir = tmp_path / "tmp"
             config.subscription_login_argv = ("claude", "auth", "login", "--claudeai")
             env.context.host.env = {"PATH": ""}
+            env.hub.renewers.add(ALICE)  # the hub names this device for the owner's renewals
             hub = SubscriptionHub(env.hub).install()
             await body(env, hub, world)
 
     asyncio.run(main())
 
 
-def record(hub: SubscriptionHub, **extra: Any) -> Subscription:
+def record(hub: SubscriptionHub, kind: str, *, primary: bool = False, **extra: Any) -> Subscription:
     body = {"email": "team@example.test", "kind": "oauth_login", "name": "Team", "relogin": "renewal_refused", **extra}
-    found = hub.add(body, owner=ALICE)
+    found = hub.add(body, owner=ALICE, kind=kind, primary=primary)
     served = hub.served[found]
-    return Subscription(found, ALICE, False, 1, served.record)
+    return Subscription(found, ALICE, primary, 1, served.record)
 
 
+@both
 def test_a_subscription_with_its_own_mailbox_is_logged_in_again_by_the_platform(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
 ) -> None:
     read: list[str] = []
     monkeypatch.setattr(after_login, "soon", lambda _context, owner: read.append(owner))
 
     async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
-        item = record(hub, mailbox=MAILBOX, note="night shifts")
+        item = record(hub, kind, mailbox=MAILBOX, note="night shifts")
         assert await unattended.login(env.context, item) == unattended.RENEWED
         assert read == [ALICE]  # the login brings the first reading with it
         stored = hub.opened(item.id)
-        assert stored["token"] == NEW_TOKEN
+        assert stored["token"] == new_token(kind)
         assert stored["kind"] == "oauth_login"
         assert (stored["name"], stored["note"], stored["mailbox"]) == ("Team", "night shifts", MAILBOX)
         assert "relogin" not in stored  # logged in again
         assert [put.get("request_id") for put in hub.puts] == [None]  # without a request
         # the record's own address, the record's own mailbox
         assert world.argv is not None
-        assert world.argv[-2:] == ("--email", "team@example.test")
+        if kind == KIND:  # the second program takes no address: its page asks for it
+            assert world.argv[-2:] == ("--email", "team@example.test")
         assert world.plan is not None
         assert world.plan.email == "team@example.test"
         assert world.signed_in == "team@example.test"  # the login is read only for the address it signed in with
@@ -189,20 +258,21 @@ def test_a_subscription_with_its_own_mailbox_is_logged_in_again_by_the_platform(
         log = env.log()
         assert f"runner.unattended started id={item.id}" in log
         assert f"runner.unattended renewed id={item.id}" in log
-        for secret in (NEW_TOKEN, PASSWORD, CODE):
+        for secret in (new_token(kind), PASSWORD, CODE, USER_CODE):
             assert secret not in log
 
-    run(store_dsn, body, monkeypatch, tmp_path)
+    run(store_dsn, body, monkeypatch, tmp_path, kind)
 
 
+@both
 def test_a_login_the_program_reports_for_another_account_is_not_stored(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
 ) -> None:
     read: list[str] = []
     monkeypatch.setattr(after_login, "soon", lambda _context, owner: read.append(owner))
 
     async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
-        item = record(hub, mailbox=MAILBOX)
+        item = record(hub, kind, mailbox=MAILBOX)
         world.reported = "other@example.test"
         assert await unattended.login(env.context, item) == unattended.LOGIN_FAILED
         assert world.signed_in == "team@example.test"
@@ -210,14 +280,15 @@ def test_a_login_the_program_reports_for_another_account_is_not_stored(
         assert f"runner.unattended failed id={item.id} reason=token_invalid" in env.log()
         assert world.closed == 1
 
-    run(store_dsn, body, monkeypatch, tmp_path)
+    run(store_dsn, body, monkeypatch, tmp_path, kind)
 
 
+@both
 def test_a_check_for_humans_is_never_answered_by_the_platform(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
 ) -> None:
     async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
-        item = record(hub, mailbox=MAILBOX)
+        item = record(hub, kind, mailbox=MAILBOX)
 
         async def challenge(kwargs: Any) -> str:
             await kwargs["human"](kwargs["sandbox"], parse('{"kind": "challenge"}'))
@@ -230,29 +301,152 @@ def test_a_check_for_humans_is_never_answered_by_the_platform(
         assert world.closed == 1
         assert f"runner.unattended failed id={item.id} reason=human_check" in env.log()
 
-    run(store_dsn, body, monkeypatch, tmp_path)
+    run(store_dsn, body, monkeypatch, tmp_path, kind)
 
 
+@both
 def test_without_a_mailbox_nothing_starts_and_the_single_mailbox_of_the_owner_counts(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
 ) -> None:
     async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
-        item = record(hub, email=None)
+        item = record(hub, kind)
         assert await unattended.login(env.context, item) == unattended.MAILBOX_MISSING
         assert world.started == []
         assert f"runner.unattended failed id={item.id} reason=mailbox_missing" in env.log()
-        # the owner's single mailbox: its address signs in (the record names none)
+        # the owner's single mailbox receives the mail; the address stays the record's own
         store_record(env, "mailbox", MAILBOX)
         assert await unattended.login(env.context, item) == unattended.RENEWED
         assert world.plan is not None
+        assert world.plan.email == "team@example.test"
+
+    run(store_dsn, body, monkeypatch, tmp_path, kind)
+
+
+@both
+def test_the_general_mailbox_never_logs_in_a_record_of_an_unknown_account(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
+) -> None:
+    """The record had a login and names no address: the general mailbox could be another account's, so a person logs it
+    in. One that never had a login has no account to lose."""
+
+    async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
+        store_record(env, "mailbox", MAILBOX)
+        item = record(hub, kind, email=None)
+        assert await unattended.login(env.context, item) == unattended.MAILBOX_MISSING
+        assert (world.started, hub.puts) == ([], [])
+        new = record(hub, kind, email=None, relogin=None)
+        assert await unattended.login(env.context, new) == unattended.RENEWED
+        assert world.plan is not None
         assert world.plan.email == MAILBOX["email"]
 
-    run(store_dsn, body, monkeypatch, tmp_path)
+    run(store_dsn, body, monkeypatch, tmp_path, kind)
 
 
-def test_every_other_failure_is_login_failed(store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+@both
+def test_the_address_of_the_former_login_signs_in_also_when_only_the_token_names_it(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
+) -> None:
     async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
-        item = record(hub, mailbox=MAILBOX)
+        # a login of a device from before 2026-12-27 has the address in the second program's token alone
+        named: dict[str, Any] = {} if kind == KIND else {"email": None}
+        item = record(hub, kind, token=new_token(kind), mailbox=MAILBOX, **named)
+        assert await unattended.login(env.context, item) == unattended.RENEWED
+        assert world.plan is not None
+        assert (world.plan.email, world.signed_in) == ("team@example.test", "team@example.test")
+
+    run(store_dsn, body, monkeypatch, tmp_path, kind)
+
+
+@both
+def test_a_record_that_became_another_accounts_meanwhile_is_not_overwritten(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
+) -> None:
+    async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
+        item = record(hub, kind, mailbox=MAILBOX)
+
+        async def replaced(_kwargs: Any) -> str:
+            other = {"email": "other@example.test", "kind": "oauth_login", "token": "of-a-person"}
+            hub.add(other, owner=ALICE, kind=kind, version=2, record_id=item.id)
+            return CODE
+
+        world.pages = replaced
+        assert await unattended.login(env.context, item) == unattended.LOGIN_FAILED
+        assert f"runner.unattended failed id={item.id} reason=store_refused" in env.log()
+        assert hub.puts == []
+        assert hub.served[item.id].record["header"]["version"] == 2
+
+    run(store_dsn, body, monkeypatch, tmp_path, kind)
+
+
+@pytest.mark.parametrize("change", ["logout", "deletion", "logout_before_the_write"])
+@pytest.mark.parametrize(("kind", "primary"), [(KIND, False), (PROGRAM_KIND, False), (PROGRAM_KIND, True)])
+def test_a_login_never_undoes_a_logout_or_a_deletion_made_meanwhile(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str, *, primary: bool, change: str
+) -> None:
+    """The owner logs the record out, or deletes it, while the page of the login is open, or between the last read of
+    the record and its write: the same account, and still the login is not stored."""
+
+    async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
+        item = record(hub, kind, primary=primary, mailbox=MAILBOX, token=new_token(kind))
+        out = {"email": "team@example.test", "kind": "oauth_login", "name": "Team", "mailbox": MAILBOX}
+        changes: list[Any] = []
+
+        def changed() -> None:
+            if change == "deletion":
+                del hub.served[item.id]
+                env.hub.records.pop((ALICE, kind), None)
+            else:
+                hub.add(out, owner=ALICE, kind=kind, primary=primary, version=2, record_id=item.id)
+                changes.append(hub.served[item.id].record)
+
+        async def meanwhile(_kwargs: Any) -> str:
+            if change != "logout_before_the_write":
+                changed()
+            return CODE
+
+        world.pages = meanwhile
+        if change == "logout_before_the_write":
+            route = env.hub.route
+
+            def raced(method: str, target: str, sent: Any) -> Any:
+                if method == "PUT" and not changes:
+                    changed()
+                return route(method, target, sent)
+
+            monkeypatch.setattr(env.hub, "route", raced)
+        assert await unattended.login(env.context, item) == unattended.LOGIN_FAILED
+        assert f"runner.unattended failed id={item.id} reason=store_refused" in env.log()
+        if change == "deletion":
+            assert item.id not in hub.served
+            assert (ALICE, kind) not in env.hub.records
+        else:
+            assert hub.served[item.id].record is changes[0]
+
+    run(store_dsn, body, monkeypatch, tmp_path, kind)
+
+
+def test_a_login_of_another_account_id_is_not_stored(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The second program's record names its account: where nobody knows the former address, the record's own mailbox
+    signs in, and the account decides (the first program's record names an address alone)."""
+
+    async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
+        item = record(hub, PROGRAM_KIND, email=None, account_id="account-0", mailbox=MAILBOX)
+        assert await unattended.login(env.context, item) == unattended.LOGIN_FAILED
+        assert world.signed_in == MAILBOX["email"]
+        assert f"runner.unattended failed id={item.id} reason=token_invalid" in env.log()
+        assert hub.puts == []
+
+    run(store_dsn, body, monkeypatch, tmp_path, PROGRAM_KIND)
+
+
+@both
+def test_every_other_failure_is_login_failed(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
+) -> None:
+    async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
+        item = record(hub, kind, mailbox=MAILBOX)
         # the automation switched off
         env.context.config.login_automation = False
         assert await unattended.login(env.context, item) == unattended.LOGIN_FAILED
@@ -293,4 +487,22 @@ def test_every_other_failure_is_login_failed(store_dsn: str, monkeypatch: pytest
         assert f"failed id={item.id} reason=invalid" in env.log()
         assert world.closed == 5  # every started login removed its directory
 
-    run(store_dsn, body, monkeypatch, tmp_path)
+    run(store_dsn, body, monkeypatch, tmp_path, kind)
+
+
+def test_the_primary_record_of_the_second_program_is_logged_in_again_like_a_further_one(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Its primary record keeps a mailbox as every other (the first program's primary record keeps none)."""
+    kind = PROGRAM_KIND
+
+    async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
+        item = record(hub, kind, primary=True, mailbox=MAILBOX)
+        assert await unattended.login(env.context, item) == unattended.RENEWED
+        stored = hub.opened(item.id)
+        assert (stored["token"], stored["name"], stored["mailbox"]) == (new_token(kind), "Team", MAILBOX)
+        assert "relogin" not in stored
+        assert hub.puts == []  # on the endpoint of the primary record
+        assert hub.served[item.id].record["header"]["version"] == 2
+
+    run(store_dsn, body, monkeypatch, tmp_path, kind)

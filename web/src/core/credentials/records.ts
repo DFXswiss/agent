@@ -50,7 +50,7 @@ import { ADDRESS_REQUIRED, addressFields, bodyEmail, ownOrgs, tokenAddress } fro
 import { type CredentialEntry, setCredentials } from '../store/slices/credentials';
 import { logsIncomplete } from '../store/slices/orgs';
 import type { Store } from '../store/store';
-import { ownStored, programEmail } from '../subscriptions/addresses';
+import { ownStored } from '../subscriptions/addresses';
 import { isSubscriptionKind, type SubscriptionKind } from '../subscriptions/kinds';
 import { isInstructionsBody, isMissionBody, isRepositoriesBody, isStateBody, missionEntries } from './mission-body';
 import { isTelegramBotBody } from './telegram-body';
@@ -265,7 +265,22 @@ export interface ProgramSubscriptionBody {
   readonly email?: string;
   /** Whom the subscription also serves, as in the first program's body (ADR-1882 as amended on 2026-12-27). */
   readonly use?: SubscriptionUse;
+  /** The subscription's own mailbox for the automatic login, as in the first program's body (`isOwnMailbox`). */
+  readonly mailbox?: unknown;
 }
+
+/** The own mailbox of a subscription of either program (`contracts/credentials/mailbox.json#/$defs/mailbox`): exactly
+ *  its five fields, an IMAP password alone. */
+export const isOwnMailbox = (value: unknown): boolean =>
+  isRecord(value) &&
+  Object.keys(value).length === 5 &&
+  typeof value.imap_host === 'string' &&
+  HOST_RE.test(value.imap_host) &&
+  isPort(value.imap_port) &&
+  typeof value.imap_user === 'string' &&
+  IMAP_USER_RE.test(value.imap_user) &&
+  isPassword(value.imap_password) &&
+  isEmail(value.email);
 
 const PROGRAM_SUBSCRIPTION_KEYS = [
   'token',
@@ -278,6 +293,7 @@ const PROGRAM_SUBSCRIPTION_KEYS = [
   'note',
   'email',
   'use',
+  'mailbox',
 ];
 const LONG_TOKEN_RE = /^[!-~]{1,16384}$/;
 const ACCOUNT_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -304,7 +320,8 @@ export const isProgramSubscriptionBody = (value: unknown): value is ProgramSubsc
   optional(value.name, isLabelText(64)) &&
   optional(value.note, isLabelText(500)) &&
   optional(value.email, isEmail) &&
-  optional(value.use, isContractUse);
+  optional(value.use, isContractUse) &&
+  optional(value.mailbox, isOwnMailbox);
 
 /** The `openai_subscription` body of a form (the token trimmed, the expiry only when given, the account's address as
  *  the token itself names it), or null when the contract does not allow it or the token names none. */
@@ -478,16 +495,27 @@ export function validBody(kind: CredentialKind, body: unknown): boolean {
   return BODY_CHECKS[kind](body);
 }
 
+/** Where the login of a subscription comes from: what its record says, a login a device made (`oauth_login`), or
+ *  `pasted_token` for a record that says nothing. */
+export type LoginOrigin = SubscriptionOrigin | NonNullable<ProgramSubscriptionBody['kind']> | 'pasted_token';
+
 /** What of an opened record may be shown: never a token, key or password. */
 export type Summary =
   | { readonly kind: 'github'; readonly login: string }
   | { readonly kind: 'anthropic_api_key' }
+  /** The own login of either provider. */
   | {
-      readonly kind: 'claude_subscription';
+      readonly kind: SubscriptionKind;
+      /** The address of its account (`bodyEmail`), null when the record names none. */
       readonly email: string | null;
-      readonly origin: SubscriptionOrigin;
+      /** Null for a login that ended and whose record keeps no word of where it came from (a logout removes it). */
+      readonly origin: LoginOrigin | null;
       /** Header time of the token's expiry, null when the record states none. */
       readonly expiresAt: string | null;
+      /** Why the login ended whatever its expiry says, null while the record names no such reason. */
+      readonly relogin: NonNullable<ProgramSubscriptionBody['relogin']> | null;
+      /** The record holds its own mailbox; absent without one. */
+      readonly mailbox?: true;
     }
   | { readonly kind: 'mailbox'; readonly email: string; readonly host: string }
   | { readonly kind: 'dfx_debug'; readonly apiUrl: string; readonly wgs: readonly string[] }
@@ -497,8 +525,6 @@ export type Summary =
   /** Nothing of the Telegram bot: its one place is the settings section "Telegram" (rule E-61). */
   | { readonly kind: 'telegram_bot' }
   | { readonly kind: 'openai_api_key' }
-  /** The own ChatGPT login: the address of its account (`programEmail`) and its expiry, each null when it names none. */
-  | { readonly kind: 'openai_subscription'; readonly email: string | null; readonly expiresAt: string | null }
   /** The mission of the user's orchestrators: the length of a text, the number of entries of a list. */
   | { readonly kind: 'orchestrator_mission' | 'orchestrator_state'; readonly characters: number }
   | { readonly kind: 'orchestrator_repositories' | 'orchestrator_instructions'; readonly entries: number };
@@ -514,14 +540,18 @@ export function summarize(kind: CredentialKind, body: unknown): Summary {
     case 'telegram_bot':
       return { kind };
     case 'openai_subscription':
-      return { kind, email: programEmail(value), expiresAt: (value.expires_at as string | undefined) ?? null };
-    case 'claude_subscription':
+    case 'claude_subscription': {
+      const login = value as unknown as SubscriptionBody | ProgramSubscriptionBody;
+      const relogin = 'relogin' in login ? (login.relogin ?? null) : null;
       return {
         kind,
-        email: value.email as string | null,
-        origin: value.kind as SubscriptionOrigin,
-        expiresAt: (value.expires_at as string | undefined) ?? null,
+        email: bodyEmail(kind, value),
+        origin: login.kind ?? (relogin === null ? 'pasted_token' : null),
+        expiresAt: login.expires_at ?? null,
+        relogin,
+        ...(value.mailbox !== undefined && { mailbox: true }),
       };
+    }
     case 'mailbox':
       return { kind, email: value.email as string, host: value.imap_host as string };
     case 'dfx_debug':

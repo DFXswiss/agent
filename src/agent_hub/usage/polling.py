@@ -46,6 +46,14 @@ alike. A runner from before the release that reads both programs outside a centr
 and would leave the owner's second program unread for as long as it held the duty; its version is lower than that of
 every runner that reads both, so it holds the duty only while no online device of the owner has such a runner. Among
 central executors the smallest ID decides alone: each reads both programs since the reading exists.
+
+**A device that cannot open a record steps back**: a device that repeatedly fails to open a record it is elected for
+says so (`quota.unopened`, `hub.quota_unopened`, `opened_failed`). Of the candidates above the one with the fewest such
+records of the owner polls, then the newest runner and the smallest ID as before. A failure counts for `UNOPENED_S` and
+only while the record has the version that did not open, so the duty returns with a new version or after that time. It
+changes no candidate: with an eligible central executor only the online central executors are asked, one that fails
+included, and an owner whose candidates all fail keeps the order of before. The renewal stays with one device while the
+duty moves (`agent_hub.credentials.claims`).
 """
 
 from __future__ import annotations
@@ -109,12 +117,16 @@ _ORG_ELIGIBLE = (
     + ORG_KEY_HOLDER
     + " AND EXISTS (SELECT 1 FROM hub.credential c WHERE c.owner_id = w.org_id AND c.kind = ANY(%(kinds)s::text[]))"
 )
+UNOPENED_S = 3600
+"""How long a record a device could not open counts against it (module docstring)."""
+_UNOPENED = (
+    "(SELECT count(*) FROM hub.credential uc JOIN hub.quota_unopened u ON u.credential_id = uc.id"
+    " AND u.version = uc.version WHERE uc.owner_id = x.owner_id AND uc.kind = ANY(%(kinds)s::text[])"
+    " AND u.device_id = x.device_id AND u.failed_at > %(unopened)s)"
+)
 _ELIGIBLE_OWNERS = (
-    "SELECT x.owner_id, x.device_id, x.platform, x.central, x.runner_version, x.online FROM ("
-    + _USER_ELIGIBLE
-    + " UNION "
-    + _ORG_ELIGIBLE
-    + ") x WHERE {owner}"
+    "SELECT x.owner_id, x.device_id, x.platform, x.central, x.runner_version, x.online,"
+    f" {_UNOPENED} AS unopened FROM (" + _USER_ELIGIBLE + " UNION " + _ORG_ELIGIBLE + ") x WHERE {owner}"
 )
 """The credentials of an owner are one probe of the index `credential_owner_kinds` (owner_id, kind) (hub migration
 `20261217172331_quota_push_indexes`): without it the read scanned every stored credential (100,000 rows at the volume
@@ -142,12 +154,14 @@ every device, and not at all without one (ADR-1191: the election over every owne
 took up to 22 ms of `GET /v1/device/state` on one core); the answer is the same."""
 OWNERS = "x.owner_id = ANY(%(owners)s::uuid[])"
 # Per owner: with an eligible central executor only the online central executors are candidates, without one every
-# online eligible device, the newest runner first; of the candidates left the one with the smallest ID polls.
+# online eligible device; of the candidates the one with the fewest records it could not open polls, without a central
+# executor then the newest runner, then the smallest ID.
 _POLL = (
     "SELECT e.owner_id FROM ({eligible}) e GROUP BY e.owner_id"
     " HAVING CASE WHEN bool_or(e.central)"
-    " THEN min(e.device_id::text) FILTER (WHERE e.online AND e.central)"
-    " ELSE (array_agg(e.device_id::text ORDER BY e.runner_version DESC NULLS LAST, e.device_id::text)"
+    " THEN (array_agg(e.device_id::text ORDER BY e.unopened, e.device_id::text)"
+    " FILTER (WHERE e.online AND e.central))[1]"
+    " ELSE (array_agg(e.device_id::text ORDER BY e.unopened, e.runner_version DESC NULLS LAST, e.device_id::text)"
     " FILTER (WHERE e.online))[1] END = %(device)s ORDER BY e.owner_id"
 )
 _POLL_OWNERS = _POLL.format(eligible=_ELIGIBLE_OWNERS.format(owner=OWNERS))
@@ -165,6 +179,7 @@ def _params(
     return {
         "kinds": list(kinds),
         "since": now - timedelta(seconds=window),
+        "unopened": now - timedelta(seconds=UNOPENED_S),
         "owner": None if owner is None else str(owner),
         "central": sorted({str(UUID(str(item))) for item in central}),
     }
@@ -209,6 +224,21 @@ def polls_for(
 ) -> bool:
     """The device is the one that polls the owner's quota now."""
     return bool(poll_owners(connection, device_id, now, window, owner_id, central=central, kinds=kinds))
+
+
+def opened_failed(
+    connection: Connection, *, record: UUID, owner: UUID, device: UUID, version: int, now: datetime
+) -> None:
+    """Keep that the device could not open the owner's record at `version`; nothing for a record that has another
+    version by now or belongs to another owner."""
+    connection.execute(
+        "INSERT INTO hub.quota_unopened (credential_id, device_id, version, failed_at)"
+        " SELECT c.id, %s, c.version, %s FROM hub.credential c WHERE c.id = %s AND c.owner_id = %s AND c.version = %s"
+        " AND c.kind = ANY(%s::text[])"
+        " ON CONFLICT (credential_id, device_id) DO UPDATE SET version = EXCLUDED.version,"
+        " failed_at = EXCLUDED.failed_at",
+        (device, now, record, owner, version, list(SUBSCRIPTION_KINDS)),
+    )
 
 
 def central_for(

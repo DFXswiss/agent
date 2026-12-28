@@ -130,7 +130,8 @@ Approval of a release (ADR-1821 section 7): the GitHub approval of a release is 
 with their passkey, no operation of a task, so no task owner and no workgroup decide it. `opened_for_approval(context,
 person)` opens that person's own `github` body for the one review of `github.release_review`, whose request the
 person's own identity signed; the release to a workgroup, which lets the agents of a task act with the connection,
-plays no part. Only an account of the person's own opens: never the App form (`app_form`), never the operator's
+plays no part. The acts of a person on GitHub (`github.person_act`, ADR-3726), signed by that person's own identity the
+same way, open it too. Only an account of the person's own opens: never the App form (`app_form`), never the operator's
 account or a copy of its token (`shared`).
 """
 
@@ -588,7 +589,7 @@ async def opened_for_start(context: Any, owner_id: str, org_id: str, wg_id: str)
 
 @asynccontextmanager
 async def opened_for_approval(context: Any, person: str) -> AsyncIterator[dict[str, Any]]:
-    """The `github` body of the person who approved a release, for the review in their own name (module docstring)."""
+    """The `github` body of the person who approved a release or acts on GitHub themselves (module docstring)."""
     async with cache.opened(context, person, "github") as body:
         if app.is_app(body):
             raise cache.CredentialUnavailable("app_form")

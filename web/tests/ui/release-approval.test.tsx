@@ -5,7 +5,7 @@
 // release is approved on (`ui/release/ReleaseSign.tsx`, `onPage`): the device's proposal with every line; one gesture,
 // and the approval is the merge order; every open check on a step of its own before one releases in spite of them; every
 // reason no approval is offered or stored, in words.
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -20,14 +20,16 @@ import { chooseApprovalKey } from '../../src/core/store/slices/approvalKey';
 import { setConfig } from '../../src/core/store/slices/config';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { I18nProvider } from '../../src/ui/i18n';
+import { RIGHT_MS } from '../../src/ui/release/useReleaseFlow';
 import type { GrantPlace } from '../../src/ui/release/ReleaseReviews';
 import { ReleaseSections } from '../../src/ui/release/ReleaseSection';
 import { routes as pullRoutes } from '../../src/ui/screens/github-pull/routes';
 import { AppEnvProvider } from '../../src/ui/shell/context';
-import { releaseOverview, TargetsHub } from '../core/deploy/targets-hub';
+import { limited, releaseOverview, TargetsHub } from '../core/deploy/targets-hub';
 import { approvalAuthenticator, device, NOW, proposal, releaseText, requestIdOf } from '../core/deploy/world';
 import { actor, T0 } from '../core/log/world';
 import { keysAnswer } from '../core/release/key-pages';
+import { withExecutor } from '../core/personacts/acts-hub';
 import { sessionRow, taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 
@@ -122,11 +124,12 @@ function inApp(
   hits = [{ org: t.org, link: { wg: t.wg } }],
   at = '/',
   granted: readonly GrantPlace[] = [],
+  own: readonly GrantPlace[] = [],
 ) {
   const app = appStandIn({ store: t.store, tasks: t.context, client: t.client, userId: t.me.id, config: {} });
   const section = (
     <>
-      <ReleaseSections pull={PULL} hits={hits as never} granted={granted} />
+      <ReleaseSections pull={PULL} hits={hits as never} granted={granted} own={own} />
       {children}
     </>
   );
@@ -144,11 +147,11 @@ function inApp(
 const onPage = (made: Pick<Made, 't' | 'auth'>, step = '') =>
   inApp(made.t, made.auth.credentials, null, undefined, `${SIGN}/${made.t.org}/${made.t.wg}${step && `?step=${step}`}`);
 
-/** Confirms every open check on its step, as a person does: there by the link, back by the confirmation. */
+/** Confirms more than ten open checks on their step, as a person does: there by the button, back by the confirmation. */
 async function confirmChecks() {
   fireEvent.click(await screen.findByTestId('release.exception.open'));
   fireEvent.click(await screen.findByTestId('release.exception.confirm'));
-  await waitFor(() => expect(screen.getByTestId('release.exception')).toHaveAttribute('data-confirmed', 'true'));
+  await screen.findByTestId('release.exception');
 }
 
 const flow = () => screen.getByTestId('release.approve.flow');
@@ -529,14 +532,12 @@ describe('the release action', () => {
     const red = { checks: [{ ...check, run: 12 }], checks_state: 'red', open: [check.name], lock: 'checks_red' };
     made.hub.overview = () => releaseOverview({ ...red, exception: { reason: null, checks: [] } });
     fireEvent.click(screen.getByTestId('release.approve.reload'));
-    await waitFor(() => expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'checks_red'));
-    expect(again()).toBeNull();
+    await waitFor(() => expect(again()).toHaveTextContent('Release anyway (1 check open)'));
     const bodies: Record<string, unknown>[] = [];
     made.hub.approve = (body) => {
       bodies.push(body);
       return made.end('queued', null);
     };
-    await confirmChecks();
     expect(screen.queryByTestId('release.locked')).toBeNull();
     fireEvent.click(again()!);
     await waitFor(() => expect(again()).toBeNull());
@@ -1425,6 +1426,7 @@ describe('where the action shows', () => {
             pull={{ repo: 'DFXswiss/app', number: 2274 }}
             hits={[{ org: made.t.org, link: { wg: made.t.wg } }] as never}
             granted={[{ org: made.t.org, wg: made.t.wg }]}
+            own={[]}
           />
         </I18nProvider>
       </AppEnvProvider>,
@@ -1730,8 +1732,13 @@ describe('what the release brings and what locks the click', () => {
     expect(await screen.findByTestId('release.approve.open')).toBeVisible();
   });
 
-  it('releases in spite of red checks only once each was confirmed, and sends exactly the named checks', async () => {
-    const made = await shown(failing, PAGE);
+  const NAMES = Array.from({ length: 12 }, (_item, index) => `platform / part ${String(index).padStart(2, '0')}`);
+  const MANY = NAMES.map((name, index) => ({ name, state: 'failed', run: index + 1 }));
+  const many = { ...failing, checks: MANY, open: NAMES };
+  const warned = () => within(screen.getByTestId('release.exception.warning')).getAllByTestId('release.overview.check');
+
+  it('releases in spite of open checks with one enabled button beside their names, and sends exactly these', async () => {
+    const made = await shown(failing);
     const requestId = await requestIdOf(releaseText());
     const bodies: Record<string, unknown>[] = [];
     const print = await fingerprint(skKeyBlob(b64uDecode(made.keys[0]!.point), RP));
@@ -1739,37 +1746,53 @@ describe('what the release brings and what locks the click', () => {
       bodies.push(body);
       return answer(requestId, [{ fingerprint: print, person_id: made.t.me.id }]);
     };
-    expect(screen.queryByTestId('release.approve.give')).toBeNull();
-    expect(screen.getByTestId('release.approve.withheld')).toHaveTextContent('look at each open one');
-    // the step of the open checks: every one of them, nothing else, and the one button that confirms them
-    fireEvent.click(screen.getByTestId('release.exception.open'));
-    const rows = await screen.findAllByTestId('release.overview.check');
-    expect(rows.map((row) => row.textContent)).toEqual(RED.map((name) => `Failed${name}`));
-    expect(screen.queryByTestId('release.approve.line')).toBeNull();
-    expect(screen.getByTestId('release.exception.confirm')).toHaveTextContent('did not pass (2)');
-    fireEvent.click(screen.getByTestId('release.exception.confirm'));
-    expect(await screen.findByTestId('release.approve.give')).toBeEnabled();
-    expect(screen.getByTestId('release.exception')).toHaveTextContent('although 2 checks did not pass');
-    fireEvent.click(screen.getByTestId('release.exception.withdraw'));
-    expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'checks_red');
-    await confirmChecks();
-    fireEvent.click(screen.getByTestId('release.approve.give'));
+    // the section of the pull request: what is open, and the button that says what it does; no locked one, no link
+    const open = screen.getByTestId('release.approve.open');
+    expect(open).toHaveTextContent('Release anyway (2 checks open)');
+    expect(warned().map((row) => row.textContent)).toEqual(RED.map((name) => `Failed${name}`));
+    expect(screen.queryByTestId('release.locked')).toBeNull();
+    expect(screen.queryByTestId('release.exception.open')).toBeNull();
+    fireEvent.click(open);
+    // the page of the approval: the same names, and the one button is the confirmation the gesture follows
+    const give = await screen.findByTestId('release.approve.give');
+    expect(give).toBeEnabled();
+    expect(give).toHaveTextContent('Release anyway (2 checks open)');
+    expect(warned().map((row) => row.textContent)).toEqual(RED.map((name) => `Failed${name}`));
+    expect(screen.queryByTestId('release.locked')).toBeNull();
+    expect(screen.queryByTestId('release.approve.withheld')).toBeNull();
+    expect(screen.queryByTestId('release.exception.open')).toBeNull();
+    fireEvent.click(give);
     await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '1'));
     expect(bodies.map((body) => body.exception)).toEqual([FAILED]);
+    expect(made.auth.state.gestures).toBe(1);
   });
 
   it('shows ten open checks on the pull request, and every one of them where they are confirmed', async () => {
-    const names = Array.from({ length: 12 }, (_item, index) => `platform / part ${String(index).padStart(2, '0')}`);
-    const checks = names.map((name, index) => ({ name, state: 'failed', run: index + 1 }));
-    const made = await shown({ ...failing, checks, open: names });
-    expect(screen.getAllByTestId('release.overview.check')).toHaveLength(10);
+    const made = await shown(many);
+    expect(within(screen.getByTestId('release.overview.checks')).getAllByTestId('release.overview.check')).toHaveLength(
+      10,
+    );
+    expect(warned()).toHaveLength(10);
+    expect(screen.getByTestId('release.exception.checks.show-all')).toHaveAttribute('data-total', '12');
     const all = screen.getByTestId('release.overview.checks.first.remainder');
     expect(all).toHaveTextContent('All checks of this commit: 12');
     expect(all).toHaveAttribute('href', expect.stringMatching(/\?part=checks$/));
     expect(screen.queryByTestId('release.exception.confirm')).toBeNull();
-    fireEvent.click(screen.getByTestId('release.exception.open'));
-    expect(await screen.findAllByTestId('release.overview.check')).toHaveLength(12);
+    fireEvent.click(screen.getByTestId('release.approve.open'));
+    // ten of twelve are no whole list: the enabled button leads to all of them, and nothing is signed before
+    const all12 = await screen.findByTestId('release.exception.open');
+    expect(all12).toHaveTextContent('Release anyway (12 checks open)');
+    expect(screen.queryByTestId('release.approve.give')).toBeNull();
+    expect(screen.queryByTestId('release.locked')).toBeNull();
+    fireEvent.click(all12);
+    await waitFor(() => expect(screen.getAllByTestId('release.overview.check')).toHaveLength(12));
+    expect(screen.queryByTestId('release.approve.line')).toBeNull();
+    expect(screen.getByTestId('release.exception.confirm')).toHaveTextContent('did not pass (12)');
     fireEvent.click(screen.getByTestId('release.exception.confirm'));
+    expect(await screen.findByTestId('release.exception')).toHaveTextContent('although 12 checks did not pass');
+    fireEvent.click(screen.getByTestId('release.exception.withdraw'));
+    expect(screen.queryByTestId('release.approve.give')).toBeNull();
+    await confirmChecks();
     const bodies: Record<string, unknown>[] = [];
     made.hub.approve = (body) => {
       bodies.push(body);
@@ -1779,18 +1802,19 @@ describe('what the release brings and what locks the click', () => {
     // the hub holds another check open than the ones confirmed: each is to be seen again
     await waitFor(() => expect(screen.getByTestId('release.approve.notice')).toHaveTextContent('changed since you'));
     expect((bodies[0]!.exception as unknown[]).length).toBe(12);
-    await waitFor(() => expect(screen.getByTestId('release.exception')).toHaveAttribute('data-confirmed', 'false'));
-    expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'checks_red');
+    await waitFor(() => expect(screen.queryByTestId('release.exception')).toBeNull());
+    expect(screen.getByTestId('release.exception.open')).toHaveTextContent('Release anyway (12 checks open)');
   });
 
   it('lists the checks that hold the release alone, and links the number of all of them', async () => {
     const skipped = { name: 'platform / docs', state: 'skipped', run: 14 };
     const change = { ...failing, checks: [...failing.checks, skipped] };
-    const rows = () => screen.getAllByTestId('release.overview.check').map((row) => row.textContent);
+    const list = () => within(screen.getByTestId('release.overview.checks')).getAllByTestId('release.overview.check');
+    const rows = () => list().map((row) => row.textContent);
     await shown(change);
     expect(rows()).toEqual(RED.map((name) => `Failed${name}`));
     expect(screen.getByTestId('release.overview.checks')).toHaveAttribute('data-count', '2');
-    expect(screen.getByTestId('release.exception.open')).toHaveTextContent('(2)');
+    expect(warned()).toHaveLength(2);
     const all = screen.getByTestId('release.overview.checks.first.remainder');
     expect(all).toHaveTextContent('All checks of this commit: 4');
     expect(all).toHaveAttribute('href', expect.stringMatching(/\?part=checks$/));
@@ -1805,47 +1829,52 @@ describe('what the release brings and what locks the click', () => {
     cleanup();
     await shown({ ...change, exception: { reason: 'exception_not_admin', checks: [] } });
     expect(rows()).toEqual(RED.map((name) => `Failed${name}`));
-    expect(screen.queryByTestId('release.exception.open')).toBeNull();
+    expect(screen.queryByTestId('release.exception.warning')).toBeNull();
   });
 
   it('takes the confirmation away when a check the person saw running failed', async () => {
-    const running = [{ name: 'platform / unit', state: 'running', run: 12 }];
-    const open = ['platform / unit'];
-    const waits = { ...failing, checks: running, open, checks_state: 'running', lock: 'checks_running' };
-    const made = await shown(waits, PAGE);
+    const running = MANY.map((check, index) => (index === 0 ? { ...check, state: 'running' } : check));
+    const made = await shown({ ...many, checks: running, checks_state: 'running', lock: 'checks_running' }, PAGE);
     await confirmChecks();
     expect(screen.getByTestId('release.approve.give')).toBeEnabled();
-    made.hub.overview = () => releaseOverview({ ...failing, checks: [{ ...running[0], state: 'failed' }], open });
+    made.hub.overview = () => releaseOverview(many);
     fireEvent.click(screen.getByTestId('release.approve.reload'));
-    await waitFor(() => expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'checks_red'));
-    expect(screen.getByTestId('release.exception')).toHaveAttribute('data-confirmed', 'false');
+    await screen.findByTestId('release.exception.open');
+    expect(screen.queryByTestId('release.exception')).toBeNull();
+    expect(screen.queryByTestId('release.approve.give')).toBeNull();
   });
 
   it('takes the confirmation away with a further red check', async () => {
-    const made = await shown(failing, PAGE);
+    const made = await shown(many, PAGE);
     await confirmChecks();
     const further = { name: 'platform / further', state: 'failed', run: 14 };
-    made.hub.overview = () =>
-      releaseOverview({ ...failing, checks: [...failing.checks, further], open: [...RED, further.name] });
+    made.hub.overview = () => releaseOverview({ ...many, checks: [...MANY, further], open: [...NAMES, further.name] });
     fireEvent.click(screen.getByTestId('release.approve.reload'));
-    await waitFor(() => expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'checks_red'));
-    fireEvent.click(screen.getByTestId('release.exception.open'));
-    expect(await screen.findAllByTestId('release.overview.check')).toHaveLength(3);
+    fireEvent.click(await screen.findByTestId('release.exception.open'));
+    await waitFor(() => expect(screen.getAllByTestId('release.overview.check')).toHaveLength(13));
   });
 
-  it('names a missing and a running check with its state, and releases once they are confirmed', async () => {
+  it('names a missing and a running check with its state beside the button that releases anyway', async () => {
     const checks = [
       { name: 'platform / browser', state: 'missing', run: null },
       { name: 'platform / unit', state: 'running', run: 12 },
     ];
     const open = checks.map((check) => check.name);
     await shown({ ...failing, checks, open, checks_state: 'running', lock: 'checks_running' }, PAGE);
-    expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'checks_running');
-    fireEvent.click(screen.getByTestId('release.exception.open'));
-    const rows = await screen.findAllByTestId('release.overview.check');
-    expect(rows.map((row) => row.textContent)).toEqual(['Has not runplatform / browser', 'Runningplatform / unit']);
-    fireEvent.click(screen.getByTestId('release.exception.confirm'));
-    expect(await screen.findByTestId('release.approve.give')).toBeEnabled();
+    const states = ['Has not runplatform / browser', 'Runningplatform / unit'];
+    expect(warned().map((row) => row.textContent)).toEqual(states);
+    expect(screen.getByTestId('release.approve.give')).toBeEnabled();
+    cleanup();
+    // the owner's case: one check still runs
+    await shown({
+      ...failing,
+      checks: [checks[1]!],
+      open: [open[1]!],
+      checks_state: 'running',
+      lock: 'checks_running',
+    });
+    expect(screen.getByTestId('release.approve.open')).toHaveTextContent('Release anyway (1 check open)');
+    expect(screen.queryByTestId('release.locked')).toBeNull();
   });
 
   it('offers no exception where this person can give none, and says why', async () => {
@@ -1856,7 +1885,8 @@ describe('what the release brings and what locks the click', () => {
     ];
     for (const [reason, checks, words] of reasons) {
       await shown({ ...failing, exception: { reason, checks } });
-      expect(screen.queryByTestId('release.exception.open')).toBeNull();
+      expect(screen.queryByTestId('release.exception.warning')).toBeNull();
+      expect(screen.queryByTestId('release.approve.open')).toBeNull();
       expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', reason);
       expect(screen.getByTestId('release.approve.withheld')).toHaveTextContent(words);
       const required = screen.queryByTestId('release.exception.required');
@@ -1868,7 +1898,9 @@ describe('what the release brings and what locks the click', () => {
       cleanup();
       // its step shows the checks and why nobody can confirm them here
       await shown({ ...failing, exception: { reason, checks } }, PAGE);
-      expect(screen.queryByTestId('release.exception')).toBeNull();
+      expect(screen.queryByTestId('release.exception.warning')).toBeNull();
+      expect(screen.queryByTestId('release.approve.give')).toBeNull();
+      expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', reason);
       cleanup();
       const made = await setup();
       made.hub.overview = () => releaseOverview({ ...failing, exception: { reason, checks } });
@@ -1908,7 +1940,7 @@ describe('what the release brings and what locks the click', () => {
     expect(await screen.findByTestId('release.sign.checks.failed')).toHaveAttribute('data-code', 'unavailable');
   });
 
-  it('sends a kept approval again with the checks confirmed since', async () => {
+  it('sends a kept approval again with the open checks named since', async () => {
     const made = await shown({}, PAGE);
     const requestId = await requestIdOf(releaseText());
     const print = await fingerprint(skKeyBlob(b64uDecode(made.keys[0]!.point), RP));
@@ -1922,7 +1954,7 @@ describe('what the release brings and what locks the click', () => {
     await waitFor(() => expect(screen.getByTestId('release.approve.notice')).toHaveTextContent('still running'));
     made.hub.overview = () => releaseOverview(failing);
     fireEvent.click(screen.getByTestId('release.approve.reload'));
-    await confirmChecks();
+    await waitFor(() => expect(screen.getByTestId('release.approve.resend')).toHaveTextContent('Release anyway (2'));
     fireEvent.click(screen.getByTestId('release.approve.resend'));
     await waitFor(() => expect(bodies).toHaveLength(2));
     expect('exception' in bodies[0]!).toBe(false);
@@ -1946,5 +1978,253 @@ describe('what the release brings and what locks the click', () => {
     inApp(made.t, made.auth.credentials, null);
     await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'none'));
     expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'none');
+  });
+});
+
+describe("the person's own act (ADR-3726)", () => {
+  const right = { account_id: 42, role: 'admin', read_at: '2026-12-28T10:00:00.000Z', reason: null };
+  const own = (change: Record<string, unknown> = {}) => ({
+    act: 'merge',
+    refusal: null,
+    conditions: ['checks_unread', 'draft', 'failed: platform / unit'],
+    right,
+    node_id: 'PR_kwDOexample2274',
+    ...change,
+  });
+  const ROLLOUT = own({ act: 'rollout', conditions: ['merged_on_github'] });
+  const merged = (made: Made, state: string, reason: string | null = null) => ({
+    id: '0193002d-0000-7000-8000-0000000000c1',
+    repo: 'dfxswiss/agent',
+    number: 2274,
+    base: 'main',
+    head_sha: '2'.repeat(40),
+    actor_kind: 'user',
+    actor_id: made.t.me.id,
+    origin: 'release',
+    grant_id: null,
+    order_id: null,
+    policy_version: null,
+    idempotency_key: `release-${'a'.repeat(48)}`,
+    attempts: 0,
+    ended_at: '2026-12-19T10:00:00.000Z',
+    state,
+    reason,
+    created_at: '2026-12-19T10:00:00.000Z',
+    updated_at: '2026-12-19T10:00:00.000Z',
+  });
+
+  /** A proposed release whose overview holds `change`; `grant` false: the person has no merge grant of the platform. */
+  async function ready(change: Record<string, unknown>, { grant = true } = {}) {
+    const made = await setup();
+    await made.propose();
+    made.hub.overview = () => releaseOverview(change);
+    if (!grant)
+      made.t.client.on(`GET /v1/workgroups/${made.t.wg}/merge-grants`, () => ({
+        grants: [],
+        cut: false,
+        can_manage: false,
+      }));
+    const requestId = await requestIdOf(releaseText());
+    const print = await fingerprint(skKeyBlob(b64uDecode(made.keys[0]!.point), RP));
+    const bodies: Record<string, unknown>[] = [];
+    const taken = (merge: unknown = null, state = 'ordered') => ({
+      ...answer(requestId, [{ fingerprint: print, person_id: made.t.me.id }], state, merge),
+      own_act: true,
+    });
+    made.hub.approve = (body) => {
+      bodies.push(body);
+      return taken();
+    };
+    return { ...made, bodies, taken };
+  }
+  const give = () => screen.findByTestId('release.approve.give');
+  const place = (made: Made) => ({ org: made.t.org, wg: made.t.wg });
+
+  it('releases past every open condition with the one button, which the page lists first', async () => {
+    const made = await ready({ lock: 'checks_unread', own: own() });
+    const { device } = await withExecutor(made.t);
+    // the pull request leads to the page of the approval, where nothing was offered before
+    inApp(made.t, made.auth.credentials, null);
+    expect(await screen.findByTestId('release.approve.open')).toHaveTextContent('release anyway');
+    expect(screen.queryByTestId('release.locked')).toBeNull();
+    fireEvent.click(screen.getByTestId('release.approve.open'));
+    expect(await give()).toHaveTextContent('Release despite open conditions (3)');
+    const items = screen.getAllByTestId('release.own.conditions.item');
+    expect(items.map((item) => item.dataset.code)).toEqual(own().conditions);
+    expect(screen.getByTestId('release.own')).toHaveTextContent('Your own GitHub account merges this pull request');
+    expect(screen.queryByTestId('release.approve.withheld')).toBeNull();
+    // the account that writes is named, and the approval carries its number
+    const account = own().right.account_id;
+    expect(screen.getByTestId('acts.account')).toHaveAttribute('data-account', String(account));
+    fireEvent.click(await give());
+    await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'ordered'));
+    expect(made.auth.state.gestures).toBe(1);
+    const act = made.bodies[0]!.act as { passed_over: unknown; account_id: unknown; request: { header: unknown } };
+    expect(act.account_id).toBe(account);
+    expect(act.passed_over).toEqual(own().conditions);
+    expect(act.request.header).toMatchObject({ kind: 'github.person_act', device: device.id });
+    expect('exception' in made.bodies[0]! || 'review' in made.bodies[0]!).toBe(false);
+    expect(screen.getByTestId('release.approve.state')).toHaveTextContent('your GitHub account merges');
+    // nobody has to approve at GitHub: the person's own account merges
+    expect(screen.queryByTestId('release.approve.github')).toBeNull();
+  });
+
+  it('offers the act in place of the checks GitHub requires', async () => {
+    const checks = {
+      lock: 'github_requires_checks',
+      exception: { reason: 'github_requires_checks', checks: ['unit'] },
+    };
+    const made = await ready({ ...checks, own: own() });
+    inApp(made.t, made.auth.credentials, null);
+    expect(await screen.findByTestId('release.approve.open')).toHaveTextContent('release anyway');
+    expect(screen.queryByTestId('release.exception.required.item')).toBeNull();
+    expect(screen.queryByTestId('release.locked')).toBeNull();
+  });
+
+  it('opens to a person without a merge grant of the platform, also with nothing open', async () => {
+    const made = await ready({ own: own({ conditions: [] }) }, { grant: false });
+    await withExecutor(made.t);
+    inApp(made.t, made.auth.credentials, null, [], '/', [], [place(made)]);
+    fireEvent.click(await screen.findByTestId('release.approve.open'));
+    expect(await give()).toHaveTextContent('Release with your GitHub account');
+    expect(screen.queryByTestId('release.own.conditions')).toBeNull();
+    fireEvent.click(await give());
+    await waitFor(() => expect(made.bodies).toHaveLength(1));
+    expect(made.bodies[0]!.act).toMatchObject({ passed_over: [] });
+  });
+
+  it('stays closed to a person GitHub would refuse too, and says a failed read', async () => {
+    const made = await ready({ own: own({ refusal: 'right_missing' }) }, { grant: false });
+    inApp(made.t, made.auth.credentials, null, [], '/', [], [place(made)]);
+    const route = `GET /v1/workgroups/${made.t.wg}/release-overview`;
+    await waitFor(() => expect(made.t.client.of(route)).toHaveLength(1));
+    await act(async () => undefined);
+    expect(screen.queryByTestId('release.approve')).toBeNull();
+    cleanup();
+    made.hub.overview = () => {
+      throw new HubError('unavailable', 503);
+    };
+    onPage(made);
+    expect(await screen.findByTestId('release.sign.failed')).toHaveAttribute('data-code', 'unavailable');
+    made.hub.overview = () => releaseOverview({ own: own() });
+    fireEvent.click(screen.getByTestId('release.sign.retry'));
+    expect(await give()).toBeEnabled();
+  });
+
+  it.each(['right_unread', 'facts_missing'])('opens by itself once the hub has read it (%s)', async (refusal) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const made = await ready({ own: own({ refusal }) }, { grant: false });
+    onPage(made);
+    const route = `GET /v1/workgroups/${made.t.wg}/release-overview`;
+    await waitFor(() => expect(made.t.client.of(route)).toHaveLength(1));
+    made.hub.overview = () => {
+      throw new HubError('unavailable', 503);
+    };
+    await act(async () => vi.advanceTimersByTimeAsync(RIGHT_MS + 1));
+    expect(made.t.client.of(route)).toHaveLength(2);
+    made.hub.overview = () => releaseOverview({ own: own() });
+    await act(async () => vi.advanceTimersByTimeAsync(RIGHT_MS + 1));
+    expect(await give()).toBeEnabled();
+    expect(screen.getByTestId('release.own.draft')).toHaveTextContent('stays ready if GitHub then refuses');
+    vi.useRealTimers();
+  });
+
+  it('drops the right read after the page was left', async () => {
+    const made = await ready({ own: own() }, { grant: false });
+    const route = `GET /v1/workgroups/${made.t.wg}/release-overview`;
+    for (const end of ['answered', 'failed']) {
+      let settle: (() => void) | null = null;
+      made.t.client.on(
+        route,
+        () =>
+          new Promise((resolve, reject) => {
+            settle = () =>
+              end === 'answered'
+                ? resolve(limited(releaseOverview({ own: own() }), 1))
+                : reject(new HubError('unavailable', 503));
+          }),
+      );
+      const view = onPage(made);
+      await waitFor(() => expect(settle).not.toBeNull());
+      view.unmount();
+      await act(async () => settle!());
+      expect(screen.queryByTestId('release.approve.flow')).toBeNull();
+    }
+  });
+
+  it('keeps the platform way for a person with a grant while nothing is open', async () => {
+    const made = await ready({ own: own({ conditions: [] }) });
+    onPage(made);
+    expect(await give()).not.toHaveTextContent('GitHub account');
+    expect(screen.queryByTestId('release.own')).toBeNull();
+    fireEvent.click(await give());
+    await waitFor(() => expect(made.bodies).toHaveLength(1));
+    expect('act' in made.bodies[0]!).toBe(false);
+  });
+
+  it('waits for the central executor with the signed approval, and asks again when more is open', async () => {
+    const made = await ready({ lock: 'draft', own: own() });
+    onPage(made);
+    fireEvent.click(await give());
+    await waitFor(() =>
+      expect(screen.getByTestId('release.approve.notice')).toHaveAttribute('data-reason', 'no_device'),
+    );
+    expect(screen.getByTestId('release.approve.notice')).toHaveTextContent('central executor is not reachable');
+    expect(made.bodies).toHaveLength(0);
+    await withExecutor(made.t);
+    const more = [...own().conditions, 'release_reviews'];
+    made.hub.approve = () => {
+      made.hub.overview = () => releaseOverview({ lock: 'draft', own: own({ conditions: more }) });
+      throw new HubError('conflict', 409, { reason: 'conditions_changed', open_conditions: more });
+    };
+    fireEvent.click(screen.getByTestId('release.approve.resend'));
+    await waitFor(() => expect(screen.getByTestId('release.approve.notice')).toHaveTextContent('More is open'));
+    expect(made.auth.state.gestures).toBe(1);
+    await waitFor(() => expect(screen.getByTestId('release.approve.give')).toHaveTextContent('(4)'));
+  });
+
+  it('rolls out a release merged on GitHub: nothing is written there', async () => {
+    const made = await ready({ lock: 'not_open', own: ROLLOUT }, { grant: false });
+    made.pull({ state: 'merged' });
+    inApp(made.t, made.auth.credentials, null, [], '/', [], [place(made)]);
+    expect(await screen.findByTestId('release.approve.open')).toHaveTextContent('roll it out');
+    expect(screen.getByTestId('release.approve.warning')).toHaveTextContent('what was merged on GitHub');
+    fireEvent.click(screen.getByTestId('release.approve.open'));
+    expect(await give()).toHaveTextContent('Roll out the merged release');
+    expect(screen.getByTestId('release.own')).toHaveAttribute('data-act', 'rollout');
+    made.hub.approve = (body) => {
+      made.bodies.push(body);
+      return made.taken(merged(made, 'merged'));
+    };
+    fireEvent.click(await give());
+    await waitFor(() => expect(screen.getByTestId('release.approve.state')).toHaveTextContent('the target deploys it'));
+    const { account_id } = right;
+    expect(made.bodies[0]!.act).toEqual({ passed_over: ['merged_on_github'], request: null, account_id });
+    expect(made.t.client.of('GET /v1/me/devices')).toHaveLength(0);
+  });
+
+  it('rolls it out also after a merge of the hub that ended without merging', async () => {
+    const made = await ready({ lock: 'not_open', own: ROLLOUT });
+    made.pull({ state: 'merged' });
+    made.hub.approvals.push({ ...made.taken(merged(made, 'refused', 'not_open')), own_act: false });
+    onPage(made);
+    const again = await screen.findByTestId('release.approve.again');
+    expect(again).toHaveTextContent('Roll out the merged release');
+    made.hub.approve = (body) => {
+      made.bodies.push(body);
+      return made.taken(merged(made, 'merged'));
+    };
+    fireEvent.click(again);
+    await waitFor(() => expect(made.bodies).toHaveLength(1));
+    expect(made.bodies[0]!.act).toMatchObject({ request: null });
+  });
+
+  it('says why nothing came of the merge, and takes the approval again', async () => {
+    const made = await ready({ lock: 'draft', own: own() });
+    made.hub.approvals.push({ ...made.taken(merged(made, 'refused', 'act_refused')), reason: 'act_refused' });
+    onPage(made);
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+    expect(await screen.findByTestId('release.approve.again')).toHaveTextContent('despite open conditions (3)');
+    expect(screen.getByTestId('release.approve.count')).toHaveTextContent('GitHub refused it.');
   });
 });

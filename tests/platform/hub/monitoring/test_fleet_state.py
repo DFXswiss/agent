@@ -152,6 +152,21 @@ def test_the_counts_of_the_states_add_up_to_the_devices() -> None:
     assert fleet_state.counts_of([]) == {ONLINE: 0, PAUSED: 0, RESTRICTED: 0, OFFLINE: 0}
 
 
+def test_the_usable_devices_are_the_online_ones_and_those_only_short_of_room() -> None:
+    """FLEET-FREE-CAPACITY: `summary.usable` counts the devices that take new work: online without a reason, or with
+    `capacity_low` as the only one. Any other reason, alone or beside it, takes a device out of the count."""
+    devices = []
+    for flags in COMBINATIONS:
+        codes = {code for code, on in zip(REASONS, flags, strict=True) if on}
+        devices.append(row(codes))
+        assert fleet_state.usable(fleet_state.status_of(row(codes))) is (codes <= {CAPACITY_LOW}), codes
+    # a row with its stored status and one judged from its fields: the same count
+    for device in devices[::2]:
+        device["status"] = fleet_state.status_of(device)
+    assert fleet_state.usable_of(devices) == 2
+    assert fleet_state.usable_of([]) == 0
+
+
 def test_the_devices_low_on_capacity_are_counted_whatever_their_state() -> None:
     """FLEET-SUMMARY-TOTALS: `summary.capacity_low` is no count of `restricted`: a paused or offline device low on
     capacity counts, a device restricted for another reason does not."""

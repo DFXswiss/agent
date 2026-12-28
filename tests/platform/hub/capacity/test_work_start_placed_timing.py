@@ -62,6 +62,7 @@ import pytest
 
 from agent_hub.audit import readwait
 from agent_hub.capacity import starts
+from agent_hub.device.runner_version import KEPT_DISK_VERSION
 from agent_hub.features import WORK_VM_ANYWHERE, WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.http import timing
 from agent_hub.runplace.stream import CALLS
@@ -96,7 +97,7 @@ PLACEMENT_HELD = ", placement lock held"
 UNOFFERED_CPUS = 16
 """A size the class `M5` offers and the caller's `M6` does not."""
 _ANNOUNCED = (
-    "UPDATE hub.device SET kind = 'platform', owner_org = NULL, vm_class = 'M6',"
+    f"UPDATE hub.device SET kind = 'platform', owner_org = NULL, vm_class = 'M6', runner_version = {KEPT_DISK_VERSION},"
     " features = array_append(array_remove(features, 'work.placed'), 'work.placed'),"
     " capacity = capacity || jsonb_build_object('workvm_disk_room_mib',"
     " CASE WHEN id = %(caller)s THEN 8192 ELSE 1048576 END, 'workvm_disk_pool_mib', 0, 'workvm_disk_max_mib', 192512)"

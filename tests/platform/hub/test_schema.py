@@ -149,6 +149,9 @@ NOT_PULL_REQUEST_NAMES = frozenset(
         # whose pull requests a rule of `hub.core_merge_rule` holds for, `all` or `admins`: an organization's setting
         # that names no pull request (ADR-1153, amendment of 2026-12-26, migration 20261227090552_core_merge_rule)
         "pulls",
+        # the index of the acts of a person on GitHub by their pull request, always of a listed core repository, whose
+        # pull requests the hub keeps in the clear (ADR-1137, ADR-3726, migration 20261228123000_person_acts)
+        "person_act_pull",
     }
 )
 """The exact names that hold no pull-request data in the sense of ADR-072 section 8, each with its reason."""
@@ -288,6 +291,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("credential_ends_transfer_items",),
             # #3290, migration 20261227164500_credit_account_refilled: when a change by hand filled up used up credit
             ("credit_account_refilled",),
+            # how many people a deploy target asks (KONZEPT E-101, migration 20261228124942_deploy_target_ask_total)
+            ("deploy_target_ask_total",),
             ("device_presence_kept",),
             # a write of the previous hub code keeps a login request's binding (Review 2 of #2401, migration
             # 20261224012514_request_binding_kept)
@@ -514,6 +519,8 @@ def test_closed_value_lists(owner: psycopg.Connection[Any], table: str, column: 
     tied = {"closed", "completed"} if table == "task" else set()
     if (table, column) == ("pull_record", "carried_proof"):
         tied = {"carried_review"}
+    if (table, column) == ("person_act", "role"):  # only a rollout has no account and no role (ADR-3726)
+        tied = {"rollout"}
     assert set(listed) - set(values) <= {"session.state"} | tied
 
 
@@ -739,6 +746,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "merge_obligation_open",  # migration 20261226171500_merge_obligation_open
         "pr_link_auto_merge_pull",  # migration 20261222193551_pr_link_auto_merge_pull
         "topic_type_list_version",  # migration 20261223132236_topic_type_list_version
+        "deploy_target_ask_total",  # migration 20261228124942_deploy_target_ask_total
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

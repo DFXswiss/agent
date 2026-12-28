@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-26), on the owner's order of 2026-12-26 that the pull requests of a second GitHub organization also run through the platform.
 Extends [ADR-1759](1759-one-github-app-for-dfx-agent.md) sections 1 to 3 and 6 and [ADR-1778](1778-github-access-is-the-organizations-decision.md) section 1.1, which know exactly one installation per organization.
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): a repository of a further installation is new like any other: it gets a record and is reachable by admins only until one of them assigns it; the organization's list (point 5) alone opens it to no workgroup.
 
 - [KONZEPT](../KONZEPT.md): [E-29](../KONZEPT.md#e-29), [E-64](../KONZEPT.md#e-64), [E-87](../KONZEPT.md#e-87), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no

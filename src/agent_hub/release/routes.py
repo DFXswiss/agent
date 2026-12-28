@@ -36,6 +36,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.modes.choice import session_agent
 from agent_hub.orgs import rights
+from agent_hub.personacts.release import Given
 from agent_hub.release import approvals, canary, exception, gate, overview, parts, review_page, update
 from agent_hub.release.models import ApprovalBody, UpdateReport
 from agent_hub.stream.publish import hint
@@ -124,6 +125,7 @@ def _approve(context: HubContext, principal: Principal, wg: UUID, body: Approval
         signature=body.signature,
         exception=None if body.exception is None else exception.confirmed((c.name, c.state) for c in body.exception),
         review=body.review,
+        act=None if body.act is None else Given(tuple(body.act.passed_over), body.act.request, body.act.account_id),
     )
     with context.pool.connection() as connection:
         with connection.transaction():

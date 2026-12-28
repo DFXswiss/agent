@@ -1,6 +1,7 @@
 """The known violations of the volume test stay honest by rule (`tests/platform/hub/volume/test_hub_calls_at_volume.py`,
-module docstring "The verdict"; ADR-1191 section 7): a listed call decides no verdict of that test, so every row of its
-`KNOWN_OVER` must stand for a known violation, not merely name one.
+module docstring "The report"; ADR-1191 section 7): that test fails for no time over the bound (ADR-3753) and reports
+a listed call as a known violation, so every row of its `KNOWN_OVER` must stand for a known violation, not merely name
+one.
 
 - Its entry is the call's row of `CALLS` and a violation entry `Vn.md` of the inventory
   (`docs/platform/hub-call-inventory/`, read by `tests/platform/hub_call_inventory.py`), and the route file of that

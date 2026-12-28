@@ -66,6 +66,8 @@ const MIGRATED = {
   set_by: null,
   set_at: null,
 };
+/** What a hub says that chooses the program of a task without a combination among the first and the second one. */
+const CHOOSES = { agent_program_choice: true };
 const OWNER = 'owner_decision_open';
 const ROWS = [row(CLAUDE), row(DFX), row(CODEX), row(AGY)];
 /** A model of a relayed family as the hub lists it (`org-models.response.json`, ADR-1027): a model of the hub's table
@@ -376,7 +378,7 @@ describe('the field "Agent" of a new task', () => {
   it("starts on the creator's current access for the migrated default and then names no combination", async () => {
     let posts = 0;
     const { t } = await composer({
-      workgroup: () => ({ devices: [{}], agent_default: MIGRATED, agent_combinations: ROWS }),
+      workgroup: () => ({ ...CHOOSES, devices: [{}], agent_default: MIGRATED, agent_combinations: ROWS }),
       answer: (world, body) => {
         posts += 1;
         if (posts === 1) throw new HubError('unavailable', 503);
@@ -408,7 +410,7 @@ describe('the field "Agent" of a new task', () => {
     'sends the model %s with the current access and no combination: it decides the program',
     async (model) => {
       const { t } = await composer({
-        workgroup: () => ({ devices: [{}], agent_default: MIGRATED, agent_combinations: ROWS }),
+        workgroup: () => ({ ...CHOOSES, devices: [{}], agent_default: MIGRATED, agent_combinations: ROWS }),
       });
       await screen.findByTestId('composer.agent');
       fireEvent.change(screen.getByTestId('composer.model'), { target: { value: model } });
@@ -418,17 +420,20 @@ describe('the field "Agent" of a new task', () => {
     },
   );
 
-  it("offers the first program's models alone under the migrated default of an older hub", async () => {
-    await composer({
-      workgroup: () => ({
-        devices: [{}],
-        agent_default: { ...MIGRATED, agent_program: 'claude-code' },
-        agent_combinations: ROWS,
-      }),
-    });
-    await screen.findByTestId('composer.agent');
-    expect(texts(screen.getByTestId('composer.model')).join()).not.toContain('gpt-5.2-codex');
-  });
+  it.each(['claude-code', 'auto'])(
+    "offers the first program's models alone under the migrated default %s of a hub that does not say it chooses",
+    async (program) => {
+      await composer({
+        workgroup: () => ({
+          devices: [{}],
+          agent_default: { ...MIGRATED, agent_program: program },
+          agent_combinations: ROWS,
+        }),
+      });
+      await screen.findByTestId('composer.agent');
+      expect(texts(screen.getByTestId('composer.model')).join()).not.toContain('gpt-5.2-codex');
+    },
+  );
 
   it('shows the refusal owner_decision_open of the hub with its text', async () => {
     const { t } = await composer({

@@ -15,6 +15,8 @@ Forbidden are a heavy run before green light checks, a light check before a Revi
 hand that goes around the order: `gh workflow run`, `test.run`, `github.workflow_dispatch`, a comment such as
 `/agent-ci run`, or the label `ci`.
 A person's order to start a run means its place in this order, not an earlier one.
+What a person starts or merges on the pull request's page through their own GitHub account is their own act: it holds
+for that act alone and is no order to you to leave this order.
 
 - The whole way is: Review 1, light checks fully green, heavy runs, their rows, the check of the rows.
   No light check asks for the row of a heavy run, so there is no exception to "fully green".

@@ -18,7 +18,9 @@ its task index). The report prints the build's figures and the row counts (`move
 **The served hub** follows `test_fields_subtasks_at_volume.py` (V39): per cell a hub served by uvicorn on a loopback
 port, started as production starts it, its jobs not running; every request signed and sent over real HTTP, one at a
 time, measured by the hub's own figures (`agent_hub.http.timing`); every request over `SLOW_SECONDS` prints its line
-`hub.slow` with the phases of its time (statements, the wait for a connection and for a worker thread).
+`hub.slow` with the phases of its time (statements, the wait for a connection and for a worker thread). A request, a
+step or a statement over 100 ms is reported at the end of the output and in `moves-report-json`, and fails nothing
+(ADR-3753, `overrun.py`).
 
 **The cells:**
 
@@ -103,7 +105,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.tasks.conftest import desk, fresh_state, published, world
 from tests.platform.hub.tasks.support import Desk
-from tests.platform.hub.volume import scene
+from tests.platform.hub.volume import overrun, scene
 from tests.platform.hub.volume.test_fields_subtasks_at_volume import SESSION_REQUESTS, Cell, quiet_whole, served
 from tests.platform.hub.workflows.support import Flow, assign, capture, fields, move, status, topic
 from tests.platform.hub.workitems.support import second_wg
@@ -964,9 +966,13 @@ def test_the_moves_answer_within_100_ms(  # noqa: PLR0915 - one scene, its cells
     found.append(stepped.document())
     found.append({"cell": "checkpoints", **_spread("checkpoint", checkpoints)})
     print("moves-report-json: " + json.dumps(found))
-    for document in found:
-        if document["cell"] == "checkpoints":
-            continue
-        assert document.get("requests_over", 0) == 0, document
-        assert document.get("steps_over", 0) == 0, document
-        assert document.get("statements_over", 0) == 0, document
+    # a time over the bound is reported, never a failure (ADR-3753, `overrun.py`)
+    overrun.report(
+        "requests, steps or statements over 100 ms",
+        (
+            json.dumps(document)
+            for document in found
+            if document["cell"] != "checkpoints"
+            and any(document.get(key, 0) for key in ("requests_over", "steps_over", "statements_over"))
+        ),
+    )

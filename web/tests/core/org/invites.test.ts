@@ -261,8 +261,8 @@ describe('open invitations and revocation', () => {
     const older = await openInvites(w.context, w.org, 'user', 'older');
     expect(older.rows.map((r) => r.invite_id)).toEqual([first.inviteId]);
     expect(w.client.of(`GET /v1/orgs/${w.org}/invites`).map((call) => call.target)).toEqual([
-      `/v1/orgs/${w.org}/invites?limit=100`,
-      `/v1/orgs/${w.org}/invites?before=older&limit=100`,
+      `/v1/orgs/${w.org}/invites?kind=user&state=open&limit=100`,
+      `/v1/orgs/${w.org}/invites?kind=user&state=open&before=older&limit=100`,
     ]);
     w.client.on(`GET /v1/orgs/${w.org}/invites`, () => ({ invites: [row(first.inviteId)], truncated: true }));
     expect(await openInvites(w.context, w.org, 'user')).toMatchObject({ nextBefore: null, truncated: true });

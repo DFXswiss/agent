@@ -1,8 +1,7 @@
 // The login of a subscription no list holds (ADR-1892 section 6e): the notification of its owner names it by its record
-// ID, and `unlistedLogin` finds how it logs in - an own further one by link and code, from its own mailbox or, of the
-// second provider, on a device of the user, the own subscription of either provider on "Model access", an organization's
-// of both providers on a device of its key - and finds nothing for an ID that is gone. Every address and token is
-// invented.
+// ID, and `unlistedLogin` finds how it logs in - a further one of either provider by link and code or from its own
+// mailbox, an organization's on a device of its key, the own subscription of either provider on "Model access" - and
+// finds nothing for an ID that is gone. Every address and token is invented.
 import { describe, expect, it } from 'vitest';
 import { Secret } from '../../../src/core/crypto/secret';
 import { HubError } from '../../../src/core/net/signedFetch';
@@ -24,25 +23,33 @@ describe('the login of a subscription no list holds', () => {
   it('is the one of its record: by link and code, or from its own mailbox', async () => {
     const { t, hub } = await world();
     await hub.add(A, nameless({ name: 'Former' }));
-    const input = { subscriptionId: A, mode: 'manual' };
+    const input = { program: 'claude', subscriptionId: A, mode: 'manual' };
     expect(await unlistedLogin(t.context, A)).toEqual({ kind: 'link', name: 'Former', input });
     await hub.add(A, nameless({ mailbox: MAILBOX }));
     expect(await unlistedLogin(t.context, A)).toEqual({
       kind: 'link',
       name: null,
-      input: { subscriptionId: A, mode: 'automatic', ownMailbox: true },
+      input: { program: 'claude', subscriptionId: A, mode: 'automatic', ownMailbox: true },
     });
     // one that does not open here is logged in all the same: the login needs its ID only
     await hub.add(A, nameless({ name: 'Shut' }), { key: Secret.random() });
     expect(await unlistedLogin(t.context, A)).toEqual({ kind: 'link', name: null, input });
   });
 
-  it('is by its ID on a device of the user for a further one of the second provider', async () => {
+  it('is the same for a further one of the second provider', async () => {
     const { t, hub } = await world();
-    await hub.add(P2, programBody({ name: 'Former' }), { kind: 'openai_subscription' });
-    expect(await unlistedLogin(t.context, P2)).toEqual({ kind: 'device', name: 'Former', subscriptionId: P2 });
-    await hub.add(P2, programBody(), { kind: 'openai_subscription', key: Secret.random() });
-    expect(await unlistedLogin(t.context, P2)).toEqual({ kind: 'device', name: null, subscriptionId: P2 });
+    const kind = 'openai_subscription';
+    const input = { program: 'openai', subscriptionId: P2, mode: 'manual' };
+    await hub.add(P2, programBody({ name: 'Former' }), { kind });
+    expect(await unlistedLogin(t.context, P2)).toEqual({ kind: 'link', name: 'Former', input });
+    await hub.add(P2, programBody({ mailbox: MAILBOX }), { kind });
+    expect(await unlistedLogin(t.context, P2)).toEqual({
+      kind: 'link',
+      name: null,
+      input: { ...input, mode: 'automatic', ownMailbox: true },
+    });
+    await hub.add(P2, programBody(), { kind, key: Secret.random() });
+    expect(await unlistedLogin(t.context, P2)).toEqual({ kind: 'link', name: null, input });
   });
 
   it('is on "Model access" for the own subscription of either provider', async () => {
@@ -73,13 +80,22 @@ describe('the login of a subscription no list holds', () => {
       kind: 'link',
       name: 'Tessa',
       org,
-      input: { subscriptionId: A, mode: 'manual' },
+      input: { program: 'claude', subscriptionId: A, mode: 'manual' },
     });
     // the plain login is the primary one's; a further one is named by its ID, and so is one that does not open here
-    expect(await unlistedLogin(w.t.context, P1)).toEqual({ kind: 'device', name: null, org });
-    expect(await unlistedLogin(w.t.context, P2)).toEqual({ kind: 'device', name: 'Second', org, subscriptionId: P2 });
+    const second = (id: string, name: string | null, plain = {}) => ({
+      kind: 'link',
+      name,
+      org,
+      input: { program: 'openai', subscriptionId: id, mode: 'manual', ...plain },
+    });
+    expect(await unlistedLogin(w.t.context, P1)).toEqual(second(P1, null, { plain: true }));
+    expect(await unlistedLogin(w.t.context, P2)).toEqual(second(P2, 'Second'));
+    // with an own mailbox the primary one is named by its ID too, so no device loses the mailbox
+    await w.put(P1, programBody({ mailbox: MAILBOX }), { program: true, primary: true });
+    expect(await unlistedLogin(w.t.context, P1)).toEqual(second(P1, null, { mode: 'automatic', ownMailbox: true }));
     await w.put(P1, programBody(), { program: true, primary: true, key: Secret.random() });
-    expect(await unlistedLogin(w.t.context, P1)).toEqual({ kind: 'device', name: null, org, subscriptionId: P1 });
+    expect(await unlistedLogin(w.t.context, P1)).toEqual(second(P1, null));
   });
 
   it('is not guessed when the hub does not answer', async () => {

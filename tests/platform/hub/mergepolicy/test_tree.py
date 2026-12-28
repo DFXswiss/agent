@@ -25,6 +25,7 @@ from agent_hub.evaluation import decide
 from agent_hub.mergepolicy import assess, constraints, tree
 from agent_hub.merging.policy import REVIEW_PENDING
 from agent_hub.merging.requests import REASON_TEXTS
+from agent_hub.personacts.outcomes import REFUSALS
 from agent_hub.release import exception, merge_word, review
 from tests.platform.hub.mergepolicy.corpus import HEAD, NOW
 
@@ -198,8 +199,8 @@ def test_what_holds_a_merge_beside_the_rules_opens_its_entry(code: str, changes:
 
 
 @pytest.mark.parametrize("stage", [tree.STAGING, tree.MAIN])
-@pytest.mark.parametrize("reason", sorted(review.FAILURES | {review.UNANSWERED}))
-def test_a_release_whose_github_approval_failed_opens_its_last_attempt(stage: str, reason: str) -> None:
+@pytest.mark.parametrize("reason", sorted(review.FAILURES | REFUSALS | {review.UNANSWERED}))
+def test_a_release_whose_approval_or_own_merge_failed_at_github_opens_its_last_attempt(stage: str, reason: str) -> None:
     found = answer(source(stage, attempt=tree.Attempt(HEAD, "release", "refused", reason, NOW)))
     assert_shape(found)
     assert {node["state"] for node in path_of(found, tree.PLACES[reason])} == {tree.OPEN}
@@ -552,6 +553,26 @@ def test_a_test_run_the_change_ignores_and_may_not_is_an_open_check_with_its_rea
         "hub/new": (tree.OPEN, "check_failed"),
     }
     assert checks["hub/pulls"]["link"] == {"kind": "files"}
+    assert checks["lint"]["state"] == tree.MET
+
+
+def test_a_control_check_the_hub_judged_is_an_open_check_with_its_reason() -> None:
+    """ADR-3826: no run of GitHub is behind the judged database change notice; its reason names what the text lacks."""
+    notice = (("Database change notice", "notice_missing"), ("Another notice", "a later reason"))
+    found = answer(
+        source(
+            rules=rules_of(tree.FEATURE, checks=("fail", "failure")),
+            checks=(check("lint"),),
+            details=tree.Details(notice=notice),
+        )
+    )
+    assert_shape(found)
+    checks = named(found)
+    assert {name: (checks[name]["state"], checks[name]["found"]["code"]) for name, _reason in notice} == {
+        "Database change notice": (tree.OPEN, "notice_missing"),
+        "Another notice": (tree.OPEN, "check_failed"),
+    }
+    assert checks["Database change notice"]["link"] == {"kind": "pull"}
     assert checks["lint"]["state"] == tree.MET
 
 

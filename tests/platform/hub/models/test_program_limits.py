@@ -17,9 +17,12 @@ import pytest
 from agent_hub.agents import combinations, programs
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device.features import AGENT_CODEX, MODEL_ACCESS_ORDER, TASK_MODEL
 from agent_hub.models import access, limits, moves, pending
 from agent_hub.models.access import SHARED, Order
 from agent_hub.scheduler import settings
+from agent_hub.scheduler.reschedule import reschedule
+from agent_hub.sessions import recovery
 from tests.platform.hub.models import programs as kinds
 from tests.platform.hub.models.pending_support import left
 from tests.platform.hub.models.support import Keys
@@ -120,6 +123,18 @@ def _renewed_rows(keys: Keys, session: str) -> int:
         moves.RENEWED,
     )
     return int(count)
+
+
+def _model_unavailable(keys: Keys, session: str) -> list[tuple[Any, ...]]:
+    """`(to_access, until, cause)` of the audit rows `session.model_switched` of a session that waits for its model
+    (`moves.MODEL_UNAVAILABLE`), in order."""
+    return keys.rows(
+        "SELECT detail->>'to_access', detail->>'until', detail->>'cause' FROM hub.audit WHERE action = %s"
+        " AND session_id = %s AND detail->>'cause' = %s ORDER BY seq",
+        moves.ACTION,
+        session,
+        moves.MODEL_UNAVAILABLE,
+    )
 
 
 def _decisions(keys: Keys, session: str) -> int:
@@ -390,6 +405,211 @@ def test_a_refused_model_is_judged_by_the_model_the_device_runs(
     waits = _decide(keys, session, now, again=True)
     assert waits is not None
     assert (waits.kind, waits.source, waits.key, waits.wait_until) == (order.kind, order.source, order.key, until)
+
+
+PINS = {kinds.FIRST.kind: ("claude-code", "claude"), kinds.SECOND.kind: ("codex-app-server", "openai")}
+"""The agent program and family a task of each program's subscription is pinned to."""
+
+
+def _access(keys: Keys, program: kinds.Program, of: str) -> tuple[str, Order]:
+    """The one access a session of `program` gets at its start: the writer's own subscription or one of the
+    organization; its limit key and the order that names it."""
+    if of == "own":
+        program.own(keys)
+        return program.key(keys.bill.scene.writer.id), Order("subscription", "own")
+    record = program.shared(keys, 20, 0)
+    return record, Order("subscription", SHARED, record)
+
+
+def _started(keys: Keys, program: kinds.Program) -> tuple[str, str]:
+    """A task of the writer pinned to `program`'s subscription, created through the browser API with its first prompt,
+    and its main session, which the scheduler's worker placed on the scene's device right after the answer; that
+    placement decided its access (`agent_hub.sessions.lifecycle.place`). The device's runner carries the access orders
+    out, runs both programs and the model a person chose for a task; the other scene device is offline."""
+    desk = keys.bill.meter.desk
+    keys.execute(
+        "UPDATE hub.device SET features = features || ARRAY(SELECT f FROM unnest(%s::text[]) f"
+        " WHERE NOT f = ANY(features)) WHERE id = %s",
+        [MODEL_ACCESS_ORDER, AGENT_CODEX, TASK_MODEL],
+        keys.device.id,
+    )
+    desk.offline(keys.issuer)
+    desk.online(keys.device)
+    agent, family = PINS[program.kind]
+    task, session = desk.started(
+        program={"agent_program": agent, "provider_family": family, "access_kind": "subscription"}
+    )
+    return str(task), str(session)
+
+
+def _attempt(keys: Keys, failed: str) -> str:
+    """The hub's next attempt of the task of `failed` after its start failed, as the runner's report leaves it: the
+    outbox applies `failed` with `agent_start_failed` (`agent_hub.sessions.transitions`), which plans and creates the
+    attempt of the same task with its prompt (`agent_hub.sessions.recovery.planned`, `recovery.start`); the attempt
+    waits unplaced for its backoff, and then the scheduler places it (`agent_hub.scheduler.reschedule`), whose
+    placement decides its access (`agent_hub.sessions.lifecycle.place`)."""
+    desk = keys.bill.meter.desk
+    desk.walk(failed, "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", device=keys.device)
+    desk.transition(failed, "failed", "agent_start_failed", device=keys.device)
+    [(attempt, number, device)] = keys.rows(
+        "SELECT id::text, recovery_attempt, device_id FROM hub.session WHERE recovery_of = %s", failed
+    )
+    assert device is None
+    _wait(keys, recovery.BACKOFF_SECONDS[number - 1] + 1)
+    desk.online(keys.device)
+    reschedule(keys.hub.app.state.hub, [UUID(desk.wg)])
+    assert keys.rows("SELECT device_id::text FROM hub.session WHERE id = %s", attempt) == [(keys.device.id,)]
+    return str(attempt)
+
+
+def _task_switches(keys: Keys, task: str) -> list[tuple[Any, ...]]:
+    """`(session, to_access, cause)` of every audit row `session.model_switched` of a task, in order."""
+    return keys.rows(
+        "SELECT session_id::text, detail->>'to_access', detail->>'cause' FROM hub.audit WHERE action = %s"
+        " AND task_id = %s ORDER BY seq",
+        moves.ACTION,
+        task,
+    )
+
+
+@pytest.mark.parametrize("of", ["own", "organization"])
+def test_a_model_refused_at_the_start_of_a_second_program_session_is_judged_within_the_grace(
+    keys: Keys, of: str
+) -> None:
+    """Review 1 of #3768: within `limits.GRACE` of a session's first order every observation but a `401`/`403` was
+    graced, so a model the provider refused at the session's start - exactly the failed start of the second program on
+    a subscription - made no `refused_model` limit, the task showed no wait, and the next attempt ran the same model
+    again. A session that ran on no other access before is judged at once for its model as for its credential
+    (`limits.FIRST_PLACEMENT_FACTS`): the limit holds for the model it ran, the session waits for its end, and the hub's
+    next attempt after the failed start (`agent_hub.sessions.recovery`) is not ordered to run that model on that access
+    but waits as well."""
+    if of == "own":
+        _record(keys, "subscription")
+        key, order = _keys(keys)[1], Order("subscription", "own")
+    else:
+        key = kinds.SECOND.shared(keys)
+        order = Order("subscription", SHARED, key)
+    _wait(keys, 120)  # the records were written long before: no renewal race
+    task, session = _started(keys, kinds.SECOND)
+    assert _current(keys, session)[1:4] == (order.kind, order.source, order.key)
+    [entry] = [item for item in keys.state(keys.device)["sessions"] if item["session_id"] == session]
+    ran = entry["program"]["model_id"]
+    assert ran == DEFAULT
+    _wait(keys, 5)  # well within the grace of the first order
+    assert _observe(keys, session, "model_not_in_plan", model=ran) == ("ok", None)
+    until = _now(keys) + limits.REFUSED_MODEL_TIME
+    assert _effects(keys, session) == ["refused_model"]
+    assert _held(keys, key) == [("refused_model", until, None)]
+    # the hub decided again for the session at once (`outbox._again`): it waits for the end of the refusal
+    assert _current(keys, session)[4]["until"] == format_time(until)
+    # and the task shows why, the same for the owner's own subscription as for the organization's, and the same as for
+    # the first program (amendment of 2026-12-28): the model is refused - not a used-up subscription with a release
+    label = "subscription" if of == "own" else access.OPERATOR
+    assert _current(keys, session)[5]["former"] == {"access": label, "why": "model", "until": None}
+    assert _model_unavailable(keys, session) == [(label, None, "model_unavailable")]
+    waits = _decide(keys, session, _now(keys), again=True)
+    assert waits is not None
+    assert (waits.kind, waits.source, waits.key, waits.wait_until) == (order.kind, order.source, order.key, until)
+    # the hub's attempt after the failed start runs the same model of the same task: it waits too, never runs it there
+    attempt = _attempt(keys, session)
+    retried = _decide(keys, attempt, _now(keys), again=True)
+    assert retried is not None
+    assert (retried.kind, retried.source, retried.key, retried.wait_until) == (
+        order.kind,
+        order.source,
+        order.key,
+        until,
+    )
+    # the task named the refusal with the failed session's wait already: the attempt's wait adds no second line
+    assert _task_switches(keys, task) == [(session, label, "model_unavailable")]
+    # a session that moved from another access keeps the grace for a refusal of its model (`Observed.before`)
+    with keys.hub.pool.connection() as connection:
+        seen = limits.Observed(
+            UUID(attempt),
+            1,
+            UUID(keys.org),
+            UUID(keys.device.id),
+            key,
+            limits.MODEL_NOT_IN_PLAN,
+            ran,
+            _now(keys),
+            _now(keys) - timedelta(seconds=5),
+        )
+        assert limits._judge(seen, connection) == (limits.GRACED, None)
+        first = dataclasses.replace(seen, before=False)
+        assert limits._judge(first, connection) == (limits.REFUSED_MODEL, _now(keys) + limits.REFUSED_MODEL_TIME)
+
+
+@kinds.both
+@pytest.mark.parametrize("of", ["own", "organization"])
+def test_a_start_that_failed_before_its_model_was_refused_shows_the_refusal_on_the_next_attempt(
+    keys: Keys, program: kinds.Program, of: str
+) -> None:
+    """Review 2 of #3784: the runner reported the failed start before the relay's refusal of the session's model reached
+    the hub. The refusal made its `refused_model` limit, but the failed session was no longer live, so the decision
+    made again for the sessions on that access left it out (`limits.sessions_on`); the hub's attempt after the failed
+    start then waited on the refused access as its first order, which has no former order to carry the reason, and the
+    task showed neither the reason nor the event `model_unavailable`. The placement of the attempt now writes that
+    event of its first wait on an access refusing its model (`access._first_wait`), the same for both agent programs and
+    for the owner's own subscription as for the organization's, and the task's read serves it; a further attempt that
+    waits for the same refusal writes no second one."""
+    key, order = _access(keys, program, of)
+    if program.family is None:
+        _settings(keys, "subscription")  # the first program's session waits for a subscription
+    _wait(keys, 120)  # the records were written long before: no renewal race
+    task, session = _started(keys, program)
+    assert _current(keys, session)[1:4] == (order.kind, order.source, order.key)
+    if program.family is None:
+        # the first program's sessions of the task run the model a person chose for it (`access.DECIDED_MODEL`): the
+        # attempt, bound to nothing, runs it as well
+        _task(keys, session, model_id=program.model, model_by_role=False)
+        ran = program.model
+    else:
+        [entry] = [item for item in keys.state(keys.device)["sessions"] if item["session_id"] == session]
+        ran = entry["program"]["model_id"]
+    # the start fails, and the hub creates its next attempt, waiting for its backoff, before the refusal arrives
+    desk = keys.bill.meter.desk
+    desk.walk(session, "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", device=keys.device)
+    desk.transition(session, "failed", "agent_start_failed", device=keys.device)
+    _wait(keys, 1)
+    assert _observe(keys, session, "model_not_in_plan", model=ran) == ("ok", None)
+    until = _now(keys) + limits.REFUSED_MODEL_TIME
+    assert _held(keys, key) == [("refused_model", until, None)]
+    # the failed session is decided no more: it names nothing on the task
+    assert _model_unavailable(keys, session) == []
+    assert _task_switches(keys, task) == []
+    # the attempt the failure created is placed after its backoff and waits on the refused access for the end of the
+    # refusal, its first order
+    [(created,)] = keys.rows("SELECT id::text FROM hub.session WHERE recovery_of = %s", session)
+    _wait(keys, recovery.BACKOFF_SECONDS[0] + 1)
+    desk.online(keys.device)
+    reschedule(keys.hub.app.state.hub, [UUID(desk.wg)])
+    attempt = str(created)
+    assert keys.rows("SELECT device_id::text FROM hub.session WHERE id = %s", attempt) == [(keys.device.id,)]
+    current = _current(keys, attempt)
+    assert current[1:4] == (order.kind, order.source, order.key)
+    assert current[4]["until"] == format_time(until)
+    assert current[5] == {"trigger": "start", "reason": None}
+    # the task names the refused model as for a session that ran on the access (`moves.stayed`), once
+    label = "subscription" if of == "own" else access.OPERATOR
+    assert _model_unavailable(keys, attempt) == [(label, None, "model_unavailable")]
+    assert _task_switches(keys, task) == [(attempt, label, "model_unavailable")]
+    response = keys.bill.scene.writer.browser.get(f"/v1/tasks/{task}")
+    assert response.status_code == 200, response.text
+    shown = response.json()["model_switch"]
+    assert (shown["session_id"], shown["from_access"], shown["to_access"], shown["cause"], shown["until"]) == (
+        attempt,
+        label,
+        label,
+        "model_unavailable",
+        None,
+    )
+    # the attempt fails to start as well while the refusal holds: the next attempt waits for the same refusal, and the
+    # task's line stays the one it has
+    following = _attempt(keys, attempt)
+    assert _current(keys, following)[4]["until"] == format_time(until)
+    assert _model_unavailable(keys, following) == []
+    assert _task_switches(keys, task) == [(attempt, label, "model_unavailable")]
 
 
 def test_the_second_programs_own_step_reads_the_limits_of_its_record(keys: Keys) -> None:

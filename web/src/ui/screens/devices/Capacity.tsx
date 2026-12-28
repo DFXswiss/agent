@@ -192,7 +192,7 @@ function LowBadge({ hub, onOpenChange }: { readonly hub: HubDevice; readonly onO
   // the focus is in the badge's (i) or its sheet (React passes the sheet's focus events on through the portal)
   const focused = useRef(false);
   useEffect(() => {
-    const row = box.current!.closest('li')!;
+    const row = box.current!.closest<HTMLElement>('[data-device]')!;
     // the badge goes while it holds the focus (the warning ended, its sheet was closed): the focus moves to its device
     // row instead of falling to the page, which the sheet's own return to the (i) could not prevent
     return () => {

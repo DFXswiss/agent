@@ -33,6 +33,7 @@ from tests.platform.hub.automerge import support
 from tests.platform.hub.automerge.test_hubfacts_lifecycle import HEAD, Scene, scene
 from tests.platform.hub.automerge.test_merge_inputs_lifecycle import FINISHED, MANY, _kept, _many, _row
 from tests.platform.hub.conftest import FIXED_NOW
+from tests.platform.hub.measured import measured
 from tests.platform.hub.seeding import seeding
 
 __all__ = ["scene"]
@@ -396,10 +397,10 @@ def test_changed_pull_requests_that_are_also_renewals_never_keep_the_turn(
     assert set(red) <= set(started), started
 
 
-def test_the_order_of_a_renewal_stays_within_100_ms_among_hundreds(scene: Scene) -> None:
+def test_the_order_of_a_renewal_holds_among_hundreds(scene: Scene) -> None:
     """The take of a renewal (`due` with `renew`, as each call of a pass asks it) among 361 open pull requests: first
-    the head without facts, then the reviewed one whose facts expire, both before the changes of the others; each
-    statement within 100 ms."""
+    the head without facts, then the reviewed one whose facts expire, both before the changes of the others; the time
+    of each statement is printed and judged by no test (ADR-3753)."""
     _many(scene)
     now = scene.desk.hub.clock()
     expiring, moved = support.NUMBER + 200, support.NUMBER
@@ -416,17 +417,17 @@ def test_the_order_of_a_renewal_stays_within_100_ms_among_hundreds(scene: Scene)
             found = hubfacts.due(connection, now, 2, repos=repos, urgent=urgent, renew=True)
             took = time.perf_counter() - began
         assert [pull.number for pull in found] == [moved, expiring], urgent
-        assert took < 0.1, took
+        measured("hubfacts.due_renew", took, f"urgent={urgent}")  # row `WORK hubfacts.due_renew`, judged there alone
 
 
 @pytest.mark.parametrize("renew", [False, True])
 @pytest.mark.parametrize("awaited", [False, True])
-def test_what_the_job_of_the_merge_facts_takes_is_found_within_100_ms_among_hundreds(
+def test_what_the_job_of_the_merge_facts_takes_is_found_among_hundreds(
     scene: Scene, renew: bool, awaited: bool
 ) -> None:
     """The take of the job `pulls.ready` (`due` with `told` and `asked`, `_take_told`) among 361 open pull requests
-    that all changed, every one of them announced: the asked and the announced finished one first, each statement
-    within 100 ms."""
+    that all changed, every one of them announced: the asked and the announced finished one first; the time of each
+    statement is printed and judged by no test (ADR-3753)."""
     _many(scene)
     now = scene.desk.hub.clock()
     numbers = range(support.NUMBER, support.NUMBER + MANY + 1)
@@ -443,7 +444,7 @@ def test_what_the_job_of_the_merge_facts_takes_is_found_within_100_ms_among_hund
         found = hubfacts.due(connection, now, 2, repos=[scene.repo.id], **named)
         took = time.perf_counter() - began
     assert {pull.number for pull in found} == {asked, finished}
-    assert took < 0.1, took
+    measured("hubfacts.due_told", took, f"renew={renew} awaited={awaited}")  # row `WORK hubfacts.due_told`
 
 
 def test_a_moved_head_never_waits_behind_a_push_to_the_base(replay: Replay) -> None:

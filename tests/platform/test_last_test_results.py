@@ -10,12 +10,15 @@ import os
 import subprocess
 import sys
 import threading
+import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
 import pytest
+
+from tests.platform import timing_guard
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -45,6 +48,9 @@ PYTEST = """<?xml version="1.0" encoding="utf-8"?>
 <testcase classname="hub.test_a.TestB" name="test_c[x.y::z[0]]" time="0.1234"/>
 <testcase classname="tests.test_old" name="test_fails" time="2"><failure message="no"/></testcase>
 <testcase classname="hub.test_a" name="test_skips" time="0"><skipped message="no"/></testcase>
+<testcase classname="hub.test_a" name="test_expected" time="1"><skipped type="pytest.xfail" message="why"/></testcase>
+<testcase classname="hub.test_a" name="test_never" time="0"><skipped type="pytest.xfail" message="[NOTRUN] a"/>
+</testcase>
 <testcase classname="hub.test_a" name="test_torn" time="1"><failure message="no"/></testcase>
 <testcase classname="hub.test_a" name="test_torn" time="0"><skipped message="no"/></testcase>
 <testcase classname="hub.test_a" name="test_late" time="1"/>
@@ -153,6 +159,8 @@ def test_pytest_names_are_functions_of_the_repository_and_their_parameters(root:
         ("tests/platform/hub/test_a.py::TestB::test_c", "[x.y::z[0]]"): Run(AT, "0.123", "4", "pass"),
         ("tests/test_old.py::test_fails", ""): Run(AT, "2.000", "4", "fail"),
         ("tests/platform/hub/test_a.py::test_skips", ""): Run(AT, "0.000", "4", ""),
+        ("tests/platform/hub/test_a.py::test_expected", ""): Run(AT, "1.000", "4", "pass"),
+        ("tests/platform/hub/test_a.py::test_never", ""): Run(AT, "0.000", "4", ""),
         ("tests/platform/hub/test_a.py::test_torn", ""): Run(AT, "1.000", "4", "fail"),
         ("tests/platform/hub/test_a.py::test_late", ""): Run(AT, "4.000", "4", "fail"),
     }
@@ -618,6 +626,32 @@ def test_a_run_passes_only_with_every_test_the_source_holds(root: Path, capsys: 
     # its start is the one of its first test, its seconds are those of all
     assert enter(root, case(start=LATER), case("test_d")) == 0
     assert held(root) == {OLD: Run(AT, "2.000", "4", "pass")}
+
+
+def test_a_timing_test_its_run_skips_holds_and_another_skip_is_no_result(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A test marked `timing` that a test run skips because no test run judges a time (docs/a38.md, ADR-3753) is no
+    missing result: the run passes with it, and fails when another test fails. Another skip is still no result."""
+    (root / "tests/test_old.py").write_text("def test_c(): ...\ndef test_d(): ...\n", encoding="utf-8")
+    timed = case("test_d", f'<skipped type="pytest.skip" message="{results.TIME_BOUND_SKIP}"/>')
+    assert enter(root, case(), timed) == 0
+    assert capsys.readouterr().out == f"{OLD}: pass\n"
+    assert held(root) == {OLD: Run(AT, "2.000", "4", "pass")}
+    assert enter(root, case(start=LATER, inside="<failure/>"), timed) == 0
+    assert held(root)[OLD].result == "fail"
+    (root / "results.csv").unlink()
+    capsys.readouterr()
+    assert enter(root, case(), case("test_d", '<skipped message="needs a device"/>')) == 0
+    assert capsys.readouterr().out == f"{OLD}: no result, tests/test_old.py::test_d is missing or skipped\n"
+    assert results.skip_result(None) is None
+    longer = ET.fromstring(f'<skipped message="{results.TIME_BOUND_SKIP} and more"/>')
+    assert results.skip_result(longer) == ""
+
+
+def test_the_reason_of_a_skipped_timing_test_is_the_one_of_the_guard() -> None:
+    """The script knows the skip of a test marked `timing` by the reason `tests/platform/timing_guard.py` gives it."""
+    assert results.TIME_BOUND_SKIP == timing_guard.SKIPPED
 
 
 def test_a_listed_skip_and_a_file_that_cannot_be_read(root: Path, capsys: pytest.CaptureFixture[str]) -> None:

@@ -24,7 +24,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CENTRAL_HOST, LOG_POLICY
 from agent_hub.health import restarts
 from agent_hub.monitoring.read import STALE_SECONDS
-from agent_hub.platform import fleet, fleet_state, fleet_store, routes
+from agent_hub.platform import fleet, fleet_state, fleet_steps, fleet_store, routes
 from agent_hub.scheduler import health
 from agent_hub.scheduler.core import LOAD_KEYS
 from agent_hub.scheduler.load import OCCUPYING
@@ -330,7 +330,8 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
     for key in ("score_pct", "cpu_pct", "memory_pct", "fresh"):
         assert own["load"][key] == fixture["devices"][0]["load"][key], key
     assert "cpu_use" not in own
-    for key in ("capacity_low", "capacity_reasons", "memory_use"):
+    # `free_shares`: what the shares of the sample leave free, 0.75 each (FLEET-FREE-CAPACITY)
+    for key in ("capacity_low", "capacity_reasons", "memory_use", "free_shares"):
         assert own[key] == fixture["devices"][0][key], key
     assert devices[watch.shared.id]["cpu_share"] is None  # its sample is gone from the raw retention: none
     groups = {item["vm_id"]: item["group"] for item in found["vms"]}
@@ -378,6 +379,8 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
         "states": fleet_state.counts_of(found["devices"]),
         # FLEET-SUMMARY-TOTALS: the listed devices the hub flags as low on capacity
         "capacity_low": sum(1 for item in found["devices"] if item["capacity_low"]),
+        # FLEET-FREE-CAPACITY: the listed devices that take new work
+        "usable": fleet_state.usable_of(found["devices"]),
     }
     assert (summary["active_vms"], summary["active_sessions"]) == (3, 1)
     assert found["summary"] == summary
@@ -1693,6 +1696,41 @@ def test_a_cut_list_keeps_the_state_totals_of_restricted_devices(
     # FLEET-SUMMARY-TOTALS: the devices low on capacity are counted beyond the bound as well, never only the listed
     assert found["summary"]["capacity_low"] == whole["summary"]["capacity_low"]
     assert whole["summary"]["capacity_low"] == fleet_state.capacity_low_of(whole["devices"]) >= 1
+    # FLEET-FREE-CAPACITY: so are the devices that take new work: the one low on capacity alone is one, the one its
+    # newest sample calls unreachable is none
+    assert found["summary"]["usable"] == whole["summary"]["usable"] == fleet_state.usable_of(whole["devices"])
+    assert fleet_state.usable(devices[failing.id]["status"]) is True
+    assert fleet_state.usable(devices[unreachable.id]["status"]) is False
+
+
+def test_the_free_shares_of_a_device_are_what_its_use_leaves() -> None:
+    """FLEET-FREE-CAPACITY: `free_shares` is 1 less the use of the newest sample per resource; the CPU of the load
+    measurement stands in where the sample has none; a resource without a figure is null, never 0 or 1."""
+    sample = {"mem_used_bytes": 3, "mem_limit_bytes": 4, "disk_used_bytes": 1, "disk_limit_bytes": 8, "cpu_ratio": 2.0}
+    device: dict[str, Any] = {"cpu_share": 0.25, "latest": sample, "load": {"cpu_pct": 17}}
+    assert fleet.free_shares(device) == {"cpu": 0.75, "memory": 0.25, "disk": 0.875}
+    unmeasured = {**device, "cpu_share": None, "latest": {**sample, "cpu_ratio": None}}
+    assert fleet.free_shares(unmeasured)["cpu"] == 0.83
+    assert fleet.free_shares({**unmeasured, "load": None})["cpu"] is None
+    unknown = {"cpu": None, "memory": None, "disk": None}
+    assert fleet.free_shares({"cpu_share": None, "latest": None, "load": None}) == unknown
+    # more in use than there is: values that do not fit together give no share (`agent_hub.monitoring.read.share`)
+    assert fleet.free_shares({**device, "latest": {**sample, "mem_used_bytes": 5}})["memory"] is None
+
+
+def test_the_answer_carries_the_platforms_free_capacity(watch: Watch) -> None:
+    """FLEET-FREE-CAPACITY: `free` is the newest computed point of the platform's series, null before the first pass."""
+    reader = admin(watch)
+    assert read(reader)["free"] is None
+    with watch.hub.pool.connection() as connection:
+        fleet_steps.run(connection, watch.now())
+    free = read(reader)["free"]
+    points = reader.browser.get("/v1/platform/fleet/series", params={"range": "1h"}).json()["points"]
+    newest = [point for point in points if point["computed"]][-1]
+    assert free == {
+        "pct": newest["free_pct"],
+        **{name: newest[name] for name in ("ts", "devices", "measured", "cores")},
+    }
 
 
 def test_every_device_carries_its_load_figure(watch: Watch) -> None:
@@ -1715,6 +1753,7 @@ def test_every_device_carries_its_load_figure(watch: Watch) -> None:
     devices = {item["device_id"]: item for item in read(reader)["devices"]}
     assert devices[watch.own.id]["load_use"] == {
         "pct": 85,
+        "free_pct": 15,
         "binding": "memory",
         "measured_at": format_time(now),
         "fresh": True,

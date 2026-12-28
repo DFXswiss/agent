@@ -544,6 +544,31 @@ describe('the protocol opens at its newest line and follows it (pull request #10
     expect(protocol).toHaveAttribute('data-follow', 'away');
   });
 
+  it('keeps the lines in view when older ones come in below a header that is still partly in view', async () => {
+    const t = await taskWorld();
+    await taskPage(t);
+    await screen.findByTestId('terminal.input');
+    const protocol = screen.getByTestId('task.terminal.protocol');
+    act(() => putEvents(t.store, t.wg, outputs(t, 20, 0)));
+    await waitFor(() => expect(atEnd(protocol)).toBe(true));
+    // the lower half of the header, the first item, is in view, and the first line below it
+    scrollTo(protocol, LINE * 1.5);
+    const header = itemsOf(protocol)[0]!;
+    expect(header).toContainElement(within(protocol).getByTestId('claude.header'));
+    expect(header.getBoundingClientRect()).toMatchObject({ top: -LINE / 2, bottom: LINE / 2 });
+    expect(topOf(protocol, 'Line 0')).toBe(LINE / 2);
+    act(() =>
+      putEvents(t.store, t.wg, [verified(t, 'session.output', { text: 'Earlier' }, { session: MAIN, seq: 1 })]),
+    );
+    expect(itemsOf(protocol)[1]).toHaveTextContent('Earlier');
+    await waitFor(() => expect(protocol.scrollTop).toBe(LINE * 2.5));
+    expect(topOf(protocol, 'Line 0')).toBe(LINE / 2);
+    // new lines at the end part nothing
+    act(() => putEvents(t.store, t.wg, outputs(t, 3, 20)));
+    await settle();
+    expect(protocol.scrollTop).toBe(LINE * 2.5);
+  });
+
   it('lets go of a line that is no longer shown, and of none when no line is in view', async () => {
     const t = await taskWorld();
     await taskPage(t);

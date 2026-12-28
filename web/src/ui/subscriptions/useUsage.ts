@@ -13,6 +13,8 @@ import type { Selector } from '../../core/store';
 import type { SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import {
   loadUsage,
+  type PersonOverall,
+  type PersonSubscription,
   rangeOf,
   type SubscriptionUsage,
   type UsageAnswer,
@@ -81,9 +83,15 @@ export interface UsageState {
 }
 
 /** The hub's answer for `period` (and `range` for a chosen span), of one `subscription` with the sessions of its
- *  people, read now and every `REFRESH_MS`; an answer that arrives after the period changed or the page was left is
- *  dropped. */
-export function useUsage(period: UsagePeriod, range: DayRange, subscription?: string): UsageState {
+ *  people (at most `sessions` of each), or of the first `people` alone, read now and every `REFRESH_MS`; an answer that
+ *  arrives after the period changed or the page was left is dropped. */
+export function useUsage(
+  period: UsagePeriod,
+  range: DayRange,
+  subscription?: string,
+  sessions?: number,
+  people?: number,
+): UsageState {
   const { app } = useAppEnv();
   const [answer, setAnswer] = useState<{ key: string; value: UsageAnswer } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -91,7 +99,7 @@ export function useUsage(period: UsagePeriod, range: DayRange, subscription?: st
   const span = period === 'range' ? rangeOf(range.from, range.to) : null;
   const since = span?.since ?? null;
   const until = span?.until ?? null;
-  const key = `${period}:${since ?? ''}:${until ?? ''}:${subscription ?? ''}`;
+  const key = `${period}:${since ?? ''}:${until ?? ''}:${subscription ?? ''}:${sessions ?? ''}:${people ?? ''}`;
   const invalid = period === 'range' && span === null;
   useEffect(() => {
     if (invalid) return;
@@ -103,6 +111,8 @@ export function useUsage(period: UsagePeriod, range: DayRange, subscription?: st
         since === null || until === null ? undefined : { since, until },
         subscription,
         () => live,
+        sessions,
+        people,
       ).then(
         (value) => {
           if (!live) return;
@@ -117,7 +127,7 @@ export function useUsage(period: UsagePeriod, range: DayRange, subscription?: st
       live = false;
       clearInterval(timer);
     };
-  }, [app, period, since, until, subscription, key, invalid, round]);
+  }, [app, period, since, until, subscription, sessions, people, key, invalid, round]);
   const reload = useCallback(() => {
     setError(null);
     setRound((value) => value + 1);
@@ -127,9 +137,13 @@ export function useUsage(period: UsagePeriod, range: DayRange, subscription?: st
 
 export interface UsageNames {
   /** The name of a subscription: its e-mail address (`title` of `texts.ts`); one of another owner (`shared`) has its ID
-   *  behind the copy control as well. */
-  readonly title: (usage: SubscriptionUsage) => string;
+   *  behind the copy control as well. The address of its entry counts first, or in an answer that holds no entry (the
+   *  first people alone) the one a person's subscription carries; then the row of the list. */
+  readonly title: (usage: Pick<SubscriptionUsage, 'subscriptionId'>) => string;
   readonly shared: (usage: SubscriptionUsage) => boolean;
+  /** Whether the pages show this subscription of a person, by the rule of `listed`: never by its ID for want of an
+   *  address (ADR-1892 section 6e). */
+  readonly known: (use: PersonSubscription) => boolean;
   /** The entries of the answer the pages show and count: one without an address is left out (ADR-1892 section 6e), one
    *  whose address only does not open here, or is not read yet, stays. */
   readonly listed: readonly SubscriptionUsage[];
@@ -161,18 +175,31 @@ function directoriesSelector(rows: readonly SubscriptionRow[]): Selector<readonl
 }
 
 const NO_USAGE: readonly SubscriptionUsage[] = [];
+const NO_PEOPLE: readonly PersonOverall[] = [];
 
-/** The names of the pages (module comment), for the user's subscriptions `rows` and the entries of the hub's answer. */
+/** The names of the pages (module comment), for the user's subscriptions `rows` and the entries of the hub's answer; for
+ *  an answer without entries its `people`, whose subscriptions carry the addresses. */
 export function useUsageNames(
   rows: readonly SubscriptionRow[],
   entries: readonly SubscriptionUsage[] = NO_USAGE,
+  people: readonly PersonOverall[] = NO_PEOPLE,
 ): UsageNames {
   const { app } = useAppEnv();
   const { t, title, titleById } = useTexts();
   const org = useStore((state) => state.session.activeOrg, app.store);
   const me = useStore((state) => state.me.userId, app.store);
   const directory = useStore(selectDirectory(org ?? ''), app.store);
-  const addressOf = useRowAddresses(entries.filter((usage) => !usage.own));
+  // the address the answer carries of each subscription of another owner
+  const carried = useMemo(
+    () =>
+      new Map(
+        [...people.flatMap((person) => person.subscriptions), ...entries.filter((usage) => !usage.own)]
+          .filter(({ address }) => address !== null)
+          .map(({ subscriptionId, address }) => [subscriptionId, { subscriptionId, address }]),
+      ),
+    [entries, people],
+  );
+  const addressOf = useRowAddresses([...carried.values()]);
   const directories = useStore(
     useMemo(() => directoriesSelector(rows), [rows]),
     app.store,
@@ -180,19 +207,21 @@ export function useUsageNames(
   return useMemo(() => {
     const byKey = new Map(rows.map((row) => [row.key, row]));
     // every subscription by its e-mail address (owner order of 2026-12-23, `title` of `texts.ts`), never by its owner's
-    // or its label: one of another owner by the address its entry carries (ADR-1892 section 6e) and, until that is
+    // or its label: one of another owner by the address the answer carries (ADR-1892 section 6e) and, until that is
     // opened, by the one its row of the list carries; an own one as the list titles it, one the list does not hold is
     // not shown
     const shared = (usage: SubscriptionUsage) => !usage.own && !usage.primary;
-    const named = (usage: SubscriptionUsage): boolean =>
-      byKey.has(usage.subscriptionId) || (!usage.own && usage.address !== null);
+    const named = ({ subscriptionId }: Pick<SubscriptionUsage, 'subscriptionId'>): boolean =>
+      byKey.has(subscriptionId) || carried.has(subscriptionId);
     return {
       shared,
+      known: named,
       listed: entries.filter(named),
-      title: (usage) => {
-        const row = byKey.get(usage.subscriptionId);
-        if (!usage.own) return titleById(usage.subscriptionId, addressOf(usage) ?? row?.shared?.address ?? null);
-        return row === undefined ? titleById(usage.subscriptionId, null) : title(row);
+      title: ({ subscriptionId }) => {
+        const row = byKey.get(subscriptionId);
+        const found = carried.get(subscriptionId);
+        const address = found === undefined ? null : addressOf(found);
+        return address === null && row !== undefined ? title(row) : titleById(subscriptionId, address);
       },
       person: (id) => {
         if (id === me) return t('subusage.you');
@@ -204,5 +233,5 @@ export function useUsageNames(
         return personName(t, directory, id);
       },
     };
-  }, [rows, entries, t, directory, directories, me, title, titleById, addressOf]);
+  }, [rows, entries, carried, t, directory, directories, me, title, titleById, addressOf]);
 }

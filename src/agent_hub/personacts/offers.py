@@ -1,0 +1,133 @@
+"""What the pages offer a person of ADR-3726, stored before a page asks (E-101): the job `personacts.offers`.
+
+Every `INTERVAL_SECONDS` it works out, for every kind of person at once (`rights.KINDS`), what holds each act:
+
+- **Of a pull request** (`keep`, `hub.core_pull_acts`): each act of `store.PULL_ACTS` with its conditions and one
+  refusal per kind of person. Every open pull request, each whose state or head moved since its answer, and those
+  without an answer yet.
+- **Of a release** (`keep_release`, `hub.release_own`): the person's own act on a release pull request
+  (`release.offer`), for each workgroup with a live deploy target. Every open one, one that changed within `RECENT`,
+  and those without an answer yet.
+
+The requests only select the stored answer of the asking person's kind (`store.of_page`, `release.offered`), and only
+while it is one for the present head: the checks of a head say nothing about the next one. They decide
+nothing with it: an order and the write are judged again from the tables themselves, each in its own transaction, so an
+answer that is a few seconds old never lets anything through.
+
+A pass goes in pages of `PAGE`, each in a transaction of its own (ADR-1191 section 3), and writes a row only when its
+answer changed. A page that fails waits for the next pass and holds back no other; a lost connection ends the pass.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Sequence
+from datetime import datetime, timedelta
+from typing import Any, LiteralString
+from uuid import UUID
+
+import psycopg
+from psycopg.types.json import Jsonb
+
+from agent_hub import features
+from agent_hub.db.pool import transaction
+from agent_hub.personacts import release, store
+from agent_hub.release import exception, overview
+from agent_hub.release.text import BRANCH, HEAD_BRANCH, REPO
+
+Connection = psycopg.Connection[Any]
+LOG = logging.getLogger("agent_hub.personacts")
+INTERVAL_SECONDS = 5.0
+PAGE = 50
+BACKLOG = 500
+"""At most this many pull requests without an answer per pass, the newest first."""
+RELEASES = 50
+RECENT = timedelta(days=2)
+"""A release text is valid for 24 hours, so nothing changes any more for a release that ended longer ago."""
+OPEN: LiteralString = "SELECT id FROM hub.core_pull WHERE state = 'open' ORDER BY id"
+ENDED: LiteralString = (
+    "SELECT p.id FROM hub.core_pull_acts a JOIN hub.core_pull p ON p.id = a.pull_id"
+    " WHERE p.state <> 'open' AND (a.state <> p.state OR a.head_sha <> p.head_sha) ORDER BY p.id"
+)
+MISSING: LiteralString = (
+    "SELECT p.id FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id AND r.unlisted_at IS NULL"
+    " AND r.coordinated WHERE p.state <> 'open' AND NOT EXISTS"
+    " (SELECT FROM hub.core_pull_acts a WHERE a.pull_id = p.id) ORDER BY p.id DESC LIMIT %s"
+)
+KEEP: LiteralString = (
+    "INSERT INTO hub.core_pull_acts AS k (pull_id, org_id, state, head_sha, author_id, acts, changed_at)"
+    " SELECT p.id, p.org_id, v.value ->> 'state', v.value ->> 'head',"
+    " (v.value ->> 'author')::bigint, v.value -> 'acts', %(now)s"
+    " FROM jsonb_each(%(rows)s) AS v JOIN hub.core_pull p ON p.id = v.key::uuid ORDER BY p.id"
+    " ON CONFLICT (pull_id) DO UPDATE SET state = EXCLUDED.state, head_sha = EXCLUDED.head_sha,"
+    " author_id = EXCLUDED.author_id, acts = EXCLUDED.acts, changed_at = EXCLUDED.changed_at"
+    " WHERE (k.state, k.head_sha, k.author_id, k.acts)"
+    " IS DISTINCT FROM (EXCLUDED.state, EXCLUDED.head_sha, EXCLUDED.author_id, EXCLUDED.acts)"
+)
+DUE: LiteralString = (
+    "SELECT r.org_id, w.wg_id, p.number FROM hub.core_repo r"
+    " JOIN hub.core_pull p ON p.repo_id = r.id AND p.base = %(base)s AND p.head = %(head)s"
+    " JOIN (SELECT DISTINCT t.org_id, t.wg_id FROM hub.deploy_target t WHERE t.retired_at IS NULL) w"
+    " ON w.org_id = r.org_id LEFT JOIN hub.release_own o ON o.wg_id = w.wg_id AND o.number = p.number"
+    " WHERE r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
+    " AND (p.state = 'open' OR p.updated_at >= %(recent)s OR o.wg_id IS NULL)"
+    " ORDER BY p.state = 'open' DESC, p.number DESC, w.wg_id LIMIT %(limit)s"
+)
+KEEP_RELEASE: LiteralString = (
+    "INSERT INTO hub.release_own AS k (wg_id, number, org_id, offer, changed_at) VALUES (%(wg)s, %(number)s, %(org)s,"
+    " %(offer)s, %(now)s) ON CONFLICT (wg_id, number) DO UPDATE SET offer = EXCLUDED.offer,"
+    " changed_at = EXCLUDED.changed_at WHERE k.offer IS DISTINCT FROM EXCLUDED.offer"
+)
+
+
+def keep(connection: Connection, ids: Sequence[UUID], now: datetime, *, records: bool) -> int:
+    """Work out and store the answers of the pull requests `ids`; how many changed. `records` is the switch
+    `records_decide` (`pulls.review_source`)."""
+    rows = {
+        str(ident): {
+            "state": found.state,
+            "head": found.head_sha,
+            "author": found.author,
+            "acts": store.offers(found, repo),
+        }
+        for ident, repo, found in store.pulls(connection, ids, records=records)
+    }
+    return connection.execute(KEEP, {"rows": Jsonb(rows), "now": now}).rowcount
+
+
+def keep_release(connection: Connection, org: UUID, wg: UUID, number: int, now: datetime) -> int:
+    """Work out and store what a person may do with the release pull request `number` in `wg`; 1 when it changed."""
+    shown = overview.shown_of(connection, org, number, now)
+    found = exception.read(connection, org, number, now, wg)
+    offer = release.offer(connection, org, number, shown, found, wg=wg)
+    named = {"wg": wg, "number": number, "org": org, "offer": Jsonb(offer), "now": now}
+    return connection.execute(KEEP_RELEASE, named).rowcount
+
+
+def _step(context: Any, work: Callable[..., int], *asked: Any, **named: Any) -> int:
+    """One step in a transaction of its own (module docstring)."""
+    try:
+        with transaction(context.pool) as connection:
+            return work(connection, *asked, **named)
+    except Exception as error:
+        if isinstance(error, psycopg.OperationalError) and (error.sqlstate or "08").startswith(("08", "57P")):
+            raise  # the database is gone: the next pass tries again
+        LOG.exception("personacts.offers failed for one page")
+        return 0
+
+
+def run_job(context: Any) -> int:
+    """One pass of the job (module docstring); the number of answers that changed."""
+    records, now = context.config.features.enabled(features.RECORDS_DECIDE), context.clock()
+    asked = {"base": BRANCH, "head": HEAD_BRANCH, "repo": REPO, "recent": now - RECENT, "limit": RELEASES}
+    with transaction(context.pool) as connection:
+        ids = [row[0] for row in connection.execute(OPEN).fetchall()]
+        ids += [row[0] for row in connection.execute(ENDED).fetchall()]
+        ids += [row[0] for row in connection.execute(MISSING, (BACKLOG,)).fetchall()]
+        due = connection.execute(DUE, asked).fetchall()
+    changed = 0
+    for start in range(0, len(ids), PAGE):
+        changed += _step(context, keep, ids[start : start + PAGE], now, records=records)
+    for org, wg, number in due:
+        changed += _step(context, keep_release, org, wg, int(number), now)
+    return changed

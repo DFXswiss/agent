@@ -27,7 +27,9 @@ export type History =
   | { readonly kind: 'refused'; readonly code: string };
 
 /** One page of the decision history of a request, newest first: at most `limit` transitions since the request was
- *  created, from `before` on; a row of another request is left out here as well. */
+ *  created, from `before` on; a row of another request is left out here as well. The hub may answer a page without a
+ *  transition that names a next one: it reads on, so a page without one is the end; a cursor that repeats is
+ *  `unavailable` (a hub cannot keep the browser looping). */
 export async function loadHistory(
   context: Pick<TasksContext, 'client'>,
   org: string,
@@ -44,22 +46,32 @@ export async function loadHistory(
     limit: String(limit),
     ...(before !== null && { before }),
   });
-  let answer: unknown;
-  try {
-    answer = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/audit?${query.toString()}`);
-  } catch (caught) {
-    if (caught instanceof HubError && (caught.code === 'forbidden' || caught.code === 'not_found')) {
-      return { kind: 'refused', code: caught.code };
+  const seen = new Set<string>();
+  // the hub counts on the first page only
+  let total: number | null = null;
+  for (;;) {
+    let answer: unknown;
+    try {
+      answer = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/audit?${query.toString()}`);
+    } catch (caught) {
+      if (caught instanceof HubError && (caught.code === 'forbidden' || caught.code === 'not_found')) {
+        return { kind: 'refused', code: caught.code };
+      }
+      throw caught;
     }
-    throw caught;
+    if (!isRecord(answer) || !Array.isArray(answer.rows)) throw new HubError('unavailable', 200);
+    const events = answer.rows
+      .filter((row) => isRecord(row) && row.target_id === request.id)
+      .map((row) => {
+        const event = eventOfAuditRow(row);
+        if (event === null) throw new HubError('unavailable', 200);
+        return event;
+      });
+    const next = nextOf(answer);
+    total ??= totalOf(answer);
+    if (events.length > 0 || next === null) return { kind: 'events', events, next, total };
+    if (seen.has(next)) throw new HubError('unavailable', 200);
+    seen.add(next);
+    query.set('before', next);
   }
-  if (!isRecord(answer) || !Array.isArray(answer.rows)) throw new HubError('unavailable', 200);
-  const events = answer.rows
-    .filter((row) => isRecord(row) && row.target_id === request.id)
-    .map((row) => {
-      const event = eventOfAuditRow(row);
-      if (event === null) throw new HubError('unavailable', 200);
-      return event;
-    });
-  return { kind: 'events', events, next: nextOf(answer), total: totalOf(answer) };
 }

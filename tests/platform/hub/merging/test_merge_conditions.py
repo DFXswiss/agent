@@ -286,6 +286,15 @@ def test_the_tree_names_a_test_run_the_change_may_not_ignore(checkpoints: Checkp
     assert (found["state"], found["found"]["code"], found["link"]) == ("open", "ignore_task_closed", {"kind": "files"})
 
 
+def test_the_tree_names_a_control_check_the_hub_judged(checkpoints: Checkpoints) -> None:
+    """ADR-3826: the failed judgement of the database change notice, from the kept facts."""
+    pull(checkpoints, NUMBER)
+    facts(checkpoints, notice=[["Database change notice", "notice_missing"]])
+    decided(checkpoints, rules(checks=("fail", "failure")), blockers=("checks",))
+    found = entry(read(checkpoints), "check", "Database change notice")
+    assert (found["state"], found["found"]["code"], found["link"]) == ("open", "notice_missing", {"kind": "pull"})
+
+
 def test_the_records_are_read_only_while_they_decide(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
     """With the switch `records_decide` off the stored decision alone gives the state and no record is linked."""
     pull(checkpoints, NUMBER)

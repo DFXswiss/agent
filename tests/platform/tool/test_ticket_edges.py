@@ -609,6 +609,35 @@ def test_an_import_reads_whether_a_task_was_imported() -> None:
     assert "action=task.create" in known.account.calls[0][1]  # type: ignore[attr-defined]
     known.account = Hub(lambda *_args: {"rows": rows[1:]})  # type: ignore[assignment]
     assert not known.imported(T1)
+    known.account = Hub(lambda *_args: {"rows": [], "next_before": None})  # type: ignore[assignment]
+    assert not known.imported(T1)
+
+
+def test_an_import_reads_on_after_a_page_without_the_row() -> None:
+    """A page without a row that names a next one is not the end: the row behind it decides, and a hub that names one
+    page twice fails the command instead of answering "not imported"."""
+    made = {"action": "task.create", "detail": {"imported": True}}
+    pages: dict[str | None, dict[str, Any]] = {
+        None: {"rows": [], "next_before": "c1"},
+        "c1": {"rows": [], "next_before": "c2"},
+        "c2": {"rows": [made], "next_before": "c3"},
+    }
+
+    def answer(_method: str, path: str, _body: object) -> dict[str, Any]:
+        return pages[path.partition("&before=")[2] or None]
+
+    known = object.__new__(taskimport.Known)
+    known.org = ORG
+    known.account = Hub(answer)  # type: ignore[assignment]
+    assert known.imported(T1)
+    assert len(known.account.calls) == 3  # type: ignore[attr-defined]
+    pages["c2"] = {"rows": [], "next_before": None}
+    assert not known.imported(T1)
+    for cursor in ("c1", 7):
+        pages["c2"] = {"rows": [], "next_before": cursor}
+        with pytest.raises(PlatformError) as error:
+            known.imported(T1)
+        assert _reason(error) == "response_invalid"
 
 
 def _meta_events(monkeypatch: pytest.MonkeyPatch, events: list[dict[str, Any] | None]) -> list[object]:

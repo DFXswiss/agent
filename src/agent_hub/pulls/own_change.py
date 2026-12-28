@@ -48,9 +48,8 @@ from __future__ import annotations
 import hashlib
 import re
 from collections import Counter
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
-from itertools import zip_longest
 
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@")
 MAX_EDITS = 500
@@ -59,7 +58,12 @@ time of the comparison grows with the square of them."""
 MAX_CHAIN = 64
 """How often a line may stand in a text for Git's histogram comparison to split the text at it."""
 MAX_WORK = 5_000_000
-"""The steps, each one line looked at or passed, for one file at most to tell whether Git finds a conflict in it."""
+"""The steps, each one line looked at or passed, one question about one file may take: whether its patch has one place
+(`certain`), whether it is the automatic merge (`automatic`), whether Git finds a conflict in it (`conflicted`)."""
+MAX_TOTAL_WORK = 50_000_000
+"""The steps all questions of one comparison of two heads may take together, over all its merges and files."""
+MAX_LINES = 200_000
+"""The lines a text may have to be split into them at all."""
 BINARY_BYTES = 8000
 """The bytes at the start of a file in which Git looks for a zero byte, which makes it binary."""
 MAX_COST = 256
@@ -118,33 +122,84 @@ def hunks(patch: str) -> tuple[str, ...]:
     return tuple("@@" if HUNK.match(line) else line for line in patch.split("\n"))
 
 
-def placed(file: File, old_base: str, new_base: str) -> bool:
+class _Spent(Exception):
+    """The steps of a question, or the lines a text may have, ran out: it stays without an answer."""
+
+
+def budget() -> list[int]:
+    """The steps left for one comparison of two heads: one number every question about its files takes from, so the
+    whole of it ends, however many merges and files it has."""
+    return [MAX_TOTAL_WORK]
+
+
+def _spend(work: list[int], steps: int) -> None:
+    work[0] -= steps
+    if work[0] < 0:
+        raise _Spent
+
+
+def _within(total: list[int] | None, question: Callable[[list[int]], bool]) -> bool:
+    """The answer of a question that may take `MAX_WORK` steps, but no more than `total` has left, and takes those it
+    needed from it; False when they run out, so the file is not proved."""
+    total = budget() if total is None else total
+    share = max(min(MAX_WORK, total[0]), 0)
+    work = [share]
+    try:
+        return question(work)
+    except _Spent:
+        return False
+    finally:
+        total[0] -= share - max(work[0], 0)
+
+
+def _split(text: str, work: list[int]) -> list[str]:
+    """The lines of a text without their line feeds; they are counted before the first one is made."""
+    count = text.count("\n") + 1
+    if count > MAX_LINES:
+        raise _Spent
+    _spend(work, count)
+    return text.split("\n")
+
+
+def placed(file: File, old_base: str, new_base: str, total: list[int] | None = None) -> bool:
     """Whether each hunk of the file's patch has the same place in the file's texts at the two merge bases: its
     unchanged and removed lines, together, stand exactly once in both, among lines the base branch left alone
-    (`_stays`)."""
+    (`_stays`). `total` is the `budget` of the comparison, here and below; without it the file has one of its own."""
+    return _within(total, lambda work: _placed(file, old_base, new_base, work))
+
+
+def _placed(file: File, old_base: str, new_base: str, work: list[int]) -> bool:
     parts: list[list[str]] = []
-    for line in (file.patch or "").split("\n"):
+    for line in _split(file.patch or "", work):
         if HUNK.match(line):
             parts.append([])
         elif parts and line[:1] in (" ", "-"):
             parts[-1].append(line[1:])
-    old, new = old_base.split("\n"), new_base.split("\n")
-    edits = _edits(old, new, MAX_EDITS)
-    return bool(parts) and edits is not None and all(_stays(old, new, part, edits) for part in parts)
+    old, new = _split(old_base, work), _split(new_base, work)
+    edits = _edits(old, new, MAX_EDITS, work)
+    if not parts or edits is None:
+        return False
+    counts, counts_now = Counter(old), Counter(new)
+    single = {line for line, count in counts.items() if count == counts_now[line] == 1}
+    return all(_stays((old, new), part, edits, single, work) for part in parts)
 
 
-def certain(file: File, old_base: str, new_base: str, found: Entries) -> bool:
+def certain(file: File, old_base: str, new_base: str, found: Entries, total: list[int] | None = None) -> bool:
     """Whether the file's patch, the same at both heads, is the whole change of both: it has one place (`placed`), and
     at that place it makes of the text at each merge base the very blob the head holds. A patch cut anywhere, also
     inside its last line, makes another one."""
-    if not placed(file, old_base, new_base):
-        return False
-    return all(_makes(file, text, head) for text, head in ((old_base, found[1]), (new_base, found[3])))
+    made = ((old_base, found[1]), (new_base, found[3]))
+    return _within(
+        total,
+        lambda work: (
+            _placed(file, old_base, new_base, work) and all(_makes(file, text, head, work) for text, head in made)
+        ),
+    )
 
 
-def _makes(file: File, base: str, head: Entry | None) -> bool:
+def _makes(file: File, base: str, head: Entry | None, work: list[int]) -> bool:
     """Whether the file's patch makes the blob of `head` of the text at a merge base."""
-    text = _applied(file.patch or "", base)
+    text = _applied(file.patch or "", base, work)
     if text is None or head is None:
         return False
     data = text.encode("utf-8", "surrogateescape")
@@ -153,12 +208,12 @@ def _makes(file: File, base: str, head: Entry | None) -> bool:
     return digest.hexdigest() == head[1]
 
 
-def _applied(patch: str, base: str) -> str | None:
+def _applied(patch: str, base: str, work: list[int]) -> str | None:
     """A text with a patch applied, each hunk where its unchanged and removed lines stand; None where they do not stand
     exactly once, in the order of the hunks."""
     parts: list[tuple[list[str], list[str]]] = []
     sides: tuple[list[str], ...] = ()
-    for line in patch.split("\n"):
+    for line in _split(patch, work):
         if HUNK.match(line):
             parts.append(([], []))
         elif parts and line[:1] == "\\":  # the line before it ends without a line feed
@@ -169,11 +224,11 @@ def _applied(patch: str, base: str) -> str | None:
             sides = {" ": (old, new), "-": (old,), "+": (new,)}[line[:1]]
             for side in sides:
                 side.append(f"{line[1:]}\n")
-    lines = _lines(base)
+    lines = _lines(base, work)
     out: list[str] = []
     at = 0
     for old, new in parts:
-        places = _places(lines, old)
+        places = _places(lines, old, work)
         if len(places) != 1 or places[0] < at:
             return None
         out += lines[at : places[0]] + new
@@ -181,28 +236,31 @@ def _applied(patch: str, base: str) -> str | None:
     return "".join(out + lines[at:])
 
 
-def _stays(old: list[str], new: list[str], part: list[str], edits: int) -> bool:
+def _stays(
+    texts: tuple[list[str], list[str]], part: list[str], edits: int, single: Collection[str], work: list[int]
+) -> bool:
     """Whether the lines `part` stand once in both texts, at the same place. Two things have to hold, because the base
     branch may have changed the reviewed place while the same lines stand elsewhere:
 
-    - the base branch left the lines around them alone, on each side up to a line that stands only once in both texts
-      or to the end of the file (`_untouched`);
+    - the base branch left the lines around them alone, on each side up to a line of `single`, those that stand only
+      once in both texts, or to the end of the file (`_untouched`);
     - every shortest line diff of the two texts, of `edits` lines, leaves them where they are: a diff that matches none
       of them with itself is longer."""
-    first, second = _places(old, part), _places(new, part)
+    old, new = texts
+    first, second = _places(old, part, work), _places(new, part, work)
     if len(first) != 1 or len(second) != 1:
         return False
-    counts, counts_now = Counter(old), Counter(new)
-    single = {line for line, count in counts.items() if count == counts_now[line] == 1}
     at, now, size = first[0], second[0], len(part)
     return (
-        _untouched(old[:at][::-1], new[:now][::-1], single)
-        and _untouched(old[at + size :], new[now + size :], single)
-        and _edits(old, new, edits, (at, now, size)) is None
+        _untouched(texts, (at - 1, now - 1), -1, single, work)
+        and _untouched(texts, (at + size, now + size), 1, single, work)
+        and _edits(old, new, edits, work, (at, now, size)) is None
     )
 
 
-def _edits(old: list[str], new: list[str], most: int, apart: tuple[int, int, int] = (0, 0, 0)) -> int | None:
+def _edits(
+    old: list[str], new: list[str], most: int, work: list[int], apart: tuple[int, int, int] = (0, 0, 0)
+) -> int | None:
     """The lines a shortest diff of two texts removes and adds (Myers' greedy algorithm), None for more than `most`.
     With `apart`, a place in each text and its number of lines, no line there is matched with itself."""
     place, place_now, size = apart
@@ -213,6 +271,7 @@ def _edits(old: list[str], new: list[str], most: int, apart: tuple[int, int, int
                 line = furthest[diagonal + 1]
             else:
                 line = furthest[diagonal - 1] + 1
+            first = line
             kept = range(place, place + size) if diagonal == place - place_now else range(0)
             while (
                 line < len(old)
@@ -221,37 +280,43 @@ def _edits(old: list[str], new: list[str], most: int, apart: tuple[int, int, int
                 and line not in kept
             ):
                 line += 1
+            _spend(work, 1 + line - first)
             if line >= len(old) and line - diagonal >= len(new):
                 return edits
             furthest[diagonal] = line
     return None
 
 
-def automatic(old_base: str, reviewed: str, new_base: str, head: str) -> bool:
+def automatic(old_base: str, reviewed: str, new_base: str, head: str, total: list[int] | None = None) -> bool:
     """Whether a file at the new head is the automatic merge of its four contents: of what the reviewed head and the new
     merge base each changed since the old merge base, line by line. As in Git a line both sides left alone has to stand
     between two changes; here it has to be a line nobody can mistake, one that is not blank and stands only once in all
     three texts. Lines that repeat can be matched in more than one way, so the merge has to come out the same with every
     pair of the first and the last shortest diff of each side. False for a conflict, for a side with more than
     `MAX_EDITS` changed lines and for a file that is empty anywhere."""
-    if not (old_base and reviewed and new_base and head):
-        return False
-    old, own, new = _lines(old_base), _lines(reviewed), _lines(new_base)
-    mine, theirs = _matches(old, own), _matches(old, new)
+    texts = (old_base, reviewed, new_base, head)
+    return all(texts) and _within(total, lambda work: _automatic(texts, work))
+
+
+def _automatic(texts: tuple[str, str, str, str], work: list[int]) -> bool:
+    old, own, new, found = (_lines(text, work) for text in texts)
+    mine, theirs = _matches(old, own, work), _matches(old, new, work)
     if not mine or not theirs:
         return False
     single = [Counter(text) for text in (old, own, new)]
     sure = {line for line in single[0] if line.strip() and all(count[line] == 1 for count in single)}
-    found = _lines(head)
-    return all(_merge(old, (own, new), (one, two), sure) == found for one in mine for two in theirs)
+    return all(_merge(old, (own, new), (one, two), sure, work) == found for one in mine for two in theirs)
 
 
-def conflicted(old_base: str | None, reviewed: str | None, new_base: str | None) -> bool:
+def conflicted(
+    old_base: str | None, reviewed: str | None, new_base: str | None, total: list[int] | None = None
+) -> bool:
     """Whether a merge of the new merge base into the reviewed head conflicts in a file, from its texts there and at the
     old merge base, None where it is absent: one side removed the file the other changed, or Git's own merge of the
     texts leaves a conflict. That merge is followed step by step as Git does it by default (`_histogram`, `_hunks`,
     `_joined`), so blank and repeated lines are matched as Git matches them. Where the versions of Git differ
-    (`_slide`), both ways have to conflict. False where that is not told: over `MAX_WORK` or `MAX_COST`."""
+    (`_slide`), both ways have to conflict. False where that is not told: over `MAX_WORK` or `MAX_COST`. A repository
+    can name another merge for a file in its `.gitattributes`: ask `merged_by_default` as well."""
     if reviewed in (old_base, new_base) or new_base == old_base:
         return False
     if reviewed is None or new_base is None:
@@ -259,26 +324,70 @@ def conflicted(old_base: str | None, reviewed: str | None, new_base: str | None)
     texts = (old_base or "", reviewed, new_base)
     if any("\0" in text[:BINARY_BYTES] and b"\0" in text[:BINARY_BYTES].encode()[:BINARY_BYTES] for text in texts):
         return True  # Git merges no binary file
-    old, own, new = (_lines(text) for text in texts)
-    work = [MAX_WORK]
+    return _within(total, lambda work: _conflicted(texts, work))
+
+
+def _conflicted(texts: tuple[str, str, str], work: list[int]) -> bool:
+    old, own, new = (_lines(text, work) for text in texts)
     marks, marks_new = _histogram(old, own, work), _histogram(old, new, work)
     if marks is None or marks_new is None:
         return False
     for again in (False, True):
+        _spend(work, 2 * len(old) + len(own) + len(new))  # the lines `_hunks` and `_joined` pass
         mine, theirs = _hunks(old, own, marks, again, work), _hunks(old, new, marks_new, again, work)
         if mine is None or theirs is None or not _joined((own, new), (mine, theirs), len(old)):
             return False
     return True
 
 
-def resolved(file: File, texts: Sequence[str | None], found: Entries) -> str | None:
+def both_hold(found: Entries) -> bool:
+    """Whether the reviewed head and the new merge base both hold a file, so its conflict is one of their texts; where
+    one of them removed it no attribute settles the conflict."""
+    return found[1] is not None and found[2] is not None
+
+
+def attribute_files(file: File) -> tuple[str, ...]:
+    """The files in which a repository may name how Git merges a file: `.gitattributes` in its directory and in each
+    one above it, for its earlier name as well."""
+    found: dict[str, None] = {}
+    for name in (file.name, file.base_name):
+        parts = name.split("/")[:-1]
+        found |= {"/".join((*parts[:depth], ".gitattributes")): None for depth in range(len(parts) + 1)}
+    return tuple(found)
+
+
+def merged_by_default(file: File, texts: Collection[str], total: list[int] | None = None) -> bool:
+    """Whether none of the texts of a file's `attribute_files` can name another merge for it than Git's default one, as
+    `*.md merge=union` does, with which Git merges what `conflicted` calls a conflict. Any word on `merge` counts,
+    whatever it says, and so do `binary` and every name the texts define themselves (`[attr]`), which can set it. A
+    pattern is left out only where the file cannot match it: the text behind its last wildcard does not end the name."""
+    return _within(total, lambda work: _merged_by_default(file, texts, work))
+
+
+def _merged_by_default(file: File, texts: Collection[str], work: list[int]) -> bool:
+    lines = [
+        re.split(r"[ \t\r]+", line.strip(" \t\r")) for text in texts for line in _split(text.lstrip("\ufeff"), work)
+    ]
+    ends = tuple(name.lower() for name in (file.name, file.base_name))
+    names = {"merge", "binary"} | {line[0].removeprefix("[attr]") for line in lines if line[0].startswith("[attr]")}
+    for pattern, *words in lines:
+        if pattern.startswith("#") or names.isdisjoint(word.lstrip("-!").split("=", 1)[0] for word in words):
+            continue
+        end = re.split(r"[*?\[\]\\]", pattern)[-1].removeprefix("/").lower()
+        if pattern.startswith(('"', "[attr]")) or any(name.endswith(end) for name in ends):
+            return False
+    return True
+
+
+def resolved(file: File, texts: Sequence[str | None], found: Entries, total: list[int] | None = None) -> str | None:
     """What proves that a file both sides changed is no change of the pull request's own, from its four texts and
     entries (under its earlier name at the merge bases): `AUTOMATIC`, the automatic merge of both, or `CONFLICT`, a
-    Markdown file that is a plain data file and was in conflict; None when neither does."""
+    Markdown file that is a plain data file and was in conflict by Git's default merge; None when neither does. The
+    caller asks `merged_by_default` too where both sides hold the file (`both_hold`)."""
     old_base, reviewed, new_base, head = texts
-    if file.previous is None and automatic(old_base or "", reviewed or "", new_base or "", head or ""):
+    if file.previous is None and automatic(old_base or "", reviewed or "", new_base or "", head or "", total):
         return AUTOMATIC
-    return CONFLICT if is_markdown(file) and data(found) and conflicted(old_base, reviewed, new_base) else None
+    return CONFLICT if is_markdown(file) and data(found) and conflicted(old_base, reviewed, new_base, total) else None
 
 
 def _joined(sides: tuple[list[str], list[str]], hunks: tuple[list[Hunk], list[Hunk]], size: int) -> bool:
@@ -620,31 +729,33 @@ def _middle(old: list[str], new: list[str], part: tuple[int, int, int, int], wor
     return None
 
 
-def _lines(text: str) -> list[str]:
-    """The lines of a text with their line feeds, so a last line without one is another line."""
-    *lines, last = text.split("\n")
+def _lines(text: str, work: list[int]) -> list[str]:
+    """The lines of a text with their line feeds, so a last line without one is another line (`_split`)."""
+    *lines, last = _split(text, work)
     return [f"{line}\n" for line in lines] + ([last] if last else [])
 
 
-def _matches(old: list[str], new: list[str]) -> list[list[int]]:
+def _matches(old: list[str], new: list[str], work: list[int]) -> list[list[int]]:
     """For each line of `old` its place in `new`, -1 for none, by a shortest diff read from the start and by one read
     from the end; none for more than `MAX_EDITS` lines."""
-    first, last = _matched(old, new), _matched(old[::-1], new[::-1])
+    first, last = _matched(old, new, work), _matched(old[::-1], new[::-1], work)
     if first is None or last is None:
         return []
     return [first, [-1 if at < 0 else len(new) - 1 - at for at in reversed(last)]]
 
 
-def _matched(old: list[str], new: list[str]) -> list[int] | None:
+def _matched(old: list[str], new: list[str], work: list[int]) -> list[int] | None:
     """The places of the lines of `old` in `new` by Myers' greedy algorithm, None for more than `MAX_EDITS` lines."""
     furthest = {1: 0}
     steps: list[dict[int, int]] = []
     for edits in range(MAX_EDITS + 1):
+        _spend(work, len(furthest))
         steps.append(dict(furthest))
         for diagonal in range(-edits, edits + 1, 2):
-            line = _start(furthest, edits, diagonal)
+            line = first = _start(furthest, edits, diagonal)
             while line < len(old) and line - diagonal < len(new) and old[line] == new[line - diagonal]:
                 line += 1
+            _spend(work, 1 + line - first)
             furthest[diagonal] = line
             if line >= len(old) and line - diagonal >= len(new):
                 return _back(steps, len(old), len(new))
@@ -677,10 +788,15 @@ def _back(steps: Sequence[Mapping[int, int]], size: int, size_now: int) -> list[
 
 
 def _merge(
-    old: list[str], sides: tuple[list[str], list[str]], places: tuple[list[int], list[int]], sure: Collection[str]
+    old: list[str],
+    sides: tuple[list[str], list[str]],
+    places: tuple[list[int], list[int]],
+    sure: Collection[str],
+    work: list[int],
 ) -> list[str] | None:
     """The merge of two sides by the places of the lines of `old` in them, None for a conflict (`automatic`)."""
     (own, new), (mine, theirs) = sides, places
+    _spend(work, len(old) + len(own) + len(new))
     out: list[str] = []
     at = at_own = at_new = 0
     for start, end in [*_common(old, mine, theirs, sure), (len(old), len(old))]:
@@ -710,22 +826,35 @@ def _common(old: list[str], mine: list[int], theirs: list[int], sure: Collection
     return runs
 
 
-def _untouched(old: list[str], new: list[str], single: set[str]) -> bool:
-    """Whether two texts, read away from a place, are the same up to a line of `single` or to the end of both."""
-    for line, line_now in zip_longest(old, new):
-        if line != line_now:
+def _untouched(
+    texts: tuple[list[str], list[str]], places: tuple[int, int], step: int, single: Collection[str], work: list[int]
+) -> bool:
+    """Whether two texts, read from a place in each up (`step` -1) or down (1), are the same up to a line of `single` or
+    to the end of both."""
+    (old, new), (at, now) = texts, places
+    while 0 <= at < len(old) and 0 <= now < len(new):
+        _spend(work, 1)
+        if old[at] != new[now]:
             return False
-        if line in single:
+        if old[at] in single:
             return True
-    return True
+        at, now = at + step, now + step
+    return not 0 <= at < len(old) and not 0 <= now < len(new)
 
 
-def _places(text: list[str], part: list[str]) -> list[int]:
+def _places(text: list[str], part: list[str], work: list[int]) -> list[int]:
     """Where the lines `part` stand together in `text`; none for no lines."""
     if not part:
         return []
-    starts = range(len(text) - len(part) + 1)
-    return [at for at in starts if text[at] == part[0] and text[at : at + len(part)] == part]
+    starts = max(len(text) - len(part) + 1, 0)
+    _spend(work, starts)
+    found: list[int] = []
+    for at in range(starts):
+        if text[at] == part[0]:
+            _spend(work, len(part))
+            if text[at : at + len(part)] == part:
+                found.append(at)
+    return found
 
 
 def _csv(name: str) -> bool:

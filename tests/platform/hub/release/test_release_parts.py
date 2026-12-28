@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -18,10 +19,12 @@ from agent_hub.release.exception import Check, Found
 from agent_hub.release.rules import Rules
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.merging.support import pull
+from tests.platform.hub.personacts.support import worked_out
 from tests.platform.hub.release.support import (
     BASE,
     HEAD,
     NUMBER,
+    Device,
     check,
     overview_row,
     red_checks,
@@ -35,7 +38,7 @@ PULLS = list(range(1900, 1875, -1))
 HUB = [f"202612240930{n:02d}_name" for n in range(12)]
 RUNNER = ["0001_a", "0002_b"]
 SWITCHES = [f"switch_{n:02d}" for n in range(11)]
-CONFIRMED = ("checks_state", "open", "exception", "lock")
+CONFIRMED = ("checks_state", "open", "exception", "lock", "own")
 COUNTS = ("checks_total", "checks_not_passed", "open_total")
 
 
@@ -241,8 +244,20 @@ def test_a_pair_the_hub_has_not_read_names_no_total(checkpoints: Checkpoints) ->
 def test_a_closed_release_names_no_check_and_still_what_it_brought(checkpoints: Checkpoints) -> None:
     filled(checkpoints)
     release_pull(checkpoints, state="closed")
-    confirmed: dict[str, Any] = {"checks_state": "unread", "open": [], "exception": None, "lock": "not_open"}
+    Device(checkpoints.outbox.desk, UUID(str(checkpoints.scene.wg)))  # the offers are those of a deploy target
+    worked_out(checkpoints.outbox.hub)
+    right = {"account_id": None, "role": None, "read_at": None, "reason": "account_unknown"}
+    own: dict[str, Any] = {"act": "rollout", "refusal": "not_merged", "conditions": [], "right": right, "node_id": None}
+    confirmed: dict[str, Any] = {
+        "checks_state": "unread",
+        "open": [],
+        "exception": None,
+        "lock": "not_open",
+        "own": own,
+    }
     short = read(checkpoints, limit="10")
+    # closed without a merge: nothing the asking person could give, neither the merge nor its rollout
+    confirmed["own"] = {**own, "right": short["own"]["right"]}
     assert {name: short[name] for name in CONFIRMED} == confirmed
     assert [short["checks"], *(short[name] for name in COUNTS)] == [[], 0, 0, 0]
     assert (len(short["pulls"]), short["pulls_total"], short["migrations_total"]) == (10, 1200, 14)

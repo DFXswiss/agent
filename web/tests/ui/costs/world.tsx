@@ -1,6 +1,7 @@
 // The pages of the cost monitoring over a fake hub (ADR-1010): a store with the organization's member names (verified
 // `member.profile` events), a client whose answers the test gives per request target, and a memory router with the
-// four pages. Every request is recorded.
+// pages. A test answers a request for one page of a list (`?part=`) with the whole answer it stands in (`answered`).
+// Every request is recorded.
 import { render } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { vi } from 'vitest';
@@ -12,10 +13,11 @@ import { CostsModelsScreen } from '../../../src/ui/screens/costs/CostsModelsScre
 import { CostsPeopleScreen } from '../../../src/ui/screens/costs/CostsPeopleScreen';
 import { CostsPersonModelsScreen } from '../../../src/ui/screens/costs/CostsPersonModelsScreen';
 import { CostsPersonScreen } from '../../../src/ui/screens/costs/CostsPersonScreen';
+import { CostsPersonTasksScreen } from '../../../src/ui/screens/costs/CostsPersonTasksScreen';
 import { CostsScreen } from '../../../src/ui/screens/costs/CostsScreen';
 import { CostsTasksScreen } from '../../../src/ui/screens/costs/CostsTasksScreen';
 import { AppEnvProvider } from '../../../src/ui/shell/context';
-import { ADA, BOB, ORG } from '../../core/costs/fixtures';
+import { ADA, answered, BOB, ORG } from '../../core/costs/fixtures';
 import { appStandIn } from '../app-stand-in';
 
 /** The hub's answer to a request target: a body, or a thrown refusal. */
@@ -25,6 +27,7 @@ export const PAGES = [
   { path: '/o/:org/costs', element: <CostsScreen /> },
   { path: '/o/:org/costs/people', element: <CostsPeopleScreen /> },
   { path: '/o/:org/costs/people/:user', element: <CostsPersonScreen /> },
+  { path: '/o/:org/costs/people/:user/tasks', element: <CostsPersonTasksScreen /> },
   { path: '/o/:org/costs/tasks', element: <CostsTasksScreen /> },
   { path: '/o/:org/costs/models', element: <CostsModelsScreen /> },
   { path: '/o/:org/costs/people/:user/models', element: <CostsPersonModelsScreen /> },
@@ -53,7 +56,7 @@ export function open(path: string, answer: Answer, locale: 'en' | 'de' = 'en') {
       body: { display_name: name },
     })),
   );
-  const request = vi.fn(async (_method: string, target: string) => answer(target));
+  const request = vi.fn(async (_method: string, target: string) => answered(target, await answer(target)));
   // as the session's `tasks` (`core/account/session.ts`): a getter that builds a new object on every access, so a page
   // that starts its reads anew whenever its context changes would render without end here as in the app
   const app = {

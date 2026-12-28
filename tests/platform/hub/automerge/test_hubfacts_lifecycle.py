@@ -350,6 +350,40 @@ def test_a_change_written_after_the_build_gives_no_order_until_the_facts_are_bui
     assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "changes_requested", None)
 
 
+def test_a_link_held_by_its_checks_is_ordered_after_the_facts_are_built_green(scene: Scene) -> None:
+    """ADR-3826: a head decided `waiting`/`checks` (a migration without the line of the database change notice) is
+    ordered as soon as a build keeps green facts, whether the checks turned green or the text got the line."""
+    red = {**BUILT, "checks": "failure", "red_checks": True}
+    scene.run(built(red))
+    assert (scene.decided()["state"], scene.decided()["reason"]) == ("waiting", "checks")
+    # the checks turned green: a change of a check makes the facts due, the next pass keeps green ones
+    scene.later("UPDATE hub.core_pull SET changed_at = changed_at + interval '1 second' WHERE repo_id = %s")
+    scene.run(built())
+    found = scene.decided()
+    assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "executor_unavailable", None), found
+
+
+def test_an_edit_of_the_text_makes_the_facts_due_and_the_line_orders_the_merge(scene: Scene) -> None:
+    """ADR-3826: the hub keeps no text of a pull request; an edit of it is GitHub's newer `updated_at` of the pull
+    request, which the reader writes (`handoff.write_pull`), and that moves `hub.core_pull.changed_at`. So the facts
+    judged on the old text are stale, and the build with the line is ordered."""
+    scene.run(built({**BUILT, "checks": "failure", "red_checks": True}))
+    assert scene.decided()["reason"] == "checks"
+    [(before,)] = scene.desk.rows("SELECT changed_at FROM hub.core_pull WHERE repo_id = %s", str(scene.repo.id))
+    scene.later(
+        "UPDATE hub.core_pull SET updated_at = COALESCE(updated_at, changed_at) + interval '1 minute',"
+        " read_at = changed_at + interval '1 second' WHERE repo_id = %s"
+    )
+    [(after,)] = scene.desk.rows("SELECT changed_at FROM hub.core_pull WHERE repo_id = %s", str(scene.repo.id))
+    assert after > before
+    found = scene.decided()
+    assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "not_read_yet", None)
+    scene.run(built())
+    assert len(scene.built) == 2
+    found = scene.decided()
+    assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "executor_unavailable", None), found
+
+
 def test_a_build_moves_the_time_of_a_merge_commit_check_only_when_the_check_changed(scene: Scene) -> None:
     """A second build with the same checks of GitHub's merge commit leaves their rows as they are; one whose check
     changed moves that row alone (red on the old state: every build wrote every row's `read_at` anew, so the merge

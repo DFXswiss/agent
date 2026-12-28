@@ -6,8 +6,8 @@
 //
 // - `GET /v1/subscriptions/{id}` answers the own records of both providers and an organization's to its admins
 //   (`readById` of `onelist.ts`): the own subscription of either provider logs in on "Model access" (`startLoginPath`),
-//   a further one here - of the first provider by link and code, automatically when the opened record holds its own
-//   mailbox, of the second one on a device of the user -; an organization's on a device of its key.
+//   a further one of either here by link and code, automatically when the opened record holds its own mailbox; an
+//   organization's on a device of its key.
 // - any other ID - removed meanwhile, not the reader's to log in, or of no kind this version knows - is null: nothing
 //   opens.
 //
@@ -23,7 +23,6 @@ import {
 } from '../credentials/subscriptions';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext } from '../requests/client';
-import type { Subscription } from './kinds';
 import { startLoginPath } from './subscriptions';
 
 export type UnlistedLogin =
@@ -31,13 +30,7 @@ export type UnlistedLogin =
   | { readonly kind: 'page'; readonly path: string }
   /** By link and code or from a mailbox: a further subscription, own or with `org` that organization's; `name` its own
    *  name. */
-  | { readonly kind: 'link'; readonly name: string | null; readonly org?: string; readonly input: LoginInput }
-  /** On a device of the user, or with `org` on one of that organization's key; without `subscriptionId` the plain
-   *  primary one of the organization. */
-  | { readonly kind: 'device'; readonly name: string | null; readonly org?: string; readonly subscriptionId?: string };
-
-/** How a subscription of each provider logs in here: an organization's, and a further one of the user. */
-const LOGIN_BY: Readonly<Record<Subscription['family'], 'link' | 'device'>> = { claude: 'link', openai: 'device' };
+  | { readonly kind: 'link'; readonly name: string | null; readonly org?: string; readonly input: LoginInput };
 
 const headerOf = (record: unknown): Record<string, unknown> =>
   isRecord(record) && isRecord(record.header) ? record.header : {};
@@ -62,22 +55,20 @@ export async function unlistedLogin(context: RequestsContext, id: string): Promi
       (opened) => opened.body,
       () => null,
     );
-  if (LOGIN_BY[provider] === 'device') {
-    // the plain login is the organization's primary one's without a name and a note; one that does not open is named by
-    // its ID, as every further one is
-    const plain = primary && body !== null && body.name === undefined && body.note === undefined;
-    return {
-      kind: 'device',
-      name: nameOf(body),
-      ...(org !== undefined && { org }),
-      ...(!plain && { subscriptionId: id }),
-    };
-  }
   const own = body !== null && isMailbox(body.mailbox);
+  // the plain login is the organization's primary one's, which only the second provider has, without a name, a note
+  // and a mailbox; one that does not open is named by its ID, as every further one is
+  const plain = primary && body !== null && [body.name, body.note, body.mailbox].every((value) => value === undefined);
   return {
     kind: 'link',
     name: nameOf(body),
     ...(org !== undefined && { org }),
-    input: { subscriptionId: id, mode: own ? 'automatic' : 'manual', ...(own && { ownMailbox: true }) },
+    input: {
+      program: provider,
+      subscriptionId: id,
+      mode: own ? 'automatic' : 'manual',
+      ...(own && { ownMailbox: true }),
+      ...(plain && { plain }),
+    },
   };
 }

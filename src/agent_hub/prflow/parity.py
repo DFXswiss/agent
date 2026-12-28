@@ -22,6 +22,27 @@ run or are green, it orders the Review 1 as for every other one. A cancel needs 
 the same pass as its intents the planner records how it sees the head (`status`), so the kept statuses say what it saw
 and since when (`_views`). `PLANNED` says of every kind and status whether the planner plans the kind then.
 
+**What a verdict rests on.** Each input has one place that every rule asks, and one that is not proven gives
+`not_judged`, never `explained` nor `agree`:
+
+- the light checks of a head at a time: `_light`, of each run by its latest attempt that had ended, of each workflow by
+  the run made last (then by the ID, as `automerge.hubfacts.workflow_runs`). Whether the mirror proves them for the head
+  is `_unread`: it does not while a reason is open that a delivery about the head was not applied (`History.unsettled`,
+  `ghmirror.ci.UNHELD`), and then no case of its runs is judged. A green run whose further attempt had not ended yet may
+  be going again (`UNSURE`).
+- which run was made last: `_last`. The end of a run is no creation: one the mirror keeps no creation of may have been
+  made at any time before its end. Where that changes what the head showed, it showed one of several things
+  (`_may_show`), and what depends on which one it was is not judged.
+- whose a run was when a write could name it: `Run.named_by`, from when the intent was sent until it expired.
+- the runs of one start: `_act`, all within one hour, also those that only may be of it.
+- a job of the coordinator: `parity_waits.Standing`, with its head and since when it was given. Only the row that gives
+  it is a fact (`History.jobs`); one that tells of it again is none. It is of one pull request of the task, decided once
+  for all of them (`parity_waits._owner`), or of none that is known (`Drive.unclear`).
+- that the coordinator ordered the re-run: `parity_waits.gave`, from the begin of the runs that miss an attempt on. No
+  wait explains one it ordered and nothing followed (`_not_rerun`).
+- the merge: `Merge`. What the head showed and what the merge answers is asked for the time it happened by GitHub's
+  word (`History.merged_at`); its day is the one the hub saw it on, since an earlier one may be compared already.
+
 **The kinds**: when the planner records an intent, what carries it out, and what proves it.
 
 - `review_1`: no valid Review 1 at the head; once per head and state. A review of that run (`hub.core_review`), or the
@@ -35,9 +56,10 @@ and since when (`_views`). `PLANNED` says of every kind and status whether the p
   and still none after the first start; once per head and open cycle. A start dispatches every light workflow, so each
   needs a dispatched run of its own in the time of the intent, all within `LEFT_WITHIN` of the first one. A start the
   hub repeats after an answer that may pass (`refused:again`) sends only the workflows that lack one, so the runs since
-  the claim of the first of those attempts count, but for a start marked `records` (`_since`). A run whose event the
-  mirror does not keep may be such a run or not: it proves no agreement and no difference (`event_not_kept`), and only
-  a light workflow without any run says that the start did not follow whole.
+  the claim of the first of those attempts count, but for a start marked `records` (`_since`), which leaves out every
+  workflow that had a run of the head before it (`_ran`). A run whose event the mirror does not keep may be such a run
+  or not: it proves no agreement and no difference (`event_not_kept`), and only a light workflow without any run says
+  that the start did not follow whole.
 - `ci_rerun`: a red light check; once per head. It asks for a second attempt of every light run that was red at its
   first one, each by the ID of the run, and judges each on its own: what a late attempt of one leaves open says nothing
   of another that surely has none. Which ones it could select is decided when it was sent (`_selected`).
@@ -52,7 +74,9 @@ and since when (`_views`). `PLANNED` says of every kind and status whether the p
 - `merge_request`: a finished pull request out of draft; once per head. The merge of exactly the head, before a return
   to draft or a close. Who merged comes first: what a person did or ordered shows nothing of the handoff
   (`person_merge`), with an intent or without, and one of an unknown origin is not judged. Before both comes a merge
-  while the kept light runs of the head were not green (`merged_not_green`, `_merged_red`).
+  while the light checks of the head were not green (`merged_not_green`, `_merge_checks`): it is always a case of its
+  own on the day of the merge, however long before that its intent was recorded, and that intent then says nothing more
+  (`merge_counted`). Where no row proves that they were green, the merge is not judged.
 - `status`, `ask`, `ci_approve`: nothing is kept that answers them (`NO_FACT`).
 
 **An intent.** One the hub tried to write itself is judged by what became of it. One it carried out (`done`) stands for
@@ -145,7 +169,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from functools import partial
 from typing import NamedTuple
@@ -175,6 +199,11 @@ EXPLAINED: Mapping[str, tuple[str, str]] = {
         f"{ADR} step 5",
         "The planner's status turned to one that refuses the step within the hour the intent could still run, and never"
         " allowed it again for as long: a write for another state is stale and never sent.",
+    ),
+    "hold_recorded": (
+        f"{ADR}, addendum on the draft hold",
+        "The planner's draft hold is a record alone: the hub never returns a pull request to draft for it, and the hold"
+        " still keeps it from every Ready and merge of the hub.",
     ),
     "nothing_to_cancel": (
         f"{ADR} step 5",
@@ -252,10 +281,12 @@ NOT_JUDGED: Mapping[str, str] = {
     "no_counterpart": "Nothing but the planner writes this status, so there is nothing to compare it with.",
     "reason_not_kept": "No kept row says why the coordinator asked a person, or which of two waits one reason named.",
     "approver_not_kept": "The mirror does not keep whether and by whom a held run was approved.",
-    "mirror_not_current": "The mirror of GitHub is off, behind or without the repository: no run or actor is known.",
+    "mirror_not_current": "The mirror of GitHub is off, behind, without the repository or did not apply a delivery"
+    " about the head: its runs or actors are not known.",
     "no_light_workflows": "The hub knows no light workflow of the repository.",
     "no_coordinator": "No coordinator drove the pull request for a pass while the state stood: nobody decided it.",
-    "jobs_cut": "The comparison did not read back to the row that says whether a coordinator drove it then.",
+    "jobs_cut": "No row that was read says whether a coordinator drove it then, or of which pull request of the task"
+    " the job was.",
     "planner_silent": "The planner had recorded no status of the head by then, so nothing says that it saw it.",
     "planner_waited": "The planner's statuses of the head are none in which it plans the step, or they decide nothing.",
     "route_not_kept": "The hub does not keep the route the pull request had then, or whether its head is a fork's.",
@@ -270,6 +301,8 @@ NOT_JUDGED: Mapping[str, str] = {
     "event_not_kept": "The mirror does not keep the event of a run, so nobody knows whether it was dispatched.",
     "send_back_not_kept": "No row keeps whether the held pull request was to go back (`Assessment.send_back`).",
     "actor_not_kept": "The mirror is current, but no event it keeps names who did it.",
+    "merge_counted": "The merge that followed was not green: it is a case of its own, on the day of the merge.",
+    "seen_later": "Compared again, the day lost a difference only by what the hub kept after the first comparison.",
 }
 """Why a case is not judged (module docstring)."""
 NO_FACT: Mapping[str, str] = {
@@ -282,6 +315,7 @@ NOTHING_FOLLOWED, PARTLY_FOLLOWED = "nothing_followed", "partly_followed"
 NO_INTENT, WRITE_FAILED = "no_intent", "write_failed"
 MERGED_NOT_GREEN = "merged_not_green"
 STALE, FAILED = (EXPLAINED_RESULT, "stale"), (UNEXPLAINED, WRITE_FAILED)
+HOLD_RECORDED = (EXPLAINED_RESULT, "hold_recorded")
 UNEXPLAINED_CAUSES = (NOTHING_FOLLOWED, PARTLY_FOLLOWED, NO_INTENT, WRITE_FAILED, MERGED_NOT_GREEN)
 """An intent nothing followed, or only a part of what it asks for, a fact no intent was recorded for, an intent whose
 write was refused or failed, and a merge of a head whose light checks were not green, whoever merged it."""
@@ -401,6 +435,9 @@ class Intent:
         """Until when it can still run: the hour counts from the record, whenever it is claimed."""
         return self.recorded + LEFT_WITHIN
 
+    def recorded_by(self, at: datetime) -> bool:
+        return self.recorded <= at
+
     def case(self, result: str, cause: str) -> Case:
         return Case(self.kind, self.head, self.recorded, result, cause)
 
@@ -423,12 +460,16 @@ class Run:
     """The hub's re-run may name the run (`runs.own`); None while the kept rows do not say it."""
     cancellable: bool | None = True
     """The hub's cancel may name it (`runs.cancellable`); None while the kept rows do not say it."""
-    rerunnable_at: tuple[tuple[datetime, bool | None], ...] = ()
-    """`rerunnable` when each re-run of the head was sent: other pull requests of its branch come and go."""
+    written: datetime = EVER
+    """When the mirror wrote its newest state."""
+    named: tuple[tuple[str, datetime, bool | None], ...] = ()
+    """The same for each re-run and cancel of the head, by its kind and when it was sent: other pull requests of its
+    branch come and go."""
 
-    def rerunnable_by(self, intent: Intent) -> bool | None:
-        """The re-run `intent` may name the run."""
-        return next((own for at, own in self.rerunnable_at if at == intent.sent), self.rerunnable)
+    def named_by(self, intent: Intent) -> bool | None:
+        """The re-run or cancel `intent` may name the run."""
+        always = self.rerunnable if intent.kind == "ci_rerun" else self.cancellable
+        return next((own for kind, at, own in self.named if (kind, at) == (intent.kind, intent.sent)), always)
 
 
 @dataclass(frozen=True)
@@ -486,14 +527,20 @@ class History:
     """The retries of the repository are a person's (`light.manual_retry`)."""
     platform_runs: bool = False
     """The platform runs the light checks of the repository itself (`light.platform_runs`): no run of them is kept."""
+    unsettled: frozenset[str] = frozenset()
+    """The heads whose runs the mirror does not prove: a delivery about them was not applied (`ghmirror.ci.UNHELD`)."""
     elsewhere: frozenset[str] = frozenset()
     """The heads with a light run left out of `runs` since it names other pull requests alone."""
     actors: tuple[tuple[bool, datetime, str | None], ...] | None = None
     """GitHub's events into draft (True) and out of it, each with its time and login; None while the mirror does not say
     them, which leaves `merged_by` unknown as well."""
     merged_by: str | None = None
+    merged_at: datetime | None = None
+    """When it was merged by GitHub's time; the kept change has the time the hub saw it."""
     requests: tuple[tuple[str, str], ...] = ()
     """The origin and the head of each merge request of the executor that merged."""
+    updated: datetime = EVER
+    """When GitHub last changed the pull request."""
     lifted: tuple[tuple[str, datetime], ...] = ()
     """The holds that ended, each with when: a wait for a person (`PERSON`), and the last of the earlier pull requests
     its text names (`EARLIER`), none while one of them is open."""
@@ -506,6 +553,9 @@ class Case:
     at: datetime
     result: str
     cause: str
+    event: datetime | None = field(default=None, compare=False)
+    """When the hub saw the merge an intent is judged by, which is a case of its own at that time as long as it is a
+    difference: the same event in every comparison, of whatever day (`judge_again`)."""
 
 
 class Stay(NamedTuple):
@@ -521,6 +571,12 @@ def head_at(history: History, at: datetime) -> str:
     moves = [change for change in history.changes if change.kind == "head"]
     later = next((move for move in moves if move.at > at), None)
     return history.head if later is None else later.old or history.head
+
+
+def _came(history: History, head: str, at: datetime) -> datetime:
+    """Since when the pull request was at `head` at `at`, open or not; `EVER` where no kept change says it."""
+    moves = [c.at for c in history.changes if c.kind == "head" and c.new == head and c.at <= at]
+    return max(moves, default=EVER)
 
 
 def _left(history: History, head: str, after: datetime) -> datetime | None:
@@ -677,7 +733,7 @@ def _changed(history: History, kind: str, head: str, at: datetime) -> datetime:
     views = _views(history, head)
     # the last one that says something, also where the head has had no assessment since
     said = next((text for since, _, text in reversed(views) if since < at and text not in UNDECIDED), "")
-    ran = RAN in LIFTS.get(said, ()) and (history.platform_runs or _unread(history) is not None)
+    ran = RAN in LIFTS.get(said, ()) and (history.platform_runs or _unread(history, head) is not None)
     if kind != "draft_hold" and (ran or said == HEAVY_ROWS):
         return at - timedelta(microseconds=1)
     times = [c.at for c in history.changes if c.kind in ("head", "reopened", "draft")]
@@ -754,10 +810,12 @@ def _periods(views: Iterable[View], says: Callable[[str], str | None]) -> list[P
 
 
 def _views(history: History, head: str) -> list[View]:
-    """How the planner saw `head`: each status it recorded, since when and until when (None: it still stands)."""
-    seen = sorted(
-        ((i.sent, i.detail.get("description", "")) for i in history.intents if i.kind == "status" and i.head == head),
+    """How the planner saw `head`: each status it recorded, since when and until when (None: it still stands). The
+    reasons of a refused row (`HEAVY_ROWS` with `:`) are left out: the plan is the one of `HEAVY_ROWS`."""
+    texts = (
+        (i.sent, i.detail.get("description", "")) for i in history.intents if i.kind == "status" and i.head == head
     )
+    seen = sorted((at, HEAVY_ROWS if text.startswith(f"{HEAVY_ROWS}:") else text) for at, text in texts)
     return [(at, seen[n + 1][0] if n + 1 < len(seen) else None, text) for n, (at, text) in enumerate(seen)]
 
 
@@ -868,6 +926,13 @@ class Step(NamedTuple):
     carried: list[Fact]
 
 
+def _unclear(history: History, kind: str, head: str) -> list[Fact]:
+    """The jobs of `kind` for `head` that are of this pull request or of another one of the task, in their order: no
+    row says which (`parity_waits.Drive.unclear`)."""
+    given = {job for drive in history.drives for job in drive.unclear}
+    return sorted((at, True) for name, of, at in given if (name, of) == (kind, head))
+
+
 def _facts(history: History, kind: str) -> dict[str, list[Fact]]:
     """The reviews and jobs of `kind` of each head; one the hub carried over is none (module docstring)."""
     found: dict[str, list[Fact]] = {}
@@ -900,7 +965,7 @@ def _grouped(
 def _orders(history: History, kind: str) -> list[Case]:
     """The reviews, fixes and conflicts: the intents of each stay at a head against its jobs and reviews."""
     planned, facts = _by_head(history, kind), _facts(history, kind)
-    cases = []
+    cases = _of_nobody(history, kind, planned)
     for head in dict.fromkeys([*planned, *facts]):
         for stay, (intents, free, carried) in _grouped(history, kind, head, planned.get(head, []), facts.get(head, [])):
             every, end = list(free), _order_end(history, kind, stay)
@@ -918,6 +983,12 @@ def _orders(history: History, kind: str) -> list[Case]:
                 elif copy is not None:
                     carried.remove(copy)
                     result = EXPLAINED_RESULT, "review_carried"
+                elif any(
+                    _answers(history, intent, fact, until)
+                    for fact in _unclear(history, kind, head)
+                    if _stay_of(history, head, fact[0]) == stay  # as a job whose owner is known (`_grouped`)
+                ):
+                    result = NOT_JUDGED_RESULT, "jobs_cut"
                 else:
                     result = _unanswered(history, intent, free, end)
                 cases.append(intent.case(*result))
@@ -937,6 +1008,20 @@ def _orders(history: History, kind: str) -> list[Case]:
                     result = _unplanned_order(history, kind, head, stay, first[0], recorded=sent)
                 cases.append(Case(kind, head, first[0], *result))
     return cases
+
+
+def _of_nobody(history: History, kind: str, planned: Mapping[str, Sequence[Intent]]) -> list[Case]:
+    """A case of each attempt of an order whose first job no row gives to one pull request of the task (`_unclear`) and
+    that can stand for no intent of this one: it may lack its intent here, so it is not judged."""
+    found: dict[tuple[str, Stay | None, str], datetime] = {}
+    heads = {head: None for drive in history.drives for name, head, _ in drive.unclear if name == kind}
+    for head in heads:
+        for at, job in _unclear(history, kind, head):
+            stay = _stay_of(history, head, at)
+            own = [intent for intent in planned.get(head, []) if _stay_of(history, head, intent.sent) == stay]
+            if not any(_answers(history, intent, (at, job), None) for intent in own):
+                found.setdefault((head, stay, _attempt(history, kind, head, at + _early(kind))), at)
+    return [Case(kind, head, at, NOT_JUDGED_RESULT, "jobs_cut") for (head, _, _), at in found.items()]
 
 
 def _early(kind: str) -> timedelta:
@@ -976,7 +1061,14 @@ def _unanswered(history: History, intent: Intent, free: Sequence[Fact], end: dat
     if result[0] != UNEXPLAINED:
         return result
     cause = _undecided(history, intent, free, end)
-    return _held_back(history, intent, drove) if cause is None else (NOT_JUDGED_RESULT, cause)
+    if cause is None and intent.kind == "fix_checks" and _unread(history, intent.head) == "mirror_not_current":
+        cause = "mirror_not_current"  # a light run may have ended its state
+    if cause is not None:
+        return NOT_JUDGED_RESULT, cause
+    result = _held_back(history, intent, drove)
+    if result[0] == UNEXPLAINED and intent.kind == "fix_checks" and _undated(history, intent.head, intent.sent):
+        return NOT_JUDGED_RESULT, "state_not_kept"  # that run may have ended its state long before its own end
+    return result
 
 
 class Driven(NamedTuple):
@@ -1015,7 +1107,8 @@ def _held_back(history: History, intent: Intent, drove: Driven) -> tuple[str, st
             return UNEXPLAINED, NOTHING_FOLLOWED
     drive = drove.drive.cleared(c.at for c in history.changes if c.kind == "mergeable" and c.new != "conflict")
     shown = partial(_shown, history, intent.head)
-    said = {drive.waited(intent.kind, intent.head, *span, shown) for span in drove.stood}
+    came = _came(history, intent.head, intent.sent)
+    said = {drive.waited(intent.kind, intent.head, *span, shown, came=came) for span in drove.stood}
     if False in said:
         return UNEXPLAINED, NOTHING_FOLLOWED
     if drove.cut:
@@ -1032,17 +1125,46 @@ def _shown(history: History, head: str, fact: str, *, since: datetime, until: da
         before = [result for at, result in second if at <= since + parity_waits.PASS]
         later = [r for at, r in second if at > since + parity_waits.PASS and (last is None or at < last)]
         return {*(before[-1:] or ["missing"]), *later} == {"defects"}
-    if history.platform_runs or _unread(history) is not None:
+    if history.platform_runs or _unread(history, head) is not None:
         return None
+    if fact == parity_waits.LIGHT_GREEN:
+        return _long_green(history, head, since, until)
     runs = [run for run in history.runs or () if run.head == head]
     times = [since, *(at for run in runs for at in (_began(run), run.ended) if at > since)]
-    return all(
+
+    def red(at: datetime) -> bool | None:
         # a red job shows the check red before GitHub ends its run
-        _lights(history, head, at) == "failed"
-        or any(_began(run) <= at < run.ended for run in runs if run.conclusion in RED)
-        for at in times
-        if at == since or last is None or at < last
-    )
+        going = [run for run in runs if run.conclusion in RED and at < run.ended]
+        states = _may_show(history, head, at)
+        if states == {"failed"} or any(run.created_at is not None and run.created_at <= at for run in going):
+            return True
+        return None if "failed" in states or any(run.created_at is None for run in going) else False
+
+    said = {red(at) for at in times if at == since or last is None or at < last}
+    return False if False in said else None if None in said else True
+
+
+def _long_green(history: History, head: str, since: datetime, until: datetime | None) -> bool | None:
+    """The light runs of `head` were green without a break for longer than `LEFT_WITHIN` from `since` to `until`, or are
+    green to the end where the time has none: the coordinator read that long ago. None where that depends on an attempt
+    nobody knows the begin of (`UNSURE`)."""
+    runs = [run for run in history.runs or () if run.head == head]
+    turns = {at for run in runs for at in (_began(run), run.ended) if at > since and (until is None or at < until)}
+    states = [(at, _lights(history, head, at)) for at in sorted({since, *turns})]
+
+    def green(*wanted: str) -> bool:
+        began: datetime | None = None
+        for at, state in states:
+            if state in wanted:
+                began = began or at
+                continue
+            if began is not None and at - began > LEFT_WITHIN:
+                return True
+            began = None
+        return began is not None and (until is None or until - began > LEFT_WITHIN)
+
+    sure = green("passed")
+    return sure if sure == green("passed", UNSURE) else None
 
 
 def _standing(history: History, intent: Intent) -> list[tuple[datetime, datetime | None]]:
@@ -1083,6 +1205,7 @@ def _undecided(history: History, intent: Intent, free: Sequence[Fact], end: date
     due = max(_waited(_retries(history, intent.head, intent.sent)), default=EVER) if retried else EVER
     ends = [stay.until for stay in _stays(history, intent.head) if stay.until is not None and stay.until <= intent.sent]
     jobs = [at for kind, head, at in history.jobs if (kind, head) == (intent.kind, intent.head)]
+    jobs += [at for at, _ in _unclear(history, intent.kind, intent.head)]
     jobs = [at for at in jobs if at >= state.since or (retried and _reddening(history, intent, at))]
     given = [at for at in jobs if _attempt(history, intent.kind, intent.head, at) == name]
     missed = (not _assessed(history, intent.head, max(at, due), left) for at in given for left in ends if at <= left)
@@ -1106,8 +1229,8 @@ def _reddening(history: History, intent: Intent, at: datetime) -> bool:
         [r for r in sorted(history.reviews, key=lambda r: r.at) if r.head == intent.head and r.at < at]
     )
     runs = [run for run in history.runs or () if run.head == intent.head]
-    red = any(_began(run) <= at < run.ended for run in runs if run.conclusion in RED)
-    return clean is not None and (not runs or red)
+    red = any(at < run.ended and (run.created_at or EVER) <= at for run in runs if run.conclusion in RED)
+    return clean is not None and (not runs or red or intent.head in history.unsettled)
 
 
 def _order_end(history: History, kind: str, stay: Stay | None) -> datetime | None:
@@ -1210,25 +1333,90 @@ def _said(history: History, kind: str, head: str, at: datetime) -> datetime:
     return found[-1].seen - PASS - CLOCKS if found and found[-1].says == PLANS else at
 
 
-def _light(history: History, head: str, file: str, at: datetime) -> str:
-    """What the kept runs of one light workflow say of `head` at `at`, in the words of the assessment."""
+LIGHTS = ("failed", "missing", "pending", "passed")
+"""What the light checks of a head can be, the one that comes first among several workflows first (`facts._light`)."""
+
+
+def _light(history: History, head: str, file: str, at: datetime) -> frozenset[str]:
+    """What one light workflow of `head` can have been at `at` by its kept runs (`LIGHTS`): the run made last decides,
+    each by its latest attempt that had ended. More than one where the rows do not say it: they keep the begin of a
+    first attempt alone, so a green run may have gone again already, and may lack when a run was made (`_last`)."""
+    tries: dict[int, list[Run]] = {}
     # a run that skipped every job ran nothing, so it is none to the planner either (`store.read_pull`)
-    runs = [r for r in history.runs or () if r.head == head and r.file == file and r.conclusion != "skipped"]
-    ended = [run for run in runs if run.status == "completed" and run.ended <= at]
-    newest = max(ended, key=_order, default=None)
-    # a later attempt may have begun before `at` or after it, a first one began with its run
-    going = [run for run in runs if run not in ended and run.attempt == 1 and _began(run) <= at]
-    if any(newest is None or _order(run) > _order(newest) for run in going):
-        return "pending"
-    if newest is None:
-        return "missing"
-    return "failed" if newest.conclusion in RED else "passed" if newest.conclusion == "success" else "pending"
+    for run in history.runs or ():
+        if (run.head, run.file) == (head, file) and run.conclusion != "skipped":
+            tries.setdefault(run.id, []).append(run)
+    said: dict[int, set[str]] = {}
+    unborn: set[int] = set()  # nobody knows whether they had been made by then
+    for ident, own in tries.items():
+        made = _made(own)
+        ended = max(
+            (run for run in own if run.status == "completed" and run.ended <= at),
+            key=lambda run: run.attempt,
+            default=None,
+        )
+        if ended is None:
+            if made is not None and made > at:
+                continue
+            # where its first attempt is not kept that one may have ended either way
+            said[ident] = {"pending"} if min(run.attempt for run in own) == 1 else {"failed", "pending", "passed"}
+            unborn |= {ident} if made is None else set()
+            continue
+        said[ident] = {
+            "failed" if ended.conclusion in RED else "passed" if ended.conclusion == "success" else "pending"
+        }
+        if said[ident] == {"passed"} and any(run.attempt > ended.attempt for run in own):
+            said[ident].add("pending")
+    sure = [ident for ident in said if ident not in unborn]
+    states = {state for ident in _last([tries[ident] for ident in said], sure) for state in said[ident]}
+    return frozenset(states if sure else {*states, "missing"})
+
+
+def _made(attempts: Iterable[Run]) -> datetime | None:
+    """When the run of these attempts was made; None where the mirror does not keep it. Its end says nothing of that
+    but that it was made before."""
+    return next((run.created_at for run in attempts if run.created_at is not None), None)
+
+
+def _last(tries: Sequence[Sequence[Run]], sure: Iterable[int]) -> set[int]:
+    """The runs, each given by its attempts, that can be the one made last (then by the ID, as
+    `automerge.hubfacts.workflow_runs` orders them); `sure`: those that were there. One the mirror keeps no creation of
+    was made at some time before its first kept end, so it is an earlier one only where another was made after that
+    end."""
+    low, high = dict[int, tuple[datetime, int]](), dict[int, tuple[datetime, int]]()
+    for own in tries:
+        made, ident = _made(own), own[0].id
+        low[ident] = (made or EVER, ident if made is not None else 0)
+        high[ident] = (made or min(run.ended for run in own), ident)
+    last = max((low[ident] for ident in sure), default=(EVER, 0))
+    return {ident for ident, place in high.items() if place >= last}
+
+
+UNSURE, NOT_GREEN = "unsure", "not_green"
+"""What the kept runs leave open of the light checks of a head: whether they were green, or only in which way they were
+not (`_lights`)."""
+
+
+def _may_show(history: History, head: str, at: datetime) -> frozenset[str]:
+    """What the light checks of `head` can have been at `at` by the kept runs of every light workflow (`LIGHTS`): one
+    red or missing workflow comes first (`facts._light`). None where the mirror does not prove them (`_unread`)."""
+    if _unread(history, head) is not None:
+        return frozenset()
+    each = [_light(history, head, file, at) for file in history.light]
+    return frozenset(
+        state
+        for n, state in enumerate(LIGHTS)
+        if any(state in one for one in each) and all(one & {*LIGHTS[n:]} for one in each)
+    )
 
 
 def _lights(history: History, head: str, at: datetime) -> str:
-    """What the kept light runs say of `head` at `at`: one red or missing workflow comes first (`facts._light`)."""
-    found = {_light(history, head, file, at) for file in history.light}
-    return next((state for state in ("failed", "missing", "pending") if state in found), "passed" if found else "")
+    """What the kept light runs say of `head` at `at` (`_may_show`): one of `LIGHTS`, `UNSURE` or `NOT_GREEN`; empty
+    where the mirror does not prove them."""
+    found = _may_show(history, head, at)
+    if len(found) > 1:
+        return UNSURE if "passed" in found else NOT_GREEN
+    return next(iter(found), "")
 
 
 def _light_since(history: History, head: str, at: datetime, wanted: str, early: timedelta) -> datetime | None:
@@ -1238,7 +1426,9 @@ def _light_since(history: History, head: str, at: datetime, wanted: str, early: 
     runs = [run for run in history.runs or () if run.head == head]
     times = {time for run in runs for time in (_began(run), run.ended) if time <= at}
     for time in sorted(times, reverse=True):
-        if _lights(history, head, time) != wanted:
+        found = _may_show(history, head, time)
+        # a green run that may go again already lifts no known bound
+        if found != {wanted} and (wanted != "passed" or found != {"passed", "pending"}):
             break
         since = time - early
     return since
@@ -1246,18 +1436,8 @@ def _light_since(history: History, head: str, at: datetime, wanted: str, early: 
 
 def _not_green(history: History, head: str, at: datetime) -> bool:
     """A kept run shows that a light check of `head` was not green at `at`."""
-    return any(_light(history, head, file, at) in ("failed", "pending") for file in history.light)
-
-
-def _merged_red(history: History, head: str, at: datetime) -> bool:
-    """The kept runs show that the light checks of `head` were not green when it was merged at `at` nor within the
-    clocks of it: one was red, still ran or never had. Only of an ordinary pull request, whose merge waits for them, and
-    never where a run of the head names other pull requests alone (`History.elsewhere`), which may have made its commit
-    green."""
-    known = _unread(history) is None and not history.platform_runs and head not in history.elsewhere
-    if not known or history.route != "ordinary":
-        return False
-    return all(_lights(history, head, when) != "passed" for when in (at - CLOCKS, at, at + CLOCKS))
+    shown = [_light(history, head, file, at) for file in history.light]
+    return _unread(history, head) is None and any("passed" not in one and one != {"missing"} for one in shown)
 
 
 def _retries(history: History, head: str, at: datetime) -> list[Intent]:
@@ -1273,10 +1453,6 @@ def _waited(retries: Iterable[Intent]) -> list[datetime]:
     it last could be."""
     known = [(i.sent if i.mode == "shadow" or i.claimed is not None else i.expires) for i in retries]
     return [at + RERUN_WAIT for at in known]
-
-
-def _order(run: Run) -> tuple[datetime, int]:
-    return run.created_at or run.ended, run.attempt
 
 
 def _state(history: History, kind: str, head: str, at: datetime) -> Span:
@@ -1314,13 +1490,22 @@ def _red(history: History, head: str, at: datetime, clean: datetime | None) -> S
     it."""
     if history.platform_runs:
         return Span(EVER, None)
-    unread = _unread(history)
+    unread = _unread(history, head)
     runs = [run for run in history.runs or () if run.head == head and run.status == "completed" and run.ended <= at]
-    newest = [max(own, key=_order) for file in history.light if (own := [run for run in runs if run.file == file])]
-    red = [run for run in newest if run.conclusion in RED]
+    newest: list[Run] = []  # of each workflow the latest attempt of the run made last, or of each that can be it
+    red = False
+    for file in history.light:
+        tries: dict[int, list[Run]] = {}
+        for run in sorted((run for run in runs if run.file == file), key=lambda run: run.attempt):
+            tries.setdefault(run.id, []).append(run)
+        found = [tries[ident][-1] for ident in _last(list(tries.values()), tries)]
+        red = red or (bool(found) and all(run.conclusion in RED for run in found))
+        newest += found
     if unread is not None or clean is None or not red:
         return Span(EVER, None, unread or "state_not_kept")
     since = max(clean, *(run.ended for run in newest))
+    if _undated(history, head, since):  # it may have begun right after, which ended the state
+        return Span(EVER, None, "state_not_kept")
     until = min((_began(run) for run in history.runs or () if run.head == head and _began(run) > since), default=None)
     retries = _retries(history, head, at)
     if not retries:
@@ -1342,11 +1527,11 @@ def _unplanned_order(
     return result
 
 
-def _unread(history: History) -> str | None:
-    """Why no kind of `RUN_KINDS` can be judged."""
+def _unread(history: History, head: str | None = None) -> str | None:
+    """Why no kind of `RUN_KINDS` can be judged, of the pull request or of `head`: the light runs are not proven."""
     if not history.light:
         return "no_light_workflows"
-    return "mirror_not_current" if history.runs is None else None
+    return "mirror_not_current" if history.runs is None or head in history.unsettled else None
 
 
 def _cycle(history: History, run: Run) -> str:
@@ -1358,14 +1543,25 @@ def _cycle(history: History, run: Run) -> str:
 
 
 def _began(run: Run) -> datetime:
+    """When the run was made, or by when it surely was where the mirror does not keep that: never its place among other
+    runs (`_last`), nor that it had not been made before (`_undated`)."""
     return run.created_at or run.ended
+
+
+def _undated(history: History, head: str, after: datetime) -> bool:
+    """A light run of `head` whose creation the mirror does not keep may have been made after `after`."""
+    tries: dict[int, list[Run]] = {}
+    for run in history.runs or ():
+        if run.head == head:
+            tries.setdefault(run.id, []).append(run)
+    return any(_made(own) is None and min(run.ended for run in own) > after for own in tries.values())
 
 
 def _since(intents: Sequence[Intent], intent: Intent) -> datetime:
     """Since when a run of a start can belong to `intent`: since the first earlier attempt of the head and cycle GitHub
     may have carried out in part, since the hub then starts only the workflows without a run since that one
-    (`live._restarted`). A start marked `records` always sends every workflow. As the hub itself does (`runs.begun`), a
-    run from before the claim of a write belongs to somebody else's start."""
+    (`live._restarted`). A start marked `records` sends every workflow without a run of the head (`live._ran`, `_ran`).
+    As the hub itself does (`runs.begun`), a run from before the claim of a write belongs to somebody else's start."""
     parts = [i for i in intents if i.sent < intent.sent and any(o.startswith("refused:again") for o in i.outcomes)]
     tried = [intent] if intent.detail.get("records") == "true" else [*parts, intent]
     return min(i.sent - (CLOCKS if i.claimed is None else CLAIM_CLOCKS) for i in tried)
@@ -1390,29 +1586,42 @@ def _given_again(intents: Sequence[Intent], intent: Intent) -> bool:
     return any(until is None or i.sent <= until for i in later)
 
 
+Started = dict[tuple[str, str], list[Run]]
+"""The first attempts of runs by their head and open cycle, in the order of their begins."""
+
+
+def _dispatched(history: History, runs: Sequence[Run]) -> tuple[Started, Started]:
+    """The runs surely dispatched at a known time, and those of which the mirror keeps the event or the begin not: one
+    without a kept begin may be of each open cycle until its end."""
+    begun: Started = {}
+    unknown: Started = {}
+    for run in sorted(runs, key=_began):
+        if run.dispatched is not False and run.attempt == 1:
+            sure, cycle = run.dispatched and run.created_at is not None, _cycle(history, run)
+            for number in [cycle] if run.created_at is not None else map(str, range(int(cycle) + 1)):
+                (begun if sure else unknown).setdefault((run.head, number), []).append(run)
+    return begun, unknown
+
+
 def _starts(history: History, runs: Sequence[Run]) -> list[Case]:
     """The starts of the light checks of each head and open cycle."""
     planned: dict[tuple[str, str], list[Intent]] = {}
     for head, found in _by_head(history, *STARTS).items():
         for intent in found:
             planned.setdefault((head, intent.detail.get("cycle", "0")), []).append(intent)
-    begun: dict[tuple[str, str], list[Run]] = {}
-    unknown: dict[tuple[str, str], list[Run]] = {}
-    for run in sorted(runs, key=_began):
-        if run.dispatched is not False and run.attempt == 1:
-            (begun if run.dispatched else unknown).setdefault((run.head, _cycle(history, run)), []).append(run)
+    begun, unknown = _dispatched(history, runs)
     cases = []
     for key in dict.fromkeys([*planned, *begun]):
         head, intents, started, unsure = key[0], planned.get(key, []), begun.get(key, []), unknown.get(key, [])
         free, results = list(started), dict[int, tuple[str, str]]()
         marked = any(intent.detail.get("records") == "true" for intent in intents)
         for intent, since, until in _spans(history, intents):
-            own = _begun_in(history, intent, free, since, until)
+            own, whole = _act(history, intent, free, unsure, since=since, until=until)
             free = [run for run in free if run not in own.values()]
             # while the review records decide, the marked intent of the same start is the one that counts
             if own or not marked or intent.detail.get("records") == "true":
-                maybe = _begun_in(history, intent, unsure, since, until)
-                results[id(intent)] = _start(history, intent, own.keys(), maybe.keys())
+                files = own.keys() | _ran(runs, intent, since) if own else own.keys()
+                results[id(intent)] = _start(history, intent, files, whole=whole)
         for intent in intents:
             lost = _lost(intent)
             # no start of anybody else says anything of it, and one that failed is no mere record, marked or not
@@ -1425,21 +1634,29 @@ def _starts(history: History, runs: Sequence[Run]) -> list[Case]:
             if not further and any(i.sent - CLOCKS <= at and _lost(i) == FAILED for i in intents):
                 continue  # what somebody else started after a write of the hub failed is of its case
             result = _unplanned_start(history, head, at, intents, again=further)
-            if result[0] == UNEXPLAINED and any(_began(run) <= at for run in unsure):  # it may be a further start
+            # it may be a further start
+            if result[0] == UNEXPLAINED and any(run.created_at is None or _began(run) <= at for run in unsure):
                 result = NOT_JUDGED_RESULT, "event_not_kept"
             cases.append(Case("ci_recover" if further else "ci_dispatch", head, at, *result))
     return cases
 
 
-def _start(history: History, intent: Intent, files: Set[str], unsure: Set[str]) -> tuple[str, str]:
+def _ran(runs: Iterable[Run], intent: Intent, since: datetime) -> set[str]:
+    """The light workflows with a run of the head from before `since`, which a start marked `records` leaves out
+    (`live._ran`); none for any other start, nor for the second one after a time limit, which sends every workflow."""
+    if intent.detail.get("records") != "true" or _reason(intent) is not None:
+        return set()
+    return {run.file for run in runs if run.head == intent.head and _began(run) < since}
+
+
+def _start(history: History, intent: Intent, files: Set[str], *, whole: bool) -> tuple[str, str]:
     """The result of a start whose write did not fail: `files` are the light workflows dispatched in its time
-    (`_spans`), `unsure` those with a run then whose event the mirror does not keep. A light workflow in neither of them
-    surely has no run of it."""
-    wanted = set(history.light)
-    if files >= wanted:
+    (`_spans`) with those it left out (`_ran`), `whole`: with runs whose event or time the mirror does not keep they may
+    be every one (`_act`)."""
+    if files >= set(history.light):
         return AGREE, _own(intent)
     result = (UNEXPLAINED, PARTLY_FOLLOWED) if files else _unfollowed(history, intent)
-    if result[0] == UNEXPLAINED and files | unsure >= wanted:
+    if result[0] == UNEXPLAINED and whole:
         return NOT_JUDGED_RESULT, "event_not_kept"
     return result
 
@@ -1452,22 +1669,44 @@ def _spans(history: History, intents: Sequence[Intent]) -> list[tuple[Intent, da
     return [(i, _since(intents, i), _window(history, i, others)[1]) for others in (done, waiting) for i in others]
 
 
-def _begun_in(
-    history: History, intent: Intent, runs: Iterable[Run], since: datetime, until: datetime | None
-) -> dict[str, Run]:
-    """The first of `runs` (in their order) of every light workflow in the stay of `intent` that began from `since` to
-    `until`. All of them began within the hour of the first one, also where a repeated start completed an earlier one:
-    a start is one act."""
-    found: dict[str, Run] = {}
+def _act(
+    history: History,
+    intent: Intent,
+    runs: Iterable[Run],
+    unsure: Iterable[Run],
+    *,
+    since: datetime,
+    until: datetime | None,
+) -> tuple[dict[str, Run], bool]:
+    """The start `intent` as one act, whose runs all began within one hour, also where a repeated start completed an
+    earlier one: the first of `runs` (in their order) of every light workflow in its stay that began from `since` to
+    `until`, and whether those `unsure` complete it within the same hour. One without a kept begin may have begun at any
+    time from `since` until its end, so it is of an hour only where that begins before its end: one hour has to hold
+    the begins of them all."""
     stay = _stay_of(history, intent.head, intent.sent)
-    for run in runs:
+
+    def within(run: Run) -> bool:
         at = _began(run)
-        if run.file in found or at < since or (until is not None and at >= until):
-            continue
-        if _stay_of(history, intent.head, at, github=True) == stay:
-            until = until if found else _first(until, at + LEFT_WITHIN)
-            found[run.file] = run
-    return found
+        if run.created_at is None:
+            return at >= since
+        ended = until is not None and at >= until
+        return at >= since and not ended and _stay_of(history, intent.head, at, github=True) == stay
+
+    own: dict[str, Run] = {}
+    for run in filter(within, runs):
+        first = next(iter(own.values()), run)
+        if _began(run) - _began(first) < LEFT_WITHIN:
+            own.setdefault(run.file, run)
+    maybe = [run for run in unsure if within(run)]
+    dated = [run for run in (*own.values(), *maybe) if run.created_at is not None]
+    # the earliest hour that still holds each dated run: a later one holds no further begin of an undated one
+    begins = {max(since, _began(run) - LEFT_WITHIN + timedelta(microseconds=1)) for run in dated}
+    for begin in sorted({since, *begins}):
+        hour = [run for run in dated if begin <= _began(run) < begin + LEFT_WITHIN]
+        files = {run.file for run in (*hour, *(run for run in maybe if run.created_at is None and run.ended >= begin))}
+        if files >= set(history.light) and all(run in hour for run in own.values()):
+            return own, True
+    return own, False
 
 
 def _first_times(runs: Sequence[Run]) -> list[datetime]:
@@ -1514,12 +1753,10 @@ def _reruns(history: History, runs: Sequence[Run]) -> list[Case]:
         waiting = [intent for intent in intents if _waiting(intent)]
         for intent in [*filter(_done, intents), *waiting]:
             until = _first(*(i.sent for i in waiting if intent in waiting and i.sent > intent.sent))
-            result, followed = _rerun(history, intent, runs, [r for r in free if until is None or r.ended < until])
+            near = [r for r in free if until is None or r.ended < until]
+            result, followed, missed = _rerun(history, intent, runs, near)
             if result == (UNEXPLAINED, NOTHING_FOLLOWED) and intent.mode == "shadow":
-                # the hub sends none in this mode: a session re-runs by the coordinator's job
-                drove = _drove(history, intent)
-                held = (NOT_JUDGED_RESULT, drove) if isinstance(drove, str) else _held_back(history, intent, drove)
-                result = held
+                result = _not_rerun(history, intent, missed)
             free = [run for run in free if run not in followed]
             cases.append(intent.case(*result))
         cases += [i.case(*lost) for i in intents if (lost := _lost(i)) is not None]
@@ -1532,19 +1769,45 @@ def _reruns(history: History, runs: Sequence[Run]) -> list[Case]:
     return cases
 
 
+def _not_rerun(history: History, intent: Intent, missed: Sequence[Run]) -> tuple[str, str]:
+    """The result of a re-run the hub does not send itself (mode `shadow`) and none of the runs `missed` followed: a
+    session re-runs by the coordinator's job. Once the coordinator gave that job since those runs began, also before the
+    planner recorded the step, no wait explains the missing attempt, neither its own nor the one for the fix after
+    it."""
+    dated = all(run.created_at is not None for run in missed)
+    since = min(map(_began, missed), default=EVER) if dated else EVER
+    gave = parity_waits.gave(
+        history.drives, parity_waits.RERUN, intent.head, since, _left(history, intent.head, intent.sent)
+    )
+    if gave and dated:
+        return UNEXPLAINED, NOTHING_FOLLOWED
+    drove = _drove(history, intent)
+    if isinstance(drove, str):
+        return NOT_JUDGED_RESULT, drove
+    result = _held_back(history, intent, drove)
+    if result[0] == EXPLAINED_RESULT and gave is not False:
+        return NOT_JUDGED_RESULT, "state_not_kept" if gave else "jobs_cut"
+    if result[0] == UNEXPLAINED and _undated(history, intent.head, intent.sent):  # it may have ended the state
+        return NOT_JUDGED_RESULT, "state_not_kept"
+    return result
+
+
 def _rerun(
     history: History, intent: Intent, runs: Sequence[Run], free: Sequence[Run]
-) -> tuple[tuple[str, str], list[Run]]:
-    """The result of a re-run and the attempts among `free` that stand for it. It asks for a further attempt of every
-    run it could select (`_selected`) of the pull request's own then (`Run.rerunnable_by`). The mirror keeps the end of
-    an attempt, never its beginning, so one that ended after the pull request had left the head proves nothing; a run
-    without a further attempt was surely missed, whatever the others show. It is an agreement only where the rows prove
-    that one of the runs that followed is the pull request's own."""
+) -> tuple[tuple[str, str], list[Run], list[Run]]:
+    """The result of a re-run, the attempts among `free` that stand for it, and the runs of the pull request without
+    one. It asks for a further attempt of every run it could select (`_selected`) of the pull request's own then
+    (`Run.named_by`). The mirror keeps the end of an attempt, never its beginning, so one that ended after the pull
+    request had left the head proves nothing; a run without a further attempt was surely missed, whatever the others
+    show. It is an agreement only where the rows prove that one of the runs that followed is the pull request's own."""
     left = _left(history, intent.head, intent.sent)
     first = _selected(intent, [run for run in runs if run.head == intent.head], left, {run.id for run in free})
     seen = {run.id for run in first if run.ended <= intent.sent + CLOCKS}
     red = {run.id for run in first}
-    owned = {run.id: run.rerunnable_by(intent) for run in first}
+    owned = {run.id: run.named_by(intent) for run in first}
+    # nobody knows whether these had begun when the planner recorded the step; one that followed was asked for
+    unborn = {run.id for run in first if _unborn(intent, run) and owned[run.id]} - {run.id for run in free}
+    owned |= dict.fromkeys(unborn)
     asked = {ident for ident in red if owned[ident] is not False}
     again = {run.id: run for run in reversed(free) if run.id in red}  # one of a shared run beside them decides nothing
     followed = {ident for ident in again if ident in asked}
@@ -1562,8 +1825,8 @@ def _rerun(
         if followed and missing and not (waited and result[0] == EXPLAINED_RESULT):
             result = UNEXPLAINED, PARTLY_FOLLOWED
         elif not missing and (result[0] == UNEXPLAINED or followed - late):  # the departure is no reason for these
-            result = NOT_JUDGED_RESULT, "came_late" if late else "owner_not_kept"
-    return result, list(again.values())
+            result = NOT_JUDGED_RESULT, "came_late" if late else "state_not_kept" if unborn else "owner_not_kept"
+    return result, list(again.values()), [run for run in first if run.id in missing]
 
 
 def _selected(intent: Intent, runs: Sequence[Run], left: datetime | None, again: Set[int]) -> list[Run]:
@@ -1572,15 +1835,23 @@ def _selected(intent: Intent, runs: Sequence[Run], left: datetime | None, again:
     it waits while one still goes (`runs.going`). Any other path is asked for each that had begun when the planner
     recorded the step, also one that ended red later, as long as the pull request was at the head (until `left`). Of
     one the clocks put right after that time nobody knows it: it counts only where it followed (`again`) or where no
-    other one is there."""
+    other one is there. Nor does anybody of one without a kept creation that ended after it (`_unborn`), which always
+    counts: `_rerun` makes no difference and no agreement of it."""
     before = {run.id for run in runs if run.attempt > 1 and run.ended < intent.sent - CLOCKS}
     red = [run for run in runs if run.attempt == 1 and run.conclusion in RED and run.id not in before]
     if intent.claimed is None:
         red = [run for run in red if left is None or run.ended < left or run.ended <= intent.sent + CLOCKS]
-    times = [(run, _began(run) if intent.claimed is None else run.ended) for run in red]
+    unborn = [run for run in red if _unborn(intent, run)]
+    times = [(run, _began(run) if intent.claimed is None else run.ended) for run in red if run not in unborn]
     sure = [run for run, at in times if at <= intent.sent]
     maybe = [run for run, at in times if intent.sent < at <= intent.sent + CLOCKS]
-    return [*sure, *(run for run in maybe if not sure or run.id in again)]
+    return [*sure, *(run for run in maybe if not sure or run.id in again), *unborn]
+
+
+def _unborn(intent: Intent, run: Run) -> bool:
+    """No row says whether `run`, of which the mirror does not keep when it was made, had begun when the planner
+    recorded the re-run `intent`, which it did not send itself."""
+    return intent.claimed is None and run.created_at is None and run.ended > intent.sent
 
 
 def _departure(history: History, head: str, at: datetime, early: timedelta = timedelta()) -> datetime | None:
@@ -1596,9 +1867,10 @@ def _named_by(intent: Intent, run: Run) -> bool | None:
     """The cancel `intent` may name `run`: it is no dispatched run (`run_starter`) nor another pull request's as well,
     and it had been started when the cancel was sent. None where the mirror does not say when it was, what started it or
     whose it is."""
-    if run.dispatched or run.cancellable is False or (run.created_at is not None and run.created_at > intent.sent):
+    own = run.named_by(intent)
+    if run.dispatched or own is False or (run.created_at is not None and run.created_at > intent.sent):
         return False
-    return None if None in (run.created_at, run.cancellable, run.dispatched) else True
+    return None if None in (run.created_at, own, run.dispatched) else True
 
 
 def _behind(run: Run, runs: Iterable[Run], at: datetime) -> bool:
@@ -1685,7 +1957,7 @@ def _unsure(intent: Intent, runs: Sequence[Run]) -> str:
     """Why nothing says that the cancel `intent` could name one of `runs`."""
     if any(run.dispatched is None for run in runs):
         return "event_not_kept"
-    return "owner_not_kept" if any(run.cancellable is None for run in runs) else "came_late"
+    return "owner_not_kept" if any(run.named_by(intent) is None for run in runs) else "came_late"
 
 
 def _cancel(
@@ -1777,10 +2049,11 @@ def _unrecorded(
     history: History, writes: Iterable[Intent], intents: Sequence[Intent], turns: Sequence[datetime]
 ) -> list[Intent]:
     """The `intents` without the planner's record beside each of the hub's `writes` (`_beside`). One that ended without
-    being carried out stands for no record from after its claim: the planner then still wanted the step."""
+    being carried out stands for no record from after its claim: the planner then still wanted the step. Nor does it
+    for one that could not run any more at its claim: nobody carried that out in its hour."""
     rest = list(intents)
     for own in writes:
-        near = [i for i in rest if i.mode != "hub" and (_lost(own) is None or i.sent <= own.sent)]
+        near = [i for i in rest if i.mode != "hub" and (_lost(own) is None or i.sent <= own.sent <= i.expires)]
         record = _beside(history, own, near, turns)
         if record is not None:
             rest.remove(record)
@@ -1819,7 +2092,9 @@ def _transitions(history: History, kind: str) -> list[Case]:
         alone = [intent for intent in [*own, *records] if id(intent) not in met]
         lost = [intent for intent in own if _lost(intent) is not None]
         for intent in _unrecorded(history, lost, alone, turns):
-            cases.append(intent.case(*_unfollowed(history, intent)))
+            result = _unfollowed(history, intent)
+            recorded = into and intent.mode != "hub" and not _done(intent) and result == (UNEXPLAINED, NOTHING_FOLLOWED)
+            cases.append(intent.case(*(HOLD_RECORDED if recorded else result)))
     return cases
 
 
@@ -1840,61 +2115,119 @@ def _unplanned_transition(history: History, head: str, into: bool, at: datetime)
         once = once and not any(last.sent < when < at for when in held)
     # nor does any row keep whether the pull request was to go back for its hold, without which none is planned
     unknown = "recorded_once" if once else "send_back_not_kept" if into else None
-    return _sudden(history, kind, at, known=known, unknown=unknown)
+    before = head_at(history, at - timedelta(microseconds=1))
+    return _sudden(history, kind, before, at, known=known, unknown=unknown)
 
 
-def _sudden(history: History, kind: str, at: datetime, *, known: bool, unknown: str | None) -> tuple[str, str]:
-    """The result of a step at `at` without an intent. The state it ended began with the last thing that can have ended
-    the planner's status before it (`_changed`): what cannot leaves the refusal as it stood. `known`: the hub knows who
-    did it; `unknown`: why no kept row shows that the planner had to record the step."""
+def _sudden(
+    history: History, kind: str, head: str, at: datetime, *, known: bool, unknown: str | None
+) -> tuple[str, str]:
+    """The result of a step of `head` at `at` without an intent. The state it ended began with the last thing that
+    can have ended the planner's status before it (`_changed`): what cannot leaves the refusal as it stood. `known`: the
+    hub knows who did it; `unknown`: why no kept row shows that the planner had to record the step."""
     before = at - timedelta(microseconds=1)
-    head = head_at(history, before)
     state = Span(_changed(history, kind, head, at), at, unknown)
     result = _missing(history, kind, head, _stay(history, head, before), state)
     return _nobody_named(history) if result[0] == UNEXPLAINED and not known else result
 
 
+class Merge(NamedTuple):
+    """The merge of `head`."""
+
+    head: str
+    seen: datetime
+    """When the hub saw it: its day, and its place among the kept changes."""
+    at: datetime
+    """When it happened by GitHub's time, but never before the pull request came to the head: what it answers, and what
+    the planner said then."""
+
+
 def _merges(history: History) -> list[Case]:
     """The merge requests of each head and the merge. A merge after a return to draft or a close is no answer to an
     intent from before it, nor one while the planner's status refused it (`_turned`), and the planner records none again
-    for the same head. The light checks and the origin of a merge come before every agreement (`_merged_by`)."""
+    for the same head. The light checks and the origin of a merge come before every agreement; one of a head that was
+    not green is a case of its own beside the intent it followed (module docstring)."""
     planned = _by_head(history, "merge_request")
-    merged = {head_at(history, c.at): c.at for c in history.changes if c.kind == "merged"}
+    merged: dict[str, Merge] = {}
+    for change in history.changes:
+        if change.kind == "merged":
+            head, seen = head_at(history, change.at), change.at
+            at = min(seen, max(history.merged_at or seen, _came(history, head, seen)))
+            merged[head] = Merge(head, seen, at)
     drafts = [change.at for change in history.changes if change.kind == "draft" and change.new == "true"]
     cases = []
     for head, intents in planned.items():
         for intent in intents:
-            at, gone = merged.get(head), _gone(history, intent)
-            in_time = at is not None and at >= intent.sent - CLOCKS and (gone is None or at < gone)
-            undone = at is not None and any(intent.sent < draft < at for draft in drafts)
-            if at is not None and in_time and not undone and _turned(history, intent, at) != FORBIDS:
+            merge, event = merged.get(head), None
+            if merge is not None and _merges_for(history, intent, merge, drafts):
+                event = merge.seen
                 del merged[head]
-                result = _merged_by(history, head, at) or _matched(history, intent, at)
+                checks = _merge_checks(history, merge)
+                result = checks or _merged_by(history, head) or _matched(history, intent, merge.at)
                 if result[0] == AGREE and ("coordinator", head) in history.requests:
                     result = AGREE, OWN_WRITE
                 elif result[0] == AGREE and not _merger_known(history, head):
                     result = _nobody_named(history)
+                elif result[0] == UNEXPLAINED:
+                    cases.append(Case("merge_request", head, merge.seen, *result))
+                    result = NOT_JUDGED_RESULT, "merge_counted"
             elif intent.detail.get("needs_person") == "true":
                 result = EXPLAINED_RESULT, "needs_person"
             else:
                 result = _unfollowed(history, intent, drafts)
-            cases.append(intent.case(*result))
-    for head, at in merged.items():
-        once = any(intent.sent < at for intent in planned.get(head, []))
+            cases.append(replace(intent.case(*result), event=event))
+    for head, merge in merged.items():
+        once = any(intent.sent < merge.at for intent in planned.get(head, []))
         unknown = "recorded_once" if once else None
-        result = _merged_by(history, head, at) or _sudden(
-            history, "merge_request", at, known=_merger_known(history, head), unknown=unknown
+        known = _merger_known(history, head)
+        result = (
+            _merge_checks(history, merge)
+            or _merged_by(history, head)
+            or _sudden(history, "merge_request", head, merge.at, known=known, unknown=unknown)
         )
-        cases.append(Case("merge_request", head, at, *result))
+        cases.append(Case("merge_request", head, merge.seen, *result))
     return cases
 
 
-def _merged_by(history: History, head: str, at: datetime) -> tuple[str, str] | None:
-    """What the merge of `head` at `at` is whether the planner recorded an intent or not: a difference where its light
-    checks were not green, whoever merged it, and a person's own step where one merged or ordered it. None where it can
-    say something of the handoff."""
-    if _merged_red(history, head, at):
-        return UNEXPLAINED, MERGED_NOT_GREEN
+def _merges_for(history: History, intent: Intent, merge: Merge, drafts: Iterable[datetime]) -> bool:
+    """The merge can stand for `intent`: it happened after it, in the same stay, with no return to draft between them
+    and while the planner's status did not refuse it."""
+    gone = _gone(history, intent)
+    if merge.at < intent.sent - CLOCKS or (gone is not None and merge.seen >= gone):
+        return False
+    if any(intent.sent < draft < merge.seen for draft in drafts):
+        return False
+    return _turned(history, intent, merge.at) != FORBIDS
+
+
+def _merge_checks(history: History, merge: Merge) -> tuple[str, str] | None:
+    """What the light checks of the head say of its `merge`, whoever merged it and whether the planner recorded an
+    intent or not: a difference where they were not green when it happened, nor within the clocks of it: one was red,
+    still ran or never had. Not judged where no row proves either; None where they were green, or where no merge waits
+    for a kept run: of a pull request that is no ordinary one, and where the platform runs them itself or the hub knows
+    none."""
+    if history.route in ("release", "off_route") or history.platform_runs or not history.light:
+        return None
+    unproven, merged = _unread(history, merge.head), history.merged_at
+    if unproven is not None or merged is None:
+        return NOT_JUDGED_RESULT, unproven or "state_not_kept"
+    said = [_lights(history, merge.head, at) for at in (merged, merged - CLOCKS, merged + CLOCKS)]
+    if said[0] == "passed":
+        return None
+    if UNSURE in said:
+        unproven = "state_not_kept"
+    elif "passed" in said:
+        unproven = "between_passes"
+    elif history.route is None:
+        unproven = "route_not_kept"
+    elif merge.head in history.elsewhere:  # a run that names other pull requests alone may have made the commit green
+        unproven = "owner_not_kept"
+    return (UNEXPLAINED, MERGED_NOT_GREEN) if unproven is None else (NOT_JUDGED_RESULT, unproven)
+
+
+def _merged_by(history: History, head: str) -> tuple[str, str] | None:
+    """A person's own step where one merged `head` or ordered it, whether the planner recorded an intent or not; None
+    where the merge can say something of the handoff."""
     origins = {origin for origin, of in history.requests if of == head}
     ordered = origins & PERSON_ORIGINS or (not origins and _human(history.merged_by))
     return (EXPLAINED_RESULT, "person_merge") if ordered else None
@@ -1917,11 +2250,23 @@ PERSON_ORIGINS = frozenset({"api", "merge_order", "release"})
 
 def judge(history: History, since: datetime, until: datetime) -> list[Case]:
     """The cases of `[since, until)` (module docstring), in their order of time."""
+    return _within(_cases(history), since, until)
+
+
+def _within(cases: Iterable[Case], since: datetime, until: datetime) -> list[Case]:
+    return sorted((c for c in cases if since <= c.at < until), key=lambda c: (c.at, c.kind, c.head))
+
+
+def _cases(history: History) -> list[Case]:
+    """The cases of every time."""
     cases = [case for kind in ORDERS for case in _orders(history, kind)]
     unread = _unread(history)
     if unread is None:
         runs = history.runs or ()
-        cases += [*_starts(history, runs), *_reruns(history, runs), *_cancels(history, runs)]
+        found = [*_starts(history, runs), *_reruns(history, runs), *_cancels(history, runs)]
+        for case in found:
+            lost = _unread(history, case.head)
+            cases.append(case if lost is None else replace(case, result=NOT_JUDGED_RESULT, cause=lost))
     else:
         cases += [i.case(NOT_JUDGED_RESULT, unread) for i in history.intents if i.kind in RUN_KINDS]
     cases += [*_transitions(history, "ready"), *_transitions(history, "draft_hold"), *_merges(history)]
@@ -1929,7 +2274,60 @@ def judge(history: History, since: datetime, until: datetime) -> list[Case]:
     cases += [
         Case(kind, head, at, NOT_JUDGED_RESULT, NO_FACT[kind]) for kind, head, at in history.jobs if kind in NO_FACT
     ]
-    return sorted((c for c in cases if since <= c.at < until), key=lambda c: (c.at, c.kind, c.head))
+    return cases
+
+
+def judge_again(history: History, since: datetime, until: datetime, seen: datetime) -> list[Case]:
+    """`judge` for a day that was compared before, the first time at `seen`. A case that is a difference by what the hub
+    had kept by then, but none any more by what came later, is not judged (`seen_later`): what is newer than the first
+    comparison never takes a difference away. A run whose state is newer counts then as not kept and as one that still
+    went, since the mirror overwrites the state it had.
+    What the later rows say may give the same event another place: a merge that is no difference any more is judged with
+    its intent, at the time and on the day of that one, and a start or a cancel is dated by its first kept run. So the
+    differences of every day are asked (`Case.event`), and one without a case of its own any more stays one, at the time
+    it had."""
+    late = [run for run in history.runs or () if run.written > seen]
+    going = tuple(replace(run, status="in_progress", conclusion=None, ended=_began(run)) for run in late)
+    differed: set[tuple[str, str, datetime]] = set()
+    for runs in ((), going) if late else ((),):
+        kept = (*(run for run in history.runs or () if run.written <= seen), *runs)
+        before = _by(replace(history, runs=None if history.runs is None else kept), seen)
+        differed |= {(c.kind, c.head, c.at) for c in _cases(before) if c.result == UNEXPLAINED and c.at <= seen}
+    found = [
+        replace(case, result=NOT_JUDGED_RESULT, cause="seen_later")
+        if case.result in (AGREE, EXPLAINED_RESULT)
+        and any((case.kind, case.head, at) in differed for at in (case.at, case.event))
+        else case
+        for case in _cases(history)
+    ]
+    gone = differed - {(case.kind, case.head, case.at) for case in found}
+    return _within([*found, *(Case(*about, NOT_JUDGED_RESULT, "seen_later") for about in gone)], since, until)
+
+
+def _by(history: History, seen: datetime) -> History:
+    """`history` but for its runs without what happened after `seen`. Where no row says since when something of the pull
+    request is so (its route, the results its head holds), it is taken for what explains nothing if it changed since."""
+    moved = head_at(history, seen) != history.head
+    return replace(
+        history,
+        head=head_at(history, seen),
+        intents=tuple(i for i in history.intents if i.recorded_by(seen)),
+        changes=tuple(c for c in history.changes if c.at <= seen),
+        reviews=tuple(r for r in history.reviews if r.at <= seen),
+        jobs=tuple(job for job in history.jobs if job[2] <= seen),
+        drives=tuple(
+            replace(
+                d,
+                stood=tuple(one for one in d.stood if one.at <= seen),
+                unclear=tuple(job for job in d.unclear if job[2] <= seen),
+            )
+            for d in history.drives
+        ),
+        actors=None if history.actors is None else tuple(a for a in history.actors if a[1] <= seen),
+        lifted=tuple(hold for hold in history.lifted if hold[1] <= seen),
+        route="ordinary" if history.updated > seen and history.route is not None else history.route,
+        measured=history.measured and not moved and history.updated <= seen,
+    )
 
 
 def counted(cases: Iterable[Case]) -> Counter[tuple[str, str, str]]:

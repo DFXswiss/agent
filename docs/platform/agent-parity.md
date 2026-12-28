@@ -181,7 +181,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: credential-program-login
   - Screen: settings/credentials
-  - Command: `program login --device --request --wait`
+  - Command: `program login --device --email --mode --request --wait`
   - State: done
 - Action: credential-api-key
   - Screen: settings/credentials
@@ -281,7 +281,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Action: subscriptions-org
   - Screen: screens/subscriptions, the list `/subscriptions/orgs`: for every active admin the organizations' waiting subscriptions of `owner_requests`, opened with the organization's key, with "Log in now" (its check for humans in the picture) and the own mailbox (ADR-1892 §6a);
     how many signature checks of the hub are still open (`unchecked`)
-  - Command: `subscriptions org --org` (then `subscriptions login --id`, `subscriptions check --request`, `subscriptions mailbox --id`, `vnc --login`)
+  - Command: `subscriptions org --org` (then `subscriptions login --id`, `subscriptions login --request --code`, `subscriptions check --request`, `subscriptions mailbox --id`, `vnc --login`)
   - State: done
 - Action: subscriptions-org-manage
   - Screen: settings/subscription-logins on the page "Manage subscriptions" (`/subscriptions/manage`, all of them on `/subscriptions/manage/all?org=<id>`): an organization's subscriptions of both agent programs for its active admins, each logged in, named, logged out and removed like an own one (ADR-1882 as amended on 2026-12-25)
@@ -289,7 +289,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: subscriptions-org-add
   - Screen: settings/subscription-logins, "Add a subscription" of an organization, of either agent program (ADR-1882 as amended on 2026-12-25)
-  - Command: `subscriptions add --for-org --program --name --note` (then `program login --request --wait` for the second program)
+  - Command: `subscriptions add --for-org --program --name --note` (then `subscriptions login --request --wait`)
   - State: done
 - Action: subscriptions-transfer
   - Screen: settings/subscription-logins: "Move to an organization" of an own subscription of either agent program and "Move back to me" (ADR-1882 as amended on 2026-12-25)
@@ -319,8 +319,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `subscriptions history --preview --fable`
   - State: done
 - Action: subscriptions-add
-  - Screen: settings/subscription-logins on the page "Manage subscriptions" (`/subscriptions/manage`; "Add subscription" of screens/subscriptions leads there, ADR-642) (a new subscription logged in on a platform device, ADR-090; with its own mailbox, use and registration, ADR-100)
-  - Command: `subscriptions add --name --note --automatic --email --mailbox-host --mailbox-user --mailbox-email --mailbox-password-stdin --org --register-name --birth-date --consent`
+  - Screen: settings/subscription-logins on the page "Manage subscriptions" (`/subscriptions/manage`; "Add subscription" of screens/subscriptions leads there, ADR-642) (a new subscription logged in on a platform device, ADR-090; of either agent program, ADR-1882 as amended on 2026-12-27; with its own mailbox, use and registration, ADR-100)
+  - Command: `subscriptions add --program --name --note --automatic --email --mailbox-host --mailbox-user --mailbox-email --mailbox-password-stdin --org --register-name --birth-date --consent`
   - State: done
 - Action: subscriptions-add-many
   - Screen: settings/subscription-logins on the page "Manage subscriptions" ("Mehrere Abos hinzufügen": several subscriptions at once, each with its own mailbox, use and registration, progress per subscription; ADR-100, rule E-33)
@@ -1174,7 +1174,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `platform fleet-series --range --device`
   - State: done
 - Action: platform-github-quota
-  - Screen: screens/home (the chart "GitHub quota" below the model availability on `/o/:org`, for platform admins, role operator or inviter: the share left of the hourly quota over the section's period, one named line per App installation and account; ADR-1914)
+  - Screen: screens/home (the section "GitHub quota" below the model availability on `/o/:org`, for platform admins, role operator or inviter: the free share of all identities together, one row per App installation and account with the full list `/o/:org/github-quota`, and the free share over the section's period, one named line each; ADR-1914)
   - Command: `github quota [--range]`
   - State: done
 - Action: platform-device-retire
@@ -1268,6 +1268,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Action: release-reviews
   - Screen: screens/github-pull (the release review and the security review of a release pull request, one button each; pull-request-records.md, "How a release is recorded")
   - Command: (none: only a person's click starts a review of a release, the hub refuses every agent, so that no session orders its own review; the state is `api GET /v1/orgs/{org}/release-reviews`)
+  - State: n/a
+- Action: person-acts
+  - Screen: screens/github-pull (merge, ready, approve, close, reopen, re-run and start of a workflow through the person's own GitHub account, each with the conditions it passes over; ADR-3726)
+  - Command: (none: rule E-102 widens what a person can do, not what agents may; the act is given by the person in the browser alone, the hub refuses every agent, and the central executor takes only a request signed with the person's own identity)
   - State: n/a
 - Action: error-pages
   - Screen: screens/errors, screens/notfound
@@ -2024,6 +2028,14 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: repo-overview
 - Route: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`
   - Actions: pr-view, pr-records
+- Route: `GET /v1/orgs/{org}/person-acts`
+  - Actions: person-acts
+- Route: `POST /v1/orgs/{org}/person-acts`
+  - Actions: person-acts
+- Route: `GET /v1/orgs/{org}/workflow-runs`
+  - Actions: workflow-run-view, person-acts
+- Route: `PUT /v1/me/github-account`
+  - Actions: person-acts
 - Route: `GET /v1/orgs/{org}/release-reviews`
   - Actions: release-reviews
 - Route: `GET /v1/orgs/{org}/records/{record}/findings`
@@ -2646,8 +2658,8 @@ persons.
 - Step: next:program_exists
   - Way without a person: `subscriptions transfer --org --program` (moves the own login to an organization) or `credentials delete --kind` (removes it), then the way back again; an organization holds several only where the platform switched them on (per environment, no setting of the account; ADR-1882)
   - Kind: built
-- Step: next:program_options
-  - Way without a person: `subscriptions add --for-org --program --name --note` without the options of the first program's login; the code is entered at the provider, an account outside the platform, and `subscriptions transfer --org --program` moves a login that exists already without a new sign-in (ADR-1882)
+- Step: next:login_code
+  - Way without a person: `subscriptions login --id --automatic` has the platform enter the code itself with the mailbox of the subscription; without one the code is entered at the provider, an account outside the platform, and `subscriptions transfer --org --program` moves a login that exists already without a new sign-in (ADR-1882)
   - Kind: outside
 - Step: next:kas_org_unconfirmed
   - Way without a person: `org list` names the organizations and `credentials set-kas --login --org` or `credentials move-kas --org` names the one the KAS login belongs to (the agent of an account of its own decides that itself; ADR-418)

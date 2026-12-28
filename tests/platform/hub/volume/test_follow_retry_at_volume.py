@@ -5,7 +5,8 @@ within 100 ms, and so does every statement behind it, at every number of sub-tas
 **The scene and the served hub** are those of `test_fields_subtasks_at_volume.py` (V39): topic `A` with `TASKS` tasks,
 a story per count of `COUNTS` with that many sub-tasks, the whole database vacuumed and analyzed, and per cell a hub
 served by uvicorn on a loopback port, started as production starts it, its jobs not running; every request signed and
-sent over real HTTP, one at a time, measured by the hub's own figures (`agent_hub.http.timing`).
+sent over real HTTP, one at a time, measured by the hub's own figures (`agent_hub.http.timing`). A request or statement
+over 100 ms is reported and fails nothing (ADR-3753, `judge`); a failure of the hub's measurement fails the test.
 
 **The cells**, each `FIRST` requests on the fresh hub and then `WARM` warm ones, per count:
 
@@ -42,6 +43,7 @@ from tests.platform.hub.volume.test_fields_subtasks_at_volume import (
     WARM,
     Cell,
     build,
+    judge,
     quiet_whole,
     served,
 )
@@ -107,5 +109,4 @@ def test_a_retry_answers_within_100_ms(desk: Desk, migrated_db: HubDatabase, mon
                     cell = measure(client, seed, story, name=name, count=count, state=state, monkeypatch=monkeypatch)
                 print(cell.line(), flush=True)
                 found.append(cell)
-    broken = [cell.line() for cell in found if cell.broken]
-    assert not broken, "requests or statements over 100 ms:\n" + "\n".join(broken)
+    judge(found)

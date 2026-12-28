@@ -134,9 +134,16 @@ login starts it: the absolute path of the pinned build the installation puts on 
 purpose `program_login` only to such a device and stores a `program.login` only for it (`409 peer_outdated` with that
 device otherwise), a central executor included.
 
+`login.program_options` (the owner's order of 2026-12-27): that login takes every option of the first program's - the
+automatic login with a mailbox, the registration, the check for humans and its screen (`PROGRAM_OPTIONS`). The hub
+offers the purposes `program_parallel` and `program_screen` only to a device that announced `login.program` as well.
+
 `github.release_review` (ADR-1821 section 7): the runner submits the GitHub approval of a release through the approving
 person's own connected account (`RELEASE_REVIEW`). The hub offers the purpose `release_review` only to a central
 executor that announced it.
+
+`github.person_act` (ADR-3726): the runner writes an act of a person on GitHub through that person's own connected
+account (`PERSON_ACT`). The hub offers the purpose `person_act` only to a central executor that announced it.
 
 `capacity.move` (ADR-1284 decision 6): the runner takes part in the moves of ADR-631 - `child_elsewhere`, the release
 requests of `capacity_move` and the claims of `outside_claims` (`CAPACITY_MOVE`). The hub uses them only with devices
@@ -262,6 +269,12 @@ setting), announced only together with `subscriptions` (the login takes the firs
 program's twin of `subscriptions` without `login.cli_missing`. The hub offers the purpose `program_login` only to
 such a device (`agent_hub.requests.purposes`) and stores a `program.login` only for it (`409 peer_outdated` otherwise,
 `agent_hub.requests.store`): every login on another device would end at once."""
+PROGRAM_OPTIONS = "login.program_options"
+"""The runner's `program.login` takes every option of the first program's login (`mode`, `email`, `account`,
+`extended`, `vnc`, `mailbox`, the follow-ups `click` and `relay`; the owner's order of 2026-12-27, ADR-1027). Every
+runner of the release announces it; whether the device runs that login at all says `PROGRAM_LOGIN`. The hub offers the
+purposes `program_parallel` and `program_screen` only to a device that announced both (`agent_hub.requests.purposes`):
+an older runner refuses such a body (`upstream_error`), so clients send it the plain login only."""
 SUBSCRIPTION_ADDRESSES = "subscriptions.addresses"
 """The runner stores a subscription login together with the sealed address of its account (ADR-1892 section 6e). The hub
 refuses such a write without it, so it offers a login only to a device that announced this
@@ -272,6 +285,12 @@ the approving person's GitHub review of exactly the released commit through that
 central executor only. Every runner of the release announces it; the hub offers the purpose `release_review` only to a
 central executor that announced it and stores the request only for it (`403 device_not_assigned` for any other device,
 `409 peer_outdated` for an executor without it)."""
+PERSON_ACT = "github.person_act"
+"""The runner carries out `github.person_act` (ADR-3726): one act of a person on GitHub - a merge, Ready, an approval, a
+close, a reopening, a re-run or a start of a workflow - through that person's own connected account, as a central
+executor only. Every runner of the release announces it; the hub offers the purpose `person_act` only to a central
+executor that announced it and stores the request only for it (`403 device_not_assigned` for any other device, `409
+peer_outdated` for an executor without it)."""
 CAPACITY_MOVE = "capacity.move"
 """The runner takes part in the moves of ADR-631 and ADR-1284 (protocol compatibility, no switch): it takes
 `child_elsewhere` in the registration answer of `subagent.request` (an older runner's parser refuses that answer,
@@ -325,7 +344,8 @@ docs/platform/runner-host-inventory.md, second part; `agent_runner.workvm.remote
 `placed` of `POST /v1/device/work-start` and sends the session's calls over the placement's stream, as the target it
 carries out `work_placements` of its desired state. While the switch `work_vm_anywhere` is on the hub places a work
 start of such a caller on any eligible device that announced it as well (`agent_hub.workplace.store`), and every other
-runner keeps today's answers: the parser of an older runner refuses the state `placed`."""
+runner keeps today's answers: the parser of an older runner refuses the state `placed`. Both runners must also be at
+least `agent_hub.device.runner_version.KEPT_DISK_VERSION`."""
 CENTRAL_HOST = "host.central_executor"
 """The device is the central executor's Linux host (`agent_runner.sync.ws.CENTRAL_HOST`, ADR-538 sections 1 and 2): a
 VM on the hub host, never a runner device, so the platform's device list (`agent_hub.platform.fleet`) and the free
@@ -500,7 +520,17 @@ and cuts the last ones, `work.placed` first (`tests/platform/hub/device/test_fea
 Since `model.program_personal` (ADR-1882 as amended on 2026-12-27) `agent_runner.sync.ws.FEATURES` holds 49, so the
 largest valid announcement is 66 tokens and 72 leaves room for six. The token sorts early and stays; a hub of 64 cuts
 `wait.self_pull` beside `work.placed`, and one of 60, 56, 52 or 48 cuts one more token for it, `terminal.files`,
-`subscriptions.parallel`, `subagent.beside` and `review.ended`, only of a fully configured central executor."""
+`subscriptions.parallel`, `subagent.beside` and `review.ended`, only of a fully configured central executor.
+
+Since `login.program_options` (ADR-1027 as amended on 2026-12-27) `agent_runner.sync.ws.FEATURES` holds 50, so the
+largest valid announcement is 67 tokens and 72 leaves room for five. The token sorts early and stays; a hub of 64, 60,
+56, 52 or 48 cuts one more token for it, `vnc`, `terminal`, `subscriptions.addresses`, `start.confirmed`
+and `ready.hub`, only of a fully configured central executor.
+
+Since `github.person_act` (ADR-3726) `agent_runner.sync.ws.FEATURES` holds 51, so the largest valid announcement is 68
+tokens and 72 leaves room for four. The token sorts early and stays; a hub of 64, 60, 56, 52 or 48 cuts one more token
+for it, `vm.cpus`, `telegram`, `subscriptions`, `run.placed` and `prompt.withdraw`, only of a fully configured central
+executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

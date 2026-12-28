@@ -154,6 +154,15 @@ PLACES: Mapping[str, str] = {
     "review_unreachable": "last_attempt",
     "review_facts_missing": "last_attempt",
     "review_unanswered": "last_attempt",
+    # the merge of a release through the person's own account (ADR-3726, `personacts.outcomes.REFUSALS`)
+    "act_not_connected": "last_attempt",
+    "act_no_access": "last_attempt",
+    "act_refused": "last_attempt",
+    "act_stale": "last_attempt",
+    "act_invalid": "last_attempt",
+    "act_unclear": "last_attempt",
+    "act_unanswered": "last_attempt",
+    "act_unconfirmed": "last_attempt",
     # why a release was refused beside open checks (ADR-1821 section 12): each names the reason of a rule that fails,
     # so its place is the entry of that rule - the checks an exception was for, or GitHub's word on the merge
     "exception_mismatch": "all_checks",
@@ -186,6 +195,14 @@ ATTEMPT_REASONS = frozenset(
         "review_unreachable",
         "review_facts_missing",
         "review_unanswered",
+        "act_not_connected",
+        "act_no_access",
+        "act_refused",
+        "act_stale",
+        "act_invalid",
+        "act_unclear",
+        "act_unanswered",
+        "act_unconfirmed",
     }
 )
 """The reasons of an ended merge request that say something no other entry says (`link_conditions` is none of them: it
@@ -266,6 +283,8 @@ class Details:
     time_limit: frozenset[int] = frozenset()
     ignores: tuple[tuple[str, str], ...] = ()
     """The rows of the list of test runs the pull request ignores and may not, each with the reason (ADR-3374)."""
+    notice: tuple[tuple[str, str], ...] = ()
+    """The control checks the hub judged itself and that did not pass, each with the reason (ADR-3826)."""
 
 
 @dataclass(frozen=True)
@@ -458,6 +477,7 @@ FOUND: frozenset[str] = frozenset(
         "check_queued", "check_queued_since", "check_skipped", "check_cancelled", "check_timed_out", "check_ignored",
         "not_started_review1", "not_started_waits", "not_started_sent", "not_started_refused", "not_started_step",
         "ignore_unnamed", "ignore_too_far", "ignore_task_closed", "ignore_own_task", "ignore_unread",
+        "notice_missing",
         "gate_passed", "gate_failed", "gate_pending", "gate_missing", "gate_none",
         "migrations_ok", "migrations_untouched", "migrations_failed", "migrations_pending", "migrations_missing",
         "paths_free", "paths_protected",
@@ -681,7 +701,7 @@ class Tree:
             judged=judged,
             now=self.source.now,
             details=self.source.details,
-            missing=[*missing, *self.ignores()],
+            missing=[*missing, *self.ignores(), *self.notice()],
         )
         if overall.state == RUNNING and missing and not any(node.found.startswith(GOING) for node in alone):
             # the rule's word for a required check without a run is "pending", but nothing runs
@@ -738,6 +758,23 @@ class Tree:
                 link=FILES,
             )
             for name, reason in (() if details is None else details.ignores)
+        ]
+
+    def notice(self) -> list[Node]:
+        """The control checks the hub judged itself and that did not pass (`agent_hub.automerge.rules.database_notice`,
+        ADR-3826): no run of GitHub is behind them, so the reason says what the pull request's text lacks."""
+        details = self.source.details
+        return [
+            Node(
+                "check",
+                OPEN,
+                reason if reason in FOUND else "check_failed",
+                key=_slug("notice", "", name),
+                name=name,
+                read_at=self.source.facts_at,
+                link=PULL,
+            )
+            for name, reason in (() if details is None else details.notice)
         ]
 
     def gate(self) -> Node:

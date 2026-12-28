@@ -1,7 +1,8 @@
 """Routes of the workgroups area (03-api.md section 4.5): `GET /v1/workgroups/{wg}` (`wg:read`),
 `GET /v1/workgroups/{wg}/device-candidates` (`wg:write`) and `GET /v1/orgs/{org}/devices` (`org:member`); both device
 lists take the optional `before`/`limit` of ADR-086 section 2 (`agent_hub.workgroups.read`), with their `total` on
-every page; the candidates also take `search`, the devices of an organization `retired`.
+every page; the candidates also take `search`, the devices of an organization `retired`. `GET /v1/workgroups/{wg}` takes
+`outdated` (1 to `OUTDATED_MAX`): only the first outdated VMs with their number, and no member (LISTS-ADMIN).
 
 While the feature `multi_agent` is on (ADR-1027) `GET /v1/workgroups/{wg}` also answers the workgroup's default
 combination (`agent_default`) and the table of allowed combinations (`agent_combinations`), and
@@ -32,6 +33,7 @@ from agent_hub.placement import service as placement
 from agent_hub.workgroups import read
 
 router = HubRouter()
+OUTDATED_MAX = 50
 
 
 class AgentDefaultRequest(BaseModel):
@@ -53,10 +55,10 @@ def path_id(text: str) -> UUID:
         raise HubError("not_found") from None
 
 
-def _workgroup(context: HubContext, user: UUID, wg: UUID) -> dict[str, Any]:
+def _workgroup(context: HubContext, user: UUID, wg: UUID, outdated: int | None) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
-        found = read.workgroup(connection, wg, context.clock(), context.config.device_online_seconds)
+        found = read.workgroup(connection, wg, context.clock(), context.config.device_online_seconds, outdated)
         agents = defaults.view(connection, wg) if context.config.features.enabled(MULTI_AGENT) else {}
         return {**found, **placement.view(connection, wg), **agents}
 
@@ -100,9 +102,14 @@ def _limit(text: str | None) -> str | None:
 
 
 @router.get("/v1/workgroups/{wg}", auth="browser", right="wg:read", read_resource="workgroup")
-async def get_workgroup(context: Context, principal: CurrentPrincipal, wg: str) -> dict[str, Any]:
+async def get_workgroup(
+    context: Context, principal: CurrentPrincipal, wg: str, *, outdated: str | None = None
+) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_workgroup, context, user, path_id(wg))
+    if outdated is not None and outdated not in map(str, range(1, OUTDATED_MAX + 1)):
+        raise HubError("request_invalid", detail={"pointers": ["/outdated"]})
+    most = None if outdated is None else int(outdated)
+    return await asyncio.to_thread(_workgroup, context, user, path_id(wg), most)
 
 
 @router.put("/v1/workgroups/{wg}/agent-default", auth="browser", right="org:admin", feature=MULTI_AGENT)

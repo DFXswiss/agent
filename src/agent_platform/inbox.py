@@ -41,7 +41,8 @@
   (`GET /v1/orgs/{org}/audit/verify`, org admins): `ok`, `head` and `checkpoint`, and the stored verification of the
   hub's job as it came (`VERIFY_FIELDS`: `state`, `verified`, `unverified`, `broken_seq`, `swept`). Malformed rows are
   left out. `--from`/`--to` (ISO-8601 with a time zone, both inclusive) is the hub's time window of either audit
-  (rule E-58: the hub applies it, as for the web).
+  (rule E-58: the hub applies it, as for the web). `--limit N` asks the hub for at most N rows (without it, and at
+  most, `AUDIT_PAGE`), and `next_before` goes on behind them.
   KOR-52 (ADR-095 section 4): `--on-behalf-of USER` filters the org audit by the person an agent acted for, and every
   row whose actor is a main agent or a subagent gets `actor_text` ("Main agent <name> #42 on behalf of <person>",
   "Subagent #42.1 of <name> #42 on behalf of <person>", `agentnames.actor_text`) from the page's `actors`, with the
@@ -573,7 +574,14 @@ def _actor_texts(account: Account, org: str, rows: list[dict[str, Any]], actors:
 
 
 def audit(account: Account, args: Any) -> dict[str, Any]:
+    """The account's or an org's audit, or with `--verify` the check of its chain (module docstring). The hub is asked
+    for no more rows than `--limit` names (1 to `AUDIT_PAGE`), so its `next_before` is the cursor behind the last row
+    read and `--before` goes on without a gap. The cursor is kept as it came: a page may hold fewer rows than asked for,
+    even none, while more follow."""
     org = args.org
+    if args.limit is not None and args.limit < 1:
+        raise PlatformError("invalid_argument")
+    page = AUDIT_PAGE if args.limit is None else min(args.limit, AUDIT_PAGE)
     filters = _filters(args)
     if org is None and (filters or args.verify):
         raise PlatformError("invalid_argument")
@@ -584,7 +592,7 @@ def audit(account: Account, args: Any) -> dict[str, Any]:
             raise unverified("response_invalid")
         found = {"org_id": org, "ok": answer["ok"], "head": head, "checkpoint": answer.get("checkpoint")}
         return found | {name: answer.get(name) for name in VERIFY_FIELDS}
-    query = {**filters, **_window(args), "limit": str(AUDIT_PAGE), **({"before": args.before} if args.before else {})}
+    query = {**filters, **_window(args), "limit": str(page), **({"before": args.before} if args.before else {})}
     path = "/v1/me/audit" if org is None else f"/v1/orgs/{segment(uuid_argument(org))}/audit"
     answer = account.call("GET", f"{path}?{urlencode(query)}")
     following = answer.get("next_before")

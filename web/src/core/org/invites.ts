@@ -28,7 +28,7 @@ import type { Directory } from '../tasks/directory';
 import { type Actor, keyRing, type OrgContext, refuse, verifiedPlatform, withLogRetry } from './batch';
 import type { Access, Role } from './members';
 import { HOUR_MS } from './expiry';
-import { LIMIT, type ListPage, readHubPage } from './pages';
+import { LIMIT, type ListPage, pageTotal, readHubPage } from './pages';
 
 export { DEVICE_EXPIRY_HOURS, EXPIRY_HOURS, HOUR_MS, USER_EXPIRY_HOURS } from './expiry';
 
@@ -249,8 +249,8 @@ function confirmed(state: OrgState, row: InviteRow): Invite | null {
 export type OpenInvite = InviteRow & { readonly seq: number };
 
 /**
- * One page of the open invitations of `kind` below `before` (null: the newest page; `pages.ts`), newest first: the rows
- * the hub lists with an open status that the verified log confirms (`confirmed`), with the expiry of the signed entry
+ * One page of the open invitations of `kind` below `before` (null: the newest page; `pages.ts`), newest first, asked for
+ * by the hub's own filters, with its total of them: the rows the hub lists with an open status that the verified log confirms (`confirmed`), with the expiry of the signed entry
  * – a page may therefore hold fewer rows than the hub sent, or none.
  */
 export async function openInvites(
@@ -258,8 +258,9 @@ export async function openInvites(
   org: string,
   kind: 'user' | 'device',
   before: string | null = null,
+  limit: number = LIMIT,
 ): Promise<ListPage<OpenInvite>> {
-  const page = await inviteHints(context, org, before);
+  const page = await inviteHints(context, org, before, { limit, filters: { kind, state: 'open' } });
   const state = context.store.getState().orgs.byId[org]?.log?.state ?? refuse('log_empty');
   const rows = page.rows
     .flatMap((row): OpenInvite[] => {
@@ -267,7 +268,7 @@ export async function openInvites(
       return known === null ? [] : [{ ...row, expires_at: known.expires, seq: known.seq }];
     })
     .sort((a, b) => b.seq - a.seq);
-  return { rows, nextBefore: page.nextBefore, truncated: page.truncated };
+  return { ...page, rows };
 }
 
 export interface InviteStatusRow {
@@ -282,22 +283,24 @@ export interface InviteStatusRow {
 
 /**
  * One page of the hub's invitation list below `before` (null: the newest page; `pages.ts`), newest first, with the
- * hub's status of every row (`unavailable` for a malformed answer).
+ * hub's status of every row (`unavailable` for a malformed answer): the invitations `filters` of the hub keep (`kind`,
+ * `state`), every one without, at most `limit` a page.
  */
 export async function inviteHints(
   context: Pick<OrgContext, 'client'>,
   org: string,
   before: string | null = null,
+  query: { readonly limit?: number; readonly filters?: Readonly<Record<string, string>> } = {},
 ): Promise<ListPage<InviteRow>> {
-  const page = await readHubPage(
-    context.client,
-    `/v1/orgs/${encodeURIComponent(org)}/invites`,
-    'invites',
-    before,
-    LIMIT,
-  );
+  const path = `/v1/orgs/${encodeURIComponent(org)}/invites`;
+  const page = await readHubPage(context.client, path, 'invites', before, query.limit ?? LIMIT, query.filters);
   if (!page.items.every(isInviteRow)) throw new HubError('unavailable', 200);
-  return { rows: [...page.items], nextBefore: page.nextBefore, truncated: page.truncated };
+  return {
+    rows: [...page.items],
+    nextBefore: page.nextBefore,
+    truncated: page.truncated,
+    ...pageTotal(page.body),
+  };
 }
 
 /**

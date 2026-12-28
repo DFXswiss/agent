@@ -58,7 +58,7 @@ from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of
-from agent_platform.hub import ANON_TIMEOUT_S, TIME, segment
+from agent_platform.hub import ANON_TIMEOUT_S, TIME, no_answer, segment
 from agent_platform.pairing import open_browser
 from agent_platform.revoke import agents_revoke
 from agent_runner.crypto import agent as agent_crypto
@@ -443,8 +443,8 @@ def security(account: Account) -> dict[str, Any]:
     try:
         with httpx.Client(timeout=ANON_TIMEOUT_S, follow_redirects=False, trust_env=False) as client:
             response = client.get(account.origin + MANIFEST_PATH, headers={"Cache-Control": "no-store"})
-    except httpx.HTTPError:
-        raise PlatformError("hub_unreachable") from None
+    except httpx.HTTPError as error:
+        raise no_answer(type(error).__name__) from None
     raw = response.content[:MANIFEST_MAX]
     build = _manifest(raw) if response.status_code == 200 else None
     return {

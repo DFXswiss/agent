@@ -5,23 +5,30 @@
 // sign-in (ADR-904 stage S2c) says so in words and can be released and deleted; it is signed in, and signed in again,
 // only with the agent tool (no sign-in form here), whose full command with this mailbox's ID lies behind the shared
 // copy control (calm pages C9/C11: no command in the open); it has no "Change" and no "Check", and it is never marked
-// as the mailbox of the automatic login.
+// as the mailbox of the automatic login. Of the workgroups of its release it names the first ten; all of them are on a
+// page of their own (`MailboxWorkgroupsScreen`). It is a row of the section's and of the list page's list.
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import '../../../../core/i18n/lazy/calm';
+import { addressWith } from '../../../../core/calm/query';
 import { type Mailbox, removeMailbox } from '../../../../core/credentials/mailboxes';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { CopyButton } from '../../../calm/CopyButton';
 import { Info } from '../../../calm/Info';
+import { OVERVIEW_LIMIT } from '../../../calm/Overview';
+import type { RowProps } from '../../../lists/WindowedList';
 import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
 import { useReason } from '../github/reason';
 import { MailboxCheck } from './MailboxCheck';
-import { MailboxForm } from './MailboxForm';
+import { type Known, MailboxForm } from './MailboxForm';
+import { WORKGROUPS_PATH } from './paths';
 import { Release, useReleasable, WorkgroupName } from './Release';
 
 type Open = 'none' | 'edit' | 'release' | 'check' | 'remove';
 
-function Released({ wgs }: { readonly wgs: readonly string[] }) {
+function Released({ id, wgs }: { readonly id: string; readonly wgs: readonly string[] }) {
   const { t } = useI18n();
   const releasable = useReleasable();
   if (wgs.length === 0) return <p data-testid="mbcard.released">{t('mailbox.released.none')}</p>;
@@ -29,25 +36,35 @@ function Released({ wgs }: { readonly wgs: readonly string[] }) {
     <div data-testid="mbcard.released">
       <p>{t('mailbox.released')}</p>
       <ul className="ml-4 list-disc">
-        {wgs.map((wg) => (
+        {wgs.slice(0, OVERVIEW_LIMIT).map((wg) => (
           <li key={wg} data-testid={`mbcard.released.${wg}`}>
             <WorkgroupName org={releasable.get(wg)} wg={wg} />
           </li>
         ))}
       </ul>
+      {wgs.length > OVERVIEW_LIMIT && (
+        <Link
+          className="inline-flex min-h-11 items-center text-sm text-blue-800 underline"
+          to={addressWith(WORKGROUPS_PATH, { mailbox: id })}
+          data-testid="mbcard.released.show-all"
+        >
+          {t('calm.overview.show-all.more')}
+        </Link>
+      )}
     </div>
   );
 }
 
-export function MailboxCard({
-  item,
-  items,
-  onChanged,
-}: {
-  readonly item: Mailbox;
-  readonly items: readonly Mailbox[];
+/** A row of a list of mailboxes: the mailbox and what its card needs of the page. */
+export interface MailboxRow {
+  readonly mailbox: Mailbox;
+  readonly known: Known;
   readonly onChanged: () => void;
-}) {
+}
+
+export const mailboxRowKey = (row: MailboxRow): string => row.mailbox.id;
+
+export function MailboxCard({ item: { mailbox: item, known, onChanged } }: RowProps<MailboxRow>) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const reason = useReason();
@@ -71,12 +88,8 @@ export function MailboxCard({
     </button>
   );
   return (
-    <article
-      className="flex flex-col gap-2 rounded-lg border border-gray-300 p-4"
-      data-testid={`mbcard.${item.id}`}
-      data-name={item.name ?? ''}
-    >
-      <h4 className="font-semibold">{item.name ?? t('mailbox.unnamed')}</h4>
+    <article className="flex min-w-0 flex-col gap-2 py-2" data-testid={`mbcard.${item.id}`} data-name={item.name ?? ''}>
+      <p className="font-semibold">{item.name ?? t('mailbox.unnamed')}</p>
       {item.primary && !provider && (
         <p className="self-start rounded bg-gray-100 px-2 text-sm" data-testid="mbcard.primary">
           {t('mailbox.primary')}
@@ -106,7 +119,7 @@ export function MailboxCard({
               {item.purpose}
             </p>
           )}
-          <Released wgs={item.wgs} />
+          <Released id={item.id} wgs={item.wgs} />
         </>
       ) : (
         <p role="alert" data-testid="mbcard.unverifiable" data-code={item.code}>
@@ -125,7 +138,7 @@ export function MailboxCard({
       {open === 'edit' && (
         <MailboxForm
           item={item}
-          items={items}
+          known={known}
           onSaved={() => {
             setOpen('none');
             onChanged();

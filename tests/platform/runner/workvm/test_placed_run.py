@@ -853,6 +853,92 @@ class RelayHub(FakeHub):
 
 RELAY = "https://relay.example/relay/v1"
 
+ITEMS = ["0193000a-0000-7000-8000-0000000000e2", "0193000a-0000-7000-8000-0000000000e1"]
+VAULT = [
+    {"item": ITEMS[0], "name": "API_KEY"},
+    {"item": ITEMS[1], "name": "KEY_FILE", "as": "file"},
+    {"item": ITEMS[0], "name": "AGAIN"},
+]
+SECRET = "canary-value-of-the-item"
+
+
+@dataclass
+class VaultHub(FakeHub):
+    """The hub that keeps what each ask names as the run's vault items."""
+
+    named: list[Any] = field(default_factory=list)
+
+    def _poll(self, device: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        self.named.append(body.get("vault"))
+        return super()._poll(device, body)
+
+
+def test_a_run_names_its_vault_items_and_only_its_target_opens_them(
+    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1776 section 5: every ask names the IDs of the items, each once; the session's device opens none, the target
+    opens them in its VM's turn, and no value is in an ask, a log, a row, an event or the result."""
+    import json  # noqa: PLC0415
+
+    from agent_runner.vaultuse import vm as vault_vm  # noqa: PLC0415
+
+    opened: list[tuple[str, list[Any], str, int]] = []
+
+    async def precheck(_context: Any, _session: str, entries: Any, _tool: str) -> None:
+        assert list(entries) == VAULT
+
+    async def place(_context: Any, session_id: str, entries: Any, tool: str) -> list[vault_vm.Placed]:
+        opened.append((session_id, list(entries), tool, len(hub.started)))
+        return [vault_vm.Placed(entry["name"], entry.get("as", "env"), SECRET) for entry in entries]
+
+    monkeypatch.setattr(vault_vm, "precheck", precheck)
+    monkeypatch.setattr(vault_vm, "place", place)
+    hub = VaultHub(choose=lambda refused: DEVICE_B)
+    result = play(scene, hub, params={**PARAMS, "vault": VAULT})
+    assert result["state"] == "passed"
+    assert hub.named
+    assert all(named == ITEMS for named in hub.named)
+    assert opened == [(session().id, VAULT, "test_env", 1)]  # once, after the hub's `go`
+    assert scene[DEVICE_A].world.started == []
+    [started] = scene[DEVICE_B].world.started
+    assert [(entry["name"], entry["as"]) for entry in started["vault"]] == [
+        ("API_KEY", "env"),
+        ("KEY_FILE", "file"),
+        ("AGAIN", "env"),
+    ]
+    for device in scene.values():
+        assert not any(SECRET in line for line in device.world.logs)
+        assert SECRET not in json.dumps(device.world.events, default=str)
+        assert SECRET not in json.dumps(rows(device, "SELECT to_jsonb(t) FROM runner.test_run t"), default=str)
+    assert SECRET not in json.dumps(result)
+
+
+def test_a_run_whose_target_is_refused_an_item_starts_no_command(
+    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agent_runner.operations.extensions import CheckFailed  # noqa: PLC0415
+    from agent_runner.vaultuse import vm as vault_vm  # noqa: PLC0415
+
+    async def precheck(*_args: Any) -> None:
+        return None
+
+    async def place(*_args: Any) -> list[vault_vm.Placed]:
+        raise CheckFailed("rights_denied", message=vault_vm.WORDS.reasons["vm"])
+
+    monkeypatch.setattr(vault_vm, "precheck", precheck)
+    monkeypatch.setattr(vault_vm, "place", place)
+    result = play(scene, VaultHub(choose=lambda refused: DEVICE_B), params={**PARAMS, "vault": VAULT})
+    assert (result["state"], result["reason"]) == ("error", "vault_refused")
+    assert result["tail"] == vault_vm.WORDS.reasons["vm"]
+    assert scene[DEVICE_A].world.started == scene[DEVICE_B].world.started == []
+
+
+def test_a_run_without_vault_items_names_none(scene: dict[str, Device]) -> None:
+    """The ask of a run without items is the one of before, which an older hub takes."""
+    hub = VaultHub(choose=lambda refused: DEVICE_B)
+    assert play(scene, hub)["state"] == "passed"
+    assert set(hub.named) == {None}
+
 
 def test_a_run_with_model_access_carries_a_grant_only_its_vm_can_open(
     scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch

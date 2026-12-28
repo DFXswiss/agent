@@ -14,6 +14,7 @@ import {
   lockOf,
   openChecks,
   overviewOf,
+  ownOffer,
   PARTS,
   type ReleaseOverview,
 } from '../../../src/core/release/overview';
@@ -171,6 +172,19 @@ describe('the answer', () => {
     ['an open check without a name', { open: [''] }],
     ['an exception out of form', { exception: true }],
     ['an unknown reason against the exception', { exception: { reason: 'because', checks: [] } }],
+    ['an own act out of form', { own: { act: 'close', refusal: null, conditions: [] } }],
+    ['an own act without the right', { own: { act: 'merge', refusal: null, conditions: [], node_id: null } }],
+    [
+      'an own act without its node ID',
+      {
+        own: {
+          act: 'merge',
+          refusal: null,
+          conditions: [],
+          right: { account_id: 42, role: 'admin', read_at: null, reason: null },
+        },
+      },
+    ],
     ['no names of the required checks', { exception: { reason: 'github_requires_checks', checks: null } }],
   ])('refuses %s', (_name, change) => {
     expect(() => read(change)).toThrow('unavailable');
@@ -262,5 +276,57 @@ describe('the lock', () => {
     expect(covers({ head: HEAD, checks: [] }, red({ open: [] }))).toBe(false);
     for (const code of ['checks_unread', 'checks_unclear', 'frozen', 'github_behind', 'github_blocked'])
       expect(lock({ overview: red({ lock: code }), exception })).toBe(code);
+  });
+});
+
+describe("the person's own act", () => {
+  const right = { account_id: 42, role: 'admin', read_at: '2026-12-28T10:00:00.000Z', reason: null };
+  const own = (change: Record<string, unknown> = {}) => ({
+    act: 'merge',
+    refusal: null,
+    conditions: ['checks_red'],
+    right,
+    node_id: 'PR_kwDOexample2274' as string | null,
+    ...change,
+  });
+  const offer = (value: unknown, change: Partial<Parameters<typeof ownOffer>[0]> = {}) =>
+    ownOffer({
+      open: true,
+      expired: false,
+      head: HEAD,
+      base: BASE,
+      overview: read({ own: value }),
+      lock: 'checks_red',
+      granted: true,
+      ...change,
+    });
+
+  it('is read with the right, and an older hub names none', () => {
+    expect(read({ own: own() }).own).toEqual(own());
+    expect(read().own).toBeNull();
+    expect(offer(undefined)).toBeNull();
+    expect(offer(own(), { overview: null })).toBeNull();
+  });
+
+  it('is offered where a lock holds the approval, or without a merge grant of the platform', () => {
+    expect(offer(own())).toEqual(own());
+    expect(offer(own(), { lock: null })).toBeNull();
+    expect(offer(own(), { lock: null, granted: false })).toEqual(own());
+    expect(offer(own({ refusal: 'right_missing' }))).toBeNull();
+  });
+
+  it('is not offered for a text that expired or names another head or base', () => {
+    expect(offer(own(), { expired: true })).toBeNull();
+    expect(offer(own(), { head: '9'.repeat(40) })).toBeNull();
+    expect(offer(own(), { base: '9'.repeat(40) })).toBeNull();
+    // the hub has not read the base: the text's own counts
+    expect(offer(own(), { overview: read({ own: own(), base: null }) })).toEqual(own());
+  });
+
+  it('rolls out only what is no longer open, whatever main stands at', () => {
+    const rollout = own({ act: 'rollout', conditions: ['merged_on_github'] });
+    expect(offer(rollout)).toBeNull();
+    expect(offer(rollout, { open: false, base: '9'.repeat(40) })).toEqual(rollout);
+    expect(offer(own(), { open: false })).toBeNull();
   });
 });

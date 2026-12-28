@@ -155,6 +155,15 @@ def _public(row: Json) -> Json:
     return {key: value for key, value in row.items() if key != "user"}
 
 
+def audit_page(query: dict[str, str], rows: list[Json]) -> tuple[list[Json], str | None]:
+    """The page of `limit` rows (default 50) behind the cursor `before` and the cursor behind it; the double's cursor
+    is the number of rows before the page (any other text is the start)."""
+    before = query.get("before", "")
+    start = int(before) if before.isdigit() else 0
+    end = start + int(query.get("limit", "50"))
+    return rows[start:end], str(end) if end < len(rows) else None
+
+
 def install(hub: HubFake) -> None:  # noqa: PLR0915
     found = views(hub)
     original_me = hub.r_me
@@ -280,12 +289,13 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
                 rows = [r for r in rows if r[f"{name}_id"] == query[name]]
         if "on_behalf_of" in query:
             rows = [r for r in rows if r.get("on_behalf_of") == query["on_behalf_of"]]
+        rows, following = audit_page(query, rows)
         actors = {
             r["actor_id"]: audit_agent(found.agent_actors[r["actor_id"]])
             for r in rows
             if r["actor_kind"] in ("main_agent", "subagent") and r["actor_id"] in found.agent_actors
         }
-        return 200, {"rows": rows, "next_before": None, "actors": actors}
+        return 200, {"rows": rows, "next_before": following, "actors": actors}
 
     def verify(request: Request, body: Any, org: str) -> tuple[int, Any]:
         if not member_org(request, org) or not hub.orgs[org].log.state.is_admin(cast(str, request.user)):
@@ -312,7 +322,8 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         )
         if rows is None:
             return 400, {"error": "request_invalid"}
-        return 200, {"rows": rows, "next_before": None}
+        rows, following = audit_page(request.query, rows)
+        return 200, {"rows": rows, "next_before": following}
 
     def remove_passkey(request: Request, body: Any, credential: str) -> tuple[int, Any]:
         mine = found.passkeys.get(cast(str, request.user), [])

@@ -173,6 +173,7 @@ After the device choice (section 3) an admitted admin still could not take a wai
 - The screen: an admin's `vnc.open` of such a login names the organization, the hub admits, keeps and tunnels it by the device rule of the organization's key (`store.ORG_SCREEN_KINDS`, `store.serves`), and the tool sends it so (`vnc --login`);
   since 2026-12-27 the button on agent.dfx.swiss sends it so too and opens the admin's own viewer ([ADR-106](106-vnc-when-a-human-is-needed.md) section 3a).
 - The relay and every later step of the tool: `GET /v1/device-requests/{id}` names the request's organization (`org_id`), so `claude login --request --code`, `subscriptions check` and `vnc --login` reach the device of its key without `--org`.
+  *Amended 2026-12-27 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of 2026-12-27: one login for both programs"): `subscriptions login --request` follows the login of either program and stands beside `claude login --request`.*
 - Write-back, measurement and the counts worked already: the device writes the new login under the organization's key while answering the admin's request, the measuring central executor's next reading clears the need, and the list, the tile and `GET /v1/health/subscriptions` go down (`test_an_admitted_admin_takes_an_organizations_subscription_from_waiting_to_measured`).
 - The own mailbox: the tool set it already (`subscriptions mailbox --id`), and the web now sets, removes and checks it under the organization's key as well.
 - `rotation_due` refuses nothing by itself: a login, a write-back and a renewal need a central executor that holds the current epoch of the organization's key and reads it by the verified log, whatever former holders remain.
@@ -312,7 +313,8 @@ The design of this amendment (the task's decision of 2026-12-23 for #2312, settl
   Their addresses are not carried over: the hub cannot open them to seal them in the new form, and the writers above store each address anew.
 - The stop of section 6b ends with this amendment: its rows' sentences without a step give way to the reasons above with their steps, because the writers above store the addresses in the record.
   What the stop kept stays: every subscription search keeps its text in the page's state (`localSearch`, ADR-796), and no client writes the removed kind.
-- Performance (ADR-1191): every new or changed statement is one indexed statement - `CURRENT` on the primary key (`record_id`, `org_id`) of `hub.subscription_address_head`, `MEMBERS` and `EPOCHS` on primary keys, `OWN_RECORDS` on the index (`owner_id`, `kind`) of `hub.credential`, the write one insert.
+- Performance (ADR-1191): every new or changed statement is one indexed statement, and the write is one insert.
+  Which index each read uses stands under "Reads" in the docstring of `agent_hub.subscriptions.addresses`.
   `tests/platform/hub/subscriptions/test_subscription_address.py` measures `GET /v1/me/subscriptions`, `GET /v1/orgs/{org}/subscriptions?records=sealed` and `PUT /v1/subscriptions/{id}/addresses` as routes, every single request within 100 ms.
   It measures `PUT /v1/device/subscriptions/{id}`, `PUT /v1/device/credentials/{owner}/{kind}` and `GET /v1/sessions/{id}` statement by statement only: the clear of a login (`addresses.clear_for_login`) and the statements of `annotate` for the most entries one session serves, each within 100 ms.
   The figures come from the timing job of `platform-runner`, which a person starts.

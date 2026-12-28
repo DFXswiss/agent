@@ -63,6 +63,20 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   (`mergerules.repairing`), the build of a pull request that ignores a row of the list of test runs longer than its
   base does judges the time and the task its entry names
   (`agent_hub.automerge.ignores`); what does not hold is a failed check of the head.
+- **Control checks judged by the hub** (ADR-3826): for a repository of `rules.database_notice.CHECKS` (the private API
+  repository and its `Database change notice`) the build judges the check from the pull request text and the changed
+  files it read itself (`database_notice.judge`), whether or not the trusted lifecycle still requires its workflow;
+  the hub dispatches no workflow of such a repository, so no run would come. One that did not pass is a failed check
+  of the head (`checks`, `red_checks`, `triage`, `checks.LIGHT_ALONE`), named with its reason in `check_details.NOTICE`,
+  while what the light checks alone say stays beside it (`ignores.LIGHT_KEY`). While the workflow has no run on the
+  head the judgement, passed or not, stands in for that run and its checks wherever the lifecycle is read
+  (`_stands_in`: `lifecycle_open`, `light_missing`, `not_started`, `checks.RUNNING`, `triage`, and the light-check rule
+  through `judged`); a run of it that exists decides as before. The judgement alone is no check that ran.
+- **Light checks the platform runs** (ADR-3826): a head of a repository of `coordinator.light.PLATFORM` needs the
+  aggregate status of the CI controller (`light.STATUS`, `agent/ci`) on the head itself, whatever its lifecycle
+  requires: without it `checks` does not pass, `light_missing` is true and it is named as not started
+  (`_aggregate_missing`); a pending or failed one counts like every status. Before, only the run of the required
+  workflow that never came kept such a head from merging before its light checks had begun.
 - **Rows of the heavy runs** (ADR-3478): every build names their state (`checks.ROWS`). Where a merge rule of the
   repository asks for it (`mergerules.verified_rows`), only the light workflow's own report on exactly this head
   decides it (`agent_hub.automerge.heavyrows`); elsewhere a commit status of that name counts as it stands.
@@ -188,10 +202,11 @@ from agent_hub.automerge import (
     visual_carry,
 )
 from agent_hub.automerge.conditions import Conditions, Facts
-from agent_hub.automerge.rules import checks, guard_config, methods, migrations, paths, reviews
+from agent_hub.automerge.rules import checks, database_notice, guard_config, methods, migrations, paths, reviews
 from agent_hub.automerge.rules.read import Params, is_holding
 from agent_hub.coordinator import basemerge
 from agent_hub.coordinator import checks as coordinator_checks
+from agent_hub.coordinator import light as platform_light
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.deliveryledger import ledger
 from agent_hub.features import FINDING_CLASSES
@@ -524,6 +539,12 @@ class Ground:
 
 GROUND: contextvars.ContextVar[Ground | None] = contextvars.ContextVar("hubfacts_ground", default=None)
 """What the answer of the read that runs in this context rests on (`AppRead._fly`); None outside one."""
+
+
+def _outdated(key: Key, ground: Ground) -> bool:
+    """Whether a delivery said a change of a repository or of a rule since the answer of `key` about one was asked: the
+    builds of the pass after it read what holds now, never the kept answer (Review 2 of #3700)."""
+    return standing.REPOSITORY_RE.fullmatch(key[1]) is not None and ground.begun != standing.STANDING.begin()
 
 
 @dataclass(frozen=True, eq=False)
@@ -874,13 +895,14 @@ class AppRead:
 
     async def _shared(self, key: Key, ask: Callable[[], Any]) -> tuple[Any, Ground]:
         """The answer kept under `key` while younger than `MEMO_S`, else the answer of the same read in flight, else
-        `ask`'s, each with what that very answer rests on; a failure is given like an answer."""
+        `ask`'s, each with what that very answer rests on; a failure is given like an answer. An answer about the
+        repository or its rules asked before a change of one was said is asked again (`_outdated`)."""
         now = self.clock()
         kept = self.memo.get(key)
-        if kept is not None and now - kept[0] < timedelta(seconds=MEMO_S):
+        if kept is not None and now - kept[0] < timedelta(seconds=MEMO_S) and not _outdated(key, kept[2]):
             return kept[1], kept[2]
         flight = self.flying.get(key)
-        if flight is None:
+        if flight is None or _outdated(key, flight.ground):
             ground = Ground(now, standing.STANDING.begin())
             flight = self.flying[key] = Flight(ground, asyncio.ensure_future(self._fly(key, ask, now, ground)))
         try:
@@ -891,20 +913,22 @@ class AppRead:
 
     async def _fly(self, key: Key, ask: Callable[[], Any], now: datetime, ground: Ground) -> Any:
         """`ask`'s answer, kept with the time it was asked (a `not_found` likewise, any other failure never). It runs
-        in a task of its own, so the read stays the one in flight until it ended, whoever still waits for it."""
+        in a task of its own, so the read stays the one in flight until it ended, whoever still waits for it. When a
+        newer read took its place (`_outdated`), its answer goes to those who waited for it alone."""
         GROUND.set(ground)
+        found: Any = None
         try:
-            answer = await ask()
+            found = await ask()
         except GitHubAppError as error:
-            if error.code == "not_found":
-                self.memo[key] = (now, error, ground)
+            found = error if error.code == "not_found" else None
             raise
         finally:
             flight = self.flying.get(key)
             if flight is not None and flight.ground is ground:
                 del self.flying[key]
-        self.memo[key] = (now, answer, ground)
-        return answer
+                if found is not None:
+                    self.memo[key] = (now, found, ground)
+        return found
 
     async def get(self, path: str, params: Params | None = None) -> Any:
         """One answer; a git blob (`/git/blobs/`, the baselines the visual carry of ADR-1525 reads) is read with
@@ -1031,6 +1055,11 @@ ASKS: contextvars.ContextVar[dict[Ask, None] | None] = contextvars.ContextVar("h
 """The reads of the build that runs in this context, in their order; None outside one."""
 
 
+def _changes_said() -> int:
+    """The number of the changes of repositories and rules the deliveries said so far (`Used.begun`)."""
+    return standing.STANDING.begin()
+
+
 @dataclass
 class Used:
     """What a later due time or a Ready must know of the shared answers one build used (`_seen`, `_drafted`): a build of
@@ -1044,6 +1073,13 @@ class Used:
     people: bool = False
     """The build asked what someone may do in the repository, an approver or the poster of a visual review, whatever the
     answer was: no delivery names a change of it."""
+    begun: int = field(default_factory=_changes_said)
+    """The number of the changes said when the build began (`changed`)."""
+
+    def changed(self) -> bool:
+        """Whether a delivery said a change of a repository or of a rule since the build began. The build may hold an
+        answer of before it: it waited for that read already, or it read it earlier (Review 2 of #3748)."""
+        return _changes_said() != self.begun
 
     def note(self, key: Key, asked: datetime, data: Any) -> None:
         """The build used the answer `data` (None: it failed or was empty) of the read `key`, asked at `asked`."""
@@ -1394,6 +1430,90 @@ def _ignored_suites(ignored_names: set[str], runs: list[dict[str, Any]] | None) 
     return frozenset(run["suite"] for run in runs if run["path"] in ignored_names and run["suite"] is not None)
 
 
+def _stands_in(notice: database_notice.Judged, workflows: tuple[str, ...], runs: list[dict[str, Any]] | None) -> bool:
+    """Whether the hub's judgement of a control check stands in for the run of its workflow (module docstring,
+    "Control checks judged by the hub"): the lifecycle requires the workflow, its runs read and none of them is one of
+    it. A run of it that exists decides as before."""
+    if runs is None or notice.check.path not in workflows:
+        return False
+    return all(run["path"] != notice.check.path for run in runs)
+
+
+def _lifecycle_judged(
+    notice: database_notice.Judged | None,
+    lifecycle: tuple[tuple[str, ...], tuple[str, ...]],
+    runs: list[dict[str, Any]] | None,
+    *,
+    config: Mapping[str, Any],
+    base_ref: str,
+    pull: Mapping[str, Any],
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The required workflows and checks of the lifecycle (`lifecycle`), without the workflow of a control check the
+    hub judged while its judgement stands in for the missing run (`_stands_in`), passed or failed."""
+    if notice is None or not _stands_in(notice, lifecycle[0], runs):
+        return lifecycle
+    return checks.required_lifecycle(database_notice.lifted(config, notice.check.path), base_ref, _labels(pull))
+
+
+def _with_platform(
+    facts: dict[str, Any], repo: str, statuses: list[dict[str, Any]] | None, notice: database_notice.Judged | None
+) -> dict[str, Any]:
+    """The facts with what the hub says of a repository whose light checks the platform runs or whose control check it
+    judges (module docstring): the missing aggregate (`_aggregate_missing`, from the head's own `statuses` when the
+    lists read) and a failed judgement (`_notice_failed`)."""
+    if _without_aggregate(repo, statuses):
+        _aggregate_missing(facts)
+    if notice is not None and not notice.ok:
+        _notice_failed(facts, notice)
+    return facts
+
+
+def _without_aggregate(repo: str, statuses: list[dict[str, Any]] | None) -> bool:
+    """A head of a repository whose light checks the platform runs itself (`light.PLATFORM`) without the aggregate
+    status of the CI controller (`light.STATUS`): its light checks have not begun, or posted only a part (module
+    docstring, "Light checks the platform runs")."""
+    if statuses is None or not platform_light.platform_runs(repo):
+        return False
+    return all(status["context"] != platform_light.STATUS for status in statuses)
+
+
+def _not_yet(state: object) -> object:
+    """A state of the checks that would pass, held at `pending` while the aggregate of the light checks is missing."""
+    return "pending" if state in ("success", "none") else state
+
+
+def _aggregate_missing(facts: dict[str, Any]) -> None:
+    """The facts of a head without the aggregate of its light checks (`_without_aggregate`): no state of the checks
+    passes, the light checks are missing (`light_missing`) and named as not started."""
+    facts["checks"] = _not_yet(facts["checks"])
+    facts["light_missing"] = True
+    facts[check_details.KEY]["not_started"].append([platform_light.STATUS, False])
+    for key in ("triage", checks.LIGHT_ALONE):
+        if isinstance(facts.get(key), dict):
+            facts[key]["checks"] = _not_yet(facts[key]["checks"])
+
+
+def _notice_failed(facts: dict[str, Any], notice: database_notice.Judged) -> None:
+    """The facts of a head whose control check the hub judged and that did not pass: a failed check, as a red run of
+    that name would be (`checks`, `red_checks`, `triage`, `checks.LIGHT_ALONE`), named with its reason in
+    `check_details`. What the light checks alone say is kept beside it (`ignores.LIGHT_KEY`), so their start and state
+    never follow from the judgement (`agent_hub.prflow.facts._light`)."""
+    details = facts[check_details.KEY]
+    alone = facts.get(checks.LIGHT_ALONE)
+    view = (
+        {"red": alone.get("red"), "checks": alone.get("checks")}
+        if isinstance(alone, dict)
+        else {"red": facts.get("red_checks"), "checks": facts.get("checks")}
+    )
+    details.setdefault(ignores.LIGHT_KEY, view)
+    details[check_details.NOTICE] = [[notice.check.name, database_notice.MISSING]]
+    facts["checks"], facts["red_checks"] = "failure", True
+    if isinstance(facts.get("triage"), dict):  # no run of GitHub is behind it, so none can be started again
+        facts["triage"].update(checks="failure", red=True, rerun=[], going=False)
+    if isinstance(alone, dict):
+        alone.update(red=True, checks="failure")
+
+
 async def _runs_of(
     read: Any, repo: str, number: int, shas: tuple[str, ...]
 ) -> tuple[list[dict[str, Any]] | None, list[dict[str, Any]] | None]:
@@ -1410,7 +1530,8 @@ async def _runs_of(
 async def _check_facts(
     read: Any, rules: Mapping[str, Any], repo: str, number: int, *, pull: Mapping[str, Any],
     config: Mapping[str, Any], head: str, base_ref: str, verdicts: frozenset[str], triage: bool = False,
-    files: list[dict[str, Any]] | None, verified_rows: bool = False,
+    files: list[dict[str, Any]] | None, notice: database_notice.Judged | None = None,
+    verified_rows: bool = False,
 ) -> tuple[dict[str, Any], Checked]:  # fmt: skip
     """`checks`, `light_missing`, `mergeable` (`_mergeable`), `red_checks`, `migrations` (the hub's own judgement of
     the changed `files`, `rules.migrations.state`), what the lifecycle still waits for by name
@@ -1458,6 +1579,9 @@ async def _check_facts(
         own_runs: list[dict[str, Any]] | None = None
         if workflows or ignored_names or owes:
             own_runs, runs = await _runs_of(read, repo, number, shas)
+        workflows, names = _lifecycle_judged(
+            notice, (workflows, names), runs, config=config, base_ref=base_ref, pull=pull
+        )
         judged = await heavyrows.state(
             read, repo, pull, head, asked=verified_rows, head_runs=head_lists[0] if head_lists else None,
             runs=own_runs,
@@ -1505,9 +1629,8 @@ async def _check_facts(
             if both is not None and _github_merge(repo, base_ref, pull)
             else {}
         ),
+        **({LIGHT_UNREAD: True} if unread else {}),
     }
-    if unread:
-        facts[LIGHT_UNREAD] = True
     if triage and head_lists is not None and merge_lists is not None:
         facts["triage"] = await coordinator_checks.triage(
             read, repo, head, head_runs=head_lists[0], merge_runs=merge_lists[0],
@@ -1515,8 +1638,11 @@ async def _check_facts(
             verdicts=verdicts, ran=verdicts | {MIGRATIONS},
             ignored=ignored, lifecycle=required_workflows, names=names,
         )  # fmt: skip
-    merged = None if other == head or merge_lists is None else (other.lower(), merge_lists[0], merge_lists[1])
-    return facts, Checked(both is not None, merged)
+    statuses = None if both is None or head_lists is None else head_lists[1]  # the head's own, as `both` read them
+    return _with_platform(facts, repo, statuses, notice), Checked(
+        both is not None,
+        None if other == head or merge_lists is None else (other.lower(), merge_lists[0], merge_lists[1]),
+    )
 
 
 def _changes_by(raws: Iterable[Any]) -> dict[str, Any]:
@@ -1609,13 +1735,23 @@ async def _merge_settings(read: Any, repo: str) -> dict[str, bool]:
         return {}
 
 
+async def _branch_rules(read: Any, repo: str, base_ref: str) -> Any:
+    """The rules of the base; an empty list for a repository that can have none (`rules.methods.without_rules`)."""
+    try:
+        return await read.get(f"/repos/{repo}/rules/branches/{base_ref}", {"per_page": PAGE})
+    except GitHubAppError as error:
+        if methods.without_rules(error):
+            return []
+        raise
+
+
 async def merge_methods(read: Any, repo: str, base_ref: str) -> list[str]:
     """`merge_methods` (`automerge.merge_methods`): the repository and the rules of the base (`rules.methods`); none
     when an answer does not read. The settings REST hides from the reader's token come from GraphQL
     (`_merge_settings`)."""
     try:
         repository = await read.get(f"/repos/{repo}")
-        branch_rules = await read.get(f"/repos/{repo}/rules/branches/{base_ref}", {"per_page": PAGE})
+        branch_rules = await _branch_rules(read, repo, base_ref)
         if methods.hidden(repository):
             repository = {**repository, **await _merge_settings(read, repo)}
         return methods.allowed(repository, branch_rules)
@@ -1699,11 +1835,13 @@ def _head_release(pull: Mapping[str, Any], repo: str) -> bool:
 
 async def _gate_holds(
     rules: Mapping[str, Any], read: Any, repo: str, number: int, head: str, *, facts: dict[str, Any]
-) -> None:
+) -> None:  # fmt: skip
     """`checks` - and `checks` of the fact `triage` where the build wrote it - are `failure` where auto-merge's gate
     rules hold the head (`build`), also while a check of it runs: `checks.RUNNING` tells such a head from one nothing
     turns green. While the rows of the heavy runs are not green (`checks.LIGHT_ALONE`), the gate is red for them
-    already, so that fact and `triage`, which both leave them out, follow the light-check rule alone."""
+    already, so that fact and `triage`, which both leave them out, follow the light-check rule alone. The light-check
+    rule gets the workflow of the control check the hub judges in the repository (`database_notice.CHECKS`) only where
+    there is one, so a rule of another form (a test's) is asked as before."""
     login = MERGE_GATE.get(repo.lower())
     if login is None:
         # a repository the hub does not gate (`MERGE_GATE`): the gate holds nothing, as on a device without `merge_gate`
@@ -1712,7 +1850,9 @@ async def _gate_holds(
         # a gated repository: the merge executor assesses these facts, so a head the gate holds is never merged (WP-29a)
         passes = await rules["gate"].gate_passes(read, repo, number, head, gated=True, login=login)
     # the light-check rule holds the merge as `github.merge` would
-    light = await rules["gate"].light_passes(read, repo, number, head, named=repo.lower() in NAMED_LIGHT)
+    check = database_notice.CHECKS.get(repo.lower())
+    judged: dict[str, str] = {} if check is None else {"judged": check.path}
+    light = await rules["gate"].light_passes(read, repo, number, head, named=repo.lower() in NAMED_LIGHT, **judged)
     alone = facts.get(checks.LIGHT_ALONE)
     if not (passes and light):
         facts["checks"] = "failure"
@@ -1917,6 +2057,8 @@ async def build(
     found, checked = await _check_facts(
         read, rules, repo, number, pull=pull, config=config, head=head, base_ref=base_ref, verdicts=verdicts,
         triage=triage, files=files, verified_rows=verified_rows,
+        # the control check the hub judges itself, from the text and the files of this very build (ADR-3826)
+        notice=database_notice.judge(repo, base_ref=base_ref, body=pull.get("body"), files=files),
     )  # fmt: skip
     light_missing, red = found.pop("light_missing"), found.pop("red_checks")
     facts.update(found)
@@ -2902,7 +3044,9 @@ def _seen(
             return None
         tips.update(found)
     # every branch it read, the default branch with the trusted rules as well as the base
-    merged, stood = unchanged.merged_of(held, merge), standing.STANDING.stood(held.repo, base, job.at)
+    # what stands now, not when the pull request was taken: an answer may have expired during the build (Review 2 of
+    # #3748)
+    merged, stood = unchanged.merged_of(held, merge), standing.STANDING.stood(held.repo, base, context.clock())
     proven = used.settled(held.repo, tips, asked_at) and used.current(stood)
     if (merge is not None and merged is None) or not stood or not proven:
         return None
@@ -2951,7 +3095,7 @@ def _drafted(context: Any, read: AppRead, job: _Job, built: Built, used: Used) -
     tips = {name: job.tips[name] for name in sorted(names) if name in job.tips}
     if len(tips) != len(names) or not used.settled(repo, tips, asked_at):
         return None
-    stood = standing.STANDING.stood(repo, built.base_ref, job.at)
+    stood = standing.STANDING.stood(repo, built.base_ref, context.clock())  # what stands now (`_seen`)
     if not standing.whole(stood, repo, built.base_ref) or not used.current(stood):
         return None
     proven = tuple(tips.items())
@@ -2960,11 +3104,11 @@ def _drafted(context: Any, read: AppRead, job: _Job, built: Built, used: Used) -
     )
 
 
-def _grounds(context: Any, job: _Job, drafted: readied.Drafted) -> bool:
-    """Whether all the build of the draft stood on beside the pull request is the same now (`readied.Drafted`)."""
+def _grounds(context: Any, job: _Job, drafted: readied.Drafted, now: datetime) -> bool:
+    """Whether all the build of the draft stood on beside the pull request is the same at `now` (`readied.Drafted`)."""
     return (
         all(job.tips.get(branch) == tip for branch, tip in drafted.tips)
-        and standing.STANDING.stood(job.pull.full_name, drafted.base, job.at) == drafted.stood
+        and standing.STANDING.stood(job.pull.full_name, drafted.base, now) == drafted.stood
         and drafted.inputs == _inputs(context, job)
     )
 
@@ -3042,7 +3186,7 @@ async def _carry(context: Any, read: AppRead, state: _Pass, job: _Job) -> bool:
 
     pull, key = job.pull, (job.pull.repo_id, job.pull.number)
     times, drafted = TOLD.readied_of(key), readied.DRAFTS.of(key)
-    if times is None or drafted is None or not _grounds(context, job, drafted):
+    if times is None or drafted is None or not _grounds(context, job, drafted, job.at):
         return False
     aged = job.at - timedelta(seconds=REBUILD_S)
     with transaction(context.pool) as connection:
@@ -3064,8 +3208,11 @@ async def _carry(context: Any, read: AppRead, state: _Pass, job: _Job) -> bool:
         return False
     facts = readied.readied(kept, mergeable=found[0])
     with transaction(context.pool) as connection:
-        # the grounds once more: a rule may have changed while GitHub was asked (Review 2 of #3676)
-        if not _grounds(context, job, drafted) or not readied.carry(
+        # the grounds once more, at the time of now: a rule may have changed or its answer or the facts may have grown
+        # too old while GitHub was asked (Review 2 of #3676 and of #3700)
+        now = context.clock()
+        aged = now - timedelta(seconds=REBUILD_S)
+        if not _grounds(context, job, drafted, now) or not readied.carry(
             connection, key, times, drafted, aged=aged, facts=facts, merge=found[1]
         ):
             return False
@@ -3108,7 +3255,9 @@ def _noting(job: _Job) -> Iterator[tuple[dict[Ask, None], list[str], Used]]:
 
 async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], state: _Pass, job: _Job, *,
                      records: bool) -> None:  # fmt: skip
-    """Build, keep and count the facts of one taken pull request (`build_due`)."""
+    """Build, keep and count the facts of one taken pull request (`build_due`). Facts during whose build a delivery said
+    a change of a repository or of a rule (`Used.changed`) are not kept: the build failed `outdated`, so nothing is
+    decided on it, and the pull request is built once more like after every other failure (`_missed`)."""
     from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module
     from agent_hub.automerge.store import PROTECTED_PATHS  # noqa: PLC0415 - the store imports the decision's modules
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
@@ -3154,6 +3303,8 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
         # the build's own read of it, never a request: a failure here would lose the finished build
         learn(pull.full_name, pull.number, _obj(read.known(f"/repos/{pull.full_name}/pulls/{pull.number}")), asks)
     with transaction(context.pool) as connection:
+        if built is not None and used.changed():
+            built, failure = None, "outdated"
         if not _keep(connection, job, built, failure):
             return  # a build of a newer state was kept meanwhile
         waited = requests.facts_kept(connection, job.org_id, pull.full_name, pull.number)

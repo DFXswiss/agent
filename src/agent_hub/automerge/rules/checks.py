@@ -16,7 +16,7 @@ from agent_hub.pulls import derive
 
 GOOD_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
 """`merge.GOOD_CONCLUSIONS`: the conclusions Ready's state takes as passed."""
-HUB_STATUS = "agent/hub"
+HUB_STATUS = derive.HUB_STATUS
 """The status the hub's pull request orchestration writes with its explanation of a head (ADR-1661 step 5,
 `agent_runner.github.merge.HUB_STATUS`): no check of the head, so neither the gate, Ready's state nor the facts count
 it."""
@@ -24,7 +24,7 @@ LIGHT_STATUS = derive.LIGHT_STATUS
 """The status in which the hub shows the state of the light checks on the page of the pull request
 (`agent_hub.prflow.cistatus`, PR-2915; `agent_runner.github.merge.LIGHT_STATUS`): it says what the light checks
 themselves say, so it is no check of the head either and nothing waits for it."""
-HUB_STATUSES = frozenset({HUB_STATUS, LIGHT_STATUS})
+HUB_STATUSES = derive.HUB_STATUSES
 """The hub's own statuses, left out wherever the checks of a head are judged."""
 HEAVY_ROWS = "heavy test rows"
 """The check that says whether every heavy test run the change touches has a renewed row that passed or is ignored
@@ -303,8 +303,10 @@ def lifecycle_open(
 ) -> dict[str, Any] | None:
     """What stands behind the words of `workflows_state` and `required_state`, for a person who has to name it (ADR-1821
     section 12; the hub's own, no copy): `missing` - each required workflow without any run and each required check
-    without a run or a status -, `running` - each required workflow whose deciding run has not completed -, and `read`:
-    whether the workflow runs read at all (`workflows` None: they did not). None when nothing is open."""
+    without a run or a status -, `running` - each required workflow whose deciding run has not completed -, `read`:
+    whether the workflow runs read at all (`workflows` None: they did not), and `ran`: every workflow with a run of the
+    head that was not only skipped, required or not, so a start leaves it out (`prflow.live`), named only when there is
+    one. None when nothing is open."""
     if not paths:
         return None
     if workflows is None:
@@ -320,7 +322,10 @@ def lifecycle_open(
     found = [str(run["name"]) for run in runs if not placeholder(run)]
     found += [str(status["context"]) for status in statuses]
     missing += [name for name in dict.fromkeys(names) if not any(check_matches(ran, name) for ran in found)]
-    return {"missing": missing, "running": running, "read": True} if missing or running else None
+    if not missing and not running:
+        return None
+    ran = sorted({str(run["path"]) for run in workflows if not skipped(run)})
+    return {"missing": missing, "running": running, "read": True, **({"ran": ran} if ran else {})}
 
 
 def checks_with(state: str, required: str) -> str:

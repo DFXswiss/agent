@@ -1,9 +1,10 @@
 // The parameters and the result of an operation (03-api.md sections 9 and 10, ADR-014): the hub's row joined with the
 // decrypted `operation.params` and `operation.result` events of the workgroup scope whose `ref` is the operation.
-// Events count only when the reader verified them, their body names the same operation (`operation_id`) and the
-// device of the row is their author (for the result: the row's `executor_id` while it is set); an event that fails is
-// reported with its code, never as content. The full card view (`view.ts`: subject, facts, lists) builds on these;
-// the start of the app (the attention records) needs only these parts.
+// Events count only when the reader verified them, their body names the same operation (`operation_id`), their signed
+// header names no other task than the row, and the device of the row is their author (for the result: the row's
+// `executor_id` while it is set): the hub's row is unsigned and never moves an answer to another task. An event that
+// fails is reported with its code, never as content. The full card view (`view.ts`: subject, facts, lists) builds on
+// these; the start of the app (the attention records) needs only these parts.
 import { isRecord } from '../registry';
 import type { EventEntry } from '../store/slices/events';
 import type { OperationRow } from '../store/slices/operations';
@@ -52,6 +53,7 @@ function find(entries: Iterable<EventEntry>, operation: string, kind: string): E
 function part<T>(
   entry: EventEntry | null,
   operation: string,
+  row: OperationRow | null,
   author: string | null,
   read: (body: Record<string, unknown>) => T | null,
 ): Part<T> {
@@ -61,6 +63,9 @@ function part<T>(
   const body = entry.body;
   // the body must name the operation of its header, and the expected author of the row must be its author
   if (!isRecord(body) || body.operation_id !== operation || (author !== null && header.author !== author))
+    return { status: 'unverifiable', code: 'header_invalid' };
+  // the row says another task than the one the event is signed for: it is shown under neither
+  if (row !== null && typeof header.task === 'string' && header.task !== row.task_id)
     return { status: 'unverifiable', code: 'header_invalid' };
   const value = read(body);
   return value === null
@@ -105,8 +110,8 @@ export function operationParts(
   const executor = row?.executor_id ?? device;
   return {
     row,
-    params: part(find(list, operation, OPERATION_KINDS[0]), operation, device, readParams),
-    result: part(find(list, operation, OPERATION_KINDS[1]), operation, executor, readResult),
+    params: part(find(list, operation, OPERATION_KINDS[0]), operation, row, device, readParams),
+    result: part(find(list, operation, OPERATION_KINDS[1]), operation, row, executor, readResult),
   };
 }
 

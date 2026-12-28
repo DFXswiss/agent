@@ -10,7 +10,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Sealed } from '../../src/core/crypto/signed';
 import { HubError } from '../../src/core/net/signedFetch';
-import { setProfile } from '../../src/core/store/slices/me';
+import { setIdentity, setProfile } from '../../src/core/store/slices/me';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { setPhase } from '../../src/core/store/slices/session';
 import { KIND } from '../../src/core/credentials/subscriptions';
@@ -123,10 +123,14 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     expect(await screen.findByTestId('claude.verify.clicked')).toBeVisible();
     expect(await d.opened(1)).toEqual({ click: { x: 0.25, y: 0.5 }, owner: t.org });
     expect(d.sent[1]!.posted).toMatchObject({ org_id: t.org });
-    // the device logged it in: the login closes and the list is read again
-    const reads = t.client.of(list(t)).length;
+    // the device logged it in: the one that does not open here is named as not compared, and closing that reads the
+    // list again
     await d.respond(0, { step: 'done', email: ORG_MAILBOX.email }, true);
-    await waitFor(() => expect(screen.queryByTestId('sublogin.flow')).toBeNull());
+    const skipped = within(await screen.findByTestId('sublogin.not-compared')).getAllByRole('listitem');
+    expect(skipped.map((item) => item.dataset.code)).toEqual(['decrypt_failed']);
+    const reads = t.client.of(list(t)).length;
+    fireEvent.click(screen.getByTestId('sublogin.close'));
+    expect(screen.queryByTestId('sublogin.flow')).toBeNull();
     await waitFor(() => expect(t.client.of(list(t)).length).toBeGreaterThan(reads));
   });
 
@@ -145,10 +149,13 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     await d.respond(0, { step: 'needs_human', vnc_available: true });
     fireEvent.click(await screen.findByTestId('browser.takeover.start'));
     await waitFor(() => expect(d.sent).toHaveLength(2));
-    const reads = t.client.of(list(t)).length;
+    const before = t.client.of(list(t)).length;
     await d.respond(0, { step: 'done', email: ORG_MAILBOX.email }, true);
     expect(await screen.findByTestId('claude.done')).toBeVisible();
-    expect(t.client.of(list(t))).toHaveLength(reads);
+    // the check of its account reads it once and stays shown: one subscription does not open here
+    await screen.findByTestId('sublogin.not-compared');
+    const reads = t.client.of(list(t)).length;
+    expect(reads).toBe(before + 1);
     fireEvent.click(within(row(A)).getByTestId(way));
     expect(screen.queryByTestId('sublogin.flow')).toBeNull();
     await waitFor(() => expect(t.client.of(list(t))).toHaveLength(reads + 1));
@@ -159,7 +166,7 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     expect(d.sent).toHaveLength(2);
   });
 
-  it('logs a waiting one of the second provider in, which has no mailbox of its own', async () => {
+  it('logs a waiting one of the second provider in, and offers its own mailbox', async () => {
     const world = await orgWorld();
     const { t } = world;
     const { plain, named, shut } = await orgPrograms(world);
@@ -169,7 +176,7 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     await screen.findAllByTestId('orgsubs.row');
     expect(screen.getAllByTestId('orgsubs.row').map((item) => item.dataset.key)).toEqual([A, plain, named, shut]);
     expect(within(row(named)).getByTestId('orgsubs.row.name')).toHaveTextContent('second@example.com');
-    expect(within(row(named)).queryByTestId('orgsubs.row.mailbox')).toBeNull();
+    expect(within(row(named)).getByTestId('orgsubs.row.mailbox')).toBeVisible();
     expect(within(row(shut)).queryByTestId('orgsubs.row.login')).toBeNull();
     // each names its provider, also the one that does not open here
     const shown = screen.getAllByTestId('orgsubs.row.provider').map((item) => item.textContent);
@@ -184,7 +191,35 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     // the device logged it in: the login closes and the list is read again
     await screen.findByTestId('openai-login.waiting');
     await d.respond(1, { step: 'done' }, true);
-    await waitFor(() => expect(screen.queryByTestId('orgprogram')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('sublogin.flow')).toBeNull());
+  });
+
+  // on an older device, and where the record does not open, the plain login keeps nothing of the primary record, also not
+  // a mailbox the list on the screen does not name yet
+  it('logs a primary one of the second provider in by its ID after a mailbox save without an answer', async () => {
+    const world = await orgWorld();
+    const { t } = world;
+    const { plain } = await orgPrograms(world);
+    const d = device(t);
+    orgDevices(t, t.device.id, ['program_login']);
+    open(t);
+    await screen.findAllByTestId('orgsubs.row');
+    const request = t.client.request.bind(t.client);
+    t.client.request = async (...sent: Parameters<typeof request>) => {
+      if (sent[1].endsWith(`/subscriptions/${plain}`)) throw new HubError('unavailable', 0);
+      return request(...sent);
+    };
+    fireEvent.click(within(row(plain)).getByTestId('orgsubs.row.mailbox'));
+    for (const [name, value] of Object.entries({ host: 'imap.example.org', user: 'box', password: 'not-real' }))
+      fireEvent.change(await screen.findByTestId(`submailbox.fields.${name}`), { target: { value } });
+    fireEvent.change(screen.getByTestId('submailbox.fields.email'), { target: { value: 'box@example.org' } });
+    fireEvent.click(screen.getByTestId('submailbox.save'));
+    expect(await screen.findByTestId('submailbox.failed')).toHaveAttribute('data-code', 'unavailable');
+    // the connection is back: the login reads the stored record before it goes to a device
+    t.client.request = request;
+    fireEvent.click(within(row(plain)).getByTestId('orgsubs.row.login'));
+    await waitFor(() => expect(d.sent).toHaveLength(1));
+    expect(await d.opened(0)).toMatchObject({ kind: 'openai_subscription', owner: t.org, subscription_id: plain });
   });
 
   it('logs one without a mailbox in by hand, and a second click closes it again', async () => {
@@ -424,6 +459,164 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     expect(screen.queryByTestId('orgsubs.row')).toBeNull();
     expect(t.client.of(list(t))).toHaveLength(0);
   });
+});
+
+describe('a read that fails while a mailbox is saved', () => {
+  const OTHER_ORG = '0190f000-0000-7000-8000-0000000000e7';
+  const PROVIDERS = [{ provider: 'first' }, { provider: 'second' }] as const;
+
+  /** The mailbox form of a row of `provider` with a typed draft whose save got no answer, as the connection was gone for
+   *  the read after it too. `connection.fails` is how the list and the record fail, null: they answer. */
+  async function lost(provider: 'first' | 'second') {
+    const world = await orgWorld();
+    const { t, hub } = world;
+    const key = provider === 'first' ? A : (await orgPrograms(world)).named;
+    const request = t.client.request.bind(t.client);
+    if (provider === 'second') {
+      // the record by itself, as the list holds it
+      const { records } = (await request('GET', `/v1/orgs/${t.org}/subscriptions`)) as {
+        records: readonly { readonly id: string; readonly record: Sealed }[];
+      };
+      const { record } = records.find(({ id }) => id === key)!;
+      hub.rows.set(key, { primary: false, record, version: 1, reading: null, owner: t.org });
+    }
+    const connection = { fails: null as HubError | null };
+    t.client.request = async (...sent: Parameters<typeof request>) => {
+      const [, target] = sent;
+      const read = new RegExp(`/orgs/${t.org}/subscriptions(\\?|$)`).test(target);
+      if (connection.fails !== null && (read || target.endsWith(`/subscriptions/${key}`))) throw connection.fails;
+      return request(...sent);
+    };
+    open(t);
+    await screen.findAllByTestId('orgsubs.row');
+    fireEvent.click(within(row(key)).getByTestId('orgsubs.row.mailbox'));
+    const typed = { host: 'imap.example.org', user: 'box', password: 'not-real', email: 'box@example.org' };
+    for (const [name, value] of Object.entries(typed))
+      fireEvent.change(await screen.findByTestId(`submailbox.fields.${name}`), { target: { value } });
+    connection.fails = new HubError('unavailable', 0);
+    fireEvent.click(screen.getByTestId('submailbox.save'));
+    expect(await screen.findByTestId('orgsubs.failed')).toHaveAttribute('data-code', 'unavailable');
+    const kept = () => {
+      expect(within(row(key)).getByTestId('submailbox.failed')).toHaveAttribute('data-code', 'unavailable');
+      for (const [name, value] of Object.entries(typed))
+        expect(within(row(key)).getByTestId(`submailbox.fields.${name}`)).toHaveValue(value);
+    };
+    return { ...world, key, connection, kept };
+  }
+
+  it.each(PROVIDERS)('keeps the row, the draft and the message; a second try stores it ($provider)', async (one) => {
+    const { hub, key, connection, kept } = await lost(one.provider);
+    await waitFor(kept);
+    // what is said of the organization as a whole stays too
+    expect(screen.getByTestId('orgsubs.rotation')).toBeVisible();
+    connection.fails = null;
+    fireEvent.click(screen.getByTestId('submailbox.save'));
+    await waitFor(() => expect(screen.queryByTestId('submailbox')).toBeNull());
+    expect(hub.puts.map((put) => put.id)).toEqual([key]);
+    await waitFor(() => expect(screen.queryByTestId('orgsubs.failed')).toBeNull());
+    expect(keys()).toContain(key);
+  });
+
+  it.each(PROVIDERS)('keeps them over "Read again", whether it fails or not ($provider)', async (one) => {
+    const { t, connection, kept } = await lost(one.provider);
+    await waitFor(kept);
+    connection.fails = new HubError('internal', 500);
+    fireEvent.click(screen.getByTestId('orgsubs.failed.read'));
+    await waitFor(() => expect(screen.getByTestId('orgsubs.failed')).toHaveAttribute('data-code', 'internal'));
+    kept();
+    connection.fails = null;
+    const reads = t.client.of(list(t)).length;
+    fireEvent.click(screen.getByTestId('orgsubs.failed.read'));
+    await waitFor(() => expect(screen.queryByTestId('orgsubs.failed')).toBeNull());
+    expect(t.client.of(list(t))).toHaveLength(reads + 1);
+    kept();
+  });
+
+  it.each(PROVIDERS)('keeps nothing once the hub refuses the read; no form opens later ($provider)', async (one) => {
+    const { key, connection, kept } = await lost(one.provider);
+    await waitFor(kept);
+    connection.fails = new HubError('forbidden', 403);
+    fireEvent.click(screen.getByTestId('orgsubs.failed.read'));
+    await waitFor(() => expect(screen.getByTestId('orgsubs.failed')).toHaveAttribute('data-code', 'forbidden'));
+    expect(keys()).toEqual([]);
+    expect(screen.queryByTestId('orgsubs.rotation')).toBeNull();
+    connection.fails = null;
+    fireEvent.click(screen.getByTestId('orgsubs.failed.read'));
+    await waitFor(() => expect(keys()).toContain(key));
+    expect(screen.queryByTestId('submailbox')).toBeNull();
+  });
+
+  it.each(PROVIDERS)('keeps nothing of an organization whose right was lost ($provider)', async (one) => {
+    const { t, answer, key, kept } = await lost(one.provider);
+    await waitFor(kept);
+    setLog(t.store, OTHER_ORG, t.world.log!);
+    t.client.on(`GET /v1/orgs/${OTHER_ORG}/subscriptions`, () => ({
+      ...answer,
+      rotation_due: false,
+      owner_requests: { count: 1, subscriptions: [D] },
+    }));
+    const admin = (...orgs: readonly string[]) =>
+      act(() =>
+        setProfile(t.store, {
+          orgs: orgs.map((org_id) => ({ org_id, role: 'admin', private: org_id === t.org, default_wg: t.wg })),
+        }),
+      );
+    admin(t.org, OTHER_ORG);
+    await waitFor(() => expect(keys()).toContain(D));
+    expect(keys()).toContain(key);
+    admin(OTHER_ORG);
+    await waitFor(() => expect(keys()).toEqual([D]));
+    // the right comes back while the read still fails: nothing of before is shown
+    admin(t.org, OTHER_ORG);
+    expect(await screen.findByTestId('orgsubs.failed')).toHaveAttribute('data-org', t.org);
+    expect(keys()).toEqual([D]);
+  });
+
+  it.each(PROVIDERS)('keeps nothing once the identity changed ($provider)', async (one) => {
+    const { t, kept } = await lost(one.provider);
+    await waitFor(kept);
+    const other = (await orgWorld()).t.me.identity;
+    act(() => setIdentity(t.store, other));
+    expect(keys()).toEqual([]);
+    expect(await screen.findByTestId('orgsubs.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(keys()).toEqual([]);
+    expect(screen.queryByTestId('submailbox')).toBeNull();
+  });
+
+  it.each(PROVIDERS.flatMap((one) => (['before', 'after'] as const).map((arrives) => ({ ...one, arrives }))))(
+    'takes no answer for a former identity that arrives right $arrives the change ($provider)',
+    async ({ provider, arrives }) => {
+      const world = await orgWorld();
+      const { t } = world;
+      if (provider === 'second') await orgPrograms(world);
+      const other = (await orgWorld()).t.me.identity;
+      const request = t.client.request.bind(t.client);
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      let reads = 0;
+      t.client.request = async (...sent: Parameters<typeof request>) => {
+        if (!new RegExp(`/orgs/${t.org}/subscriptions(\\?|$)`).test(sent[1])) return request(...sent);
+        reads += 1;
+        // the read of the new identity gets no answer here
+        await (reads === 1 ? held : new Promise<never>(() => undefined));
+        return request(...sent);
+      };
+      open(t);
+      await waitFor(() => expect(reads).toBe(1));
+      const wait = () => new Promise((resolve) => setTimeout(resolve, 30));
+      await act(async () => {
+        if (arrives === 'after') setIdentity(t.store, other);
+        release();
+        await wait();
+        if (arrives === 'before') setIdentity(t.store, other);
+      });
+      await act(wait);
+      expect(reads).toBe(2);
+      expect(keys()).toEqual([]);
+      expect(screen.queryByTestId('orgsubs.failed')).toBeNull();
+      expect(screen.getByTestId('orgsubs.loading')).toBeVisible();
+    },
+  );
 });
 
 describe('the page as a full list (ADR-796 section 13)', () => {

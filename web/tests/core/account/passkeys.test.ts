@@ -3,12 +3,13 @@
 // existing passkey) and the sign-in restricted to it,
 // removal including `last_passkey`, whether a recovery code exists, and the session facts the screens read.
 import { IDBFactory } from 'fake-indexeddb';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CeremonyCancelled } from '../../../src/core/account/ceremony';
 import { signIn } from '../../../src/core/account/login';
 import {
   credentialBytes,
   hasRecoveryCode,
+  loadPasskeys,
   passkeysOf,
   placeOptions,
   registerPasskey,
@@ -89,6 +90,20 @@ describe('passkey list', () => {
       { credentialId: 'bmV2ZXI', createdAt: Date.UTC(2026, 10, 21, 12), lastUsedAt: null, prfSeen: false },
       { credentialId: 'YmFk', createdAt: Date.UTC(2026, 10, 21, 12), lastUsedAt: null, prfSeen: false },
     ]);
+  });
+
+  it('reads one page of GET /v1/me/passkeys with its cursor and the total of the hub', async () => {
+    const good = {
+      credential_id: 'Y3JlZA',
+      created_at: '2026-11-21T12:00:00.000Z',
+      last_used_at: null,
+      prf_seen: true,
+    };
+    const request = vi.fn().mockResolvedValue({ passkeys: [good, null], next_before: 'b', total: 12 });
+    const page = await loadPasskeys({ request }, null, 10);
+    expect(page.rows.map((row) => row.credentialId)).toEqual(['Y3JlZA']);
+    expect(page).toMatchObject({ nextBefore: 'b', total: 12 });
+    expect(request.mock.calls[0]!.slice(0, 2)).toEqual(['GET', '/v1/me/passkeys?limit=10']);
   });
 
   it('asks for a roaming authenticator (hybrid/QR, security key) only on another device', () => {

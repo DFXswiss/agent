@@ -317,6 +317,8 @@ def _named(writer: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
     newest = (repo, middle, f"{middle:040x}", ORG)
     assert writer.execute(live.NEWEST, newest).fetchone() is not None
     _each_call("newest status", lambda: writer.execute(live.NEWEST, newest).fetchone())
+    since = {**dict(zip(("repo", "number", "head", "org"), newest, strict=True)), "since": now - live.LIVE_WINDOW}
+    _each_call("successor of an outdated status", lambda: writer.execute(live._SUCCESSOR, since).fetchone())
     _each_call("node ID", lambda: writer.execute(live.NODE, (repo, middle)).fetchone())
     assert writer.execute(live.LINEAR, (repo, BRANCH)).fetchone() is not None
     _each_call("base history", lambda: writer.execute(live.LINEAR, (repo, BRANCH)).fetchone())
@@ -344,14 +346,14 @@ def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     now = clock()
     start = now - live.LIVE_WINDOW
-    params = (start, start, UUID(int=0), list(live.ORDER[1]), live.LIVE_LIMIT)
+    params = (start, start, UUID(int=0), list(live.ORDER[-1]), live.LIVE_LIMIT)
     first = writer.execute(live._PENDING, params).fetchall()
     assert len(first) == live.LIVE_LIMIT
     plan = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + live._PENDING, params).fetchall())
     assert "core_pull_intent_recorded" in plan
     _each_call("pending read", lambda: writer.execute(live._PENDING, params).fetchall())
     # the next page of a pass after a full page of deferred intents (`live.PAGES`)
-    page = (start, first[-1][7], first[-1][8], list(live.ORDER[1]), live.LIVE_LIMIT)
+    page = (start, first[-1][7], first[-1][8], list(live.ORDER[-1]), live.LIVE_LIMIT)
     following = writer.execute(live._PENDING, page).fetchall()
     assert len(following) == live.LIVE_LIMIT
     assert following[0][7:9] > first[-1][7:9]

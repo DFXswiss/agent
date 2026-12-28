@@ -74,3 +74,7 @@ def test_a_measure_only_subscription_is_told_to_no_device(desk: Desk, kind: str)
     params = {"owner_id": writer.id, "kind": kind}
     listed = desk.client(desk.scene.device).get("/v1/device/subscriptions", params=params).json()["subscriptions"]
     assert {explicit, default, switched} <= {item["id"] for item in listed}
+    mine = writer.browser.get("/v1/me/subscriptions?list=one").json()["subscriptions"]
+    nobody = {"pool": False, "orgs": []}
+    uses = {item["id"]: item["use"] for item in mine if item["kind"] == kind}
+    assert uses == dict.fromkeys((explicit, default, switched), nobody)

@@ -288,12 +288,15 @@ describe('every milestone', () => {
     open(t, `/o/${t.org}/milestones/all`);
     const shown = () => screen.getAllByTestId('milestones.row').map((row) => row.dataset.milestone);
     await waitFor(() => expect(shown()).toEqual([M3, M2]));
+    expect(screen.queryByTestId('milestones.all.whole')).toBeNull();
     fireEvent.change(screen.getByTestId('milestones.all.sort'), { target: { value: 'title' } });
-    // the further page is read without scrolling, and the part read so far is not sorted
+    // the further page is read without scrolling, and the part read so far is not sorted, which the page says
     await waitFor(() => expect(lastList(t)).toContain('cursor=c1'));
     expect(shown()).toEqual([M3, M2]);
+    expect(screen.getByTestId('milestones.all.whole')).toHaveTextContent('Reading every milestone …');
     await act(async () => release());
     await waitFor(() => expect(shown()).toEqual([M1, M2, M3]));
+    expect(screen.queryByTestId('milestones.all.whole')).toBeNull();
   });
 
   it('reads the ended ones and one workgroup from the hub when the filters ask for them', async () => {

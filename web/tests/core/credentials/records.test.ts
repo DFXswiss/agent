@@ -163,23 +163,39 @@ describe('bodies', () => {
       email: 'claude@example.com',
       origin: 'setup_token',
       expiresAt: null,
+      relogin: null,
     });
     expect(summarize('claude_subscription', LOGIN_TOKEN)).toEqual({
       kind: 'claude_subscription',
       email: null,
       origin: 'login_token',
       expiresAt: '2026-11-23T20:00:00.000Z',
+      relogin: null,
     });
     const program = { token: 'program-token-not-real', expires_at: '2026-12-31T12:00:00.000Z' };
     expect(summarize('openai_subscription', { ...program, email: 'own@example.com' })).toEqual({
       kind: 'openai_subscription',
       email: 'own@example.com',
+      origin: 'pasted_token',
       expiresAt: '2026-12-31T12:00:00.000Z',
+      relogin: null,
     });
-    expect(summarize('openai_subscription', { relogin: 'logged_out' })).toEqual({
+    expect(summarize('openai_subscription', { kind: 'oauth_login', relogin: 'logged_out' })).toEqual({
       kind: 'openai_subscription',
       email: null,
+      origin: 'oauth_login',
       expiresAt: null,
+      relogin: 'logged_out',
+    });
+    // what a logout writes: the owner's words, the address and the reason; nothing says where the login came from
+    const kept = { relogin: 'logged_out', email: 'own@example.com', name: 'Second' };
+    expect(validBody('openai_subscription', kept)).toBe(true);
+    expect(summarize('openai_subscription', kept)).toEqual({
+      kind: 'openai_subscription',
+      email: 'own@example.com',
+      origin: null,
+      expiresAt: null,
+      relogin: 'logged_out',
     });
     expect(summarize('mailbox', MAILBOX)).toEqual({
       kind: 'mailbox',
@@ -239,6 +255,7 @@ describe('openRecord', () => {
       email: 'claude@example.com',
       origin: 'setup_token',
       expiresAt: null,
+      relogin: null,
     });
     const stranger = await actor('stranger');
     const foreign = await storedRecord(t, 'anthropic_api_key', API_KEY, { author: stranger });

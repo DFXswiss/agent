@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-27), on the owner's order of that day that no open pull request may rest.
 It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 10 (the rows of the list of every open pull request).
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): the list shows a member only the pull requests of repositories they reach, and an admin all of them.
 
 - [KONZEPT](../KONZEPT.md): [E-101](../KONZEPT.md#e-101), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
@@ -25,6 +26,16 @@ It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-settin
 2. `agent_hub.coordinator.nextstep` derives it and decides nothing.
    Every bound is a constant of `agent_hub.coordinator.machine`, and a session or an operation counts for the pull request the machine itself ties it to (`store.Touches`).
    The rule exists once: which work the hub counts for a pull request is `store.attributed` and `store.work_on`, and when a job nobody works on is ordered again is `machine.again_at`, for a review job `machine.review_again_at`; the coordinator and the field call the same functions.
+   Where the hub does not lead the workgroup ([ADR-3398](3398-the-hub-leads-every-open-pull-request-of-a-task.md)), the coordinator does not tell the pull requests of a task apart: a delivered review or fix job waits for all work of the task, and the field shows the same (amended on 2026-12-28, DFXswiss/agent#3748).
+   A review that runs already holds the first review job; the field then names that subagent and never an operation (`machine._review_running`, amended on that day, DFXswiss/agent#3769).
+   The first job of Review 2 can be held in the step of Review 1, so the kept state names the held run (`held_run` in the JSON of `hub.task_mode.driver_state`, a number, written only while it is held; no table and no column changes).
+   Once that review ended, other work on the pull request is shown as work, without the review's end, until the coordinator's next pass (amended on that day after Review 2 of DFXswiss/agent#3769).
+   While the machine waits for the re-run of a red check, running work is shown with the end of that wait (amended on that day after Review 2 of DFXswiss/agent#3769 and #3788).
+   Where the end of a wait depends on facts the kept state does not hold, the machine names the end itself and the field shows it: `wait_until` in the JSON of `hub.task_mode.driver_state`, a time in UTC, written only for such a wait and cleared with it; no table and no column changes (amended on that day, DFXswiss/agent#3799).
+   It decides nothing.
+   Where no time ends the wait although the step's job alone would tell one, the same JSON holds `endless`, a boolean, and the field shows no end (amended on that day, DFXswiss/agent#3836).
+   Before, the field worked every end out from the reason and the step, and reviews kept finding waits for which that was wrong.
+   A state stored before that change has no `wait_until` until the coordinator's next pass; until then the field works the end out as before.
 3. The first that holds is shown:
    1. the hub's merge runs or is queued;
    2. only the owner's merge is missing;
@@ -47,6 +58,7 @@ It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-settin
    The request reads the stored row and computes nothing of it.
    `work` is null until the job stored the first answer of a new pull request.
    A pull request whose answer cannot be worked out keeps its last one and holds back no other.
+   So does a page of 50 the database refused, for example for a deadlock; only a lost connection ends the pass.
    Nothing is asked of GitHub.
 
 There is no feature switch.
