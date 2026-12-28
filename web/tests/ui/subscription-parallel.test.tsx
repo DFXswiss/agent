@@ -331,6 +331,9 @@ describe('adding several subscriptions', () => {
     expect(d.sent).toHaveLength(1);
     await waitFor(() => expect(d.sent).toHaveLength(2), { timeout: 3000 });
     await waitFor(() => expect(rows()).toBe(2));
+    // every login of the batch names its provider (SUB-PROVIDER)
+    const named = within(progress).getAllByTestId('subbatch.provider');
+    expect(named.map((found) => found.textContent)).toEqual(['Claude', 'Claude']);
     const bodies = await Promise.all([d.opened(0), d.opened(1)]);
     expect(bodies.map((item) => item.mode).sort()).toEqual(['automatic', 'manual']);
     expect(new Set(d.sent.map((item) => item.posted.slot)).size).toBe(2);

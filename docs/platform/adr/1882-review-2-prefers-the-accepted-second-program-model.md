@@ -850,12 +850,18 @@ A list that holds subscriptions of both programs must say which entry is which; 
    `subscriptions list` and `subscriptions org` name `provider` per entry and `providers`, the count per provider of exactly the entries listed beside it.
    The counts of `summary` are those of the page's categories, which hold more than one of these lists; the answer says so in `summary_counts`, and a line names its count per provider when it has several.
    The plans that list subscriptions before anything changes name it per entry too: `subscriptions transfer --dry-run` and `subscriptions mailbox --from-kas`.
+   So do the subscriptions of `subscriptions summary` and those of `held` in `subscriptions history --preview`, by the hub's item of each.
+   So do the results of `subscriptions addresses`, by the `kind` of the record, and those of `subscriptions add-many`, which adds the first program's only.
+   `subscriptions mailbox --from-kas` names the subscriptions that do not open here with it in `unverifiable_subscriptions`; the bare IDs of `unverifiable` stay for earlier readers.
 4. **The web** names the provider in the line of every subscription of the full list; the count per provider stands in its line of the overview ([ADR-796](796-calm-pages.md) section 13).
    So do the rows of "Who used how much" per subscription and of the counted subscriptions of the AI value overview.
    So does the section "Model access of the organization" per subscription of the operator.
+   So do the rows of the organizations' waiting subscriptions (`/subscriptions/orgs`), also one listed only because its address could not be stored: the web takes the provider from the `kind` that `addresses` names for the record, and guesses none for a kind it does not know.
+   So do the subscriptions that need their owner in the list "Needs a decision" of the home page, and the rows of the progress of "Add several subscriptions".
 5. **No default provider** (added on 2026-12-27).
    Every subscription of another owner a caller's sessions may use names the kind of its record inside the hub (`shared.Shared.kind`), and each list derives the provider from it.
    Before, one of the first program named none, and each reader filled it in.
+6. **The subscriptions a login or a move could not be compared with** name it too, in `not_compared` of the agent tool and in the note of the web: only the second program's are compared.
 
 ### Not built
 
@@ -913,7 +919,13 @@ The owner's order of 2026-12-27: the subscriptions of both programs are treated 
    After a `401` the login is renewed once before the refusal counts, as the first program's further subscriptions are.
    Only an answer `400` or `401` of the token endpoint, or a `401` of the usage endpoint for the renewed login, counts then.
    A renewal that failed for a passing reason (a network error, a timeout, `429`, `5xx`) reports nothing, so the record stays in service, and it is tried again soon; the monitoring counts the time.
-   A `403` of the usage endpoint refuses the reading and proves no dead login: for both programs it is shown as not readable, names and withdraws no need, and takes no record out of service.
+   A `403` of the usage endpoint refuses the reading and proves no dead login: for both programs it is shown as not readable, names no need, and takes no record out of service.
+   It keeps the need a `401` showed for the same version and withdraws the one of another version, also after a restart, and it starts no login of the platform itself.
+   The renewed and the refused version are kept per record in `runner.login_refusal`: tracked by the record alone, a login that replaced a renewed one was called refused without a renewal of its own.
+   A person's own login of the first program with a refresh token is renewed by the same rule, towards a hub that names `subscriptions.primary_renewal`.
+   This renewal is new, so only a central executor makes it ([KONZEPT E-62](../KONZEPT.md#e-62), [E-95](../KONZEPT.md#e-95)); an ordinary runner reports such a login at its first `401`, as before.
+   A device that is no central executor any more still writes the renewal it stored, because the row is the only copy of the new refresh token.
+   Every renewal that existed before stays where it runs: the device the hub names renews the second program's logins, a person's and an organization's, and the first program's further subscriptions, an ordinary runner until a central executor measures ([ADR-538](538-a-runner-is-only-hardware.md) step P2).
    Until this change a `403` was reported as `token_refused` or `renewal_failed` for a login of the first program.
    Until this change the first program's further subscriptions reported a renewal that failed for a passing reason as `renewal_failed` for up to 24 hours; now both programs follow the one rule (`agent_runner.quota.renewal`, step 5a).
 4. Only a settled reading of the current version withdraws a need where the device reads the quota, as with the first program.
@@ -921,7 +933,7 @@ The owner's order of 2026-12-27: the subscriptions of both programs are treated 
 5. The summary, the tile "Needs a decision", the agent tool and the web show the stored need of a person's record; it goes before what the hub concludes from a block or an unreadable reading.
    The notification goes to the person, or to every active admin of the organization.
 6. The need stays an item of its own beside the reading, which an older hub already accepts.
-   So no new `subscriptions.api` level and no migration is needed.
+   So it needs no new `subscriptions.api` level and no migration of the hub.
 7. The blocker is always `manual`: the login is a code a person enters at the provider, and the platform does not log it in again by itself yet.
    `mailbox_missing`, `human_check` and `login_failed` name what stops the platform's own login, so they do not occur until it exists.
 

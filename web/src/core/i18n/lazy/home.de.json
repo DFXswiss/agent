@@ -51,7 +51,7 @@
   "availability.usable": "{n} von {total} Abos nutzbar",
   "availability.release": "Wird frei {time}",
   "steps.title": "Dir zugewiesene Tasks",
-  "steps.hint": "Über alle deine Organisationen, das Dringendste und am längsten Wartende zuerst. Ein Task bleibt hier, bis du ihn abschliesst. Agenten legen dir keine neuen Schritte mehr an; ein früherer kann noch um deine Freigabe bitten. Bittet er um deine Freigabe, schreib sie zuerst als eigenen Eintrag auf das Whiteboard des Tasks und bearbeite ihn nicht mehr: Ein bearbeiteter Eintrag oder das Abschliessen allein gibt nichts frei.",
+  "steps.hint": "Über alle deine Organisationen, das Dringendste und am längsten Wartende zuerst. Ein Task, den dir jemand zugewiesen hat, bleibt hier, bis er begonnen oder abgeschlossen ist. Agenten legen dir keine neuen Schritte mehr an; ein früherer bleibt, bis du ihn abschliesst, und kann noch um deine Freigabe bitten. Bittet er um deine Freigabe, schreib sie zuerst als eigenen Eintrag auf das Whiteboard des Tasks und bearbeite ihn nicht mehr: Ein bearbeiteter Eintrag oder das Abschliessen allein gibt nichts frei.",
   "steps.untitled": "Task ohne lesbaren Titel",
   "steps.empty": "Kein Task wartet auf dich.",
   "steps.failed": "Die dir zugewiesenen Tasks konnten nicht gelesen werden: {reason}",

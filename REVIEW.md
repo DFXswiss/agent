@@ -123,6 +123,7 @@ How a review reads an ignored row of the two lists ([ADR-2777](docs/platform/adr
   Whether a new time of a test run names a repair task or an overrun of 100 ms and is short enough, the check `heavy test rows` and the hub judge, not the review ([ADR-3374](docs/platform/adr/3374-a-new-ignore-of-a-test-row-names-its-repair-task.md)).
 - A failure the pull request causes itself and ignores is a `merge_blocker` with the harm `regression`.
 - So is a functional failure the pull request ignores as an overrun: no check can see that, because a row says only that its run failed.
+  An overrun that a later commit of CSV files alone names comes after the review; the next review that reads the row judges it.
 - A row the pull request ignores without naming its time, its evidence and who repairs it in the text is a `task_todo`.
 
 Where a reviewer cannot decide between `merge_blocker` and `task_todo`, the harms `security`, `data` and `money` decide for the merge blocker and every other case for the to-do.

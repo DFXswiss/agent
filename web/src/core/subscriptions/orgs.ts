@@ -47,7 +47,7 @@ import {
   recordSig,
   writeAddresses,
 } from './addresses';
-import { type Listed, listedItems, type Need, type Reading } from './subscriptions';
+import { KIND, type Listed, listedItems, type Need, type Reading } from './subscriptions';
 
 export const ORG_SUBSCRIPTIONS = 'org_subscriptions';
 
@@ -73,11 +73,17 @@ export const lastOrgRequests = (state: StoreState): number | null =>
 export const orgRequests = (state: StoreState): number | null =>
   state.attention.acrossFailed ? null : lastOrgRequests(state);
 
+/** The program of a record by the kind the hub names for it (`addresses`), null for a kind this version does not know:
+ *  nobody guesses its provider. */
+export const programOf = (kind: string | undefined): Program | null =>
+  kind === KIND ? 'claude' : kind === PROGRAM_KIND ? 'openai' : null;
+
 /** One subscription of an organization as an admin sees it. */
 export interface OrgSubscriptionRow {
   readonly key: string;
   readonly org: string;
-  readonly program: Program;
+  /** Its program and so its provider (`providerName`), null when the hub names a kind this version does not know. */
+  readonly program: Program | null;
   /** The second program's login names the record's ID: every record but the primary one without a name and a note,
    *  whose plain login every device takes. */
   readonly byId: boolean;

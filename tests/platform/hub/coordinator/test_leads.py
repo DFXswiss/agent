@@ -13,7 +13,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub import features
 from agent_hub.autofix import store as autofix
-from agent_hub.coordinator import enrol, light, light_begun, machine, store
+from agent_hub.coordinator import enrol, light, light_begun, machine, store, texts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.pulls import handoff
@@ -72,9 +72,10 @@ def test_the_hub_leads_the_open_pull_request_of_a_task_without_the_mode(ops: Ops
     assert _modes(ops, task) == [("coordinator", "on", "hub")]
     state = _state(ops, task)
     assert state.order is not None
-    assert (state.step, state.order.kind, state.order.leads) == ("quick_checks", "quick_checks", True)
+    assert (state.step, state.order.kind, state.order.leads) == ("review_1", "review_1", True)
     [job] = _jobs(ops)
-    assert "Run the lint, format and type checks" in str(job)
+    assert job["text"].startswith("Platform job review_1 ")
+    assert texts.PARALLEL not in job["text"]  # one open pull request: the session does its jobs itself
     switched = [row for row in audit_rows(ops.desk, "task.mode_on") if row[0] == "hub"]
     assert len(switched) == 1
     assert _enrol(ops) == 0  # once per task
@@ -144,9 +145,9 @@ def test_a_task_another_transaction_holds_is_left_for_the_next_pass(ops: Ops) ->
     assert _enrol(ops) == 1
 
 
-def test_a_conflict_goes_ahead_of_the_task_s_other_work(ops: Ops) -> None:
-    """Two pull requests of one task: the older one conflicts, the newest one has its first job due; the task's one job
-    is the conflict, and the newest names the wait."""
+def test_a_conflict_holds_no_job_of_another_pull_request(ops: Ops) -> None:
+    """Two pull requests of one task: the older one conflicts, the newest one has its first job due; both come at once
+    (ADR-3486; before it the newest one waited `other_job`)."""
     task, session = ops.session()
     repo = _pull(ops, task)
     _another(ops, task, repo, NUMBER + 1, "d" * 40)
@@ -154,7 +155,7 @@ def test_a_conflict_goes_ahead_of_the_task_s_other_work(ops: Ops) -> None:
     _session(ops, session, "idle")
     _sweep(ops, _now(ops))
     newest = _driver(ops, task)
-    assert (newest["order"], newest["wait_reason"]) == (None, "other_job")
+    assert (newest["order"]["kind"], newest["wait_reason"]) == ("review_1", None)
     [older] = newest["others"].values()
     assert older["order"]["kind"] == "conflict"
 
@@ -193,13 +194,13 @@ def _wrote(ops: Ops, task: str, session: str, repo: str, *, number: int, at: dat
     )
 
 
-def _test_run(ops: Ops, session: str, at: datetime) -> None:
-    """A test run of the session, started at `at`, that has not ended."""
+def _test_run(ops: Ops, session: str, at: datetime, kind: str = "test.run") -> None:
+    """A test run (or an operation `kind`) of the session, started at `at`, that has not ended."""
     ops.desk.execute(
         "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
-        " created_at) SELECT %s, org_id, wg_id, task_id, id, device_id, owner_id, 'test.run', 'executing', %s"
+        " created_at) SELECT %s, org_id, wg_id, task_id, id, device_id, owner_id, %s, 'executing', %s"
         " FROM hub.session WHERE id = %s",
-        *(str(uuid7()), at, session),
+        *(str(uuid7()), kind, at, session),
     )
 
 
@@ -214,31 +215,9 @@ def _two_pulls(ops: Ops, now: datetime) -> tuple[str, str]:
     return task, session
 
 
-def test_a_test_run_of_one_pull_request_holds_no_review_of_another(ops: Ops) -> None:
-    """The owner's order of 2026-12-26 (#2798, app#2427 and wallet-api#285 waited behind test runs of other pull
-    requests of their task): the pull request the run belongs to waits, the other one gets its quick checks and then
-    its Review 1 while the run goes on. Red on the old state: both waited `work_running`."""
-    now = _now(ops)
-    task, session = _two_pulls(ops, now)
-    _test_run(ops, session, now - timedelta(minutes=5))
-    _sweep(ops, now)
-    newest = _driver(ops, task)
-    assert (newest["number"], newest["order"], newest["wait_reason"]) == (NUMBER + 1, None, "work_running")
-    [older] = newest["others"].values()
-    assert (older["number"], older["order"]["kind"]) == (NUMBER, "quick_checks")
-    [job] = _jobs(ops)
-    _post(ops, job["id"], session)
-    _turn(ops, session)
-    _sweep(ops, now + timedelta(minutes=1))
-    newest = _driver(ops, task)
-    assert (newest["order"], newest["wait_reason"]) == (None, "work_running")
-    [older] = newest["others"].values()
-    assert older["order"]["kind"] == "review_1"
-
-
-def test_a_test_run_of_the_quick_checks_still_holds_review_1(ops: Ops) -> None:
+def test_a_test_run_of_a_job_belongs_to_its_pull_request(ops: Ops) -> None:
     """The run started after the job of the older pull request was delivered, so it belongs to that one, although the
-    session pushed the other one last."""
+    session pushed the other one last; it holds no job, but keeps the delivered one from counting as left."""
     now = _now(ops)
     task, session = _two_pulls(ops, now)
     person_waits.wait(ops.desk, number=NUMBER + 1)
@@ -249,14 +228,19 @@ def test_a_test_run_of_the_quick_checks_still_holds_review_1(ops: Ops) -> None:
     _turn(ops, session)
     _sweep(ops, now + timedelta(minutes=2))
     [older] = _driver(ops, task)["others"].values()
-    assert (older["order"]["kind"], older["wait_reason"]) == ("quick_checks", "quick_running")
+    assert (older["order"]["id"], older["wait_reason"]) == (job["id"], "review_running")
+    with transaction(ops.hub.pool) as connection:
+        found = store.working_of(connection, UUID(task), now + timedelta(minutes=2))
+    working = [store.work_on(found, store.key_of(REPO, number)).operating for number in (NUMBER, NUMBER + 1)]
+    assert working == [True, False]
 
 
 @pytest.mark.parametrize("profile", ["development", "review"])
 def test_only_a_review_or_a_subagent_of_this_pull_request_holds_its_review(ops: Ops, profile: str) -> None:
     """DFXswiss/agent#2666 and #2757 on 2026-12-26: a development subagent for a change of its own held every pull
     request of the task (`work_running`, then `review_running`), and so did its test run. It holds none before its first
-    push and then only the pull request it wrote; a review whose pull request the hub cannot tell holds each one."""
+    push and then only the pull request it wrote; nor does a review whose pull request the hub cannot tell
+    (ADR-3486)."""
     now = _now(ops)
     task, session = _two_pulls(ops, now)
     helper = _helper(ops, session, now - timedelta(minutes=1), profile=profile)
@@ -267,24 +251,26 @@ def test_only_a_review_or_a_subagent_of_this_pull_request_holds_its_review(ops: 
     _test_run(ops, helper, now)
     _sweep(ops, now)
     newest = _driver(ops, task)
+    assert (newest["number"], newest["order"]["kind"]) == (NUMBER + 1, "review_1")
+    assert [older["order"]["kind"] for older in newest["others"].values()] == ["review_1"]
     if profile == "review":
-        assert (newest["order"], newest["wait_reason"]) == (None, "work_running")
         return
-    assert (newest["number"], newest["order"]["kind"]) == (NUMBER + 1, "quick_checks")
     [job] = _jobs(ops)
-    _post(ops, job["id"], session)
+    _post(ops, job["id"], session, covers=job["covers"])
     _turn(ops, session)
     _sweep(ops, now + timedelta(minutes=1))
-    assert _driver(ops, task)["order"]["kind"] == "review_1"  # red on the old state: `review_running`
+    assert _driver(ops, task)["order"]["id"] == job["id"]  # its work goes on
     with transaction(ops.hub.pool) as connection:
         found = store.working_of(connection, UUID(task), now + timedelta(minutes=1))
-        assert store.work_on(found, store.key_of(REPO, NUMBER)) == store.Work()
+        # it holds no step; it may be the one that does the delivered job, which only delays the job's repeat (ADR-3364)
+        assert store.work_on(found, store.key_of(REPO, NUMBER)) == store.Work(may_work=True)
     [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
     _wrote(ops, task, helper, repo, number=NUMBER, at=now + timedelta(minutes=2))
     with transaction(ops.hub.pool) as connection:
         found = store.working_of(connection, UUID(task), now + timedelta(minutes=3))
     wrote = store.work_on(found, store.key_of(REPO, NUMBER))
-    assert (wrote.helping, wrote.busy_since) == (True, None)  # it writes the head and reviews nothing
+    # it writes the head and reviews nothing
+    assert (wrote.helping, wrote.writing, wrote.busy_since) == (True, True, None)
     assert not store.work_on(found, store.key_of(REPO, NUMBER + 1)).helping
 
 
@@ -320,11 +306,10 @@ def test_a_review_of_a_job_stays_on_its_pull_request_whatever_it_reads(ops: Ops)
     now = _now(ops)
     task, session = _two_pulls(ops, now)
     person_waits.wait(ops.desk, number=NUMBER + 1)
-    for minute in (0, 1):  # the quick checks, then Review 1
-        _sweep(ops, now + timedelta(minutes=minute))
-        [job] = _jobs(ops)
-        _post(ops, job["id"], session)
-        _turn(ops, session)
+    _sweep(ops, now)
+    [job] = _jobs(ops)
+    _post(ops, job["id"], session)
+    _turn(ops, session)
     [older] = _driver(ops, task)["others"].values()
     given = older["order"]
     assert (older["number"], given["kind"]) == (NUMBER, "review_1")
@@ -352,11 +337,10 @@ def test_a_read_of_links_that_reached_its_bound_is_not_taken_for_complete(ops: O
     now = _now(ops)
     task, session = _two_pulls(ops, now)
     person_waits.wait(ops.desk, number=NUMBER + 1)
-    for minute in (0, 1):  # the quick checks, then Review 1
-        _sweep(ops, now + timedelta(minutes=minute))
-        [job] = _jobs(ops)
-        _post(ops, job["id"], session)
-        _turn(ops, session)
+    _sweep(ops, now)
+    [job] = _jobs(ops)
+    _post(ops, job["id"], session)
+    _turn(ops, session)
     [older] = _driver(ops, task)["others"].values()
     given = older["order"]
     assert (older["number"], given["kind"]) == (NUMBER, "review_1")
@@ -443,9 +427,9 @@ def test_what_may_be_the_work_on_a_delivered_job() -> None:
     pushed = store.Touch(main, "o/r#2", at(-50))
     after = store.Touch(main, "o/r#2", at(-40), job=True)
 
-    def may(items: list[store.Item], *touches: store.Touch, moved: datetime | None = None) -> bool:
+    def may(items: list[store.Item], *touches: store.Touch, moved: datetime | None = None, state: str = "idle") -> bool:
         working = store.Working(items, store.Touches(list(touches), {}), now)
-        return store.work_on(working, "o/r#1", (main, "idle", None, moved)).may_work
+        return store.work_on(working, "o/r#1", (main, state, None, moved)).may_work
 
     def subagent(runs: bool, moved: int | None = None, reviews: bool = False) -> store.Item:
         found = store.Subagent(at(-90), runs, reviews, None if moved is None else at(moved))
@@ -478,6 +462,12 @@ def test_what_may_be_the_work_on_a_delivered_job() -> None:
     assert not may([], job, pushed)
     assert not may([], job, pushed, after, moved=at(-15))
     assert may([running], job, pushed, after)
+    # of two jobs of one prompt the turn may be on either (ADR-3486), also while it runs
+    beside = store.Touch(main, "o/r#2", at(-59), job=True)
+    assert may([], job, beside, moved=at(-15))
+    assert may([], job, beside, moved=at(-50), state="working")
+    assert not may([], job, beside, moved=at(-16))
+    assert not may([], job, after, moved=at(-50), state="working")
 
 
 def test_a_helper_of_another_pull_request_delays_no_second_start_of_a_review(ops: Ops) -> None:
@@ -547,12 +537,13 @@ def test_work_belongs_to_the_pull_request_its_session_turned_to_last() -> None:
 
 
 def test_writes_that_may_be_missing_leave_the_hub_unable_to_tell() -> None:
-    """The read of the task's writes reached its bound, its oldest one at minute 5: an earlier one may be missing."""
+    """The read of the task's writes reached its bound, its oldest one at step 5: an earlier one may be missing. The
+    steps lie further apart than `DELIVERY_BOUND`, so each job is of one turn."""
     now = datetime(2026, 12, 27, 12, tzinfo=UTC)
     main, early, late, writer = UUID(int=1), UUID(int=2), UUID(int=3), UUID(int=4)
 
-    def at(minute: int) -> datetime:
-        return now + timedelta(minutes=minute)
+    def at(step: int) -> datetime:
+        return now + timedelta(minutes=20 * step)
 
     subagents = {
         early: store.Subagent(at(4), runs=True, reviews=True),
