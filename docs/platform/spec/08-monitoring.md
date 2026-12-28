@@ -1317,8 +1317,10 @@ A platform step holds the load figure averaged per device and weighted by its CP
 Each measurement's load figure is rounded up to a whole percent before it is added, as the device table rounds it (`agent_hub.scheduler.load.use_pct`), and the step averages those exactly, so table and chart agree.
 Each pass recomputes the last hour, catches up at most six hours after a standstill and back-fills one 21600-s step backwards, down to the oldest measurement or the start of the rollups' 90 days; a step it has not computed is served as such, never as zero.
 Work a 5-minute rollup takes in later reaches its steps too.
-Each pass reads the samples of sessions and work VMs the rollup pass took in since the pass's own cursor (`hub.fleet_step_cursor.received_through`), by `received_at`'s index in at most six slices of 10,000 samples as the rollup pass reads them (`rollup.SLICE_END`).
-It recomputes the platform steps of every 21600-s step they fall in that it computed before, at most eight per pass.
+The rollup pass marks every 21600-s step but the current one whose rollups of sessions and work VMs it wrote (`hub.fleet_work_mark`), in the transaction in which it writes them and before it prunes their raw samples, so the mark lasts when the samples are gone.
+Each pass takes at most eight open marks, the newest first, and recomputes the platform steps of each marked step it computed before; the rest stay open for the next passes.
+It takes a mark in only up to the count of marks it read, so a mark set again while it computes stays open; no mark is deleted.
+The pass recomputes the current step with the last hour anyway; `hub.fleet_step_cursor.received_through` is no longer used.
 A step recomputed once more (`redo_before`, set by hub migration `20261227221157_fleet_step_late_and_redo` for the rounded figure) goes one 21600-s step per pass backwards and stays computed meanwhile.
 That redo recomputes the load alone, from the measurements, which are kept without a bound; a stored step keeps its work and the cores it was computed with.
 No pass replaces the work of a step that starts less than 300 s after the start of the rollups' 90 days: its rollups may be pruned completely or in part.
