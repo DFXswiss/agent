@@ -157,3 +157,11 @@ export function inOrder(
     return left === right ? compare[order](a, b) : left < right ? -1 : 1;
   });
 }
+
+/** The rows of the page before their figures (`figured` false), only from an older hub, whose figures may take up to a
+ *  minute or fail: they stand without them. Null otherwise: the figures come first and the rows with them. */
+export const unfigured = (
+  rows: readonly SubscriptionRow[] | null,
+  figured: boolean,
+): readonly SubscriptionRow[] | null =>
+  !figured && rows !== null && rows.some((row) => row.late === true) ? rows : null;

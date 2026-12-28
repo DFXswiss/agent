@@ -243,8 +243,9 @@ def avoided_child(connection: Connection, session_id: UUID | str) -> str | None:
 
 def device_access(connection: Connection, session_id: UUID | str) -> bool:
     """The session's start got no model access because of its device (`DEVICE_ACCESS`): its newest access decision on
-    its device named none and excluded a subscription for a reason of the device. The platform's attempt after such a
-    failure (`agent_hub.sessions.recovery`) is placed on another device (`avoided`)."""
+    its device named none, held no eligible subscription and excluded one as `runner_refused` for a reason of the
+    device - not one that is blocked or used up as well, which is logged as that. The platform's attempt after such a
+    failure (`agent_hub.sessions.recovery`) avoids the device while another one is eligible (`avoided`)."""
     row = connection.execute(
         "SELECT 1 FROM hub.session s WHERE s.id = %(session)s AND s.device_id IS NOT NULL AND "
         + DEVICE_ACCESS.format(session="s"),

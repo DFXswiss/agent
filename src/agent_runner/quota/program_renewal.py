@@ -711,18 +711,20 @@ class ProgramRenewer:
         renewed login already (an earlier write arrived, only its answer was lost), which only both tokens prove, as in
         `quota.renewal._rebase`. A record another device marked
         `renewal_refused` meanwhile holds none: that device lost the race, the renewal wins. A record the hub does not
-        answer is no proof that it is gone: `_kept` decides."""
+        answer is no proof that it is gone, and neither is another record in its place, which never takes these tokens:
+        `_kept` decides."""
         slot = item.slot
         current = await self._fetch(slot)
         if current is None:
             raise cache.CredentialUnavailable("refused", "not_found")
+        if _record_id(current) != item.id:
+            raise cache.CredentialUnavailable("refused", renewal.REPLACED)
         base = await cache.open_record(self.context, slot.owner, KIND, item.base_record)
         now_body = await cache.open_record(self.context, slot.owner, KIND, current)
         new = await cache.open_record(self.context, slot.owner, KIND, item.record)
         try:
             version = int(current["header"]["version"])
-            written = all(now_body.get(name) == new.get(name) for name in renewal.LOGIN_FIELDS)
-            if written and _record_id(current) == item.id:
+            if all(now_body.get(name) == new.get(name) for name in renewal.LOGIN_FIELDS):
                 await _drop(self.context, item, renewal.WRITTEN, stands=version)
                 return None
             refused = now_body.get("relogin") == renewal.RELOGIN and "refresh_token" not in now_body

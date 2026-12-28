@@ -629,7 +629,7 @@ def test_the_window_connects_again_after_a_break_and_waits_for_the_next_session(
     local.attach = person.attach
     assert window.window_open(signed_in_stub(), local, task)["connections"] == 3
     text = mac.text()
-    assert "The connection to Claude Code broke (local_closed); it keeps running there." in text
+    assert "The connection to the agent broke (local_closed); it keeps running there." in text
     assert window.GONE in text
     assert "The device of this session runs an older runner" in text
     assert "agent.dfx.swiss refused it: no_device (device_not_assigned)." in text  # the device does not serve
@@ -710,7 +710,7 @@ def test_a_task_whose_session_ended_says_its_situation_and_the_hub_away_is_said(
     window.Window(signed_in_stub(), local, task, SSH, uuid7()).run(calls.pop(0))
     text = mac.text()
     assert f"The session finished its turn and waits for the next prompt. {window.AGAIN}" in text
-    assert "agent.dfx.swiss is not reachable (network or hub). Claude Code goes on there" in text
+    assert "agent.dfx.swiss is not reachable (network or hub). The agent goes on there" in text
 
 
 def test_open_outside_a_terminal_opens_terminal_or_names_the_command(

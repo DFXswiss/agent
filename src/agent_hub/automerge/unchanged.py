@@ -22,7 +22,8 @@ example - and the next due time builds again:
   while the digests of the mirror's rows are (`Seen.digest`, `Seen.merged`);
 - the pull request itself: the same while the mirror's row, the base's tip and the reader's word of a conflict are;
 - a read whose SHAs fix its answer, and the files of the comparison of two SHAs;
-- a file or directory of a branch: the same while the branch's proven tip is (`standing.tips`);
+- a file or directory of a branch: the same while the branch's proven tip is (`standing.tips`), which had settled when
+  the build began (`standing.settled`);
 - the repository and its branch rules: the same while the shared answers stand and are the same (`standing.stood`), so
   they are asked again as often as before.
 
