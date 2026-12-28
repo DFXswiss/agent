@@ -2,7 +2,9 @@
 // form exists. A write that never ends is given up after its time and holds no later one back, also when the hub stored
 // it all the same, and so is a logout or a removal; none is sent once the browser is unlocked with other keys, which see
 // neither the failures nor the labels of the ones before; and the focus is back where it was after a save that failed.
-// Nothing opened is kept once the cards are gone. The form "Use" is locked while it is saved and says when there are too
+// Nothing opened is kept once the cards are gone. "how a write ends" has one test for each end a write can have, the lines
+// of the table in pull request 3719: what becomes of the queue, the labels, the form, the message, the list and what is
+// kept. The form "Use" is locked while it is saved and says when there are too
 // many organizations.
 import { act as flush, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -10,7 +12,7 @@ import { MAX_ORGS, type Subscription } from '../../src/core/credentials/subscrip
 import { HubError, type RequestOptions } from '../../src/core/net/signedFetch';
 import { setIdentity } from '../../src/core/store/slices/me';
 import { SubscriptionCard } from '../../src/ui/subscriptions/SubscriptionCard';
-import { SubscriptionManager } from '../../src/ui/subscriptions/SubscriptionManager';
+import { SubscriptionManager, SubscriptionManagerAll } from '../../src/ui/subscriptions/SubscriptionManager';
 import { Writes } from '../../src/ui/subscriptions/writes';
 import {
   fill,
@@ -48,15 +50,26 @@ const MAILBOX = {
 const BOUND = 45_000;
 
 const MANAGE = '/subscriptions/manage';
+const ALL = '/subscriptions/manage/all';
+/** The full list the subscription stands in. */
+const fullList = (own: boolean) => (org: string) => (own ? ALL : `${ALL}?org=${org}`);
 
-async function page(seed: (w: ManageWorld) => Promise<void> = async () => undefined, locale: 'en' | 'de' = 'en') {
+async function page(
+  seed: (w: ManageWorld) => Promise<void> = async () => undefined,
+  locale: 'en' | 'de' = 'en',
+  path: (org: string) => string = () => MANAGE,
+) {
   const w = await manageWorld();
   await fill(w);
   await seed(w);
   manageDevices(w);
-  const { router } = mount(w.t, [{ path: MANAGE, element: <SubscriptionManager /> }], MANAGE, locale);
-  const go = (path: string) => flush(() => router.navigate(path));
-  return { ...w, leave: () => go('/elsewhere'), back: () => go(MANAGE) };
+  const pages = [
+    { path: MANAGE, element: <SubscriptionManager /> },
+    { path: ALL, element: <SubscriptionManagerAll /> },
+  ];
+  const { router } = mount(w.t, pages, path(w.t.org), locale);
+  const go = (to: string) => flush(() => router.navigate(to));
+  return { ...w, go, leave: () => go('/elsewhere'), back: () => go(path(w.t.org)) };
 }
 
 const card = async (id: string) => within(await screen.findByTestId(`subcard.${id}`));
@@ -132,6 +145,37 @@ function silent(w: ManageWorld, method: string, id: string, reaches = false) {
   return found;
 }
 
+/** Holds the answer of the first `method` request of the record `id` until `end`, which gives it, also once the request
+ *  was aborted, or drops the connection with an error; `reaches`: the hub does what the request asks. */
+function answerLater(w: ManageWorld, method: string, id: string, reaches = true) {
+  const request = w.t.client.request.bind(w.t.client);
+  const found = { sent: false, calls: [] as string[], end: (() => undefined) as (error?: HubError) => void };
+  let taken = false;
+  w.t.client.request = async (sent: string, target: string, options?: RequestOptions) => {
+    found.calls.push(`${sent} ${target}`);
+    if (sent !== method || !target.endsWith(`/${id}`) || taken) return request(sent, target, options);
+    taken = true;
+    const answer = reaches ? await request(sent, target, options) : undefined;
+    return new Promise((resolve, reject) => {
+      found.end = (error) => (error === undefined ? resolve(answer) : reject(error));
+      found.sent = true;
+    });
+  };
+  return {
+    is: found,
+    begun: () => waitFor(() => expect(found.sent).toBe(true)),
+    end: async (error?: HubError) => {
+      found.end(error);
+      await settle();
+    },
+    /** How often the list of the subscription's owner was asked for since. */
+    lists: (own: boolean) =>
+      found.calls.filter((call) =>
+        (own ? /^GET \/v1\/me\/subscriptions(\?|$)/ : /^GET \/v1\/orgs\/[^/]+\/subscriptions(\?|$)/).test(call),
+      ).length,
+  };
+}
+
 /** The browser takes the focus from an element that is disabled; the document of the tests does not. */
 const loseFocus = () =>
   flush(() => {
@@ -141,6 +185,43 @@ const loseFocus = () =>
     other.remove();
     expect(document.body).toHaveFocus();
   });
+
+/** Everything that can be read from `from`: values, objects and the content of maps and sets. A `WeakMap` holds its
+ *  keys only as long as somebody else does. */
+const readable = (from: readonly unknown[]): Set<unknown> => {
+  const found = new Set<unknown>();
+  const open = [...from];
+  while (open.length > 0) {
+    const next = open.pop();
+    if (found.has(next)) continue;
+    found.add(next);
+    if (typeof next !== 'object' || next === null) continue;
+    if (next instanceof Map) open.push(...next.keys(), ...next.values());
+    if (next instanceof Set) open.push(...next);
+    for (const key of Reflect.ownKeys(next)) open.push(Object.getOwnPropertyDescriptor(next, key)?.value);
+  }
+  return found;
+};
+/** What the writes of every card shown since hold, and how many subscriptions and lists are still kept. */
+const watch = () => {
+  const shown = vi.spyOn(Writes.prototype, 'show');
+  const all = () => readable(shown.mock.contexts);
+  return {
+    all,
+    texts: () => JSON.stringify([...all()].filter((value) => typeof value === 'string')),
+    /** The lists that are read again. */
+    lists: () =>
+      [...all()]
+        .flatMap((value) => (value instanceof Map ? [...value.keys()] : []))
+        .filter((key) => typeof key === 'function').length,
+    kept: () => {
+      const values = [...all()].flatMap((value) => (value instanceof Map ? [...value.values()] : []));
+      return values.filter((value) => value instanceof Writes).length;
+    },
+  };
+};
+const opened = (all: Set<unknown>) =>
+  [...all].filter((value) => typeof value === 'object' && value !== null && 'email' in value);
 
 describe('a write that never ends', () => {
   it.each(LABELLED)('is given up after its time, and the later one is written ($provider)', async ({ id }) => {
@@ -188,14 +269,52 @@ describe('a write that never ends', () => {
     const found = await change(id, 'name', 'Reached');
     await waitFor(() => expect(lost).toBe(true));
     time.end();
-    expect(await found.findByTestId('subcard.failed')).toHaveAttribute('data-code', 'unavailable');
-    // the row says what the hub holds now
+    // the row says what the hub holds now, so nothing says that it was not saved
     await waitFor(() => expect(found.getByTestId('subcard.detail')).toHaveTextContent(/^Reached$/));
+    expect(found.queryByTestId('subcard.failed')).toBeNull();
     fireEvent.click(found.getByTestId('subcard.cancel'));
     await change(id, 'note', 'a new note');
     await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
     expect(await w.opened(id)).toMatchObject({ name: 'Reached', note: 'a new note' });
   });
+
+  it.each(
+    LABELLED.flatMap((seat) =>
+      (['name', 'note'] as const).flatMap((field) => [true, false].map((reread) => ({ ...seat, field, reread }))),
+    ),
+  )(
+    'may have stored the $field: the former one typed again is sent ($provider, read again: $reread)',
+    async ({ id, field, reread, ...seat }) => {
+      const w = await page();
+      await card(id);
+      const time = bounds();
+      const lost = silent(w, 'PUT', id, true);
+      const found = await change(id, field, 'Reached');
+      await waitFor(() => expect(lost.sent).toBe(true));
+      if (!reread) {
+        // the list that is read again does not arrive
+        const request = w.t.client.request.bind(w.t.client);
+        w.t.client.request = (method: string, target: string, options?: RequestOptions) =>
+          method === 'GET' && /\/subscriptions(\?|$)/.test(target)
+            ? new Promise(() => undefined)
+            : request(method, target, options);
+      }
+      time.end();
+      if (!reread) expect(await found.findByTestId('subcard.failed')).toHaveAttribute('data-code', 'unavailable');
+      const shown = field === 'name' ? 'subcard.detail' : 'subcard.note.text';
+      if (reread) {
+        if (field === 'note') fireEvent.click(found.getByText('Details'));
+        await waitFor(() => expect(found.getByTestId(shown)).toHaveTextContent(/^Reached$/));
+        expect(found.queryByTestId('subcard.failed')).toBeNull();
+      }
+      expect(await w.opened(id)).toMatchObject({ [field]: 'Reached' });
+      fireEvent.change(found.getByTestId(`subcard.${field}`), { target: { value: seat[field] } });
+      fireEvent.click(found.getByTestId('subcard.save'));
+      await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
+      expect(await w.opened(id)).toMatchObject({ name: seat.name, note: seat.note });
+      expect(putsOf(w, id)).toHaveLength(2);
+    },
+  );
 
   // the second provider has no mailbox form until #3379
   it.each([SEAT, A])('of a mailbox is given up as well, and its form can be used again (%s)', async (id) => {
@@ -214,6 +333,357 @@ describe('a write that never ends', () => {
     fireEvent.click(found.getByTestId('submailbox.remove'));
     await waitFor(() => expect(screen.queryByTestId('submailbox')).toBeNull());
     expect(await w.opened(id)).not.toHaveProperty('mailbox');
+  });
+});
+
+describe('how a write ends', () => {
+  const WHAT = ['labels', 'logout', 'remove'] as const;
+  const DROPPED = new HubError('unavailable', 0);
+  type Seat = (typeof LABELLED)[number];
+  const EACH = LABELLED.flatMap((seat) => WHAT.map((what) => ({ ...seat, what })));
+
+  /** Starts the write `what` of the card; a save writes the name and the note. */
+  const begin = async (id: string, what: (typeof WHAT)[number]) => {
+    const found = await act(id, what === 'labels' ? 'edit' : what);
+    if (what === 'remove') fireEvent.click(found.getByTestId('subcard.remove.yes'));
+    if (what !== 'labels') return found;
+    fireEvent.change(found.getByTestId('subcard.name'), { target: { value: 'Written' } });
+    fireEvent.change(found.getByTestId('subcard.note'), { target: { value: 'written too' } });
+    fireEvent.click(found.getByTestId('subcard.save'));
+    return found;
+  };
+  const method = (what: (typeof WHAT)[number]) => (what === 'remove' ? 'DELETE' : 'PUT');
+  /** The list says what the hub holds after the write `what`, and nothing says that it failed. */
+  const saysDone = async (id: string, what: (typeof WHAT)[number]) => {
+    if (what === 'remove') await waitFor(() => expect(screen.queryByTestId(`subcard.${id}`)).toBeNull());
+    else {
+      const found = await card(id);
+      if (what === 'labels')
+        await waitFor(() => expect(found.getByTestId('subcard.detail')).toHaveTextContent(/^Written$/));
+      else
+        await waitFor(() =>
+          expect(found.getByTestId('subcard.status')).toHaveAttribute('data-status', 'not_logged_in'),
+        );
+      if (what === 'logout') expect(await found.findByTestId('subcard.revoke')).toBeVisible();
+    }
+    expect(screen.queryByTestId('subcard.failed')).toBeNull();
+  };
+  /** The list says what the hub still holds after the write `what` was not done. */
+  const saysNotDone = async ({ id, name }: Seat, code: string) => {
+    const found = await card(id);
+    expect(await found.findByTestId('subcard.failed')).toHaveAttribute('data-code', code);
+    expect(found.getByTestId('subcard.detail')).toHaveTextContent(new RegExp(`^${name}$`));
+    expect(found.getByTestId('subcard.status')).not.toHaveAttribute('data-status', 'not_logged_in');
+    return found;
+  };
+
+  it.each(EACH)('answered: the form closes and the list is read again ($provider, $what)', async (row) => {
+    const { id, own, what } = row;
+    const w = await page();
+    await card(id);
+    const sent = answerLater(w, method(what), id);
+    await begin(id, what);
+    await sent.begun();
+    const before = sent.lists(own);
+    await sent.end();
+    await saysDone(id, what);
+    expect(sent.lists(own)).toBe(before + 1);
+    expect(screen.queryByTestId('subcard.labels')).toBeNull();
+    // the name and the note are one write
+    expect(sent.is.calls.filter((call) => call.startsWith(`${method(what)} `))).toHaveLength(1);
+  });
+
+  it.each(EACH)('refused: the form stays, nothing is read, the next one is written ($provider, $what)', async (row) => {
+    const { id, own, what } = row;
+    const w = await page();
+    await card(id);
+    const sent = answerLater(w, method(what), id, false);
+    await begin(id, what);
+    await sent.begun();
+    const before = sent.lists(own);
+    await sent.end(new HubError('forbidden', 403));
+    const found = await saysNotDone(row, 'forbidden');
+    expect(sent.lists(own)).toBe(before);
+    if (what === 'labels') {
+      expect(found.getByTestId('subcard.failed')).toHaveTextContent('Not saved (name “Written”, note “written too”): ');
+      expect(found.getByTestId('subcard.note')).toHaveValue('written too');
+      fireEvent.click(found.getByTestId('subcard.save'));
+    } else if (what === 'remove') fireEvent.click(found.getByTestId('subcard.remove.yes'));
+    else await begin(id, what);
+    await saysDone(id, what);
+  });
+
+  it.each(LABELLED)('conflict: the second try keeps what the other device stored ($provider)', async ({ id, own }) => {
+    const w = await page();
+    await card(id);
+    const { email } = await w.opened(id);
+    const request = w.t.client.request.bind(w.t.client);
+    let puts = 0;
+    w.t.client.request = async (sent: string, target: string, options?: RequestOptions) => {
+      if (sent === 'PUT' && ++puts === 1) {
+        // another device is faster
+        const content = { name: 'By another', note: 'by another', email };
+        await w.put(id, own ? body(content) : programBody(content), own ? { own: true } : { program: true });
+      }
+      return request(sent, target, options);
+    };
+    const found = await change(id, 'name', 'Written');
+    await waitFor(() => expect(found.getByTestId('subcard.detail')).toHaveTextContent(/^Written$/));
+    expect(puts).toBe(2);
+    expect(await w.opened(id)).toMatchObject({ name: 'Written', note: 'by another' });
+    expect(screen.queryByTestId('subcard.labels')).toBeNull();
+    expect(screen.queryByTestId('subcard.failed')).toBeNull();
+  });
+
+  it.each(LABELLED)('conflict twice: it is refused, and nothing is read ($provider)', async (seat) => {
+    const { id, own } = seat;
+    const w = await page();
+    await card(id);
+    const sent = answerLater(w, 'none', id);
+    w.hub.failPut = [new HubError('version_conflict', 409), new HubError('version_conflict', 409)];
+    const before = sent.lists(own);
+    await begin(id, 'labels');
+    const found = await saysNotDone(seat, 'version_conflict');
+    await settle();
+    expect(sent.lists(own)).toBe(before);
+    expect(putsOf(w, id)).toHaveLength(2);
+    expect(found.getByTestId('subcard.name')).toHaveValue('Written');
+  });
+
+  it.each(LABELLED)('given up while sending: the next one is written, the message stays ($provider)', async (seat) => {
+    const { id, own } = seat;
+    const w = await page();
+    await card(id);
+    const time = bounds();
+    const sent = answerLater(w, 'PUT', id, false);
+    const found = await begin(id, 'labels');
+    await sent.begun();
+    fireEvent.click(found.getByTestId('subcard.cancel'));
+    const before = sent.lists(own);
+    time.end();
+    await saysNotDone(seat, 'unavailable');
+    await waitFor(() => expect(sent.lists(own)).toBe(before + 1));
+    await sent.end();
+    expect(sent.lists(own)).toBe(before + 1);
+    await saysNotDone(seat, 'unavailable');
+    await change(id, 'name', 'Later');
+    await waitFor(() => expect(found.getByTestId('subcard.detail')).toHaveTextContent(/^Later$/));
+    expect(await w.opened(id)).toMatchObject({ name: 'Later', note: seat.note });
+    expect(found.queryByTestId('subcard.failed')).toBeNull();
+  });
+
+  // merge_blocker of the review of #3698: the hub stored the first one, whose answer is checked for longer than its time
+  it.each(LABELLED)('given up while checked: it changes nothing after the next one ($provider)', async (seat) => {
+    const { id, own } = seat;
+    const w = await page();
+    await card(id);
+    const time = bounds();
+    const sent = answerLater(w, 'PUT', id);
+    const found = await begin(id, 'labels');
+    await sent.begun();
+    fireEvent.click(found.getByTestId('subcard.cancel'));
+    time.end();
+    await waitFor(() => expect(found.getByTestId('subcard.detail')).toHaveTextContent(/^Written$/));
+    await change(id, 'name', 'Later');
+    await waitFor(() => expect(found.getByTestId('subcard.detail')).toHaveTextContent(/^Later$/));
+    await act(id, 'edit');
+    fireEvent.change(found.getByTestId('subcard.note'), { target: { value: 'half typed' } });
+    const before = sent.lists(own);
+    await sent.end();
+    // neither the open form nor the list, nor the form opened next, and no message
+    expect(found.getByTestId('subcard.note')).toHaveValue('half typed');
+    expect(sent.lists(own)).toBe(before);
+    fireEvent.click(found.getByTestId('subcard.cancel'));
+    await act(id, 'edit');
+    expect(found.getByTestId('subcard.name')).toHaveValue('Later');
+    expect(found.getByTestId('subcard.note')).toHaveValue('written too');
+    expect(found.queryByTestId('subcard.failed')).toBeNull();
+    expect(await w.opened(id)).toMatchObject({ name: 'Later', note: 'written too' });
+    expect(putsOf(w, id)).toHaveLength(2);
+  });
+
+  it.each(LABELLED.flatMap((seat) => (['logout', 'remove'] as const).map((what) => ({ ...seat, what }))))(
+    'given up while checked: a late one changes nothing ($provider, $what)',
+    async ({ id, own, what }) => {
+      const w = await page();
+      await card(id);
+      const time = bounds();
+      const sent = answerLater(w, method(what), id);
+      await begin(id, what);
+      await sent.begun();
+      time.end();
+      await saysDone(id, what);
+      const before = sent.lists(own);
+      if (what === 'logout') await act(id, 'edit');
+      await sent.end();
+      expect(sent.lists(own)).toBe(before);
+      expect(screen.queryByTestId('subcard.labels') !== null).toBe(what === 'logout');
+      expect(screen.queryByTestId('subcard.failed')).toBeNull();
+    },
+  );
+
+  // the second provider has no mailbox form until #3379, an organization's subscription no use to choose
+  it.each([
+    { form: 'mailbox', id: SEAT },
+    { form: 'mailbox', id: A },
+    { form: 'use', id: SEAT },
+    { form: 'use', id: SECOND },
+  ])('given up while checked: a late one closes no form ($form, $id)', async ({ form, id }) => {
+    const w = await page((world) =>
+      id === SECOND
+        ? world.put(id, programBody({ name: 'Further' }), { own: true, program: true })
+        : world.put(id, body({ name: 'Boxed', mailbox: MAILBOX }), id === SEAT ? { own: true } : {}),
+    );
+    await card(id);
+    const time = bounds();
+    const sent = answerLater(w, 'PUT', id);
+    const [action, button, failed] =
+      form === 'mailbox'
+        ? ['mailbox.open', 'submailbox.remove', 'submailbox.failed']
+        : ['use', 'subuse.save', 'subuse.failed'];
+    const found = await act(id, action!);
+    if (form === 'use') {
+      fireEvent.click(found.getByTestId('subuse.shared'));
+      fireEvent.click(found.getByTestId(`subuse.org.${w.t.org}`));
+    }
+    fireEvent.click(found.getByTestId(button!));
+    await sent.begun();
+    const before = sent.lists(id !== A);
+    time.end();
+    expect(await found.findByTestId(failed!)).toHaveAttribute('data-code', 'unavailable');
+    await waitFor(() => expect(sent.lists(id !== A)).toBe(before + 1));
+    await sent.end();
+    // the form is open with its message, and can be used again
+    expect(found.getByTestId(failed!)).toHaveAttribute('data-code', 'unavailable');
+    expect(sent.lists(id !== A)).toBe(before + 1);
+    if (form === 'use') {
+      expect(found.getByTestId(`subuse.org.${w.t.org}`)).toBeChecked();
+      fireEvent.click(found.getByTestId(button!));
+      await found.findByTestId('subuse.saved');
+      expect(await w.opened(id)).toMatchObject({ use: { orgs: [w.t.org] } });
+    } else expect(await w.opened(id)).not.toHaveProperty('mailbox');
+  });
+
+  it.each(
+    EACH.flatMap((row) => [
+      { ...row, reaches: true, code: 'unavailable' },
+      { ...row, reaches: true, code: 'signature_invalid' },
+      { ...row, reaches: false, code: 'unavailable' },
+    ]),
+  )('connection dropped: the list is read again ($provider, $what, done: $reaches, $code)', async (row) => {
+    const { id, own, what, reaches, code } = row;
+    const w = await page();
+    await card(id);
+    const sent = answerLater(w, method(what), id, reaches);
+    await begin(id, what);
+    await sent.begun();
+    const before = sent.lists(own);
+    await sent.end(new HubError(code, code === 'unavailable' ? 0 : 200));
+    await waitFor(() => expect(sent.lists(own)).toBe(before + 1));
+    if (reaches) await saysDone(id, what);
+    else {
+      const found = await saysNotDone(row, code);
+      if (what === 'labels') expect(found.getByTestId('subcard.name')).toHaveValue('Written');
+    }
+  });
+
+  it.each(EACH)('keys changed: a late answer changes nothing and nothing is read ($provider, $what)', async (row) => {
+    const { id, own, what } = row;
+    const w = await page();
+    const held = watch();
+    await w.leave();
+    await w.back();
+    await card(id);
+    const sent = answerLater(w, method(what), id);
+    await begin(id, what);
+    await sent.begun();
+    const other = (await actor('another one')).identity;
+    // with the list still there
+    await flush(async () => setIdentity(w.t.store, other));
+    await settle();
+    const before = sent.lists(own);
+    await sent.end();
+    expect(sent.lists(own)).toBe(before);
+    expect(screen.queryByTestId('subcard.failed')).toBeNull();
+    expect(screen.queryByTestId('subcard.revoke')).toBeNull();
+    expect(held.texts()).not.toMatch(/Written|written too/);
+  });
+
+  it.each(
+    EACH.flatMap((row) => [
+      { ...row, how: 'time' },
+      { ...row, how: 'dropped' },
+    ]),
+  )('card gone: the list still there is read again ($provider, $what, $how)', async ({ id, own, what, how }) => {
+    const w = await page(undefined, 'en', fullList(own));
+    await card(id);
+    const time = bounds();
+    const sent = answerLater(w, method(what), id);
+    const found = await begin(id, what);
+    await sent.begun();
+    const search = (value: string) =>
+      fireEvent.change(screen.getByRole('searchbox', { name: 'Search subscriptions' }), { target: { value } });
+    if (what !== 'logout')
+      fireEvent.click(found.getByTestId(what === 'labels' ? 'subcard.cancel' : 'subcard.remove.no'));
+    search('no such subscription');
+    await waitFor(() => expect(screen.queryByTestId(`subcard.${id}`)).toBeNull());
+    const before = sent.lists(own);
+    if (how === 'time') time.end();
+    else await sent.end(DROPPED);
+    await waitFor(() => expect(sent.lists(own)).toBe(before + 1));
+    await settle();
+    search('');
+    await saysDone(id, what);
+  });
+
+  it.each(EACH)('list gone: the one that is there is read, not the gone one ($provider, $what)', async (row) => {
+    const { id, own, what } = row;
+    const w = await page();
+    const held = watch();
+    await w.leave();
+    await w.back();
+    await card(id);
+    const time = bounds();
+    const sent = answerLater(w, method(what), id);
+    await begin(id, what);
+    await sent.begun();
+    await w.go(fullList(own)(w.t.org));
+    if (what !== 'remove') await card(id);
+    await settle();
+    const before = sent.lists(own);
+    // the page before showed both lists
+    expect(held.lists()).toBe(1);
+    time.end();
+    await waitFor(() => expect(sent.lists(own)).toBe(before + 1));
+    await saysDone(id, what);
+    await sent.end();
+    expect(sent.lists(own)).toBe(before + 1);
+  });
+
+  it.each(EACH)('page left: nothing is read and no list is kept ($provider, $what)', async (row) => {
+    const { id, own, what } = row;
+    const w = await page();
+    const held = watch();
+    await w.leave();
+    await w.back();
+    await card(id);
+    expect(held.lists()).toBe(2);
+    const time = bounds();
+    const sent = answerLater(w, method(what), id);
+    await begin(id, what);
+    await sent.begun();
+    await w.leave();
+    expect(held.lists()).toBe(0);
+    expect(held.kept()).toBe(1);
+    const before = sent.lists(own);
+    time.end();
+    await settle();
+    await sent.end();
+    expect(sent.lists(own)).toBe(before);
+    // what failed waits for a card; the list that is there again says what the hub holds
+    expect(held.kept()).toBe(1);
+    await w.back();
+    await saysDone(id, what);
   });
 });
 
@@ -246,11 +716,19 @@ describe('a logout or a removal that never ends', () => {
       await waitFor(() => expect(screen.queryByTestId(`subcard.${id}`)).toBeNull());
       return;
     }
+    if (reaches) {
+      // the record that is read again holds no login: it was logged out, and the token is still to be revoked
+      const provider = id === SEAT ? 'claude.ai/settings' : 'https://chatgpt.com/';
+      expect(await found.findByTestId('subcard.revoke')).toHaveTextContent(provider);
+      expect(screen.getByTestId(`subcard.${id}`)).toHaveAttribute('data-status', 'not_logged_in');
+      await settle();
+      expect(found.queryByTestId('subcard.failed')).toBeNull();
+      expect(await w.opened(id)).not.toHaveProperty('token');
+      return;
+    }
     const failed = await found.findByTestId('subcard.failed');
     expect(failed).toHaveAttribute('data-code', 'unavailable');
     expect(failed).toHaveTextContent(what === 'logout' ? /^The logout failed: / : /^The removal failed: /);
-    if (what === 'logout' && reaches) expect(await w.opened(id)).not.toHaveProperty('token');
-    if (reaches) return;
     // nothing was done: the next one does it
     if (what === 'remove') fireEvent.click(found.getByTestId('subcard.remove.yes'));
     else await start();
@@ -300,10 +778,11 @@ describe('after the browser is unlocked with other keys', () => {
 
   it.each(LABELLED)('shows neither a failure nor a label of before ($provider)', async (seat) => {
     const { w, unlock } = await fixed(seat);
-    // the name is written, the note is not
-    w.hub.failPut = [undefined as never, new HubError('forbidden', 403)];
-    const found = await act(seat.id, 'edit');
-    fireEvent.change(found.getByTestId('subcard.name'), { target: { value: 'Typed' } });
+    // the name is written, the note after it is not
+    const found = await change(seat.id, 'name', 'Typed');
+    await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
+    w.hub.failPut = [new HubError('forbidden', 403)];
+    await act(seat.id, 'edit');
     fireEvent.change(found.getByTestId('subcard.note'), { target: { value: 'typed note' } });
     fireEvent.click(found.getByTestId('subcard.save'));
     expect(await found.findByTestId('subcard.failed')).toHaveTextContent('typed note');
@@ -378,38 +857,6 @@ describe('the focus after a save that failed', () => {
 });
 
 describe('what is kept of a subscription once its card is gone', () => {
-  /** Everything that can be read from `from`: values, objects and the content of maps and sets. A `WeakMap` holds its
-   *  keys only as long as somebody else does. */
-  const readable = (from: readonly unknown[]): Set<unknown> => {
-    const found = new Set<unknown>();
-    const open = [...from];
-    while (open.length > 0) {
-      const next = open.pop();
-      if (found.has(next)) continue;
-      found.add(next);
-      if (typeof next !== 'object' || next === null) continue;
-      if (next instanceof Map) open.push(...next.keys(), ...next.values());
-      if (next instanceof Set) open.push(...next);
-      for (const key of Reflect.ownKeys(next)) open.push(Object.getOwnPropertyDescriptor(next, key)?.value);
-    }
-    return found;
-  };
-  /** What the writes of every card shown since hold, and how many subscriptions are still kept. */
-  const watch = () => {
-    const shown = vi.spyOn(Writes.prototype, 'show');
-    const all = () => readable(shown.mock.contexts);
-    return {
-      all,
-      texts: () => JSON.stringify([...all()].filter((value) => typeof value === 'string')),
-      kept: () => {
-        const values = [...all()].flatMap((value) => (value instanceof Map ? [...value.values()] : []));
-        return values.filter((value) => value instanceof Writes).length;
-      },
-    };
-  };
-  const opened = (all: Set<unknown>) =>
-    [...all].filter((value) => typeof value === 'object' && value !== null && 'email' in value);
-
   it('is nothing after the page was left', async () => {
     const w = await page();
     const held = watch();
@@ -507,12 +954,11 @@ describe('what is kept of a subscription once its card is gone', () => {
     expect(lost.calls).toHaveLength(calls);
   });
 
-  it.each(LABELLED)('is no name that was stored, beside the failure of its note ($provider)', async ({ id }) => {
+  it.each(LABELLED)('is no name that was stored, beside the failure of a later note ($provider)', async ({ id }) => {
     const w = await page();
     const held = watch();
     await w.leave();
     await w.back();
-    const found = await act(id, 'edit');
     // the note is sent once the page was left, and refused
     const request = w.t.client.request.bind(w.t.client);
     let release: () => void = () => undefined;
@@ -525,9 +971,9 @@ describe('what is kept of a subscription once its card is gone', () => {
       }
       return request(method, target, options);
     };
-    fireEvent.change(found.getByTestId('subcard.name'), { target: { value: 'Stored name' } });
-    fireEvent.change(found.getByTestId('subcard.note'), { target: { value: 'typed note' } });
-    fireEvent.click(found.getByTestId('subcard.save'));
+    await change(id, 'name', 'Stored name');
+    await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
+    await change(id, 'note', 'typed note');
     await waitFor(() => expect(puts).toBe(2));
     await w.leave();
     release();
@@ -604,8 +1050,8 @@ describe('the form "Use"', () => {
   });
 
   const TOO_MANY = {
-    en: 'At most 50 organizations can use a subscription',
-    de: 'Höchstens 50 Organisationen können ein Abo nutzen',
+    en: 'At most 50 organizations can use a subscription, counting the ones another device added meanwhile. Nothing was saved. Close the use, open it again and choose fewer.',
+    de: 'Höchstens 50 Organisationen können ein Abo nutzen, mitgezählt die, die ein anderes Gerät inzwischen hinzugefügt hat. Es wurde nichts gespeichert. Schliesse die Verwendung, öffne sie erneut und wähle weniger aus.',
   } as const;
   const some = (count: number) =>
     Array.from({ length: count }, (_, n) => `0190f000-0000-7000-8000-${(n + 1).toString(16).padStart(12, '0')}`);

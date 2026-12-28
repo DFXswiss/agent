@@ -47,10 +47,14 @@ import { useAdminOrgs } from './orgNames';
 import { OrgManager, useOrgManaged } from './OrgManager';
 import { STATUS_TONE } from './SubscriptionCard';
 import { OrgName } from './UseEditor';
+import { OWN, useListReload } from './writes';
 import '../../core/i18n/lazy/subscription-login';
 
-/** The user's own subscriptions, each as soon as it is read. `ended`: a read has ended before or a part of one held
- *  every row (`useLoaded`), so what is shown is no longer the first read's beginning. */
+const OWNERS = [OWN];
+
+/** The user's own subscriptions, each as soon as it is read, read again after a write (`useListReload`). `ended`: a read
+ *  has ended before or a part of one held every row (`useLoaded`), so what is shown is no longer the first read's
+ *  beginning. */
 function useManaged(): {
   readonly state: Loaded<OwnManaged>;
   readonly reload: () => void;
@@ -58,7 +62,9 @@ function useManaged(): {
 } {
   const { app } = useAppEnv();
   const load = useCallback((reading: Reading<OwnManaged>) => loadOwnManaged(app.tasks, reading), [app]);
-  return useLoaded<OwnManaged>(load);
+  const loaded = useLoaded<OwnManaged>(load);
+  useListReload(OWNERS, loaded.reload);
+  return loaded;
 }
 
 /** The full list of an organization's subscriptions: the page of the own ones with the organization in its address. */

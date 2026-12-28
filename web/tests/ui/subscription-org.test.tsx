@@ -913,23 +913,24 @@ describe("the actions of the organization's subscriptions", () => {
     { provider: 'ChatGPT', id: P2, own: false, name: 'Second', note: 'for reviews' },
   ];
 
-  it.each(LABELLED)('writes a name that is set back after the note failed ($provider)', async ({ id, name }) => {
+  it.each(LABELLED)('stores name and note together or neither ($provider)', async ({ id, name, note }) => {
     const w = await page();
     const found = await act(id, 'edit');
     fireEvent.change(found.getByTestId('subcard.name'), { target: { value: 'New' } });
     fireEvent.change(found.getByTestId('subcard.note'), { target: { value: 'a new note' } });
-    // the name is written, the note is not
-    w.hub.failPut = [undefined as never, new HubError('forbidden', 403)];
+    w.hub.failPut = [new HubError('forbidden', 403)];
     fireEvent.click(found.getByTestId('subcard.save'));
     expect(await found.findByTestId('subcard.failed')).toHaveAttribute('data-code', 'forbidden');
-    expect(await w.opened(id)).toMatchObject({ name: 'New' });
-    // the row says the name it has now, below it the form stays as it was
-    await waitFor(() => expect(found.getByTestId('subcard.detail')).toHaveTextContent(/^New$/));
+    expect(await w.opened(id)).toMatchObject({ name, note });
+    // the row says the name it still has, below it the form stays as it was
+    expect(found.getByTestId('subcard.detail')).toHaveTextContent(new RegExp(`^${name}$`));
     expect(found.getByTestId('subcard.note')).toHaveValue('a new note');
+    // a name that is set back is no change
     fireEvent.change(found.getByTestId('subcard.name'), { target: { value: name } });
     fireEvent.click(found.getByTestId('subcard.save'));
     await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
     expect(await w.opened(id)).toMatchObject({ name, note: 'a new note' });
+    expect(w.hub.puts.filter((put) => put.id === id)).toHaveLength(2);
   });
 
   it.each(LABELLED)('keeps the open card in a search its new name leaves ($provider)', async (seat) => {
@@ -949,16 +950,19 @@ describe("the actions of the organization's subscriptions", () => {
     const search = screen.getByRole('searchbox', { name: 'Search subscriptions' });
     fireEvent.change(search, { target: { value: 'quokka' } });
     expect(rows(list)).toEqual([id]);
+    const held = await holdRead(w, id);
     const found = await act(id, 'edit');
     fireEvent.change(found.getByTestId('subcard.name'), { target: { value: 'New' } });
-    fireEvent.change(found.getByTestId('subcard.note'), { target: { value: 'a new note' } });
-    w.hub.failPut = [undefined as never, new HubError('forbidden', 403)];
     fireEvent.click(found.getByTestId('subcard.save'));
-    // the new name is read, which the search does not match
+    await held.begun();
+    fireEvent.click(found.getByTestId('subcard.cancel'));
+    await act(id, 'edit');
+    fireEvent.change(found.getByTestId('subcard.note'), { target: { value: 'a new note' } });
+    held.release();
+    // the new name is read below the form opened meanwhile, which the search does not match
     await waitFor(() => expect(found.getByTestId('subcard.detail')).toHaveTextContent(/^New$/));
     expect(rows(list)).toEqual([id]);
     expect(found.getByTestId('subcard.note')).toHaveValue('a new note');
-    expect(found.getByTestId('subcard.failed')).toHaveAttribute('data-code', 'forbidden');
     fireEvent.click(found.getByTestId('subcard.cancel'));
     await waitFor(() => expect(screen.queryByTestId(`subcard.${id}`)).toBeNull());
   });
@@ -1147,34 +1151,34 @@ describe("the actions of the organization's subscriptions", () => {
 
   it.each(
     LABELLED.flatMap((seat) => [
-      { ...seat, noteFails: true },
-      { ...seat, noteFails: false },
+      { ...seat, fails: true },
+      { ...seat, fails: false },
     ]),
-  )('changes no form opened after the one it saves ($provider, the note fails: $noteFails)', async (seat) => {
-    const { id, name, note, noteFails } = seat;
+  )('changes no form opened after the one it saves ($provider, it fails: $fails)', async (seat) => {
+    const { id, name, note, fails } = seat;
     const w = await page();
     const found = await act(id, 'edit');
     let release: () => void = () => undefined;
     w.hub.heldGet.set(id, new Promise<void>((resolve) => (release = resolve)));
-    if (noteFails) w.hub.failPut = [undefined as never, new HubError('forbidden', 403)];
+    if (fails) w.hub.failPut = [new HubError('forbidden', 403)];
     fireEvent.change(found.getByTestId('subcard.name'), { target: { value: 'New' } });
     fireEvent.change(found.getByTestId('subcard.note'), { target: { value: 'a new note' } });
     fireEvent.click(found.getByTestId('subcard.save'));
-    // closed and opened again before the name is written
+    // closed and opened again before it is written
     fireEvent.click(found.getByTestId('subcard.cancel'));
     await act(id, 'edit');
     expect(found.getByTestId('subcard.name')).toHaveValue(name);
     fireEvent.change(found.getByTestId('subcard.note'), { target: { value: 'typed later' } });
     release();
     w.hub.heldGet.clear();
-    await waitFor(() => expect(found.getByTestId('subcard.detail')).toHaveTextContent(/^New$/));
-    if (noteFails) expect(await found.findByTestId('subcard.failed')).toHaveAttribute('data-code', 'forbidden');
-    expect(await w.opened(id)).toMatchObject({ name: 'New', note: noteFails ? note : 'a new note' });
+    if (fails) expect(await found.findByTestId('subcard.failed')).toHaveAttribute('data-code', 'forbidden');
+    else await waitFor(() => expect(found.getByTestId('subcard.detail')).toHaveTextContent(/^New$/));
+    expect(await w.opened(id)).toMatchObject(fails ? { name, note } : { name: 'New', note: 'a new note' });
     // the later form is still open with what was typed there, and writes that alone
     expect(found.getByTestId('subcard.note')).toHaveValue('typed later');
     fireEvent.click(found.getByTestId('subcard.save'));
     await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
-    expect(await w.opened(id)).toMatchObject({ name: 'New', note: 'typed later' });
+    expect(await w.opened(id)).toMatchObject({ name: fails ? name : 'New', note: 'typed later' });
   });
 
   it.each(LABELLED)('runs the saves of a card one after the other ($provider)', async ({ id }) => {
@@ -1195,8 +1199,8 @@ describe("the actions of the organization's subscriptions", () => {
     release();
     await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
     expect(await w.opened(id)).toMatchObject({ name: 'New', note: 'the later note' });
-    // the name and the note of the first save, then the note of the second one, none of them repeated
-    expect(w.hub.puts.filter((put) => put.id === id)).toHaveLength(3);
+    // the name and the note of the first save together, then the note of the second one, none of them repeated
+    expect(w.hub.puts.filter((put) => put.id === id)).toHaveLength(2);
     expect(screen.queryByTestId('subcard.failed')).toBeNull();
   });
 
@@ -1221,7 +1225,7 @@ describe("the actions of the organization's subscriptions", () => {
     const found = await act(id, 'edit');
     let release: () => void = () => undefined;
     w.hub.heldGet.set(id, new Promise<void>((resolve) => (release = resolve)));
-    // the name of the first save fails, then the note of the second one
+    // the first save fails, then the note of the second one
     w.hub.failPut = [new HubError('forbidden', 403), new HubError('unavailable', 503)];
     fireEvent.change(found.getByTestId('subcard.name'), { target: { value: 'New' } });
     fireEvent.change(found.getByTestId('subcard.note'), { target: { value: 'typed first' } });

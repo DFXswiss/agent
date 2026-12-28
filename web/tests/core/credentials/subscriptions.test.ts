@@ -19,12 +19,11 @@ import {
   MAX_ORGS,
   mirrorOfUse,
   newSubscriptionId,
-  noteSubscription,
   openSubscription,
   providerOfKind,
   readingOf,
   removeSubscription,
-  renameSubscription,
+  labelSubscription,
   setSubscriptionUse,
   startSubscriptionLogin,
   subscriptionDevices,
@@ -463,12 +462,12 @@ describe('changes', () => {
     const { t, hub } = await world();
     const { kind } = one;
     await hub.add(A, one.login({ name: 'Old', note: 'n' }), { kind });
-    await renameSubscription(t.context, A, ' New ');
+    await labelSubscription(t.context, A, { name: ' New ' });
     expect((await hub.opened(A)).name).toBe('New');
     expect(hub.puts.at(-1)!.body).toMatchObject({ expected_version: 1, use: { pool: false, orgs: [] } });
-    await noteSubscription(t.context, A, 'for reviews');
+    await labelSubscription(t.context, A, { note: 'for reviews' });
     expect((await hub.opened(A)).note).toBe('for reviews');
-    await noteSubscription(t.context, A, ' ');
+    await labelSubscription(t.context, A, { note: ' ' });
     expect('note' in (await hub.opened(A))).toBe(false);
     const shared = { pool: false, orgs: [ORG] };
     expect(await setSubscriptionUse(t.context, A, NOBODY, { pool: false, orgs: [ORG, ORG] })).toEqual(shared);
@@ -496,7 +495,7 @@ describe('changes', () => {
     await expect(change).rejects.toMatchObject({ code: 'invalid_argument' });
     // a record of another kind is no subscription
     await hub.add(B, body(), { kind: 'mailbox' });
-    await expect(renameSubscription(t.context, B, 'x')).rejects.toMatchObject({ code: 'header_invalid' });
+    await expect(labelSubscription(t.context, B, { name: 'x' })).rejects.toMatchObject({ code: 'header_invalid' });
     expect(hub.puts).toEqual([]);
   });
 
@@ -512,7 +511,7 @@ describe('changes', () => {
     const { t, hub } = await world();
     const full = { kind: 'oauth_login', refresh_token: 'refresh-token-of-a-test', scopes: ['user:profile'] };
     await hub.add(A, body({ name: 'Old', ...full }));
-    await renameSubscription(t.context, A, 'New');
+    await labelSubscription(t.context, A, { name: 'New' });
     expect(await hub.opened(A)).toMatchObject({ name: 'New', ...full });
     await logoutSubscription(t.context, A);
     const after = await hub.opened(A);
@@ -524,27 +523,27 @@ describe('changes', () => {
     const { t, hub } = await world();
     await hub.add(A, body());
     await hub.add(B, body(), { primary: true });
-    expect(() => renameSubscription(t.context, A, '')).toThrow();
-    expect(() => noteSubscription(t.context, A, 'n'.repeat(501))).toThrow();
+    expect(() => labelSubscription(t.context, A, { name: '' })).toThrow();
+    expect(() => labelSubscription(t.context, A, { note: 'n'.repeat(501) })).toThrow();
     const bad = setSubscriptionUse(t.context, A, NOBODY, { pool: false, orgs: ['x'] });
     await expect(bad).rejects.toMatchObject({ code: 'invalid_argument' });
-    await expect(renameSubscription(t.context, B, 'x')).rejects.toMatchObject({ code: 'invalid_argument' });
+    await expect(labelSubscription(t.context, B, { name: 'x' })).rejects.toMatchObject({ code: 'invalid_argument' });
     hub.rows.get(A)!.primary = undefined as never; // an answer without the mark is refused like the primary record
-    await expect(renameSubscription(t.context, A, 'x')).rejects.toMatchObject({ code: 'invalid_argument' });
+    await expect(labelSubscription(t.context, A, { name: 'x' })).rejects.toMatchObject({ code: 'invalid_argument' });
     hub.rows.get(A)!.primary = false;
-    await expect(renameSubscription(t.context, C, 'x')).rejects.toMatchObject({ code: 'not_found' });
+    await expect(labelSubscription(t.context, C, { name: 'x' })).rejects.toMatchObject({ code: 'not_found' });
     hub.failPut = [new HubError('version_conflict', 409)];
-    await renameSubscription(t.context, A, 'Again');
+    await labelSubscription(t.context, A, { name: 'Again' });
     expect((await hub.opened(A)).name).toBe('Again');
     hub.failPut = [new HubError('epoch_stale', 409), new HubError('version_conflict', 409)];
-    await expect(renameSubscription(t.context, A, 'x')).rejects.toMatchObject({ code: 'version_conflict' });
+    await expect(labelSubscription(t.context, A, { name: 'x' })).rejects.toMatchObject({ code: 'version_conflict' });
     hub.failPut = [new HubError('forbidden', 403)];
-    await expect(renameSubscription(t.context, A, 'x')).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(labelSubscription(t.context, A, { name: 'x' })).rejects.toMatchObject({ code: 'forbidden' });
     await hub.add(C, body({ use: { pool: false, orgs: [ORG] } }));
     hub.rows.get(C)!.record = { header: {} };
-    await expect(renameSubscription(t.context, C, 'x')).rejects.toMatchObject({ code: 'header_invalid' });
+    await expect(labelSubscription(t.context, C, { name: 'x' })).rejects.toMatchObject({ code: 'header_invalid' });
     t.store.update('me', (me) => ({ ...me, userId: null }));
-    await expect(renameSubscription(t.context, A, 'x')).rejects.toMatchObject({ code: 'unauthorized' });
+    await expect(labelSubscription(t.context, A, { name: 'x' })).rejects.toMatchObject({ code: 'unauthorized' });
   });
 
   it('opens no record whose use repeats an organization, so a rename or a note never drops its use', async () => {
@@ -552,8 +551,10 @@ describe('changes', () => {
     // empty use as its mirror and the hub would remove the stored one, so the editor refuses it and writes nothing
     const { t, hub } = await world();
     await hub.add(A, body({ name: 'Old', use: { pool: false, orgs: [ORG, ORG] } }));
-    await expect(renameSubscription(t.context, A, 'New')).rejects.toMatchObject({ code: 'params_invalid' });
-    await expect(noteSubscription(t.context, A, 'for reviews')).rejects.toMatchObject({ code: 'params_invalid' });
+    await expect(labelSubscription(t.context, A, { name: 'New' })).rejects.toMatchObject({ code: 'params_invalid' });
+    await expect(labelSubscription(t.context, A, { note: 'for reviews' })).rejects.toMatchObject({
+      code: 'params_invalid',
+    });
     expect(hub.puts).toEqual([]);
     expect((await hub.opened(A)).use).toEqual({ pool: false, orgs: [ORG, ORG] });
   });

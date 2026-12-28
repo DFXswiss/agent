@@ -10,7 +10,7 @@
 //   later row names the earlier one (`owned.sameAs`). A login learns its account only at the provider, so once it ended
 //   `refuseSameAccount` compares it and takes a second login of one account back (ADR-1882, "One account, one record");
 //   the records that do not open here were not compared, and it names them (`NotCompared`).
-// - `renameManaged`, `noteManaged` and `logoutManaged` change an own subscription and an organization's of either
+// - `labelManaged` and `logoutManaged` change an own subscription and an organization's of either
 //   provider alike (`changeSubscription` of `credentials/subscriptions.ts`).
 import { orgKeys } from '../credentials/orgkeys';
 import {
@@ -18,14 +18,14 @@ import {
   type Edit,
   emailOf,
   entryFrom,
+  type Labels,
+  labelSubscription,
   listedProvider,
   logoutSubscription,
   type Meta,
-  noteSubscription,
   openSubscription,
   type Program,
   removeSubscription,
-  renameSubscription,
   REVOKE_URL,
   type Subscription,
   wordsOnly,
@@ -134,12 +134,9 @@ export async function loadOrgManaged(context: RequestsContext, org: string): Pro
 /** A subscription of the page: an own one, or one of an organization (`owned`), of either provider. */
 export type Managed = Pick<Subscription, 'id' | 'owned'>;
 
-export const renameManaged = (context: RequestsContext, item: Managed, name: string): Promise<void> =>
-  renameSubscription(context, item.id, name, item.owned?.org);
-
-/** Sets the note, or removes it for an empty text. */
-export const noteManaged = (context: RequestsContext, item: Managed, note: string): Promise<void> =>
-  noteSubscription(context, item.id, note, item.owned?.org);
+/** Writes the name, the note (removed for an empty text) or both at once. */
+export const labelManaged = (context: RequestsContext, item: Managed, labels: Partial<Labels>): Promise<void> =>
+  labelSubscription(context, item.id, labels, item.owned?.org);
 
 /** Drops the login and keeps the record. */
 export const logoutManaged = (context: RequestsContext, item: Managed): Promise<void> =>

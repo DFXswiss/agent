@@ -6,7 +6,7 @@
 // the full list. Shown only to an active admin of an organization while the hub has `org_subscriptions` on
 // (`useAdminOrgs`); with several organizations one is chosen first, in a line that opens on request, and only that one
 // is read.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { loadOrgManaged, type OrgManaged } from '../../core/subscriptions/orgmanage';
 import { CopyButton } from '../calm/CopyButton';
 import { Disclosure } from '../calm/Disclosure';
@@ -20,10 +20,12 @@ import { compactRow, type Loaded, LoadState, managedKey, ManagedRow, useLoaded, 
 import { useAdminOrgs } from './orgNames';
 import { OrgPicker } from './OrgPicker';
 import { OrgName } from './UseEditor';
+import { useListReload } from './writes';
 import '../../core/i18n/lazy/calm';
 import '../../core/i18n/lazy/subscription-login';
 
-/** The organization's subscriptions, read when shown, on `reload` and after every move (`round`). */
+/** The organization's subscriptions, read when shown, on `reload`, after a write (`useListReload`) and after every
+ *  move (`round`). */
 export function useOrgManaged(
   org: string,
   round = 0,
@@ -31,6 +33,8 @@ export function useOrgManaged(
   const { app } = useAppEnv();
   const load = useCallback(() => loadOrgManaged(app.tasks, org), [app, org]);
   const { state, reload } = useLoaded(load);
+  const owners = useMemo(() => [org], [org]);
+  useListReload(owners, reload);
   const read = useRef(round);
   useEffect(() => {
     if (read.current === round) return;

@@ -55,7 +55,6 @@ export function SubscriptionMailbox({
   email,
   org,
   writes,
-  onChanged,
   onClose,
 }: {
   readonly id: string;
@@ -67,7 +66,6 @@ export function SubscriptionMailbox({
   /** The writes of the subscription: one of the form takes its turn among them, and one that failed after the form was
    *  closed is told there, as the form itself can say it no more. */
   readonly writes: Writes;
-  readonly onChanged: () => void;
   readonly onClose: () => void;
 }) {
   const { app } = useAppEnv();
@@ -94,7 +92,6 @@ export function SubscriptionMailbox({
     writes.start();
     try {
       await writes.inTurn(app.tasks, (context) => setSubscriptionMailbox(context, id, value, org));
-      onChanged();
       if (shown.current) onClose();
     } catch (error) {
       if (shown.current) setFailure(requestErrorCode(error));

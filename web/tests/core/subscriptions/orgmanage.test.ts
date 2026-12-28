@@ -15,10 +15,9 @@ import {
   accountOf,
   loadOrgManaged,
   logoutManaged,
-  noteManaged,
   PROGRAM_REVOKE_URL,
   refuseSameAccount,
-  renameManaged,
+  labelManaged,
   revokeUrl,
   sameAccount,
 } from '../../../src/core/subscriptions/orgmanage';
@@ -197,12 +196,11 @@ describe('changing a managed subscription', () => {
     await fill(w);
     const owned = { org: w.t.org, sameAs: null };
     const second = { id: P2, owned };
-    await renameManaged(w.t.context, second, ' Renamed ');
-    await noteManaged(w.t.context, second, '');
+    // both in one write
+    await labelManaged(w.t.context, second, { name: ' Renamed ', note: '' });
     expect(await w.opened(P2)).toEqual(programBody({ name: 'Renamed', email: 'second@example.com' }));
     // a record that names no use leaves the hub's mirror, and stays the organization's under the same ID
     expect(w.hub.puts.map((put) => [put.id, Object.keys(put.body).sort()])).toEqual([
-      [P2, ['expected_version', 'record']],
       [P2, ['expected_version', 'record']],
     ]);
     expect(w.owner(P2)).toBe('org');
@@ -215,7 +213,7 @@ describe('changing a managed subscription', () => {
     await logoutManaged(w.t.context, { id: P3, owned });
     expect(await w.opened(P3)).toEqual({ relogin: 'logged_out', use });
     await w.put(B, body({ use }));
-    await renameManaged(w.t.context, { id: B, owned }, 'Used');
+    await labelManaged(w.t.context, { id: B, owned }, { name: 'Used' });
     expect(w.hub.puts.slice(-2).map((put) => [put.id, put.body.use])).toEqual([
       [P3, use],
       [B, use],
@@ -226,8 +224,8 @@ describe('changing a managed subscription', () => {
     expect(await w.opened(P1)).toEqual({ relogin: 'logged_out' });
     expect(w.hub.rows.get(P1)!.primary).toBe(true);
     // the first provider's
-    await renameManaged(w.t.context, { id: A, owned }, 'Tess');
-    await noteManaged(w.t.context, { id: A, owned }, 'docs');
+    await labelManaged(w.t.context, { id: A, owned }, { name: 'Tess' });
+    await labelManaged(w.t.context, { id: A, owned }, { note: 'docs' });
     expect(await w.opened(A)).toMatchObject({ name: 'Tess', note: 'docs', token: TOKEN });
     await logoutManaged(w.t.context, { id: A, owned });
     expect(await w.opened(A)).not.toHaveProperty('token');
@@ -241,10 +239,10 @@ describe('changing a managed subscription', () => {
   ])('changes the own subscription %s and removes it, at an older hub too (%s)', async (id, older, path) => {
     const w = await manageWorld({ older });
     await fill(w);
-    await renameManaged(w.t.context, { id }, 'Mine');
-    await noteManaged(w.t.context, { id }, 'by hand');
+    await labelManaged(w.t.context, { id }, { name: 'Mine' });
+    await labelManaged(w.t.context, { id }, { note: 'by hand' });
     expect(await w.opened(id)).toMatchObject({ name: 'Mine', note: 'by hand' });
-    await noteManaged(w.t.context, { id }, '');
+    await labelManaged(w.t.context, { id }, { note: '' });
     await logoutManaged(w.t.context, { id });
     const writes = w.t.client.calls
       .filter((call) => call.method === 'PUT')

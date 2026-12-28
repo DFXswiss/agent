@@ -88,7 +88,6 @@ export function UseEditor({
   id,
   use,
   writes,
-  onSaved,
 }: {
   readonly id: string;
   /** The use the form opens with; a later one changes nothing the person sees or chose. */
@@ -96,8 +95,6 @@ export function UseEditor({
   /** The writes of the subscription: a save takes its turn among them, and one that failed after the form was closed is
    *  told there, as the form itself can say it no more. */
   readonly writes: Writes;
-  /** Told when the record holds another use than before: a saved one, or one another device set meanwhile. */
-  readonly onSaved: () => void;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -144,15 +141,15 @@ export function UseEditor({
       start(await writes.inTurn(app.tasks, (context) => setSubscriptionUse(context, id, seen, wanted)));
       setState({ kind: 'saved' });
       returnFocus();
-      onSaved();
     } catch (error) {
       if (shown.current) setState({ kind: 'error', code: failureCode(error) });
       else writes.failed('use', error);
       returnFocus();
+      // refused for what another device set meanwhile, which the list does not say yet
       if (error instanceof UseChanged) start(error.use);
       // too many with what another device added: the choices stay, and the form opens with the current use next time
       else if (failureCode(error) !== 'invalid_argument') return;
-      onSaved();
+      writes.reload();
     }
   };
   return (

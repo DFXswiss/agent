@@ -23,7 +23,7 @@
 //   (`mirrorOfUse`); one retry after a concurrent write. The user's primary record of the second provider is written by
 //   its kind (`PUT /v1/me/credentials/{kind}`), the one route the hub takes it on, which knows no use, and says there
 //   when the edit left the login alone (`same_login`), so a new name or note never counts as a new login.
-//   `renameSubscription`, `noteSubscription`, `logoutSubscription` (drops the token) and `setSubscriptionUse` (only
+//   `labelSubscription`, `logoutSubscription` (drops the token) and `setSubscriptionUse` (only
 //   what the person changed, onto the use the record holds then) build on it. The primary record of the first provider
 //   is never changed here (`invalid_argument`), and no primary one of a person is released to others.
 // - `removeSubscription`: `DELETE /v1/subscriptions/{id}` (`404` counts as done; the user's own login of the second
@@ -965,31 +965,34 @@ export async function changeSubscription(
 /** A change of the sealed body of a provider's subscription; `primary`: it is its owner's primary one. */
 export type Edit = (body: Record<string, unknown>, provider: Program, primary: boolean) => void;
 
-/** The edit of a new name (both providers' records hold it alike); `invalid_argument` for one the contract refuses. */
-export function nameEdit(name: string): Edit {
-  if (!isLabel(name.trim(), 64)) refuse('invalid_argument');
-  return (body) => {
-    body.name = name.trim();
-  };
+/** What its owner calls a subscription and notes of it, '' for no note. */
+export interface Labels {
+  readonly name: string;
+  readonly note: string;
 }
 
-/** The edit of the note: sets it, or removes it for an empty text. */
-export function noteEdit(note: string): Edit {
-  const text = note.trim();
-  if (text !== '' && !isLabel(text, 500)) refuse('invalid_argument');
+/** The edit of the name and the note, or of the one of them that is given (both providers' records hold them alike); an
+ *  empty note removes it. `invalid_argument` for one the contract refuses. */
+export function labelEdit({ name, note }: Partial<Labels>): Edit {
+  const [label, text] = [name?.trim(), note?.trim()];
+  if (label !== undefined && !isLabel(label, 64)) refuse('invalid_argument');
+  if (text !== undefined && text !== '' && !isLabel(text, 500)) refuse('invalid_argument');
   return (body) => {
+    if (label !== undefined) body.name = label;
+    if (text === undefined) return;
     delete body.note;
     if (text !== '') body.note = text;
   };
 }
 
-export function renameSubscription(context: RequestsContext, id: string, name: string, org?: string): Promise<void> {
-  return changeSubscription(context, id, nameEdit(name), org);
-}
-
-/** Sets the note, or removes it for an empty text. */
-export function noteSubscription(context: RequestsContext, id: string, note: string, org?: string): Promise<void> {
-  return changeSubscription(context, id, noteEdit(note), org);
+/** Writes the name, the note or both at once. */
+export function labelSubscription(
+  context: RequestsContext,
+  id: string,
+  labels: Partial<Labels>,
+  org?: string,
+): Promise<void> {
+  return changeSubscription(context, id, labelEdit(labels), org);
 }
 
 /** The body of a logged-out login: nothing is left that a device could renew (ADR-092). Of the second provider's only

@@ -6,6 +6,10 @@
 //   older one - its read, its write and its second try - never writes over a later one. A write that is not done in
 //   time is given up (`WRITE_MS`), so none holds the later ones back for ever, and none starts under other keys.
 // - `atOnce`: a logout or a removal takes no turn and has the same time.
+// - What is given to either is requests alone. Everything a write changes in the browser - labels, forms, messages -
+//   its caller does with the one result it gets, so a write that was given up changes nothing, however late it ends.
+// - `useListReload`: the lists that are shown are read again after every write that was done, and after every one that
+//   ended without an answer (`unanswered`), as the hub may have done it - also when no card of the subscription is there.
 // - `outcome`: what failed since the last write was started. Whichever card is there shows it.
 // - `labels`: what was written since the record shown was read.
 //
@@ -13,8 +17,8 @@
 // mark (`Read`), which goes with the list that holds the read. A subscription is forgotten once no card shows it, no
 // write of it runs or waits and no failure is left to say; all of it once the keys change, also with no card there: the
 // write that runs is aborted then and every one is over at once, so nothing of what they were to store stays either.
-import { useCallback, useEffect, useSyncExternalStore } from 'react';
-import type { Subscription } from '../../core/credentials/subscriptions';
+import { useEffect, useSyncExternalStore } from 'react';
+import type { Labels, Subscription } from '../../core/credentials/subscriptions';
 import { HubError, type RequestOptions } from '../../core/net/signedFetch';
 import { HEARTBEAT_TIMEOUT_MS } from '../../core/net/sse';
 import type { RequestsContext } from '../../core/requests/client';
@@ -29,11 +33,10 @@ export const WRITE_MS = HEARTBEAT_TIMEOUT_MS;
 
 const unavailable = () => new HubError('unavailable', 0);
 
-/** What the form "Name and note" edits, '' for none. */
-export interface Labels {
-  readonly name: string;
-  readonly note: string;
-}
+/** Whether a write that failed with `code` got no answer the browser can trust: none at all, or one that does not verify
+ *  as the hub's. The hub may have done what it asked. */
+export const unanswered = (code: string): boolean =>
+  code === 'unavailable' || code === 'signature_invalid' || code === 'time_skew';
 
 /** A write of the form "Mailbox": the mailbox is stored, or removed. */
 export type MailboxWrite = 'mailbox' | 'mailbox-remove';
@@ -57,11 +60,16 @@ interface Read {
   labels: Partial<Labels>;
 }
 
+/** The owner of the person's own subscriptions, beside the IDs of the organizations. */
+export const OWN = '';
+
 /** What is kept while the browser is unlocked with the same keys. */
 class Unlocked {
   private readonly writes = new Map<string, Writes>();
   /** By the object a list holds, which is not held here: the mark goes with it. */
   private readonly reads = new WeakMap<Subscription, Read>();
+  /** What reads each list that is shown again, with the owners whose subscriptions it holds. */
+  private readonly lists = new Map<() => void, readonly string[]>();
   private readonly over = new AbortController();
   /** Aborted once the keys changed (`end`). */
   readonly ended = this.over.signal;
@@ -73,8 +81,9 @@ class Unlocked {
     return !this.ended.aborted && this.same();
   }
 
-  of(name: string): Writes {
-    const found = this.writes.get(name) ?? new Writes(this, name);
+  of(owner: string, id: string): Writes {
+    const name = `${owner}/${id}`;
+    const found = this.writes.get(name) ?? new Writes(this, name, owner);
     this.writes.set(name, found);
     return found;
   }
@@ -92,10 +101,23 @@ class Unlocked {
     if (!needed && kept === writes) this.writes.delete(name);
   }
 
+  /** `read` reads a list of the subscriptions of `owners` again, until the returned function is called. */
+  show(owners: readonly string[], read: () => void): () => void {
+    this.lists.set(read, owners);
+    return () => void this.lists.delete(read);
+  }
+
+  /** Reads every list again that shows the subscriptions of `owner` now. */
+  reload(owner: string): void {
+    if (!this.open()) return;
+    for (const [read, owners] of [...this.lists]) if (owners.includes(owner)) read();
+  }
+
   end(): void {
     this.over.abort();
     for (const writes of this.writes.values()) writes.forget();
     this.writes.clear();
+    this.lists.clear();
   }
 }
 
@@ -106,11 +128,11 @@ export class Writes {
   /** The writes that run or wait. */
   private pending = 0;
   private readonly listeners = new Set<() => void>();
-  private readonly readers = new Set<() => void>();
 
   constructor(
     private readonly unlocked: Unlocked,
     private readonly name: string,
+    private readonly owner: string,
   ) {}
 
   /** Kept while a card shows them, a write runs or waits, or a failure is left to say. The labels written stay with the
@@ -144,19 +166,24 @@ export class Writes {
     this.shown = null;
   }
 
-  /** Counts `work` as a write that runs until it is done. */
+  /** Counts `work` as a write that runs until it is done, and reads the lists again when the record may hold something
+   *  else then. */
   private track<T>(work: Promise<T>): Promise<T> {
     this.pending += 1;
     this.keep();
-    const done = () => {
+    const over = (changed: boolean) => {
       this.pending -= 1;
       this.keep();
+      if (changed) this.reload();
     };
-    work.then(done, done);
+    work.then(
+      () => over(true),
+      (error: unknown) => over(unanswered(failureCode(error))),
+    );
     return work;
   }
 
-  /** Runs `write` once the ones before are over, with the `context` its requests go through. */
+  /** Runs the requests of `write` once the ones before are over, through the `context` it is given. */
   inTurn<T>(context: RequestsContext, write: (context: RequestsContext) => Promise<T>): Promise<T> {
     const turn = this.last.then(() => this.bounded(context, write));
     const over = () => undefined;
@@ -164,42 +191,46 @@ export class Writes {
     return this.track(turn);
   }
 
-  /** Runs `write` now, beside the ones that take their turn. */
+  /** Runs the requests of `write` now, beside the ones that take their turn. */
   atOnce<T>(context: RequestsContext, write: (context: RequestsContext) => Promise<T>): Promise<T> {
     return this.track(this.bounded(context, write));
   }
 
-  /** `write` for at most `WRITE_MS`: then its request is aborted, no further one is sent, and it failed as
-   *  `unavailable`. The hub may have stored the aborted one all the same: the list is read again, and a later write
-   *  reads the record anew as every one does. Once the keys changed it is given up at once, and no request is sent. */
+  /** `write` for at most `WRITE_MS`: then it is given up - its request is aborted, an answer that still arrives is not
+   *  used, no further request is sent, and it failed as `unavailable`. A later write reads the record anew as every one
+   *  does. Once the keys changed it is given up at once, and no request is sent. */
   private async bounded<T>(context: RequestsContext, write: (context: RequestsContext) => Promise<T>): Promise<T> {
+    if (!this.unlocked.open()) throw unavailable();
     const abort = new AbortController();
-    const sends = () => !abort.signal.aborted && this.unlocked.open();
-    if (!sends()) throw unavailable();
+    const { signal } = abort;
+    const goOn = () => {
+      if (signal.aborted || !this.unlocked.open()) throw unavailable();
+    };
     const client = {
       request: async (method: string, target: string, options?: RequestOptions) => {
-        if (!sends()) throw unavailable();
-        return context.client.request(method, target, { ...options, signal: abort.signal });
+        goOn();
+        const answer = await context.client.request(method, target, { ...options, signal });
+        goOn();
+        return answer;
       },
     };
-    let giveUp = () => abort.abort();
-    const late = new Promise<never>((_, reject) => {
-      giveUp = () => {
-        reject(unavailable());
-        abort.abort();
-      };
+    const givenUp = new Promise<never>((_, reject) => {
+      signal.addEventListener('abort', () => reject(unavailable()));
     });
-    const timer = setTimeout(() => {
-      giveUp();
-      for (const read of this.readers) read();
-    }, WRITE_MS);
+    const giveUp = () => abort.abort();
+    const timer = setTimeout(giveUp, WRITE_MS);
     this.unlocked.ended.addEventListener('abort', giveUp);
     try {
-      return await Promise.race([write({ store: context.store, now: () => context.now(), client }), late]);
+      return await Promise.race([write({ store: context.store, now: () => context.now(), client }), givenUp]);
     } finally {
       clearTimeout(timer);
       this.unlocked.ended.removeEventListener('abort', giveUp);
     }
+  }
+
+  /** Reads the lists again that show the subscription's owner: the record holds something else than they say. */
+  reload(): void {
+    this.unlocked.reload(this.owner);
   }
 
   /** A write is started: the failures of the ones before are over. One that waits for its turn leaves theirs. */
@@ -209,6 +240,11 @@ export class Writes {
 
   failed(what: Failure['what'], error: unknown): void {
     this.set([...this.current.failures, { code: failureCode(error), what }]);
+  }
+
+  /** What counted as failed was done all the same, as the record read again shows. */
+  done(landed: readonly Failure[]): void {
+    this.set(this.current.failures.filter((failure) => !landed.includes(failure)));
   }
 
   /** A card shows the record as `item` read it: what was written over an earlier read is over. */
@@ -225,18 +261,6 @@ export class Writes {
   /** What was written since `item` was read. */
   labels(item: Subscription): Partial<Labels> {
     return this.unlocked.read(item).labels;
-  }
-
-  /** `read` reads the list of a card that is there again, until the returned function is called. */
-  join(read: () => void): () => void {
-    this.readers.add(read);
-    return () => this.readers.delete(read);
-  }
-
-  /** The record holds something else now: the list of the card that wrote it is read again (`read`), and the one of the
-   *  card that is there now. */
-  changed(read: () => void): void {
-    for (const each of new Set([read, ...this.readers])) each();
   }
 }
 
@@ -260,19 +284,23 @@ function unlockedOf(store: Store): Unlocked {
   return unlocked;
 }
 
-/** The writes of the subscription `id` of the organization `org`, or of the person without one; `read` reads the list
- *  it stands in again. */
-export function useWrites(
-  id: string,
-  org: string | undefined,
-  read: () => void,
-): Outcome & { readonly writes: Writes; readonly changed: () => void } {
+function useUnlocked(): Unlocked {
   const { app } = useAppEnv();
   // other keys are other writes
   useStore((state) => state.me.identity, app.store);
-  const writes = unlockedOf(app.store).of(`${org ?? ''}/${id}`);
+  return unlockedOf(app.store);
+}
+
+/** While the list is shown, `read` reads it again after a write of a subscription of `owners` (`OWN` or the ID of an
+ *  organization; a stable list) that was done or got no answer. */
+export function useListReload(owners: readonly string[], read: () => void): void {
+  const unlocked = useUnlocked();
+  useEffect(() => unlocked.show(owners, read), [unlocked, owners, read]);
+}
+
+/** The writes of the subscription `id` of the organization `org`, or of the person without one. */
+export function useWrites(id: string, org: string | undefined): Outcome & { readonly writes: Writes } {
+  const writes = useUnlocked().of(org ?? OWN, id);
   const outcome = useSyncExternalStore(writes.subscribe, writes.outcome);
-  useEffect(() => writes.join(read), [writes, read]);
-  const changed = useCallback(() => writes.changed(read), [writes, read]);
-  return { ...outcome, writes, changed };
+  return { ...outcome, writes };
 }
