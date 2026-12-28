@@ -185,6 +185,45 @@ def test_a_renewal_of_the_stored_login_by_its_device_is_the_same_account(
     assert (_marks_open(desk, key), _marks_open(desk, first_program)) == (1, 1)
 
 
+def test_a_new_name_or_note_of_the_own_second_login_is_no_new_login(desk: Desk, calls: list[Call]) -> None:
+    """PR-3381: the owner's client says that a write left the login alone (`same_login`), since the hub cannot open the
+    record. Such a write keeps the used-up marks and is no occasion, so no block ends either; the same write without
+    the word is a new login, as an older client's is."""
+    kind, writer = "openai_subscription", desk.scene.writer
+    key = limits.own_key(writer.id, "openai")
+    first = desk.record(writer, kind, body=PROGRAM_LOGIN)
+    assert desk.put(writer, first, 0).status_code == 200
+    assert calls == [(writer.id, kind, None, False)]
+
+    def write(version: int, **said: Any) -> bool:
+        body = {**PROGRAM_LOGIN, "name": f"Seat {version}"}
+        record = desk.record(writer, kind, version=version, record_id=first["header"]["id"], body=body)
+        sent = {"record": record, "expected_version": version - 1, **said}
+        answer = writer.browser.put(f"/v1/me/credentials/{kind}", json=sent)
+        assert (answer.status_code, answer.json()) == (200, {"version": version})
+        return _marks_open(desk, key) == 1
+
+    _mark(desk, key)
+    assert write(2, same_login=True) is True
+    assert len(calls) == 1
+    assert _open(desk) == 0
+    assert write(3) is False
+    assert calls[1:] == [(writer.id, kind, None, False)]
+
+
+@pytest.mark.parametrize(("kind", "expected"), [(KIND, 1), ("openai_subscription", 0)])
+def test_only_a_stored_second_login_can_be_the_same_login(desk: Desk, kind: str, expected: int) -> None:
+    """`same_login` for another kind, or for a write that creates the record, is refused and stores nothing."""
+    writer = desk.scene.writer
+    record = desk.record(writer, kind, version=expected + 1)
+    if expected:
+        assert desk.put(writer, desk.record(writer, kind, record_id=record["header"]["id"]), 0).status_code == 200
+    body = {"record": record, "expected_version": expected, "same_login": True}
+    answer = writer.browser.put(f"/v1/me/credentials/{kind}", json=body)
+    assert (answer.status_code, answer.json()["error"]) == (400, "params_invalid")
+    assert [row[1] for row in desk.stored(writer, kind)] == ([1] if expected else [])
+
+
 def test_a_rotation_between_two_uploads_of_the_same_account_keeps_the_marks(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:

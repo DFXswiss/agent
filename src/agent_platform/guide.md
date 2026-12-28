@@ -2613,14 +2613,14 @@ agent-platform subscriptions use --id <subscription_id> --org <org_id>   # sessi
 agent-platform subscriptions use --id <subscription_id> --measure      # only measured again (the default)
 agent-platform subscriptions logout --id <subscription_id>       # drops the token; revoke it at the provider too
 agent-platform subscriptions remove --id <subscription_id>
-agent-platform subscriptions org --org <org_id>                  # an organization's subscriptions (its admins, ADR-1892)
-agent-platform subscriptions transfer --org <org_id> --id <subscription_id>   # move one of your own, of either program
+agent-platform subscriptions org --org <org_id>                  # an organization's subscriptions of both providers (its admins, ADR-1892)
+agent-platform subscriptions transfer --org <org_id> --id <subscription_id>   # move one of your own, of either provider
 agent-platform subscriptions transfer --org <org_id> --back --id <subscription_id>   # move one you moved back to you
 agent-platform subscriptions transfer --org <org_id> --domain example.com --dry-run   # which own ones would move
 agent-platform subscriptions transfer --org <org_id> --domain example.com   # move them to the organization, no new login
 agent-platform subscriptions transfer --org <org_id> --job <job_id>   # go on with an interrupted transfer
 agent-platform subscriptions transfer --org <org_id> --back --job <job_id>   # undo it: the records come back to you
-agent-platform subscriptions transfer --org <org_id> --program --dry-run   # your own login of the second program
+agent-platform subscriptions transfer --org <org_id> --program --dry-run   # your own ChatGPT subscription
 agent-platform subscriptions transfer --org <org_id> --program   # move it to the organization, no new login
 agent-platform subscriptions org-rotate --org <org_id>           # a new key for the organization after an admin left
 agent-platform subscriptions addresses [--org <org_id>]          # store the subscriptions' addresses for the members
@@ -2756,6 +2756,8 @@ So do the subscriptions of `subscriptions summary` (`accounts`, `not_recovering`
 `providers` counts the entries per provider, at the top for your user's own `subscriptions` and in each group of `shared` for that organization, so "how many ChatGPT subscriptions does the organization hold" is `providers.openai` of its group.
 The counts in `summary` are per category of the page and hold more than one list of the answer; `summary_counts` says what they count.
 An admin sees the same per organization with `subscriptions org --org <org_id>`.
+Both commands hold the subscriptions of both providers in one list with the same fields for each, and `login`, `rename`, `note`, `logout`, `remove` and `limits` take any of them by its `--id`.
+`use` and `mailbox` take a Claude subscription only (`first_program_only`).
 The primary one (`own sessions`, written by `claude login` and `claude
 connect`) serves your user's own sessions.
 `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
