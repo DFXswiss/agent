@@ -6525,6 +6525,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `grant_yield` is a grant whose disk fits only with the device's ready agent pool VMs, which the runner then gives back.
     **ML-16** (contracts/changes/ML-16-WORK-START-HELD-BACK.md): the answer `waiting` of a judgement of the kinds `work` and `ci` adds `held_back` `{reason, short, disk: {need_mib, free_mib}, memory: {need_mib, free_mib}, cores: {need, device}, message}`.
     It names the ticket's reason, the figures of the caller's device the judgement read, the resources below the need and one sentence for the session; a poll before the retry time answers `waiting` without it, and an older runner ignores it.
+    Where the judgement found room on another device for a start that may take only its caller's device, the sentence says so (`held.ELSEWHERE`).
     A placed start (ML-18) carries it too: the reason judged over every eligible device of the workgroup, with the caller's figures, each null where the judgement read none of them.
     **PR 3021** (contracts/changes/PR-3021-WORK-START-ROLLOUT.md): the answers `waiting`, `unplaced` and `moving` of a judgement add `rollout: true` while a release request holds the caller's device closed; that time counts toward no bound (13 §2).
     A signed device polls a session-owned ticket, refuses its grant or closes it.
@@ -7863,7 +7864,9 @@ Integers reject booleans.
   - Arguments: `{type,params,idempotency_key?:string≤128}`; instead of `params` the same object as JSON text `params_json` (a model path that sends an object of free keys empty;
     the guest parses it strictly - no duplicate keys, no `NaN`/`Infinity` - and applies the storable rule of the object form before every check, an empty `params` next to it is ignored, both with content or text that is no such JSON object are `params_invalid`)
   - Result: `{operation_id,status:"succeeded"|"failed"|"rejected"|"duplicate"|"denied"|"pending",result?,error?,duplicate_of?,waiting?}`; waits up to 20 s for a final state, else `pending`; a `pending` operation that waits for GitHub carries `waiting {reason:"github_quota"|"github_unavailable",until,message}` (HOT-52: the platform checks it again at `until` and goes on or holds it again;
-    a guest with the change `HOT-52-waiting` gets it at once)
+    a guest with the change `HOT-52-waiting` gets it at once).
+    A `pending` operation whose VM waits for room (`test.run`, `workvm.request`, `browser.open`) carries the reason `vm_room` (VM-ROOM-WAITING): `message` is the hub's sentence with the figures of its `held_back`, `until` the time the wait ends when no room came free.
+    The platform asks again by itself until then; a guest with the change `VM-ROOM-WAITING` gets this answer as soon as the hub names a reason
   - A refused request says what helps to request it again (ADR-2944): the `message` of `params_invalid` names the example of the type, the one of `unknown_type` the closest known types, each with the next step.
     That holds for what the guest refuses itself, also arguments that do not match the tool, and for a `rejected` with `params_invalid` the platform answers within the wait, after its own words.
     An answer read later with `get_operation` and an operation that ends `failed` keep the platform's words alone; the `local_error` the runner gets stays the plain sentence

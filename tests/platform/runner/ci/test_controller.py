@@ -1151,11 +1151,12 @@ def test_a_newer_head_supersedes_the_checks_of_the_old_one(tmp_path: Path) -> No
     link.finish("ck-000000000002")
     _tick(control, poll=False)
     github.open = [Pull(7, NEW, "develop")]
-    github.fail["status"] = ["server_error"]  # the superseded status may fail: it is not repeated
+    page = control.page_of(control.heads[(REPO, 7)])
+    github.fail["status"] = ["server_error"]  # the superseded status is refused once: the same tick posts it again
     _tick(control)
     assert link.ops("cancel") == [{"check_id": "ck-000000000001", "reason": "superseded"}]
     assert not first.exists()
-    assert ("error", aggregate.SUPERSEDED) not in _statuses(github, "agent/unit")
+    assert (SHA, "agent/unit", "error", SUPERSEDED, page) in github.statuses
     new = control.heads[(REPO, 7)]
     assert new.sha == NEW
     ended = [audit for audit in link.audits if audit["detail"]["stage"] == "ended"]
@@ -1285,6 +1286,31 @@ def test_a_refused_superseded_aggregate_is_posted_again_until_github_takes_it(tm
     _tick(control, poll=False)
     assert control.leftovers == []
     assert (SHA, "agent/ci", "error", SUPERSEDED, page) in github.statuses
+
+
+def test_a_refused_last_status_of_a_check_is_posted_again_until_github_takes_it(tmp_path: Path) -> None:
+    """The own status of a check of a superseded head stays `pending` for good when GitHub refuses its last word once
+    and nothing repeats it: the open check's `error` and the ended one's final status are both kept."""
+    control, link, github, _clock, _logs = _mode_controller(tmp_path, "checks")
+    _tick(control)
+    page = control.page_of(control.heads[(REPO, 7)])
+    link.finish("ck-000000000002")
+    github.fail["status"] = ["server_error"]
+    _tick(control, poll=False)  # `lint` passed, but GitHub refused the success
+    assert _statuses(github, "agent/lint")[-1] == ("pending", "running")
+    github.open = [Pull(7, NEW, "develop")]
+    github.fail["status"] = ["server_error", "server_error"]
+    asyncio.run(control.poll())  # superseded: both last words are refused
+    assert [(item.sha, item.context, item.state) for item in control.leftovers] == [
+        (SHA, "agent/unit", "error"),
+        (SHA, "agent/lint", "success"),
+    ]
+    _tick(control, poll=False)
+    assert control.leftovers == []
+    assert (SHA, "agent/unit", "error", SUPERSEDED, page) in github.statuses
+    old = [(context, state) for sha, context, state, _text, _url in github.statuses if sha == SHA]
+    assert ("agent/lint", "success") in old
+    assert ("agent/lint", "error") not in old
 
 
 def test_a_head_that_comes_back_drops_the_last_word_of_its_earlier_turn(tmp_path: Path) -> None:
