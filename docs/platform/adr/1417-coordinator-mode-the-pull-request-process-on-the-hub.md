@@ -641,7 +641,7 @@ That held for a task without a pull request, and for a draft with changes whose 
   Before that job the turn was the person's own instruction, so the case is decided like that of any other task, with the same legitimate waits and the same bound of continuations.
   The moved-target answer stays with the mode here: a moved base is the machine's own step.
 - **The next job waits for the continuation.**
-  While a case of the resting session is undecided, or its continuation is ordered and its turn has not begun, the machine counts the turn as not ended (`store.continuing`, `agent_hub.earlystop.store.pending`), for at most `DELIVERY_BOUND` after the report.
+  While a case of the resting session is undecided, or its continuation is ordered and its turn has not begun, the machine counts the turn as not ended for the pull request it is on ([ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md); `store.continuing`, `agent_hub.earlystop.store.pending`), for at most `DELIVERY_BOUND` after the report.
   A device takes a job before a continuation, so without this wait the review of an unfinished head came first.
   A hand-back, an urgent job (a conflict, Review 2) and a job ordered before the person's instruction do not wait for the end of a turn; for the same time the hub lists the device none of them (`agent_hub.notices.coordinator.listed`).
   A job held so gets no hint of its own once the case is final: the device finds it with its next read of the notices.

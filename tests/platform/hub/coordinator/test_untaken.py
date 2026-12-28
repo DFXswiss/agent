@@ -29,6 +29,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
+    NUMBER,
     _driver,
     _ended,
     _helper,
@@ -45,6 +46,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
 )
 from tests.platform.hub.coordinator.test_coordinator_timing import BOUND_S, CALLS
 from tests.platform.hub.coordinator.test_hand_back import ELSEWHERE, KEY, _take_part
+from tests.platform.hub.coordinator.test_leads import _two_pulls
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.tasks.support import audit_rows
@@ -426,7 +428,8 @@ def test_a_job_done_but_never_reported_goes_on_in_its_session_once_the_told_devi
 ) -> None:
     """The case of #3336. Red on the old state: the device was told once, after 15 minutes, and never again. Told again
     after 45 minutes, it reports the prompt its session already took (`agent_runner.notices.delivery`). Its turn left no
-    review and nobody works on one, so the hub orders Review 1 again in the same session (ADR-3364): none starts."""
+    review and nobody works on one, so the run ended without its result (`machine._run_ended`) and the hub orders
+    Review 1 again in the same session: none starts."""
     task, session, job, now = _worked_unreported(ops, published)
     assert _post(ops, job, session).status_code == 200
     assert not _state(ops, task).waiting
@@ -580,6 +583,72 @@ def test_sessions_that_keep_ending_are_started_again_at_growing_intervals(ops: O
         assert (str(order.woken), order.starts) == (_main_sessions(ops, task)[-1][0], index + 1)
     reasons = [row[3].get("reason") for row in audit_rows(ops.desk, "task.mode_driver")]
     assert reasons.count("session_ended") == 5  # each start has its row
+
+
+def test_sessions_that_keep_ending_are_started_at_the_waits_of_the_task(ops: Ops) -> None:
+    """ADR-3486: each start gets the jobs of all pull requests, so a job no session was started for yet starts none
+    beside the waits of the others."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    _sweep(ops, now)
+    _ended(ops, session, "failed", now)
+    at = now + timedelta(minutes=11)
+    _sweep(ops, at)
+    assert len(_main_sessions(ops, task)) == 2
+    for index, wait in enumerate((30, 60, 120)):
+        _ended(ops, _main_sessions(ops, task)[-1][0], "failed", at)
+        _sweep(ops, at + timedelta(minutes=wait, seconds=-1))
+        assert len(_main_sessions(ops, task)) == 2 + index
+        at += timedelta(minutes=wait, seconds=1)
+        _sweep(ops, at)
+        assert len(_main_sessions(ops, task)) == 3 + index
+
+
+def test_a_job_ordered_after_the_last_end_waits_for_no_failed_start_of_another(ops: Ops) -> None:
+    """The session that ended never got the new job, so only `GUARD_AFTER` holds its start, as before ADR-3486."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    ops.desk.execute("UPDATE hub.core_pull SET changed_files = 0 WHERE number = %s", NUMBER + 1)
+    _sweep(ops, now)
+    _ended(ops, session, "failed", now)
+    at = now + timedelta(minutes=11)
+    _sweep(ops, at)
+    _ended(ops, _main_sessions(ops, task)[-1][0], "failed", at)
+    _sweep(ops, at + timedelta(minutes=12))
+    assert len(_main_sessions(ops, task)) == 2  # the job the start was for waits 30 minutes
+    ops.desk.execute("UPDATE hub.core_pull SET changed_files = 1 WHERE number = %s", NUMBER + 1)
+    _sweep(ops, at + timedelta(minutes=13))
+    assert len(_main_sessions(ops, task)) == 3
+
+
+def test_one_new_session_takes_the_undelivered_jobs_of_every_pull_request(ops: Ops) -> None:
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    _ended(ops, session, "idle", now)
+    _sweep(ops, now)
+
+    def orders() -> list[dict[str, Any]]:
+        own = _driver(ops, task)
+        return [state["order"] for state in (own, *own[store.OTHERS].values())]
+
+    waiting = [order["id"] for order in orders()]
+    assert len(waiting) == 2
+    _able(ops, now, both=False)
+    assert all(order["able_since"] for order in orders())
+    later = now + HOUR
+    _online(ops, later, both=False)
+    _sweep(ops, later)
+    old, new = _main_sessions(ops, task)
+    assert (old[0], old[1]) == (session, "stopped")
+    _session(ops, new[0], "idle")
+    _online(ops, later + timedelta(minutes=1), both=False)
+    _sweep(ops, later + timedelta(minutes=1))
+    assert len(_main_sessions(ops, task)) == 2  # the job the start was not named for starts no second one
+    assert [order["id"] for order in orders() if "able_since" in order] == []
+    [job] = _jobs(ops)
+    assert (job["session_id"], sorted(job["covers"])) == (new[0], sorted(waiting))
+    assert _post(ops, job["id"], new[0], covers=job["covers"]).status_code == 200
+    assert all(order["session_id"] == new[0] for order in orders())
 
 
 def test_a_hand_back_no_session_takes_is_told_again_and_replaces_the_session(
