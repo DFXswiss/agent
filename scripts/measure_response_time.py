@@ -240,7 +240,9 @@ def chosen(endpoint: str, lines: Sequence[str]) -> str | None:
         found, _ = times.newest(lines)
         row = found.get(endpoint)
         return None if row is None else next(line for line in lines if times.measurement(line) == row)
-    figures = [(row, line) for line in lines if (row := times.measurement(line)) is not None and row.endpoint == endpoint]
+    figures = [
+        (row, line) for line in lines if (row := times.measurement(line)) is not None and row.endpoint == endpoint
+    ]
     if not figures:
         return None
     return str(max(figures, key=lambda figure: float(figure[0].duration_ms))[1])

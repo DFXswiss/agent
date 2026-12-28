@@ -722,10 +722,10 @@ def test_the_measured_work_beside_the_list_is_read_as_it_is_written(tmp_path: Pa
     }
     for wrong in ("", "name,test\n", "work,test\na b,tests/a.py\n", "work,test\na,\n", "work,test\na\n"):
         write_work(path, wrong)
-        with pytest.raises(ValueError, match="measured-work.csv"):
+        with pytest.raises(ValueError, match=r"measured-work\.csv"):
             times.work_of(path)
     write_work(path, "work,test\na,tests/a.py::t\na,tests/b.py::t\n")
-    with pytest.raises(ValueError, match="line 3 of measured-work.csv"):
+    with pytest.raises(ValueError, match=r"line 3 of measured-work\.csv"):
         times.work_of(path)
 
 

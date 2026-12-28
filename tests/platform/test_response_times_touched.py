@@ -745,7 +745,7 @@ def test_work_is_measured_by_its_test_alone_and_its_slowest_figure_is_entered(
 
 
 def test_the_measuring_run_of_the_hub_takes_the_line_of_measured_work() -> None:
-    """`.agent/measuring.json` picks the last line of the output and its milliseconds (ADR-2852): also `hub.measured`."""
+    """`.agent/measuring.json` picks the last line of the output and its milliseconds (ADR-2852), `hub.measured` too."""
     part = json.loads((measure.ROOT / ".agent/measuring.json").read_text(encoding="utf-8"))["lists"]["response-times"]
     line = figure(NEW, "x.y", "120.5")
     assert re.match(part["line"], line)
