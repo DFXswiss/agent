@@ -46,8 +46,8 @@ const EditingContext = createContext<Editing | null>(null);
 /** The value of the select for "no tier". */
 const NONE = '';
 
-/** The text why the organization `org` counts a subscription. One it owns counts by the ownership, which is
- *  named alone, whether or not a use of the record also names the organization (ADR-1164 section 5). */
+/** The text why the organization `org` counts a subscription. One it owns counts by the ownership, named with the
+ *  sessions it served; a use of the record that also names the organization is never named (ADR-1164 section 5). */
 function countedKey({ ownerId, countedBy }: ValueSubscription, org: string): string {
   if (ownerId !== org) return `value.counted.${countedBy}`;
   return countedBy === 'use' ? 'value.counted.owned' : 'value.counted.owned.served';
