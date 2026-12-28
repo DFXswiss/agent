@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { formatTime } from '../../../src/core/encoding/time';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { programRow, type SubscriptionRow } from '../../../src/core/subscriptions/subscriptions';
+import { ownSources } from '../../../src/core/subscriptions/onelist';
+import type { SubscriptionRow } from '../../../src/core/subscriptions/subscriptions';
 import {
   centred,
   courseIncomplete,
@@ -29,12 +30,10 @@ import {
   type Variant,
   withoutLead,
   withPreview,
-  withProgram,
 } from '../../../src/core/subscriptions/summary';
 import {
   account,
   answer,
-  asked,
   assertHubAnswer,
   factor,
   figure,
@@ -122,7 +121,7 @@ describe('the query', () => {
     const context = { client, store } as never;
     const found = await loadSummary(context, null, NOW);
     expect(found.at).toBe(NOW);
-    expect(client.calls[0]!.target).toBe(SUMMARY);
+    expect(client.calls[0]!.target).toBe(`${SUMMARY}?list=one`);
     await loadSummary(context, historyRange('24h'), NOW);
     // the range with its lead step (`leadRange`), and the chart's preview as long as the range
     const window = historyWindow(leadRange(historyRange('24h')), NOW);
@@ -132,6 +131,7 @@ describe('the query', () => {
       until: formatTime(window.to),
       step: '300',
       ahead: '86400',
+      list: 'one',
     });
     expect(window.from).toBe(historyWindow(historyRange('24h'), NOW).from - 300_000);
   });
@@ -143,7 +143,7 @@ describe('the query', () => {
     client.on(`GET ${SUMMARY}`, () => one);
     const context = { client, store: { getState: () => ({ me: { userId: 'u', profile: null }, orgs: {} }) } } as never;
     const found = await loadSummary(context, null, NOW, 'general');
-    expect(client.calls[0]!.target).toBe(`${SUMMARY}?variant=general`);
+    expect(client.calls[0]!.target).toBe(`${SUMMARY}?variant=general&list=one`);
     expect(found.fable).toBeNull();
     expect(found.general).not.toBeNull();
     // the variant asked for is missing, or both were asked for and one is missing: no figures
@@ -186,11 +186,30 @@ describe('the order of the figures (SUB-SUMMARY-ORDER)', () => {
     const read = loadSummary(context(client), null, NOW, null, undefined, () => live);
     const refused = expect(read).rejects.toMatchObject({ code: 'unavailable' });
     await vi.advanceTimersByTimeAsync(100);
-    expect(client.calls.map((call) => call.target)).toEqual([SUMMARY, `${SUMMARY}?order=${'a'.repeat(22)}`]);
+    const first = `${SUMMARY}?list=one`;
+    expect(client.calls.map((call) => call.target)).toEqual([first, `${first}&order=${'a'.repeat(22)}`]);
     live = false;
     await vi.advanceTimersByTimeAsync(5000);
     await refused;
     expect(client.calls).toHaveLength(2); // replaced during its pause: it sends nothing more
+  });
+
+  it('asks a hub before the one list on without its parameter and reads its own login as a record', async () => {
+    vi.useFakeTimers();
+    const client = new FakeClient();
+    const login = account(id(40), { source: 'program', provider: 'openai', program: { need: null } });
+    client.on(`GET ${SUMMARY}`, (_body, target) => {
+      if (target.includes('list=one')) throw new HubError('request_invalid', 400);
+      return target.includes('order=') ? answer(NOW, variant(NOW, [login])) : order('a');
+    });
+    const read = loadSummary(context(client), null, NOW);
+    await vi.advanceTimersByTimeAsync(100);
+    expect((await read).general!.accounts.map((found) => [found.key, found.source])).toEqual([[id(40), 'record']]);
+    expect(client.calls.map((call) => call.target)).toEqual([
+      `${SUMMARY}?list=one`,
+      SUMMARY,
+      `${SUMMARY}?order=${'a'.repeat(22)}`,
+    ]);
   });
 
   it('gives up after about a minute and refuses a malformed order', async () => {
@@ -385,8 +404,6 @@ describe('the answer', () => {
         { window: 'seven_day', usedPercent: 50, resetsAt: NOW + DAY, free: 50, reset: false, binds: true },
       ],
       uncounted: [{ window: 'weekly:opus', usedPercent: 70, resetsAt: null }],
-      // only the second agent program's own login carries one
-      program: null,
     });
     expect(general.accounts[1]).toMatchObject({
       key: id(2),
@@ -456,8 +473,8 @@ describe('the answer', () => {
     for (const name of readdirSync(join(dir, 'valid'))) {
       const body = read(`valid/${name}`) as { general: { subscriptions: unknown[] } | null };
       if (body.general === null) continue; // an answer that only names its order (SUB-SUMMARY-ORDER) holds no figures
-      // nothing of a valid answer is left out
-      expect(parseSummary(body).general!.accounts, name).toHaveLength(body.general.subscriptions.length);
+      // nothing of a valid answer is left out; as the page reads it, an older hub's source `program` is an own record
+      expect(parseSummary(ownSources(body)).general!.accounts, name).toHaveLength(body.general.subscriptions.length);
     }
     expect(codeOf(() => parseSummary(read('invalid/missing-orders.json')))).toBe('unavailable');
   });
@@ -664,7 +681,6 @@ describe('the answer', () => {
       expect(found.total).toBe(2);
       expect(found.sections[0]).toMatchObject({ total: 2, headline: { freePercent: 65, accounts: 2 } });
     }
-    expect(withProgram([row(id(1))], old).map((found) => found.key)).toEqual([id(1)]);
   });
 
   it('leaves a malformed factor or window out', () => {
@@ -858,115 +874,23 @@ describe('what the page shows', () => {
     ).toEqual([id(1), id(2), id(3), id(9)]);
   });
 
-  // the user's own login of the second agent program, as the hub names it while `multi_agent` is on
-  const PROGRAM = id(40);
-  const refused = { cause: 'provider_refused', blocker: 'manual', since: iso(NOW - 60_000) };
-  const programAccount = (need: unknown = null, overrides: Record<string, unknown> = {}) =>
-    account(PROGRAM, {
-      source: 'program',
+  it('joins a subscription of the second provider with its row as every record, and leaves an unlisted one out', () => {
+    const second = account(id(40), {
       provider: 'openai',
       measured_at: iso(NOW - 60_000),
       state: 'usable',
       figure: figure(48, true, NOW + 3600_000),
-      program: { need },
-      ...overrides,
     });
-
-  it("joins the second program's login from the summary itself", () => {
-    const found = parseSummary(answer(NOW, variant(NOW, [account(id(1)), programAccount()])));
-    const [, program] = found.general!.accounts;
-    expect(program).toMatchObject({
-      key: PROGRAM,
-      source: 'program',
-      provider: 'openai',
-      program: { key: PROGRAM, provider: 'openai', measuredAt: NOW - 60_000, unreadable: false, need: null },
-    });
-    // a record has no `program`
-    expect(found.general!.accounts[0]!.program).toBeNull();
-    const joined = entries([row(id(1))], found.general!);
-    expect([...joined.keys()]).toEqual([id(1), PROGRAM]);
-    // its row is the summary's: its own subscription, by its provider, nothing only a record holds
-    expect(joined.get(PROGRAM)!.row).toEqual({
-      key: PROGRAM,
-      provider: 'openai',
-      source: 'program',
-      primary: false,
-      name: null,
-      note: null,
-      email: null,
-      // the summary alone names no address: it is opened from the owner's record afterwards (`loadSummary`)
-      program: { status: 'missing', reason: 'loading' },
-      status: 'measured',
-      code: null,
-      use: 'own',
-      reading: { fetchedAt: NOW - 60_000, deviceId: null, unreadable: false, windows: [] },
-      changedAt: null,
-      need: null,
-      mailbox: false,
-    });
-    // once its record is opened the row names its address
-    const login = program!.program!;
-    expect(programRow({ ...login, address: { status: 'found', email: 'own-gpt@example.com' } }).email).toBe(
-      'own-gpt@example.com',
-    );
-    // before its first reading it has none
-    const unread = parseSummary(
-      answer(NOW, variant(NOW, [programAccount(null, { measured_at: null, state: null, figure: null })])),
-    );
-    expect(entries([], unread.general!).get(PROGRAM)!.row.reading).toBeNull();
-  });
-
-  it('shows a login of the second program the hub does not verify as not verifiable and nothing else', () => {
-    // the hub's verdict (the rule of the first program's records): no state, no figure, no need
-    const found = parseSummary(
-      answer(NOW, variant(NOW, [programAccount(null, { verdict: 'unverifiable', state: null, figure: null })])),
-    );
-    const login = found.general!.accounts[0]!.program!;
-    expect(login.verified).toBe(false);
-    const shown = entries([], found.general!).get(PROGRAM)!.row;
-    expect(shown).toMatchObject({ source: 'program', status: 'unverifiable', use: null, need: null });
-    // a need is never shown for it, whatever it is handed
-    expect(programRow({ ...login, need: { cause: 'unreadable', blocker: 'manual', since: NOW } }).need).toBeNull();
-  });
-
-  it('asks for the second program\'s login by the hub\'s need, also on "Needs your decision"', () => {
-    const summary = parseSummary(
-      asked(
-        NOW,
-        [PROGRAM],
-        variant(NOW, [account(id(1)), programAccount(refused, { state: 'exhausted', figure: figure(0, false) })]),
-      ),
-    );
-    const found = withProgram([row(id(1))], summary);
-    expect(found.map((item) => [item.key, item.source, item.status])).toEqual([
-      [id(1), 'record', 'logged_in'],
-      [PROGRAM, 'program', 'login_needed'],
+    const found = parseSummary(answer(NOW, variant(NOW, [account(id(1)), second])));
+    expect(found.general!.accounts[1]).toMatchObject({ key: id(40), source: 'record', provider: 'openai' });
+    const rows = [row(id(1)), row(id(40), { provider: 'openai', status: 'login_needed' })];
+    expect([...entries(rows, found.general!).values()].map((item) => [item.row.key, item.row.status])).toEqual([
+      [id(1), 'logged_in'],
+      [id(40), 'login_needed'],
     ]);
-    expect(found[1]!.need).toEqual({ cause: 'provider_refused', blocker: 'manual', since: NOW - 60_000 });
-    // before the figures are there, and with an answer of the other variant only: the records alone
-    expect(withProgram([row(id(1))], null)).toEqual([row(id(1))]);
-    expect(withProgram([row(id(1))], { ...summary, general: null })).toEqual([row(id(1))]);
-  });
-
-  const reported = ['token_expiring', 'token_expired', 'token_refused', 'renewal_failed'];
-  it.each(reported)("shows %s of the second program's login as of a record", (cause) => {
-    const need = { cause, blocker: 'manual', since: iso(NOW - 60_000) };
-    const summary = parseSummary(asked(NOW, [PROGRAM], variant(NOW, [account(id(1)), programAccount(need)])));
-    const [, found] = withProgram([row(id(1))], summary);
-    expect([found!.key, found!.status]).toEqual([PROGRAM, 'login_needed']);
-    expect(found!.need).toEqual({ cause, blocker: 'manual', since: NOW - 60_000 });
-  });
-
-  it('leaves a malformed login of the second program out, and a `program` of any other subscription', () => {
-    const parse = (value: unknown) => parseAccount(value);
-    expect(parse(programAccount())).not.toBeNull();
-    // without its `program`, or with a need the hub never names
-    expect(parse({ ...programAccount(), program: undefined })).toBeNull();
-    expect(parse(programAccount(undefined, { program: 'x' }))).toBeNull();
-    expect(parse(programAccount(undefined, { program: {} }))).toBeNull();
-    expect(parse(programAccount({ cause: 'weather', blocker: 'manual', since: iso(NOW) }))).toBeNull();
-    // a record never carries one
-    expect(parse(account(id(1), { program: { need: null } }))).toBeNull();
+    expect([...entries(rows.slice(0, 1), found.general!).keys()]).toEqual([id(1)]);
+    // the source the hub names only to clients of before the one list is none of these
+    expect(parseAccount({ ...second, source: 'program' })).toBeNull();
   });
 
   it('continues the course by the preview on the same time axis', () => {

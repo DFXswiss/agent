@@ -14,14 +14,14 @@ import { Secret } from '../../src/core/crypto/secret';
 import { buildPlatformEntries } from '../../src/core/log/entries';
 import { appendPlatform } from '../../src/core/log/platform';
 import { addKeys, setPlatform } from '../../src/core/store/slices/orgs';
-import { KIND, OPERATOR_ROLE, programRow } from '../../src/core/subscriptions/subscriptions';
+import { KIND } from '../../src/core/credentials/subscriptions';
+import { OPERATOR_ROLE, type SubscriptionRow } from '../../src/core/subscriptions/subscriptions';
 import { routes } from '../../src/ui/screens/subscriptions/routes';
 import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsAllScreen';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { needsUnlock } from '../../src/ui/shell/guard';
 import { SubscriptionRequests } from '../../src/ui/subscriptions/SubscriptionRequests';
 import { REFRESH_MS, useSubscriptions, useSummary } from '../../src/ui/subscriptions/useSubscriptions';
-import { withProgram } from '../../src/core/subscriptions/summary';
 import { receive } from '../../src/core/store/slices/notifications';
 import { device, features, PARALLEL } from './device-requests';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
@@ -132,6 +132,13 @@ async function serveRecord(t: CredWorld, n: number, body: unknown, options: Para
   const record = await storedRecord(t, KIND, body, { id: id(n), ...options });
   t.client.on(`GET /v1/subscriptions/${id(n)}`, () => ({ owner_id: t.me.id, primary: false, record }));
   return record;
+}
+
+/** The own subscription of the second provider served as `serveRecord` serves one of the first. */
+async function serveSecond(t: CredWorld, n: number) {
+  const body = { token: 'second-token-not-real', kind: 'oauth_login', email: 'my-gpt@example.com' };
+  const record = await storedRecord(t, 'openai_subscription', body, { id: id(n) });
+  t.client.on(`GET /v1/subscriptions/${id(n)}`, () => ({ owner_id: t.me.id, primary: true, record }));
 }
 
 /** The platform role `operator` with the operator subscriptions of the world's org granted. */
@@ -1946,15 +1953,16 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
 
   it("keeps the switch of a user with the second program's login only while the variant switched to is read", async () => {
     const t = await world();
-    t.client.on(LIST, () => ({ subscriptions: [] }));
+    t.client.on(LIST, () => ({
+      subscriptions: [item(40, { provider: 'openai', primary: true, reading: measured() })],
+    }));
+    await serveSecond(t, 40);
     const login = sub(id(40), {
-      source: 'program',
       provider: 'openai',
       measured_at: iso(FRESH),
       state: 'usable',
       figure: figure(60, true, NOW + 3 * H),
       factors: [factor('five_hour', 40, NOW + 3 * H, 60)],
-      program: { need: null },
     });
     const body = answer(NOW, variant(NOW, [login]));
     let release: () => void = () => undefined;
@@ -1965,7 +1973,6 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
       return body;
     });
     mount(t, ALL, '/subscriptions/all');
-    // no own record: the page lists the row of the figures only
     fireEvent.click(await screen.findByTestId('subscriptions.fable'));
     expect(screen.getByTestId('subscriptions.fable')).toBeChecked();
     expect(screen.getByTestId('subscriptions.all.sort')).toBeInTheDocument();
@@ -1973,36 +1980,20 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(screen.getByTestId('subscriptions.fable')).toBeChecked();
   });
 
-  it('lists the subscriptions that ask their owner for "Needs your decision", the login of the summary too', async () => {
+  it('lists the subscriptions that ask their owner for "Needs your decision", of the second provider too', async () => {
     const t = await needWorld();
-    // on purpose an answer of an older hub without `owner_requests`: "Needs your decision" of the home page reads only
-    // the second program's login of the summary (`withProgram`), the records' statuses come from the list
-    summary(
-      t,
-      answer(
-        NOW,
-        variant(NOW, [
-          sub(id(40), {
-            source: 'program',
-            provider: 'openai',
-            measured_at: iso(NOW - 30 * H),
-            state: 'exhausted',
-            figure: figure(0, false),
-            program: { need: { cause: 'provider_refused', blocker: 'manual', since: iso(NOW - 30 * H) } },
-          }),
-        ]),
-      ),
-    );
+    const refused = { cause: 'provider_refused', blocker: 'manual', since: iso(NOW - 30 * H) };
+    const { subscriptions } = t.client.routes.get(LIST)!(undefined, LIST) as { subscriptions: unknown[] };
+    const own = item(40, { provider: 'openai', primary: true, need: refused });
+    t.client.on(LIST, () => ({ subscriptions: [...subscriptions, own] }));
+    await serveSecond(t, 40);
+    // on purpose an answer of an older hub without `owner_requests`: the records' statuses, which come from the list,
+    // say which ones ask
+    t.client.on(SUMMARY, () => answer(NOW, variant(NOW, [])));
     function Requests() {
       const { rows } = useSubscriptions();
       const read = useSummary(null);
-      return (
-        <SubscriptionRequests
-          rows={rows === null ? null : withProgram(rows, read.summary)}
-          asking={read.summary?.asking ?? null}
-          now={NOW}
-        />
-      );
+      return <SubscriptionRequests rows={rows} asking={read.summary?.asking ?? null} now={NOW} />;
     }
     mount(t, [{ path: '/', element: <Requests /> }], '/');
     await waitFor(() => expect(screen.getAllByTestId('attention.subscription')).toHaveLength(4));
@@ -2014,19 +2005,28 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(found[2]).toHaveTextContent(
       'Subscription “claude@example.com (Night)”ClaudeCheck needed – pass the check now · for 13 h',
     );
-    // every entry names its provider (SUB-PROVIDER), the own login of the second program too
+    // every entry names its provider (SUB-PROVIDER), the own subscription of the second one too
     const providers = () =>
       screen.getAllByTestId('attention.subscription.provider').map((el) => [el.dataset.provider, el.textContent]);
-    expect(providers()).toEqual(found.map(() => ['claude', 'Claude']));
+    const claude = ['claude', 'Claude'];
+    expect(providers()).toEqual([claude, ['openai', 'ChatGPT'], claude, claude]);
     cleanup();
-    const second = programRow({
+    const second: SubscriptionRow = {
       key: id(9),
       provider: 'openai',
-      measuredAt: null,
-      unreadable: false,
+      source: 'record',
+      primary: true,
+      name: null,
+      note: null,
+      email: null,
+      status: 'login_needed',
+      code: null,
+      use: 'own',
+      reading: null,
+      changedAt: null,
       need: { cause: 'token_expired', blocker: 'manual', since: NOW - H },
-      verified: true,
-    });
+      mailbox: false,
+    };
     mount(t, [{ path: '/', element: <SubscriptionRequests rows={[second]} asking={null} now={NOW} /> }], '/');
     await waitFor(() => expect(providers()).toEqual([['openai', 'ChatGPT']]));
     cleanup();

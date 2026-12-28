@@ -33,7 +33,6 @@ import { formatNumber } from '../../../core/i18n';
 import { adminOrgIds, orgRequests } from '../../../core/subscriptions/orgs';
 import type { WaitingPlaces } from '../../../core/subscriptions/overview-view';
 import { ownerRequests } from '../../../core/subscriptions/subscriptions';
-import { withProgram } from '../../../core/subscriptions/summary';
 import { writableWorkgroups } from '../../../core/tasks/send';
 import { Info } from '../../calm/Info';
 import { FullListPage } from '../../calm/FullListPage';
@@ -394,14 +393,11 @@ function SituationPage({ org }: { readonly org: string }) {
   const orgs = useStore(orgRequests, app.store);
   // the open deploy requests that lead "Needs a decision" (ADR-849 section 7), as `DeployApprovalList` read them
   const [deploys, setDeploys] = useState(0);
-  // loaded for "Needs a decision" (the subscriptions that need their owner): the own records and, from the hub's
-  // summary, the second agent program's own login (`withProgram`)
+  // loaded for "Needs a decision" (the subscriptions that need their owner): the own records of both
+  // providers; the hub's summary names the ones that ask
   const subscriptions = useSubscriptions();
   const summary = useSummary(null);
-  const owned = useMemo(
-    () => (subscriptions.rows === null ? null : withProgram(subscriptions.rows, summary.summary)),
-    [subscriptions.rows, summary.summary],
-  );
+  const owned = subscriptions.rows;
   const loading = (
     <p className="p-4" data-testid="home.loading">
       {t('home.loading')}

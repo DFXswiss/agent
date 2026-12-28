@@ -39,7 +39,7 @@ export function useOverviewRead(rangeId: string, fable: boolean) {
   const location = useLocation();
   const unlocked = useStore((state) => state.session.phase === 'unlocked', app.store);
   const now = useNow(true, TICK_MS);
-  const read = useSummary(rangeId, fable ? 'fable' : 'general', false);
+  const read = useSummary(rangeId, fable ? 'fable' : 'general');
   const { summary } = read;
   const variant = (fable ? summary?.fable : summary?.general) ?? null;
   // while a variant just switched to is read, the page holds the other one: it lists subscriptions all the same

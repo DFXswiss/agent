@@ -198,8 +198,7 @@ describe('the rows of the overview', () => {
     expect(rowAction(row('a', 'login_needed', { primary: true }))).toBe('login');
     expect(rowAction(row('a', 'renewing'))).toBeNull();
     expect(rowAction(row('a', 'measured'))).toBeNull();
-    // the second agent program's own login asks like a record; another owner's subscription offers no change
-    expect(rowAction(row('a', 'login_needed', { source: 'program' }))).toBe('login');
+    // another owner's subscription offers no change
     expect(rowAction(row('a', 'not_logged_in', { source: 'shared' }))).toBeNull();
   });
 });

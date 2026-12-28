@@ -20,7 +20,9 @@ from agent_platform import subaddresses, subsummary
 
 from .conftest import Tool
 from .fakes.account_views import grant_inviter, platform_entry
+from .fakes.onelist import FORMS
 from .fakes.subscriptions import add, state_of
+from .fakes.subscriptions import second as second_login
 from .hubfake import HubFake, Json, User
 from .seeding import private_org
 from .summary_stubs import (
@@ -905,14 +907,18 @@ def test_a_line_without_a_figure_or_a_time_it_is_free_again() -> None:
         assert (subsummary._per_line([], "free_again"), subsummary._per_line([], "not_recovering")) == ([], [])
 
 
+@pytest.mark.parametrize("held", [True, False], ids=["listed", "not-listed"])
+@pytest.mark.parametrize("form", FORMS)
 def test_a_category_with_a_line_per_provider_shows_every_line_by_its_provider(
-    tool: Tool, hub: HubFake, account: User
+    tool: Tool, hub: HubFake, account: User, form: str, held: bool
 ) -> None:
     """While the hub has `multi_agent` on a category has a line of the preview per provider (the second agent
     program's own login beside the first program's subscriptions, `valid/second-program.json`). Every line counts:
     a blocked login of the second program is in `not_recovering` and in the category's line, named by its provider,
     and `free_again` holds every line's milestones, each with its provider - never the first line alone beside a
-    `net_free` over both. The tool computes nothing: every item is the hub's."""
+    `net_free` over both. The tool computes nothing: every item is the hub's. Its answer is the same from a hub before
+    the one list (PR-3381), which names that login's source `program`."""
+    state_of(hub).older = form == "older-hub"
     answer = json.loads((FIXTURES / "valid" / "second-program.json").read_text())
     general = answer["general"]
     claude, second = general["preview"]["lines"]
@@ -921,12 +927,18 @@ def test_a_category_with_a_line_per_provider_shows_every_line_by_its_provider(
     blocked = {"reason": "blocked", "count": 1, "subscriptions": [program]}
     general["preview"]["lines"][1] = {**second, "held": [blocked]}
     state_of(hub).summary = {**answer, "fable": general}
+    if held:
+        second_login(hub, account, {"relogin": "logged_out", "email": "gpt@example.com"}, record_id=program)
     code, found = tool.run("subscriptions", "summary")
     assert code == 0, found
     [workspace] = found["categories"]
-    # its address comes from the opened own login (owner order of 2026-12-23), which this world does not hold: not
-    # loaded, with its ID and the repair (`subaddresses.program_title`)
-    named = _row(program, subaddresses.missing("unloaded", program)["title"], "unloaded", provider="openai")
+    # its address comes from the opened own login (owner order of 2026-12-23), as that of every own subscription; one
+    # the list does not hold (removed in between) says why there is none; the login that ends it is the list's `next`
+    named = (
+        _row(program, "gpt@example.com", provider="openai", next=subsummary.login_command(program))
+        if held
+        else _row(program, subaddresses.missing("none", program)["title"], "none", provider="openai")
+    )
     # every subscription of the category names its own provider beside the other program's (SUB-PROVIDER)
     shown = {item["key"]: item["provider"] for item in workspace["accounts"]}
     assert shown == {item["key"]: item["provider"] for item in general["subscriptions"]}
@@ -977,7 +989,7 @@ def test_the_entries_by_their_address_or_why_they_show_none() -> None:
     assert subsummary._named_fields(shared, {POOL: outside}) == {"name": outside["title"], **outside}
 
 
-def test_the_reason_of_a_title_reaches_the_rows_of_summary_and_history(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_reason_of_a_title_reaches_the_rows_of_summary_and_history() -> None:
     """The titles handed to `overview` and `history` are namings (`naming_of`): a title with its reason keeps the reason
     as `address_missing` on the row, a title with an address clears a reason the entry carried before."""
     shared = {"key": POOL, "source": "shared", "verdict": "verified"}
@@ -989,33 +1001,23 @@ def test_the_reason_of_a_title_reaches_the_rows_of_summary_and_history(monkeypat
     stored = {"id": POOL, "title": "a@example.com", "address_fallback": subaddresses.TOKEN_UNREADABLE}
     by_id = subsummary._titled({POOL: stored}, {POOL: {"title": "b@example.com"}})
     assert subsummary._named_fields(shared, by_id) == {"name": "b@example.com", "title": "b@example.com"}
-    # the own login of the second program: the reason of `program_title` reaches the row as well
-    program = "0193002d-0000-7000-8000-0000000000c3"
-    answer = {name: {"subscriptions": [{"key": program, "source": "program"}]} for name in ("general", "fable")}
-    monkeypatch.setattr(subaddresses, "own_program", lambda _account: None)
-    titles = subsummary.program_titles(object(), answer, {POOL: outside})  # type: ignore[arg-type]
-    assert titles == {POOL: outside, program: subaddresses.program_title(None, program)}
-    assert titles[program]["address_missing"] == "unloaded"
-    # Review 2 of #2748: the reason of a stored address reaches the row and, where only a line names it, the line
-    monkeypatch.setattr(
-        subaddresses, "own_program", lambda _account: (program, "kept@example.com", subaddresses.TOKEN_UNREADABLE)
-    )
-    titles = subsummary.program_titles(object(), answer, None)  # type: ignore[arg-type]
-    by_id = subsummary._titled({}, titles)
-    item = {"key": program, "source": "program", "verdict": "verified"}
+    # Review 2 of #2748: the reason of a stored address reaches the row and, where only a line names it, the line; a
+    # login of the second provider, whose token cannot be decoded, is a row like any other own one
+    login = {"id": POOL, "title": "kept@example.com", "address_fallback": subaddresses.TOKEN_UNREADABLE}
+    item = {"key": POOL, "source": "record", "verdict": "verified"}
     row = {"name": "kept@example.com", "title": "kept@example.com", "address_fallback": "token_unreadable"}
-    assert subsummary._named_fields(item, by_id) == row
+    assert subsummary._named_fields(item, {POOL: login}) == row
     line = "kept@example.com [address_fallback: token_unreadable]"
     assert subsummary._asking_line({"count": 1, "subscriptions": [row]}) == f"Action needed: 1 ({line})"
     held = {"reason": "blocked", "count": 1, "subscriptions": [row]}
     assert subsummary._held_text(held) == f"1 refused by the provider (a new login: {line})"
 
 
-def test_the_second_programs_own_login_is_named_by_the_address_of_its_opened_record() -> None:
-    """The user's own subscription login of the second agent program (source `program`): by the address its access
-    token names, taken from the opened own record (`program_titles`, owner order of 2026-12-23), else that its login
-    names none, with its ID and the repair; one the hub does not verify is never named by what it claims."""
-    item: dict[str, Any] = {"key": POOL, "source": "program", "provider": "openai", "verdict": "verified"}
+@pytest.mark.parametrize("provider", ["claude", "openai"])
+def test_an_own_subscription_is_named_by_its_opened_record_whatever_its_provider(provider: str) -> None:
+    """An own row of the summary (source `record`): by the address of its opened record (owner order of 2026-12-23),
+    else that it names none, with its ID and the repair; one the hub does not verify is never named by its claims."""
+    item: dict[str, Any] = {"key": POOL, "source": "record", "provider": provider, "verdict": "verified"}
     assert subsummary._naming(item, {POOL: {"title": "gpt@example.com"}}) == {"title": "gpt@example.com"}
-    assert subsummary._naming(item, {}) == subaddresses.missing("program", POOL)
+    assert subsummary._naming(item, {}) == subaddresses.missing("none", POOL)
     assert subsummary._naming({**item, "verdict": "unverifiable"}, {}) == subaddresses.missing("unverifiable", POOL)

@@ -150,9 +150,8 @@ const merged = (shown: Summary, other: Summary): Summary => ({
 
 /** The hub's figures of the user's subscriptions, with the course of the range `rangeId` of the chart (null: none, the
  *  home page's "Needs a decision"). Read at once, side by side with the list. An answer that arrives after the range or
- *  the view changed, or after that of a later read (`useRead`), is dropped. `addressed` false: a page that names no
- *  subscription, so no address is opened for it (`loadSummary`). */
-export function useSummary(rangeId: string | null, only: VariantName | null = null, addressed = true): SummaryState {
+ *  the view changed, or after that of a later read (`useRead`), is dropped. */
+export function useSummary(rangeId: string | null, only: VariantName | null = null): SummaryState {
   const { app } = useAppEnv();
   const { read: held, begin, quiet } = useRead<Figures>(true);
   const [round, setRound] = useState(0);
@@ -182,13 +181,13 @@ export function useSummary(rangeId: string | null, only: VariantName | null = nu
             : { summary: partial, range: rangeId, cycle },
         );
       };
-      return loadSummary(app.tasks, range, app.tasks.now(), only, onPage, () => live, addressed).then(
+      return loadSummary(app.tasks, range, app.tasks.now(), only, onPage, () => live).then(
         (summary) => {
           if (!live) return;
           run.answer(() => ({ summary, range: rangeId, cycle }));
           if (only === null) return;
           const rest = only === 'fable' ? 'general' : 'fable';
-          loadSummary(app.tasks, range, app.tasks.now(), rest, undefined, () => live, addressed).then(
+          loadSummary(app.tasks, range, app.tasks.now(), rest, undefined, () => live).then(
             (other) =>
               live &&
               run.amend((known) =>
@@ -206,7 +205,7 @@ export function useSummary(rangeId: string | null, only: VariantName | null = nu
       live = false;
       clearInterval(timer);
     };
-  }, [app, rangeId, round, signal, only, addressed, begin]);
+  }, [app, rangeId, round, signal, only, begin]);
   const { value, error } = held;
   return {
     summary: value?.summary ?? null,

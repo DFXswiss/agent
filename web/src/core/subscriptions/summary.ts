@@ -26,14 +26,9 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
 import { type UrgencyHolds, urgencyHolds } from '../urgency/hold';
-import { ownProgramAddress, programAddress } from './addresses';
-import { ordered } from './orders';
+import { ownFigures } from './onelist';
 import {
   byName,
-  need,
-  type Need,
-  type ProgramLogin,
-  programRow,
   type QuotaWindow,
   type SubscriptionRow,
 } from './subscriptions';
@@ -118,10 +113,9 @@ export type Verdict = 'verified' | 'unverifiable';
 export interface Account {
   /** The record ID. */
   readonly key: string;
-  /** `shared`: a subscription of another owner the user's sessions may use (ADR-703), by its record ID; `program`:
-   *  the user's own subscription login of the second agent program, by its record ID (only while the hub has
-   *  `multi_agent` on), with `program`. */
-  readonly source: 'record' | 'shared' | 'program';
+  /** What it is to the user, never its provider: `record` an own subscription, `shared` a subscription of another owner
+   *  the user's sessions may use (ADR-703), by its record ID. */
+  readonly source: 'record' | 'shared';
   readonly category: Category;
   readonly provider: string;
   readonly verdict: Verdict;
@@ -135,9 +129,6 @@ export interface Account {
   readonly factors: readonly Factor[];
   /** The windows of the reading that are no factor (a week per model limits only its model). */
   readonly uncounted: readonly QuotaWindow[];
-  /** The second agent program's own login (source `program`) as the page shows it (`programRow`), null for every
-   *  other subscription. */
-  readonly program: ProgramLogin | null;
 }
 
 /** Why a subscription is not counted in the headline of its category. */
@@ -319,8 +310,7 @@ export const leadRange = (range: HistoryRange): HistoryRange => ({ ...range, sec
  *  with its lead step (`leadRange`) and the chart's preview as long as the range (`ahead`). An earlier hub sends the course in
  *  pages (SUB-COURSE-PAGED): the pages are read one after the other with the cursor of the one before, each answer handed to
  *  `onPage` while more follow (its course that of the pages so far, `courseIncomplete`), and the answer of the last
- *  page returned; `live` false stops after the page in flight (the read was replaced). `addressed` false: no address of
- *  the second program's own login is read and opened (the overview `/subscriptions`, which names no subscription). */
+ *  page returned; `live` false stops after the page in flight (the read was replaced). */
 export async function loadSummary(
   context: RequestsContext,
   range: HistoryRange | null,
@@ -328,49 +318,18 @@ export async function loadSummary(
   only: VariantName | null = null,
   onPage: (partial: Summary) => void = () => undefined,
   live: () => boolean = () => true,
-  addressed = true,
 ): Promise<Summary> {
   const window = range === null ? null : historyWindow(leadRange(range), now);
-  // the address of the second program's own login, opened once for every page of this read
-  let opened: Promise<Awaited<ReturnType<typeof ownProgramAddress>>> | null = null;
-  const address = () => (opened ??= ownProgramAddress(context));
   let cursor: string | null = null;
   for (;;) {
     const target = summaryTarget(window, range === null ? null : range.seconds, only, cursor);
-    const found = parseSummary(await ordered(context, target, live));
+    const found = parseSummary(await ownFigures(context, target, live));
     // the variant asked for must be there (the other one is null only when one was asked for)
     if (only !== null ? found[only] === null : found.general === null || found.fable === null) return unavailable();
-    const shown = addressed ? await withProgramAddress(found, address) : found;
-    if (!courseIncomplete(shown) || !live()) return shown;
-    onPage(shown);
-    cursor = shown.coursePage!.next;
+    if (!courseIncomplete(found) || !live()) return found;
+    onPage(found);
+    cursor = found.coursePage!.next;
   }
-}
-
-/** `summary` with the address of the owner's own login of the second program, opened from its record at this read
- *  (`ownProgramAddress` through `address`, one more read only when the summary names that login; nothing is kept for a
- *  later read). */
-async function withProgramAddress(
-  summary: Summary,
-  address: () => ReturnType<typeof ownProgramAddress>,
-): Promise<Summary> {
-  const named = [summary.general, summary.fable].some(
-    (item) => item?.accounts.some((account) => account.program !== null) === true,
-  );
-  if (!named) return summary;
-  const opened = await address();
-  const variant = (item: Variant | null): Variant | null =>
-    item === null
-      ? null
-      : {
-          ...item,
-          accounts: item.accounts.map((account) =>
-            account.program === null
-              ? account
-              : { ...account, program: { ...account.program, address: programAddress(opened, account.program.key) } },
-          ),
-        };
-  return { ...summary, general: variant(summary.general), fable: variant(summary.fable) };
 }
 
 // --- the answer ---
@@ -435,18 +394,10 @@ function figure(value: unknown): Figure | null | undefined {
 const VERDICTS: readonly string[] = ['verified', 'unverifiable'];
 const STATES: readonly (string | null)[] = ['usable', 'exhausted', null];
 
-const SOURCES: readonly Account['source'][] = ['record', 'shared', 'program'];
+const SOURCES: readonly Account['source'][] = ['record', 'shared'];
 
-/** The `program` of the second agent program's own login: its need (null: nothing), undefined when it is
- *  malformed (no object, or a need that is neither null nor one the hub names). */
-function programNeed(value: unknown): Need | null | undefined {
-  if (!isRecord(value) || !('need' in value)) return undefined;
-  if (value.need === null) return null;
-  return need(value.need) ?? undefined;
-}
-
-/** One subscription, null when it is malformed (the second program's login needs its `program`, no other
- *  one has it) or of a source this page does not show (an older hub's token file, `operator`). */
+/** One subscription, null when it is malformed or of a source this page does not show (an older hub's token file,
+ *  `operator`). */
 export function parseAccount(value: unknown): Account | null {
   if (!isRecord(value) || typeof value.key !== 'string' || value.key === '') return null;
   const { source, category, provider, verdict } = value;
@@ -458,19 +409,6 @@ export function parseAccount(value: unknown): Account | null {
   const found = figure(value.figure);
   if (!measuredOk || !releaseOk || found === undefined) return null;
   if (!Array.isArray(value.factors) || !Array.isArray(value.uncounted)) return null;
-  const wanted = source === 'program' ? programNeed(value.program) : null;
-  if (wanted === undefined || (source !== 'program' && value.program !== undefined)) return null;
-  const program =
-    source === 'program'
-      ? {
-          key: value.key,
-          provider,
-          measuredAt,
-          unreadable: value.unreadable,
-          need: wanted,
-          verified: verdict === 'verified',
-        }
-      : null;
   return {
     key: value.key,
     source: source as Account['source'],
@@ -484,7 +422,6 @@ export function parseAccount(value: unknown): Account | null {
     figure: found,
     factors: orderedWindows(each(value.factors, factor)),
     uncounted: orderedWindows(each(value.uncounted, quotaWindow)),
-    program,
   };
 }
 
@@ -702,26 +639,16 @@ export interface Entry {
   readonly account: Account;
 }
 
-/** The subscriptions of `variant` joined with the rows of the page by key, in the hub's order: the second agent
- *  program's own login is shown from its `program` (`programRow`); a record the browser has not listed (yet) is left
- *  out until the next read. */
+/** The subscriptions of `variant` joined with the rows of the page by key, in the hub's order: a record the browser has
+ *  not listed (yet) is left out until the next read. */
 export function entries(rows: readonly SubscriptionRow[], variant: Variant): Map<string, Entry> {
   const byKey = new Map(rows.map((row) => [row.key, row]));
   return new Map(
     variant.accounts.flatMap((account): [string, Entry][] => {
-      const row = account.program !== null ? programRow(account.program) : byKey.get(account.key);
+      const row = byKey.get(account.key);
       return row === undefined ? [] : [[account.key, { row, account }]];
     }),
   );
-}
-
-/** The own records and the second agent program's own login of the summary (with the switch "Fable" off: it is the same
- *  in both variants): every subscription that may need its owner ("Needs your decision" of the home page). */
-export function withProgram(rows: readonly SubscriptionRow[], summary: Summary | null): SubscriptionRow[] {
-  const named = (summary?.general?.accounts ?? []).flatMap((account) =>
-    account.program === null ? [] : [programRow(account.program)],
-  );
-  return [...rows, ...named];
 }
 
 /** The orders of "Sort by" (2026-12-04): `name` alphabetical (the own subscription first, then by name, then by key:
