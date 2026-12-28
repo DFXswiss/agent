@@ -6,6 +6,9 @@ Amended on 2026-12-25 by two decisions of the owner: the platform's runner devic
 Amended on 2026-12-26: a person approves with a passkey they already sign in with; creating an approval key is possible and never needed (sections 2, 4 and D-3).
 Amended on 2026-12-28: a release pull request no task touched is released the same way (section 15).
 Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): a person gives a release as GitHub lets them, also with open conditions, without a release grant or after a merge on GitHub (section 16, which amends sections 1, 4, 5, 7, 8 and 12).
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28; the level of the target is open for the owner's confirmation): the release grant names person, repository and base without the workgroup.
+The deploy target belongs to the repository at the level of the organization, so a member of a workgroup can no longer add a target of their own.
+The approval and its keys stay as they are.
 Amends, for exactly the release pull request `staging` -> `main` of DFXswiss/agent, three rules.
 The rule of `CONTRIBUTING.md` that only a person merges into `main` ("Three environments" and "Release flow").
 [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md): "a release only a person merges".

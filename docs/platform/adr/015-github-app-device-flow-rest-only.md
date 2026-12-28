@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-11-21)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the device flow and every GitHub REST call run in the central executor for sessions on platform devices; devices of an organization keep this decision until D-538-1 (§6).
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): the released repositories are those an admin assigned to the workgroup; the hub decides on them, and an empty list means nothing.
 
 - [KONZEPT](../KONZEPT.md): §9
 - Deviates from DESIGN.md: yes (§19.1, github-accounts)

@@ -7,6 +7,8 @@ collections sealed under the user's credential key `CK`), decision 2 and its rej
 work VMs" amended by ADR-904 decision 3 (masked environment and per-item plain values in a work VM, per item, off by
 default, at most one task and 8 hours, audited, only in workgroups without another writer).
 Target of [ADR-538](538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62), 2026-12-03): for sessions on runner devices of the platform, "the execution device" that puts a secret in place and runs the tools that use an item (decision 2, Consequences) is the central executor, never a runner device (§4); devices of an organization are part of open decision D-538-1 (§6).
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28, not built yet): from its package RA-05 on, `web.request` with an item is refused to the hosts of GitHub, also where the item's `url` names one, because such a request would pass no decision about the repository.
+The use of an item in a work VM stays as it is.
 
 - [KONZEPT](../KONZEPT.md): [E-38](../KONZEPT.md#e-38), [E-37](../KONZEPT.md#e-37), [E-33](../KONZEPT.md#e-33), [E-32](../KONZEPT.md#e-32)
 - Deviates from DESIGN.md: no
