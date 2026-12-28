@@ -39,8 +39,8 @@ TEXTS = {
 
 ANYWHERE = {
     "busy": (
-        "each device of the workgroup that holds its disk now is offline, on an old runner, unpaid, without a fresh"
-        " load score, failing its starts or held back by its open grants, its CPU or its memory"
+        "each device of the workgroup that may take it and holds its disk now is offline, on an old runner, unpaid,"
+        " without a fresh load score, failing its starts or held back by its open grants, its CPU or its memory"
     ),
     "disk": "no device of the workgroup that may take it has reported room for its disk now",
     "refused": "only a device that refused it or lost its VM a short while ago could take it",

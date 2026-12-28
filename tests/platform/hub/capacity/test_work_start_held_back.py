@@ -189,8 +189,8 @@ def test_a_placed_start_names_the_reason_of_every_device_and_no_figure_it_did_no
 PLACED_WHY = {
     "turn": "an older start of this device goes first",
     "busy": (
-        "each device of the workgroup that holds its disk now is offline, on an old runner, unpaid, without a fresh"
-        " load score, failing its starts or held back by its open grants, its CPU or its memory"
+        "each device of the workgroup that may take it and holds its disk now is offline, on an old runner, unpaid,"
+        " without a fresh load score, failing its starts or held back by its open grants, its CPU or its memory"
     ),
     "disk": "no device of the workgroup that may take it has reported room for its disk now",
     "refused": "only a device that refused it or lost its VM a short while ago could take it",
