@@ -370,7 +370,7 @@ def test_a_program_no_device_can_run_for_the_hosted_orchestrator_yields_to_the_o
     a token file of a platform device serves no session (ADR-538)."""
     free = _subscription(keys, second, 0)
     other = _subscription(keys, not second, 60)
-    login = free if second else other
+    login, first = (free, other) if second else (other, free)
     _obeying(keys, AGENT_CODEX)
     assert _hosted(keys) == CHOSEN[False]
     keys.execute("UPDATE hub.credential SET is_primary = false WHERE id = %s", login)
@@ -379,7 +379,7 @@ def test_a_program_no_device_can_run_for_the_hosted_orchestrator_yields_to_the_o
     _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS, PROGRAM_RECORDS)
     assert _hosted(keys) == CHOSEN[second]
     _obeying(keys, AGENT_CODEX)
-    keys.execute("DELETE FROM hub.subscription_use")
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", first)
     assert _hosted(keys) == CHOSEN[True]
     keys.bill.platform(keys.device)
     _grant_operator_subscriptions(keys)
