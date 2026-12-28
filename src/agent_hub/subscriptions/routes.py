@@ -1539,6 +1539,7 @@ class TransferItemBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     record: dict[str, Any] | None = None
     expected_version: Version | None = None
+    expected_sig: Signature | None = None
     failed: Annotated[str, Field(pattern="^[a-z0-9_]{1,64}$")] | None = None
     address: OwnerAddressBody | None = None
     """The account's address sealed for the new owner, always with a record (ADR-1892 section 6e)."""
@@ -1687,6 +1688,7 @@ async def put_subscription_transfer_item(
             record_id=record_id,
             record=dict(body.record or {}),
             expected_version=int(body.expected_version or 0),
+            expected_sig=sig_bytes(body.expected_sig),
             author=user_author(connection, principal),
             now=now,
             root_key=context.config.platform_root_key,

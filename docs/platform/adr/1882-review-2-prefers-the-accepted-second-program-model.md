@@ -1224,16 +1224,17 @@ No contract, table or feature token changes.
 The review of #3783 found that a record deleted and created again under its ID has the version of the former one, so a write compared by the version alone could store a login over it.
 It also found that a login was taken back although the record it was compared with had changed meanwhile, and that a login without its ID could go to an older runner although the primary record held a mailbox the client did not know of.
 
-1. **Every write names the signature of the record it read** (`expected_sig`): the logins, renewals and re-seals of a runner, and the changes of the agent tool and of the web, for a primary record as for every other one.
+1. **Every write names the signature of the record it read** (`expected_sig`): the logins, renewals and re-seals of a runner, and the changes, uploads and moves of the agent tool and of the web, for a primary record as for every other one.
    The hub compares it with the version, under the lock of the owner's records.
    A signature named where no record is stored is `version_conflict` as well.
 2. **A login is taken back only while both records are the compared ones.**
    The write and the removal name the other record too (`compared`), and the hub compares both under the same lock.
    After `version_conflict` the client compares again, as before three times at most.
 3. **Of two logins written in the same millisecond the one with the smaller ID is the earlier one**, in the agent tool and in the web alike, so two clients never take back both.
-4. **A login of the second program that can replace a stored record goes only to a device of `program_parallel`.**
-   That is every login by the ID of a stored record and every login without an ID, whatever the client read of the record: another client can store a mailbox after that read, and an older runner stores its login without it.
-   A further record with a new ID replaces nothing and goes to every device that keeps the records of the program by their ID (`model.program_records`).
+4. **A login that can replace a stored record goes only to a device that takes the options** (`program_parallel`, and `subscription_parallel` for the first program).
+   That is every login by the ID of a stored record, for both programs, and every login of the second program without an ID, whatever the client read of the record: another client can store a mailbox after that read, and an older runner stores its login without it.
+   A new ID replaces nothing, and its login goes to every device as before.
+   The first program's login without an ID stays as it is: its record holds a setup token and no mailbox.
    This replaces the exception of "The plain login" for a primary record without a name, a note and a mailbox.
 5. **An older hub** refuses a field it does not know and changes nothing.
    The caller then writes again without it, held by the version alone as before.

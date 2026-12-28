@@ -648,7 +648,7 @@ class Compared:
     sig: bytes
 
 
-def _another(expected_sig: bytes | None, stored: bytes | None) -> bool:
+def another(expected_sig: bytes | None, stored: bytes | None) -> bool:
     """The caller opened another record than the stored one (its signature, None without a record): also the same
     version of one deleted and created again, and one that is gone."""
     return expected_sig is not None and stored != expected_sig
@@ -702,7 +702,7 @@ def put_record(
         unchanged()
         return Change(version=stored.version, devices=(), stored=False)
     current = 0 if stored is None else stored.version
-    if expected_version != current or _another(expected_sig, None if stored is None else stored.sig):
+    if expected_version != current or another(expected_sig, None if stored is None else stored.sig):
         raise HubError("version_conflict", detail={"expected": current})
     user = Owner(owner, owner_kind)
     address = given.checked(kind, header["epoch"], new=stored is None)
@@ -972,7 +972,7 @@ def put_identity(
     if row is None and not create:
         raise HubError("forbidden")
     current = 0 if row is None else row[2]
-    if expected_version != current or _another(expected_sig, None if row is None else bytes(row[5])):
+    if expected_version != current or another(expected_sig, None if row is None else bytes(row[5])):
         raise HubError("version_conflict", detail={"expected": current})
     _check_compared(connection, owner, compared)
     address = given.checked(kind, header["epoch"], new=row is None)
