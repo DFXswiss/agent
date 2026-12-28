@@ -96,6 +96,9 @@ export interface UseStart {
   readonly doubt: Doubt;
   /** How many own saves of the use may have changed it by then. */
   readonly round: number;
+  /** Whether a save that ended may have changed the use since the record on the screen was read, asked now: what that
+   *  record says of it may be over. */
+  readonly outdated: () => boolean;
 }
 
 /** The own saves of the use, by the choices each may change; another object after every change (`useSaves`). */
@@ -168,7 +171,12 @@ class Known<T> {
 
   /** Whether the last write of it got no answer and `item` does not say either what became of it. */
   private unclear(item: Subscription): boolean {
-    return this.ended !== 0 && this.stored?.at !== this.ended && !proves(item, this.ended);
+    return this.stored?.at !== this.ended && this.outdated(item);
+  }
+
+  /** Whether a write that may have changed it ended, answered or not, and `item` was not read after it. */
+  outdated(item: Subscription): boolean {
+    return this.ended !== 0 && !proves(item, this.ended);
   }
 
   /** Whether the hub surely holds `now`, and nothing sent is still to change it. */
@@ -538,13 +546,13 @@ export class Writes {
 
   /** What the form "Use" starts from, `read` being the use the record was last read with. */
   useNow(item: Subscription, read: SubscriptionUse): UseStart {
-    const start = this.useStart(this.use.now(item, read));
+    const start = { ...this.useStart(this.use.now(item, read)), outdated: () => this.use.outdated(item) };
     return this.use.sure(item) ? start : { ...start, doubt: this.useDoubt };
   }
 
   /** What it starts from once a write found the hub to hold `use`. */
   useStart(use: SubscriptionUse): UseStart {
-    return { use, doubt: NO_DOUBT, round: this.saves.moved.length };
+    return { use, doubt: NO_DOUBT, round: this.saves.moved.length, outdated: () => false };
   }
 
   /** Whether nobody knows if the hub stored the use of the write that failed with `error`. */

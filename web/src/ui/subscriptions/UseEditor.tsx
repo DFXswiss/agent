@@ -124,12 +124,12 @@ function InDoubt({ doubt: { pool, orgs } }: { readonly doubt: Doubt }) {
 
 export function UseEditor({
   id,
-  from: { use, doubt: open, round: opened },
+  from: { use, doubt: open, round: opened, outdated },
   own = false,
   writes,
 }: {
   readonly id: string;
-  /** The subscription serves its owner's own sessions: nobody chose its use yet. */
+  /** The record on the screen says that the subscription serves its owner's own sessions: nobody chose its use yet. */
   readonly own?: boolean;
   /** The use the form opens with, and what of it is in doubt; a later one changes no choice the person sees or made. */
   readonly from: UseStart;
@@ -152,7 +152,8 @@ export function UseEditor({
   // the save this form sent, while it runs: it leaves nothing in doubt before it ended
   const [sending, setSending] = useState<Doubt | null>(null);
   // with them what the other saves of the subscription do, also while this form is open; the choices stay as they are
-  const doubt = joined(left, sinceRound(useSyncExternalStore(writes.subscribe, writes.useSaves), round, sending));
+  const saves = useSyncExternalStore(writes.subscribe, writes.useSaves);
+  const doubt = joined(left, sinceRound(saves, round, sending));
   // the choices the person toggled in this form, also back again, and never what "Only measure" stands for: of the ones
   // in doubt only these are written
   const [touched, setTouched] = useState(NO_DOUBT);
@@ -164,6 +165,9 @@ export function UseEditor({
   const [shared, setShared] = useState(use.pool || use.orgs.length > 0);
   // whether the person still has to choose: the form opened with a subscription of the own sessions
   const [unchosen, setUnchosen] = useState(own && !shared);
+  // whether the own sessions surely use it now: any save of another form may have ended that, also "Only measure", which
+  // leaves no choice in doubt
+  const serving = own && saves.running.length === 0 && !outdated();
   const choose = (forOthers: boolean) => {
     setUnchosen(false);
     setShared(forOthers);
@@ -240,7 +244,7 @@ export function UseEditor({
     // no choice changes while it is written
     <fieldset className="flex flex-col gap-1" disabled={state.kind === 'saving'} data-testid="subuse">
       <legend>{t('subscription-login.use.label')}</legend>
-      {unchosen && (
+      {unchosen && serving && (
         <p className="text-sm text-gray-700" data-testid="subuse.own">
           {t('subscription-login.use.own')}
         </p>

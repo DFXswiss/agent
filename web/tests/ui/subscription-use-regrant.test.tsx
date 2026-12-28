@@ -6,7 +6,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError, type RequestOptions } from '../../src/core/net/signedFetch';
 import { setProfile } from '../../src/core/store/slices/me';
 import { SubscriptionManager } from '../../src/ui/subscriptions/SubscriptionManager';
-import { fill, manageDevices, type ManageWorld, manageWorld, programBody, SEAT } from '../core/credentials/manage-hub';
+import {
+  fill,
+  manageDevices,
+  type ManageWorld,
+  manageWorld,
+  MINE,
+  programBody,
+  SEAT,
+} from '../core/credentials/manage-hub';
 import { body } from '../core/credentials/sub-hub';
 import { mount } from './chat-world';
 
@@ -37,8 +45,13 @@ const FURTHER = [
   { provider: 'openai', id: SECOND, login: programBody, program: true },
 ] as const;
 type One = (typeof FURTHER)[number];
-const store = (w: ManageWorld, { id, login, program }: One, use: Use) =>
-  w.put(id, login({ name: 'Shared', email: 'shared@example.com', use }), { own: true, program });
+/** Stores the subscription with `use`; null: nobody chose its use yet, so it serves the person's own sessions. */
+const store = (w: ManageWorld, { id, login, program }: One, use: Use | null) =>
+  w.put(id, login({ name: 'Shared', email: 'shared@example.com', ...(use !== null && { use }) }), {
+    own: true,
+    program,
+    primary: use === null,
+  });
 
 /** `answer lost`: the hub stores the change, its answer does not arrive. `never sent`: the read before the write fails,
  *  and another window makes the same change. */
@@ -64,11 +77,14 @@ type Change = keyof typeof CHANGES;
 const settle = () => flush(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
 
 /** The page with the subscription `one` used as `before` says; `cards`: how often the page shows it. */
-async function scene(one: One, before: (A: string) => Use, cards = 1) {
+async function scene(one: One, before: (A: string) => Use | null, cards = 1) {
   const w = await manageWorld();
   await fill(w);
   const A = w.t.org;
-  await store(w, one, before(A));
+  const use = before(A);
+  // a person has one subscription of the own sessions per provider
+  if (use === null) w.hub.rows.delete(MINE);
+  await store(w, one, use);
   manageDevices(w);
   const pages = Array.from({ length: cards }, (_, key) => <SubscriptionManager key={key} />);
   const { router } = mount(w.t, [{ path: MANAGE, element: <>{pages}</> }], MANAGE);
@@ -84,6 +100,8 @@ async function scene(one: One, before: (A: string) => Use, cards = 1) {
     list: 'arrives' as 'arrives' | 'fails' | 'waits',
     arrived: new Promise<void>((resolve) => (arrive = resolve)),
     puts: [] as unknown[],
+    /** How the record is read once a write reached the hub: it cannot be read, or does not open (null: as it is). */
+    record: null as 'unchecked' | 'unverifiable' | null,
   };
   w.t.client.request = async (method: string, target: string, options?: RequestOptions) => {
     if (method === 'GET' && /\/subscriptions(\?|$)/.test(target)) {
@@ -98,6 +116,10 @@ async function scene(one: One, before: (A: string) => Use, cards = 1) {
       hub.hold = null;
       await hold;
       throw new HubError('unavailable', 0);
+    }
+    if (method === 'GET' && hub.record !== null && hub.puts.length > 0) {
+      if (hub.record === 'unchecked') throw new HubError('unavailable', 503);
+      return { ...((await request(method, target, options)) as object), record: {} };
     }
     if (method !== 'PUT') return request(method, target, options);
     hub.puts.push((options?.body as { use?: unknown } | undefined)?.use);
@@ -397,6 +419,190 @@ describe('an open form when the save of another one ends', () => {
       // left alone it stays as the hub holds it
       expect(await held()).toEqual(only(use(A, !given)));
       expect(second.card.queryByTestId('subuse.doubt')).toBeNull();
+    },
+  );
+});
+
+/** What the save of another form does while a form without a chosen use is open, and what the list says after it: it
+ *  cannot be read, or is read again, so that the subscription is none of the own sessions once the hub stored a use. */
+const OTHERS = [
+  { save: 'runs', list: 'fails' },
+  { save: 'is stored', list: 'fails' },
+  { save: 'is stored', list: 'arrives' },
+  { save: 'got no answer', list: 'fails' },
+  { save: 'got no answer', list: 'arrives' },
+  { save: 'ended unsent', list: 'fails' },
+  { save: 'ended unsent', list: 'arrives' },
+] as const;
+type Other = (typeof OTHERS)[number];
+const UNCHOSEN = CHOICES.flatMap((row) => OTHERS.map((other) => ({ ...row, ...other })));
+const NOTHING: Use = { pool: false, orgs: [] };
+
+describe('the form of a subscription without a chosen use while another form saves', () => {
+  /** Two open forms; the first one releases the choice, or with `measure` saves "Only measure". */
+  const beside = async (one: One, { save, list }: Other, name: ((A: string) => string) | 'measure') => {
+    role.operator = true;
+    const s = await scene(one, () => null, 2);
+    const [first, second] = [s.formOf(0), s.formOf(1)];
+    second.open();
+    expect(second.card.getByTestId('subuse.own')).toBeVisible();
+    first.open();
+    fireEvent.click(first.card.getByTestId(name === 'measure' ? 'subuse.measure' : 'subuse.shared'));
+    if (name !== 'measure') first.toggle(name(s.A));
+    let end: () => void = () => undefined;
+    if (save === 'runs') s.hub.hold = new Promise<void>((resolve) => (end = resolve));
+    if (save === 'got no answer') s.hub.next = 'answer lost';
+    if (save === 'ended unsent') s.hub.next = 'never sent';
+    s.hub.list = list;
+    first.send();
+    if (save === 'runs') await waitFor(() => expect(s.hub.puts).toHaveLength(1));
+    else await first.card.findByTestId(save === 'is stored' ? 'subuse.saved' : 'subuse.failed');
+    await settle();
+    const kind = second.card.getByTestId('subcard.use-kind');
+    const known = list === 'arrives' && save !== 'ended unsent';
+    if (known) expect(kind).not.toHaveAttribute('data-use', 'own');
+    else expect(kind).toHaveAttribute('data-use', 'own');
+    /** Saves the second form; a save that runs ends first. */
+    const saved = async () => {
+      second.send();
+      end();
+      await second.card.findByTestId('subuse.saved');
+    };
+    const pick = (what: 'measure' | 'shared') => fireEvent.click(second.card.getByTestId(`subuse.${what}`));
+    return { ...s, first, second, saved, pick, end };
+  };
+  const unchosen = ({ card }: Awaited<ReturnType<typeof beside>>['second']) => {
+    expect(card.getByTestId('subuse.measure')).not.toBeChecked();
+    expect(card.getByTestId('subuse.shared')).not.toBeChecked();
+    expect(card.getByTestId('subuse.save')).toBeDisabled();
+  };
+
+  it.each(UNCHOSEN)(
+    'stays unchosen, and "For sessions of…" alone changes nothing ($provider, $kind, the other $save, the list $list)',
+    async ({ name, use, save, list, ...one }) => {
+      const { A, second, saved, pick, held } = await beside(one as unknown as One, { save, list } as Other, name);
+      unchosen(second);
+      const unsent = save === 'ended unsent';
+      expect(second.card.queryByTestId('subuse.doubt') === null).toBe(unsent);
+      // the own sessions use it now: only while no other save may have ended that
+      expect(second.card.queryByTestId('subuse.own') !== null).toBe(unsent);
+      pick('shared');
+      expect(second.box(name(A))).not.toBeChecked();
+      await saved();
+      expect(await held()).toEqual(unsent ? NOTHING : only(use(A, true)));
+    },
+  );
+
+  it.each(UNCHOSEN)(
+    'writes a toggled choice as it is shown ($provider, $kind, the other $save, the list $list)',
+    async ({ name, use, save, list, ...one }) => {
+      const { A, second, saved, pick, held } = await beside(one as unknown as One, { save, list } as Other, name);
+      pick('shared');
+      second.toggle(name(A), name(A));
+      expect(second.box(name(A))).not.toBeChecked();
+      await saved();
+      expect(await held()).toEqual(NOTHING);
+      pick('shared');
+      second.toggle(name(A));
+      expect(second.box(name(A))).toBeChecked();
+      await second.saved();
+      expect(await held()).toEqual(only(use(A, true)));
+    },
+  );
+
+  it.each(UNCHOSEN)(
+    'withdraws with "Only measure" what it names ($provider, $kind, the other $save, the list $list)',
+    async ({ name, save, list, ...one }) => {
+      const { saved, pick, held } = await beside(one as unknown as One, { save, list } as Other, name);
+      pick('measure');
+      await saved();
+      expect(await held()).toEqual(NOTHING);
+    },
+  );
+
+  // the save that runs meets the other device's record first and is written onto it
+  it.each(CHOICES)(
+    'refuses "Only measure" for a release another device made while the other save ran ($provider, $kind)',
+    async ({ name, use, ...one }) => {
+      const row = one as unknown as One;
+      const { w, A, hub, first, second, pick, end, held } = await beside(row, { save: 'runs', list: 'fails' }, name);
+      await store(w, row, use(A, false));
+      pick('measure');
+      second.send();
+      end();
+      expect(await second.card.findByTestId('subuse.failed')).toHaveAttribute('data-code', 'use_changed');
+      expect(first.card.getByTestId('subuse.saved')).toBeVisible();
+      // the first save alone was sent, refused once for the version and then stored beside the other release
+      expect(hub.puts).toEqual([only(use(A, true)), use(A, true)]);
+      expect(await held()).toEqual(use(A, true));
+      // the form shows what the hub holds
+      expect(second.box(name(A))).toBeChecked();
+      expect(second.box(B)).toBeChecked();
+    },
+  );
+
+  it.each(UNCHOSEN.filter(({ save }) => save !== 'runs'))(
+    'refuses "Only measure" for a release of another device ($provider, $kind, the other $save, the list $list)',
+    async ({ name, use, save, list, ...one }) => {
+      const row = one as unknown as One;
+      const { w, A, hub, second, pick } = await beside(row, { save, list } as Other, name);
+      await store(w, row, use(A, true));
+      const sent = hub.puts.length;
+      pick('measure');
+      second.send();
+      expect(await second.card.findByTestId('subuse.failed')).toHaveAttribute('data-code', 'use_changed');
+      expect(hub.puts).toHaveLength(sent);
+      expect((await w.opened(row.id)).use).toEqual(use(A, true));
+      // the form shows what the hub holds
+      expect(second.box(name(A))).toBeChecked();
+      expect(second.box(B)).toBeChecked();
+    },
+  );
+
+  it.each(
+    FURTHER.flatMap((one) =>
+      (['runs', 'is stored', 'got no answer', 'ended unsent'] as const).map((save) => ({ ...one, save })),
+    ),
+  )('says "own sessions" no longer once "Only measure" may be stored ($provider, the other $save)', async (row) => {
+    const { save, ...one } = row;
+    const { second } = await beside(one as One, { save, list: 'fails' }, 'measure');
+    const said = save === 'ended unsent';
+    unchosen(second);
+    expect(second.card.queryByTestId('subuse.own') !== null).toBe(said);
+    // the same in a form that opens only now, below the list read before that save
+    second.close();
+    second.open();
+    unchosen(second);
+    expect(second.card.queryByTestId('subuse.own') !== null).toBe(said);
+  });
+});
+
+describe('the form of the first subscription once its use was saved', () => {
+  it.each(FURTHER.flatMap((one) => (['unchecked', 'unverifiable'] as const).map((record) => ({ ...one, record }))))(
+    'stays open while the record read again is $record ($provider)',
+    async ({ record, ...one }) => {
+      const s = await scene(one as One, () => null);
+      const { A, hub, card, box } = s;
+      hub.record = record;
+      s.open();
+      fireEvent.click(card.getByTestId('subuse.shared'));
+      s.toggle(A);
+      s.send();
+      await waitFor(() =>
+        expect(screen.getByTestId(`subcard.${one.id}`).querySelector('[data-testid="subcard.status"]')).toHaveAttribute(
+          'data-status',
+          record,
+        ),
+      );
+      await settle();
+      expect(card.getByTestId('subuse.saved')).toBeVisible();
+      expect(box(A)).toBeChecked();
+      expect(await s.held()).toEqual({ pool: false, orgs: [A] });
+      // and it can be saved again once the record is there
+      hub.record = null;
+      s.toggle(A);
+      s.send();
+      await waitFor(async () => expect(await s.held()).toEqual(NOTHING));
     },
   );
 });
