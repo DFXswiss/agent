@@ -688,7 +688,7 @@ This addendum follows an order of the orchestrator in the task of DFXswiss/agent
 ## Addendum 2026-12-27: The default is a setting
 
 The owner's order of 2026-12-27: `coordinator` is no default of a new task until the mode is proven, and such a choice is a setting, not code.
-It takes back the order of 2026-12-21 in the addendum "The chosen default" and amends its first five points and its last two; what that addendum says about sending, refusing and existing tasks stays.
+It takes back the order of 2026-12-21 in the addendum "The chosen default" and amends its first four points and its last two; what that addendum says about sending, refusing and existing tasks stays.
 
 - **The setting.**
   `default_modes` of the organization's setting of task handling ([ADR-1012](1012-task-handling-to-do-session-or-orchestrator.md) section 4) names the working modes the clients preselect for a new task.

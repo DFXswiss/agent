@@ -12,8 +12,8 @@ before any request to a route of the feature, and `task show`, `task list` and `
   which these two never do) and of `task capture` (only `todo`): the value is checked here first (`invalid_argument`
   `handling_invalid`), then the switch, before anything is written (`chosen`). `task create` sends it as `handling` of
   `POST /v1/tasks`; `task capture` sends `todo` the same way; `task start` changes it with
-  `PUT /v1/tasks/{task}/handling` before the model and the first prompt. Without the option nothing is sent and
-  nothing is read: the hub gives a new task the organization's preselected handling (`session` for `todo`) with its
+  `PUT /v1/tasks/{task}/handling` before the model and the first prompt. Without the option no handling is sent
+  and none is read: the hub gives a new task the organization's preselected handling (`session` for `todo`) with its
   role model, stores a captured task as `todo` and starts a to-do at its first prompt as `session` with its role
   model; a handling chosen before a start stays. A refusal of the hub at `/handling` is `handling_invalid` as well
   (`refusal`).
