@@ -1,20 +1,23 @@
 // Home of an organization (06-web.md sections 4.0 and 4.1, route `/o/:org`, right `org:member`), a calm landing page
-// (rule E-70, ADR-796) in the form of the prototype's Home (DFX Work):
+// (rule E-70, ADR-796) in the form of the prototype's Home (DFX Work). It is an overview only (ADR-3861): counts, tiles
+// and charts, each count the link to the page that lists what it counts, and no single entry of any list:
 //
 // - The head "Home" with "Capture task" (the capture form of the Tasks page) and "New task with agent", the one control
-//   of the composer (section 4.1): right below the head, open while the organization has no task yet, and for a person
+//   of the composer.
+// - The filter line (`PeriodFilter.tsx`): the one period of every chart of the page, in the address (`?range=`). The
+//   workgroup selector is no filter of the page - it chooses where a new task goes - and stays in the composer.
+// - The first tile (`DeployApprovals.tsx`, ADR-849 section 7): how many open deploy requests wait for the reader's
+//   approval, always there, also with 0.
+// - The composer (section 4.1), open while the organization has no task yet, and for a person
 //   who used it meanwhile it stays open when the first task appears, until they close it (`?new=1` / `?new=0`). The
 //   context line holds the organization, the workgroup selector (only workgroups with `wg:write`), "Suggestions" and
 //   "Optimize processes" (ADR-097 section 6); a user without write access anywhere sees a short note instead.
-// - The organization card (`OrgCard.tsx`): the five task states as its tiles, the page's one summary (C14: five
-//   figures), each tile the switch of its list in the card.
-// - The reader's open steps (`OpenSteps.tsx`, ADR-2911): what only they can do, across every organization, the most
-//   urgent and longest waiting first, shown only while there is one.
+// - The organization card (`OrgCard.tsx`): the five task states as its tiles, each the link to the tasks of that state
+//   (with the first tile the page's summary, C14: six figures).
+// - The reader's own numbers (`HomeCards.tsx`): the open steps only they can do (ADR-2911), "Waiting for you" and "My
+//   open tasks".
 // - "Model availability" (`ModelAvailability.tsx`): the compact workspace figure and the two charts of "My
 //   subscriptions" one below the other, a card of its own.
-// - The open deploy requests that wait for the reader's approval (`DeployApprovals.tsx`, ADR-849 section 7), shown only
-//   while there is one; the sub-page of "Needs a decision" leads to their list.
-// - "Waiting for you" and "My tasks" (`HomeCards.tsx`).
 // - One quiet line: "Situations", the way to the hub's situations of the open tasks (HOT-53) at their one place, the
 //   sub-page `/o/:org/situation?show=…` (`HomeSituationScreen` below: their tiles, what each means and its list), and,
 //   while the hub has milestones on and one is open, the line of the milestones (`MilestoneLine`, ADR-1049 section 9).
@@ -46,14 +49,15 @@ import { workgroupLabel } from '../tasks/FirstTask';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import '../../../core/i18n/lazy/mainagent';
 import { AttentionGroup } from './AttentionGroup';
-import { DeployApprovalList, DeployApprovalsLink } from './DeployApprovals';
+import { DeployApprovalsLink, DeployTile } from './DeployApprovals';
 import { MilestoneLine } from './MilestoneLine';
 import { Overview, tileHint, tileScope, useAcross } from './Overview';
 import { useSummary } from '../../subscriptions/useSubscriptions';
 import { ModelAvailability, useAvailabilityRead } from './ModelAvailability';
 import { PAGE, PageHead } from '../../calm/Page';
-import { OpenStepList, OpenStepsPage, STEPS_SHOW } from './OpenSteps';
+import { OpenStepsPage, STEPS_SHOW } from './OpenSteps';
 import { OrgCard } from './OrgCard';
+import { PeriodFilter, usePeriod } from './PeriodFilter';
 import { HEAD_BUTTON, HEAD_PRIMARY, HomeCards } from './HomeCards';
 import { useQueryParam } from '../../calm/useQuery';
 import '../../../core/i18n/lazy/tickets';
@@ -116,9 +120,9 @@ export function HomeScreen() {
     const next = !composeOpen;
     setNewParam(next === autoOpen ? null : next ? '1' : '0');
   };
-  const now = useNow(true, 30_000);
+  const [period, setPeriod] = usePeriod();
   // the reads of the card "Model availability" (the prototype's Home always shows it)
-  const availability = useAvailabilityRead();
+  const availability = useAvailabilityRead(period);
   const [chosen, setChosen] = useState<string | null>(null);
   const [chips, setChips] = useState(false);
   // the route keeps this page when another org is opened (`/o/A` -> `/o/B`): what the person did with the composer of
@@ -233,8 +237,12 @@ export function HomeScreen() {
         }
         testId="home.head"
       />
-      {/* the composer right below the head, reachable without scrolling (ADR-796 C2: with its model, device and
-          attachment controls it is a third of a screen): open while the organization has no task yet, and for a person
+      {/* the one period of every chart of the page (ADR-3861) */}
+      <PeriodFilter period={period} onPeriod={setPeriod} />
+      {/* the first tile: the deploy requests that wait for the reader's approval (ADR-849 section 7) */}
+      <DeployTile org={org} />
+      {/* the composer near the head, reachable without scrolling (ADR-796 C2: with its model, device and attachment
+          controls it is a third of a screen): open while the organization has no task yet, and for a person
           who used it meanwhile (`used`) until they close it; `?new=1` (open) and `?new=0` (closed) name it in the
           address */}
       <div id={composeId} hidden={!composeOpen} data-testid="home.new" data-open={composeOpen}>
@@ -251,15 +259,11 @@ export function HomeScreen() {
           </section>
         )}
       </div>
-      {/* the organization with the five task states as its tiles (the page's summary), the model availability, then
-          what waits for the reader and the reader's own tasks (the prototype's Home) */}
+      {/* the organization with the five task states as its tiles, then the reader's own numbers (ADR-2911 before what
+          needs nobody), then the model availability */}
       <OrgCard org={org} state={state} userId={userId} directory={directory} />
-      {/* what only the reader can do, across every organization, before everything that needs nobody (ADR-2911) */}
-      <OpenStepList org={org} />
+      <HomeCards org={org} state={state} userId={userId} />
       <ModelAvailability state={availability} />
-      {/* the open deploy requests that wait for the reader's approval, like a decision of a task (ADR-849 section 7) */}
-      <DeployApprovalList org={org} wgName={wgName} />
-      <HomeCards org={org} state={state} userId={userId} directory={directory} now={now} />
       <div className="flex min-w-0 flex-wrap items-center gap-x-6" data-testid="home.links">
         <SituationsLink org={org} />
         <MilestoneLine org={org} />

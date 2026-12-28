@@ -1,10 +1,11 @@
 // U-WEB-ui-tasks (dashboard, ADR-108 section 3): the task overview as the dashboard of every organization of
 // the user – rows of both organizations with "organization · workgroup", the organization filter, the counters per
 // status and urgency summed over the organizations (a click filters, a second click clears), the order, the counters
-// loaded again after a changed row or a reconnect, and a failed counter request. The Playwright spec runs the same
+// loaded again after a changed row or a reconnect, a failed counter request, and the tiles of the start page that lead
+// here, each to exactly the tasks of its one organization that it counts (ADR-3861). The Playwright spec runs the same
 // screen against the hub.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { createMemoryRouter, RouterProvider, useParams } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { openEvent } from '../../src/core/crypto/event';
 import { b64uDecode } from '../../src/core/encoding/b64u';
@@ -17,6 +18,9 @@ import { ensureOrg, setLog } from '../../src/core/store/slices/orgs';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { COUNTING_RETRY_MS } from '../../src/core/tasks/counts';
 import { I18nProvider } from '../../src/ui/i18n';
+import { HomeCards } from '../../src/ui/screens/home/HomeCards';
+import { OrgCard } from '../../src/ui/screens/home/OrgCard';
+import { useDirectory, useOrgView } from '../../src/ui/screens/tasks/hooks';
 import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { idOf, World } from '../core/log/world';
@@ -161,11 +165,30 @@ async function world({ named = true, betaWg = 'Ops' }: { named?: boolean; betaWg
   return { t, beta, rows };
 }
 
-function mount(t: TaskWorld) {
+/** The tiles of the start page that count tasks (ADR-3861), of the organization of the address. */
+function Tiles() {
+  const { org } = useParams() as { readonly org: string };
+  const { state, userId } = useOrgView(org);
+  const directory = useDirectory(org, state !== null);
+  if (state === null || userId === null) return null;
+  return (
+    <>
+      <OrgCard org={org} state={state} userId={userId} directory={directory} />
+      <HomeCards org={org} state={state} userId={userId} />
+    </>
+  );
+}
+
+function mount(t: TaskWorld, path = `/o/${t.org}/tasks/all?filters=1`) {
   // the full list, with "More filters" (the organization, the workgroup, the counters) opened by the address
-  const router = createMemoryRouter([{ path: '/o/:org/tasks/all', element: <OverviewScreen /> }], {
-    initialEntries: [`/o/${t.org}/tasks/all?filters=1`],
-  });
+  const router = createMemoryRouter(
+    [
+      { path: '/o/:org', element: <Tiles /> },
+      { path: '/o/:org/tasks', element: <OverviewScreen /> },
+      { path: '/o/:org/tasks/all', element: <OverviewScreen /> },
+    ],
+    { initialEntries: [path] },
+  );
   const app = appStandIn({ store: t.store, tasks: t.context });
   render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
@@ -174,6 +197,7 @@ function mount(t: TaskWorld) {
       </I18nProvider>
     </AppEnvProvider>,
   );
+  return router;
 }
 
 const titles = () => screen.queryAllByTestId('tasks.row.title').map((node) => node.textContent);
@@ -271,6 +295,83 @@ describe('task dashboard', () => {
     await waitFor(() => expect(titles()).toHaveLength(3));
     expect(screen.getByTestId('tasks.filter.org')).toHaveValue('');
   });
+
+  it.each([
+    ['home.org-card.tile.waiting', ['Fix payments']],
+    ['home.org-card.tile.working', ['Weekly report']],
+    ['home.org-card.tile.done', ['Paid invoice']],
+    ['home.card.waiting', ['Fix payments']],
+    ['home.card.mine', ['Weekly report', 'Paid invoice', 'Fix payments']],
+  ])(
+    'lists behind the tile %s of the start page exactly the tasks of its organization it counts',
+    async (id, found) => {
+      const { t, beta, rows } = await world();
+      const closed = (org: string, wg: string, task_id: string) =>
+        taskRow(t, {
+          task_id,
+          org_id: org,
+          wg_id: wg,
+          last_activity_at: at(2),
+          state: 'closed',
+          status: 'completed',
+        }) as TaskRow;
+      // the other organization has a waiting and a finished task of the reader as well: none of them may show
+      rows[t.wg]!.push(closed(t.org, t.wg, 'a3'));
+      rows[beta.defaultWg]!.push(closed(beta.org, beta.defaultWg, 'b2'));
+      for (const [org, wg, task, title] of [
+        [t.org, t.wg, 'a3', 'Paid invoice'],
+        [beta.org, beta.defaultWg, 'b2', 'Paid rent'],
+      ] as const)
+        putEvents(t.store, wg, [event(org, wg, 9, { kind: 'task.meta', task, author: t.me.id }, { title })]);
+      const STATES: Readonly<Record<string, string>> = {
+        a1: 'waiting',
+        a2: 'working',
+        a3: 'done',
+        b1: 'waiting',
+        b2: 'done',
+      };
+      /** The hub's filters of the tiles over the tasks of `wgs`. */
+      const asked = (target: string, wgs: readonly string[]) => {
+        const params = new URLSearchParams(target.split('?')[1]);
+        const state = params.has('done_today') ? 'done' : (params.get('work_state') ?? params.get('overview'));
+        return wgs.flatMap((wg) => rows[wg]!).filter((row) => state === null || STATES[row.task_id] === state);
+      };
+      const counted = (target: string, wgs: readonly string[]) => {
+        const all = wgs.flatMap((wg) => rows[wg]!);
+        const of = (state: string) => all.filter((row) => STATES[row.task_id] === state).length;
+        return {
+          ...counts(0, 0, 0),
+          by_work_state: { merge: 0, waiting: of('waiting'), working: of('working'), noagent: 0, done: of('done') },
+          done_today: of('done'),
+          total: asked(target, wgs).length,
+        };
+      };
+      const both = [t.wg, beta.defaultWg];
+      for (const wg of both)
+        t.client.on(`GET /v1/workgroups/${wg}/tasks`, (_body, target) => ({
+          tasks: asked(target, [wg]),
+          next_before: null,
+        }));
+      t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, (_body, target) => counted(target, [t.wg]));
+      t.client.on('GET /v1/me/tasks/counts', (_body, target) => counted(target, both));
+      t.client.on('GET /v1/me/open-steps', () => ({ items: [], next_before: null, total: 0 }));
+      const router = mount(t, `/o/${t.org}`);
+      const tile = await screen.findByTestId(id);
+      await waitFor(() => expect(tile).toHaveAttribute('data-count', String(found.length)));
+      fireEvent.click(tile);
+      await waitFor(() => expect(titles()).toEqual(found));
+      // the page is narrowed to the organization, and so are its counters: the other one is neither listed nor counted
+      const { pathname, search } = router.state.location;
+      await act(() => router.navigate(`${pathname}${search}&filters=1`));
+      expect(screen.getByTestId('tasks.filter.org')).toHaveValue(t.org);
+      // the page's counters do not narrow by "Finished today": they count every task of the organization then
+      const total = id === 'home.org-card.tile.done' ? 3 : found.length;
+      await waitFor(() => expect(screen.getByTestId('dashboard.counts.total')).toHaveTextContent(`Tasks: ${total}`));
+      expect(titles()).toEqual(found);
+      expect(countCalls(t).some((call) => call.target.startsWith('/v1/me/'))).toBe(false);
+      expect(t.client.of(`GET /v1/workgroups/${beta.defaultWg}/tasks`)).toEqual([]);
+    },
+  );
 
   it("names the workgroup column's choices as the select above: the organization first, workgroups alike", async () => {
     const { t } = await world({ betaWg: 'Default' });

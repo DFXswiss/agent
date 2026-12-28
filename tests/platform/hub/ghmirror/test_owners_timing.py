@@ -3,7 +3,11 @@ stays within 100 ms on each single call, on a real PostgreSQL, with `MAPPINGS` r
 every `OPEN_EVERY`th is open - far more GitHub owners than the platform's organizations will ever map. Each statement
 reads its row by the partial unique index `gh_owner_map_open` or by the primary key (asserted from its plan). Each
 call of `CONFIRM` and `END`, the untimed first one as well, takes an open row of its own and updates exactly that row,
-so every timed call writes the row and its history row (`hub.keep_row`) as a confirmation and an end do."""
+so every timed call writes the row and its history row (`hub.keep_row`) as a confirmation and an end do.
+
+The timed test runs only in a measuring run of the response times (ADR-3753). The plans and the one row each statement
+updates are judged in every test run by `test_every_statement_of_the_owner_mapping_reads_its_row_by_its_index`, on
+`SMALL` rows and without a clock."""
 
 from __future__ import annotations
 
@@ -22,20 +26,21 @@ BOUND = 0.100
 CALLS = 20
 MAPPINGS = 100_000
 OPEN_EVERY = 10
-OWNERS = MAPPINGS // OPEN_EVERY
-"""Owners with an open row each; every owner has `OPEN_EVERY` rows, the others ended."""
+"""Every owner has `OPEN_EVERY` rows, its first open and the others ended."""
+SMALL = 2_000
 ORG = UUID("01a2a000-0000-7000-8000-0000000000d0")
 USER = UUID("01a2a000-0000-7000-8000-0000000000d1")
 NOW = FIXED_NOW
 
 
-def _seed(owner: psycopg.Connection[Any]) -> None:
+def _seed(owner: psycopg.Connection[Any], mappings: int) -> None:
+    owners_open = mappings // OPEN_EVERY
     owner.execute(
         "INSERT INTO hub.gh_owner_map (id, owner, org_id, requested_by, requested_at, ended_by, ended_at)"
         " SELECT gen_random_uuid(), 'owner-' || ((n - 1) %% %s), %s, %s, %s,"
         " CASE WHEN n <= %s THEN NULL ELSE %s::uuid END, CASE WHEN n <= %s THEN NULL ELSE %s END"
         " FROM generate_series(1, %s) n",
-        (OWNERS, ORG, USER, NOW, OWNERS, USER, OWNERS, NOW, MAPPINGS),
+        (owners_open, ORG, USER, NOW, owners_open, USER, owners_open, NOW, mappings),
     )  # each owner's first row open, its other rows ended
     owner.execute("ANALYZE hub.gh_owner_map")
 
@@ -69,22 +74,45 @@ def _updates_one(connection: psycopg.Connection[Any], statement: str, row_id: An
     assert connection.execute(statement, (USER, NOW, row_id)).rowcount == 1
 
 
+KNOWN = "owner-0"
+"""An owner with one open row and `OPEN_EVERY` - 1 ended ones."""
+
+
+def _plans(connection: psycopg.Connection[Any]) -> None:
+    """Every statement of the mapping reads its row by the index of the open rows or by the primary key."""
+    open_row = connection.execute(owners.OPEN.replace(" FOR UPDATE", ""), (KNOWN,)).fetchone()
+    assert open_row is not None
+    assert "gh_owner_map_open" in _plan(connection, owners.OPEN, (KNOWN,))
+    assert "gh_owner_map_open" in _plan(connection, owners.INSERT, (UUID(int=1), "new-owner", ORG, USER, NOW))
+    for statement in (owners.CONFIRM, owners.END):
+        assert "gh_owner_map_pkey" in _plan(connection, statement, (USER, NOW, open_row[0]))
+    assert set(owners.STATEMENTS) == {owners.OPEN, owners.INSERT, owners.CONFIRM, owners.END}
+
+
+def test_every_statement_of_the_owner_mapping_reads_its_row_by_its_index(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]
+) -> None:
+    """The plan of every statement of the owner mapping names its index, and a confirmation and an end update exactly
+    the row they name. Sequential scans are switched off, so the small table is read whole only where no index serves
+    the statement."""
+    _seed(owner, SMALL)
+    writer.execute("SET enable_seqscan = off")
+    _plans(writer)
+    confirmed, ended = _open_ids(writer, 1)[:2]
+    with writer.transaction(force_rollback=True):
+        _updates_one(writer, owners.CONFIRM, confirmed)
+        _updates_one(writer, owners.END, ended)
+
+
 @pytest.mark.timing
 def test_every_statement_of_the_owner_mapping_stays_within_100_ms(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
-    _seed(owner)
+    _seed(owner, MAPPINGS)
     quiet(migrated_db, "hub.gh_owner_map")
-    known = "owner-0"  # one open row and OPEN_EVERY - 1 ended ones
-    open_row = writer.execute(owners.OPEN.replace(" FOR UPDATE", ""), (known,)).fetchone()
-    assert open_row is not None
-    assert "gh_owner_map_open" in _plan(writer, owners.OPEN, (known,))
-    assert "gh_owner_map_open" in _plan(writer, owners.INSERT, (UUID(int=1), "new-owner", ORG, USER, NOW))
-    for statement in (owners.CONFIRM, owners.END):
-        assert "gh_owner_map_pkey" in _plan(writer, statement, (USER, NOW, open_row[0]))
-    assert set(owners.STATEMENTS) == {owners.OPEN, owners.INSERT, owners.CONFIRM, owners.END}
+    _plans(writer)
     with writer.transaction(force_rollback=True):
-        _each_call("owners.OPEN", lambda: writer.execute(owners.OPEN, (known,)).fetchone())
+        _each_call("owners.OPEN", lambda: writer.execute(owners.OPEN, (KNOWN,)).fetchone())
         counter = iter(range(2, 10_000))
         _each_call(
             "owners.INSERT",

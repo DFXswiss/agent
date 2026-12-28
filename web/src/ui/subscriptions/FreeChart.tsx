@@ -96,7 +96,8 @@ export function useCourse(variant: Variant, ready: boolean, foresee: boolean): C
   }, [chart, ahead, now, gutter]);
 }
 
-/** The one row above the charts: the range and the switch "Preview", both for both charts. */
+/** The one row above the charts: the range and the switch "Preview", both for both charts; without `onRange` (the start
+ *  page, whose one period stands at its top, ADR-3861) "Preview" alone. */
 export function ChartControls({
   range,
   onRange,
@@ -104,7 +105,7 @@ export function ChartControls({
   onForesee,
 }: {
   readonly range: HistoryRange;
-  readonly onRange: (id: string) => void;
+  readonly onRange?: ((id: string) => void) | undefined;
   readonly foresee: boolean;
   readonly onForesee: (on: boolean) => void;
 }) {
@@ -112,12 +113,14 @@ export function ChartControls({
   return (
     <div className="flex flex-wrap items-center gap-x-6 gap-y-1" data-testid="subscriptions.charts.controls">
       {/* the switch says what it switches: the label is the name of its radio group, shown (ADR-796) */}
-      <span className="flex min-w-0 flex-wrap items-center gap-2">
-        <span className="text-sm text-gray-700" aria-hidden="true" data-testid="subscriptions.history.range.label">
-          {t('monitoring.range.label')}
+      {onRange !== undefined && (
+        <span className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className="text-sm text-gray-700" aria-hidden="true" data-testid="subscriptions.history.range.label">
+            {t('monitoring.range.label')}
+          </span>
+          <RangeSwitch ranges={HISTORY_RANGES} value={range} onChange={onRange} testId="subscriptions.history.range" />
         </span>
-        <RangeSwitch ranges={HISTORY_RANGES} value={range} onChange={onRange} testId="subscriptions.history.range" />
-      </span>
+      )}
       <label className="flex min-h-11 items-center gap-2 text-sm">
         <input
           type="checkbox"

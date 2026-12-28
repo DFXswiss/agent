@@ -73,6 +73,17 @@ export class HubError extends Error {
   }
 }
 
+/**
+ * The codes of an answer whose signature or time does not verify (`#exchange`). Such an answer keeps its HTTP status,
+ * also a 5xx one, so a caller that asks a passing failure again looks at the code first: a failed check is final.
+ */
+export const VERIFICATION_FAILURES: ReadonlySet<string> = new Set(['signature_invalid', 'time_skew']);
+
+/** Whether `failure` is an answer that did not verify (`VERIFICATION_FAILURES`), whatever its status. */
+export function unverified(failure: unknown): boolean {
+  return failure instanceof HubError && VERIFICATION_FAILURES.has(failure.code);
+}
+
 /** The seconds of a `Retry-After` header in whole seconds (`delta-seconds`); null for anything else. */
 export function retryAfterOf(headers: Pick<Headers, 'get'> | undefined): number | null {
   const value = headers?.get('retry-after') ?? null;
@@ -247,6 +258,7 @@ export class SignedClient {
     if (refusal === 'unsigned' && unsignedAllowed(response.status)) {
       this.#fail(errorOf(response.status, body, response.headers));
     }
+    // keeps the status of the answer, also a 5xx one: a retry looks at `unverified` before the status
     if (refusal !== null)
       throw new HubError(refusal === 'time_skew' ? 'time_skew' : 'signature_invalid', response.status);
     if (!response.ok) this.#fail(errorOf(response.status, body, response.headers));

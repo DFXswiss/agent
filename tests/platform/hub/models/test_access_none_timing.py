@@ -6,7 +6,10 @@ whole rule (`rules.no_access_rule`), the state of the organization's subscriptio
 that writes or finds the notice, and the routes `GET /v1/orgs/{org}/quotas` and `GET /v1/me/subscriptions` - over a
 log of two million decisions of the organization, most of them orders without a wait as in production and the newest
 ones waiting, and an admin with many other notifications. The plans read one row backwards from the end of the partial
-indexes of migration `20261214221240_model_access_none`."""
+indexes of migration `20261214221240_model_access_none` (`_read_by_index`).
+
+The bound is judged only by a measuring run (ADR-3753). The plans are judged in every test run, over the same scene at
+`SMALL` (`test_the_outage_notice_reads_one_row_by_the_partial_indexes`)."""
 
 from __future__ import annotations
 
@@ -45,6 +48,8 @@ SUBSCRIPTIONS = 20
 """Used-up subscriptions of each agent program beside the one with the earliest release."""
 NOTIFICATIONS = 100_000
 """Other notifications of each admin."""
+SMALL = {"decisions": 10_000, "waiting": 250, "others": 1_000, "notifications": 1_000}
+"""The rows of the scene for the plans alone: enough that the planner prefers an index to the whole table."""
 SEEDED = ("hub.access_decision", "hub.notification", "hub.org_member")
 """The tables `_estate` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 
@@ -80,9 +85,16 @@ def bound(keys: Keys) -> Iterator[None]:
     settings.unbind()
 
 
-def _estate(keys: Keys) -> list[str]:
+def _estate(
+    keys: Keys,
+    *,
+    decisions: int = DECISIONS,
+    waiting: int = WAITING,
+    others: int = OTHERS,
+    notifications: int = NOTIFICATIONS,
+) -> list[str]:
     """Every subscription of the organization of both agent programs used up, with the candidate list the job
-    prepares, its log and its admins' notifications at production's size."""
+    prepares, its log and its admins' notifications, at production's size unless the caller names another."""
     _settings(keys, "subscription")
     record = _used_up(keys, T0 + timedelta(hours=1))
     for program in PROGRAMS:
@@ -97,14 +109,14 @@ def _estate(keys: Keys) -> list[str]:
         "device": keys.device.id,
         "record": record,
         "t0": T0 - timedelta(seconds=1),
-        "count": DECISIONS,
-        "waiting": WAITING,
+        "count": decisions,
+        "waiting": waiting,
         "admins": admins,
     }
     with keys.hub.pool.connection() as connection, connection.transaction():
         connection.execute(_LOG, values)
-        connection.execute(_OTHERS, {**values, "count": OTHERS})
-        connection.execute(_NOTIFICATIONS, {**values, "count": NOTIFICATIONS})
+        connection.execute(_OTHERS, {**values, "count": others})
+        connection.execute(_NOTIFICATIONS, {**values, "count": notifications})
         connection.execute("ANALYZE hub.access_decision, hub.notification, hub.org_member")
     return admins
 
@@ -128,6 +140,19 @@ def _plan(keys: Keys, statement: str, params: Any) -> str:
     return "\n".join(str(row[0]) for row in found)
 
 
+def _read_by_index(keys: Keys, admin: str) -> dict[str, Any]:
+    """The newest order without a wait is one row read backwards from the end of its partial index, and the notice of
+    an outage is found by its own partial index; the values of the read `rules._TOLD` for `admin`."""
+    org = UUID(keys.org)
+    served = _plan(keys, rules._SERVED, (org,))
+    assert "Limit" in served, served
+    assert "Backward using access_decision_served" in served, served
+    told = {"admin": admin, "kind": rules.MODEL_ACCESS_NONE, "org": org, "since": datetime.min.replace(tzinfo=UTC)}
+    plan = _plan(keys, rules._TOLD, told)
+    assert "notification_access_none" in plan, plan
+    return told
+
+
 def _started(keys: Keys) -> None:
     order = _decide(keys, _session(keys, keys.device), T0, trigger=access.START)
     assert order is not None
@@ -144,16 +169,19 @@ def estate(keys: Keys, migrated_db: HubDatabase) -> list[str]:
     return admins
 
 
+def test_the_outage_notice_reads_one_row_by_the_partial_indexes(keys: Keys, migrated_db: HubDatabase) -> None:
+    """`_read_by_index` in every test run, over a log and notifications of `SMALL` rows."""
+    admins = _estate(keys, **SMALL)
+    with migrated_db.admin() as admin:  # only the owner of a table or a superuser may analyze it
+        admin.execute(f"ANALYZE {', '.join(SEEDED)}")
+    _read_by_index(keys, admins[0])
+
+
 @pytest.mark.timing
 def test_the_outage_notice_answers_within_100_ms_at_production_volume(keys: Keys, estate: list[str]) -> None:
     admins = estate
     org = UUID(keys.org)
-    served = _plan(keys, rules._SERVED, (org,))
-    assert "Limit" in served, served
-    assert "Backward using access_decision_served" in served, served
-    told = {"admin": admins[0], "kind": rules.MODEL_ACCESS_NONE, "org": org, "since": datetime.min.replace(tzinfo=UTC)}
-    plan = _plan(keys, rules._TOLD, told)
-    assert "notification_access_none" in plan, plan
+    told = _read_by_index(keys, admins[0])
     with keys.hub.pool.connection() as connection:
         platform = platform_state(connection, keys.hub.config.platform_root_key)
         outage = access.org_outage(connection, org, T0, platform)

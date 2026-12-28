@@ -1,6 +1,6 @@
-"""The database change notice of the private API repository, judged by the hub (ADR-3826): a copy of the rule of that
-repository's `scripts/db-schema/pr-check.js` (`evaluate`, `MARKER`) and of the treatment of a cut file list by its
-workflow `.github/workflows/db-change-notice.yaml`, in Python and with the JavaScript's behaviour kept exactly.
+"""The database change notice of the repository concerned, judged by the hub (ADR-3826): a copy of the rule of that
+repository's notice script (`evaluate`, `MARKER`) and of the treatment of a cut file list by its workflow of the
+notice (`CHECKS`), in Python and with the JavaScript's behaviour kept exactly.
 
 Why the hub judges it: that repository's trusted `.github/pr-guard.json` requires that workflow and its check
 `Database change notice`, but the platform runs the light checks of that repository itself
@@ -40,10 +40,10 @@ from types import MappingProxyType
 from typing import Any
 
 MARKER = "\u26a0\ufe0f \U0001f5c4\ufe0f Attention: database change"
-"""The line the visible text must hold, with its variation selectors (`pr-check.js`, `MARKER`)."""
+"""The line the visible text must hold, with its variation selectors (the notice script's `MARKER`)."""
 SELECTOR = "\ufe0f"
 TRUNCATED_FILE_LIST = "src/(file list truncated by the GitHub API).ts"
-"""The name the workflow adds to a file list that may be cut (`pr-check.js`, `TRUNCATED_FILE_LIST`)."""
+"""The name the workflow adds to a file list that may be cut (the notice script's `TRUNCATED_FILE_LIST`)."""
 BASE = "develop"
 """The one base the workflow judges; it passes every other one."""
 MISSING = "notice_missing"

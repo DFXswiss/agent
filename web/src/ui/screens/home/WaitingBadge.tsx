@@ -1,5 +1,5 @@
 // The red count of the entry Home (`Badge.tsx`, 06-web.md section 4.0): the hub's number of the reader's tasks that wait
-// for them - the same list and number as Home's card "Waiting for you" (`WAITING_KEY`). Loaded lazily by the badge: the
+// for them - the same number as Home's tile "Waiting for you" (`WAITING_KEY`). Loaded lazily by the badge: the
 // counters of the task list and the task modules they use are no part of the first load (the initial JS budget,
 // `web/build/budget.ts`); until they are there the badge shows what it shows before the hub's number arrives - nothing.
 // While the hub counts the tasks again (KEPT-COUNTS `counting`) it shows a grey dash instead (`PendingCount`), which
@@ -16,8 +16,8 @@ import { useTaskCounts } from '../tasks/TaskCounters';
 import { PendingCount, RedCount } from './RedCount';
 import { WAITING_KEY } from './waiting';
 
-/** The hub's number of Home's card "Waiting for you" (module comment), read once the organization's log is verified -
- *  as the card is - and with the card's workgroups, so it is read with the page and again whenever a row of them
+/** The hub's number of Home's tile "Waiting for you" (module comment), read once the organization's log is verified -
+ *  as the tile is - and with the tile's workgroups, so it is read with the page and again whenever a row of them
  *  changes; a read before the log is there could be refused or answered before the organization is known, and nothing
  *  would read it again. */
 export default function WaitingCount({ org }: { readonly org: string }) {
@@ -56,7 +56,7 @@ function WaitingFigure(props: {
   const wgs = useMemo(() => readableWorkgroups(state, userId), [state, userId]);
   const { app } = useAppEnv();
   // read again whenever the organization's log grows (a membership, a workgroup) or one of its task rows changes - a
-  // new task, its state, its person -, wherever in the app the row arrived, not only for the rows of the card's list
+  // new task, its state, its person -, wherever in the app the row arrived
   const rows = useStore(
     useMemo(() => orgRows(org), [org]),
     app.store,
