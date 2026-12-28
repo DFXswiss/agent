@@ -39,6 +39,8 @@ OFF = "off"
 """The step this module gives the end of the mode: it was switched off, or the task was closed."""
 UNDRIVEN = frozenset({machine.START, machine.HANDED_BACK, machine.CLOSED, OFF})
 """The steps in which the coordinator orders nothing of the pull request, whatever its state."""
+LET_GO = frozenset({machine.HANDED_BACK, OFF})
+"""Those by which it let go of a pull request that may still be open; the row of the close comes with the end itself."""
 ABOUT_JOB = frozenset({"undelivered", "session_ended"})
 """The reasons that say something of the job that stands (`coordinator.store._rows`)."""
 BESIDE = frozenset({"review_late", "light_late"})

@@ -23,6 +23,7 @@ person's:
 
 In a second world the other path never carries out one kind of step (`World.idle`). None of its intents agrees, and one
 is explained only where the pull request moved on or a status that refuses the step really ended its time (`_lapsed`).
+The merge is no such end of a Review 2: in the first world it is then given after the merge.
 
 In the worlds of `COORDINATED` the orders come from a coordinator that keeps its rows (`Coordinated`): it answers within
 a pass, waits now and then for a reason it names, and may hand the pull request back; GitHub refuses some starts of the
@@ -476,6 +477,16 @@ class World:
         self.merged_by = APP if origin else PERSON
         if origin:
             self.requests.append((origin, self.head))
+        step = ("review_2", self.head, "")
+        planned = any((intent.kind, intent.head) == step[:2] for intent in self.intents)
+        if planned and step not in self.did and self.idle != "review_2" and self.gives_late():
+            self.now += timedelta(seconds=self.random.uniform(0, 3600))
+            self.did.add(step)
+            self.act("review_2")
+
+    def gives_late(self) -> bool:
+        """The Review 2 the planner ordered before the merge is given after it (ADR-1153)."""
+        return True
 
     def drive(self) -> Drive:
         """A coordinator that drove the pull request all along."""
@@ -558,6 +569,9 @@ class Coordinated(World):
             return self.driven
         step, reason = self.waits
         return Standing(self.now, step, reason).held(kind, self.head) is False
+
+    def gives_late(self) -> bool:
+        return self.driven
 
     def ordered(self, kind: str) -> None:
         at = {"fix_review": "fixing", "fix_checks": "fixing"}.get(kind, kind)
@@ -719,10 +733,14 @@ def _interrupted(history: History, chance: random.Random) -> History:
     return replace(history, intents=(*history.intents, *more))
 
 
+def _ending(intent: Intent) -> tuple[str, ...]:
+    """The changes that end the time of the intent; a Review 2 may follow the merge."""
+    return ("head", "closed") if intent.kind == "review_2" else ("head", "closed", "merged")
+
+
 def _departed(history: History, intent: Intent) -> datetime | None:
     """When the pull request left the head of the intent or ended, or returned to draft before its merge."""
-    kinds = ("head", "closed", "merged")
-    ends = [c.at for c in history.changes if c.kind in kinds and c.at > intent.at]
+    ends = [c.at for c in history.changes if c.kind in _ending(intent) and c.at > intent.at]
     if intent.kind == "merge_request":
         ends += [c.at for c in history.changes if (c.kind, c.new) == ("draft", "true") and c.at > intent.at]
     return min(ends, default=None)
@@ -731,7 +749,7 @@ def _departed(history: History, intent: Intent) -> datetime | None:
 def _lapsed(history: History, intent: Intent) -> bool:
     """A status that refuses the step ended its time within the hour the intent could run, and the step was not allowed
     again for more than an hour until the next refusal or the departure. Told from the statuses one by one."""
-    moves = [c.at for c in history.changes if c.kind in ("head", "closed", "merged")]
+    moves = [c.at for c in history.changes if c.kind in _ending(intent)]
     left = min((at for at in moves if at > intent.at), default=None)
     own = [i for i in history.intents if (i.kind, i.head) == ("status", intent.head)]
     rows = _saw(history, intent.head, intent.at) == plan.HEAVY_ROWS

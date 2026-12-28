@@ -86,7 +86,8 @@ How long a state stood is the time of its period, whatever statuses lie in betwe
 (`parity_waits.Drive`). Nobody decided the step where no coordinator drove it for a pass from the intent on
 (`no_coordinator`). It is explained where a reason that by the coordinator's own code forbids the order stood without a
 gap from at most a pass after the intent until its state ended (`coordinator_waited`), and again each time the state
-came back (`_standing`); it stays a difference where the rows name none for a part of that time.
+came back (`_standing`); it stays a difference where the rows name none for a part of that time. A Review 2 is owed past
+the merge (ADR-1153): neither the merge nor a wait that stood until then explains one nobody gave (`_over`, `_waits`).
 
 **The states**: since when the planner orders a step, until when, and what it waits for beyond the state.
 
@@ -150,7 +151,7 @@ EXPLAINED: Mapping[str, tuple[str, str]] = {
     "head_left": (
         f"{ADR} step 5",
         "The pull request left the head, ended, or returned to draft before its merge, within the hour an intent can"
-        " still run: a write for another state is stale and never sent.",
+        " still run: a write for another state is stale and never sent. The merge ends no Review 2 (ADR-1153).",
     ),
     "stale": (
         f"{ADR} step 5",
@@ -559,12 +560,25 @@ def _lost(intent: Intent) -> tuple[str, str] | None:
     return STALE if "stale" in intent.outcomes else None
 
 
+def _over(history: History, intent: Intent) -> datetime | None:
+    """When the pull request left the head of `intent` or ended (`_left`), so nobody owes its step any more. The merge
+    ends no Review 2, which may follow it (ADR-1153)."""
+    left = _left(history, intent.head, intent.sent)
+    return None if left is not None and intent.kind == "review_2" and _merged_at(history, intent.head, left) else left
+
+
+def _merged_at(history: History, head: str, at: datetime) -> bool:
+    """The pull request was merged at `head` by `at`."""
+    states = [c.kind for c in history.changes if c.kind in ("closed", "merged", "reopened") and c.at <= at]
+    return states[-1:] == ["merged"] and head_at(history, at) == head
+
+
 def _unfollowed(history: History, intent: Intent, undone: Iterable[datetime] = ()) -> tuple[str, str]:
     """The result of an intent nothing followed, as far as every kind shares it; `undone`: when its step was undone."""
     lost = _lost(intent)
     if lost is not None:
         return lost
-    left = _first(_left(history, intent.head, intent.sent), *(at for at in undone if at > intent.sent))
+    left = _first(_over(history, intent), *(at for at in undone if at > intent.sent))
     if left is not None and left - intent.at <= LEFT_WITHIN:
         return EXPLAINED_RESULT, "head_left"
     if not _done(intent) and _lapsed(history, intent):
@@ -596,7 +610,7 @@ def _lapsed(history: History, intent: Intent) -> bool:
     first = next((period.since for period in later if period.says == FORBIDS), None)
     if first is None or first - intent.at > LEFT_WITHIN:
         return False
-    left = _left(history, intent.head, intent.at)
+    left = _over(history, intent)
     again = [(p.since, _first(p.until, left)) for p in later if p.says != FORBIDS and p.since > first]
     return all(end is not None and end - at <= LEFT_WITHIN for at, end in again)
 
@@ -922,8 +936,14 @@ def _unanswered(history: History, intent: Intent, free: Sequence[Fact], end: dat
 
 def _waits(history: History, drive: Drive, intent: Intent) -> bool | None:
     """`Drive.waited` for every time the state of the order stood long enough for a pass of the coordinator; for the
-    first one where none did."""
+    first one where none did. A Review 2 is owed past the merge, when the coordinator waits no more: a wait explains one
+    whose state stood at the merge only where the coordinator had let go of the pull request before."""
     stood = _standing(history, intent)
+    left = _left(history, intent.head, intent.at)
+    if stood[-1][1] is None and left is not None:  # merged (`_over`)
+        last = drive.at(left)
+        if last is None or last.step not in parity_waits.LET_GO:
+            return False
     drive = drive.cleared(c.at for c in history.changes if c.kind == "mergeable" and c.new != "conflict")
     long = [(since, until) for since, until in stood if until is None or until - since >= parity_waits.PASS]
     said = {drive.waited(intent.kind, intent.head, *span) for span in long or stood[:1]}
@@ -933,13 +953,14 @@ def _waits(history: History, drive: Drive, intent: Intent) -> bool | None:
 def _standing(history: History, intent: Intent) -> list[tuple[datetime, datetime | None]]:
     """Every time the state of an order nothing answered stood while the pull request was at the head, from the intent
     on: it ends where the planner's status refuses the step, GitHub reports no conflict any more or a light run begins
-    again, and comes back where a later status or report of GitHub says so (None: it still stands)."""
+    again, and comes back where a later status or report of GitHub says so (None: it still stands, for a Review 2 also
+    past the merge)."""
     marks = [(period.since, period.says != FORBIDS) for period in _later(history, intent)]
     if intent.kind == "conflict":
         marks += [(c.at, c.new == "conflict") for c in history.changes if c.kind == "mergeable"]
     if intent.kind == "fix_checks":
         marks += [(_began(run), False) for run in history.runs or () if run.head == intent.head]
-    left = _left(history, intent.head, intent.at)
+    left = _over(history, intent)
     found: list[tuple[datetime, datetime | None]] = []
     since: datetime | None = intent.at
     for at, stands in sorted(mark for mark in marks if mark[0] > intent.at and (left is None or mark[0] < left)):

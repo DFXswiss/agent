@@ -1591,6 +1591,52 @@ def test_the_state_of_a_conflict_and_of_a_red_check_ends_with_what_ends_it() -> 
     assert _judged("fix_checks", _history("fix_checks", _intent("fix_checks"), drives=(waits,))) == [NOTHING]
 
 
+GATED = (-5.0, "checks", "checks_pending")
+
+
+@pytest.mark.parametrize("merged", [0.5, 30, 60, 70])
+@pytest.mark.parametrize(
+    ("rows", "said", "expected"),
+    [
+        ((), (), NOTHING),
+        ((GATED, (0.4, "closed", None)), (), NOTHING),  # the wait stood until the merge and ended with it
+        ((GATED, (0.4, "handed_back", "not_named")), (), WAITED),
+        ((), ((0.2, "light_pending"),), ("explained", "state_ended")),
+        ((), ((0.2, "light_pending"), (0.3, "review2_missing")), NOTHING),
+        ((GATED,), ((0.2, "light_pending"), (0.3, "review2_missing")), NOTHING),
+    ],
+)
+def test_the_merge_explains_no_review_2_nobody_gave(
+    merged: float,
+    rows: tuple[tuple[float, str, str | None], ...],
+    said: tuple[tuple[float, str], ...],
+    expected: tuple[str, str],
+) -> None:
+    """It may follow the merge (ADR-1153): one ordered minutes before it and never given stays a difference, unless the
+    planner's status refused it or the coordinator had let go of the pull request; one given after it agrees."""
+    drive = _drive(*((at * merged if at > 0 else at, step, reason) for at, step, reason in rows)) if rows else DRIVEN
+    seen = tuple(Intent("status", A, _at(at * merged), detail={"description": text}) for at, text in said)
+    history = _history("review_2", _intent("review_2"), _merged(merged, A), {"intents": seen}, drives=(drive,))
+    found = _judged("review_2", history)
+    if merged == 0.5 and any(at > 0 for at, _, _ in rows):
+        assert found == [("not_judged", "no_coordinator")]  # it drove the pull request for less than a pass
+    else:
+        assert found == [expected]
+    given = replace(history, jobs=(("review_2", A, _at(merged + 30)),))
+    assert _judged("review_2", given) == [("agree", "matched")]
+
+
+@pytest.mark.parametrize("name", ["review_1", "review_2"])
+@pytest.mark.parametrize("end", ["head", "closed", "merged"])
+def test_only_the_merge_and_only_a_review_2_goes_on_after_the_end(name: str, end: str) -> None:
+    change = Change("head", _at(30), A, B) if end == "head" else Change(end, _at(30), "open", end)
+    found = _judged(name, _history(name, _intent(name), {"changes": (change,)}))
+    assert found == [NOTHING if (name, end) == ("review_2", "merged") else ("explained", "head_left")]
+    if end == "closed":  # closed first and merged later: the order ended with the close
+        later = (change, Change("reopened", _at(40)), Change("merged", _at(50)))
+        assert _judged(name, _history(name, _intent(name), {"changes": later})) == [("explained", "head_left")]
+
+
 def test_a_conflict_job_holds_the_other_orders_of_its_head_until_github_reports_it_clean() -> None:
     """The fix of a red check was planned while the session merged the base, and no job of it came."""
     runs = _drive((-30, "conflict", "fix_running"))

@@ -523,6 +523,8 @@ Since #3542 it also lists since when, until when and after which wait the planne
     The table `parity_waits.FORBIDS` says of every reason which orders it forbids, and a test asks the coordinator's machine itself for each, so a new reason or another meaning fails it.
     A gap, a wait that began later than a pass, and a reason that forbids nothing leave the case `unexplained`.
     Where the same reason stands in two cases of which one lets the order pass, the case is not judged (`reason_not_kept`).
+  - The merge ends no Review 2 (ADR-1153): one the planner ordered before it and nobody gave stays `unexplained`, neither `head_left` nor `coordinator_waited` by a wait that stood until the merge.
+    Only a status that refused it within the hour, or a hand-back before the merge, explains it.
   - `no_coordinator` is judged at the time of the intent and per pull request: before the coordinator's first row, after a hand-back, a close of the pull request or the task, or the end of the mode, nobody orders anything.
   - A job counts for an intent up to one pass of the coordinator before the state it answers was recorded, since every row of a pass has the time the pass began.
   - `start_repeated` (`explained`): a start whose write ended refused or failed and every light workflow of which was started within the hour it could run is one case with that start; without one it stays `unexplained`.

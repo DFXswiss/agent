@@ -1798,6 +1798,17 @@ PROVEN["a red run of the pull request alone on a branch another one had"] = (
     ),
     {("ci_rerun", "unexplained", "nothing_followed")},
 )
+PROVEN["a Review 2 ordered before the merge and never given"] = (
+    AGENT,
+    _steps(
+        lambda s: s.job(None, AT),
+        lambda s: s.intent("review_2"),
+        lambda s: s.request("merge_order", _at(30)),
+        lambda s: s.merge(_at(30)),
+        lambda s: s.job(None, _at(30), step="closed"),
+    ),
+    {("review_2", "unexplained", "nothing_followed"), ("merge_request", "explained", "person_merge")},
+)
 EVERY = {
     **{f"agree: {name}": found for name, found in AGREEMENTS.items()},
     **{f"explained: {name}": found for name, found in EXPLAINED.items()},
