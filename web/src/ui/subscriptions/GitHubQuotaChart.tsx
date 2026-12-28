@@ -22,8 +22,8 @@ import {
   scarcestFirst,
 } from '../../core/platform/github-quota';
 import { requestErrorCode } from '../../core/requests/client';
+import { FREE_ROW, FreeShare } from '../calm/FreeShare';
 import { Overview, OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
-import { ShareBar, ShareFigure } from '../calm/ShareFigure';
 import { Chart } from '../charts/Chart';
 import type { ChartAxis, SeriesToken } from '../charts/types';
 import { useNow } from '../countdown/useNow';
@@ -139,17 +139,14 @@ function Figures({ quota: { free, held } }: { readonly quota: GitHubQuota }) {
   const { t, locale, percent } = useTexts();
   const clock = useResetClock();
   return (
-    <div
-      className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-700"
-      data-testid="subscriptions.github.summary"
-    >
+    <div className={FREE_ROW} data-testid="subscriptions.github.summary">
       {free === null ? (
         <span data-testid="subscriptions.github.none">{t('subscriptions.github.none')}</span>
       ) : (
         <>
-          <ShareFigure
-            percent={free.percent}
+          <FreeShare
             text={t('subscriptions.github.now', { percent: percent(free.percent) })}
+            percent={free.percent}
             testId="subscriptions.github.free"
           />
           <span data-testid="subscriptions.github.usable">
@@ -169,6 +166,14 @@ function Figures({ quota: { free, held } }: { readonly quota: GitHubQuota }) {
     </div>
   );
 }
+
+/** The bar of a row, as the one beside the large figure (`FreeShare`) but as wide as its cell; the hub's share is always
+ *  0 to 100. */
+const RowBar = ({ percent }: { readonly percent: number }) => (
+  <span className="inline-flex h-1.5 w-full overflow-hidden rounded bg-gray-200" aria-hidden="true">
+    <span className={percent === 0 ? 'bg-red-700' : 'bg-blue-700'} style={{ width: `${percent}%` }} />
+  </span>
+);
 
 /** One identity: its name, its free share as a bar and a number, and when it is full again; without a live window
  *  that sentence instead of a number. On a phone the bar and the reset stand below the name and the number. */
@@ -199,7 +204,7 @@ export function QuotaRow({ item }: RowProps<QuotaLine>) {
       >
         {t('subscriptions.github.now', { percent: percent(now.percent) })}
       </strong>
-      <ShareBar percent={now.percent} fill />
+      <RowBar percent={now.percent} />
       <span className="text-right text-gray-600 sm:order-2" data-testid="subscriptions.github.row.reset">
         {t('subscriptions.github.row.reset', { time: clock(now.resetAt) })}
       </span>

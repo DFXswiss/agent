@@ -22,7 +22,7 @@ import { formatPercent } from '../../../core/monitoring/units';
 import { workspaceOf } from '../../../core/subscriptions/overview-view';
 import { DEFAULT_HISTORY_RANGE, historyRange } from '../../../core/subscriptions/summary';
 import { CARD } from '../../calm/Card';
-import { ShareFigure } from '../../calm/ShareFigure';
+import { FREE_ROW, FreeShare } from '../../calm/FreeShare';
 import { useChartCode } from '../../charts/Chart';
 import { GitHubQuotaChart, useGitHubQuota } from '../../subscriptions/GitHubQuotaChart';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
@@ -101,16 +101,13 @@ export function ModelAvailability({
         {page !== null && page.entries.size > 0 && (
           <>
             {/* the prototype's `quota-summary`: the share in bold with its bar, then the counts and the release */}
-            <div
-              className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-700"
-              data-testid={`${testId}.summary`}
-            >
+            <div className={FREE_ROW} data-testid={`${testId}.summary`}>
               {headline === null ? (
                 <span data-testid={`${testId}.none`}>{t('home.availability.none')}</span>
               ) : (
-                <ShareFigure
-                  percent={headline.freePercent}
+                <FreeShare
                   text={t('home.availability.free', { percent: formatPercent(headline.freePercent / 100, locale) })}
+                  percent={headline.freePercent}
                   testId={`${testId}.free`}
                 />
               )}
