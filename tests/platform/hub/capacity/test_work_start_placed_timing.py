@@ -20,9 +20,10 @@ Measured, `TRIES` calls each, at the hub (`HubTime`), every figure asserted belo
 - the paths that take no placement lock, each without a held lock and again under `, audit lock held` while another
   connection holds the audit lock and the placement lock (`agent_hub.scheduler.occupancy.lock`) all along: `report
   accepted`, `poll of a placed ticket`, `report started`, `report alive`, `report alive, repeat in its window`, `poll of
-  a closed ticket` (the source's polls without the placement lock), `cancel` (the source's end of a running VM),
-  `cancel, repeat in its window` (the same cancel again, which answers the ended state) and `close` (the source's close
-  of a ticket that waits behind the placement's grant);
+  a closed ticket` (the source's polls without the placement lock), `poll of a closed ticket, session suspended` (the
+  same while the session that requested the VM is suspended), `cancel` (the source's end of a running VM), `cancel,
+  repeat in its window` (the same cancel again, which answers the ended state) and `close` (the source's close of a
+  ticket that waits behind the placement's grant);
 - `orders` (`store.orders`, the section `work_placements` of `GET /v1/device/state`), the statement alone over every
   live placement of the target; the whole device state is printed beside it (violation V1 of the hub call inventory);
 - `calls stream end opened (admitted)` (`ADMITTED`): the check the device socket runs when the source's end of a running
@@ -69,6 +70,7 @@ from agent_hub.vm_size import memory_mib
 from agent_hub.workplace import store
 from agent_hub.workplace import stream as workstream
 from tests.platform import feature_switches
+from tests.platform.hub.capacity.test_work_start import waits
 from tests.platform.hub.capacity.test_work_start_timing import BOUND, PATH, TRIES, _report, _seeded, body
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -131,6 +133,8 @@ SELECT gen_random_uuid(), w.seq, m.id, m.task_id, %(caller)s::uuid, %(other)s::u
 FROM w JOIN m ON m.id = w.session_id
 """
 """One open, due ticket per session without a grant, whose only placement `workplace.switched_off` ended."""
+SUSPENDED = "poll of a closed ticket, session suspended"
+"""The poll of a running placement's ticket whose session is suspended; another session of the task may use the VM."""
 LOCK_FREE = (
     "report accepted",
     "poll of a placed ticket",
@@ -138,6 +142,7 @@ LOCK_FREE = (
     "report alive",
     "report alive, repeat in its window",
     "poll of a closed ticket",
+    SUSPENDED,
     "cancel",
     "cancel, repeat in its window",
     "close",
@@ -159,6 +164,12 @@ def _first_rows(read_log: Any) -> None:
         for key, window in list(read_log._open.items()):
             if (window.first.detail.get("method"), window.first.detail.get("route")) in routes:
                 read_log._end(key, window)
+
+
+def _suspend(hub: Any, session: str) -> None:
+    """The session is suspended: the test's own unmeasured step, off the hub's timed pool."""
+    with seeding(hub.pool) as connection:
+        connection.execute("UPDATE hub.session SET state = 'suspended' WHERE id = %s", (session,))
 
 
 def _waiting(hub: Any) -> int:
@@ -244,8 +255,9 @@ def test_the_paths_of_a_placed_work_vm_answer_within_100_ms_at_production_volume
         answer = measured("admission, placed on the scene's other device", poll, placed)
         assert answer["device_id"] == scene.other_device.id
         placement = str(answer["placement_id"])
-        # the other device holds one grant at a time: this ticket waits behind the placement until it is accepted
-        assert post(source, PATH, body(waiting, ticket + 1000))[1] == {"state": "waiting"}
+        # the other device holds one grant at a time: this ticket waits behind the placement until it is accepted, and
+        # its judged `waiting` names why (ML-16 `held_back`)
+        assert waits(post(source, PATH, body(waiting, ticket + 1000))[1]) == ("waiting", starts.BUSY)
 
         def report(event: str) -> tuple[int, dict[str, Any]]:
             return post(target, REPORT, {"placement_id": placement, "event": event, "reason": None})
@@ -259,6 +271,7 @@ def test_the_paths_of_a_placed_work_vm_answer_within_100_ms_at_production_volume
             ("report alive", functools.partial(report, "alive"), frozenset({"running"})),
             ("report alive, repeat in its window", functools.partial(report, "alive"), frozenset({"running"})),
             ("poll of a closed ticket", poll, placed),
+            (SUSPENDED, poll, placed),
             ("cancel", cancel, frozenset({"cancelled"})),
             ("cancel, repeat in its window", cancel, frozenset({"cancelled"})),
             ("close", functools.partial(post, source, PATH, body(waiting, ticket + 1000, "close")), closed),
@@ -266,6 +279,8 @@ def test_the_paths_of_a_placed_work_vm_answer_within_100_ms_at_production_volume
         assert tuple(name for name, _call, _expected in steps) == LOCK_FREE
         if suffix != HELD:
             for name, call, expected in steps:
+                if name == SUSPENDED:
+                    _suspend(hub, main)
                 measured(name, call, expected)
                 if name == "report started":  # the placement runs: its calls stream may open
                     _admitted(hub, figures, client, answers, placement=placement, source=scene.device.id)
@@ -276,6 +291,8 @@ def test_the_paths_of_a_placed_work_vm_answer_within_100_ms_at_production_volume
             for name, call, expected in steps:
                 if name in FIRST_ROWS:
                     _first_rows(hub.app.state.hub.read_log)
+                if name == SUSPENDED:
+                    _suspend(hub, main)
                 measured(name + suffix, call, expected)
         # each of the four wrote its first row while the lock was held: stored to wait, none appended, none waited
         assert _waiting(hub) - before == len(FIRST_ROWS)

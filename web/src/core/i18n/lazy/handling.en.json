@@ -1,6 +1,6 @@
 {
   "choice.label": "How is the task handled?",
-  "choice.load-failed": "The organization's preselection could not be loaded: {reason}. Without a choice, the organization's setting applies.",
+  "choice.load-failed": "The organization's preselection could not be loaded: {reason}. Without a choice, the organization's setting applies; no working mode is preselected.",
   "choice.load-failed-capture": "The organization's preselection could not be loaded: {reason}. Without a choice, a plain to-do is captured; no agent starts.",
   "choice.retry": "Try again",
   "value.todo": "To-do only",
@@ -38,6 +38,9 @@
   "settings.where.executorModel": "For the subagents of a task handled by an orchestrator session, at any depth, when their request names no model. A subagent below one that named its own model follows that one. A model a person chose for the task comes first. Applies only where the task's agent runs this model.",
   "settings.where.sessionModel": "Applies when nobody chose a model for the task and the workgroup's default agent names none, and only where the task's agent runs this model.",
   "settings.where.defaultHandling": "Preselected in “New task” and “Capture task”. A new task with a prompt that names no handling, also from the agent tool, takes it as well; with “To-do only” such a task runs as one session.",
+  "settings.field.defaultModes": "Preselected working modes",
+  "settings.where.defaultModes": "Ticked in “New task”, where everyone may untick them, and named by the agent tool's “task create” unless “--no-coordinator” is given. Existing tasks keep their modes.",
+  "settings.modes.none": "None",
   "settings.not-listed": "{model} (not in the list)",
   "settings.invalid": "Not allowed for this organization.",
   "settings.save": "Save",

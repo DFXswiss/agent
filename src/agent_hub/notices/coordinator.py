@@ -22,7 +22,10 @@
   its own that changed nothing (ADR-1191 section 4; `delivered_at` is only ever set once, so a set one stays set).
   Otherwise the global audit lock and then the mode's row are waited for at most `LOCK_WAIT_MS` each (ADR-1191); a
   held one answers `503` with `Retry-After` and the device reports again, and `store.delivered` decides under the
-  locks, also for a report that raced another one past the read. The audit lock comes first, the one order of
+  locks, also for a report that raced another one past the read. Every start of a main session is audited, so under
+  the audit lock the newest one is read again: a session replaced while its report waited for the lock
+  (`agent_hub.coordinator.untaken`, ADR-3370) is answered `404` like every older one, and the job, whose ID stays the
+  same, remains for the new session. The audit lock comes first, the one order of
   `agent_hub.sessions.taskstate`: a writer of the mode's row under the audit lock (a switch of the mode,
   `agent_hub.modes.store`, after `lock_task`) waits for that row, so a report that held the row and then waited for the
   audit lock of its audit row crossed it, and one of the two waited out its lock timeout.
@@ -203,6 +206,10 @@ def outcome(
     connection.execute(f"SET LOCAL lock_timeout = '{LOCK_WAIT_MS}ms'")
     try:  # the global audit lock before the mode's row, which the audit row of `store.delivered` needs after it
         connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+        # read again under the lock: the session may have been replaced while the report waited (module docstring)
+        newest = store.newest_main(connection, row[0])
+        if newest is None or (newest[0], newest[2]) != (session, device):
+            raise HubError("not_found")
         changed = store.delivered(connection, row[0], covers, session, now, device=device)
     except psycopg.errors.LockNotAvailable as held:
         raise busy() from held

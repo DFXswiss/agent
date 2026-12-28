@@ -7,9 +7,14 @@ statuses could post one, and a run of an older commit could answer for this one.
 commit and one workflow run, GitHub gives an annotation only to the run it names, and both are read for the head the
 facts are built for. So the result counts only from a job of the light workflow of exactly this head.
 
+A re-run of only the failed jobs lists a job that passed before as a copy: a new check run with a higher ID, in the
+check suite of the same workflow run, with the start time of the original and, by public reports, without its
+annotations. So where the newest job passed and names no verdict, the hub reads it from that very job in the earlier
+attempts of the same run (`_original`), never from another run, another head or a job that ran anew.
+
 `state` answers in one of these words:
 
-- `success`: the newest such job ended, and every annotation of the title is a notice;
+- `success`: the newest such job ended, and every annotation of the title - its own or its original's - is a notice;
 - `failure`: one of them is a warning (a row is missing, red or old) or an error (the script could not judge);
 - `pending` (`UNJUDGED`): nobody has judged the rows of this head yet, or the hub could not read the result. A missing
   result is no proof that nothing is missing, so it holds Ready and Review 2 like a check that runs;
@@ -76,6 +81,42 @@ def _said(found: object) -> str | None:
     return "success" if all(level == "notice" for level in levels) else "failure"
 
 
+async def _original(read: Any, repo: str, head: str, job: str, newest: Mapping[str, Any]) -> str | None:
+    """What the job that `newest` copies says of the rows (module docstring): of the same name and check suite, so of
+    the same workflow run, with an earlier ID, the same start and a success. None without one, or where GitHub does not
+    tell. The query names the status, so GitHub answers it and never the mirror of a draft, which holds no start
+    times."""
+    query = {"check_name": job, "filter": "all", "status": "completed"}
+    try:
+        listed = await read.items(f"/repos/{repo}/commits/{head}/check-runs", key="check_runs", params=query)
+    except GitHubAppError as error:
+        if is_holding(error):
+            raise
+        return None
+    found = {
+        run["id"]: run
+        for run in listed
+        if isinstance(run, dict) and isinstance(run.get("id"), int) and run.get("name") == job
+    }
+    started = found.get(newest["id"], {}).get("started_at")
+    if not isinstance(started, str):
+        return None
+    earlier = [
+        ident
+        for ident, run in found.items()
+        if ident < newest["id"]
+        and run.get("started_at") == started
+        and run.get("conclusion") == "success"
+        and (run.get("check_suite") or {}).get("id") == newest["suite"]
+    ]
+    for ident in sorted(earlier, reverse=True)[: coordinator_checks.READS]:
+        notes = await coordinator_checks.annotations_of(read, repo, ident)
+        said = _said(notes)
+        if said is not None or not isinstance(notes, list):
+            return said
+    return None
+
+
 async def state(
     read: Any,
     repo: str,
@@ -102,8 +143,9 @@ async def state(
     found = await coordinator_checks.annotations_of(read, repo, newest["id"])
     said = _said(found)
     # a job that failed before the check says nothing about the rows; one that passed always names them, but where the
-    # branch is older than the check
-    silent = said is None and isinstance(found, list) and newest["conclusion"] == "success"
-    if silent and await _older(read, repo, path, head):
-        return None
+    # branch is older than the check or the job is a copy
+    if said is None and isinstance(found, list) and newest["conclusion"] == "success":
+        if await _older(read, repo, path, head):
+            return None
+        said = await _original(read, repo, head, job, newest)
     return said or UNJUDGED

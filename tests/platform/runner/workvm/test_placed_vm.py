@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import io
 import sys
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from datetime import timedelta
 from pathlib import Path
@@ -31,7 +32,7 @@ from agent_runner.workvm.placed_target import PlacedTarget
 from agent_runner.workvm.work_cap import Cap
 
 from ..runplace.test_stream_wiring import context as device_context
-from .kit import TASK, WG, World, session
+from .kit import TASK, WG, FakeLima, World, session
 from .test_remote_calls_stream import ORG, PLACEMENT, SESSION, Hub
 from .test_remote_processes import AGENT, ECHO
 
@@ -460,6 +461,53 @@ def test_the_job_list_of_a_stopped_vm_neither_starts_nor_uses_it(world: World) -
         answer = await shell(jobs.list_argv(), stdin=None, timeout=10.0, limit=jobs.LIST_LIMIT)
         assert jobs.parse_list(answer) == []
         assert await records.get(vms.deps.db, vm.id) == before
+        assert vm.id not in vms.calls
+        await shell.close()
+        target.follow([])
+        await over(target)
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("asked", ["list", "version"])
+def test_a_job_list_during_a_stop_does_not_start_the_vm_again(
+    world: World, monkeypatch: pytest.MonkeyPatch, asked: str
+) -> None:
+    """The request comes while Lima stops the VM and waits for that stop: the job list is empty then, the VM stays
+    stopped and its last use stays, while a real call starts the VM again."""
+    stopping, go, stop = threading.Event(), threading.Event(), FakeLima.stop
+
+    def held(self: FakeLima, name: str) -> None:
+        stopping.set()
+        assert go.wait(10)
+        stop(self, name)
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        shell = source_shell(link)
+        world.now += timedelta(seconds=world.settings.idle_seconds + 1)
+        monkeypatch.setattr(FakeLima, "stop", held)
+        idling = asyncio.ensure_future(vms.idle_pass())
+        try:
+            await until(stopping.is_set)
+            argv = jobs.list_argv() if asked == "list" else jobs.version_argv()
+            asking = asyncio.ensure_future(shell(argv, stdin=None, timeout=10.0, limit=jobs.LIST_LIMIT))
+            await until(lambda: bool(vms._lock(vm.id)._waiters))  # it met the stop, not the stopped VM
+        finally:
+            go.set()
+        assert await idling == [vm.id]
+        answer = await asking
+        found = await records.get(vms.deps.db, vm.id)
+        assert found is not None
+        if asked == "list":
+            assert jobs.parse_list(answer) == []
+            assert (found.state, found.last_used_at) == ("stopped", vm.last_used_at)
+        else:
+            assert jobs.helper_version(answer) == jobs.HELPER_VERSION
+            assert (found.state, found.last_used_at) == ("running", world.now)
         assert vm.id not in vms.calls
         await shell.close()
         target.follow([])

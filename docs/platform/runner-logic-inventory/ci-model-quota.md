@@ -439,7 +439,7 @@
 - risk: high
 
 ### MQ-30  Which model runs, and what the gateway allows
-- where: `src/agent_runner/model/selection.py` `choose_model` (88), `platform_env` (94); `src/agent_runner/model/access.py` `serves` (474), `refusal` (483); `src/agent_runner/model/catalog.py` `load_catalog` (166); `src/agent_runner/model/provision.py` `platform_credential` (99), `_models` (118)
+- where: `src/agent_runner/model/selection.py` `choose_model` (88), `platform_env` (94); `src/agent_runner/model/access.py` `serves` (474), `refusal` (483); `src/agent_runner/model/catalog.py` `load_catalog` (202); `src/agent_runner/model/provision.py` `platform_credential` (99), `_models` (118)
 - names: `agent_runner.model.selection:choose_model`, `agent_runner.model.selection:platform_env`, `agent_runner.model.selection:CONTEXT_ASSUMED`, `agent_runner.model.selection:OUTPUT_ASSUMED`, `agent_runner.model.access:serves`, `agent_runner.model.access:refusal`, `agent_runner.model.catalog:load_catalog`, `agent_runner.model.catalog:PACKAGED`, `agent_runner.model.provision:platform_credential`
 - kind: choose, fallback, local-state, policy-check
 - decides: the owner's model when the device's catalog allows it for the access kind, else silently the kind's default; the allowed models, context limits and provider allow-list given to the gateway.
@@ -452,7 +452,7 @@
 - risk: high
 
 ### MQ-31  Pricing of usage
-- where: `src/agent_runner/model/usage.py` `usage_item` (154), `COST_BASIS` (85); `src/agent_runner/model/catalog.py` `Catalog.list_cost_micro_usd` (88)
+- where: `src/agent_runner/model/usage.py` `usage_item` (158), `COST_BASIS` (89); `src/agent_runner/model/catalog.py` `Catalog.list_cost_micro_usd` (112)
 - names: `agent_runner.model.usage:usage_item`, `agent_runner.model.usage:COST_BASIS`, `agent_runner.model.catalog:Catalog.list_cost_micro_usd`, `agent_runner.model.catalog:PRICED_TOKENS`
 - kind: estimate
 - decides: `cost_micro_usd` of every request: the provider's cost for `platform`, else tokens times the list price of the device's catalog; a model without price costs 0.

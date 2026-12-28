@@ -35,6 +35,8 @@ export const nav: NavEntry[] = [
     id: 'settings-vault',
     order: 93,
     to: '/settings/connections/vault',
+    // the list page of the workgroups one item may be used in
+    also: ['/settings/connections/vault/workgroups'],
     labelKey: 'shell.page.vault',
     category: 'account',
     hidden: signedOut,

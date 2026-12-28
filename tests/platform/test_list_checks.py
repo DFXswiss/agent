@@ -414,6 +414,34 @@ def test_rows_that_cannot_be_judged_fail_the_call(repository: Repository) -> Non
     assert rows["description"].startswith("Not judged: ")
 
 
+@pytest.mark.parametrize("branches", [("base",), ("develop",), ("develop", "base")])
+def test_without_a_named_base_a_clone_of_a_bundle_compares_with_the_base_it_has(
+    repository: Repository, capsys: pytest.CaptureFixture[str], branches: tuple[str, ...]
+) -> None:
+    """The command of the coordinator's job names no base, and a clone of the platform's bundle has `origin/base`
+    alone; where `origin/develop` is there, it is the base."""
+    repository.save()
+    develop(repository)
+    for branch in branches:
+        repository.git("update-ref", f"refs/remotes/origin/{branch}", "HEAD")
+    touch(repository)
+    repository.save()
+    if len(branches) == 2:  # what `origin/base` holds would leave nothing touched
+        repository.commit()
+        repository.git("update-ref", "refs/remotes/origin/base", "HEAD")
+    assert lists.main(["--hold", "own", "--rows"], repository.root, NOW) == 0
+    assert f"start each of these runs and commit its row.\n\n- `{ONE}`\n" in capsys.readouterr().out
+    assert lists.due.main(["check"], repository.root, NOW) == 1
+    assert ONE in capsys.readouterr().out
+
+
+def test_without_any_base_the_rows_are_not_judged(repository: Repository) -> None:
+    develop(repository)
+    assert lists.due.base_of(repository.root, None) == "origin/develop"
+    assert lists.due.base_of(repository.root, "x") == "x"
+    assert lists.main(["--hold", "own", "--rows"], repository.root, NOW) == 2
+
+
 def test_the_rows_are_judged_on_a_pull_request_alone(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit):
         lists.main(["--hold", "all", "--rows"])

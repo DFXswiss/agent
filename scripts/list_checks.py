@@ -10,7 +10,8 @@ It starts no test and measures nothing. The part `platform tests` of `platform-p
 `--hold` says what fails the call:
 
 - `all`: every reason. So develop judges itself, and with it the release `develop` -> `staging`.
-- `own`: only what the change since `--base` (`origin/develop`) brings, by the row at the commit the branch left it at:
+- `own`: only what the change since `--base` (`origin/develop`, or `origin/base` in a clone of the platform's bundle)
+  brings, by the row at the commit the branch left it at:
   - a run or endpoint without a row, a row without a run, a test in no run and a definition or file that cannot be read:
     these come from a change alone, never from time;
   - a row the branch changed that does not pass, such as a red run it entered. A branch that changes nothing but the
@@ -273,14 +274,15 @@ def unjudged(context: str, error: Exception) -> tuple[dict[str, str], str]:
 def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | None = None) -> int:
     parser = argparse.ArgumentParser(description="Judge the two lists of the release gate before the release.")
     parser.add_argument("--hold", choices=("all", "own"), required=True, help="which reasons fail the call")
-    parser.add_argument("--base", default=due.BASE, help="what `own` compares with (default: %(default)s)")
+    parser.add_argument("--base", help=f"what `own` compares with, else {due.BASE}, or {due.BUNDLE_BASE} without it")
     parser.add_argument("--rows", action="store_true", help=f"with `own`: judge the heavy rows apart, as `{ROWS}`")
     parser.add_argument("--json", type=Path, help="write the commit statuses to this file")
     args = parser.parse_args(argv)
     if args.rows and args.hold != "own":
         parser.error("--rows needs --hold own")
     now = now or datetime.now(UTC).replace(microsecond=0)
-    base = args.base if args.hold == "own" else None
+    compared = due.base_of(root, args.base)
+    base = compared if args.hold == "own" else None
     entries = []
     brought: list[str] = []
     for context, read, before in LISTS:
@@ -295,7 +297,7 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
     states = {found["state"] for found in entries}
     if args.rows:
         try:
-            found, report = of_rows(root, args.base, now, brought)
+            found, report = of_rows(root, compared, now, brought)
         except UNJUDGED as error:
             found, report = unjudged(ROWS, error)
             states.add("error")

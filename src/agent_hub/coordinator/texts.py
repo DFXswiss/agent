@@ -28,6 +28,8 @@ END = (
     "Do only this job, then end your turn: the hub decides the next step. Never merge or close the pull request,"
     " never open another pull request for it, and fix everything on its branch."
 )
+END_BESIDE = END.replace("Do only this job, then end your turn:", "Do only this job for this pull request:")
+"""The end of a job in a prompt after which the turn goes on (`prompt`): with further jobs, or with the work before."""
 RUN_TITLE = {1: "Review 1", 2: "Review 2"}
 REMINDER = (
     "Read CONTRIBUTING.md and REVIEW.md at the base revision. Review this pull request against those files and against"
@@ -210,6 +212,8 @@ TEXT_MAX = 16_384
 SEVERAL_HEAD = (
     "Platform jobs of the working mode coordinator: this prompt holds {count} jobs, each for a pull request of its own."
 )
+SEVERAL_END = "End your turn once every job of this prompt is done or handed over."
+"""What a prompt of several jobs adds at rest (`prompt`); one that comes into work adds `MID_TURN` instead."""
 PARALLEL = (
     "This task has several open pull requests, and the hub drives all of them at the same time: no job waits for the"
     " job of another pull request. Hand over every job of this prompt in this turn. A review job: request its review"
@@ -231,9 +235,12 @@ MID_TURN = (
 def prompt(jobs: Sequence[str], *, parallel: bool, mid: bool) -> str:
     """The one prompt of the `jobs` (each a `text`) a session gets now: a single one as it is, several under a common
     head line; with `parallel` how the jobs of several pull requests are worked on at the same time, with `mid` that the
-    work the prompt interrupted goes on."""
+    work the prompt interrupted goes on. A job then tells the session not to end its turn (`END_BESIDE`)."""
+    if mid or len(jobs) > 1:
+        jobs = [job.replace(END, END_BESIDE) for job in jobs]
     head = (SEVERAL_HEAD.format(count=len(jobs)),) if len(jobs) > 1 else ()
-    return "\n\n".join((*head, *jobs, *((PARALLEL,) if parallel else ()), *((MID_TURN,) if mid else ())))
+    end = (MID_TURN,) if mid else (SEVERAL_END,) if len(jobs) > 1 else ()
+    return "\n\n".join((*head, *jobs, *((PARALLEL,) if parallel else ()), *end))
 
 
 HAND_BACK_REASON = {
@@ -383,7 +390,7 @@ BASE_STEP = (
     "1b. Before you change anything, compare with the base branch: read its checks with github.get_checks (ref the"
     " base branch). When the same check is red there too, the failure is not this change's: fix nothing of it here;"
     " wait once for the base's checks with github.get_checks and wait_seconds 1800, and when they are green then, go"
-    " on as below; when the base stays red, say so and end your turn. A run or an endpoint of the two lists is never"
+    " on as below; when the base stays red, say so and end this job. A run or an endpoint of the two lists is never"
     " waited for: ignore its row through the script of the list as your rules say, name it in the pull request's text"
     " and push. When that check is green on the base now (the"
     " base was red at this head's merge base and is green now), bring the base in with github.merge_base, commit with"
@@ -442,7 +449,7 @@ LIGHT_STEP = (
 RERUN_STEPS = (
     "2. Change nothing, push nothing and read no logs: the hub reads the result of the re-run and gives a fix job only"
     " when a check of this head fails again.",
-    "3. A refused re-run (for example a run still going or too old): say so with the refusal and end your turn.",
+    "3. A refused re-run (for example a run still going or too old): say so with the refusal and end this job.",
 )
 """The job `rerun` (ADR-1467): the cheapest bounded job that re-runs a red run once, as long as the hub cannot re-run it
 itself (ADR-1417 section 6, open decision D-1 of ADR-1316)."""
@@ -454,7 +461,7 @@ PLATFORM_FIX_STEP = (
 """The last step of a fix job of a repository whose light checks the platform runs (`light.PLATFORM`)."""
 PLATFORM_RERUN_STEP = (
     "1. Do not re-run this run: the platform runs this repository's light checks itself (agent/*) and no runner takes"
-    " its GitHub jobs. Report the failed check and end your turn; the hub then gives the fix job."
+    " its GitHub jobs. Report the failed check and end this job; the hub then gives the fix job."
 )
 """The one step of a `rerun` job ordered for such a repository before the hub knew it (`light.PLATFORM`)."""
 REVIEWING_STEP = (
@@ -489,16 +496,20 @@ DIRTY = (
 )
 """What every conflict job says of a workspace that holds other work (same amendment)."""
 PUSH_FIRST = (
-    " Do both at once and before any test: the base moves while a test run waits. Then tell a subagent that works on"
-    " this branch that the branch moved (subagent.instruct); a subagent started for this merge reports the pushed SHA"
-    " to the session that started it instead, and that session tells the other one. Run the targeted tests of the files"
-    " you resolved and repair what the merge broke in a further commit."
+    " Do both at once and before any test: the base moves while a test run waits. A subagent started for this merge"
+    " ends its turn here with the pushed SHA as its answer; the session that started it does the rest of this step and"
+    " may give it the tests as its next instruction. Tell a subagent that works on this branch that the branch moved"
+    " (subagent.instruct)."
 )
-"""The end of a conflict job's step of the commit and the push (same amendment)."""
+"""What every conflict job says after the commit and the push (same amendment)."""
+TESTS = " Run the targeted tests of the files {files} and repair what the merge broke in a further commit."
+"""The tests after `PUSH_FIRST`: of the files the session resolved, or in the plain job, which names no files, of those
+the merge changed."""
+RESOLVED = PUSH_FIRST + TESTS.format(files="you resolved")
 CONFLICT_STEPS = (
-    f"2. {DIRTY}. Else resolve every listed conflict, keeping the intent of both sides.",
-    f"3. Commit with merge: true and push to the same branch.{PUSH_FIRST} A refusal (merge_unsupported for a fork"
-    " head): use github.rebase of the task's own fork branch, and when that is refused too, say so with the refusal.",
+    f"2. {DIRTY}. merge_unsupported (a fork head): use github.rebase of the task's own fork branch, and when that is"
+    " refused too, say so with the refusal. Else resolve every listed conflict, keeping the intent of both sides.",
+    f"3. Commit with merge: true and push to the same branch.{PUSH_FIRST}{TESTS.format(files='the merge changed')}",
 )
 PATHS_SHOWN = 30
 """The files of both sides a conflict job names at most; the count names all (ADR-1469)."""
@@ -516,7 +527,7 @@ PREPARED_RESOLVE = (
 )
 PREPARED_COMMIT = (
     "4. Commit with merge: true and without paths, before any other commit (a normal commit while the merge waits is"
-    f" merge_pending), and push to the same branch.{PUSH_FIRST} merge_outdated: the base or the branch moved - call"
+    f" merge_pending), and push to the same branch.{RESOLVED} merge_outdated: the base or the branch moved - call"
     " github.merge_base again and resolve anew."
 )
 CLEAN = (
@@ -526,7 +537,7 @@ CLEAN = (
     ' change on purpose needs a decision "edited").'
 )
 CLEAN_COMMIT = (
-    f"4. Commit with merge: true and without paths before any other commit, and push to the same branch.{PUSH_FIRST}"
+    f"4. Commit with merge: true and without paths before any other commit, and push to the same branch.{RESOLVED}"
     " merge_outdated: call github.merge_base again."
 )
 
@@ -545,7 +556,7 @@ def _conflict(order: Order, call: str) -> list[str]:
             "1. GitHub's last answer for this head was a merge conflict, and it has not reported for"
             f" {minutes} minutes whether the head merges into its base now, so the hub orders no review: call"
             f" github.merge_base with {call}.{MERGE_SELF} {DIRTY}. When it answers up_to_date, change nothing, say so"
-            " and end your turn."
+            " and end this job."
         )
         return [first, CLEAN.replace("3. ", "2. ", 1), CLEAN_COMMIT.replace("4. ", "3. ", 1)]
     if order.paths is None:

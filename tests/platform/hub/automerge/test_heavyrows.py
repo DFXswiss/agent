@@ -7,13 +7,14 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
 
 import pytest
 import yaml
 
-from agent_hub.automerge import heavyrows, hubfacts
+from agent_hub.automerge import heavyrows, heldchecks, hubfacts
 from agent_hub.automerge.conditions import Conditions, ready_wanted
 from agent_hub.automerge.rules import checks, gate
 from agent_hub.coordinator import machine, store
@@ -138,6 +139,98 @@ def test_a_branch_older_than_the_check_owes_no_verdict() -> None:
     red = judged([], conclusion="failure")
     red.files[CHECK] = "name: check"
     assert rows(red) == "pending"
+
+
+START, LATER = "2026-12-15T10:00:00Z", "2026-12-15T11:00:00Z"
+
+
+def attempt(ident: int, started: str | None = START, **more: Any) -> dict[str, Any]:
+    """The job `JOB` in one attempt of its workflow run: a copy keeps the start of the original."""
+    return {**run_(JOB, ident=ident, **more), "started_at": started}
+
+
+def rerun(*earlier: dict[str, Any], notes: Any, newest: dict[str, Any] | None = None) -> Answers:
+    """The head after a re-run of its failed jobs: `newest`, by default a copy without annotations, and the jobs
+    `earlier`, whose annotations are `notes`, but those of the job 20: none."""
+    read = judged([])
+    read.files[CHECK] = f"title: {checks.HEAVY_ROWS}"
+    read.answers[LIGHT] = {"check_runs": [run_("check"), newest or attempt(22), *earlier]}
+    read.answers[f"/repos/{REPO}/check-runs/21/annotations"] = notes
+    read.answers[f"/repos/{REPO}/check-runs/20/annotations"] = [note("notice")]
+    return read
+
+
+@pytest.mark.usefixtures("owing")
+@pytest.mark.parametrize(
+    ("notes", "found"),
+    [
+        ([note("notice")], "success"),
+        ([note("warning")], "failure"),
+        ([], "success"),  # a copy of a copy: the original is one attempt further back
+        (GitHubAppError("unavailable", 502), "pending"),
+    ],
+)
+def test_a_copied_job_says_what_its_original_said(notes: Any, found: str) -> None:
+    """A re-run of only the failed jobs lists the job that passed anew, without its annotations."""
+    assert rows(rerun(attempt(21), attempt(20), notes=notes)) == found
+
+
+@pytest.mark.usefixtures("owing")
+@pytest.mark.parametrize(
+    "other",
+    [
+        attempt(21, suite=77),  # another workflow run
+        attempt(21, LATER),  # a job that ran by itself
+        attempt(21, None),
+        attempt(21, conclusion="failure"),
+        attempt(23),  # no earlier one
+        {**attempt(21), "name": "another job"},
+    ],
+)
+def test_only_the_very_job_a_copy_was_made_of_speaks_for_it(other: dict[str, Any]) -> None:
+    newest = attempt(24) if other["id"] == 23 else None
+    read = rerun(other, notes=[note("notice")], newest=newest)
+    if newest is not None:
+        read.answers[f"/repos/{REPO}/check-runs/24/annotations"] = []
+        read.answers[f"/repos/{REPO}/check-runs/23/annotations"] = []
+    assert rows(read) == "pending"
+
+
+@pytest.mark.usefixtures("owing")
+def test_a_copy_proves_nothing_without_the_attempts_of_its_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The attempts are asked for by name and status, so no mirror without start times answers; a list that does not
+    read proves nothing, and a failure that holds the reader is raised."""
+    asked: list[Any] = []
+    items = Answers.items
+
+    def answering(code: str) -> None:
+        async def listed(self: Answers, path: str, *, params: Any = None, **more: Any) -> Any:
+            if params and "filter" in params:
+                asked.append((path, params))
+                raise GitHubAppError(code, 403)
+            return await items(self, path, params=params, **more)
+
+        monkeypatch.setattr(Answers, "items", listed)
+
+    answering("unavailable")
+    assert rows(rerun(attempt(21), notes=[note("notice")])) == "pending"
+    assert asked == [(LIGHT, {"check_name": JOB, "filter": "all", "status": "completed"})]
+    kept = cast(Any, SimpleNamespace(runs=(), statuses=()))
+    mirror = heldchecks.Head(REPO, NUMBER, HEAD, kept, whole=True)
+    assert mirror.answer(LIGHT, (("check_name", JOB), ("filter", "all"))) == []
+    assert mirror.answer(LIGHT, tuple(asked[0][1].items())) is None
+    answering("rate_limited")
+    with pytest.raises(GitHubAppError):
+        rows(rerun(attempt(21), notes=[note("notice")]))
+
+
+@pytest.mark.usefixtures("owing")
+def test_a_partial_re_run_keeps_a_green_head_ready(rules: Rules) -> None:
+    """Review 1 of #3595: the copy without annotations held Ready, Review 2 and the merge until a full re-run."""
+    read = rerun(attempt(21), notes=[note("notice")])
+    found = built(read)
+    assert (found["checks"], found["red_checks"], checks.LIGHT_ALONE in found) == ("success", False, False)
+    assert ready(found) == (True, False, False)
 
 
 @pytest.mark.usefixtures("owing")

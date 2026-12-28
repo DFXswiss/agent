@@ -364,12 +364,6 @@ most the batch of index entries), and ends each `stopped` - with the reason `cap
 -, never placing it; that request re-runs the scheduler for its workgroup inside itself, as before. The acceptance of
 ADR-1774 section 6 on two devices is the condition for switching it on where it is off - #2036 reverted the change
 without a switch (#1845) because that acceptance had not run. No route is behind it."""
-COORDINATOR_DEFAULT = "coordinator_default"
-"""The working mode `coordinator` as the chosen default of a new task (ADR-1417, addendum "The chosen default", the
-owner's order of 2026-12-21): the web client's field "Working modes" of a new task starts with `coordinator` ticked, and
-the agent tool's `task create` names it unless `--no-coordinator` is given; the person sees it, may untick it, and the
-mode is switched on as that person's choice (ADR-098 sections 2 and 3, ways `web` and `tool`). Off, the field starts
-empty and the tool names only the modes given. The hub only publishes it: no route, no default of the hub."""
 VM_LAUNCHER = "vm_launcher"
 """The hub's side of the minimal VM launcher of a runner device (ADR-2020 section 4, package ML-03 of
 docs/platform/runner-host-inventory.md, contracts/changes/ML-03.md): the three routes of `agent_hub.launcher.routes`
@@ -398,11 +392,11 @@ reports it (`POST /v1/device/work-placements/report`), the source ends it (`POST
 Off, no new placement is made: every start of the kind `work` is admitted as before (`agent_hub.capacity.starts`),
 also for a caller with the feature, and the admission reads nothing more for it. The switch gates only new placements:
 a placement made while it was on is settled after it went off - an unstarted one is withdrawn at its ticket's next
-poll or close, and the job `workplace.switched_off` ends every running one, whose VM no session can call any more, and
-an unstarted one whose source fell silent (`agent_hub.workplace.jobs`; on, it runs no statement); the reports, the
-cancel and the target's `work_placements` are served meanwhile - so switching off never strands a live placement. It
-stays off until the session's calls can reach a placed VM between two
-devices (the stream of #1776, the runner's wiring)."""
+poll or close, and the job `workplace.switched_off` ends every running one, whose VM no session can call any more,
+every stopped one with its kept disk, and an unstarted one whose source fell silent (`agent_hub.workplace.jobs`; on, it
+runs no statement); the reports, the cancel and the target's `work_placements` are served meanwhile - so switching off
+never strands a live placement. It stays off until the session's calls can reach a placed VM between two devices (the
+stream of #1776, the runner's wiring)."""
 GITHUB_HOOK_KINDS = "github_hook_kinds"
 """The kinds `owner` and `app` of a GitHub webhook (ADR-1937 W2, ADR-2032 S2, `agent_hub.webhooks`): on, the webhook
 route accepts a delivery signed with an `app` hook for an installation of its App that a public organization of the
@@ -703,7 +697,6 @@ FEATURES = (
     GITHUB_DELIVERY_LEDGER,
     PLACEMENT_FREE_FIGURE,
     CHILD_ANYWHERE,
-    COORDINATOR_DEFAULT,
     VM_LAUNCHER,
     PLACED_TEST_RUNS,
     CI_CHECK_ANYWHERE,

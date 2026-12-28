@@ -31,20 +31,30 @@ the rollups' retention (`ROLLUP_RETENTION`), whichever is later, where it stops 
 only by its own recomputation (derived, E-66 class 3c); nothing is deleted.
 
 **Late work.** A 5-minute rollup changes whenever a sample of its bucket arrives, also hours later (a runner's outbox
-after an outage, `agent_hub.monitoring.rollup`), long after `RECENT` passed its step. So each pass also reads the
-samples of the sessions and work VMs (`TOTAL_KINDS`) the rollup pass has taken in since its own cursor
-(`received_through`), as the rollup pass reads its touched buckets (`rollup.SLICE_END`, `received_at`'s index, slices of
-`rollup.SLICE_ROWS` samples): up to the rollup pass's cursor less `LATE_COMMIT_SECONDS` (everything received before
-that is in the rollups it committed), at most `LATE_SLICES` slices and, once it has some, no more than `LATE_WINDOWS`
-longest steps per pass; the rest follows with the next passes. It recomputes the platform steps of every step length of
-each longest step those samples fall in that the pass computed before - from `backfill_before` up to the longest step
-the recent steps begin in, which `compute` recomputes anyway (`LATE`). A longest step not computed yet takes the work in
-when the back-fill or the recent steps reach it. The first pass that reads the cursor starts at the rollup pass's.
+after an outage, `agent_hub.monitoring.rollup`), long after `RECENT` passed its step. The rollup pass marks every
+longest step but the current one whose sessions' and work VMs' (`TOTAL_KINDS`) rollups it wrote, in the transaction in
+which it writes them (`hub.fleet_work_mark`, `rollup.mark_fleet_steps`): the mark is durable exactly when the rollups
+are, and the raw samples that same transaction may prune are not needed. After a rollup pass that set no marks (the
+release before, during a rolling update; `metric_rollup_cursor.fleet_marked_through`) the next one marks every longest
+step of the rollups' retention. Each pass reads at most `LATE_WINDOWS` open marks (`OPEN_MARKS`, newest first), the
+count of marks of each as it read it, and recomputes the platform steps of every step length of each marked step it
+computed before - from `backfill_before` up to the longest step the recent steps begin in, which `compute` recomputes
+anyway - that ends after `work_kept` (`LATE`, which keeps the stored work of each step that starts before it). A
+marked step not computed yet takes the work in when the back-fill or the recent steps reach it, one whose rollups may
+all be pruned keeps its stored work; both are marked done unchanged. Right before it moves its cursor the pass sets
+each mark's `done` to the count it read (`take_marks`, `MARK_DONE`): a mark the rollup pass set again meanwhile stays
+open for the next pass, and no row is deleted. `fleet_step_cursor.received_through` is no longer read or written.
 
 **Redo.** `redo_before` recomputes the stored steps once more, one longest step per pass backwards down to
 `backfill_before`, then it is NULL (`redo`): migration `20261227221157_fleet_step_late_and_redo` set it so the steps
-stored before take the load figure rounded per measurement. Every step stays computed meanwhile: the reader's bounds are
-`backfill_before` and `computed_through` alone.
+stored before take the load figure rounded per measurement. It recomputes the load alone: the device steps from the
+measurements (kept without a bound, each stored step of every length with exactly the cores it was computed with, also
+none) and the platform's load from
+them (`PLATFORM_LOAD`); the stored work of a step stays exactly as it is, since the rollups it came from may be pruned
+since. Every step stays computed meanwhile: the reader's bounds are `backfill_before` and `computed_through` alone.
+
+**Retention.** No recomputation replaces the work of a step from rollups that may no longer cover it: `PLATFORM_FILL`
+keeps the stored work of every step that starts before `work_kept` (the rollups' retention plus `WORK_MARGIN`).
 """
 
 from __future__ import annotations
@@ -59,10 +69,9 @@ from psycopg import Connection
 from agent_hub.device.features import CENTRAL_HOST
 from agent_hub.monitoring.rollup import (
     COARSE_TERMS,
+    FLEET_STEP_SECONDS,
     LATE_COMMIT_SECONDS,
     ROLLUP_RETENTION,
-    SLICE_END,
-    SLICE_ROWS,
     TOTAL_KINDS,
 )
 from agent_hub.platform.fleet import CENTRAL_HOSTS_MAX
@@ -73,8 +82,9 @@ PASS_SECONDS = 300.0
 """The interval of the job `monitoring.fleet_steps`: the shortest step."""
 FINE = 300
 """The shortest step, summed from the measurements."""
-STEPS = (300, 1800, 7200, 21600)
-"""The step lengths of the ranges of the capacity charts (`agent_hub.monitoring.capacity.RANGES`)."""
+STEPS = (300, 1800, 7200, FLEET_STEP_SECONDS)
+"""The step lengths of the ranges of the capacity charts (`agent_hub.monitoring.capacity.RANGES`); the longest is the
+step the rollup pass marks (`agent_hub.monitoring.rollup.FLEET_STEP_SECONDS`)."""
 COARSE = STEPS[1:]
 LONGEST = STEPS[-1]
 """Each step length divides it, so a bound at a multiple of it is a step boundary of every one."""
@@ -86,12 +96,9 @@ CHUNK = timedelta(minutes=15)
 """The measurements one statement of `DEVICE_FILL` sums: 60 rows per device, so a statement stays far within 100 ms
 also at a few hundred devices (ADR-1191 section 1)."""
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
-LATE_SLICES = 6
-"""The slices of `SLICE_ROWS` samples a pass reads at most for the late work: 60,000 samples, some 20 minutes of 400
-work VMs' samples, each slice one statement of some 3 ms (`agent_hub.monitoring.rollup.SLICE_ROWS`)."""
 LATE_WINDOWS = 8
-"""The longest steps a pass recomputes at most for the late work, unless the first slice alone holds more: one statement
-of `PLATFORM_FILL` each."""
+"""The open marks a pass takes at most for the late work (`OPEN_MARKS`): one statement of `PLATFORM_FILL` each; the
+rest stays open for the next passes."""
 
 USE_MILLI = f"({FREE_FULL_MILLI} - l.free_milli + {PCT_MILLI - 1}) / {PCT_MILLI} * {PCT_MILLI}"
 """The load figure of one measurement in thousandths, rounded up to a whole percent as
@@ -136,45 +143,72 @@ COARSE_FILL = (
     " AND s.ts >= %(since)s AND s.ts < %(before)s GROUP BY s.device_id, l.step, 3" + _DEVICE_UPSERT
 )
 """Recompute the longer device steps of `[since, before)` (multiples of `LONGEST`) from their 300-s steps."""
+_KEEP_CORES = ("cores = EXCLUDED.cores", "cores = hub.fleet_device_step.cores")
+REDO_DEVICE_FILL = DEVICE_FILL.replace(*_KEEP_CORES)
+"""`DEVICE_FILL` for the redo: the measurements are summed again, but a stored step keeps exactly the cores it was
+computed with, also none (NULL): the device reports its cores of today, not those of the step."""
+REDO_COARSE_FILL = COARSE_FILL.replace(*_KEEP_CORES)
+"""`COARSE_FILL` for the redo: a stored longer step keeps exactly its cores too, also NULL, not the most of its 300-s
+steps (one of them may be new, with the cores of today)."""
 _MEASURED = "s.figures > 0 AND s.cores IS NOT NULL"
 _WORK = dict(COARSE_TERMS)["cpu_core_seconds"]
-PLATFORM_FILL = (
+_LOAD = (
     "WITH d AS (SELECT s.step, s.ts, count(*) AS devices,"
     f" count(*) FILTER (WHERE {_MEASURED}) AS measured,"
     f" coalesce(sum(s.cores) FILTER (WHERE {_MEASURED}), 0) AS cores,"
     f" coalesce(sum(s.use_milli_sum::numeric / s.figures * s.cores) FILTER (WHERE {_MEASURED}), 0) AS use_core_milli"
     " FROM hub.fleet_device_step s WHERE s.step = ANY(%(steps)s::int[]) AND s.ts >= %(since)s AND s.ts < %(before)s"
-    " AND NOT (s.device_id = ANY(%(hidden)s::uuid[])) GROUP BY s.step, s.ts),"
+    " AND NOT (s.device_id = ANY(%(hidden)s::uuid[])) GROUP BY s.step, s.ts)"
+)
+_LOAD_UPSERT = (
+    " ON CONFLICT (step, ts) DO UPDATE SET devices = EXCLUDED.devices, measured = EXCLUDED.measured,"
+    " cores = EXCLUDED.cores, use_core_milli = EXCLUDED.use_core_milli"
+)
+_PLATFORM_INSERT = (
+    "INSERT INTO hub.fleet_platform_step (step, ts, devices, measured, cores, use_core_milli, core_seconds)"
+)
+PLATFORM_FILL = (
+    f"{_LOAD},"
     " w AS (SELECT l.step, date_bin(make_interval(secs => l.step), r.ts, '1970-01-01T00:00:00Z') AS ts,"
     f" sum({_WORK}) AS core_seconds FROM hub.metric_rollup r CROSS JOIN unnest(%(steps)s::int[]) l(step)"
     " WHERE r.ts >= %(since)s AND r.ts < %(before)s AND r.entity_kind = ANY(%(kinds)s::text[])"
     " AND NOT (r.device_id = ANY(%(hidden)s::uuid[])) GROUP BY 1, 2)"
-    " INSERT INTO hub.fleet_platform_step (step, ts, devices, measured, cores, use_core_milli, core_seconds)"
-    " SELECT coalesce(d.step, w.step), coalesce(d.ts, w.ts), coalesce(d.devices, 0), coalesce(d.measured, 0),"
-    " coalesce(d.cores, 0), coalesce(d.use_core_milli, 0), w.core_seconds FROM d FULL JOIN w ON w.step = d.step"
-    " AND w.ts = d.ts ON CONFLICT (step, ts) DO UPDATE SET devices = EXCLUDED.devices, measured = EXCLUDED.measured,"
-    " cores = EXCLUDED.cores, use_core_milli = EXCLUDED.use_core_milli, core_seconds = EXCLUDED.core_seconds"
+    f" {_PLATFORM_INSERT} SELECT coalesce(d.step, w.step), coalesce(d.ts, w.ts), coalesce(d.devices, 0),"
+    " coalesce(d.measured, 0), coalesce(d.cores, 0), coalesce(d.use_core_milli, 0),"
+    " CASE WHEN coalesce(d.ts, w.ts) >= %(kept)s THEN w.core_seconds END FROM d FULL JOIN w ON w.step = d.step"
+    " AND w.ts = d.ts WHERE d.ts IS NOT NULL OR w.ts >= %(kept)s"
+    f"{_LOAD_UPSERT}, core_seconds = CASE WHEN EXCLUDED.ts >= %(kept)s THEN EXCLUDED.core_seconds"
+    " ELSE hub.fleet_platform_step.core_seconds END"
 )
 """Recompute every platform step of `[since, before)` (multiples of `LONGEST`) from the device steps and the 5-minute
 rollups of the sessions and work VMs (`TOTAL_KINDS`), the central executors' hosts left out. A step with neither a
-measurement nor measured work gets no row: the reader shows it as computed and empty."""
+measurement nor measured work gets no row: the reader shows it as computed and empty. The work of a step that starts
+before `kept` (`work_kept`) is left as it is stored, and a new row of such a step gets none: its rollups may be pruned
+completely or in part, and a sum of what is left would replace the work the step carried (as `rollup.COARSE_FILL`
+keeps a two-hour bucket past the retention)."""
+PLATFORM_LOAD = (
+    f"{_LOAD} {_PLATFORM_INSERT} SELECT d.step, d.ts, d.devices, d.measured, d.cores, d.use_core_milli, NULL FROM d"
+    f"{_LOAD_UPSERT}"
+)
+"""Recompute the load of every platform step of `[since, before)` from the device steps alone, for the redo: the stored
+work of a step (`core_seconds`) stays exactly as it is, and a new row gets none."""
+WORK_MARGIN = timedelta(seconds=LATE_COMMIT_SECONDS)
+"""How far after the rollups' retention edge a step must start for its work to be recomputed: the rollup pass that
+prunes may start while the pass of the steps runs, with a later clock."""
 OLDEST_SQL = (
     "SELECT min(l.measured_at) FROM hub.device d CROSS JOIN LATERAL (SELECT l.measured_at FROM hub.device_load l"
     " WHERE l.device_id = d.id ORDER BY l.measured_at LIMIT 1) l WHERE NOT (d.id = ANY(%s::uuid[]))"
 )
 """The oldest measurement of a runner device: the first row of each device's history by its primary key."""
 CURSOR_SQL = (
-    "SELECT computed_through, backfill_before, backfill_done, received_through, redo_before FROM hub.fleet_step_cursor"
-    " WHERE id = 1 FOR UPDATE"
+    "SELECT computed_through, backfill_before, backfill_done, redo_before FROM hub.fleet_step_cursor WHERE id = 1"
+    " FOR UPDATE"
 )
-ROLLED_SQL = "SELECT received_through FROM hub.metric_rollup_cursor WHERE id = 1"
-"""The rollup pass's cursor, without its lock: the start of its newest committed pass (`rollup.STARTED`)."""
-LATE_SQL = (
-    f"SELECT DISTINCT date_bin(make_interval(secs => {LONGEST}), n.ts, '1970-01-01T00:00:00Z') FROM hub.metric_sample n"
-    " WHERE n.received_at > %(low)s AND n.received_at <= %(high)s AND n.entity_kind = ANY(%(kinds)s::text[])"
-)
-"""The longest steps of the samples of sessions and work VMs received in `(low, high]` (one slice, `received_at`'s
-index): those whose work a rollup took in since the cursor."""
+"""The cursor, locked: one pass at a time. Its column `received_through` is no longer read (module docstring)."""
+OPEN_MARKS = "SELECT ts, marks FROM hub.fleet_work_mark WHERE done < marks ORDER BY ts DESC LIMIT %s"
+"""The open marks of the late work, newest first, with the count of marks as read (index `fleet_work_mark_open`)."""
+MARK_DONE = "UPDATE hub.fleet_work_mark SET done = greatest(done, %s) WHERE ts = %s"
+"""Take in a mark up to the count read: one the rollup pass set again since stays open (`done < marks`)."""
 LATE = PLATFORM_FILL
 """A longest step's platform steps of every length, recomputed for late work (`PLATFORM_FILL` over
 `[ts, ts + LONGEST)`): the work comes from the rollups, and the device steps it reads stay as they are."""
@@ -224,18 +258,39 @@ def _chunks(since: datetime, before: datetime) -> list[tuple[datetime, datetime]
     return spans
 
 
-def compute(connection: Connection[Any], since: datetime, before: datetime, hidden: list[str]) -> tuple[int, int, int]:
+def work_kept(now: datetime) -> datetime:
+    """The oldest start of a step whose work a pass at `now` recomputes (`PLATFORM_FILL`): its 5-minute rollups are all
+    within their retention, also for a rollup pass that prunes `WORK_MARGIN` later."""
+    return now - ROLLUP_RETENTION + WORK_MARGIN
+
+
+def compute(
+    connection: Connection[Any],
+    now: datetime,
+    since: datetime,
+    before: datetime,
+    hidden: list[str],
+    *,
+    work: bool = True,
+) -> tuple[int, int, int]:
     """Recompute the 300-s device steps of `[since, before)` (300-s bounds), then every longer device step and every
-    platform step of the longest steps that hold them; the rows of each."""
+    platform step of the longest steps that hold them; the rows of each. Without `work` (the redo) the platform steps
+    take only the load (`PLATFORM_LOAD`) and a stored device step of every length keeps exactly its cores, also NULL
+    (`REDO_DEVICE_FILL`, `REDO_COARSE_FILL`)."""
+    fill, coarse_fill = (DEVICE_FILL, COARSE_FILL) if work else (REDO_DEVICE_FILL, REDO_COARSE_FILL)
     fine = sum(
-        connection.execute(DEVICE_FILL, {"hidden": hidden, "since": start, "before": end}).rowcount
+        connection.execute(fill, {"hidden": hidden, "since": start, "before": end}).rowcount
         for start, end in _chunks(since, before)
     )
     wide = {"since": floor_to(since, LONGEST), "before": ceil_to(before, LONGEST)}
-    coarse = connection.execute(COARSE_FILL, {**wide, "steps": list(COARSE)}).rowcount
-    platform = connection.execute(
-        PLATFORM_FILL, {**wide, "steps": list(STEPS), "hidden": hidden, "kinds": list(TOTAL_KINDS)}
-    ).rowcount
+    coarse = connection.execute(coarse_fill, {**wide, "steps": list(COARSE)}).rowcount
+    params = {**wide, "steps": list(STEPS), "hidden": hidden}
+    if work:
+        platform = connection.execute(
+            PLATFORM_FILL, {**params, "kinds": list(TOTAL_KINDS), "kept": work_kept(now)}
+        ).rowcount
+    else:
+        platform = connection.execute(PLATFORM_LOAD, params).rowcount
     return fine, coarse, platform
 
 
@@ -256,65 +311,57 @@ def backfill(
     if before <= bound:
         return 0, before, True
     since = max(before - timedelta(seconds=LONGEST), bound)
-    written = sum(compute(connection, since, before, hidden))
+    written = sum(compute(connection, now, since, before, hidden))
     return written, since, since <= bound
 
 
-def late_steps(connection: Connection[Any], low: datetime, high: datetime) -> tuple[set[datetime], datetime]:
-    """The longest steps of the samples of sessions and work VMs received in `(low, high]`, read slice by slice
-    (`SLICE_END`, `LATE_SQL`; module docstring, "Late work"), and how far the reading reached: at most `LATE_SLICES`
-    slices, and a slice that would bring the steps past `LATE_WINDOWS` is left to the next pass, unless it is the
-    first."""
-    found: set[datetime] = set()
-    start = low
-    for _ in range(LATE_SLICES):
-        end = connection.execute(SLICE_END, {"low": start, "rows": SLICE_ROWS - 1}).fetchone()
-        stop = high if end is None or end[0] >= high else cast(datetime, end[0])
-        steps = {
-            row[0] for row in connection.execute(LATE_SQL, {"low": start, "high": stop, "kinds": list(TOTAL_KINDS)})
-        }
-        if found and len(found | steps) > LATE_WINDOWS:
-            return found, start
-        found |= steps
-        start = stop
-        if stop >= high:
-            break
-    return found, start
+def open_marks(connection: Connection[Any]) -> list[tuple[datetime, int]]:
+    """At most `LATE_WINDOWS` open marks of the late work (`OPEN_MARKS`), each with the count of marks as read."""
+    return [(row[0], int(row[1])) for row in connection.execute(OPEN_MARKS, (LATE_WINDOWS,)).fetchall()]
 
 
 def late(
-    connection: Connection[Any], received: datetime | None, low: datetime | None, high: datetime, hidden: list[str]
-) -> tuple[int, datetime | None]:
-    """The late work (module docstring): the platform steps of every longest step from `low` (`backfill_before`) up to
-    `high` (exclusive, where the recent steps begin) whose sessions' and work VMs' samples the rollup pass took in
-    since `received`; the rows written and the new `received_through`."""
-    found = connection.execute(ROLLED_SQL).fetchone()
-    if found is None or found[0] is None:
-        return 0, received  # no rollup pass yet
-    rolled = cast(datetime, found[0]) - timedelta(seconds=LATE_COMMIT_SECONDS)
-    if received is None:
-        return 0, rolled  # the first pass: everything before is in the steps computed so far or still to come
-    if received >= rolled:
-        return 0, received  # nothing new, or the rollup pass's clock stepped back: keep the cursor
-    steps, reached = late_steps(connection, received, rolled)
+    connection: Connection[Any],
+    now: datetime,
+    marks: list[tuple[datetime, int]],
+    *,
+    low: datetime | None,
+    high: datetime,
+    hidden: list[str],
+) -> int:
+    """The late work (module docstring): the platform steps of every marked longest step (`marks`, read by `open_marks`
+    before the recent steps were computed) from `low` (`backfill_before`) up to `high` (exclusive, where the recent
+    steps begin) that overlaps the steps whose work is recomputed (it ends after `work_kept`), recomputed; `LATE`
+    decides per step which work it replaces, so a longest step that straddles the retention's edge takes the late work
+    of its shorter steps that start after it and keeps the stored work of the others. The rows written."""
     written = 0
-    for ts in sorted(steps):
-        if low is not None and low <= ts and ts + timedelta(seconds=LONGEST) <= high:
-            params = {"since": ts, "before": ts + timedelta(seconds=LONGEST), "steps": list(STEPS)}
-            written += connection.execute(LATE, {**params, "hidden": hidden, "kinds": list(TOTAL_KINDS)}).rowcount
-    return written, reached
+    kept = work_kept(now)
+    for ts, _ in marks:
+        end = ts + timedelta(seconds=LONGEST)
+        if low is not None and low <= ts and end <= high and end > kept:
+            params = {"since": ts, "before": end, "steps": list(STEPS)}
+            late_params = {**params, "hidden": hidden, "kinds": list(TOTAL_KINDS), "kept": kept}
+            written += connection.execute(LATE, late_params).rowcount
+    return written
+
+
+def take_marks(connection: Connection[Any], marks: list[tuple[datetime, int]]) -> None:
+    """Take in every mark read (`marks`) up to the count read (`MARK_DONE`), in the order of the steps as the rollup
+    pass marks them, right before the pass moves its cursor: a mark row stays locked only until the pass commits."""
+    for ts, count in sorted(marks):
+        connection.execute(MARK_DONE, (count, ts))
 
 
 def redo(
-    connection: Connection[Any], before: datetime | None, low: datetime | None, hidden: list[str]
+    connection: Connection[Any], now: datetime, before: datetime | None, low: datetime | None, hidden: list[str]
 ) -> tuple[int, datetime | None]:
     """One step of the redo (module docstring): the longest step that ends at `before` (`redo_before`; the part of it
-    from `low`, `backfill_before`, on), recomputed; the rows written and the new `redo_before`, None once it reached
-    `low`."""
+    from `low`, `backfill_before`, on), its load recomputed and its work left as stored (`compute` without `work`);
+    the rows written and the new `redo_before`, None once it reached `low`."""
     if before is None or low is None or before <= low:
         return 0, None
     since = max(floor_to(before - timedelta(microseconds=1), LONGEST), low)
-    written = sum(compute(connection, since, before, hidden))
+    written = sum(compute(connection, now, since, before, hidden, work=False))
     return written, since if since > low else None
 
 
@@ -322,24 +369,28 @@ def run(connection: Connection[Any], now: datetime) -> FleetPass:
     """One pass in one transaction (module docstring): the recent steps, the late work, one step of the redo and one
     back-fill step."""
     with connection.transaction():
-        through, before, done, received, again = cast(
-            tuple[datetime | None, datetime | None, bool, datetime | None, datetime | None],
+        through, before, done, again = cast(
+            tuple[datetime | None, datetime | None, bool, datetime | None],
             connection.execute(CURSOR_SQL).fetchone(),
         )
+        # the marks before the recent steps: a mark it takes in without recomputing its step (the recent steps', one
+        # not computed yet) stands for rollups committed before these read them
+        marks = open_marks(connection)
         hidden = hidden_hosts(connection)
         since, end = window(now, through)
-        fine, coarse, platform = compute(connection, since, end, hidden) if since < end else (0, 0, 0)
-        late_rows, received = late(connection, received, before, floor_to(since, LONGEST), hidden)
-        redone, again = redo(connection, again, before, hidden)
+        fine, coarse, platform = compute(connection, now, since, end, hidden) if since < end else (0, 0, 0)
+        late_rows = late(connection, now, marks, low=before, high=floor_to(since, LONGEST), hidden=hidden)
+        redone, again = redo(connection, now, again, before, hidden)
         if before is None:
             before = since  # the first pass: the back-fill goes backwards from where it started
         backfilled = 0
         if not done:
             backfilled, before, done = backfill(connection, now, before, hidden)
+        take_marks(connection, marks)
         connection.execute(
             "UPDATE hub.fleet_step_cursor SET computed_through = %s, backfill_before = %s, backfill_done = %s,"
-            " received_through = %s, redo_before = %s WHERE id = 1",
-            (end if through is None else max(end, through), before, done, received, again),
+            " redo_before = %s WHERE id = 1",
+            (end if through is None else max(end, through), before, done, again),
         )
     return FleetPass(fine, coarse, platform, backfilled, late_rows, redone)
 

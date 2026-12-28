@@ -56,6 +56,8 @@ The same day the check of the rows is read from the run that judged them and hol
    - The hub reads the result from that annotation and never from the commit status, which only shows it (`agent_hub.automerge.heavyrows`).
      A status names no run and no creator, so whoever may post one could turn it green; a check run and its annotations belong to one workflow run at exactly one commit.
      The hub takes them only from the newest job `platform tests` of a run of `platform-pr-check.yml` at the head it judges.
+     A re-run of only the failed jobs lists a job that passed as a copy that can lack its annotations.
+     The hub then reads them from the original: the same job, with the same start, in an earlier attempt of the same workflow run.
      The other way, to compute the result again in the hub, needs the history of the branch, which the hub does not keep, and would be a second copy of the rule.
    - No result is no proof that nothing is missing.
      While the job has not ended or its result cannot be read, the head is not judged: the hub sets no Ready, refuses one a session asks for, orders no Review 2, gives no job for the rows and merges nothing.
@@ -90,6 +92,10 @@ The same day the check of the rows is read from the run that judged them and hol
   Enforcing that is a change of its own.
 - Whoever may only post commit statuses can no longer turn the check green.
   Whoever may write to the branch still can, because the workflow file and the script that judge the rows are those of the branch, as with every light check; a review sees such a change, and the release reads the rows themselves (ADR-2559).
+- A posted `heavy test rows` that is not green still holds the merge, though the annotation is green: GitHub then calls the head `unstable`, and the hub merges no such head.
+  That errs on the safe side, and a new run of the light checks posts the status again.
+- When a re-run turns the red light check of a delivered `fix_checks` green and only the rows are open, that job stays the head's and no new one names the heavy runs.
+  Its step 1c says what to do then; a session that pushes nothing gets the job again while the hub leads, and else the question `no_push` comes after `FIX_WAIT`.
 - The build of the facts reads the annotations of one ended job more per head, once and in the background, never in a request.
 
 ## Alternatives considered
