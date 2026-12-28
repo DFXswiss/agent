@@ -40,6 +40,66 @@ export type Blocker = (typeof BLOCKERS)[number];
 /** Who acts next. */
 export const NEXT = ['person', 'author', 'merge', 'ci', 'release'] as const;
 export type NextActor = (typeof NEXT)[number];
+/** Which state of its next step holds (ADR-3368): `idle` says that nothing works on the pull request, `hidden` that its
+ *  task lies in a workgroup the reader does not read. */
+export const WORK_KINDS = ['running', 'ordered', 'waiting', 'owner', 'idle', 'hidden'] as const;
+export type WorkKind = (typeof WORK_KINDS)[number];
+/** Who has the next step; the first four are named with their ID. */
+export const WORK_ACTORS = ['session', 'review', 'operation', 'test_run', 'hub', 'checks', 'github', 'owner'] as const;
+export type WorkActor = (typeof WORK_ACTORS)[number];
+/** The next steps, for `idle` what is missing (`agent_hub.coordinator.nextstep.STEPS`). */
+export const WORK_STEPS = [
+  'quick_checks',
+  'review_1',
+  'review_2',
+  'fix_review',
+  'fix_checks',
+  'rerun',
+  'conflict',
+  'closing',
+  'ask',
+  'write_back',
+  'hand_back',
+  'checks_pending',
+  'checks_held',
+  'light_missing',
+  'fork_head',
+  'auto_fix',
+  'conflict_list',
+  'rerun_pending',
+  'turn_open',
+  'no_change_yet',
+  'merge_unknown',
+  'review_running',
+  'quick_running',
+  'work_running',
+  'fix_running',
+  'other_job',
+  'person_asked',
+  'person_wait',
+  'ready_pending',
+  'merge_pending',
+  'change_unread',
+  'carry_pending',
+  'review2_unread',
+  'silent',
+  'read_throttled',
+  'read_failed',
+  'not_tied',
+  'not_core',
+  'not_read_yet',
+  'merge',
+  'merge_queued',
+  'merge_blocked',
+  'release_merge',
+  'work',
+  'no_task',
+  'not_led',
+  'not_seen',
+  'head_unread',
+  'unknown',
+] as const;
+export type WorkStep = (typeof WORK_STEPS)[number];
 /** The list's own filter "Age": open for longer than 24 hours, 7 days or 30 days. While the feature `pulls_age_filter`
  *  is on the query `age` is the page's instead (`core/pulls/age.ts`: `24h`, `3d`, `7d`; ADR-1516 section 11). */
 export const AGES = ['day', 'week', 'month'] as const;
@@ -49,6 +109,21 @@ export const SORTS = ['newest', 'oldest', 'changed', 'state'] as const;
 export const NO_TASK = 'none';
 /** The rows of one page of the hub (`agent_hub.pulls.every.OPEN_ALL_MAX`). */
 export const OPEN_ALL_PAGE = 50;
+
+/** What happens next on a pull request, as the hub derives it (ADR-3368). A time the hub does not know is null. */
+export interface OpenWork {
+  readonly kind: WorkKind;
+  /** Null only for `hidden`. */
+  readonly step: WorkStep | null;
+  /** The hub's own word of a step that is `unknown`. */
+  readonly unknown: string | null;
+  readonly by: { readonly kind: WorkActor; readonly id: string | null } | null;
+  readonly since: string | null;
+  /** By when the state must have ended; for `idle` the latest time the hub acts again by itself. */
+  readonly until: string | null;
+  /** `until` passed, by the hub's clock. */
+  readonly overdue: boolean;
+}
 
 export interface OpenAllPull {
   /** The hub's ID of the pull request: the `after` of the next page. */
@@ -73,6 +148,7 @@ export interface OpenAllPull {
   readonly taskHidden: boolean;
   readonly personId: string | null;
   readonly next: NextActor;
+  readonly work: OpenWork;
 }
 
 /** The filters and the order of one list ('' or absent: none). */
@@ -108,6 +184,37 @@ function task(value: unknown): OpenAllPull['task'] {
   if (value === null) return null;
   if (!isRecord(value) || !isText(value.id) || !(value.number === null || isCount(value.number))) invalid();
   return { id: value.id, number: value.number };
+}
+
+const isTextOrNull = (value: unknown): value is string | null => value === null || isText(value);
+
+function actor(value: unknown): OpenWork['by'] {
+  if (value === null) return null;
+  if (!isRecord(value) || !oneOf(WORK_ACTORS, value.kind) || !isTextOrNull(value.id)) invalid();
+  return { kind: value.kind, id: value.id };
+}
+
+function work(value: unknown): OpenWork {
+  if (
+    !isRecord(value) ||
+    !oneOf(WORK_KINDS, value.kind) ||
+    !(value.step === null || oneOf(WORK_STEPS, value.step)) ||
+    !isTextOrNull(value.unknown) ||
+    !isTextOrNull(value.since) ||
+    !isTextOrNull(value.until) ||
+    typeof value.overdue !== 'boolean'
+  ) {
+    invalid();
+  }
+  return {
+    kind: value.kind,
+    step: value.step,
+    unknown: value.unknown,
+    by: actor(value.by),
+    since: value.since,
+    until: value.until,
+    overdue: value.overdue,
+  };
 }
 
 function pull(value: unknown): OpenAllPull {
@@ -151,6 +258,7 @@ function pull(value: unknown): OpenAllPull {
     taskHidden: value.task_hidden,
     personId: value.person_id,
     next: value.next,
+    work: work(value.work),
   };
 }
 

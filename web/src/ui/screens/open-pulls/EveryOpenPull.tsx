@@ -14,7 +14,8 @@
 //   age of its own (ADR-1516 section 11): one age filter for the whole page.
 // - Each row: the repository and number as the link to the pull request on GitHub (a link the person follows; the page
 //   reads only the Agent API), the title, the author, the responsible task and person or "No task", when it was opened
-//   and changed last, its state in words with its tone, what blocks it in plain words and who acts next.
+//   and changed last, its state in words with its tone, what blocks it in plain words, who acts next, and what happens
+//   next on it: the step, who has it, since when and until when, or that nothing works on it (ADR-3368).
 // - Each list loads pages of 50: the control at its end reads one more, "Load all" every page up to `MAX_PAGES`; every
 //   read of the page (a live frame `pulls`, "Reload", the fallback every 20 s) reads the pages asked for again, one after the
 //   other, and keeps nothing of an earlier answer (`useOrgRead`, `readOpenAll`). A new filter starts again at one page.
@@ -35,10 +36,12 @@ import {
   type OpenKind,
   type OpenPages,
   type OpenState,
+  type OpenWork,
   openAllQuery,
   readOpenAll,
   SORTS,
   STATES,
+  type WorkKind,
 } from '../../../core/repos/openAll';
 import type { TasksContext } from '../../../core/tasks/pull';
 import { FilterBar, type FilterDef } from '../../calm/FilterBar';
@@ -70,6 +73,16 @@ export const STATE_TONE: Readonly<Record<OpenState, Tone>> = {
   review: 'warn',
   waiting: 'busy',
   ready: 'good',
+};
+
+/** The tone of each kind of next step: a pull request nothing works on is bad, one that waits for the owner a warning. */
+export const WORK_TONE: Readonly<Record<WorkKind, Tone>> = {
+  running: 'busy',
+  ordered: 'busy',
+  waiting: 'neutral',
+  owner: 'warn',
+  idle: 'bad',
+  hidden: 'neutral',
 };
 
 const H2 = 'min-w-0 text-lg font-bold text-gray-900 [overflow-wrap:anywhere]';
@@ -405,6 +418,56 @@ function NextActor({ item, person }: { readonly item: OpenAllPull; readonly pers
   );
 }
 
+/** What happens next on the pull request, as the hub derives it (ADR-3368): the kind of its state, the step, who has it,
+ *  since when and until when. A time the hub does not know is not shown. */
+function Work({ work }: { readonly work: OpenWork }) {
+  const { t } = useI18n();
+  const { by } = work;
+  return (
+    <span className="flex min-w-0 flex-col gap-1 text-xs text-gray-600" data-testid="pulls.every.work">
+      <StateLabel
+        label={t(`pulls.every.work.kind.${work.kind}`)}
+        tone={work.overdue ? 'bad' : WORK_TONE[work.kind]}
+        code={work.kind}
+        wrap
+        testId="pulls.every.work.kind"
+      />
+      {work.step !== null && (
+        <span className="min-w-0 [overflow-wrap:anywhere]" data-testid="pulls.every.work.step" data-step={work.step}>
+          {t(`pulls.every.work.step.${work.step}`, { word: work.unknown ?? '' })}
+        </span>
+      )}
+      {by !== null && (
+        <span className="min-w-0 [overflow-wrap:anywhere]" data-testid="pulls.every.work.by" data-by={by.kind}>
+          {t(`pulls.every.work.by.${by.kind}`)}
+          {by.id !== null && ` ${by.id.slice(0, 8)}`}
+        </span>
+      )}
+      {work.since !== null && (
+        <span className="flex items-center gap-1" data-testid="pulls.every.work.since">
+          {t('pulls.every.work.since')} <TimeLabel at={Date.parse(work.since)} testId="pulls.every.work.since.at" />
+        </span>
+      )}
+      {work.until !== null && (
+        <span className="flex items-center gap-1" data-testid="pulls.every.work.until">
+          {t(
+            work.overdue
+              ? 'pulls.every.work.overdue'
+              : work.kind === 'idle'
+                ? 'pulls.every.work.again'
+                : 'pulls.every.work.until',
+          )}{' '}
+          <TimeLabel
+            at={Date.parse(work.until)}
+            variant={work.overdue ? 'relative' : 'until'}
+            testId="pulls.every.work.until.at"
+          />
+        </span>
+      )}
+    </span>
+  );
+}
+
 /** What blocks the pull request, in plain words, one after the other. */
 function Blockers({ blockers }: { readonly blockers: readonly Blocker[] }) {
   const { t } = useI18n();
@@ -486,6 +549,7 @@ function OpenRow({ item }: RowProps<OpenAllPull>) {
       <div className="flex min-w-0 flex-col gap-1">
         <span className="text-xs text-gray-600 md:hidden">{t('pulls.every.col.next')}</span>
         <NextActor item={item} person={person} />
+        <Work work={item.work} />
       </div>
       <div className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-xs text-gray-600 md:flex-col">
         <span className="flex items-center gap-1" data-testid="pulls.every.opened">

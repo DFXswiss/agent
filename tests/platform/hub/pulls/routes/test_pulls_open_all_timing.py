@@ -19,12 +19,14 @@ from __future__ import annotations
 
 import dataclasses
 import time
+from datetime import timedelta
 from typing import Any
 
 import psycopg
 import pytest
 
 from agent_hub import features
+from agent_hub.crypto.encoding import format_time
 from agent_hub.http import limits, timing
 from agent_hub.pulls import every
 from tests.platform.hub.conftest import HubDatabase
@@ -37,8 +39,10 @@ BOUND_MS = 100.0
 ROUTE = "GET /v1/orgs/{org}/pulls/open-all"
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 SEED = f"""
-INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, read_at, reconciled_at, reader, reconcile_seconds)
-SELECT {V7}, %(org)s, 'example-org/repo-' || r, %(now)s, %(now)s, %(now)s, 'ok', 60 FROM generate_series(1, {REPOS}) r;
+INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, read_at, reconciled_at, reader, reconcile_seconds,
+  coordinated)
+SELECT {V7}, %(org)s, 'example-org/repo-' || r, %(now)s, %(now)s, %(now)s, 'ok', 60, true
+FROM generate_series(1, {REPOS}) r;
 INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base, head, head_sha,
   created_at, updated_at, changed_at, ci, mergeable, mergeable_current, review1_result, review1_head_sha,
   review1_on_head, review2_result, review2_head_sha, review2_on_head, class, counted, merge_ready, release, read_at,
@@ -68,6 +72,62 @@ SELECT {V7}, %(org)s, p.repo_id, p.number,
   %(now)s
 FROM hub.core_pull p WHERE p.org_id = %(org)s AND p.number %% 5 <> 0 AND p.number %% 4 <> 3;
 """
+SUBAGENTS, OPERATIONS, LINKS, CHECKS = 10, 200, 40, 60
+
+
+def _own(value: str, salt: str) -> str:
+    """A UUIDv7 made from the SQL text `value`, the same one in every statement of the seed."""
+    return f"overlay(overlay(md5({value} || '{salt}')::uuid::text placing '7' from 15 for 1) placing 'a' from 20 for 1)"
+
+
+TASK = _own("p.id::text", "task") + "::uuid"
+MAIN_TEXT = _own("p.id::text", "main")
+OWNED = "hub.core_pull p WHERE p.org_id = %(org)s AND p.state = 'open' AND p.number %% 8 <> 7"
+LED = f"""
+INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)
+SELECT {TASK}, %(org)s, %(wg)s, (ARRAY[%(reader)s, %(writer)s, %(admin)s]::uuid[])[1 + p.number %% 3], 'working',
+  %(now)s, %(now)s, %(now)s FROM {OWNED};
+INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source, at)
+SELECT {V7}, %(org)s, p.repo_id, p.number, {TASK}, {MAIN_TEXT}::uuid, {V7}, 'created', 'operation', %(now)s
+FROM {OWNED};
+INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source, at)
+SELECT {V7}, %(org)s, p.repo_id, n, {TASK}, {MAIN_TEXT}::uuid, {V7}, CASE WHEN n %% 2 = 0 THEN 'pushed' ELSE 'read' END,
+  'operation', %(now)s - interval '1 day' FROM generate_series(1, {LINKS}) n CROSS JOIN {OWNED};
+INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state, created_at)
+SELECT CASE WHEN s = 0 THEN {MAIN_TEXT}::uuid ELSE {V7} END, {TASK}, %(org)s, %(wg)s, %(writer)s,
+  CASE WHEN s > 0 THEN {MAIN_TEXT}::uuid END, least(s, 1),
+  CASE WHEN s = 0 AND p.number %% 2 = 0 OR s = 1 AND p.number %% 4 <> 1 THEN 'working' ELSE 'idle' END, %(now)s
+FROM generate_series(0, {SUBAGENTS}) s CROSS JOIN {OWNED};
+INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)
+SELECT s.id, n, CASE WHEN n %% 2 = 1 THEN 'working' ELSE 'idle' END, %(now)s, %(now)s
+FROM hub.session s CROSS JOIN generate_series(1, 20) n WHERE s.org_id = %(org)s
+  AND s.task_id IN (SELECT {TASK} FROM {OWNED});
+INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, created_at,
+  finished_at)
+SELECT {V7}, %(org)s, %(wg)s, {TASK}, {MAIN_TEXT}::uuid, {V7}, %(writer)s, 'test.run',
+  CASE WHEN n = 1 AND p.number %% 3 = 0 THEN 'executing' ELSE 'succeeded' END, %(now)s - make_interval(mins => n),
+  CASE WHEN n = 1 AND p.number %% 3 = 0 THEN NULL ELSE %(now)s - make_interval(mins => n - 1) END
+FROM generate_series(1, {OPERATIONS}) n CROSS JOIN {OWNED};
+INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, driver_state)
+SELECT {TASK}, 'coordinator', 1, 'on', %(writer)s, 'web', %(now)s, jsonb_build_object('step',
+  CASE WHEN p.number %% 2 = 1 THEN 'fixing' ELSE 'review_1' END, 'repo',
+  (SELECT r.full_name FROM hub.core_repo r WHERE r.id = p.repo_id), 'number', p.number, 'head', p.head_sha, 'since',
+  %(at)s::text, 'carry', repeat('c', 2000), 'order', jsonb_build_object('kind',
+  CASE WHEN p.number %% 2 = 1 THEN 'fix_review' ELSE 'review_1' END, 'at', %(at)s::text, 'delivered_at',
+  %(at)s::text, 'session_id', {MAIN_TEXT}), 'others', (SELECT jsonb_object_agg('example-org/old#' || n,
+  jsonb_build_object('step', 'closed', 'repo', 'example-org/old', 'number', n, 'carry', repeat(md5(n::text), 60)))
+  FROM generate_series(1, 20) n)) FROM {OWNED};
+INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion, github_id,
+  completed_at, read_at)
+SELECT {V7}, %(org)s, r.id, repeat('b', 40), 'check_run', 'CI', 'check-' || n, 'completed', 'success', n, %(now)s,
+  %(now)s
+FROM hub.core_repo r CROSS JOIN generate_series(1, {CHECKS}) n WHERE r.org_id = %(org)s;
+"""
+"""The work the field `work` reads (ADR-3368): seven in eight open pull requests have a task of their own that leads
+them, with a kept state of 20 further pull requests, links to 40 ended ones, a main session, 10 subagents with 20 state
+changes each and 200 operations, one of which ended in each of the last minutes, so nearly each row of a page is another
+task. Every second main session and one subagent of most tasks run. Every second task has a delivered fix job, which the
+machine orders again when nobody works on it, so its ended work and the 60 check runs of its head are read too."""
 RESULTS = (
     "CROSS JOIN LATERAL (VALUES (1, p.review1_result), (2, p.review2_result)) v(run, result) WHERE p.org_id = %(org)s"
 )
@@ -100,9 +160,21 @@ SOURCES = {True: COMMENTS, False: RECORDS}
 """The review rows of the source the switch `records_decide` does not count, by its state: every run of the review
 columns is held by them only, so each row of a page takes both lookups of `review_source.hidden` per run, the most a
 page reads for its reviews."""
-ANALYZE = "ANALYZE hub.core_repo, hub.core_pull, hub.task, hub.core_pull_task, hub.core_review, hub.pull_record"
-SEEDED = ("hub.core_repo", "hub.core_pull", "hub.task", "hub.core_pull_task", "hub.core_review", "hub.pull_record")
-"""The tables `SEED` and `SOURCES` fill, quieted before the first timed call (`tests/platform/hub/quiet.py`,
+SEEDED = (
+    "hub.core_repo",
+    "hub.core_pull",
+    "hub.task",
+    "hub.core_pull_task",
+    "hub.core_check",
+    "hub.core_review",
+    "hub.pull_record",
+    "hub.session",
+    "hub.session_transition",
+    "hub.operation",
+    "hub.task_mode",
+)
+ANALYZE = "ANALYZE " + ", ".join(SEEDED)
+"""The tables `SEED`, `LED` and `SOURCES` fill, quieted before the first timed call (`tests/platform/hub/quiet.py`,
 CONTRIBUTING)."""
 SETTING = [f"example-org/repo-{r}" for r in range(1, REPOS + 1)]
 
@@ -123,7 +195,8 @@ def seed(desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, r
         "admin_task": "abcdef03-0000-7000-8000-000000000003",
         **people,
     }
-    for statement in (SEED + SOURCES[records] + ";" + ANALYZE).split(";"):
+    params["at"] = format_time(desk.hub.clock() - timedelta(minutes=5))
+    for statement in (SEED + LED + SOURCES[records] + ";" + ANALYZE).split(";"):
         if statement.strip():
             owner.execute(statement, params)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
@@ -207,6 +280,10 @@ def test_every_request_of_every_open_pull_request_stays_below_100_ms(
     # the rows of the source that does not count authorize nothing: every run shows as no review, so no pull request
     # waits with both reviews or is ready to merge
     assert {row["state"] for row in whole} == set(every.STATES) - {"waiting", "ready"}
+    # the field `work` is read for real: tasks that run a test or a session, that rest, and none at all
+    assert {row["work"]["kind"] for row in whole} >= {"running", "waiting", "idle"}
+    assert {row["work"]["step"] for row in whole if row["work"]["kind"] == "idle"} >= {"fix_review"}
+    assert {(row["work"]["by"] or {}).get("kind") for row in whole} >= {"test_run", "session", None}
     for query in queries:
         rows, found, _took = pages(query)
         assert len(rows) == found, query
@@ -226,6 +303,9 @@ def test_every_request_of_every_open_pull_request_stays_below_100_ms(
         f" ({longest.shape.text!r})"
     )
     print(by_age(measured))
+    print(f"median {sorted(took)[len(took) // 2]:.1f} ms at the client; the slowest of each statement:")
+    for kept in sorted(statements, key=lambda kept: kept.largest, reverse=True)[:12]:
+        print(f"  {kept.largest * 1000:5.1f} ms of {kept.count}: {kept.shape.text!r}")
     assert snapshot.failures == 0
     assert max(took) <= BOUND_MS, f"a request took {max(took):.1f} ms ({sorted(took)[-10:]})"
     assert hub * 1000 <= BOUND_MS, f"a request took {hub * 1000:.1f} ms at the hub"
