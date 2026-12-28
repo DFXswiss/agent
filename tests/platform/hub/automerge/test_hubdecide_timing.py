@@ -96,8 +96,8 @@ def left_alone(
     measured: dict[str, list[float]],
 ) -> None:
     """The sweep while the hub reads the `LEFT_ALONE` newest finished pull requests after the others on their build
-    (`hubdecide.TRIED_PULLS`): they come after all others (`_TRIED_PULL`, one hashed look-up per row), and the others are
-    found; then every link of a finished pull request holds a handed attempt whose request is open (`MERGING`), so
+    (`hubdecide.TRIED_PULLS`): they come after all others (`_TRIED_PULL`, one hashed look-up per row), and the others
+    are found; then every link of a finished pull request holds a handed attempt whose request is open (`MERGING`), so
     `_LINKS_OF` probes each of them and finds none."""
     newest = owner.execute(
         "SELECT f.repo_id, f.number, f.built_at FROM hub.core_pull_facts f JOIN hub.core_pull p"

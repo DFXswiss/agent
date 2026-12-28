@@ -532,9 +532,7 @@ def _decide_one(connection: Connection, key: Key, now: datetime, tried: list[boo
                 connection, key, store.Report(None), store.Scope(None, None), now=now, prefetched=prefetched
             )
             kept = (
-                _ordered_only(answer, events)
-                or _readied_only(answer, events)
-                or _outcome_only(answer, events, before)
+                _ordered_only(answer, events) or _readied_only(answer, events) or _outcome_only(answer, events, before)
             )
             if _unhanded_order(answer, events) or not kept:
                 _dropped(key, answer, events)
@@ -573,6 +571,14 @@ def wake_writers(events: Collection[str]) -> None:
         wake(READY_JOB)
     if "ordered" in events:
         wake(EXECUTE_JOB)
+
+
+def _examined_in_full(examined: Examined, remembered: set[Key], now: datetime, generation: int) -> None:
+    """Read after the others on its build each pull request of which the pass read every link to decide and decided
+    each without an order (`remembered`; none: it had none), never one with a link the pass did not decide."""
+    for pull, (built, keys) in examined.items():
+        if keys <= remembered:
+            _remember_pull(pull, built, now, {key[0] for key in keys}, generation)
 
 
 def decide_finished(
@@ -625,10 +631,7 @@ def decide_finished(
             continue
         _forget(key)
         handed += 1  # kept with `ordered` only when the order reached the executor (`_unhanded_order`)
-    for each, (built, keys) in examined.items():
-        if keys <= remembered:
-            # every link of it to decide (none: it has none) was decided without an order: read after the others
-            _remember_pull(each, built, now, {key[0] for key in keys}, generation)
+    _examined_in_full(examined, remembered, now, generation)
     if handed:
         wake(EXECUTE_JOB)
         LOG.info("automerge.hub_decide handed=%d", handed)

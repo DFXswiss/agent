@@ -45,7 +45,8 @@ class MergeHub(Hub):
     `POST /v1/device/auto-merge-attempts` (`asked`: the IDs of each question). `lost`: the hub takes a report, but its
     answer never arrives, and it cannot be asked about attempts. `untold`: tag -> the notice of an outcome the hub took
     in its own pass (`automerge.store.State.untold`), handed over as the answer's `tell` and consumed only by a report
-    of a link the device opened - never by one with the reason `unopened` (Review 2 of #3843, `store.Report.unopened`)."""
+    of a link the device opened - never by one with the reason `unopened` (Review 2 of #3843,
+    `store.Report.unopened`)."""
 
     orders: dict[str, Any] = field(default_factory=dict)
     awaited: set[str] = field(default_factory=set)
@@ -628,10 +629,11 @@ def test_a_failure_of_an_unopened_links_auto_merge_reports_nothing_of_it(
 def test_a_kept_notice_reaches_the_session_once_the_device_opens_the_link_again(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 2 of #3843, finding 2: the hub keeps the notice of an outcome it took itself. While this device cannot open
-    the link it reports the reason `unopened` and hands no tell (`answered` takes tells of opened links only), so the
-    hub keeps the notice (`store.Report.unopened`); once the device opens the link again, the next report's answer hands
-    it over and the session is told once, through the round's real delivery path (`run_once`, `answered`, `_told`)."""
+    """Review 2 of #3843, finding 2: the hub keeps the notice of an outcome it took itself. While this device cannot
+    open the link it reports the reason `unopened` and hands no tell (`answered` takes tells of opened links only), so
+    the hub keeps the notice (`store.Report.unopened`); once the device opens the link again, the next report's answer
+    hands it over and the session is told once, through the round's real delivery path (`run_once`, `answered`,
+    `_told`)."""
     github = start_github(world=world())
     hub = MergeHub()
     with_hub(monkeypatch, hub)

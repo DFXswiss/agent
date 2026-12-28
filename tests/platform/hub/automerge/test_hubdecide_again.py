@@ -352,6 +352,7 @@ def test_a_first_order_the_queue_refuses_is_rolled_back_in_the_hubs_pass(
     refused_by_the_queue(checkpoints)
     finished(checkpoints, facts())
     woken.clear()
+    decisions.clear()  # the first report of `core_repo` decided once already
     for _ in range(4):
         hubdecide.TRIED.clear()
         assert hub_pass(checkpoints) == 0
@@ -639,7 +640,7 @@ def test_two_links_under_a_small_budget_behind_a_pull_request_without_a_link_to_
     core_repo(checkpoints)
     finished(checkpoints, facts())
     other = other_link(checkpoints, task, epoch=2, value=None)
-    repo, newer, built = newer_pull(checkpoints, task)
+    repo, newer, _built = newer_pull(checkpoints, task)
     decided: list[str] = []
 
     def decide(_pool: Any, key: Any, *_args: Any, **_kwargs: Any) -> list[str] | None:
