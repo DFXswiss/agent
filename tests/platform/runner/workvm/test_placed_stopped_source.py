@@ -40,8 +40,9 @@ def nth(resume: int) -> str:
 class Keeping(HubSide):
     """A hub that keeps the disk of a stopped placement (`agent_hub.workplace.store`): `told` are the actions it got,
     `named` the attempt each one named, `words` its next answers to one of them (a body, or the error the hub client
-    raises), else it does what it is told. An action that names an older attempt than `attempt` changes nothing. The
-    answers to `lost` further actions are lost after it did them."""
+    raises), else it does what it is told. An action that names an older attempt than `attempt` changes nothing, and a
+    stop of a stopped placement names the attempt anew. The answers to `lost` further actions are lost after it did
+    them."""
 
     def __init__(self, *answers: Any, standing: Any = None, **words: list[Any]) -> None:
         super().__init__(*answers, standing=standing)
@@ -50,11 +51,16 @@ class Keeping(HubSide):
         self.words = words
         self.attempt: str | None = None
         self.resumes = 0
+        self.names = 0
         self.lost = 0
+
+    def renamed(self) -> None:
+        self.names += 1
+        self.attempt = nth(self.names)
 
     def resumed(self) -> None:
         self.resumes += 1
-        self.attempt = nth(self.resumes)
+        self.renamed()
 
     async def post(self, path: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
         action = body.get("action")
@@ -73,6 +79,8 @@ class Keeping(HubSide):
             return {"resumed_at": self.attempt, **word}
         state = self.standing["placement_state"]
         if named == self.attempt and action == "stop":
+            if state == "stopped":
+                self.renamed()
             state = "stopped"
             self.standing = answer(state)
         elif named == self.attempt and state == "stopped":
@@ -225,6 +233,37 @@ def test_a_resume_whose_answer_was_lost_is_stopped_by_its_own_name(world: World)
         assert hub.told == ["stop", "resume", "resume", "resume", "stop"]
         assert hub.named == [None, None, None, None, nth(1)]
         assert (hub.standing, hub.resumes, placed.unheard) == (answer("stopped"), 1, set())
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("restarted", [False, True], ids=["same-daemon", "restarted"])
+def test_a_delayed_resume_starts_nothing_once_its_call_gave_up(world: World, restarted: bool) -> None:
+    """The first resume is on its way, the repeated one finds the target offline, and the VM is stopped - by the call,
+    or by the pass of a new daemon that knows nothing of a resume without an answer. The first one arrives only then."""
+
+    async def body(vms: WorkVms) -> None:
+        offline = {"state": "stopped", "reason": "device_offline"}
+        hub = Keeping(resume=[SILENT, offline])
+        wire(world, vms, hub)
+        await vms.stop(await recorded(vms), reason="credit_exhausted")
+        if restarted:
+            hub.words["stop"] = [SILENT]
+        with pytest.raises(OperationFailed):
+            await vms.request(session(), {"cpus": 4})
+        if restarted:
+            assert rows(world)[0][0] == "stopping"
+            fresh = wire(world, vms, hub)
+            assert fresh.unheard == set()
+            assert await fresh.settle(vms) == []
+        assert rows(world) == [KEPT]
+        assert hub.told == ["stop", "resume", "resume", *["stop"] * (1 + restarted)]
+        assert hub.named == [None] * len(hub.told)
+        late = await hub.post(placed_source.CANCEL, {"placement_id": PLACEMENT, "action": "resume"})
+        assert (late["state"], hub.standing, hub.resumes) == ("stopped", answer("stopped"), 0)
+        assert await attempt(vms) == hub.attempt == nth(1)
+        assert (await vms.request(session(), {"cpus": 4}))["workvm_id"] == ID
+        assert hub.named[-1] == nth(1)
 
     world.run(body)
 

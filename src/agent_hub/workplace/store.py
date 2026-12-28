@@ -58,6 +58,9 @@ keys the source reads from its own verified logs) and have a known class. Every 
   which one they mean. One that means an older attempt changes nothing, however late it arrives: a report answers
   `stopped`, since that attempt's VM must not run, and a request answers the placement as it is. A source that does not
   know whether its resume arrived asks again with the same value and learns the new one; only then it stops it.
+  A stop of a placement that is stopped already gives up a resume the hub may not have got yet, so it names the attempt
+  anew as well, without a resume (`GIVEN_UP_SQL`): that resume starts nothing when it arrives later, also when the
+  target was offline in between or the source forgot at its restart that it had asked.
 - A target that no longer has the disk reports `ended`, which ends the placement.
 - A resume never moves to another device, although a start may take any (rule E-92): the disk is on this one.
 - The job `workplace.kept` (`agent_hub.workplace.jobs`) ends a stopped placement once `kept_until` passed, its session
@@ -193,7 +196,8 @@ class Placement:
     kept_until: datetime | None = None
     """Until when the target keeps the disk; set while the VM is stopped and until its resume runs."""
     resumed_at: datetime | None = None
-    """When its newest resume began, None before the first one."""
+    """When its newest resume began, or the name a repeated stop gave the attempt (`GIVEN_UP_SQL`); None before
+    either."""
 
     @property
     def started(self) -> bool:
@@ -689,6 +693,12 @@ RESUME_SQL = (
     " resumed_at = greatest(%s, resumed_at + interval '1 millisecond'), expires_at = %s WHERE id = %s"
 )
 """A resume begins; `resumed_at` differs from every earlier one also in the milliseconds the contracts carry."""
+GIVEN_UP_SQL = (
+    "UPDATE hub.work_placement SET resumed_at = coalesce(resumed_at, created_at) + interval '1 millisecond'"
+    " WHERE id = %s"
+)
+"""The attempt of a stopped placement gets a new name without a resume (module docstring): one millisecond on and not
+now, since the room of the VM counts from this time (`agent_hub.scheduler.diskroom`) and nothing starts."""
 
 
 def _own(
@@ -743,6 +753,7 @@ def stop(
     """The source stops the VM of its placement and keeps the disk (module docstring, "A stopped VM keeps its disk"):
     the answer of `_kept`. A stop of a resume that does not run yet keeps the time of the first stop, as
     a repeated stop does; once that time passed either ends the placement (`EXPIRED`), since no disk is kept any more.
+    A repeated stop gives up every resume that names the attempt of before (`GIVEN_UP_SQL`).
     A VM whose lease ran out is lost, and one that ended keeps its end."""
     found, due = _own(db, device, placement_id, now, resumed_at)
     if due and _expired(found, now):  # a resume the source gives up: `_own` ended a stopped one
@@ -750,6 +761,8 @@ def stop(
     elif due and found.state in LIVE:
         until = found.kept_until or now + timedelta(seconds=keep_seconds(db, found.target))
         _stopped(db, found.id, until, None)
+    elif due and found.state == STOPPED:
+        db.execute(GIVEN_UP_SQL, (found.id,))
     return _kept(db, found)
 
 

@@ -5444,13 +5444,19 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     `outcomes` counts `counted` (asked GitHub, cost the quota) and `not_modified`, `cached`, `fresh`, `coalesced`, `batched` (no request of the quota); `saved` is all but `counted`; `untasked` the counted requests of no task.
     `background_share` is the background lane's share of the hour's counted requests (`hub.github_budget_hour`: the executors' and the hub's own clients', ADR-1914 section 2a); endpoints and callers name the requests of both, the hub's callers beginning with `hub.`, and tasks the executors' only.
     Defaults: `resource` `core`, `hours` 24, `top` 10; another value is `400 request_invalid` (read resource `platform.github_capacity_breakdown`; the agent tool's `github capacity --identity <id>` prints it)
-- Method and path: `GET /v1/platform/github-quota?range=<1h|5h|24h|7d|30d|90d>` **(new, the owner's order of 2026-12-27)**
+- Method and path: `GET /v1/platform/github-quota?range=<1h|5h|24h|7d|30d|90d>&after=<identity>&to=<time>` **(new, the owner's order of 2026-12-27)**
   - Auth, right: browser, `platform:admin`
-  - Answer: `{range, from, to, step, resource, held, scarcest, times, lines:[{identity, kind, app, account, now, held, values}]}`: the share of the hourly `core` quota left over time, one line per GitHub identity with a report in the window (`agent_hub.github_budgets.quota`, read resource `platform.github_quota`).
+  - Answer: `{range, from, to, step, resource, held, scarcest, times, lines:[{identity, kind, app, account, now, held, values}], next_after}`: the share of the hourly `core` quota left over time, one line per GitHub identity with a report in the window (`agent_hub.github_budgets.quota`, read resource `platform.github_quota`).
     `values` is the lowest share left in each step of `times`, in percent; null in a step without a live word of GitHub, and 0 only when nothing was left (a smaller share than 0.1 % reads as 0.1).
     The steps are 60 seconds for `1h`, 300 for `5h` and `24h` (from `hub.github_budget_count`), 3600 for `7d`, 7200 for `30d` and 21600 for `90d` (from `hub.github_budget_hour`).
-    A minute never shows more used than the word its hour keeps, so an idle executor's word of an ended window names no consumption; an identity without minutes (the hub's own clients) takes the value of the hour.
-    `now` is `{limit, remaining, percent, reset_at}` of the executors' merged view or null, `scarcest` the identity with the smallest current share, `held` the requests held for the quota in the window, all lanes.
+    A minute has the lowest share of the words whose window had not ended, so an idle executor's word of an ended window names no consumption; in an hour without a live minute of the identity each step takes the lowest share the hub's own clients saw in the hour (`hub_share_min`), and without a word of theirs it is null while an idle executor repeats such a word.
+    An hour names the lowest share left in it, also when GitHub changed the limit within the hour.
+    `now` is `{limit, remaining, percent, reset_at}` of the executors' merged view or of the hub's own newest word, whichever shows more used, or null, `scarcest` the identity with the smallest current share before rounding, `held` the requests held for the quota in the window, all lanes, the hub's own included.
+    A page has at most 16 identities in their order, those with a live word or a held request in the window; `next_after` is the `after` of the next page and null on the last one, so none is left out.
+    `held` and `scarcest` are those of all identities on every page, so a client adds and compares nothing.
+    The hub keeps both outside the request (`hub.github_held_total`, `hub.github_quota_scarcest`), so `held` follows a report within seconds and `scarcest` within ten, and `scarcest` is null from the reset of its window to the next pass of the job `github_budgets.quota`.
+    The web client and the agent tool read every page and show the lines together.
+    The next page is asked for with the `to` of the first one, so every page has the same window also when a step begins between them; a `to` that is no end of a step, lies ahead or is older than an hour (or a step, when that is longer) is `400 request_invalid`.
     `kind` is `installation`, `app`, `account` or `key`; `app` is the slug of the App and `account` the login of the GitHub account, both from the hub's own tables and null when it does not know them; nothing is read at GitHub.
     Default `24h`; another `range` is `400 request_invalid`; the agent tool's `github quota` prints it.
 
@@ -6414,6 +6420,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     At once and without a change the resume is answered `stopped` with `device_offline` for a target the hub does not see online, and with `device_outdated` for one below the minimum runner version or without `work.placed`.
     `resumed_at` is the time of the newest resume and never repeats; the source names the last one it knows, none before the first.
     A stop or a resume with an older value changes nothing and answers the placement as it is, so a source without an answer repeats its resume with the same value before it stops the VM.
+    A repeated stop of a stopped placement moves `resumed_at` on by one millisecond without a resume (one millisecond after the placement before the first resume): a resume sent before that stop and delivered after it names an older value and starts nothing, also when the target was offline meanwhile.
     No resume ever moves to another device or gets a new disk.
     Both answer an end instead when the disk is not kept any more: `cancelled` with `task_closed`, `session_ended`, `keep_expired` or, for a resume while the switch is off, `switched_off`, or how the placement ended before.
     From `kept_until` on a stop or a resume of a stopped placement is `keep_expired`, also before the job below ran, and so is a stop that gives up a resume; a resume nobody stops may still reach its VM.
@@ -7226,7 +7233,9 @@ An `event` item of kind `workvm.run` or `workvm.state` from an older runner is a
 The hub stores a batch in consecutive parts, in request order, each complete in one transaction: its events, its other items, their receipts and the stream position (`agent_hub.outbox.process`, rule 2, ADR-1191).
 A part ends where an event would share a transaction with an item that may wait for a lock of other writers.
 An event with an audit row of its own shares a part with other events only, so a part also ends between it and an item that takes no such lock.
-A batch without either is one part.
+A batch without either is one part, unless the database refuses a value of it.
+When the database refuses, as data, a row the items of a part add to common counters, for example one that would overflow, the hub runs the part again with half of its new items until the item at fault is alone and `rejected`; the items behind it follow in the next parts.
+So such a batch runs in several parts and may end after the fourth with items left, also when it holds no event.
 A part acknowledges no item behind it, also when another push of the device moved the stream position further meanwhile.
 The part that takes the item compares its body with the receipt first.
 After 4 parts, or when a part after the first fails, the batch ends there: `acked_through` = the last item of the last stored part and no result for a later item, as after a reseal, and the runner pushes the rest from there.

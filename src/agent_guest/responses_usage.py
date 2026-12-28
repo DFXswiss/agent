@@ -10,17 +10,21 @@
 * an error answer: ``refusal`` ``model_not_in_plan`` when the provider's message says the access does not cover the
   model (the parts of the central relay's Responses wire, ``agent_runner.relay.program_families.REFUSAL_PARTS``).
 
-Which of the two forms an answer has is read from the answer itself, never from its ``Content-Type``: a JSON answer is
-an object and begins with ``{``, which no line of an event stream does. The provider's endpoint for a subscription
-login streams its events without naming a ``Content-Type``; read as JSON, every such answer had zero tokens.
+Which of the two forms an answer has, and where its events begin and end, is read as for the first program
+(``answers.AnswerReader``). A stream that names no ``Content-Type`` was read as JSON before and had zero tokens. That
+the provider's endpoint for a subscription login answers so is inferred from reports of other projects, not captured in
+the platform's own traffic.
 
 The Responses usage counts cached input inside ``input_tokens`` and reasoning inside ``output_tokens``
 (``input_tokens_details.cached_tokens``, ``output_tokens_details.reasoning_tokens``); the record keeps the first
 program's meaning: ``input_tokens`` without the cached part, which is ``cache_read_tokens``, and ``thinking_tokens``
-the reasoning part. A JSON answer or one line of a stream above ``MAX_ANSWER_BYTES`` is not read (``unread``; the event
-that ends a stream carries the whole answer, so both have one bound). The lines after such a line are read on, as the
-first program's meter does (``gateway.UsageMeter``). An answer whose usage was not read has zero tokens, never a
-guess.
+the reasoning part.
+
+A JSON answer or an event above ``MAX_ANSWER_BYTES`` is not read (``unread``; the event that ends a stream carries the
+whole answer, so both have one bound). An answer whose usage was not read has zero tokens, never a guess.
+
+Reading never interrupts the answer: data that is no JSON, is nested too deeply or has another shape names no usage,
+and whoever feeds the meter ends its reading (``lose``) should it fail in any other way (``gateway.guarded``).
 
 Pure module, standard library only.
 """
@@ -30,7 +34,11 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from agent_guest.answers import AnswerReader, Event
+
 MAX_ANSWER_BYTES = 4 * 1024 * 1024
+COUNT_MAX = 9007199254740991
+"""The largest count a journal record takes (``gateway.COUNT_MAX``)."""
 END_EVENTS = frozenset({"response.completed", "response.incomplete", "response.failed"})
 REFUSAL_PARTS = (
     "does not have access to model",
@@ -42,7 +50,7 @@ MODEL_NOT_IN_PLAN = "model_not_in_plan"
 
 
 def _count(value: object) -> int:
-    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+    return value if type(value) is int and 0 <= value <= COUNT_MAX else 0
 
 
 class ResponsesMeter:
@@ -52,65 +60,52 @@ class ResponsesMeter:
         self.status = status
         self.size = 0
         self.unread = False
-        """A part of the answer was too long to read."""
+        """A part of the answer was too long or nested too deeply to read, or its reading failed (``lose``)."""
         self.usage: dict[str, Any] | None = None
         self.refusal: str | None = None
-        self._json: bool | None = None
-        """The answer is a JSON object, not an event stream; None before its first byte that is no white space."""
-        self._buffer = bytearray()
-        self._skipping = False
-        """The rest of the JSON answer, or of the line being read, is not kept."""
+        self._lost = False
+        self._reader = AnswerReader(max_json=MAX_ANSWER_BYTES, max_event=MAX_ANSWER_BYTES)
 
     def feed(self, chunk: bytes) -> None:
         self.size += len(chunk)
-        if self._json is None:
-            chunk = chunk.lstrip()
-            if not chunk:
-                return
-            self._json = chunk.startswith(b"{")
-        if self._json:
-            self._keep(chunk)
-            return
-        *ended, rest = chunk.split(b"\n")
-        for part in ended:
-            self._keep(part)
-            self._line(bytes(self._buffer))
-            self._buffer.clear()
-            self._skipping = False
-        self._keep(rest)
+        if not self._lost:
+            self._read(self._reader.feed(chunk))
 
-    def _keep(self, part: bytes) -> None:
-        if self._skipping:
-            return
-        self._buffer += part
-        if len(self._buffer) > MAX_ANSWER_BYTES:
-            self._skipping = self.unread = True
-            self._buffer.clear()
+    def lose(self) -> None:
+        """Reading failed: nothing more of the answer is read, only its size is counted on. What was read before
+        stays; without it the answer names no usage."""
+        self._lost = self.unread = True
+        self._reader.clear()
 
-    def _line(self, line: bytes) -> None:
-        if not line.startswith(b"data:"):
-            return
+    def _read(self, events: list[Event]) -> None:
+        self.unread = self.unread or self._reader.unread
+        for _name, data in events:
+            event = self._parse(data)
+            kind = event.get("type")
+            if isinstance(kind, str) and kind in END_EVENTS:
+                response = event.get("response")
+                usage = response.get("usage") if isinstance(response, dict) else None
+                if isinstance(usage, dict):
+                    self.usage = usage
+
+    def _parse(self, data: bytes | None) -> dict[str, Any]:
+        """The JSON object ``data`` is; an empty one for anything else."""
         try:
-            event = json.loads(line[5:].strip())
-        except (ValueError, UnicodeDecodeError):
-            return
-        if isinstance(event, dict) and event.get("type") in END_EVENTS:
-            response = event.get("response")
-            usage = response.get("usage") if isinstance(response, dict) else None
-            if isinstance(usage, dict):
-                self.usage = usage
+            found = json.loads(data) if data else None
+        except RecursionError:
+            self.unread = True
+            return {}
+        except ValueError:
+            return {}
+        return found if isinstance(found, dict) else {}
 
     def finish(self) -> None:
-        """The end of the answer: a JSON answer (or the last line of a stream without a newline) is read now."""
-        rest = bytes(self._buffer)
-        self._buffer.clear()
-        if not self._json:
-            self._line(rest)
+        """The end of the answer: a JSON answer (or the last event of a stream without its empty line) is read now."""
+        if self._lost:
             return
-        try:
-            answer = json.loads(rest)  # begins with `{`: an object, or it does not parse (nothing kept, broken off)
-        except (ValueError, UnicodeDecodeError):
-            return
+        self._read(self._reader.finish())
+        answer = self._parse(self._reader.text)
+        self._reader.clear()
         usage = answer.get("usage")
         if isinstance(usage, dict):
             self.usage = usage

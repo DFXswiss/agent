@@ -1317,8 +1317,9 @@ Each measurement's load figure is rounded up to a whole percent before it is add
 Each pass recomputes the last hour, catches up at most six hours after a standstill and back-fills one 21600-s step backwards, down to the oldest measurement or the start of the rollups' 90 days; a step it has not computed is served as such, never as zero.
 Work a 5-minute rollup takes in later reaches its steps too.
 The rollup pass marks every 21600-s step but the current one whose rollups of sessions and work VMs it wrote (`hub.fleet_work_mark`), last in the transaction in which it writes them and prunes their raw samples, so the mark lasts when the samples are gone.
-It records up to which cursor it marked (`metric_rollup_cursor.fleet_marked_through`); a pass that finds it NULL or behind follows a pass without marks (the release before, during a rolling update) and marks every 21600-s step of the rollups' 90 days once more.
-Each pass takes at most eight open marks, the newest first, and recomputes the platform steps of each marked step it computed before that ends after the rollups' retention; the rest stay open for the next passes.
+It records up to which cursor it marked (`metric_rollup_cursor.fleet_marked_through`); a pass that finds it NULL or other than the cursor it locked follows a pass without marks (the release before) and marks every 21600-s step of the rollups' 90 days once more.
+Each pass takes at most eight open marks: first those whose step reaches the retention edge within 24 hours, oldest first (at most five that still overlap it), then the others, newest first; a mark completely behind the edge is taken in by the pass that reads it.
+It recomputes the platform steps of each marked step it computed before that ends after the rollups' retention; the rest stay open for the next passes.
 It takes a mark in only up to the count of marks it read, right before it moves its cursor, so a mark set again while it computes stays open; no mark is deleted.
 The pass recomputes the current step with the last hour anyway; `hub.fleet_step_cursor.received_through` is no longer used.
 A step recomputed once more (`redo_before`, set by hub migration `20261227221157_fleet_step_late_and_redo` for the rounded figure) goes one 21600-s step per pass backwards and stays computed meanwhile.

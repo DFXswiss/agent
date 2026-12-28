@@ -73,9 +73,9 @@ The marks of the fleet's charts (`hub.fleet_work_mark`, migrations `202612280040
 transaction, the pass marks every longest step of the fleet's charts (`FLEET_STEP_SECONDS`) but the one that holds its
 clock whose sessions' and work VMs' rollups it wrote (`mark_fleet_steps`), and records in
 `metric_rollup_cursor.fleet_marked_through` the cursor up to which it marked. A pass that finds that column NULL or
-before the cursor it locked follows a writer that set no marks (the release before, during a rolling update): it marks
-every longest step of the rollups' retention once more (`FLEET_MARK`, `generate_series`); the pass of the fleet's
-steps recomputes them at eight per pass. No mark is deleted.
+other than the cursor it locked follows a writer that set no marks (the release before): it marks every longest step
+of the rollups' retention once more (`FLEET_MARK`, `generate_series`); the pass of the fleet's steps recomputes them
+at eight per pass, those that reach the retention edge within a day first. No mark is deleted.
 
 Every statement of the pass stays within ADR-1191's 100 ms (#2074, #2752): the pass reads the buckets of the received
 samples once (`read_touched`, in slices), and every recompute takes the keys that follow from them as parameters, a
@@ -1220,14 +1220,15 @@ def mark_fleet_steps(connection: Connection, touched: Touched, now: datetime, si
     stands for do, also once the raw samples are pruned. Not the step that holds `now`: the fleet's pass recomputes the
     hour before its own cursor in every pass, and that step's end is after `now`, so whichever fleet pass comes next
     after this one commits still recomputes it. A writer without marks worked since the pass before that marked when
-    the point that pass recorded (`FLEET_MARKED`) is NULL or before `since`, the cursor this pass locked (a cursor of
+    the point that pass recorded (`FLEET_MARKED`) is NULL or not exactly `since`, the cursor this pass locked (every
+    pass of this release leaves the two equal, so also a writer whose database clock stepped back is seen; a cursor of
     `NEVER`: no pass took anything in yet): then every longest step from the one that holds the rollups' retention edge
     is marked too, so the late work that writer took in reaches its steps. The caller moved the cursor to its start
     and holds it; how many rows."""
     current = _start(now, FLEET_STEP_SECONDS)
     steps = sorted(step for step in touched.starts(TOTAL_KINDS, FLEET_STEP_SECONDS) if step < current)
     marked = cast(tuple[datetime | None], connection.execute(FLEET_MARKED).fetchone())[0]
-    gap = since > NEVER and (marked is None or marked < since)
+    gap = since > NEVER and (marked is None or marked != since)
     first = _start(now - ROLLUP_RETENTION, FLEET_STEP_SECONDS) if gap else None
     if not steps and first is None:
         return 0

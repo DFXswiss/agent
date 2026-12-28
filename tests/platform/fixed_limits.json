@@ -164,7 +164,6 @@
    "limits": "external"
   },
   "src/agent_hub/github_budgets/quota.py": {
-   "MAX_IDENTITIES": "answer",
    "MAX_STEPS": "answer",
    "limit": "external"
   },
@@ -2821,6 +2820,7 @@
    "TOTAL_MAX": "page"
   },
   "src/agent_guest/responses_usage.py": {
+   "COUNT_MAX": "integer",
    "MAX_ANSWER_BYTES": "size"
   },
   "src/agent_hub/operations/reviews.py": {
@@ -3400,6 +3400,9 @@
   },
   "src/agent_runner/ci/central_build.py": {
    "hashlib.sha256(str(order['build_id']).encode()).hexdigest()[:24]": "integer"
+  },
+  "src/agent_guest/answers.py": {
+   "value[:256]": "size"
   },
   "src/agent_guest/apisock.py": {
    "list(detail)[:32]": "answer"

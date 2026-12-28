@@ -3204,6 +3204,13 @@
     },
     {
       "tests": [
+        "tests/platform/probes/test_measure_vm_disk.py::test_the_real_tracer_follows_a_request_of_a_disk_that",
+        "tests/platform/probes/test_measure_vm_disk.py::test_the_real_tracer_reads_the_requests_of_a_flush"
+      ],
+      "reason": "needs `bpftrace` as root, the first also the kernel module `scsi_debug`: runs as root in a work or test VM, which no hosted suite is"
+    },
+    {
+      "tests": [
         "tests/platform/runner/vm/test_golden_chroot.py::test_abort_removes_no_directory_open_did_not_make",
         "tests/platform/runner/vm/test_golden_chroot.py::test_put_writes_through_no_link_and_abort_removes_the_marked_build"
       ],
