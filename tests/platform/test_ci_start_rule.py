@@ -204,7 +204,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
     f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
     f"{WF}platform-release-source.yml": "57a715fc4cce8878337c4c01efe3e83272fbc3c88e9581af4b444413486efff8",
-    f"{WF}{RELEASE_GATE_FILE}": "af07471b50472404fb3552ad651cb7ea302060da1e050c7fbb13397b7dc7a342",
+    f"{WF}{RELEASE_GATE_FILE}": "eed61f60f7ce68d3641dd3e6466d9bfd5dc383ecd275b22363548e6a5b146f03",
     f"{WF}{HEAVY_CHECK_FILE}": "c6a1cf8fc2b50582d081dc885aa63c4fb98a56c01f06553bcd82bb7b656606c5",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",

@@ -100,9 +100,9 @@
 #
 # Every judging run judges the pull request that started it, or that its dispatch names, at the commit of its event
 # (PULL_NUMBER, PULL_HEAD), posts the statuses that changed on that commit and ends green; it looks for no other pull
-# request, and when the one of its event is not open into main any more it posts nothing. A re-run judges the same commit again, so a newer
-# commit whose run GitHub dropped keeps no status, which holds the merge, until the pull request is closed and reopened
-# or gets a commit.
+# request, and when the one of its event is not open into main any more it posts nothing. A re-run judges the same
+# commit again, so a newer commit whose run GitHub dropped keeps no status, which holds the merge, until the pull
+# request is closed and reopened or gets a commit.
 #
 # Order without a cancelled check: no run of this workflow is in a shared concurrency group, so GitHub cancels none of
 # them; a superseded run that GitHub cancelled would leave a cancelled check run on the newest staging commit, and

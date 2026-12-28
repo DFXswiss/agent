@@ -77,6 +77,8 @@ The page names one reason at a time; each entry begins with the words of the pag
   Either its cause is removed, or section 3 applies.
 - "Checks of this commit are still running": an administrator reads it while a check runs, or while `release gate` waits.
 - "A check this commit needs has not run": an administrator reads it when a check is missing.
+- "Checks did not pass that the hub cannot name one by one": no exception is possible; a person looks at the checks of the commit at GitHub and repairs them, or re-runs the gate once they ended.
+- "The hub has no fresh reading of which checks GitHub requires on main": no exception is possible until the hub read the rules again, which it does by itself; when it lasts, an operator looks at the hub's reader.
 - "The pull request is still a draft": a person made it one; press "Ready for review" at GitHub.
 - "The pull request has a conflict with main": the branches diverged; the run of `auto-release-pr` names the commit (`CONTRIBUTING.md` of this repository).
 

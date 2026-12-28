@@ -722,7 +722,8 @@ def _wrong_number(run: Run) -> None:
     """Older runs count this one as the newest judging run, so it must not leave their `success` standing: `pending` on
     exactly the commit of staging it ran on, and nothing else."""
     [status] = run.statuses
-    assert (status["sha"], status["context"], status["state"]) == (HEAD, CONTEXT, "pending")
+    assert (status["path"], status["context"]) == (f"repos/{REPO}/statuses/{HEAD}", CONTEXT)
+    assert status["state"] == "pending"
     assert "start this check with the number of the open release" in status["description"]
     assert len(status["description"]) <= 140
 
@@ -751,7 +752,7 @@ def test_the_runbook_names_the_reasons_in_the_words_of_the_page() -> None:
     words = list(json.loads(catalog.read_text(encoding="utf-8")).values())
     runbook = (root / "docs/platform/runbooks/one-step-release.md").read_text(encoding="utf-8")
     quoted = re.findall(r'^- (?:No section )?"([^"]+)"', runbook.partition("## 5. ")[2], re.MULTILINE)
-    assert len(quoted) == 10
+    assert len(quoted) == 12
     assert [text for text in quoted if not any(word.startswith(text) for word in words)] == []
     for text in ("Approve with your passkey", "Reviews of this release", "Release anyway"):
         assert text in runbook, text
@@ -2596,7 +2597,7 @@ MUTATIONS = (
         "    pull = release_pull(repo, number, head)",
     ),
     ("newest-commit-judged", '{**pull, "head": {**pull["head"], "sha": head}}', "pull"),
-    ("closed-pull-judged", 'if pull.get("state") != "open" or', "if"),
+    ("closed-pull-judged", "if not is_open:", "if False:"),
     (
         "ignored-rows-not-named",
         'and (not passed or verdict.get("ignored")):',
@@ -2695,9 +2696,11 @@ MUTATIONS = (
     ),
     ("any-head", "if found is None or found[1] != head:", "if found is None:"),
     ("loose-keys", 'set(data) != {"kind", "head", "result"}', 'not {"kind", "head", "result"} <= set(data)'),
-    ("any-base", ' or (pull.get("base") or {}).get("ref") != "main"', ""),
+    ("any-base", ' and (pull.get("base") or {}).get("ref") == "main"', ""),
     ("any-head-branch", 'if pull["head"].get("ref") != "staging" or', "if False and"),
-    ("any-dispatched-pull", 'if found != (head, "staging", repo):', "if False:"),
+    ("any-dispatched-pull", ' or found != (head, "staging", repo)', ""),
+    ("closed-dispatched-pull", "if not is_open or found", "if found"),
+    ("wrong-start-asks-for-a-re-run", "if isinstance(error, WrongPull):", "if False:"),
 )
 
 
@@ -3109,9 +3112,16 @@ def head_from_fork(tmp_path: Path, script: str) -> bool:
 
 
 @scenario
-def dispatch_for_another_pull_is_red(tmp_path: Path, script: str) -> bool:
+def dispatch_for_another_pull_holds_the_merge(tmp_path: Path, script: str) -> bool:
     pulls = [release_pull(head={"sha": HEAD, "ref": "hotfix", "repo": {"full_name": REPO}})]
-    return _gate(tmp_path, script, pulls=pulls, event=DISPATCH, expect="red").statuses == []
+    run = _gate(tmp_path, script, pulls=pulls, event=DISPATCH, expect="red")
+    return run.final() == "pending" and "with the number of the open release" in run.description()
+
+
+@scenario
+def dispatch_for_a_closed_pull_holds_the_merge(tmp_path: Path, script: str) -> bool:
+    pulls = [release_pull(state="closed")]
+    return _gate(tmp_path, script, pulls=pulls, event=DISPATCH, expect="red").final() == "pending"
 
 
 @scenario
@@ -3222,7 +3232,9 @@ MUTATION_SCENARIO = {
     "loose-keys": "extra_key_record",
     "any-base": "pull_into_develop_gets_no_status",
     "any-head-branch": "head_from_fork",
-    "any-dispatched-pull": "dispatch_for_another_pull_is_red",
+    "any-dispatched-pull": "dispatch_for_another_pull_holds_the_merge",
+    "closed-dispatched-pull": "dispatch_for_a_closed_pull_holds_the_merge",
+    "wrong-start-asks-for-a-re-run": "dispatch_for_another_pull_holds_the_merge",
 }
 
 
