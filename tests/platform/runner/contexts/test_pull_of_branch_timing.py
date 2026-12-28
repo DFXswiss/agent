@@ -19,6 +19,7 @@ migration `20261224091000_operation_pull_state`. The test marked `timing` holds 
 
 from __future__ import annotations
 
+import re
 import sys
 import time
 from datetime import datetime, timedelta
@@ -70,7 +71,11 @@ MEASURED = (
     " %(start)s::timestamptz + make_interval(secs => i) FROM generate_series(1, %(reads)s) AS i"
 )
 """The reads of the closed candidate on the measured branch (module docstring), oldest with `state`, newest without."""
-INDEXES = ("operation_pull_state", "operation_pull_created")
+NEWEST = {
+    "operation_pull_state": ("(type = ", "((params ->> 'number'::text) = (found.number)::text)", "(created_at <= "),
+    "operation_pull_created": ("((result ->> 'number'::text) = (found.number)::text)", "(created_at <= "),
+}
+"""The indexes of the newest observations, each with the conditions of one candidate number beside its repository."""
 
 
 class Explaining:
@@ -118,6 +123,23 @@ async def measure(ck: Any, now: datetime, *, others: bool) -> tuple[int | None, 
     return number, took
 
 
+def _newest_by_number(plan: str) -> None:
+    """The newest observation of a candidate, one read per operation type that observes a state: each walks its index
+    backward from the instant asked for, entered by the candidate's repository and number (`Index Cond`), not by the
+    repository alone, which reads every operation of it."""
+    lines = plan.splitlines()
+    found = []
+    for number, line in enumerate(lines[:-1]):
+        scan = re.search(r"Index Scan Backward using (\w+) on ", line)
+        if scan is not None:
+            found.append(scan[1])
+            key = lines[number + 1]
+            assert key.strip().startswith("Index Cond: "), plan
+            assert "(lower((params ->> 'repo'::text)) = " in key, plan
+            assert [condition for condition in NEWEST[scan[1]] if condition not in key] == [], plan
+    assert sorted(found) == ["operation_pull_created", *["operation_pull_state"] * 3], plan
+
+
 async def plans(ck: Any, now: datetime) -> list[str]:
     """The plans of both measured calls."""
     async with ck.contexts.sessions.transaction() as conn:
@@ -143,10 +165,9 @@ def _found(rig: Rig) -> dict[str, list[float]]:
         other, times["others"] = await measure(ck, now, others=True)
         assert other is None
         found = await plans(ck, now)
-        assert found
+        assert len(found) == 2
         for plan in found:
-            for index in INDEXES:
-                assert index in plan, (index, plan)
+            _newest_by_number(plan)
 
     run(rig, body)
     return times
