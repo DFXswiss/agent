@@ -159,25 +159,27 @@ def moment(boot_ns: int) -> str:
 
 def probe(directory: Path, seconds: float, every: float, out: Path) -> None:
     path = directory / f"disk-probe-{os.getpid()}"
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
-    try:
-        block = os.urandom(BLOCK)
-        for offset in range(0, FILE_BYTES, BLOCK):
-            os.pwrite(fd, block, offset)
-        os.fsync(fd)
-        values = []
-        until = time.monotonic() + seconds
-        offset = 0
-        while time.monotonic() < until:
-            began = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
-            os.pwrite(fd, block, offset)
-            os.fdatasync(fd)
-            values.append((began, time.clock_gettime_ns(time.CLOCK_BOOTTIME)))
-            offset = (offset + BLOCK) % FILE_BYTES
-            time.sleep(every)
-    finally:
-        os.close(fd)
-        path.unlink()
+    values = []
+    with held() as released:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with released():
+                block = os.urandom(BLOCK)
+                for offset in range(0, FILE_BYTES, BLOCK):
+                    os.pwrite(fd, block, offset)
+                os.fsync(fd)
+                until = time.monotonic() + seconds
+                offset = 0
+                while time.monotonic() < until:
+                    began = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+                    os.pwrite(fd, block, offset)
+                    os.fdatasync(fd)
+                    values.append((began, time.clock_gettime_ns(time.CLOCK_BOOTTIME)))
+                    offset = (offset + BLOCK) % FILE_BYTES
+                    time.sleep(every)
+        finally:
+            os.close(fd)
+            path.unlink()
     out.write_text(json.dumps(values), encoding="utf-8")
 
 
@@ -200,15 +202,16 @@ def load(directory: Path, seconds: float, mib_per_second: int) -> None:
     path = directory / f"disk-load-{os.getpid()}"
     block = os.urandom(1024**2)
     until = time.monotonic() + seconds
-    with path.open("xb", buffering=0) as file:
+    with held() as released, path.open("xb", buffering=0) as file:
         try:
-            began, written = time.monotonic(), 0
-            while time.monotonic() < until:
-                file.write(block)
-                written += 1
-                if written % LOAD_BLOCKS == 0:
-                    file.seek(0)
-                time.sleep(max(0.0, began + written / mib_per_second - time.monotonic()))
+            with released():
+                began, written = time.monotonic(), 0
+                while time.monotonic() < until:
+                    file.write(block)
+                    written += 1
+                    if written % LOAD_BLOCKS == 0:
+                        file.seek(0)
+                    time.sleep(max(0.0, began + written / mib_per_second - time.monotonic()))
         finally:
             path.unlink()
 
@@ -319,8 +322,8 @@ def stop(*_: object) -> None:
 @contextlib.contextmanager
 def held() -> Iterator[Released]:
     """SIGTERM and SIGINT wait for the end of the body: a program stopped in the middle of making or removing a cluster,
-    or of starting a process, would leave a part of it behind. Only below `with released():` they end the program at
-    once."""
+    of starting a process or of creating a file, would leave a part behind. Only below `with released():` they end the
+    program at once."""
     came: list[int] = []
 
     def hold(number: int, _: object) -> None:

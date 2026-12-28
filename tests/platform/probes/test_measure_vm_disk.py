@@ -429,6 +429,29 @@ def test_a_signal_while_a_process_starts_leaves_none_behind(
     assert list((tmp_path / "files").iterdir()) == []
 
 
+@pytest.mark.usefixtures("stoppable")
+@pytest.mark.parametrize("writer", ["probe", "load"])
+def test_a_signal_just_after_a_writer_made_its_file_removes_it(
+    writer: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def told(make: Any) -> Any:
+        def made(*args: Any, **more: Any) -> Any:
+            file = make(*args, **more)
+            assert len(list(tmp_path.iterdir())) == 1
+            os.kill(os.getpid(), signal.SIGTERM)
+            return file
+
+        return made
+
+    monkeypatch.setattr(vm.os, "open", told(os.open))
+    monkeypatch.setattr(vm.Path, "open", told(Path.open))
+    more = (0.001, tmp_path / "out") if writer == "probe" else (20,)
+    with pytest.raises(SystemExit):
+        vm.work(getattr(vm, writer), tmp_path, 30.0, *more)
+    monkeypatch.undo()
+    assert list(tmp_path.iterdir()) == []
+
+
 @pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGINT])
 def test_the_started_script_ends_at_a_signal(number: signal.Signals, tmp_path: Path) -> None:
     (tmp_path / "bin").mkdir()
