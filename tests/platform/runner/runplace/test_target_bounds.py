@@ -532,6 +532,37 @@ def test_a_restarted_target_never_starts_an_attempt_again_that_runs(tmp_path: Pa
     assert asyncio.run(body()) == [OWN]
 
 
+def test_a_result_of_this_daemon_is_never_taken_for_one_of_the_daemon_before(tmp_path: Path) -> None:
+    """A run ends and keeps its result while the results of the daemon before cannot be read: once they can, its own
+    task goes on offering it. Red before: a second one offered it as well, in place of the first in `tasks`."""
+    made, _logs = make(tmp_path, Hub([]))
+    made.pause = 0.0
+    offered: list[str] = []
+
+    async def body() -> None:
+        own = made.tasks[OWN] = asyncio.ensure_future(asyncio.sleep(0))
+        reads = 0
+
+        async def results() -> list[Any]:
+            nonlocal reads
+            reads += 1
+            if reads == 1:
+                made.kept.add(OWN)  # its run ends now
+                raise OSError("away")
+            return [(placement, b"", "", "passed", False) for placement in (OWN, PLACEMENT)]
+
+        async def offers(placement: str, *_args: Any) -> None:
+            offered.append(placement)
+
+        made._kept_results, made._resumed = results, offers  # type: ignore[method-assign]
+        await made.resume()
+        await asyncio.gather(*made.tasks.values())
+        assert (made.tasks[OWN], made.before) == (own, {PLACEMENT})
+
+    asyncio.run(body())
+    assert offered == [PLACEMENT]
+
+
 def test_an_attempt_whose_carry_ended_is_never_carried_again_while_the_hub_lists_it(tmp_path: Path) -> None:
     """Review 2 of #1776: a carry that ended while the hub still lists its attempt `running` (it failed after the hub's
     `go`, or the lifetime cut its setup after the start already counted) is never taken up again with a new VM - not

@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import gc
 import json
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
@@ -1626,6 +1627,51 @@ def test_a_record_that_is_slow_to_read_never_holds_the_lease_of_another_run(
         return result
 
     assert carried(scene, hub, then)["state"] == "passed"
+
+
+@pytest.mark.parametrize("ends_as", ["cancelled", "cancelled with its pass", "failed"])
+def test_a_look_no_pass_waits_for_ends_quietly_and_leaves_the_attempts_unknown(
+    scene: dict[str, Device], ends_as: str
+) -> None:
+    """The look at one attempt failed, the one at another still goes on: the shutdown cancels it, alone or with the
+    next pass that waits for it, or it fails as well."""
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+
+    async def main() -> None:
+        async with stores(scene):
+            runs = carrier(scene, hub).runs
+            goes = asyncio.Event()
+            unread: list[Any] = []
+            asyncio.get_running_loop().set_exception_handler(lambda _loop, context: unread.append(context))
+
+            async def listed() -> list[tuple[str, str]]:
+                return [(TASK, OP), (TASK, OLD)]
+
+            async def looks(_task_id: str, placement: str) -> None:
+                if placement == OLD:
+                    await goes.wait()
+                raise MemoryError
+
+            runs.keep.placed, runs._placed_goes_on = listed, looks
+            with pytest.raises(MemoryError):
+                await runs._placed_go_on()
+            assert list(runs.looking) == [OLD]
+            if ends_as == "cancelled with its pass":
+                untaken(runs, OP)  # found by now, so the next pass waits for the other alone
+                passing = asyncio.create_task(runs._placed_go_on())
+                await asyncio.sleep(0.01)
+                passing.cancel()
+                await asyncio.wait({passing})
+                assert passing.cancelled()
+            if ends_as == "failed":
+                goes.set()
+            else:
+                runs.looking[OLD].cancel()
+            await until(lambda: not runs.looking)
+            gc.collect()
+            assert (unread, runs.placed_known.is_set()) == ([], False)
+
+    asyncio.run(main())
 
 
 @pytest.mark.parametrize("failing", ["_names", "_read"])

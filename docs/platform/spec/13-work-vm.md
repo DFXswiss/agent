@@ -1730,7 +1730,7 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   The next process takes the attempts up, and renews their leases, each as soon as its own record and the results kept before the restart are read, without waiting for the other attempts or the judgement of the device's own runs.
   The kept results are read until they are known (`runner.runplace results_unread`), and so is the store for each attempt.
   A kept file or its directory that cannot be read is read again for two seconds; then it counts as missing (`runner.testrun keep_failed`), so a broken disk holds the other runs for no longer.
-  An attempt whose VM is gone ends `vm_lost` at once, with the output kept last (`runner.testrun attempt_ended`).
+  An attempt whose VM is gone ends at once (`runner.testrun attempt_ended`): with the end of its run when that was kept, else `vm_lost` with the output kept last.
   A kept attempt nobody takes up has its VM deleted (`restart`) once its job's time and the time a lost attempt is waited for are over, and with a lifetime once its teardown window begins.
   The daemon task `workvm_untaken` looks every 5 seconds, beside the other passes, deletes several VMs side by side and tries a deletion that failed again.
   The attempt itself stays until its VM is deleted, and for at least 900 seconds after it was found, with the end that was kept or `vm_lost`, so a target that comes later still reports it.
