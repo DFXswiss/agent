@@ -73,7 +73,8 @@
 // if any alternative makes it one (paired with any alternative of the box), and the box keeps the whole line of a
 // wrapping row or the full width of a column or grid only if every alternative does. A conditional spread of
 // attributes (`{...(open ? { className: 'flex' } : { className: 'flex flex-col' })}`) gives each of its alternatives
-// on its own, never their classes combined; `cond && { className: … }` is also the empty object. In source order a
+// on its own, never their classes combined; `cond && { className: … }` is also the empty object, and so is a branch
+// that spreads nothing (`null`, `undefined`, `false`, `void 0`) or that the check cannot read. In source order a
 // later non-empty value of the same attribute replaces an earlier one, as React does, and an empty alternative keeps
 // it (`className="flex flex-col" {...(row ? { className: 'flex' } : {})}` is a row in one alternative, the same
 // spread before the literal is not); `className` and `class` are read apart and joined. A style is read the same
@@ -275,16 +276,20 @@ function plainValues(node: ts.Expression, consts: Consts, depth = 0): (number | 
   return [];
 }
 
-/** The empty object: the alternative of `cond && {…}` whose condition is false (a spread of `false` adds nothing). */
+/** The empty object: the alternative of a spread that adds nothing - `null`, `undefined`, `false`, `void 0`, the false
+ *  side of `cond && {…}` - and of a spread the check cannot read (a call, a prop). */
 const EMPTY_OBJECT: ts.ObjectLiteralExpression = ts.factory.createObjectLiteralExpression([]);
 
-/** The object literals an expression may stand for in its file, one per alternative: the literal itself, both sides
- *  of a condition (`wide ? { display: 'grid', … } : {}`), the empty object and the right side of `cond && {…}`, either
- *  side of `a || b` and `a ?? b`, also through a constant; none for anything else (a call, a prop). */
+/** The object literals an expression may stand for in its file, one per alternative, never none: the literal itself,
+ *  both sides of a condition (`wide ? { display: 'grid', … } : {}`), the empty object and the right side of
+ *  `cond && {…}`, either side of `a || b` and `a ?? b`, also through a constant; the empty object for anything else -
+ *  a value that spreads nothing (`wide ? { className: 'w-full' } : null`, `undefined`, `false`, `void 0`) and what the
+ *  check cannot read (a call, a prop) -, so no branch is dropped: in it the earlier value of the attribute or property
+ *  stays (`override`). */
 function objectsOf(node: ts.Expression, consts: Consts, depth = 0): ts.ObjectLiteralExpression[] {
   const plain = unwrap(node);
   if (ts.isObjectLiteralExpression(plain)) return [plain];
-  if (depth >= DEPTH) return [];
+  if (depth >= DEPTH) return [EMPTY_OBJECT];
   if (ts.isConditionalExpression(plain))
     return [...objectsOf(plain.whenTrue, consts, depth + 1), ...objectsOf(plain.whenFalse, consts, depth + 1)];
   if (ts.isBinaryExpression(plain)) {
@@ -296,9 +301,9 @@ function objectsOf(node: ts.Expression, consts: Consts, depth = 0): ts.ObjectLit
   }
   if (ts.isIdentifier(plain)) {
     const init = consts.get(plain);
-    return init === undefined ? [] : objectsOf(init, consts, depth + 1);
+    return init === undefined ? [EMPTY_OBJECT] : objectsOf(init, consts, depth + 1);
   }
-  return [];
+  return [EMPTY_OBJECT];
 }
 
 /** The most alternatives a class expression or an attribute is split into; beyond it they are pooled into one. */
@@ -1387,6 +1392,19 @@ describe('every chart fills the full width (ADR-3757)', () => {
         '<div className="flex" {...(stack && { className: \'flex flex-col\' })}><Chart id="a" {...props} /><Chart id="b" {...props} /></div>',
         'a row beside other content (flex)',
       ],
+      // a branch of a conditional spread that spreads nothing keeps the earlier value: a class, a style, `void 0`
+      [
+        '<div className="w-1/2" {...(wide ? { className: \'w-full\' } : null)}><Chart id="a" {...props} /></div>',
+        'a fractional width (w-1/2)',
+      ],
+      [
+        "<div style={{ width: '50%', ...(wide ? { width: '100%' } : undefined) }}><Chart id=\"a\" {...props} /></div>",
+        'a fractional width (width: 50%)',
+      ],
+      [
+        '<div className="w-1/2" {...(wide ? { className: \'w-full\' } : void 0)}><Chart id="a" {...props} /></div>',
+        'a fractional width (w-1/2)',
+      ],
       // a later spread replaces the earlier literal in one alternative
       [
         '<div className="flex flex-col" {...(row ? { className: \'flex\' } : {})}><Chart id="a" {...props} /><Chart id="b" {...props} /></div>',
@@ -1537,6 +1555,9 @@ describe('every chart fills the full width (ADR-3757)', () => {
       '<div className="flex gap-2">{...[<Chart key="a" id="a" {...props} />]}</div>',
       '<div className="flex gap-2">{[...[<Chart key="a" id="a" {...props} />]]}</div>',
       '<div style={{ width: wide && \'100%\' }}><Chart id="a" {...props} /></div>',
+      // a conditional spread whose every branch replaces the earlier fraction with the full width, as class and style
+      '<div className="w-1/2" {...(wide ? { className: \'w-full\' } : { className: \'w-[100%]\' })}><Chart id="a" {...props} /></div>',
+      "<div style={{ width: '50%', ...(wide ? { width: '100%' } : { width: '100%' }) }}><Chart id=\"a\" {...props} /></div>",
       // a literal after a spread replaces it: a column in every alternative
       '<div {...(row ? { className: \'flex\' } : {})} className="flex flex-col"><Chart id="a" {...props} /><Chart id="b" {...props} /></div>',
       // a child of a wrapping row that keeps the whole line at every width
