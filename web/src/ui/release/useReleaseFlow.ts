@@ -185,10 +185,11 @@ export function useReleaseRight(
     setRound((before) => before + 1);
     again();
   }, [again]);
-  // the rollout of a release merged on GitHub takes an account GitHub confirmed (ADR-3819)
+  // the rollout of a release merged on GitHub takes an account GitHub confirmed (ADR-3819); without one the person
+  // connected themselves there is nothing to ask GitHub
   const place = useMemo(() => ({ wg }), [wg]);
-  const unproven = useProof(asks && found?.unproven === true, place, reload);
   const connected = account?.connected === true;
+  const unproven = useProof(asks && connected && found?.unproven === true, place, reload);
   if (!asks) return { ...grant, rights: { granted: grant.held === true, connected }, unproven, reload };
   const held = found?.held === true && found.merges ? (account?.connected ?? null) : (found?.held ?? null);
   return { held, code: found?.code ?? null, rights: { granted: false, connected }, unproven, reload };

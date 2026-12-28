@@ -251,6 +251,23 @@ def test_github_names_the_account_before_the_hub_reads(
     assert not any(b"gho_invented" in request.raw for request in hub.requests)
 
 
+@pytest.mark.parametrize("reason", ["account_unknown", "account_unconfirmed"])
+def test_the_operators_account_is_not_the_persons_own(
+    tool: Tool, account: User, page: Page, executor: list[Any], reason: str
+) -> None:
+    """Red on the old state: the tool named the operator's account, had it checked and ordered a re-run with it."""
+    hub = page.hub
+    unproven(page, reason)
+    body = {"token": "gho_invented", "login": "octo-operator", "user_id": 42, "scopes": [], "created_at": SHOWN}
+    seal(hub, account, "github", {**body, "source": "operator"})
+    for command in (("pr", "merge", PULL), ("pr", "ready", PULL), RUN):
+        found = tool.run(*command)[1]
+        assert (found["outcome"], codes(found)) == ("blocked", ["account_unknown"])
+        assert "Connect your GitHub account" in found["blockers"][0]["text"]
+    assert not [request for request in hub.requests if request.path == "/v1/me/github-account"]
+    assert (executor, page.asked()) == ([], [])
+
+
 def test_an_account_github_does_not_confirm_orders_nothing(
     tool: Tool, account: User, page: Page, executor: list[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -2886,7 +2886,9 @@
       "tests/platform/runner/profiling/test_install.py"
     ],
     "src/agent_runner/supervisor.py": [
-      "tests/platform/runner/test_supervisor.py"
+      "tests/platform/runner/test_supervisor.py",
+      "tests/platform/hub/models/test_subscription_need_serving.py",
+      "tests/platform/runner/quota/test_passing_renewal_failures.py"
     ],
     "src/agent_runner/taskseal.py": [
       "tests/platform/runner/test_taskseal.py",

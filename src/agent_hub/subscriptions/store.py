@@ -305,9 +305,12 @@ def rows_for(
     Nothing is read for no record."""
     if identities is not None and not identities:
         return []
+    records = owner_records(connection, user) if identities is None else identities
+    # before the readings: a reading ends the failure in its transaction, so a record without a failure here has its
+    # reading below (ADR-1892 section 6d)
+    failed = outcomes.failures(connection, [identity.id for identity in records])
     readings = _further_readings(connection, "owner_id = %s", user)
     needs = need.of_owner(connection, user)
-    records = owner_records(connection, user) if identities is None else identities
     # one read per program the user holds a primary record of (a primary one alone is a duplicate, `accounts`)
     held_primary = sorted({identity.kind for identity in records if identity.primary})
     duplicate = {kind for kind in held_primary if duplicate_owners(connection, [user], kind)}
@@ -322,12 +325,12 @@ def rows_for(
     read = {i.id: own_reading if i.id in owned else readings.get(i.id) for i in records}
     # a record is listed only with an outcome of its measurement (ADR-1892 section 6d): its reading, its failure or both
     # and only as a finished one with an address (`outcomes.LISTED`, section 6e)
-    failed = outcomes.failures(connection, read)
     unlisted = outcomes.pending(connection, read)
     found = []
     for identity in records:
         reading = read[identity.id]
-        if identity.id in unlisted:
+        failure = outcomes.beside(failed.get(identity.id), reading)
+        if identity.id in unlisted or (reading is None and failure is None):
             continue
         its = [limit for key in keys[identity.id] for limit in active.get(key, [])]
         blocked = blocked_since(its)
@@ -343,7 +346,7 @@ def rows_for(
             fable = further_state(windows, now, limit, fable=True)
         state, fable = unread(state, reading), unread(fable, reading)
         row = {**subscription_meta(identity), "reading": reading, "state": state, "fable_state": fable}
-        row["failure"] = outcomes.beside(failed.get(identity.id), reading)
+        row["failure"] = failure
         wanted = need_of(needs.get(identity.id), reading, blocked)
         found.append({**row, "duplicate": identity.primary and identity.kind in duplicate, "need": wanted})
     return found

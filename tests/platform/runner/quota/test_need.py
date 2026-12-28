@@ -826,6 +826,20 @@ def test_only_a_login_that_never_completed_is_incomplete() -> None:
             assert wanted(None, found) == (Need("address_unknown", "manual") if unnamed == {"r": 1} else None)
 
 
+def test_a_need_is_told_once_per_version_and_an_unfinished_login_again() -> None:
+    """The hub needs a report clearly later than the last write of the record (ADR-1892 section 6e)."""
+    incomplete, expired = Need("login_incomplete", "manual", 1), Need("token_expired", "manual")
+    late = NOW + 100 * need.REPEAT_S
+    assert not need.told(None, 1, None, NOW)
+    for wanted in (None, expired):
+        assert need.told((1, wanted, NOW), 1, wanted, late)
+    assert need.told((1, None, NOW), 2, None, NOW)
+    assert not need.told((1, expired, NOW), 2, expired, NOW)
+    assert not need.told((1, expired, NOW), 1, None, NOW)
+    assert need.told((1, incomplete, NOW), 1, incomplete, NOW + need.REPEAT_S - 1)
+    assert not need.told((1, incomplete, NOW), 1, incomplete, NOW + need.REPEAT_S)
+
+
 def test_a_record_without_a_login_is_reported_in_its_first_round(store_dsn: str) -> None:
     async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
         record = hub.add(EMPTY, owner=ALICE)
@@ -838,6 +852,13 @@ def test_a_record_without_a_login_is_reported_in_its_first_round(store_dsn: str)
         assert needs(await quota_items(env)) == [("unavailable", INCOMPLETE)]
         assert f"need_reported id={record} cause=login_incomplete blocker=manual" in env.log()
         assert (logins.asked, double.requests, need.unmeasurable(env.context)) == ([], [], [])
+        # again with every `REPEAT_S`: the hub removes the record on a report clearly later than its last write
+        await polls.tick(ADDRESSES, NOW + 30 + need.REPEAT_S - 1)
+        assert len(await quota_items(env)) == 1
+        await polls.tick(ADDRESSES, NOW + 30 + need.REPEAT_S)
+        first, again = await quota_items(env)
+        assert needs([first, again]) == [("unavailable", INCOMPLETE)] * 2
+        assert first["fetched_at"] < again["fetched_at"]
 
     run(store_dsn, body)
 
@@ -928,10 +949,12 @@ def test_a_primary_record_names_the_version_whose_body_was_judged(store_dsn: str
     run(store_dsn, body)
 
 
-@pytest.mark.parametrize("replaced", [False, True])
-def test_a_further_record_names_the_version_whose_body_was_judged(store_dsn: str, replaced: bool) -> None:
-    """The need names the judged version, also while the hub holds a newer one the device does not know yet; once the
-    device cached a login in its place, nothing is told of the judged one."""
+@pytest.mark.parametrize(("version", "cached"), [(1, False), (2, False), (2, True)])
+def test_nothing_is_told_of_a_further_record_whose_login_was_replaced(
+    store_dsn: str, version: int, cached: bool
+) -> None:
+    """The hub holds a login in place of the judged record, also one of the same ID and version (deleted and stored
+    again), whether this device cached it before the report or not."""
 
     async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
         record = hub.add(EMPTY, owner=ALICE)
@@ -939,11 +962,48 @@ def test_a_further_record_names_the_version_whose_body_was_judged(store_dsn: str
         assert await records.sync_owner(env.context, ALICE)
         polls = poller(env, double, Logins())
         polls.desired = ADDRESSES
-        hub.add(login_token(NOW + 86_400), owner=ALICE, version=2, record_id=record)
-        if replaced:
-            assert await records.sync_owner(env.context, ALICE)  # the login is cached before the report
-        await polls.attend(judged, NOW + 30)
-        assert needs(await quota_items(env)) == ([] if replaced else [("unavailable", INCOMPLETE)])
+        await polls.attend(judged, NOW)
+        assert needs(await quota_items(env)) == [("unavailable", INCOMPLETE)]
+        hub.add(login_token(NOW + 86_400), owner=ALICE, version=version, record_id=record)
+        if cached:
+            assert await records.sync_owner(env.context, ALICE)
+        await polls.attend(judged, NOW + need.REPEAT_S)
+        assert len(await quota_items(env)) == 1
+        assert polls.facts[record][1].empty is (version == 2)  # the same version is judged anew
+
+    run(store_dsn, body)
+
+
+def test_a_record_the_hub_does_not_answer_for_is_told_with_the_next_tick(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
+        record = hub.add(EMPTY, owner=ALICE)
+        assert await records.sync_owner(env.context, ALICE)
+        polls = poller(env, double, Logins())
+        polls.desired = ADDRESSES
+        hub.refusals[record] = (403, {"error": "forbidden"})
+        await polls.attend(hub_item(hub, record), NOW)
+        assert await quota_items(env) == []
+        del hub.refusals[record]
+        await polls.attend(hub_item(hub, record), NOW + 30)
+        assert needs(await quota_items(env)) == [("unavailable", INCOMPLETE)]
+
+    run(store_dsn, body)
+
+
+def test_a_primary_login_stored_again_under_the_same_version_is_never_reported_unfinished(store_dsn: str) -> None:
+    async def body(env: Env, _hub: SubscriptionHub, double: UsageDouble) -> None:
+        kind = "claude_subscription"
+        first = make_record(EMPTY, kind=kind)
+        env.hub.records[(ALICE, kind)] = first
+        await cache.fetch(env.context, ALICE, kind)
+        primary = SubscriptionPoller(context=env.context, url=double.url + USAGE_PATH)
+        await primary.tick(ADDRESSES, NOW)
+        assert needs(await quota_items(env)) == [("unavailable", INCOMPLETE)]
+        login = make_record(login_token(NOW + 86_400), kind=kind, record_id=first["header"]["id"])
+        env.hub.records[(ALICE, kind)] = login
+        await primary.tick(ADDRESSES, NOW + POLL_S)
+        assert len(await quota_items(env)) == 1
+        assert not primary.facts[ALICE][2].empty
 
     run(store_dsn, body)
 
@@ -995,6 +1055,8 @@ def test_a_primary_record_without_a_completed_or_living_login_is_reported(
         assert needs(items) == [("unavailable", told)]
         # the hub removes a record by its ID alone, so the report names it; no other one of a primary record does
         assert [item.get("subscription_id") for item in items] == [record if told == INCOMPLETE else None]
+        await primary.tick(ADDRESSES, at + 2 * POLL_S)
+        assert needs(await quota_items(env)) == [("unavailable", told)] * 2  # with every reading of the record
 
     run(store_dsn, body)
 

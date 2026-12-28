@@ -2342,6 +2342,22 @@ describe("the person's own act (ADR-3726)", () => {
     }
   });
 
+  it.each([null, 'operator'])('asks GitHub nothing for an account that is not the own one (%s)', async (account) => {
+    // red on the old state: the central executor was asked to check a record that is not the person's own
+    const unproven = own({ act: 'rollout', refusal: 'account_unconfirmed', conditions: ['merged_on_github'] });
+    const made = await ready({ lock: 'not_open', own: unproven }, { grant: false, account });
+    made.pull({ state: 'merged' });
+    const { device } = await withExecutor(made.t);
+    const taken = withProof(made.t, device, true);
+    onPage(made);
+    await waitFor(() => expect(screen.getByTestId('release.sign.empty')).toHaveTextContent('live release grant'));
+    await waitFor(() => expect(made.t.client.of('GET /v1/me/credentials/github')).not.toHaveLength(0));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(made.t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    expect(taken).toEqual([]);
+    expect(screen.queryByTestId('acts.unproven')).toBeNull();
+  });
+
   it('rolls it out also after a merge of the hub that ended without merging', async () => {
     const made = await ready({ lock: 'not_open', own: ROLLOUT });
     made.pull({ state: 'merged' });

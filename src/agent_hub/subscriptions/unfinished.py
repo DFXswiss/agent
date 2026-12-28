@@ -7,7 +7,11 @@ The hub opens no record, so the device that measures its owner says what it is (
   list from the report on. The device says only that; the hub decides when its login can not complete any more: once
   the stored version is `LOGIN` old by the hub's own time, the job `subscriptions.unfinished` removes the record
   (`remove`), with the audit row of every removal of a record (`credential.delete`, the hub as actor). The report names
-  the version of the record the device opened and counts for that version alone: a login stored meanwhile stays.
+  the version of the record the device opened and counts for that version alone: a login stored meanwhile stays. One
+  stored again under the same ID and version stays as well: the job checks under its lock again what the hub checked
+  when the report came (`need.standing`), and removes the record only on a report more than `need.SKEW` later than its
+  last write, so that no clock of a device makes an older report look newer than the record. The device repeats its
+  report (`agent_runner.quota.need.REPEAT_S`), so a login that really never completed gets such a one.
 - `ADDRESS_UNKNOWN`: nobody names the account of the record. It stays, and a login that works serves its sessions; its
   owner is told to log it in again (`subscription.attention`), and that login stores the address. One whose login has
   ended keeps the need of its token instead and is never removed either.
@@ -30,7 +34,7 @@ from agent_hub.credentials import notices, records
 from agent_hub.db.pool import transaction
 from agent_hub.models import candidate_rows, pending
 from agent_hub.sessions.effects import Effects
-from agent_hub.subscriptions import addresses
+from agent_hub.subscriptions import addresses, need
 from agent_hub.subscriptions.outcomes import INCOMPLETE
 
 Connection = psycopg.Connection[Any]
@@ -40,16 +44,26 @@ LOGIN = timedelta(minutes=30)
 from before writes the record first, and it never loses the record while that login runs."""
 MOST = 50
 """The most records one pass removes, each in its own transaction; the next pass takes the rest."""
-_REPORTED = f"n.cause = '{INCOMPLETE}' AND n.record_version = c.version AND c.updated_at <= %s"
+_REPORTED = (
+    f"n.cause = '{INCOMPLETE}' AND n.record_version = c.version AND c.updated_at <= %(before)s"
+    f" AND n.fetched_at > c.updated_at + %(skew)s AND {need.standing('n.fetched_at')}"
+)
 FOUND = (
     "SELECT n.credential_id FROM hub.subscription_need n JOIN hub.credential c ON c.id = n.credential_id"
-    f" WHERE {_REPORTED} ORDER BY n.credential_id LIMIT %s"
+    f" WHERE {_REPORTED} ORDER BY n.credential_id LIMIT %(most)s"
 )
 """The records to remove, by the partial index `subscription_need_incomplete`."""
+LOCK = "SELECT 1 FROM hub.credential WHERE id = %s FOR UPDATE"
+"""Before `STILL`, a statement of its own: that one then sees every reading and report committed until the lock."""
 STILL = (
     "SELECT 1 FROM hub.subscription_need n JOIN hub.credential c ON c.id = n.credential_id"
-    f" WHERE n.credential_id = %s AND {_REPORTED} FOR UPDATE OF c"
+    f" WHERE n.credential_id = %(id)s AND {_REPORTED}"
 )
+
+
+def _names(now: datetime) -> dict[str, Any]:
+    """The parameters of `_REPORTED`."""
+    return {"before": now - LOGIN, "skew": need.SKEW, "latest": now + need.SKEW}
 
 
 def _remove(context: Any, record: UUID) -> bool:
@@ -61,7 +75,8 @@ def _remove(context: Any, record: UUID) -> bool:
         if identity is None:
             return False
         records.lock_owner(connection, identity.owner.id, identity.owner.kind)
-        if connection.execute(STILL, (record, now - LOGIN)).fetchone() is None:
+        connection.execute(LOCK, (record,))
+        if connection.execute(STILL, {**_names(now), "id": record}).fetchone() is None:
             return False
         change = records.delete_identity(
             connection, identity, actor=None, now=now, root_key=context.config.platform_root_key
@@ -79,7 +94,7 @@ def _remove(context: Any, record: UUID) -> bool:
 
 def remove(context: Any) -> int:
     """One pass of the job `subscriptions.unfinished`; the number of records removed."""
-    before: datetime = context.clock() - LOGIN
+    names = {**_names(context.clock()), "most": MOST}
     with transaction(context.pool) as connection:
-        found = [UUID(str(row[0])) for row in connection.execute(FOUND, (before, MOST)).fetchall()]
+        found = [UUID(str(row[0])) for row in connection.execute(FOUND, names).fetchall()]
     return sum(_remove(context, record) for record in found)

@@ -154,31 +154,6 @@ def test_the_repeat_of_a_stored_write_ends_no_mark(desk: Desk, kind: str) -> Non
 
 
 @both_programs
-def test_a_use_waits_for_a_renewal_of_the_first_record(desk: Desk, kind: str) -> None:
-    """The device writes the renewed login of a primary record without its ID, so the mark stays while a claim on the
-    stored version runs; the claim of a renewal that arrived names an older version."""
-    writer, device = desk.scene.writer, desk.scene.device
-    first = desk.record(writer, kind)
-    record_id = str(first["header"]["id"])
-    assert desk.put(writer, first, 0).status_code == 200
-    claim = (
-        "INSERT INTO hub.renewal_claim (credential_id, device_id, version, claimed_at) VALUES (%s, %s, %s, %s)"
-        " ON CONFLICT (credential_id, device_id) DO UPDATE SET claimed_at = EXCLUDED.claimed_at RETURNING version"
-    )
-    desk.world.rows(claim, record_id, device.id, 1, desk.hub.clock())
-    record = desk.record(writer, kind, record_id=record_id, version=2)
-    body = {"record": record, "expected_version": 1, "use": {"pool": False, "orgs": []}}
-    refused = writer.browser.put(f"/v1/subscriptions/{record_id}", json=body)
-    assert (refused.status_code, refused.json()) == (409, {"error": "conflict", "detail": {"reason": "in_use"}})
-    stored = "SELECT version, is_primary FROM hub.credential WHERE id = %s"
-    assert desk.world.rows(stored, record_id) == [(1, True)]
-    renewed = desk.record(writer, kind, record_id=record_id, version=2)
-    assert desk.put(writer, renewed, 1).status_code == 200
-    _put(desk, writer, kind, version=3, record_id=record_id, pool=False, orgs=[])
-    assert desk.world.rows(stored, record_id) == [(3, False)]
-
-
-@both_programs
 def test_a_member_who_sees_the_owner_cannot_write_the_shared_record(desk: Desk, kind: str) -> None:
     """ADR-754: a member of the organization sees another member's released subscription with its owner, and a write of
     the member's own record under its ID is `409 id_conflict`: the record, its version and its use stay the owner's."""

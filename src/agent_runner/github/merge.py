@@ -108,11 +108,7 @@ NAME_LENGTH = 1024
 GOOD_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
 BAD_STATUSES = frozenset({"failure", "error"})
 OUTDATED = "The head of the pull request is no longer head_sha; read it again and decide on the new head."
-NOT_OPEN = (
-    "The pull request is not open, or it is a draft, which no session merges. A person merges a draft with their own"
-    " GitHub account: on the pull request's page at agent.dfx.swiss, or with `agent-platform pr merge"
-    " <owner/name#number> --own-account`."
-)
+NOT_OPEN = "The pull request is not open, or it is a draft."
 REVIEW_STATE_RE = re.compile(r"^[A-Z_]{1,32}$")
 WORD_RE = re.compile(r"^[a-z_]{1,32}$")
 

@@ -137,6 +137,7 @@ def child_device(
     runtime: str | None = None,
     needs: str | None = None,
     own: bool = False,
+    among: frozenset[str] | None = None,
 ) -> UUID | placement.Waits | None:
     """The device of the child of a `subagent.request` the registration is about to accept (module docstring), decided
     before the decision is written; None while the task's model is chosen and the parent's device has not announced
@@ -146,8 +147,8 @@ def child_device(
     denies the request. Else `agent_hub.operations.placement.device_for`, which places a child on the setting only on a
     device that announced the feature; whether it names a device now, a waiting decision (`placement.Waits`) or None -
     also for a parent's device below the minimum runner version (KONZEPT E-89, `placement.below_minimum`) - is its
-    decision by the switch `child_anywhere` (`agent_hub.operations.placement`, module docstring). `runtime`, `needs` and
-    `own` name the child's own program (`placement.device_for`)."""
+    decision by the switch `child_anywhere` (`agent_hub.operations.placement`, module docstring). `runtime`, `needs`,
+    `own` and `among` name the child's own program and where it can run (`placement.device_for`)."""
     setting = setting_model(connection, task.owner_id, requested_model, task.id) is not None
     # `device_for` answers None for both outdated parents first, so they are not asked here as well (ADR-1191)
     return placement.device_for(
@@ -160,6 +161,7 @@ def child_device(
         runtime=runtime,
         needs=needs,
         own=own,
+        among=among,
     )
 
 

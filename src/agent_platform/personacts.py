@@ -9,7 +9,8 @@ The tool never calls GitHub, signs no act and decides nothing (KONZEPT E-58):
   each act (`GET /v1/orgs/{org}/person-acts`). A repository the hub does not keep it reads once in the background after
   `POST /v1/orgs/{org}/person-pulls`; the tool waits for that read at most `READ_WAIT_S`.
 - **The account.** While the hub does not know the person's GitHub account, the tool names its number from the person's
-  own sealed record (`PUT /v1/me/github-account`). The number gives no right and proves nothing. For a repository the
+  own sealed record (`PUT /v1/me/github-account`); the operator's account kept there is not theirs, so it is not named
+  and the person is told to connect their own. The number gives no right and proves nothing. For a repository the
   hub does not keep it reads and shows nothing until GitHub itself named the account: the tool then asks the central
   executor to check the connection (`credential.check` of the kind `github`), which hands the hub GitHub's answer
   (`prove`).
@@ -167,14 +168,17 @@ def _until(
 
 
 def name_account(account: Account) -> int | None:
-    """Tell the hub the number of the person's GitHub account from their sealed record; that number, None without such a
-    record."""
+    """Tell the hub the number of the person's GitHub account from their sealed record; that number, None without a
+    record of an account they connected themselves: the operator's account is not theirs, and the executor opens it for
+    no act (`credentials.acting.opened_for_approval`)."""
     record = creds.fetch_record(account, "github")
     if record is None:
         return None
     try:
         _version, _header, body = creds.opened_body(account, "github", record)
     except creds.Unverifiable:
+        return None
+    if body.get("source") == "operator":
         return None
     number = body.get("user_id")
     if not isinstance(number, int) or isinstance(number, bool):
@@ -201,7 +205,9 @@ def _proven(account: Account, asked: list[tuple[str, dict[str, Any]]]) -> tuple[
     """Whether the hub reads for this person, and the pages after the proof where it needed one."""
     if not any(item["right"].get("reason") in UNPROVEN for _org, item in asked):
         return True, asked
-    if name_account(account) is None or not prove(account):
+    if name_account(account) is None:
+        return False, [(org, {**item, "right": {**item["right"], "reason": "account_unknown"}}) for org, item in asked]
+    if not prove(account):
         return False, asked
     return True, [(org, _read(account, org, str(item["repo"]), int(item["number"])) or item) for org, item in asked]
 

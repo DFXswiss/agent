@@ -2725,7 +2725,7 @@ covers that.
   - Verdict: moves
   - Kind: local-state, schedule, threshold
   - Where: `src/agent_runner/operations/drain.py` `hold`, `holding`, `begin`, `end`; `src/agent_runner/operations/cli.py` `cmd_drain`, `cmd_resume`; `src/agent_runner/operations/pipeline.py` `Pipeline._execute` (1104-1114)
-  - Decides: that no executor starts on this device while a marker in its store is younger than 20 minutes; an operator sets and removes it with `agent-runner operations drain|resume` on the device.
+  - Decides: that no executor but that of a new test run starts on this device while a marker in its store is younger than 20 minutes; an operator sets and removes it with `agent-runner operations drain|resume` on the device.
   - Package: WP-08
 - ID: SE-53
   - Risk: medium
