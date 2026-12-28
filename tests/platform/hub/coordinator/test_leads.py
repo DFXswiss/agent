@@ -262,7 +262,8 @@ def test_only_a_review_or_a_subagent_of_this_pull_request_holds_its_review(ops: 
     assert _driver(ops, task)["order"]["id"] == job["id"]  # its work goes on
     with transaction(ops.hub.pool) as connection:
         found = store.working_of(connection, UUID(task), now + timedelta(minutes=1))
-        assert store.work_on(found, store.key_of(REPO, NUMBER)) == store.Work()
+        # it holds no step; it may be the one that does the delivered job, which only delays the job's repeat (ADR-3364)
+        assert store.work_on(found, store.key_of(REPO, NUMBER)) == store.Work(may_work=True)
     [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
     _wrote(ops, task, helper, repo, number=NUMBER, at=now + timedelta(minutes=2))
     with transaction(ops.hub.pool) as connection:
