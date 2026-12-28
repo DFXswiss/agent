@@ -69,7 +69,8 @@ const STATES = [
   {
     state: 'failing',
     answer: () => {
-      throw new HubError('unavailable', 503);
+      // an answer the page cannot use: a failure the read does not ask again, unlike a 503 (`ordered`)
+      throw new HubError('unavailable', 200);
     },
   },
 ];
