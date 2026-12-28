@@ -1017,6 +1017,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "person_act": ("entity", "one per act of a person on GitHub through their own account (ADR-3726)"),
         "github_account": ("latest", "one per user: the GitHub account of their own record (ADR-3726)"),
         "github_right": ("latest", "one per named account and coordinated repository (ADR-3726)"),
+        "person_pull": ("latest", "one per person and pull request named outside the kept repositories (ADR-3819)"),
         "release_request": (
             "entity",
             "one per release text of DFXswiss/agent a person approved, a few per staging head (ADR-1821)",
@@ -1278,6 +1279,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "github_budget_word": ("latest", "one row per central executor, GitHub identity and resource (ADR-1051)"),
         "github_hub_word": ("latest", "one row per GitHub identity and resource the hub's own clients use (ADR-1914)"),
         "github_quota_identity": ("latest", "one row per GitHub identity and resource with an hour (ADR-1914)"),
+        "github_quota_order": (
+            "latest",
+            "the newest order of the GitHub identities per resource and those replaced within the last five minutes, at"
+            " most one per pass of ten seconds (ADR-1914, github_budgets.quota.GENERATION_KEPT)",
+        ),
+        "github_quota_page": (
+            "latest",
+            "per kept order twelve lists of the GitHub identities, a row per 100 of them (ADR-1914)",
+        ),
+        "github_quota_phase": ("latest", "at most three rows per resource the quota chart shows (ADR-1914)"),
+        "github_quota_row": ("latest", "one row per GitHub identity and resource, today core alone (ADR-1914)"),
         "github_quota_scarcest": ("latest", "one row per resource the quota chart shows, today core alone (ADR-1914)"),
         "github_held_total": (
             "record",

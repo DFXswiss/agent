@@ -1350,8 +1350,15 @@ def test_a_head_that_comes_back_keeps_its_last_word_while_its_acceptance_fails(t
     assert (SHA, "agent/ci", "error", SUPERSEDED, page) in github.statuses
 
 
-@pytest.mark.parametrize("definition", [None, b'{"checks": [{"name": "Bad", "command": "x", "cpus": 4}]}'])
-def test_a_head_that_comes_back_without_checks_drops_its_last_word(tmp_path: Path, definition: bytes | None) -> None:
+@pytest.mark.parametrize(
+    ("definition", "left"),
+    [(None, [SHA, NEW]), (b'{"checks": [{"name": "Bad", "command": "x", "cpus": 4}]}', [NEW])],
+)
+def test_a_head_that_comes_back_without_checks_drops_its_last_word_only_for_a_status_of_its_own(
+    tmp_path: Path, definition: bytes | None, left: list[str]
+) -> None:
+    """An invalid definition posts its own `error` on `agent/ci`; without a definition nothing is posted there, so the
+    last word stays, else the status would stay `pending`."""
     control, _link, github, _clock, _logs = _mode_controller(tmp_path, "aggregate")
     _tick(control)
     github.open = [Pull(7, NEW, "develop")]
@@ -1362,7 +1369,43 @@ def test_a_head_that_comes_back_without_checks_drops_its_last_word(tmp_path: Pat
     github.fail["status"] = ["server_error"]
     asyncio.run(control.poll())
     assert control.heads[(REPO, 7)].sha == SHA
-    assert [item.sha for item in control.leftovers] == [NEW]
+    assert [item.sha for item in control.leftovers] == left
+
+
+@pytest.mark.parametrize("posts_anew", [False, True])
+@pytest.mark.parametrize(
+    ("statuses", "contexts"), [("checks", ["agent/unit", "agent/lint"]), ("aggregate", ["agent/ci"])]
+)
+def test_a_last_word_outlives_the_polls_of_another_pull_request_on_the_same_commit(
+    tmp_path: Path, statuses: str, contexts: list[str], posts_anew: bool
+) -> None:
+    """Review 2 of #4105: pull requests 7 and 8 share a commit, 7 moves on and GitHub refuses its last words. The polls
+    of 8, which posts nothing new, keep them until GitHub takes them; a new status of 8 on the same context (its checks
+    end) drops them, so none of them follows it."""
+    control, link, github, _clock, _logs = _mode_controller(tmp_path, statuses)
+    github.open = [Pull(7, SHA, "develop"), Pull(8, SHA, "develop")]
+    _tick(control)
+    other = [str(run.check_id) for run in control.heads[(REPO, 8)].runs]
+    if not posts_anew:
+        for check_id in other:
+            link.finish(check_id)
+        _tick(control, poll=False)
+        assert control.heads[(REPO, 8)].done
+    github.open = [Pull(7, NEW, "develop"), Pull(8, SHA, "develop")]
+    github.fail["status"] = ["server_error"] * len(contexts)
+    asyncio.run(control.poll())
+    asyncio.run(control.poll())
+    left = [(SHA, context, "error") for context in contexts]
+    assert [(item.sha, item.context, item.state) for item in control.leftovers] == left
+    if posts_anew:
+        for check_id in other:
+            link.finish(check_id)
+        github.fail["status"] = ["server_error"] * len(contexts)  # the last words are refused once more
+    _tick(control, poll=False)
+    assert control.leftovers == []
+    _tick(control, poll=False)
+    ends = {context: state for sha, context, state, _text, _url in github.statuses if sha == SHA}
+    assert ends == dict.fromkeys(contexts, "success" if posts_anew else "error")
 
 
 def test_the_leftovers_are_bounded(tmp_path: Path) -> None:

@@ -73,8 +73,9 @@ import {
   endMark,
   nearView,
   rowBelowInserted,
-  rowsInView,
   scrollParent,
+  settling,
+  viewOf,
   watchEdges,
   watchEnds,
   watchReturn,
@@ -187,9 +188,19 @@ export type WindowedListProps<T> = Content<T> & {
 };
 
 interface Snapshot {
-  readonly row: Element;
+  readonly row: HTMLElement;
   readonly top: number;
+  /** Rows come in between the rows in view, or in the place of one that goes: they may still get their real height there
+   *  (`ScrollKeeper.settle`). */
+  readonly between: boolean;
 }
+
+/** How long a line is held after its last correction (`ScrollKeeper.settle`): some frames of a slow device. */
+const SETTLED_MS = 200;
+
+/** Whether `box` is no longer scrolled to `at`; at the end of a box that became shorter it still is. */
+const elsewhere = (box: Element, at: number): boolean =>
+  Math.abs(box.scrollTop - Math.min(at, box.scrollHeight - box.clientHeight)) > 1;
 
 interface KeeperProps {
   readonly list: RefObject<HTMLElement | null>;
@@ -217,8 +228,9 @@ function sameStart(previous: readonly string[], next: readonly string[]): boolea
  * else of the first row that stays; after the change it scrolls by the distance that row moved. The row in view counts,
  * not the first row of the list: rows may come in below a row above the view (older lines of a session load below its
  * header, pull request #1014), and browsers without scroll anchoring (Safari before 27) move nothing themselves. While
- * that header or another row above the loaded lines is still in view, rows that come in below it would push the lines
- * being read out of the view: then the first line below the rows that came in stays (`belowInserted`).
+ * that header, another row above the loaded lines or a focused row the window left is still in view, rows that come in
+ * below it would push the lines being read out of the view: then the first line below the rows that came in stays
+ * (`belowInserted`).
  *
  * A reader at the start of a newest-first list (its newest row begins in or below the view) stays there: held at the
  * row in view, live inflow would carry the reader down to the oldest row shown, where the window moves on to older rows
@@ -242,14 +254,26 @@ class ScrollKeeper extends Component<KeeperProps> {
     if (this.props.head && start !== undefined && start.top >= edge && !rows[0]!.contains(document.activeElement)) {
       return null;
     }
+    const known = new Set(previous.shown);
+    /** The line that is held right now: this update carries the hold on, the rows before it may not be drawn yet. */
+    const held = this.held !== null && stays.has(this.held.dataset.key!) ? this.held : undefined;
+    /** A row above the one that is held goes: older calls may have joined a run. */
+    let goes = this.held !== null;
     for (const row of rows) {
-      if (!stays.has(row.dataset.key!)) continue;
       const box = row.getBoundingClientRect();
-      if (box.bottom > edge) {
-        const line = this.props.ascends ? this.belowInserted(rows, previous.shown, view) : undefined;
-        return line === undefined ? { row, top: box.top } : { row: line, top: line.getBoundingClientRect().top };
+      if (!stays.has(row.dataset.key!)) {
+        goes ||= this.props.ascends && known.has(row.dataset.key!);
+        continue;
       }
-      first ??= { row, top: box.top };
+      if (box.bottom > edge) {
+        const inserted = this.props.ascends ? this.belowInserted(rows, known, view) : undefined;
+        // the lower one: above the line that is held a row may not be drawn yet
+        const line = rows.findLast((other) => other === inserted || other === held);
+        return line === undefined
+          ? { row, top: box.top, between: goes }
+          : { row: line, top: line.getBoundingClientRect().top, between: true };
+      }
+      first ??= { row, top: box.top, between: this.held !== null };
     }
     return first;
   }
@@ -258,20 +282,71 @@ class ScrollKeeper extends Component<KeeperProps> {
    *  more than the rows: a link inside a row can carry a `data-key` of its own (`KeyText`). */
   private belowInserted(
     marked: readonly HTMLElement[],
-    before: readonly string[],
+    known: ReadonlySet<string>,
     view: { readonly top: number; readonly bottom: number },
   ): HTMLElement | undefined {
-    const known = new Set(before);
     const rows = marked.filter((row) => known.has(row.dataset.key!));
     const now = new Map(this.props.shown.map((key, index) => [key, index]));
-    const line = rowBelowInserted(rowsInView(rows, view.top, view.bottom), (key) => now.get(key));
+    const line = rowBelowInserted(viewOf(rows, view.top, view.bottom), (key) => now.get(key));
     return line === undefined ? undefined : rows[line.index];
   }
 
   override componentDidUpdate(_props: KeeperProps, _state: unknown, snapshot: Snapshot | null): void {
     if (snapshot === null) return;
     const delta = snapshot.row.getBoundingClientRect().top - snapshot.top;
-    if (delta !== 0) scrollParent(snapshot.row).scrollBy(0, delta);
+    const scroller = scrollParent(snapshot.row);
+    if (delta !== 0) scroller.scrollBy(0, delta);
+    if (snapshot.between) this.settle(snapshot, scroller);
+  }
+
+  override componentWillUnmount(): void {
+    this.leave();
+  }
+
+  /** Ends the `settle` that runs. */
+  private leave: () => void = () => undefined;
+  /** The line that `settle` holds. */
+  private held: HTMLElement | null = null;
+
+  /** Keeps the line below the rows that came in while those get their real height: a new row has the estimated one
+   *  (`HEIGHT`) until the browser draws it, which it does before it reports the size of the list, and that before it
+   *  paints. Each correction may bring further rows near the view, so it ends `SETTLED_MS` after the last one, or as soon
+   *  as something else scrolled or the person clicked there: the scroll event comes before the browser draws, so whoever
+   *  holds a line then (`useFollowEnd`) does so from the new place. A further change of the rows carries it on
+   *  (`getSnapshotBeforeUpdate`). */
+  private settle({ row, top }: Snapshot, scroller: Element | Window): void {
+    this.leave();
+    const box = scroller instanceof Element ? scroller : document.documentElement;
+    let at = box.scrollTop;
+    let end: ReturnType<typeof setTimeout>;
+    const onScroll = () => {
+      if (elsewhere(box, at)) leave();
+    };
+    const observer = new ResizeObserver(() => {
+      if (!row.isConnected || elsewhere(box, at)) return leave();
+      const delta = row.getBoundingClientRect().top - top;
+      if (Math.abs(delta) < 1) return;
+      scroller.scrollBy(0, delta);
+      at = box.scrollTop;
+      clearTimeout(end);
+      end = setTimeout(leave, SETTLED_MS);
+    });
+    const leave = () => {
+      observer.disconnect();
+      clearTimeout(end);
+      scroller.removeEventListener('scroll', onScroll);
+      scroller.removeEventListener('click', leave, { capture: true });
+      settling.delete(scroller);
+      this.held = null;
+      this.leave = () => undefined;
+    };
+    end = setTimeout(leave, SETTLED_MS);
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    scroller.addEventListener('click', leave, { capture: true });
+    settling.add(scroller);
+    observer.observe(this.props.list.current!);
+    this.held = row;
+    this.leave = leave;
   }
 
   override render(): ReactNode {

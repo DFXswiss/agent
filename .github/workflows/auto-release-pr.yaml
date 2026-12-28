@@ -31,7 +31,8 @@ name: Auto Release PR
 # and on the tip of develop, the head of the release pull request develop -> staging (ADR-957, addendum "Every head of
 # develop gets its light result"). The run of platform-pr-check.yml for that commit replaces it, by `running` at its
 # start and by its result at its end, so a head without a finished light run shows there as not passed instead of not
-# at all; that addendum names the exceptions under "Limits". No ruleset requires it.
+# at all; that addendum names the exceptions under "Limits". A newer push to develop cancels the light run of an older
+# head, which then stays `pending` or ends `error`, unless its result was stored before. No ruleset requires it.
 on:
   push:
     branches: [develop, staging]

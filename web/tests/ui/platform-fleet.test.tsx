@@ -1197,6 +1197,9 @@ describe('platform overview: the free capacity of the platform', () => {
     expect(free.compareDocumentPosition(tile('offline'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     // on a phone the count stands beside the figure and the bar below both in the full width (the height C2)
     expect(bar).toHaveClass('order-last', 'w-full', 'md:order-none', 'md:w-60');
+    // the line names the number of devices, so the first tile does not name it again (the height C2)
+    expect(tile('offline')).toHaveTextContent(/^Offline1$/);
+    expect(screen.queryByTestId('platform-fleet.tile.offline.hint')).toBeNull();
     // the (i) of the card's heading names what decides, that the state alone makes a device usable - not its failed
     // starts - and the measurements behind the figure
     expect(screen.getByTestId('platform-fleet.tiles.head')).toContainElement(screen.getByTestId(`${FREE}.info`));
@@ -1239,16 +1242,20 @@ describe('platform overview: the free capacity of the platform', () => {
     ] as const) {
       const head = await page({ free, summary });
       expect(within(head).getByTestId(`${FREE}.none`)).toHaveTextContent(
-        /^There is no measurement of the free capacity right now\.$/,
+        /^No measurement of the free capacity right now\.$/,
       );
       expect(within(head).queryByTestId(`${FREE}.pct`)).toBeNull();
       expect(within(head).queryByTestId(`${FREE}.pct.bar`)).toBeNull();
       expect(head).not.toHaveTextContent('%');
       expect(within(head).queryByTestId(`${FREE}.usable`)?.textContent ?? null).toBe(usable);
+      // the number of devices stands once on the card: in that line, else below the first state
+      expect(screen.queryByTestId('platform-fleet.tile.offline.hint')?.textContent ?? null).toBe(
+        usable === null ? 'of 2 devices' : null,
+      );
       expect(measured().line).toBeNull();
     }
     const german = await page({ free: null }, 'de');
-    expect(german).toHaveTextContent('Zurzeit liegt keine Messung der freien Kapazität vor.');
+    expect(german).toHaveTextContent('Zurzeit keine Messung der freien Kapazität.');
   });
 });
 
@@ -1697,6 +1704,9 @@ describe('platform overview: one device', () => {
     expect(screen.queryByRole('searchbox', { name: 'Search VMs' })).toBeNull();
     const search = screen.getByTestId('platform-fleet.vms.search-all');
     expect(search).toHaveTextContent('Search VMs');
+    // on the line of the filter, not on one of its own (the height C2)
+    expect(search.parentElement).toBe(screen.getByTestId('platform-fleet.vms.tools'));
+    expect(search.previousElementSibling).toBe(screen.getByTestId('platform-fleet.vms.filter'));
     expect(search).toHaveAttribute('href', `/platform/fleet/${DEVICE}/vms`);
     fireEvent.change(state, { target: { value: 'running' } });
     expect(search).toHaveAttribute('href', `/platform/fleet/${DEVICE}/vms?state=running`);
@@ -1895,11 +1905,9 @@ describe('platform overview: one device', () => {
     });
     const cpu = () => within(device).getByTestId('platform-fleet.device.cpu');
     expect(within(cpu()).getByTestId('platform-fleet.device.cpu.load')).toHaveTextContent(
-      /^83% of the whole device freefrom its capacity measurement, .+$/,
+      /^83% of the whole device freecapacity measured .+$/,
     );
-    expect(within(cpu()).getByTestId('platform-fleet.device.cpu.load.at')).toHaveTextContent(
-      /^from its capacity measurement, .+$/,
-    );
+    expect(within(cpu()).getByTestId('platform-fleet.device.cpu.load.at')).toHaveTextContent(/^capacity measured .+$/);
     expect(within(cpu()).getByTestId('platform-fleet.host-value')).toHaveAttribute('data-stale', 'false');
     // the free disk of the same sample below the disk
     const disk = within(device).getByTestId('platform-fleet.device.disk');
@@ -1912,9 +1920,7 @@ describe('platform overview: one device', () => {
     expect(within(device).getAllByTestId('platform-fleet.device.status.label')).toHaveLength(1);
     // a load measurement that is no longer fresh: greyed with "(last report)"
     device = await page({ latest: noCpu(now), cpu_share: null, load: load(old, false) });
-    expect(cpu()).toHaveTextContent(
-      /^CPU83% of the whole device freefrom its capacity measurement, .+\(last report\)$/,
-    );
+    expect(cpu()).toHaveTextContent(/^CPU83% of the whole device freecapacity measured .+\(last report\)$/);
     expect(within(cpu()).getByTestId('platform-fleet.host-value')).toHaveAttribute('data-stale', 'true');
     // of an offline device as well, though the measurement was fresh
     device = await page({
@@ -1938,7 +1944,7 @@ describe('platform overview: one device', () => {
       'de',
     );
     expect(within(device).getByTestId('platform-fleet.device.cpu.load')).toHaveTextContent(
-      /^83\s?% des ganzen Geräts freiaus seiner Kapazitätsmessung, .+$/,
+      /^83\s?% des ganzen Geräts freiKapazität gemessen .+$/,
     );
     expect(within(device).getByTestId('platform-fleet.device.disk.free')).toHaveTextContent(/^90 GiB frei \(90\s?%\)$/);
     expect(within(device).getByTestId('platform-fleet.device.reachable')).toHaveTextContent(

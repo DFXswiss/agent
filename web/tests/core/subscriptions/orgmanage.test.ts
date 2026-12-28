@@ -326,10 +326,9 @@ describe('changing a managed subscription', () => {
     // both in one write
     await labelManaged(w.t.context, second, { name: ' Renamed ', note: '' });
     expect(await w.opened(P2)).toEqual(programBody({ name: 'Renamed', email: 'second@example.com' }));
-    // a record that names no use leaves the hub's mirror, and stays the organization's under the same ID; the write says
-    // that the login is the stored one
+    // a record that names no use leaves the hub's mirror, and stays the organization's under the same ID
     expect(w.hub.puts.map((put) => [put.id, Object.keys(put.body).sort()])).toEqual([
-      [P2, ['expected_version', 'record', 'same_login']],
+      [P2, ['expected_version', 'record']],
     ]);
     expect(w.owner(P2)).toBe('org');
     // logged out: the owner's words and the address stay, nothing a device could use or renew
@@ -430,7 +429,7 @@ describe('changing a managed subscription', () => {
     ]);
   });
 
-  it("sets and removes the own mailbox of every one, and releases a person's primary one", async () => {
+  it("sets and removes the own mailbox of every one, and stores a use of a person's first one", async () => {
     const w = await manageWorld();
     await fill(w);
     const mailbox = {
@@ -452,10 +451,10 @@ describe('changing a managed subscription', () => {
       expect(await w.opened(id)).toEqual(before);
     }
     const writes = w.hub.puts.length;
-    const use = { pool: true, orgs: [] };
-    await expect(setSubscriptionUse(w.t.context, MINE, { pool: false, orgs: [] }, use)).resolves.toEqual(use);
+    const use = setSubscriptionUse(w.t.context, MINE, { pool: false, orgs: [] }, { pool: true, orgs: [] });
+    await expect(use).resolves.toEqual({ pool: true, orgs: [] });
     expect(w.hub.puts).toHaveLength(writes + 1);
-    expect([w.hub.rows.get(MINE)!.primary, (await w.opened(MINE)).use]).toEqual([false, use]);
+    expect(await w.opened(MINE)).toMatchObject({ use: { pool: true, orgs: [] } });
   });
 
   it('stores no record again whose address nobody can name', async () => {

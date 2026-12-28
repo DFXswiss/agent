@@ -12,12 +12,13 @@ by a plan made before it (`room.pick`, `balance.consider`; `Switched.moves`, whi
 never. The calls are counted at the function itself
 (the fixture wraps it), not by the statement `occupancy.COUNTS`: a scene's own benchmark of that raw statement (as
 `test_run_placement_timing.py` measures it before and after its change) is no call of `occupancy.counts` and counts
-nothing. The scenes are marked `timing` and run in the heavy test runs of their directories
-(`tests/platform/heavy-suites.json`); figures of some of them stand in the entries V23, V48 and M54 of
-docs/platform/hub-call-inventory. The `conftest.py` of each scene's directory
-registers the fixture (its `__all__`), so a scene takes it as a parameter and imports only `Switched`. The twelve
-request paths that reach `occupancy.counts` and the scenes that take the fixture, each asserting every call within
-100 ms off and on:
+nothing. The scenes are marked `timing`, so every test run skips them (ADR-3753). Every run tests in
+`tests/platform/hub/images/test_images_placement.py` (its section "the occupancy") that one count runs `IMAGE_BUILDS`
+once with the switch on and never with it off, and that nothing else in the hub runs that statement. Figures of some of
+the scenes stand in the entries V23, V48 and M54 of docs/platform/hub-call-inventory. The `conftest.py` of each scene's
+directory registers the fixture (its `__all__`), so a scene takes it as a parameter and imports only `Switched`. The
+twelve request paths that reach `occupancy.counts` and the scenes that take the fixture, each asserting every call
+within 100 ms off and on:
 
 - `POST /v1/tasks` and `POST /v1/tasks/{task}/prompts`: `tests/platform/hub/scheduler/test_placement_routes_timing.py`;
 - `POST /v1/device/work-start`: `test_work_start_timing.py`, `test_run_placement_timing.py` (the calls of placed runs),
@@ -42,13 +43,28 @@ request paths that reach `occupancy.counts` and the scenes that take the fixture
 The jobs that reach it are no calls (ADR-1191 section 3): `scheduler.reschedule` and the scheduler's signal thread,
 `capacity.rebalance`, `ciplace.place`, `centralbuilds.loop`, `images.loop`, `failover.watchdog`, `sessions.overflow`,
 `monitor.sweep`, `openpulls.sweep`, `coordinator.sweep` and `autofix.sweep`.
+
+That each of the twelve request paths still calls `occupancy.counts` is tested in every run: a test of the path without
+a time measurement sends its request inside `counts_the_occupancy`, in `tests/platform/hub`:
+
+- `scheduler/test_after_answer.py`: `POST /v1/tasks`, `POST /v1/tasks/{task}/prompts`, `PUT /v1/tasks/{task}/placement`
+  and `PUT /v1/me/credentials/{kind}`;
+- `tasks/test_model.py`: `PUT /v1/tasks/{task}/model`;
+- `capacity/test_work_start.py`: `POST /v1/device/work-start`;
+- `ciplace/test_routes.py`: `POST /v1/device/ci-placements/room`;
+- `models/test_review_child.py`: `POST /v1/device/operations` with a `subagent.request` and `POST /v1/device/outbox`
+  with a `session_transition`;
+- `monitorops/test_orchestrator.py`: `POST /v1/me/telegram/test`;
+- `credentials/test_device.py`: `PUT /v1/device/credentials/{owner}/{kind}`;
+- `contexts/test_pr_watch.py`: `POST /v1/device/pr-watch`.
 """
 
 from __future__ import annotations
 
 import functools
 import threading
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -106,6 +122,33 @@ class Calls:
         """One call more."""
         with self.lock:
             self.count += 1
+
+
+def _counting(calls: Calls) -> Callable[..., dict[str, int]]:
+    """`occupancy.counts` as it is, each call of it that counts devices added to `calls`."""
+    counts = occupancy.counts
+
+    @functools.wraps(counts)
+    def counted(connection: Any, device_ids: Sequence[str], **options: bool) -> dict[str, int]:
+        if device_ids:
+            calls.add()
+        return counts(connection, device_ids, **options)
+
+    return counted
+
+
+@contextmanager
+def counts_the_occupancy() -> Iterator[None]:
+    """The request sent inside the block reaches `occupancy.counts` and counts devices, itself or in the work it leaves
+    for the scheduler's worker right after its answer (ADR-2431). The worker is drained first, so nothing left from
+    before the block counts, and again at its end; a test that holds the worker holds it inside the block."""
+    scheduler_signals.wait()
+    calls = Calls()
+    with pytest.MonkeyPatch.context() as patches:
+        patches.setattr(occupancy, "counts", _counting(calls))
+        yield
+        scheduler_signals.wait()
+    assert calls.count > 0, "the request counts the occupancy"
 
 
 @dataclass
@@ -171,14 +214,6 @@ def central_images(request: pytest.FixtureRequest, hub: HubHarness) -> Iterator[
     kept: Any = dict(occupancy._bound)
     occupancy._bound["central_images"] = bool(request.param)
     calls = Calls()
-    counts = occupancy.counts
-
-    @functools.wraps(counts)
-    def counted(connection: Any, device_ids: Sequence[str], **options: bool) -> dict[str, int]:
-        if device_ids:
-            calls.add()
-        return counts(connection, device_ids, **options)
-
     memory = Calls()
     read = diskroom.image_memory
 
@@ -190,7 +225,7 @@ def central_images(request: pytest.FixtureRequest, hub: HubHarness) -> Iterator[
         return read(connection, asked)
 
     patches = pytest.MonkeyPatch()  # the fixture's own, which no `undo()` of the test reaches
-    patches.setattr(occupancy, "counts", counted)
+    patches.setattr(occupancy, "counts", _counting(calls))
     patches.setattr(diskroom, "image_memory", reread)
     try:
         yield Switched(bool(request.param), hub, calls, memory)

@@ -1245,6 +1245,12 @@ packages that add them.
   - Why it is needed: GitHub or another upstream refused or failed; for `mail.find` on a mailbox with the provider's own sign-in (ADR-904 S2c) also a sign-in the provider no longer accepts (`invalid_grant`: revoked or expired) or a client registration it refuses
   - Handling: the step the platform starts (E-05): retryable failures are retried; otherwise the agent reads the upstream's answer; a refused provider sign-in names its remedy - the owner signs in again once with `agent-platform mailbox signin --id <mailbox_id>` (the agent tells the person, it never signs in itself)
   - Started by: runner, agent, owner
+- Code: `upstream_unreachable`
+  - Where: device request `credential.check` of the kind `github` (ADR-3819)
+  - Class: `technical`
+  - Why it is needed: GitHub or the hub did not answer the central executor, so nobody knows yet whose account the person connected
+  - Handling: the step the platform starts (E-05): the check ends without a result and nothing is written; the page and the command line ask again with the person's next act
+  - Started by: browser, agent
 - Code: `user_presence_missing`
   - Where: passkey ceremony
   - Class: `third_party`

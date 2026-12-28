@@ -295,6 +295,29 @@ def test_a_history_too_long_to_count_names_no_total(watch: Watch, monkeypatch: p
     assert history(watch, watch.admin, limit="9") == (rows[::-1], 2)
 
 
+LONG_HISTORY = f"""
+INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, wg_id, target_kind, target_id, detail, prev_hash,
+  hash)
+SELECT s.base + n, date_trunc('milliseconds', now()), 'user', '{HISTORY}', 'ok', %(org)s::uuid, %(wg)s::uuid, 'test',
+  '{HISTORY}', '{{}}'::jsonb, repeat('a', 64), repeat('b', 64)
+  FROM (SELECT max(seq) AS base FROM hub.audit) s, generate_series(1, %(rows)s::integer) n
+"""
+"""More rows of the history, after the chain's newest row: the hub records the reads of the test there as well."""
+
+
+def test_the_total_of_a_history_stops_at_a_thousand_and_after_five_thousand_rows(
+    watch: Watch, owner: psycopg.Connection[Any]
+) -> None:
+    """With both bounds as they are: 1,000 rows are counted, one more reads as 1,001 however many there are, and a
+    member who reads 1,000 of them gets that total as long as the newest 5,000 rows hold them all, then none."""
+    wg = watch.mine.default_wg
+    for more, admin, member in ((1000, 1000, 1000), (1, 1001, 1000), (3999, 1001, 1000), (1, 1001, None)):
+        owner.execute(LONG_HISTORY, {"org": watch.mine.id, "wg": wg, "rows": more})
+        assert history(watch, watch.admin, limit="1")[1] == admin
+        assert history(watch, watch.member, limit="1")[1] == member
+        wg = watch.hidden  # the member reads the first thousand alone
+
+
 def test_the_total_of_a_history_reads_its_index_alone(watch: Watch, owner: psycopg.Connection[Any]) -> None:
     """The count never reads a row from the table, whatever the reader and the filters (`history_count`). The history is
     a fifth of the audit: in a table of a few pages that holds nothing else, reading all of it is the cheapest plan."""
@@ -311,10 +334,14 @@ def test_the_total_of_a_history_reads_its_index_alone(watch: Watch, owner: psyco
                     org, member, filters={"action": HISTORY, "target": HISTORY, **extra}, window=window
                 )
                 with watch.hub.pool.connection() as connection:
-                    lines = connection.execute(f"EXPLAIN {statement}", params).fetchall()
+                    lines = connection.execute(f"EXPLAIN (ANALYZE) {statement}", params).fetchall()
                 read = "\n".join(str(line[0]) for line in lines)
                 assert "Index Only Scan using audit_merge_history on audit" in read, read
                 assert read.count(" on audit") == read.count("Index Only Scan using audit_merge_history") == 2, read
+                # both by the organization and the target: by less the count would read other histories too
+                key = f"Index Cond: ((org_id = '{org}'::uuid) AND (target_id = '{HISTORY}'::text)"
+                assert read.count(key) == 2, read
+                assert re.findall(r"Heap Fetches: (\d+)", read) == ["0", "0"], read  # as run, not only as planned
 
 
 def test_from_after_to_is_answered_without_a_query(watch: Watch) -> None:

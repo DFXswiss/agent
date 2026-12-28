@@ -19,6 +19,10 @@ so in their first lines; and the shipped copies of a contract, which is read at 
 and lists are read (`contract`): a description or a constraint for some of the kinds is a finding, a complete
 enumeration is none.
 
+In doubt a place is a finding, and a repair of this script never takes one away: where a name, a sign or a text has
+several readings, the place is found when one of them makes it one. A place is left out only when every reading says
+so. A file that has one reading to its end is read.
+
 What is still to be repaired stands in the allow-list `tests/platform/subscription_kinds/<owner>/`, one file per
 source file with the number of places of each shape. The names of functions and constants do not count, so a move or a
 rename inside a file changes nothing. The check fails on what the branch itself added: more places of a shape in a file
@@ -49,8 +53,10 @@ import time
 from bisect import bisect_left
 from collections import Counter
 from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import cache, cached_property, partial
+from itertools import takewhile
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -109,13 +115,16 @@ SUFFIX = r"_subscription(?!\w)"
 """The ending of a kind, as a whole: `_subscriptions` is a word of its own. A `$` may stand behind it, which begins the
 next expression of a template or ends a pattern."""
 ENDING = re.compile(SUFFIX)
-FILLED = re.compile(
-    r"(?:%(?:\(\w+\))?[-#0 +\d.*]*[sr]|\{[^{}\s:]*(?::(?:[^{}\n]|\{[^{}\s]*\})*)?\})" + SUFFIX,
-)
-"""A kind that `%` or `format` of Python puts together, also with a field (`{0.family}`), a conversion or a width, which
-may be a field itself (`{0:{1}}`)."""
+FILLED = re.compile(r"(?:%(?:\(\w+\))?[-#0 +\d.*]*[sr]|\{(?:[^{}\n]|\{[^{}\n]*\})*\})" + SUFFIX)
+"""A kind that `%` or `format` of Python puts together. Whatever stands between the braces fills a part of it: a field
+(`{0.family}`), a conversion, a width, also one that is a field itself (`{0:{1: >1}}`)."""
 GAP = "\0"
 """What stands for a part of a text that is no constant (`Python.pieces`)."""
+WORD = "_subscription"
+PARTS = tuple(WORD[start:] for start in range(1, len(WORD))), tuple(WORD[:end] for end in range(1, len(WORD)))
+"""What the ending of a kind may end and begin with when it is put together from parts."""
+WAYS = 256
+"""How many readings of one text put together are told apart; when it has more, one of them is taken for a kind."""
 TOLD = "\1"
 """What stands before the ending of a kind that `words_of` has reported, so it is not counted again."""
 PROVIDER_FIELDS = ("family", "program", "agent")
@@ -189,6 +198,11 @@ class Registry:
         """Whether these are some of the kinds, but not all of them."""
         kinds = set(found)
         return bool(kinds) and len(kinds) < len(self.kinds)
+
+    def maybe(self, sure: Iterable[str], possible: Iterable[str]) -> bool:
+        """Whether a place that surely holds the kinds `sure`, and `possible` ones in some reading, may hold some of the
+        kinds but not all."""
+        return bool(set(possible)) and len(set(sure)) < len(self.kinds)
 
     def apart(self, texts: Iterable[str]) -> bool:
         """Whether `texts` name some of the kinds or their providers, but not all."""
@@ -295,11 +309,14 @@ class Module:
     settled: set[str] | None = None
     """Of a class the names that the statements passed so far have bound for certain."""
     values: dict[str, list[ast.expr]] = field(default_factory=dict)
-    """What a scope binds its names to, as far as that is an expression: a loop to what it goes over."""
+    """What a module or a scope binds its names to, as far as that is an expression: a loop to what it goes over."""
     rebound: frozenset[str] = frozenset()
     """The names a module binds more than once or lets a function bind (`global`): no text is certain for them."""
     outside: frozenset[str] = frozenset()
     """The names a function takes from the module by `global`."""
+    unproven: frozenset[str] = frozenset()
+    """The names that only a `:=` in what runs around a function, a class or a lambda (`ahead`) binds in a scope: they
+    are uncertain and hide no constant."""
     outer: str = ""
     """The scope around, none for a module."""
 
@@ -317,25 +334,30 @@ Scope = ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda | ast.ClassDef
 Loop = ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
 
 
-def own_nodes(nodes: Iterable[ast.AST]) -> Iterator[ast.AST]:
-    """The nodes that belong to a scope itself: of a function, class or lambda in it the node and what runs around it
-    (`ahead`), and of a comprehension only what it reads and `:=`."""
+def own_nodes(nodes: Iterable[ast.AST], around: bool = True) -> Iterator[ast.AST]:
+    """The nodes that belong to a scope itself: of a function, class or lambda in it the node and, with `around`, what
+    runs around it (`ahead`), and of a comprehension only what it reads and `:=`."""
     for node in nodes:
         yield node
         if isinstance(node, Loop):
-            yield from assignments([node])
-        else:
-            yield from own_nodes(ahead(node) if isinstance(node, Scope) else ast.iter_child_nodes(node))
+            yield from assignments([node], around)
+        elif not isinstance(node, Scope):
+            yield from own_nodes(ast.iter_child_nodes(node), around)
+        elif around:
+            yield from own_nodes(ahead(node))
 
 
-def assignments(nodes: Iterable[ast.AST]) -> Iterator[ast.AST]:
+def assignments(nodes: Iterable[ast.AST], around: bool = True) -> Iterator[ast.AST]:
     """Every `:=` in the expressions `nodes` and its target. One in the body of a lambda binds a name of that lambda
-    alone."""
+    alone, and one in its defaults is left out without `around`."""
     for node in nodes:
         if isinstance(node, ast.NamedExpr):
             yield node
             yield node.target
-        yield from assignments(ahead(node) if isinstance(node, ast.Lambda) else ast.iter_child_nodes(node))
+        if not isinstance(node, ast.Lambda):
+            yield from assignments(ast.iter_child_nodes(node), around)
+        elif around:
+            yield from assignments(ahead(node))
 
 
 def ahead(node: Scope) -> Iterator[ast.AST]:
@@ -429,7 +451,7 @@ def module_of(name: str, text: str) -> Module:
     typed = [node.target for node in tree.body if isinstance(node, ast.AnnAssign) and node.value is None]
     times.subtract(names_of(typed))
     shared = {word for node in every if isinstance(node, ast.Global) for word in node.names}
-    module = Module(tree, imports=imports_of(name, every))
+    module = Module(tree, imports=imports_of(name, every), values=values_of(own))
     module.rebound = frozenset({*shared, *(word for word, count in times.items() if count > 1)})
     # an import inside a function counts for a name the module does not import itself, or that the function binds there
     module.imports |= imports_of(name, own)
@@ -437,6 +459,8 @@ def module_of(name: str, text: str) -> Module:
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             found = scope_of(name, node)
             module.imports |= {word: found.imports[word] for word in found.imports.keys() & found.outside}
+            for word in found.values.keys() & found.outside:
+                module.values[word] = [*module.values.get(word, []), *found.values[word]]
     for statement in tree.body:
         if isinstance(statement, ast.Assign):
             for target in statement.targets:
@@ -451,12 +475,16 @@ def scope_of(name: str, node: Scope | Loop) -> Module:
     if isinstance(node, Loop):
         targets = (part for loop in node.generators for part in ast.walk(loop.target))
         return Module(names=Counter(names_of(targets)), values=values_of(node.generators))
-    inside = list(own_nodes([node.body] if isinstance(node, ast.Lambda) else node.body))
+    body = [node.body] if isinstance(node, ast.Lambda) else node.body
+    inside = list(own_nodes(body))
     times, values = Counter(names_of(inside)), values_of(inside)
+    unproven = times.keys() - set(names_of(own_nodes(body, around=False)))
     if not isinstance(node, ast.ClassDef):
-        times.update(argument.arg for argument in arguments(node.args))
-        for word, found in values_of([node.args]).items():
-            values[word] = [*values.get(word, []), *found]
+        taking = [argument.arg for argument in arguments(node.args)]
+        times.update(taking)
+        unproven -= set(taking)
+        for word, standing_in in values_of([node.args]).items():
+            values[word] = [*values.get(word, []), *standing_in]
     outside = {word for part in inside if isinstance(part, ast.Global) for word in part.names}
     around = {word for part in inside if isinstance(part, ast.Nonlocal) for word in part.names}
     # a function inside that takes a name by `nonlocal` binds it here
@@ -464,18 +492,58 @@ def scope_of(name: str, node: Scope | Loop) -> Module:
         if isinstance(part, ast.FunctionDef | ast.AsyncFunctionDef) and part is not node:
             deeper = list(own_nodes(part.body))
             taken = {word for one in deeper if isinstance(one, ast.Nonlocal) for word in one.names}
-            for word, found in values_of(deeper).items():
-                values[word] = [*values.get(word, []), *(found if word in taken else ())]
+            for word, given_there in values_of(deeper).items():
+                values[word] = [*values.get(word, []), *(given_there if word in taken else ())]
     for word in outside | around:
         del times[word]
-    return Module(imports=imports_of(name, inside), names=times, values=values, outside=frozenset(outside))
+    found = Module(imports=imports_of(name, inside), names=times, values=values, outside=frozenset(outside))
+    found.unproven = frozenset(unproven)
+    return found
+
+
+class Names:
+    """The names `Python` is reading. A name asked for while it is read itself gives what it has so far, and what other
+    names made of that is forgotten when it is read to its end: no answer depends on the name asked for first."""
+
+    def __init__(self) -> None:
+        self.open: dict[tuple[object, ...], int] = {}
+        """The names being read, each with how many others were at its begin."""
+        self._rests = 0
+        """The first of them that the name read last asked for, itself when it is complete."""
+        self._partial: dict[tuple[object, ...], tuple[dict[Any, Any], int]] = {}
+        """The answers that rest on an open name, each with its memory and that name."""
+
+    def asked(self, key: tuple[object, ...]) -> None:
+        """Note that the name read last asks for `key`."""
+        if key in self.open:
+            self._rests = min(self._rests, self.open[key])
+        elif key in self._partial:
+            self._rests = min(self._rests, self._partial[key][1])
+
+    @contextmanager
+    def read(self, memory: dict[Any, Any], key: tuple[object, ...]) -> Iterator[None]:
+        """Read `key` and keep the answer in `memory`."""
+        own, kept, outer = len(self.open), len(self._partial), self._rests
+        self.open[key] = self._rests = own
+        yield
+        del self.open[key]
+        if self._rests < own:
+            self._partial[key] = memory, self._rests
+        while self._rests == own and len(self._partial) > kept:
+            other, (held, _) = self._partial.popitem()
+            del held[other]
+        self._rests = min(outer, self._rests)
 
 
 class Python:
     """The modules of the scan, by dotted name, and what a constant of one of them holds.
 
     A name in a function, a class or a comprehension stands for something other than the constant of the module only
-    when that is certain (`around`): in doubt it is the constant, so the place is reported and a person decides."""
+    when that is certain (`around`): in doubt it is the constant, so the place is reported and a person decides.
+
+    A name bound again has several readings: its text is unknown, or it is what one of its bindings gives. `strings` and
+    what it is made of read it in one of two ways, by `plain`; who judges a place asks for both (`both`). A text put
+    together is read in every way (`readings`)."""
 
     def __init__(self, registry: Registry, texts: Mapping[str, str], parsed: dict[str, Module] | None = None) -> None:
         """`parsed` keeps the modules of an earlier scan of the same texts."""
@@ -485,10 +553,29 @@ class Python:
                 parsed[name] = module_of(name, text)
         self.registry = registry
         self.modules = {name: parsed[name] for name in texts}
-        self._held: dict[tuple[str, str], frozenset[str]] = {}
+        self.plain = False
+        """Whether a name bound again is read as its constant, else its text is unknown."""
+        self._held: dict[tuple[str, str, bool], frozenset[str]] = {}
         self._hidden: dict[tuple[str, str], bool] = {}
         self._keys: set[int] = set()
         """The keys of tables that are being read (`exact`)."""
+        self._ways: dict[tuple[str, bool, str, str, bool], list[tuple[str, ...]]] = {}
+        """The readings of names (`bound_to`)."""
+        self._names = Names()
+
+    @contextmanager
+    def read(self, plain: bool) -> Iterator[None]:
+        """Read names bound again in this way (`plain`)."""
+        before, self.plain = self.plain, plain
+        yield
+        self.plain = before
+
+    def both(self, module: str, *nodes: ast.expr) -> tuple[frozenset[str], frozenset[str]]:
+        """The strings the expressions hold for certain, and those they hold in some reading."""
+        with self.read(False):
+            sure = frozenset[str]().union(*(self.strings(module, node) for node in nodes))
+        with self.read(True):
+            return sure, sure.union(*(self.strings(module, node) for node in nodes))
 
     def scope(self, module: str, node: Scope | Loop) -> str:
         """The name of the scope `node` opens in the module or scope `module`; one that binds nothing opens none."""
@@ -525,7 +612,7 @@ class Python:
         root = module.partition(":")[0]
         while (found := self.modules.get(module)) and found.outer:
             if name in found.names:
-                settled = found.settled is None or name in found.settled
+                settled = name not in found.unproven and (found.settled is None or name in found.settled)
                 if settled and self.hidden(module, name):
                     return module, True
                 own = name in found.imports and self.registry.apart(self.held(module, name))
@@ -537,14 +624,16 @@ class Python:
         """Whether a name that `scope` binds surely is no constant of the module there: the scope imports it and binds
         it once, or nothing its values come from tells of a kind or a provider or is a module that may."""
         key = (scope, name)
+        self._names.asked(key)
         if key not in self._hidden:
-            found, root = self.modules[scope], scope.partition(":")[0]
-            self._hidden[key] = False
-            if name in found.imports:
-                self._hidden[key] = found.names[name] == 1
-            else:
-                parts = (part for value in found.values.get(name, ()) for part in ast.walk(value))
-                self._hidden[key] = not any(self.tells(root, part) for part in parts)
+            with self._names.read(self._hidden, key):
+                found, root = self.modules[scope], scope.partition(":")[0]
+                self._hidden[key] = False
+                if name in found.imports:
+                    self._hidden[key] = found.names[name] == 1
+                else:
+                    parts = (part for value in found.values.get(name, ()) for part in ast.walk(value))
+                    self._hidden[key] = not any(self.tells(root, part) for part in parts)
         return self._hidden[key]
 
     def tells(self, module: str, node: ast.AST) -> bool:
@@ -553,7 +642,7 @@ class Python:
             package, attribute = self.modules[module].imports[node.id]
             if attribute is None or f"{package}.{attribute}" in self.modules:
                 return True
-        return isinstance(node, ast.expr) and self.registry.telling(self.strings(module, node))
+        return isinstance(node, ast.expr) and self.registry.telling(self.both(module, node)[1])
 
     def constant(self, module: str, name: str) -> frozenset[str]:
         """The strings the constant `name` of `module` holds, followed through its imports."""
@@ -561,24 +650,40 @@ class Python:
 
     def held(self, module: str, name: str) -> frozenset[str]:
         """The strings of the name that the module or the scope `module` itself binds."""
-        key = (module, name)
+        key = (module, name, self.plain)
+        self._names.asked(key)
         if key not in self._held:
-            self._held[key] = frozenset()  # a cycle holds nothing
-            found = self.modules.get(module)
-            if found is None:
-                return frozenset()
-            if name in found.constants:
-                self._held[key] = self.strings(module, found.constants[name])
-            elif name in found.imports:
-                base, attribute = found.imports[name]
-                self._held[key] = self.constant(base, attribute) if attribute else frozenset()
+            with self._names.read(self._held, key):
+                self._held[key] = frozenset()  # a cycle holds nothing
+                self._held[key] = self.gathered(module, name)
         return self._held[key]
+
+    def gathered(self, module: str, name: str) -> frozenset[str]:
+        """The strings of the name as `module` binds it (`held`)."""
+        found = self.modules.get(module)
+        if found is None:
+            return frozenset()
+        if name in found.rebound:
+            return self.rebound(module, name)
+        if name in found.constants:
+            return self.strings(module, found.constants[name])
+        base, attribute = found.imports.get(name, ("", None))
+        return self.constant(base, attribute) if attribute else frozenset()
+
+    def rebound(self, module: str, name: str) -> frozenset[str]:
+        """The strings of a name that `module` binds more than once: what any binding gives or, unless `plain`, what
+        its constant gives and every other binding too."""
+        gives = [self.strings(place, value) for place, value in self.bindings(module, ast.Name(name))]
+        if self.plain:
+            return frozenset[str]().union(*gives)
+        constant = self.modules[module].constants.get(name)
+        return self.strings(module, constant).intersection(*gives)
 
     def holders(self) -> Iterator[str]:
         """The constants, own and imported, that name a kind, the ending of one or a provider."""
         for module, found in self.modules.items():
             for name in (*found.constants, *found.imports):
-                if self.registry.telling(self.constant(module, name)):
+                if self.registry.telling(self.both(module, ast.Name(name))[1]):
                     yield name
 
     def strings(self, module: str, node: ast.expr | None) -> frozenset[str]:
@@ -588,11 +693,15 @@ class Python:
         if isinstance(node, ast.Name | ast.Attribute):
             return self._named(module, node)
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Sub):
-            return self.strings(module, node.left) - self.strings(module, node.right)
+            with self.read(not self.plain):  # what may be taken away is not taken away for certain
+                taken = self.strings(module, node.right)
+            return self.strings(module, node.left) - taken
         text = self.joined(module, node)
+        texts = self.texts(module, node) if self.plain else frozenset[str]()
         if text is not None and (isinstance(node, ast.JoinedStr) or STATEMENT.match(text)):
-            return frozenset({text})
+            return texts | {text}
         parts: Sequence[ast.expr | None] = ()
+        cells: Sequence[tuple[str, ast.expr | None]] = ()
         if isinstance(node, ast.BinOp):
             parts = (node.left, node.right)
         elif isinstance(node, ast.Tuple | ast.List | ast.Set):
@@ -606,11 +715,10 @@ class Python:
         elif isinstance(node, ast.Call) and called(node.func) in WRAPPERS:
             return frozenset[str]().union(*(self.iterated(module, part) for part in node.args))
         elif isinstance(node, ast.Subscript):
-            module, row = self.defined(module, node)
-            parts = (row,)
+            cells = [*self.cells(module, node)] if self.plain else [self.defined(module, node)]
         # beside a joined text its parts stay: `FAMILY + "/default"` still asks for one provider
-        whole = frozenset({text} if text is not None else ())
-        return whole.union(*(self.strings(module, part) for part in parts))
+        whole = texts.union({text} if text is not None else ())
+        return whole.union(*(self.strings(place, part) for place, part in (*((module, one) for one in parts), *cells)))
 
     def exact(self, module: str, node: ast.expr) -> frozenset[str]:
         """The strings an expression holds, of a joined text that text alone."""
@@ -622,6 +730,28 @@ class Python:
             held = frozenset({"".join(pieces)})
         self._keys.remove(id(node))
         return held
+
+    def exacts(self, module: str, node: ast.expr) -> set[frozenset[str]]:
+        """What an expression is (`exact`) in every reading."""
+        found: set[frozenset[str]] = set()
+        for plain in (False, True):
+            with self.read(plain):
+                found |= {self.exact(place, value) for place, value in ((module, node), *self.bindings(module, node))}
+        with self.read(True):
+            return found | {frozenset({text}) for text in self.texts(module, node)}
+
+    def texts(self, module: str, node: ast.expr | None) -> frozenset[str]:
+        """The whole texts an expression may put together (`readings`)."""
+        if not isinstance(node, ast.JoinedStr | ast.BinOp | ast.Name | ast.Attribute):
+            return frozenset()
+        return frozenset("".join(way) for way in self.readings(module, node) if GAP not in way)
+
+    def cells(self, module: str, node: ast.Subscript) -> Iterator[tuple[str, ast.expr]]:
+        """The values a lookup in a constant table may give in some reading, each with the module it is written in."""
+        keys = self.exacts(module, node.slice)
+        for place, table in ((module, node.value), *self.bindings(module, node.value)):
+            rows = {self.exact(where, key): (where, value) for where, key, value in self.rows(place, table)}
+            yield from (row for held, row in rows.items() if len(held) == 1 and held in keys)
 
     def joined(self, module: str, node: ast.expr | None) -> str | None:
         """The text of an f-string, or of constant texts joined with `+`."""
@@ -646,6 +776,68 @@ class Python:
             place, value = self.defined(module, node, certain=True)
             return self.pieces(place, value, steps - 1) if value is not None else [GAP]
         return [GAP]
+
+    def readings(self, module: str, node: ast.expr) -> list[tuple[str, ...]]:
+        """Every way to read the pieces of an expression (`pieces`). A name bound again is a gap in one of them and what
+        a binding of it gives in the others; unless `plain`, as far as that may be a part of the ending of a kind: any
+        other text shows no more than a gap does."""
+        if isinstance(node, ast.FormattedValue):
+            return self.readings(module, node.value)
+        if isinstance(node, ast.Name | ast.Attribute):
+            return self.bound_to(module, node)
+        if isinstance(node, ast.JoinedStr):
+            parts = node.values
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            parts = [node.left, node.right]
+        else:
+            return [tuple(self.pieces(module, node))]
+        found: list[tuple[str, ...]] = [()]
+        for part in parts:
+            ways = self.readings(module, part)
+            found = told_apart(before + way for before in found for way in ways)
+        return found
+
+    def bound_to(self, module: str, node: ast.Name | ast.Attribute, steps: int = 8) -> list[tuple[str, ...]]:
+        """The `readings` of a name. Inside a binding of its own (`text = text + "s"`) it has those its earlier bindings
+        gave. `steps` ends a long chain."""
+        root, name = (node.value, node.attr) if isinstance(node, ast.Attribute) else (node, "")
+        if not isinstance(root, ast.Name):
+            return [(GAP,)]
+        key = (*self.around(module, root.id), root.id, name, self.plain)
+        self._names.asked(key)
+        chain = [one for one in self._names.open if len(one) == len(key)]
+        if key not in self._ways and len(chain) == steps:
+            self._names.asked(chain[0])
+            return [(GAP,)]
+        if key not in self._ways:
+            with self._names.read(self._ways, key):
+                self._ways[key] = [(GAP,)]
+                with self.read(False):
+                    place, value = self.defined(module, node, certain=True)
+                if value is not None:
+                    self._ways[key] = self.readings(place, value)
+                for where, one in self.bindings(module, node) if value is None else ():
+                    ways = [*self.readings(where, one), *((text,) for text in sorted(self.both(where, one)[1]))]
+                    more = [way for way in ways if self.plain or touches("".join(way))]
+                    self._ways[key] = told_apart((*self._ways[key], *more))
+        return self._ways[key]
+
+    def bindings(self, module: str, node: ast.expr, steps: int = 8) -> list[tuple[str, ast.expr]]:
+        """Every expression a name of a module is bound to, also through imports, each with the module it is written
+        in. None for a name of a function, which the scan does not follow."""
+        root = node.value if isinstance(node, ast.Attribute) else node
+        if not isinstance(root, ast.Name) or steps == 0:
+            return []
+        place = self.around(module, root.id)[0]
+        found = self.modules.get(place)
+        if found is None or found.outer:
+            return []
+        package, attribute = found.imports.get(root.id, ("", None))
+        if isinstance(node, ast.Attribute):
+            package = f"{package}.{attribute}" if attribute else package
+            return self.bindings(package, ast.Name(node.attr), steps - 1)
+        further = self.bindings(package, ast.Name(attribute), steps - 1) if attribute else []
+        return [*((place, value) for value in found.values.get(root.id, ())), *further]
 
     def iterated(self, module: str, node: ast.expr) -> frozenset[str]:
         """The strings a loop over an expression meets: of a table its keys alone, of a generator
@@ -677,14 +869,14 @@ class Python:
     ) -> tuple[str, ast.expr | None]:
         """What a name or a lookup in a constant table (`KINDS[FAMILY]["subscription"]`) stands for, with the module it
         is written in; nothing when a key is no constant. `steps` ends a cycle. With `certain` nothing either for a
-        name that is bound again."""
+        name that is bound again, unless it is read as its constant (`plain`)."""
         root = node.value if isinstance(node, ast.Attribute) else node
         sure = True
         if isinstance(root, ast.Name):
             module, sure = self.around(module, root.id)
         found = self.modules.get(module)
         again = found is not None and isinstance(root, ast.Name) and (not sure or root.id in found.rebound)
-        if found is None or steps == 0 or (certain and again):
+        if found is None or steps == 0 or (certain and again and not self.plain):
             return module, None
         if isinstance(node, ast.Name) and node.id in found.constants:
             return self.defined(module, found.constants[node.id], steps - 1, certain=certain)
@@ -727,6 +919,26 @@ def operands(node: ast.AST) -> Iterator[ast.AST]:
         parts = (node.left, node.right)
     for part in parts:
         yield from operands(part)
+
+
+def told_apart(ways: Iterable[tuple[str, ...]]) -> list[tuple[str, ...]]:
+    """The readings, each once; of more than `WAYS` some, and one that is a kind. Those with
+    the most kinds come first, so a text put together from them keeps that one."""
+    found: dict[tuple[str, ...], None] = {}
+    for way in ways:
+        found[way] = None
+        if len(found) > WAYS:
+            found = dict.fromkeys((*list(found)[: WAYS // 2], (GAP + WORD, GAP)))
+            break
+    texts = {way: "".join(way) for way in found}
+    return sorted(found, key=lambda way: (-texts[way].count(GAP + WORD), -texts[way].count(WORD)))
+
+
+def touches(text: str) -> bool:
+    """Whether a text may be a part of the ending of a kind: it holds the ending, or stands in it, or one begins with
+    what the other ends with."""
+    tails, heads = PARTS
+    return WORD in text or (text != "" and text in WORD) or text.startswith(tails) or text.endswith(heads)
 
 
 def made_of(registry: Registry, pieces: Sequence[str]) -> int:
@@ -827,12 +1039,11 @@ class PythonScan:
                 self.add(node, where, "alias", ast.unparse(node))
         elif isinstance(node, ast.Compare):
             for side in (node.left, *node.comparators):
-                self.provider(side, where, self.python.strings(scope, side))
+                self.provider(side, where, scope, side)
         elif isinstance(node, ast.MatchValue):
-            self.provider(node, where, self.python.strings(scope, node.value))
+            self.provider(node, where, scope, node.value)
         elif isinstance(node, ast.Dict):
-            keys = [self.python.strings(scope, key) for key in node.keys if key is not None]
-            self.provider(node, where, frozenset[str]().union(*keys))
+            self.provider(node, where, scope, *(key for key in node.keys if key is not None))
 
     def judge_text(self, node: ast.Constant, where: str) -> None:
         if isinstance(node.value, str) and id(node) not in self.silent:
@@ -842,35 +1053,41 @@ class PythonScan:
                 self.add(node, where, "built", "_subscription")
 
     def judge_joined(self, node: ast.AST, text: ast.expr, where: str, scope: str, *before: str) -> None:
-        """The text `node` puts together (`Python.pieces`), behind the pieces `before`."""
+        """The text `node` puts together (`Python.pieces`), behind the pieces `before`: the reading with the most
+        kinds counts."""
         if id(node) not in self.inner:
             self.inner |= {id(part) for part in operands(text)}
-            made = made_of(self.registry, [*before, *self.python.pieces(scope, text)])
+            made = max(made_of(self.registry, [*before, *way]) for way in self.python.readings(scope, text))
             for _ in range(max(made, sum(map(ends, operands(text))))):
                 self.add(node, where, "built", "_subscription")
 
     def one_kind(self, node: ast.expr, scope: str) -> bool:
-        """Whether the expression holds some of the kinds, but not all of them."""
-        held = [text for text in self.python.strings(scope, node) if not STATEMENT.match(text)]
-        return self.registry.some(kind for text in held for kind in self.registry.named(text))
+        """Whether the expression holds some of the kinds, but not all of them, in some reading."""
+        sure, possible = (
+            {kind for text in held if not STATEMENT.match(text) for kind in self.registry.named(text)}
+            for held in self.python.both(scope, node)
+        )
+        return self.registry.maybe(sure, possible)
 
     def judge_values(self, node: ast.AST, where: str, scope: str) -> None:
         """The names of providers `node` fixes: allowed values and defaults."""
         for value in listed_values(node):
-            self.provider(value, where, self.python.strings(scope, value), "value")
+            self.provider(value, where, scope, value, shape="value")
         for value in defaults(node):
             self.judge_default(value, where, scope)
 
     def judge_default(self, value: ast.expr, where: str, scope: str) -> None:
         if isinstance(value, ast.Constant | ast.Name | ast.Attribute):
-            names = self.python.exact(scope, value)
-            if len(names) == 1:  # a name, not a table or a command line that holds it
-                self.provider(value, where, names, "value")
+            # a name, not a table or a command line that holds it
+            names = {name for held in self.python.exacts(scope, value) if len(held) == 1 for name in held}
+            if self.registry.maybe((), self.registry.providers(names)):
+                self.add(value, where, "value", self.registry.shown(names))
 
-    def provider(self, node: ast.AST, where: str, values: frozenset[str], shape: str = "provider") -> None:
-        kinds = self.registry.providers(values)
-        if self.registry.some(kinds):
-            self.add(node, where, shape, self.registry.shown(values))
+    def provider(self, node: ast.AST, where: str, scope: str, *values: ast.expr, shape: str = "provider") -> None:
+        """Report `node` when `values` hold the names of some providers, but not of all, in some reading."""
+        sure, possible = self.python.both(scope, *values)
+        if self.registry.maybe(self.registry.providers(sure), self.registry.providers(possible)):
+            self.add(node, where, shape, self.registry.shown(possible))
 
 
 def called(node: ast.expr) -> str:
@@ -952,8 +1169,8 @@ DECLARES = frozenset({"const", "let", "var"})
 (`Reader.declares`)."""
 DOUBTFUL = frozenset({"}", ">", "of", "yield", "await"})
 """What may end a value or stand before one, so that the `/` behind it has two readings (`Reader.either`)."""
-TURNS = 64
-"""How many further readings of one file are tried at most."""
+APART = re.compile(r"\\.|\[(?:\\.|[^\]\\])*\]")
+"""The signs of a regular expression that pair with nothing: an escaped one and a class (`[)]`)."""
 DECLARED = re.compile(
     r"^(?:export )?(?:default )?(?:declare )?(?:async )?(?:const enum|const|let|function\*?|class|interface|type|enum) "
     r"(?P<name>[\w$]+)",
@@ -987,6 +1204,17 @@ class Token:
         return [token for token in found if token.form == "template"]
 
 
+@dataclass(frozen=True)
+class Saved:
+    """A place of a script with two readings, and how far everything had been read there (`Reader.either`)."""
+
+    at: int
+    levels: tuple[tuple[Level, str, int, int], ...]
+    """Every open level with its opener and the number of its tokens and of its parts."""
+    comments: int
+    doubted: int
+
+
 @dataclass
 class Level:
     """What is open at a place of a script: a bracket, a template, the expression of one (`${`), the tag of an element
@@ -1003,33 +1231,23 @@ class Level:
 
 
 class Reader:
-    """Reads a TypeScript source once, from its start to its end. A stack of what is open says what a character means:
-    a quote, `//` or a backtick is another thing in a text, a template, a regular expression, a comment and the
-    contents of an element. A few places have two readings (`either`): the reader takes the usual one, and the other
-    when the source has no end that way, so it never stops in a source that can be read. `problem` says why the reader
-    stopped before the end; nothing after that place is read."""
+    """Reads a TypeScript source from its start to its end. A stack of what is open says what a character means: a
+    quote, `//` or a backtick is another thing in a text, a template, a regular expression, a comment and the contents
+    of an element. A few places have two readings (`either`): the reader takes the usual one first. When it cannot go
+    on, it goes back to the last such place that has another reading left, so it reads every source that has a reading
+    to its end. What failed from a place once is not tried from there again, so the number of such places does not
+    matter. `problem` says why the first reading stopped before the end; nothing after that place is read."""
 
     def __init__(self, text: str, elements: bool) -> None:
         """`elements` says that the source is a `.tsx` file."""
         self.text, self.elements = text, elements
-        self.turned: set[int] = set()
-        """The places that are read in the less usual way."""
-        self.problem = ""
-        self.read()
-        first = self.problem
-        for _ in range(TURNS):
-            if not self.problem or not self.open:
-                break
-            last = self.open[-1]
-            self.turned = {*(place for place in self.turned if place < last), last}
-            self.read()
-        self.problem = first if self.problem else ""
-
-    def read(self) -> None:
-        """One reading of the source."""
         self.at = 0
-        self.open: list[int] = []
-        """The places that were read in the usual way and have another one."""
+        self.saved: list[Saved] = []
+        """The places read in the usual way that have another one."""
+        self.failing: set[tuple[object, ...]] = set()
+        """What was open at each of them (`state`)."""
+        self.turned = -1
+        """The place to read in the other way now."""
         self.doubted: list[tuple[int, str]] = []
         """The regular expressions that may be divisions, each with its place: what they hold is read as code too."""
         self.tokens: list[Token] = []
@@ -1038,6 +1256,15 @@ class Reader:
         self.heads: set[int] = set()
         """The places of the `)` that close the head of a statement (`HEADS`)."""
         self.problem = ""
+        self.read()
+        first = self.problem
+        while self.problem and self.saved:
+            self.back(self.saved.pop())
+            self.read()
+        self.problem = first if self.problem else ""
+
+    def read(self) -> None:
+        """Read on, up to the end or to a problem."""
         reads = {"`": self.template, "<": self.tag, "<T": self.types, ">": self.contents}
         while self.at < len(self.text) and not self.problem:
             reads.get(self.levels[-1].opener, self.code)()
@@ -1045,11 +1272,35 @@ class Reader:
             self.stop(self.levels[-1].start, f"{self.levels[-1].opener} has no end")
 
     def either(self, at: int, usual: bool) -> bool:
-        """The reading of a place that has two: the usual one, unless the source has no end that way."""
-        if at in self.turned:
+        """The reading of the place `at`, which has two: the usual one, unless the source has no end that way."""
+        if at == self.turned:
+            self.turned = -1
             return not usual
-        self.open.append(at)
+        state = self.state(at)
+        if state in self.failing:
+            self.stop(at, "no reading from here has an end")
+        self.failing.add(state)
+        levels = tuple((level, level.opener, len(level.tokens), len(level.parts)) for level in self.levels)
+        self.saved.append(Saved(at, levels, len(self.comments), len(self.doubted)))
         return usual
+
+    def state(self, at: int) -> tuple[object, ...]:
+        """All that decides how the source is read from the place `at` on."""
+        level = self.levels[-1]
+        opened = tuple((one.opener, one.name) for one in self.levels)
+        return at, opened, frozenset(self.signs() & {"<", "=", ";"}), *(token.text for token in level.tokens[-3:])
+
+    def back(self, saved: Saved) -> None:
+        """Go back to a place, to read it in the other way."""
+        self.at = self.turned = saved.at
+        self.levels = []
+        for level, opener, tokens, parts in saved.levels:
+            level.opener = opener
+            del level.tokens[tokens:], level.parts[parts:], level.places[parts:]
+            self.levels.append(level)
+        del self.comments[saved.comments :], self.doubted[saved.doubted :]
+        self.heads = {place for place in self.heads if place < saved.at}
+        self.problem = ""
 
     def stop(self, at: int, why: str) -> None:
         self.problem = f"line {self.text.count(chr(10), 0, at) + 1}: {why}"
@@ -1148,7 +1399,9 @@ class Reader:
                 expression, doubt = REGEX.match(self.text, start), self.doubts(tokens)
                 if expression is None and begins and not doubt:
                     return self.stop(start, "the regular expression has no end")
-                if expression is not None and (self.either(start, begins) if doubt else begins):
+                if expression is not None and doubt:
+                    begins = self.regex(expression.group(), start, begins)
+                if expression is not None and begins:
                     match, form = expression, "regex"
                     self.doubted += [(start + 1, expression.group()[1:])] if doubt else []
         self.at = match.end()
@@ -1181,6 +1434,14 @@ class Reader:
         level.tokens.append(Token("sign", word, start))
         return None
 
+    def regex(self, found: str, start: int, usual: bool) -> bool:
+        """Whether a doubtful `/` begins the regular expression `found`. None has a round bracket without its other one.
+        One that would take the end of another bracket away is the less usual reading."""
+        bare = APART.sub("", found)
+        if unpaired(bare, "()") or unpaired(bare[::-1], ")("):
+            return False
+        return self.either(start, usual and not unpaired(bare, "[]") and not unpaired(bare, "{}"))
+
     def divides(self, tokens: Sequence[Token]) -> bool:
         """Whether a value ends with `tokens`, so that a `/` or `<` behind them is an operator."""
         *_, before, last = Token("sign", "", 0), Token("sign", "", 0), *tokens[-2:]
@@ -1195,10 +1456,27 @@ class Reader:
     def loops(self, tokens: Sequence[Token]) -> bool:
         """Whether the `of` behind `tokens` is the word of a loop (`for (const x of xs)`) and no name: what the loop
         binds, or a value, ends in front of it."""
-        level = self.levels[-1]
-        if (level.opener, level.name) != ("(", "for") or self.declares(tokens):
+        if not self.looping() or self.declares(tokens):
             return False
+        if tokens[-1].text == ">":  # it closes a type (`for (a as Array<b> of xs)`) and compares nothing
+            return self.signs() & {"<", "=", ";"} == {"<"}
         return tokens[-1].text == "}" or self.declares(tokens[:-1]) or self.divides(tokens)
+
+    def looping(self) -> bool:
+        """Whether the reader stands in the head of a loop itself, in no bracket in it."""
+        return (self.levels[-1].opener, self.levels[-1].name) == ("(", "for")
+
+    def signs(self) -> set[str]:
+        """The tokens so far of the head of a loop the reader stands in, without what stands in brackets."""
+        depth, found = 0, set[str]()
+        level = self.levels[-1]
+        head = takewhile(lambda token: token.start > level.start, reversed(level.tokens)) if self.looping() else ()
+        for token in reversed([*head]):
+            depth -= token.text in {")", "]", "}"}
+            if depth == 0:
+                found.add(token.text)
+            depth += token.text in {"(", "[", "{"}
+        return found
 
     def declares(self, tokens: Sequence[Token]) -> bool:
         """Whether `tokens` end with the word that declares the name behind it. Such a word is a name itself behind
@@ -1209,9 +1487,22 @@ class Reader:
         return last.text in DECLARES and before.text not in MEMBER and not self.declares(tokens[:-1])
 
     def doubts(self, tokens: Sequence[Token]) -> bool:
-        """Whether a `/` behind `tokens` may divide and may begin a regular expression as well."""
+        """Whether a `/` behind `tokens` may divide and may begin a regular expression as well. Outside the head of a
+        loop `of` is a name."""
         *_, before, last = Token("sign", "", 0), Token("sign", "", 0), *tokens[-2:]
+        if last.text == "of" and not self.looping():
+            return False
         return last.form in {"sign", "name"} and last.text in DOUBTFUL and before.text not in MEMBER
+
+
+def unpaired(text: str, pair: str) -> bool:
+    """Whether a closing bracket stands in `text` without the opening one before it."""
+    depth = 0
+    for sign in text:
+        depth += (sign == pair[0]) - (sign == pair[1])
+        if depth < 0:
+            return True
+    return False
 
 
 def matched(pattern: re.Pattern[str], text: str, at: int) -> re.Match[str]:

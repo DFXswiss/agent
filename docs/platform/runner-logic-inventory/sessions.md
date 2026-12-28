@@ -804,7 +804,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - adr538: P7
 - risk: medium
 
-### SE-51  A drain set on the device holds every accepted operation
+### SE-51  A drain set on the device holds every accepted operation but a new test run
 - where: `src/agent_runner/operations/drain.py` `hold`, `holding`, `begin`, `end`; `src/agent_runner/operations/cli.py` `cmd_drain`, `cmd_resume`; `src/agent_runner/operations/pipeline.py` `Pipeline._execute` (1104-1114)
 - names: agent_runner.operations.drain:hold, agent_runner.operations.drain:holding, agent_runner.operations.drain:begin, agent_runner.operations.drain:end, agent_runner.operations.drain:DRAIN_KEY, agent_runner.operations.drain:MAX_DRAIN_S, agent_runner.operations.cli:cmd_drain, agent_runner.operations.cli:cmd_resume, agent_runner.operations.cli:WAIT_S, agent_runner.operations.cli:MAX_WAIT_S
 - kind: local-state, schedule, threshold

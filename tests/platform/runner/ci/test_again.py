@@ -5,6 +5,7 @@ in-memory doubles of `test_controller.py`."""
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
@@ -40,6 +41,7 @@ from .test_controller import (
     FakeLink,
     _controller,
     _statuses,
+    _statuses_entry,
     _tick,
 )
 
@@ -377,11 +379,13 @@ def test_the_ledger_leaves_out_an_ended_entry_that_does_not_fit_and_forgets_one_
             {**good, "state": "running"},
             {**good, "state": "passed", "pending": 1_000_000.0},
             {**good, "pending": float("nan")},
+            {**good, "ordered": 1},
+            {**good, "own": "yes"},
             {**good, "name": "lint", "pending": 1_000_000.0},
         ]
     )
     assert list(control.ended_runs) == [(REPO.lower(), 7, SHA, VERSION, "lint")]
-    assert control.ended_runs[(REPO.lower(), 7, SHA, VERSION, "lint")][-1] == 1_000_000.0
+    assert control.ended_runs[(REPO.lower(), 7, SHA, VERSION, "lint")][6] == 1_000_000.0
     repository = control.config.repositories[0]
     control._prune_ended(repository, [Pull(7, SHA, "develop")])
     assert list(control.ended_runs) == [(REPO.lower(), 7, SHA, VERSION, "lint")]  # still the head
@@ -400,11 +404,188 @@ def test_the_ledger_leaves_out_an_ended_entry_that_does_not_fit_and_forgets_one_
     assert [item.context for item in control.leftovers] == ["agent/unit", "agent/ci"]
 
 
-def test_a_heavy_check_runs_again_only_by_a_persons_command(tmp_path: Path) -> None:
+def _hub_schedule() -> dict[str, Any]:
+    """The schedule the hub really sends (`agent_hub.capacity.ci_retry`), as the runner's area hands it on."""
+    schedule = schedule_of(ci_retry.policy())
+    assert schedule is not None
+    return schedule
+
+
+def _heavy_cut(control: Controller, link: FakeLink, late: int) -> LateLink:
+    """The runner restarted under the heavy check `unit` and the light check `lint` of `_ordered`, while `lint` had
+    passed: `result` of `unit` answers `not_found`, and the runner knows the hub's schedule after `late` ticks."""
+    restarted = LateLink(_hub_schedule(), late=late)
+    link.finish("ck-000000000002")
+    del link.results["ck-000000000001"]
+    restarted.results, restarted.next_check = link.results, link.next_check
+    restarted.fail["result"] = [LinkRefused("not_found")]
+    control.link = restarted
+    return restarted
+
+
+@pytest.mark.parametrize("late", [0, 2])
+def test_a_heavy_check_a_restart_of_the_runner_cut_runs_again_once(tmp_path: Path, late: int) -> None:
+    """The heavy checks of DFXswiss/backend#7169 of 2026-12-28 stayed `error (runner_restarted)` after each release of
+    the platform. The hub's schedule runs such a check again once by itself, on the same head, under a new key and with
+    a status that says so - also when the restarted runner has no device state yet (`late`); cut a second time it stays
+    `error`, and only a person's new command runs it again."""
+    control, link, github, clock, _orders = _ordered(tmp_path)
+    restarted = _heavy_cut(control, link, late)
+    for _ in range(late):
+        clock[0] += 10.0
+        _tick(control, poll=False)
+        waiting = ("pending", "ended (runner_restarted), waiting for the retry schedule")
+        assert _statuses(github, "agent/unit")[-1] == waiting
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "retry 2/2 after runner_restarted")
+    assert restarted.ops("check") == []  # not before the hub's wait
+    clock[0] += 61.0
+    _tick(control, poll=False)
+    assert _keys(restarted) == [f"{REPO}#7@{SHA}/{HEAVY_VERSION}/unit#1"]
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "running")
+    restarted.finish("ck-000000000003", "error", reason="runner_restarted", duration_ms=0, summary=None)
+    for _ in range(3):
+        clock[0] += 400.0
+        _tick(control)
+    assert len(restarted.ops("check")) == 1  # once, never a third run
+    assert _statuses(github, "agent/unit")[-1] == ("error", "error (runner_restarted) after 2 attempts")
+
+
+def test_a_restart_of_the_controller_keeps_the_one_run_a_cut_heavy_check_gets(tmp_path: Path) -> None:
+    """A release of the platform restarts the controller as well: the heavy check waiting for its run again comes back
+    from the ledger with its count, its wait and its status, and still gets one run and no fresh budget."""
+    control, link, _github, clock, orders = _ordered(tmp_path)
+    wall = [1_000_000.0]
+    control.wall = lambda: wall[0]
+    _heavy_cut(control, link, 0)
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    again, link2, github2, clock2, _logs2 = _scene(tmp_path, _hub_schedule())
+    github2.files["develop"] = ONE_HEAVY
+    link2.next_check = 10
+    again.wall = lambda: wall[0]
+
+    async def commands(repository: Repository) -> Commands:
+        return Commands(tuple(orders))
+
+    again.commands = commands
+    clock2[0] = 5.0  # a new process: its monotonic clock starts anew
+    wall[0] += 20.0
+    _tick(again)
+    assert [body for body in link2.ops("check") if body["check"]["name"] == "unit"] == []  # 40 s are left
+    assert _statuses(github2, "agent/unit")[-1] == ("pending", "retry 2/2 after runner_restarted")
+    wall[0] += 41.0
+    clock2[0] += 41.0
+    _tick(again, poll=False)
+    unit = [body["key"] for body in link2.ops("check") if body["check"]["name"] == "unit"]
+    assert unit == [f"{REPO}#7@{SHA}/{HEAVY_VERSION}/unit#1"]
+    for check_id in list(link2.results):
+        link2.finish(check_id, "error", reason="runner_restarted", duration_ms=0, summary=None)
+    clock2[0] += 10.0
+    wall[0] += 10.0
+    _tick(again, poll=False)
+    assert _statuses(github2, "agent/unit")[-1] == ("error", "error (runner_restarted) after 2 attempts")
+
+
+def _heavy_waits(tmp_path: Path, **changes: Any) -> list[float]:
+    """The runner restarted under the ordered heavy check `unit` and has no device state yet, so its retry decision
+    waits in the ledger, when the controller stops as well. Returns the clock."""
+    control, link, github, clock, _orders = _ordered(tmp_path, **changes)
+    _heavy_cut(control, link, 1_000)
+    clock[0] += 10.0
+    _tick(control)
+    waiting = ("pending", "ended (runner_restarted), waiting for the retry schedule")
+    assert _statuses(github, "agent/unit")[-1] == waiting
+    return clock
+
+
+def test_an_ordered_heavy_check_runs_again_on_a_draft_when_runner_and_controller_restart(tmp_path: Path) -> None:
+    """Review 1 of #3866: the ledger did not keep that a command had ordered a check whose retry decision waited, so
+    its run again stayed paused on a draft without the label `ci`. It runs there as without a restart."""
+    clock = _heavy_waits(tmp_path)
+    again, link2, github2, clock2, _logs2 = _scene(tmp_path, _hub_schedule())
+    github2.files["develop"] = ONE_HEAVY
+    github2.open = [Pull(7, SHA, "develop", draft=True)]
+    link2.next_check = 10
+    clock2[0] = clock[0]
+    _tick(again)
+    assert _statuses(github2, "agent/unit")[-1] == ("pending", "retry 2/2 after runner_restarted")
+    clock2[0] += 61.0
+    _tick(again)
+    unit = [body["key"] for body in link2.ops("check") if body["check"]["name"] == "unit"]
+    assert unit == [f"{REPO}#7@{SHA}/{HEAVY_VERSION}/unit#1"]
+
+
+@pytest.mark.parametrize("ending", ["newer_head", "definition", "refused"])
+def test_a_waiting_heavy_decision_gets_its_last_word_with_aggregate_statuses(tmp_path: Path, ending: str) -> None:
+    """Review 1 of #3866: a heavy check posts its own status also with `statuses` = `aggregate` (`posts_check`), so a
+    waiting decision a restarted controller cannot restore ends that status as well, not `agent/ci` alone."""
+    repositories = [_statuses_entry("aggregate")]
+    clock = _heavy_waits(tmp_path, repositories=repositories)
+    again, _link, github2, clock2, _logs2 = _controller(tmp_path, repositories=repositories)
+    link2 = ScheduleLink(_hub_schedule())
+    link2.next_check = 10
+    again.link = link2
+    github2.files["develop"] = ONE_HEAVY + (b"\n" if ending == "definition" else b"")
+    if ending == "newer_head":
+        github2.open = [Pull(7, NEW, "develop")]
+    if ending == "refused":
+        link2.pulls = {}  # no owner
+    note = {"newer_head": "superseded by a newer head", "definition": NEW_DEFINITION, "refused": NOT_CHECKED}[ending]
+    clock2[0] = clock[0]
+    for _ in range(2):
+        _tick(again)
+        clock2[0] += 10.0
+    assert again.ended_runs == {}
+    assert ("error", note) in _of(github2, SHA, "agent/unit")
+    assert ("error", note) in _of(github2, SHA, "agent/ci")
+    assert _of(github2, SHA, "agent/lint") == []  # a light check posts no status of its own here
+
+
+def test_a_waiting_light_decision_gets_its_last_word_on_the_aggregate_alone(tmp_path: Path) -> None:
+    """Review 1 of #3866: with `statuses` = `aggregate` a light check posts no status of its own, so the last word of
+    its waiting decision goes to `agent/ci` alone (`_end_waiting`)."""
+    repositories = [_statuses_entry("aggregate")]
+    control, link, github, clock, _logs = _controller(tmp_path, repositories=repositories)
+    _started(control, link, github, clock)
+    late = LateLink(SCHEDULE, late=1_000)
+    late.results, late.next_check = link.results, link.next_check
+    control.link = late
+    link.finish("ck-000000000001", "error", reason="vm_lost", duration_ms=0, summary=None)
+    link.finish("ck-000000000002")
+    clock[0] += 10.0
+    _tick(control)
+    again, _link, github2, clock2, _logs2 = _controller(tmp_path, repositories=repositories)
+    link2 = ScheduleLink(SCHEDULE)
+    link2.next_check = 10
+    again.link = link2
+    github2.open = [Pull(7, NEW, "develop")]
+    clock2[0] = clock[0]
+    _tick(again)
+    clock2[0] += 10.0
+    _tick(again)
+    assert ("error", "superseded by a newer head") in _of(github2, SHA, "agent/ci")
+    assert _of(github2, SHA, "agent/unit") == []
+
+
+def test_without_the_hubs_heavy_schedule_a_cut_heavy_check_stays_as_it_ended(tmp_path: Path) -> None:
+    """An older hub sends no `heavy`: the device has no default of its own (KONZEPT E-76), so nothing runs again."""
+    control, link, github, clock, _orders = _ordered(tmp_path)
+    restarted = _heavy_cut(control, link, 0)
+    restarted.schedule = SCHEDULE  # lists `runner_restarted` for light checks only
+    for _ in range(3):
+        clock[0] += 400.0
+        _tick(control)
+    assert restarted.ops("check") == []
+    assert _statuses(github, "agent/unit")[-1] == ("error", "error (runner_restarted)")
+
+
+def test_a_heavy_check_runs_again_after_another_error_only_by_a_persons_command(tmp_path: Path) -> None:
     """Review 1 round 2 of #1061 (ADR-902: heavy suites only by hand): with the hub's schedule a heavy check that ended
     `vm_lost` does not run again by itself - not even after its wait - only a new command runs it again."""
     control, link, github, clock, orders = _ordered(tmp_path)
-    schedule_link = ScheduleLink(SCHEDULE)
+    schedule_link = ScheduleLink(_hub_schedule())
     schedule_link.results, schedule_link.next_check = link.results, link.next_check
     control.link = schedule_link
     link.finish("ck-000000000001", "error", reason="vm_lost", duration_ms=0, summary=None)
@@ -660,10 +841,10 @@ def test_after_a_restart_a_new_command_runs_a_heavy_check_again_whatever_its_end
 # -- a person's new command for a check that ended `error` -------------------------------------------------------
 
 
-def _ordered(tmp_path: Path) -> tuple[Controller, FakeLink, FakeGitHub, list[float], list[Order]]:
+def _ordered(tmp_path: Path, **changes: Any) -> tuple[Controller, FakeLink, FakeGitHub, list[float], list[Order]]:
     """`unit` heavy and `lint` light, both started by a person's command (comment 1); no schedule, so only a command
     runs one again."""
-    control, link, github, clock, _logs = _controller(tmp_path)
+    control, link, github, clock, _logs = _controller(tmp_path, **changes)
     github.files["develop"] = ONE_HEAVY
     orders = [Order(1, 7, SHA, ("unit", "lint"), 2_000_000.0)]
 
@@ -676,6 +857,52 @@ def _ordered(tmp_path: Path) -> tuple[Controller, FakeLink, FakeGitHub, list[flo
     _tick(control, poll=False)
     assert len(link.ops("check")) == 2
     return control, link, github, clock, orders
+
+
+@pytest.mark.parametrize("statuses", ["both", "aggregate"])
+@pytest.mark.parametrize("way", ["definition", "back", "ordered"])
+def test_the_last_status_of_a_heavy_check_survives_a_turn_that_does_not_post_it(
+    tmp_path: Path, way: str, statuses: str
+) -> None:
+    """Review 1 of #4075: the heavy check `unit` failed and GitHub refused its `failure`. The base changes the
+    definition, or the pull request goes to another head and back, and the handled command is not applied again, so the
+    new turn posts nothing for `unit`: its `failure` is posted later, never lost. Only a new command (`ordered`), whose
+    run posts a status of its own, drops it."""
+    control, link, github, clock, _logs = _controller(tmp_path, repositories=[_statuses_entry(statuses)])
+    github.files["develop"] = ONE_HEAVY
+    orders = [Order(1, 7, SHA, ("unit", "lint"), 2_000_000.0)]
+
+    async def commands(repository: Repository) -> Commands:
+        return Commands(tuple(orders))
+
+    control.commands = commands
+    _tick(control)
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    link.finish("ck-000000000001", "failed")
+    link.finish("ck-000000000002")
+    github.fail["status"] = ["server_error"]
+    _tick(control, poll=False)
+    assert _of(github, SHA, "agent/unit")[-1] == ("pending", "running")  # the failure was refused
+    github.fail["status"] = ["server_error"]
+    if way == "definition":
+        github.files["develop"] = ONE_HEAVY + b"\n"
+        asyncio.run(control.poll())
+    else:
+        github.open = [Pull(7, NEW, "develop")]
+        asyncio.run(control.poll())
+        github.open = [Pull(7, SHA, "develop")]
+        asyncio.run(control.poll())
+    assert [(item.sha, item.context, item.state) for item in control.leftovers] == [(SHA, "agent/unit", "failure")]
+    if way == "ordered":
+        orders.append(Order(2, 7, SHA, ("unit",), 2_000_100.0))
+        asyncio.run(control.poll())
+        assert control.leftovers == []
+        assert "failure" not in [state for state, _text in _of(github, SHA, "agent/unit")]
+        return
+    _tick(control, poll=False)
+    assert control.leftovers == []
+    assert _of(github, SHA, "agent/unit")[-1][0] == "failure"
 
 
 def test_a_new_command_runs_a_check_that_ended_in_an_error_again(tmp_path: Path) -> None:

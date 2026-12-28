@@ -2,10 +2,20 @@
 
 - `GET /v1/orgs/{org}/person-acts?repo=&number=` (`org:member`): `store.of_page`, what the caller may do on the pull
   request with their own account, what each act passes over, and the newest acts.
-- `POST /v1/orgs/{org}/person-acts` (`org:member`, a person in the browser alone, `agents.scope.EXCEPTIONS`):
-  `store.create`.
-- `PUT /v1/me/github-account` (`user`): `rights.name`, the account of the caller's own sealed record.
+- `GET /v1/orgs/{org}/person-acts/{act}` (`org:member`): `store.of_act`, one act of the caller and what came of it;
+  `404` for anybody else's.
+- `POST /v1/orgs/{org}/person-acts` (`org:member`): `store.create`. The person's browser sends the request it sealed;
+  the person's local agent and the hosted orchestrator only ask for the act (`agents.scope.ORCHESTRATOR_EXCEPTIONS`):
+  the person confirms exactly it, and the request comes from that confirmation (`stepconfirm.gate.envelope_of`). An
+  agent without one is refused `403 forbidden` `human_only`, a session always.
+- `POST /v1/orgs/{org}/person-pulls` (`org:member`): `outside.name`, a pull request of a repository the hub does not
+  keep, which the hub then reads in the background; it answers the page of `GET`.
+- `PUT /v1/me/github-account` (`user`): `rights.name`, the account of the caller's own sealed record, which the browser
+  and the person's agents open.
 - `POST /v1/device/requests/{id}/person-act` (`device_addressed`): `store.ask`, by a central executor before its write.
+- `POST /v1/device/requests/{id}/github-account` (`device_addressed`): `rights.prove`, by a central executor that asked
+  GitHub whose token the caller's own record holds, for a `credential.check` of the kind `github`. It writes that
+  account and its audit row in one commit; the job `personacts.pulls` reads what the person named lately with it.
 
 A release of DFXswiss/agent is approved with `POST /v1/workgroups/{wg}/release-approvals` instead (`release`). No route
 waits for GitHub: each reads and writes the hub's own tables only (ADR-1191).
@@ -17,27 +27,37 @@ import asyncio
 from typing import Annotated, Any, cast
 from uuid import UUID
 
-from fastapi import Query
+from fastapi import Query, Request
 
+from agent_hub.audit.chain import append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.keys import Principal
+from agent_hub.central import store as central
 from agent_hub.db import snapshot
 from agent_hub.device.keys import ActiveDevice, device_id
+from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
+from agent_hub.http.writelog import guard_row
 from agent_hub.modes.choice import session_agent
-from agent_hub.personacts import rights, store
-from agent_hub.personacts.models import COMMON, AccountBody, AskBody, PersonActBody
-from agent_hub.release import gate
+from agent_hub.orgs import rights as org_rights
+from agent_hub.personacts import outside, rights, store
+from agent_hub.personacts.models import COMMON, AccountBody, AskBody, PersonActBody, PullBody
+from agent_hub.release import gate as release_gate
 from agent_hub.requests import store as device_requests
+from agent_hub.stepconfirm import gate
 from agent_hub.stream.publish import hint
 from agent_hub.workflowruns.routes import switches
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
 ACTS = "/v1/orgs/{org}/person-acts"
+PULLS = "/v1/orgs/{org}/person-pulls"
 ACCOUNT = "/v1/me/github-account"
+ACT = "/v1/orgs/{org}/person-acts/{act}"
 ASK = "/v1/device/requests/{id}/person-act"
+PROVE = "/v1/device/requests/{id}/github-account"
+CHECK = "credential.check"
 Repo = Annotated[str, Query(pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")]
 Number = Annotated[int, Query(ge=1, le=2_147_483_647)]
 
@@ -58,18 +78,46 @@ async def get_person_acts(
     return await asyncio.to_thread(_page, context, cast(UUID, principal.principal_id), path_id(org), repo, number)
 
 
-def _create(context: HubContext, principal: Principal, org: UUID, body: PersonActBody) -> dict[str, Any]:
-    fields = body.model_dump(exclude=set(COMMON) - {"act"})
+def _act(context: HubContext, user: UUID, org: UUID, act: UUID) -> dict[str, Any]:
+    scope = _scope(context, user, org)
+    return snapshot.read(context.pool, lambda connection: store.of_act(connection, scope, act))
+
+
+@router.get(ACT, auth="browser", right="org:member", read_resource="org.person_act")
+async def get_person_act(context: Context, principal: CurrentPrincipal, org: str, act: str) -> dict[str, Any]:
+    return await asyncio.to_thread(_act, context, cast(UUID, principal.principal_id), path_id(org), path_id(act))
+
+
+def _sealed(connection: Any, principal: Principal, body: PersonActBody, used: UUID | None) -> dict[str, Any]:
+    """The request the person's own identity signed: the browser's own, or that of the confirmation an agent used."""
+    if principal.kind != "agent":
+        if body.request is None:
+            raise HubError("request_invalid", detail={"pointers": ["/request"]})
+        return body.request
+    if session_agent(connection, principal):
+        raise HubError("mode_needs_instruction")
+    found = gate.envelope_of(connection, cast(UUID, principal.principal_id), used)
+    if found is None:
+        raise HubError("forbidden", detail={"reason": "human_only"})
+    return found
+
+
+def _create(
+    context: HubContext, principal: Principal, org: UUID, body: PersonActBody, used: UUID | None
+) -> dict[str, Any]:
+    fields = body.model_dump(exclude=(set(COMMON) | {"node_id"}) - {"act"})
     asked = store.Asked(**{**fields, "repo": body.repo.lower()})
     with context.pool.connection() as connection, connection.transaction():
+        org_rights.require(connection, cast(UUID, principal.principal_id), org_rights.ORG_MEMBER, org_id=org)
+        envelope = _sealed(connection, principal, body, used)
         made, request = store.create(
             connection,
             _scope(context, cast(UUID, principal.principal_id), org),
             asked,
             body.passed_over,
-            body.request,
+            envelope,
             root_key=context.config.platform_root_key,
-            session=session_agent(connection, principal),
+            signed=body.node_id,
             account=body.account_id,
         )
     hint(request.device_id, "request", {"request_id": str(request.id)})  # after the commit
@@ -78,26 +126,46 @@ def _create(context: HubContext, principal: Principal, org: UUID, body: PersonAc
 
 @router.post(ACTS, auth="browser", right="org:member")
 async def post_person_act(
-    context: Context, principal: CurrentPrincipal, org: str, body: PersonActBody
+    context: Context, principal: CurrentPrincipal, org: str, body: PersonActBody, request: Request
 ) -> dict[str, Any]:
-    return await asyncio.to_thread(_create, context, principal, path_id(org), body)
+    used = request.scope.get(gate.USED_KEY)
+    return await asyncio.to_thread(_create, context, principal, path_id(org), body, used)
 
 
-def _name(context: HubContext, user: UUID, body: AccountBody) -> dict[str, Any]:
+def _ask_read(context: HubContext, principal: Principal, org: UUID, body: PullBody) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    scope = _scope(context, user, org)
     with context.pool.connection() as connection, connection.transaction():
-        if not rights.name(connection, user, body.account_id, context.clock()):
+        org_rights.require(connection, user, org_rights.ORG_MEMBER, org_id=org)
+        if session_agent(connection, principal):
+            raise HubError("mode_needs_instruction")
+        outside.name(connection, user, org, body.repo.lower(), body.number, now=scope.now)
+        return store.of_page(connection, scope, body.repo.lower(), body.number)
+
+
+@router.post(PULLS, auth="browser", right="org:member")
+async def post_person_pull(context: Context, principal: CurrentPrincipal, org: str, body: PullBody) -> dict[str, Any]:
+    return await asyncio.to_thread(_ask_read, context, principal, path_id(org), body)
+
+
+def _name(context: HubContext, principal: Principal, body: AccountBody) -> dict[str, Any]:
+    user, now = cast(UUID, principal.principal_id), context.clock()
+    with context.pool.connection() as connection, connection.transaction():
+        if session_agent(connection, principal):
+            raise HubError("mode_needs_instruction")
+        if not rights.name(connection, user, body.account_id, now):
             unchanged()
     return {}
 
 
 @router.put(ACCOUNT, auth="browser", right="user")
 async def put_github_account(context: Context, principal: CurrentPrincipal, body: AccountBody) -> dict[str, Any]:
-    return await asyncio.to_thread(_name, context, cast(UUID, principal.principal_id), body)
+    return await asyncio.to_thread(_name, context, principal, body)
 
 
 def _ask(context: HubContext, device: UUID, request: UUID, body: AskBody) -> dict[str, Any]:
     now, root = context.clock(), context.config.platform_root_key
-    gate.relying(context.config)  # `release.held` verifies the approval of a release again with it
+    release_gate.relying(context.config)  # `release.held` verifies the approval of a release again with it
     with context.pool.connection() as connection, connection.transaction():
         row = device_requests.asked_write(connection, device, request, now, kind=store.KIND, root_key=root)
         return store.ask(connection, row.id, body.account_id, switches(context.config.features), now)
@@ -106,3 +174,30 @@ def _ask(context: HubContext, device: UUID, request: UUID, body: AskBody) -> dic
 @router.post(ASK, auth="device", right="device_addressed")
 async def ask_person_act(context: Context, principal: ActiveDevice, id: str, body: AskBody) -> dict[str, Any]:
     return await asyncio.to_thread(_ask, context, device_id(principal), path_id(id), body)
+
+
+def _prove(context: HubContext, principal: Principal, request: UUID, body: AccountBody) -> dict[str, Any]:
+    """The audit row of the request is written in the transaction of the proof, so both take one durable commit."""
+    now, root, device = context.clock(), context.config.platform_root_key, device_id(principal)
+    audit = guard_row(
+        principal,
+        method="POST",
+        route=PROVE,
+        status=200,
+        code="ok",
+        path_params={"id": str(request)},
+        query={},
+        at=now,
+    )
+    with context.pool.connection() as connection, connection.transaction():
+        row = device_requests.asked_write(connection, device, request, now, kind=CHECK, root_key=root)
+        if not central.is_executor(connection, device, root):
+            raise HubError("forbidden")
+        rights.prove(connection, row.user_id, body.account_id, now)
+        append_audit(connection, audit)  # last: it holds the audit lock until the commit
+    return {}
+
+
+@router.post(PROVE, auth="device", right="device_addressed")
+async def post_github_account(context: Context, principal: ActiveDevice, id: str, body: AccountBody) -> dict[str, Any]:
+    return await asyncio.to_thread(_prove, context, principal, path_id(id), body)

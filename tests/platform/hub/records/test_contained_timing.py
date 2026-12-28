@@ -12,11 +12,17 @@ open. Measured, every call and never an average: the three statements of the que
 link), the job's read of the open rows, its claim, its count - unchanged, and after a change of a contained task's
 count, so it writes - and its mark, on a row a request opened again before each call, so each mark writes. The plans of
 the count and of the job's read must use the partial indexes `core_pull_open_release`, `core_pull_stage_outstanding`
-and `release_todos_due_open`, and the queue of a task the index `core_pull_task_task`.
+and `release_todos_due_open`, and the queue of a task the index `core_pull_task_task`,
+each entered by its key columns (`Index Cond`); the job's read walks its index of the open rows up to its limit.
+
+The test marked `timing` holds the bound. The test of every run (ADR-3753) makes the same calls beside the smaller
+seed `PLANNED`, with the same plans, counts and written rows, and judges no time.
 """
 
 from __future__ import annotations
 
+import re
+import sys
 import time
 from collections.abc import Callable
 from typing import Any
@@ -46,6 +52,10 @@ OUTSTANDING = 600
 """The merged pull requests not yet in `main`: the first half not in `staging` either, the second half in `staging`."""
 TASKS = 2_000
 QUEUED = 1_000
+PLANNED = {"CALLS": 3, "MERGED": 5_000, "OPEN": 750, "OUTSTANDING": 150, "TASKS": 500, "QUEUED": 1_000}
+"""The volume of the test of every run: enough rows that the planner takes the indexes it takes at the volume above."""
+Times = list[tuple[str, float]]
+"""Every timed call by its name, in ms."""
 ORG = UUID("01930000-0000-7000-8000-000000000003")
 REPO = UUID("01930000-0000-7000-8000-0000000000a1")
 NAME = "invented-org/invented-releases"
@@ -154,48 +164,63 @@ def _counted(writer: psycopg.Connection[Any]) -> tuple[int, int]:
     return int(rows[INTO_STAGING]), int(rows[INTO_MAIN])
 
 
-def _each_call(label: str, call: Callable[[], object]) -> None:
+def _each_call(times: Times, label: str, call: Callable[[], object]) -> None:
     call()  # the first call warms the plan cache, as the job's first pass does
     for index in range(CALLS):
         started = time.perf_counter()
         call()
-        took = time.perf_counter() - started
-        assert took <= BOUND, f"{label} call {index} took {took * 1000:.1f} ms (ADR-1191)"
+        times.append((f"{label} call {index}", (time.perf_counter() - started) * 1000))
 
 
 def _plan(connection: psycopg.Connection[Any], statement: str, params: Any) -> str:
-    return " ".join(str(row[0]) for row in connection.execute("EXPLAIN " + statement, params).fetchall())
+    return "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + statement, params).fetchall())
 
 
-@pytest.mark.timing
-def test_every_statement_of_the_count_stays_within_100_ms(
+def _enters(plan: str, index: str, *conditions: str) -> None:
+    """Every scan of `index` in `plan` enters it by `conditions`: the line below the scan is its `Index Cond` and holds
+    each of them, so a walk of the whole index that only names it fails."""
+    lines = plan.splitlines()
+    keys = [lines[number + 1] for number, line in enumerate(lines[:-1]) if re.search(rf"\b{index}\b", line)]
+    assert keys != [], plan
+    for key in keys:
+        assert key.strip().startswith("Index Cond: "), plan
+        assert [condition for condition in conditions if condition not in key] == [], plan
+
+
+def _statements(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
-) -> None:
+) -> Times:
+    """Every statement on the seed, by its plan, its counts and the rows it writes; the time of every call."""
+    times: Times = []
     now = clock()
     _seed(owner, now)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     contained_task = task_id(task_of(MERGED))  # linked to pull requests outstanding at `main`
     # the queue, in the transactions of the writers
     task_params = {"task": contained_task, "now": now}
-    assert "core_pull_task_task" in _plan(writer, contained.TASK, task_params)
-    _each_call("queue of a task", lambda: writer.execute(contained.TASK, task_params))
-    _each_call("queue of a repository", lambda: writer.execute(contained.REPO, {"repo": REPO, "now": now}))
+    _enters(_plan(writer, contained.TASK, task_params), "core_pull_task_task", "(task_id = ")
+    _each_call(times, "queue of a task", lambda: writer.execute(contained.TASK, task_params))
+    _each_call(times, "queue of a repository", lambda: writer.execute(contained.REPO, {"repo": REPO, "now": now}))
     linked = {"org": ORG, "name": NAME, "number": MERGED, "now": now}
-    _each_call("queue of a device's link", lambda: writer.execute(contained.LINKED, linked))
+    _each_call(times, "queue of a device's link", lambda: writer.execute(contained.LINKED, linked))
     # the job
-    assert "release_todos_due_open" in _plan(writer, contained.DUE, (contained.TAKE,))
+    # the index holds only the open rows in the order of the read: no condition, no sort, no further than the limit
+    due = _plan(writer, contained.DUE, (contained.TAKE,)).splitlines()
+    assert len(due) == 2, due
+    assert due[0].startswith("Limit "), due
+    assert "Index Scan using release_todos_due_open on release_todos_due " in due[1], due
     found = writer.execute(contained.DUE, (contained.TAKE,)).fetchall()
     assert len(found) == contained.TAKE
-    _each_call("open rows", lambda: writer.execute(contained.DUE, (contained.TAKE,)).fetchall())
+    _each_call(times, "open rows", lambda: writer.execute(contained.DUE, (contained.TAKE,)).fetchall())
 
     def claim() -> None:
         with writer.transaction():
             assert writer.execute(contained.CLAIM, (REPO,)).fetchone() == (True,)
 
-    _each_call("claim", claim)
+    _each_call(times, "claim", claim)
     plan = _plan(writer, contained.COUNT, {"repo": REPO})
-    assert "core_pull_open_release" in plan, plan
-    assert "core_pull_stage_outstanding" in plan, plan
+    _enters(plan, "core_pull_open_release", "(repo_id = ")
+    _enters(plan, "core_pull_stage_outstanding", "(repo_id = o.repo_id)", "(branch = o.base)")
     with writer.transaction():
         assert writer.execute(contained.COUNT, {"repo": REPO}).rowcount == 2
     assert _counted(writer) == _expected(owner)
@@ -205,7 +230,7 @@ def test_every_statement_of_the_count_stays_within_100_ms(
         with writer.transaction():
             unchanged.append(writer.execute(contained.COUNT, {"repo": REPO}).rowcount)
 
-    _each_call("count, unchanged", count)
+    _each_call(times, "count, unchanged", count)
     assert set(unchanged) == {0}
     # a contained task's count changes before every call, so each call writes the count of the release into `main`
     for index in range(CALLS):
@@ -213,8 +238,7 @@ def test_every_statement_of_the_count_stays_within_100_ms(
         started = time.perf_counter()
         with writer.transaction():
             written = writer.execute(contained.COUNT, {"repo": REPO}).rowcount
-        took = time.perf_counter() - started
-        assert took <= BOUND, f"count, changed call {index} took {took * 1000:.1f} ms (ADR-1191)"
+        times.append((f"count, changed call {index}", (time.perf_counter() - started) * 1000))
         assert written == 1  # the task is contained in the release into `main` only
     assert _counted(writer) == _expected(owner)
 
@@ -224,12 +248,13 @@ def test_every_statement_of_the_count_stays_within_100_ms(
     assert read is not None
     requests = int(read[0])
     assert requests == 3 * (CALLS + 1) - 1
-    _mark_each_call(writer, requests, now)
+    _mark_each_call(writer, requests, now, times)
     row = writer.execute("SELECT counted_at FROM hub.release_todos_due WHERE repo_id = %s", (REPO,)).fetchone()
     assert row == (now,)
+    return times
 
 
-def _mark_each_call(writer: psycopg.Connection[Any], requests: int, now: Any) -> None:
+def _mark_each_call(writer: psycopg.Connection[Any], requests: int, now: Any, times: Times) -> None:
     """The mark on an open row at every call: before each call, outside its time, one more request of the repository
     raises the counter and opens the row again, so each mark writes its row; the first call warms the plan cache."""
     marked: list[int] = []
@@ -239,6 +264,37 @@ def _mark_each_call(writer: psycopg.Connection[Any], requests: int, now: Any) ->
         started = time.perf_counter()
         with writer.transaction():
             marked.append(writer.execute(contained.DONE, {"repo": REPO, "requests": requests, "now": now}).rowcount)
-        took = time.perf_counter() - started
-        assert index == 0 or took <= BOUND, f"mark call {index} took {took * 1000:.1f} ms (ADR-1191)"
+        if index > 0:
+            times.append((f"mark call {index}", (time.perf_counter() - started) * 1000))
     assert marked == [1] * (CALLS + 1)
+
+
+def _vacuumed(database: HubDatabase, *tables: str) -> None:
+    """The statistics `quiet` gives the seeded tables, without its wait for the autovacuum and its checkpoint: the test
+    of every run judges no time, so nothing of the server has to be idle."""
+    with database.admin() as admin:
+        for table in tables:
+            admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {table}")
+
+
+def test_every_statement_of_the_count_reads_by_its_index_and_writes_only_a_changed_count(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    clock: FixedClock,
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name, small in PLANNED.items():
+        monkeypatch.setattr(sys.modules[__name__], name, small)
+    monkeypatch.setattr(sys.modules[__name__], "quiet", _vacuumed)
+    # the queue's three statements, the job's four and the count of a changed task
+    assert len(_statements(writer, owner, clock, migrated_db)) == 8 * PLANNED["CALLS"]
+
+
+@pytest.mark.timing
+def test_every_statement_of_the_count_stays_within_100_ms(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
+) -> None:
+    times = _statements(writer, owner, clock, migrated_db)
+    over = [f"{call} took {took:.1f} ms" for call, took in times if took > BOUND * 1000]
+    assert not over, over  # ADR-1191
