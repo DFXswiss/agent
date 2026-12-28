@@ -378,6 +378,57 @@ def test_a_start_that_waits_for_disk_ends_at_the_backstop(scene: Moves) -> None:
     assert scene.desk.rows("SELECT count(*) FROM hub.work_start WHERE target IS NOT NULL") == [(0,)]
 
 
+def test_the_backstop_counts_from_when_the_wait_for_disk_began(scene: Moves) -> None:
+    """Production 2026-12-28: a test VM ended 320 s after its request "for lack of disk", although it had waited for
+    memory. A start that waited longer than the backstop behind another grant and then finds the disk short waits the
+    whole backstop for the disk, and the message names that time. Red before: the first poll that found the disk short
+    answered `impossible`."""
+    first, second = (scene.task(state="working")[1] for _ in range(2))
+    scene.desk.offline(scene.room)
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(first, 1, 2)).json() == {"state": "grant"}
+    for _ in range(BACKSTOP_S // 20 + 1):
+        scene.desk.online(scene.short, ROOM)
+        assert client.post(PATH, json=sized(first, 1, 2)).json() == {"state": "grant"}
+        assert waits(client.post(PATH, json=sized(second, 2, 2)).json()) == ("waiting", "busy")
+        scene.desk.hub.clock.advance(20)
+
+    def poll() -> dict[str, Any]:
+        scene.desk.online(scene.short, MINI_FULL)
+        answer: dict[str, Any] = client.post(PATH, json=sized(second, 2, 2)).json()
+        return answer
+
+    assert waits(poll()) == ("waiting", "disk")
+    scene.desk.hub.clock.advance(BACKSTOP_S - 21)  # the last judgement that waited for something else was 20 s before
+    assert waits(poll()) == ("waiting", "disk")
+    scene.desk.hub.clock.advance(4)
+    answer = poll()
+    assert (answer["state"], answer["reason"]) == ("impossible", "wait")
+    assert answer["message"].startswith(f"A VM of 2 cores waited {BACKSTOP_S + 3} s for 30 GiB of disk")
+
+
+def test_a_grant_lets_the_backstop_count_anew(scene: Moves) -> None:
+    """A grant found the disk, so the wait before it is over: one the device refused for its disk waits anew."""
+    _, session = scene.task(state="working")
+    scene.desk.offline(scene.room)
+    client = scene.fleet.client(scene.short)
+
+    def poll(figures: dict[str, int], action: str = "poll") -> dict[str, Any]:
+        scene.desk.online(scene.short, figures)
+        answer: dict[str, Any] = client.post(PATH, json=sized(session, 1, 2, action=action)).json()
+        return answer
+
+    assert waits(poll(MINI_FULL)) == ("waiting", "disk")
+    scene.desk.hub.clock.advance(BACKSTOP_S - 1)
+    assert poll(ROOMY) == {"state": "grant"}
+    scene.desk.hub.clock.advance(5)
+    assert waits(poll(MINI_FULL, "refuse"))[0] == "waiting"
+    scene.desk.hub.clock.advance(4)
+    assert waits(poll(MINI_FULL)) == ("waiting", "disk")
+    scene.desk.hub.clock.advance(BACKSTOP_S)
+    assert poll(MINI_FULL)["state"] == "impossible"
+
+
 def rollout(scene: Moves, *devices: Actor, closed: bool = True) -> None:
     """A release request closes the devices for new sessions, or opens them again (`agent_hub.release.rollout`)."""
     scene.desk.execute(
