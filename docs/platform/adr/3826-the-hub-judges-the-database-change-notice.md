@@ -56,3 +56,26 @@ It amends the facts of auto-merge of [ADR-1316](1316-hub-work-runs-only-on-the-h
 - A finished head of the private API repository with `agent/ci` passed and no migration, or a migration with the line in its text, has `checks` `success`, and the hub's decision orders its merge.
 - An edit of the pull request text changes GitHub's `updated_at` of the pull request, which moves `hub.core_pull.changed_at`, so the kept facts are stale and built again with the new text.
 - When the private API repository changes its rule, this copy changes in the same way; its test holds the cases of the repository's test.
+
+## Amendment of 2026-12-28: a merge rule, the controller's own aggregate and nothing in the request
+
+On the findings of Review 2 of its pull request.
+Points 2, 3, 4 and 5 of the decision change as follows; the rest stands.
+
+1. **Where it applies is a merge rule (replaces point 2).**
+   Whether the hub judges the notice is the field `database_notice` of the organization's merge rule per repository and base (`hub.core_merge_rule`, [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md)), no constant of the code.
+   It is a policy setting, no feature switch: false without a row, kept by a save that does not name it, refused for `main`, audited in `org.merge_rule` with the values before and after, and set on the page "When the hub merges" and with `agent-platform repo merge-rule set --database-notice on|off`.
+   The build reads the bases of the repository once when it is taken (`mergerules.noticing`); a pull request into another base of a repository with such a rule passes, as the workflow passes it.
+   The facts, the light-check rule of the gate and the coordinator read that one selection: the build judges from it, the gate gets the workflow path only with it, and the coordinator's job names the step of the line only when the kept facts hold a failed judgement (`Facts.notice`, `Order.notice`), never by the name of a repository.
+   The migration `20261228201500_merge_rule_database_notice` seeds `develop` of the private API repository, so the judgement holds from the first start; it names that repository, since the companion change takes the workflow out of the trusted file the kept facts could be read from.
+2. **The stand-in only for exactly the implemented check (amends point 4).**
+   The judgement lifts the workflow and stands in for its run only where the lifecycle names exactly the one check the judgement implements for that workflow (`database_notice.stands_for`); a workflow that requires more, or names its checks otherwise, stays required with its run, in the facts, the lifecycle and `gate.light_passes` alike.
+3. **The aggregate counts only from the CI controller (amends point 5).**
+   Of the statuses `agent/ci` of the head only the newest one of the CI controller's account counts (the account of the platform's GitHub App, `light.controller`), and only when its description carries the digest of the base's current `.agent/ci.json` (`gate.version_in`, `gate.version_of`, as the controller stamps it).
+   A status of another account, one of an earlier definition and a list, definition or account that does not read count none: the head stays held and the tree names why (`aggregate_foreign`, `aggregate_earlier`, `aggregate_unread`).
+   A finished head is not held for ever: when the base's definition changes, the controller ends the head's checks with `new_definition` and attributes the head anew on its next poll (`agent_runner.ci.controller._followed`), so a new aggregate under the new digest follows without anybody starting it.
+4. **Nothing is computed in the request (amends point 3).**
+   The failed judgement and the reasons of the aggregate stand in the kept facts where the refused rows of the list of test runs stand (`check_details.HELD`), so the merge conditions read them as they read those rows; `GET …/merge-conditions` and the tree are as before this decision but for the four words of the tree.
+   A failed judgement keeps the triage's runs to start again and whether a check still runs.
+5. **The last read decides (new).**
+   The build raises `Moved` when its last read of the pull request shows another head, text, base or number of changed files than it began with, so no kept judgement stands on a text that changed during the build; the next build reads the new state, and an edit delivered during a build whose answer the deliveries proved makes the facts due again.
