@@ -313,6 +313,11 @@ BIG = 64 * 1024
 """The contract's largest text of a message, tool input or result, whiteboard entry (64 KiB)."""
 REPOSITORIES = 2_000
 """Repositories of the largest operation result (about 160 KB of JSON: close to the 256 KiB ciphertext bound)."""
+#: Issues of the operation that answered with a list: the largest page of `github.list_issues`.
+ISSUES = 100
+#: Custom fields of a topic: the bound of `topic.fields`.
+FIELDS = 50
+LABELS = 20
 VALUE_MODELS = (
     ("claude-opus-5-5", 15),
     ("claude-sonnet-5-5", 3),
@@ -797,6 +802,7 @@ class Seeder:
             "big_session": big["session"],
             "big_child": big["child"],
             "big_operation": big["operation"],
+            "listed_operation": big["listed"],
             "small_task": tasks[1],
             "small_session": small["session"],
             "deep_session": tree,
@@ -1166,7 +1172,7 @@ class Seeder:
             )
             device_events.extend(self.round_events(org, device, task, kinds))
             marks.append(len(device_events))
-        largest = ""
+        largest = listed = ""
         if big_items:
             line = "x" * BIG
             markdown = ("A long paragraph of **Markdown** text. " * 1700)[:BIG]
@@ -1191,8 +1197,10 @@ class Seeder:
                     ("session.file", {"path": "repo/big.txt", "op": "write", "sha256": "2" * 64, "size": BIG}),
                 )
             )
+            listed = self.listed_issues(org, device, task, session, device_events)
+            operations.append((listed, per_kind))
             largest = str(uuid7())
-            operations.append((largest, per_kind))
+            operations.append((largest, per_kind + 1))
             repositories = [
                 {"repo": f"volume-org/repository-{n:05d}", "default_branch": "main", "private": False, "allowed": True}
                 for n in range(REPOSITORIES)
@@ -1213,12 +1221,44 @@ class Seeder:
             end = len(device_events) if start + step >= len(prompts) else marks[start + step - 1]
             self.store(device, device_events[marks[start - 1] if start else 0 : end])
             self.store(founder, prompts[start : start + step])
-        self.operation_rows(org, task, session, operations)
+        self.operation_rows(org, task, session, operations, {listed: "github.list_issues"})
         if big_items:
             self.charges(org, task, [session, child], per_kind)
         # a later main session (a restart of the task): its countdown item comes last in the timeline
         self.session(org, task)
-        return {"session": session, "child": child, "operation": largest or operations[-1][0]}
+        return {
+            "session": session,
+            "child": child,
+            "operation": largest or operations[-1][0],
+            "listed": listed or operations[-1][0],
+        }
+
+    @staticmethod
+    def listed_issues(org: Org, device: Actor, task: str, session: str, events: list[Json]) -> str:
+        """One more operation, that answered with a full page of issues: the list page of its result."""
+        operation = str(uuid7())
+        issues = [
+            {
+                "number": n,
+                "title": f"Issue {n} of the volume repository",
+                "state": "open",
+                "author": f"author-{n % 7}",
+                "labels": [f"label-{n % 5}"],
+                "comments": n % 9,
+                "created_at": format_time(now()),
+                "updated_at": format_time(now()),
+                "url": f"https://github.com/volume-org/repository-00000/issues/{n}",
+            }
+            for n in range(ISSUES, 0, -1)
+        ]
+        asked = {"repo": "volume-org/repository-00000", "per_page": ISSUES}
+        answer = {"issues": issues, "page": 1, "per_page": ISSUES, "next_page": 2}
+        bodies = (
+            ("operation.params", {"operation_id": operation, "type": "github.list_issues", "params": asked}),
+            ("operation.result", {"operation_id": operation, "status": "succeeded", "result": answer}),
+        )
+        events.extend(org.seal(device, kind, body, task=task, session=session, ref=operation) for kind, body in bodies)
+        return operation
 
     @staticmethod
     def round_events(org: Org, device: Actor, task: str, kinds: Sequence[tuple[str, object, str, str]]) -> list[Json]:
@@ -1259,8 +1299,11 @@ class Seeder:
             return False
         return True
 
-    def operation_rows(self, org: Org, task: str, session: str, operations: Sequence[tuple[str, int]]) -> None:
-        """The operation rows (content-free) of the stored `operation.params`/`operation.result` events."""
+    def operation_rows(
+        self, org: Org, task: str, session: str, operations: Sequence[tuple[str, int]], types: dict[str, str]
+    ) -> None:
+        """The operation rows (content-free) of the stored `operation.params`/`operation.result` events; `types` names
+        the type of an operation that is no `github.list_repositories`."""
         assert self.device is not None
         params: dict[str, str] = {}
         results: dict[str, str] = {}
@@ -1281,7 +1324,7 @@ class Seeder:
                 session,
                 self.device.id,
                 self.device.id,
-                "github.list_repositories",
+                types.get(op, "github.list_repositories"),
                 params.get(op),
                 results.get(op),
                 at - timedelta(seconds=len(operations) - index),
@@ -1879,7 +1922,24 @@ class Seeder:
         # tasks no other part of the data set uses (the AI value's are the first 1 200 after the live sessions)
         self.timeline(org, founder.id, topic, tasks[2_000 : 2_000 + counts["timeline_epics"]], counts["timeline_links"])
         self.topic_types(org, topic)
+        self.custom_fields(founder, org, tasks[1], topic)
         return topic
+
+    def custom_fields(self, founder: Actor, org: Org, task: str, topic: str) -> None:
+        """The most custom fields a topic has (`topic.fields`, ADR-455 section 2) and a value of each at `task`
+        (`task.fields`): the task page shows ten of them, their list page every one. The task itself stays without a
+        topic, so they are its values of another topic. With them the most labels a task carries (`label.profile`,
+        section 3), shown the same way."""
+        fields = [{"id": str(uuid7()), "name": f"Field {index:02d}", "type": "text"} for index in range(FIELDS)]
+        self.store(founder, [org.seal(founder, "topic.fields", {"fields": fields}, scope="org", ref=topic)])
+        values = {field["id"]: f"Value of {field['name']}" for field in fields}
+        labels = [str(uuid7()) for _ in range(LABELS)]
+        profiles = [
+            org.seal(founder, "label.profile", {"name": f"Label {index:02d}"}, scope="org", ref=label)
+            for index, label in enumerate(labels)
+        ]
+        self.store(founder, profiles)
+        self.store(founder, [org.seal(founder, "task.fields", {"values": values, "labels": labels}, task=task)])
 
     def rules_and_todos(
         self, founder: Actor, org: Org, topic: str, tasks: Sequence[str], counts: dict[str, int]

@@ -8,7 +8,7 @@ import { useCallback } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadOwnManaged, type OwnManaged, type Reading } from '../../src/core/subscriptions/ownmanage';
 import { useAppEnv } from '../../src/ui/shell/context';
-import { AddedNote, foundOf, useAdded, useLoaded } from '../../src/ui/subscriptions/managed';
+import { AddedNote, useAdded, useLoaded } from '../../src/ui/subscriptions/managed';
 import { SubscriptionManager } from '../../src/ui/subscriptions/SubscriptionManager';
 import { manageDevices, manageWorld, MINE, P1, P2, programBody } from '../core/credentials/manage-hub';
 import { A, B, body, reading, world } from '../core/credentials/sub-hub';
@@ -67,7 +67,7 @@ function OwnList() {
   const { app } = useAppEnv();
   const load = useCallback((read: Reading<OwnManaged>) => loadOwnManaged(app.tasks, read), [app]);
   const { state, reload } = useLoaded<OwnManaged>(load);
-  const items = foundOf(state)?.items ?? null;
+  const items = state.found?.items ?? null;
   const { waiting, expect: added } = useAdded(state, items, reload);
   return (
     <>

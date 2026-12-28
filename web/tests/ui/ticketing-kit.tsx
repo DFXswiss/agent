@@ -94,13 +94,17 @@ export async function ticketWorld(): Promise<{ t: TaskWorld; research: string }>
 }
 
 /** Mounts `element` at `/x` (a task link goes to `/o/:org/t/:task`); returns the router. */
-export function mount(t: TaskWorld, element: ReactNode, locale: 'en' | 'de' = 'en') {
+export const mount = (t: TaskWorld, element: ReactNode, locale: 'en' | 'de' = 'en') =>
+  mountPath(t, '/x', element, '/x', locale);
+
+/** Mounts `element` as the page of `path` at the address `at`. */
+export function mountPath(t: TaskWorld, path: string, element: ReactNode, at: string, locale: 'en' | 'de' = 'en') {
   const router = createMemoryRouter(
     [
-      { path: '/x', element },
+      { path, element },
       { path: '/o/:org/t/:task', element: <p data-testid="task.page" /> },
     ],
-    { initialEntries: ['/x'] },
+    { initialEntries: [at] },
   );
   const app = appStandIn({ store: t.store, tasks: t.context });
   const view = render(

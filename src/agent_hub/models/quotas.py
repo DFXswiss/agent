@@ -204,6 +204,7 @@ def own_release(
     family: str | None = None,
     blocked: bool = True,
     held: Sequence[limits.Limit] | None = None,
+    program: str | None = None,
 ) -> datetime | None:
     """The release of the caller's own subscription by the rule of `subscription_state` with its latest limit (None
     while it is usable); `family` counts the week of that model family (ADR-641 section 6). The limit the hub keeps
@@ -212,11 +213,17 @@ def own_release(
     Without `blocked` a block of the record does not count: the release besides the block, which the decision and the
     model picker read next to the block itself (`agent_hub.models.access.own_step`, `own_refusal`) - "My
     subscriptions" shows the block. `held`: the limits that hold for `limits.own_key`, when the caller read them
-    already (`limits.active`)."""
-    limit = connection.execute("SELECT until FROM hub.quota_limit WHERE owner_id = %s", (user,)).fetchone()
+    already (`limits.active`). `program`: the provider family of a further agent program whose subscription `windows`
+    are of; its limits are those of the family's key, and `hub.quota_limit` - what an older runner reported of the first
+    program's subscription - says nothing of it."""
+    limit = (
+        connection.execute("SELECT until FROM hub.quota_limit WHERE owner_id = %s", (user,)).fetchone()
+        if program is None
+        else None
+    )
     until = None if limit is None else limit[0]
     found = [subscription_state(windows, now, limited=limit is not None, until=until, fable=fable, family=family)]
-    key = limits.own_key(user)
+    key = limits.own_key(user, program)
     kept = limits.active(connection, [key], now).get(key, []) if held is None else held
     central = limits.state([item for item in kept if blocked or item.kind != limits.BLOCKED])
     if central is not None:

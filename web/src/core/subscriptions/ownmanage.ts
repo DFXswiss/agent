@@ -18,7 +18,8 @@ import { RequestError, type RequestsContext, requestErrorCode } from '../request
 export interface Reading<T> {
   /** What the page shows from an earlier read, null at the first one. */
   readonly shown: T | null;
-  readonly onPart: (part: T) => void;
+  /** `whole`: the list is all there and the page states its numbers, although the read goes on (module comment). */
+  readonly onPart: (part: T, whole?: boolean) => void;
   /** Whether the page still waits for this read: false once it is left or reads again. */
   readonly live: () => boolean;
 }
@@ -54,7 +55,7 @@ export async function loadOwnManaged(
   let items: readonly Subscription[] = (shown?.items ?? []).map((item) =>
     failedRead(item) ? { ...item, code: null } : item,
   );
-  const part = (whole = false) => onPart({ items, whole, failed: null });
+  const part = (whole = false) => onPart({ items, whole, failed: null }, whole);
   // the failure of the read before is over
   if (shown !== null) part();
   try {

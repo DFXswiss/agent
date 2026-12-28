@@ -2,7 +2,7 @@
 // anew, it is never shown), remove it, and check it on a device that runs logins side by side
 // (`mailbox.check {subscription_id}`: IMAP login and LIST with the subscription's own mailbox). A device whose login
 // program is missing takes no such check: without another device the failure names that cause (`login_cli_missing`).
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { checkProgress, startCheck } from '../../core/credentials/login';
 import {
   type Mailbox,
@@ -48,10 +48,15 @@ function CheckOutcome({ prepared }: { readonly prepared: PreparedRequest }) {
   );
 }
 
+/** A write of the form: the mailbox is stored, or removed. */
+export type MailboxWrite = 'mailbox' | 'mailbox-remove';
+
 export function SubscriptionMailbox({
   id,
   email,
   org,
+  onWrite,
+  onLateFailure,
   onChanged,
   onClose,
 }: {
@@ -61,6 +66,10 @@ export function SubscriptionMailbox({
   /** The organization that owns the subscription (ADR-1892): an active admin sets, removes and checks its mailbox
    *  like the owner, sealed under the organization's key and checked on a device of that key. */
   readonly org?: string;
+  /** Told when a write is started. */
+  readonly onWrite: () => void;
+  /** Told of a write that failed after the form was closed, which the form itself can say no more. */
+  readonly onLateFailure: (what: MailboxWrite, error: unknown) => void;
   readonly onChanged: () => void;
   readonly onClose: () => void;
 }) {
@@ -71,14 +80,24 @@ export function SubscriptionMailbox({
   const [failure, setFailure] = useState<string | null>(null);
   const [check, setCheck] = useState<PreparedRequest | null>(null);
   const mailbox = mailboxOf(draft);
+  // a write goes on when the form is closed, and then closes none opened after it; its failure is the card's to say
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
   const write = async (value: Mailbox | null) => {
     setFailure(null);
+    onWrite();
     try {
       await setSubscriptionMailbox(app.tasks, id, value, org);
       onChanged();
-      onClose();
+      if (shown.current) onClose();
     } catch (error) {
-      setFailure(failureCode(error));
+      if (shown.current) setFailure(failureCode(error));
+      else onLateFailure(value === null ? 'mailbox-remove' : 'mailbox', error);
     }
   };
   const runCheck = async () => {

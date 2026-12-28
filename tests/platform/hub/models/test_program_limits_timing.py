@@ -1,7 +1,7 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 section 6): the statements whose access key names the family of a task
 pinned to the second agent program (`limits.ACCESS_KEY`, `limits.LIMIT_KEY`: the task's `hub.task_combination` joined),
 the grace read of a family's own record (`limits._RENEWED`) and the limit reads of the second program's own step
-(`access.program_step`) answer within 100 ms each at a volume like production's - many sessions of many owners, most
+(`access.own_step`) answer within 100 ms each at a volume like production's - many sessions of many owners, most
 of them ended, a long log of decisions and limits, and many stored records - and so do a whole decision of a pinned
 session, the device's outbox (`POST /v1/device/outbox`) with an observation, a success and a runner's refusal of that
 session, the decision after a stored record of the second program (`occasions.credential_sessions`) and a reading of
@@ -641,7 +641,7 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
             ),
             "limits.refused": _slowest(lambda: limits.refused(connection, own, UUID(keys.device.id), now)),
             "limits.active": _slowest(lambda: limits.active(connection, [own], now)),
-            "access.program_step": _slowest(lambda: access.program_step(connection, facts)),
+            "access.own_step": _slowest(lambda: access.own_step(connection, facts, "subscription")),
         }
         ordered = results["ordered"][0]
         assert ordered is not None

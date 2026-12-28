@@ -5,9 +5,10 @@ workgroup's default says which program that is, the hub compares the subscriptio
 task, the same for both:
 
 - Of each program the subscriptions of the first organization by ID take part whose records some device of the workgroup
-  can run a session on, as the walk serves them (`agent_hub.models.access.pool_org`). While no device can run one of
-  either program, the first organization that holds any counts, so the task waits for a device with the program it has a
-  subscription for.
+  can run a session on, as the walk serves them (`agent_hub.models.access.pool_org`), and only those the hub verified
+  (`agent_hub.subscriptions.verdict`): the walk places no session on another one, of either program. While no
+  device can run one of either program, the first organization that holds any counts, so the task waits for a device
+  with the program it has a subscription for.
 - The free subscription with the highest selection figure wins (`access.choose`: the figure, then the fewest placements,
   then the smallest ID). One that is used up, deferred, refused by its provider or in need of a login does not count.
 - While none is free, the one released first wins; an unknown release comes last, a tie goes to the first program.
@@ -33,7 +34,7 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.models import access, candidate_rows, limits, quotas
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import load
-from agent_hub.subscriptions import shared
+from agent_hub.subscriptions import shared, verdict
 from agent_hub.subscriptions.store import readings_of
 from agent_hub.subscriptions.verdict import VERIFIED
 from agent_hub.usage import binding
@@ -125,7 +126,7 @@ def program(connection: Connection, user: UUID, wg: UUID, root_key: bytes, now: 
     devices, platform = _devices(connection, wg, now), platform_state(connection, root_key)
     pools = {
         FIRST: _pool(connection, devices, (_first(connection, org, platform) for org in orgs)),
-        SECOND: _pool(connection, devices, (_second(connection, org) for org in orgs)),
+        SECOND: _pool(connection, devices, (_second(connection, org, platform) for org in orgs)),
     }
     usable = any(pool.usable for pool in pools.values())
     pools = {name: pool for name, pool in pools.items() if pool and (pool.usable or not usable)}
@@ -185,16 +186,18 @@ def _first(connection: Connection, org: UUID, platform: PlatformState | None) ->
     return Pool(
         [
             Access(FIRST, release.owner, release.id, found.readings.get(release.id))
-            for release, verdict in zip(found.releases, found.verdicts, strict=True)
-            if verdict == VERIFIED
+            for release, judged in zip(found.releases, found.verdicts, strict=True)
+            if judged == VERIFIED
         ]
     )
 
 
-def _second(connection: Connection, org: UUID) -> Pool:
-    """The second program's: the organization's primary login and its further ones."""
+def _second(connection: Connection, org: UUID, platform: PlatformState | None) -> Pool:
+    """The second program's: the organization's primary login and its further ones, those the hub verified."""
     primary = access.org_record(connection, org, SECOND_KIND)
     records = [*(() if primary is None else (primary,)), *shared.org_further(connection, org, SECOND_KIND)]
+    judged = verdict.of_records(connection, ((record, org) for record in records), platform, kinds=(SECOND_KIND,))
+    records = [record for record in records if judged[record] == VERIFIED]
     readings = readings_of(connection, records)
     family = (limits.own_key(org, combinations.OPENAI),)
     return Pool(
