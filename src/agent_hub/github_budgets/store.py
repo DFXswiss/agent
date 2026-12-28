@@ -786,8 +786,8 @@ def record_hub(connection: Any, taken: Sequence[hub_meter.Taken], now: datetime)
     Never into the minute rows (`hub.github_budget_count`) or a device's word: those make the executors' view - the
     rates, floors and holds `views` hands to the executors, the budget gauges and `GET /v1/platform/github-budgets` -,
     and the hub's own requests must not raise the floors of the executors' lanes (ADR-1051 section 3). The newest word
-    itself stays in a table of its own (`hub.github_hub_word`), for the current figure of the quota chart. An answer
-    that left a lower share than the newest word (`hub_meter.Low`) goes into the hour it came in as a word of its own,
+    itself stays in a table of its own (`hub.github_hub_word`), for the current figure of the quota chart. The
+    answer that left the lowest share of an hour (`hub_meter.Low`) goes into the hour it came in as a word of its own,
     without a count and without a change of the limit, so the hour keeps its share. The capacity
     view measures every consumer anyway through GitHub's remaining."""
     held: list[defects.Held] = []
@@ -802,8 +802,8 @@ def record_hub(connection: Any, taken: Sequence[hub_meter.Taken], now: datetime)
     gathered = _Pass()
     gathered.hub_words(words, now)
     for item in taken:
-        if item.low is not None:  # in the hour it came in, which can be the one before this pass
-            low, figures = item.low, _figures(({}, {}, {}))
+        for low in item.lows:  # in the hour it came in, which can be one before this pass
+            figures = _figures(({}, {}, {}))
             word = _Word(item.identity, item.resource, low.limit, low.remaining, float(low.reset), figures, False)
             gathered.hub_words([word], _time(low.seen))
     gathered.told([(item.identity, item.resource, item.calls) for item in taken], now)

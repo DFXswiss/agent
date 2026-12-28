@@ -76,7 +76,8 @@ A defect is repaired by giving the credential enough margin (spreading the load,
   The reset of one and the same window differs by one second between answers.
   The meter behaves as before: while the kept word's window is live, a word of another window, earlier or later, replaces it only when that window is live too and shows more used, or as much with a higher limit; once the kept word's window ended, a later window replaces it and an earlier one changes nothing.
   So its one word per resource is that of the budget with the most used.
-  Beside it the meter keeps the answer of a live window that left the lowest share since its last pass (`hub_meter.Low`), and the pass writes that share into the hour the answer came in, so a quota used up between two passes stays 0 in the chart.
+  Beside it the meter keeps, for each hour since its last pass, the answer of a live window that left the lowest share (`hub_meter.Low`), and the pass writes that share into the hour the answer came in.
+  So a quota used up between two passes stays 0 in the chart, also when a write fails and another word replaces the zero before the next one.
   Every request its guard refused (`throttled`) or GitHub refused for its rate limit (`rate_limited`, a `403`/`429` naming it, a GraphQL `RATE_LIMITED`) is a held one with the seconds of the wait.
 - The lanes follow the job a request is for: the readers, the provider and the installation's client are `read`, the merge writer is `write`.
 - The identity is the bucket GitHub's answer names, in the form of the executors' reports: an answer to a request with an installation token counts for the installation (`installation:<id>`), an answer to a request with the App's JWT - every token mint and the provider's reads of `GET /app...` - for the App's own bucket (`app:<id>`).

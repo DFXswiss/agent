@@ -620,6 +620,46 @@ def test_a_zero_right_before_the_hour_ends_is_of_that_hour(watch: Watch) -> None
     assert watch.desk.rows(HUB_HOURS) == [(5000, 0, 0.0, 0.0), (5000, 5000, 1.0, 1.0)]
 
 
+@pytest.mark.parametrize("later", [0, 30])
+def test_a_zero_of_a_failed_write_outlives_the_word_that_replaces_it(watch: Watch, later: int) -> None:
+    """The zero is the kept word itself when the first write fails, and another word replaces it before the next pass,
+    in the same hour and in the next one (to-do of Review 1 of 4c847f29)."""
+    now = _at(watch, 40)
+    meter, reset = _meter(watch), int(now.timestamp()) + 600
+    meter.reading("installation:31", "core", limit=5000, remaining=0, reset=reset)
+    meter.restore(meter.drain())
+    watch.hub.clock.advance(700 + later * 60)  # the window ended
+    meter.reading("installation:31", "core", limit=5000, remaining=4000, reset=reset + 3600)
+    meter.restore(meter.drain())
+    jobs.flush_hub_meter(watch.hub, meter)
+    hours = [(5000, 0, 0.0, 0.0), (5000, 4000, 0.8, 0.8)]
+    assert watch.desk.rows(HUB_HOURS) == (hours if later else hours[:1])
+    assert watch.desk.rows("SELECT remaining FROM hub.github_hub_word") == [(4000,)]
+
+
+def test_a_failed_write_keeps_the_zero_a_raised_limit_replaces(watch: Watch) -> None:
+    """The same with one live window: 900 of 6,000 shows more used than 0 of 5,000."""
+    _at(watch, 20)
+    meter, reset = _meter(watch), int(watch.now().timestamp()) + 1800
+    meter.reading("installation:31", "core", limit=5000, remaining=0, reset=reset)
+    meter.restore(meter.drain())
+    meter.reading("installation:31", "core", limit=6000, remaining=900, reset=reset)
+    jobs.flush_hub_meter(watch.hub, meter)
+    assert watch.desk.rows(HUB_HOURS) == [(6000, 900, 0.0, 0.0)]
+
+
+def test_each_hour_of_one_pass_keeps_its_own_lowest_share(watch: Watch) -> None:
+    """The pass spans the change of the hour and each hour has a lower answer than the word."""
+    now = _at(watch, 59)
+    meter, reset = _meter(watch), int(now.timestamp()) + 1800
+    meter.reading("installation:31", "core", limit=5000, remaining=0, reset=reset)
+    watch.hub.clock.advance(60)
+    meter.reading("installation:31", "core", limit=5000, remaining=50, reset=reset)
+    meter.reading("installation:31", "core", limit=6000, remaining=900, reset=reset)
+    jobs.flush_hub_meter(watch.hub, meter)
+    assert watch.desk.rows(HUB_HOURS) == [(5000, 0, 0.0, 0.0), (6000, 900, 0.01, 0.01)]
+
+
 def test_the_hub_s_word_moves_as_github_s_word_does(watch: Watch) -> None:
     kept = "SELECT rate_limit, remaining FROM hub.github_hub_word"
     _at(watch, 5)
