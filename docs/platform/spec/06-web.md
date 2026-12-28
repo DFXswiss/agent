@@ -5683,9 +5683,15 @@ The code is `web/src/core/costs/value.ts` and `web/src/ui/screens/costs/value/`,
   The search filters the rows the page holds (tasks by "Task #N" and the responsible person, people by name, models by name).
   A list the hub cut says so in the line of §9.3 with the hub's cap (`limits`).
 - **Assumptions and prices** (`/o/:org/costs/value/assumptions`, a calm landing page).
-  The subscription cost of the period ("{cost}, from {priced} of {count} counted subscriptions"), then the hub's `tiers` in a `ResponsiveTable`: tier, subscriptions, active days, the monthly price in force at the end of the period ("No price" while null, with "{n} other prices in the period" while `price_changes` is above 0), the cost and the hub's share as a `UsageBar`.
+  The subscription cost of the period ("{cost}, from {priced} of {count} counted subscriptions"), then the hub's `tiers`.
+  They stand in one card table (`ResponsiveTable`) per provider under its name (`PLANS` of `core/costs/value.ts` in the order of `PROGRAMS`); a provider without a tier in the answer has no group.
+  The columns are the tier, its subscriptions, its active days, its monthly price at the end of the period, its cost and the hub's share as a `UsageBar`.
+  The price says "No price" while null, with "{n} other prices in the period" beside it while `price_changes` is above 0.
+  On a phone a tier is its name and its subscriptions, price and cost with their names beside each other, which keeps the page within its height with every plan of both providers priced (C2).
+  Every plan of a provider is shown, in the tables as in the price fields, because no provider has more than ten (C3); a test fails with the eleventh.
+  With the eleventh plan of a provider comes the page of all its plans with a route of its own, a search and a sort (C4).
   One line names the counted subscriptions without a tier (`unassigned`) while there are some.
-  The tiers are the closed list of the contract, translated by the client ("Pro", "Max 5x", "Max 20x", "Team Standard", "Team Premium", "Enterprise").
+  The tiers are the closed list of the contract, translated by the client ("Pro", "Max 5x", "Max 20x", "Team Standard", "Team Premium", "Enterprise" of the one provider, "ChatGPT Plus", "ChatGPT Pro 100", "ChatGPT Pro 200", "ChatGPT Pro 500", "ChatGPT Business Standard", "ChatGPT Business Premium", "ChatGPT Enterprise", "ChatGPT Edu" of the other).
   "What applies to this period" lists every code of `assumptions` that is not one of the method as a sentence; "How the values are computed" (`?method=1`, closed by default) lists the eleven codes of the method.
   Every one of the 18 codes has a sentence in German and English, `view_only_not_counted` among them (a subscription only shared to look at - not assigned to the organization by an active member or through the operator pool, and not serving one of its sessions in the period - is not counted).
 - **Stored settings.**
@@ -5693,16 +5699,20 @@ The code is `web/src/core/costs/value.ts` and `web/src/ui/screens/costs/value/`,
   They read them on every visit and again after every save, keeping the settings shown until the new ones are read; until they are read the page says so, and a failed read names its reason with "Reload".
   A member who is no admin never asks for them (the hub refuses them with `403 forbidden`, and anyone who is no member of the organization with `404 not_found`).
 - **Prices per tier.**
-  An admin gets one field per tier in US dollars, prefilled with the stored price, not with the price of a period (an empty field: no price).
+  An admin gets one field per tier in US dollars, prefilled with the stored price, not with the price of a period (an empty field: no price), one group of fields per provider under its name as in the tables of the tiers.
+  The fields are closed until asked for (`?prices=1`, C6); what was typed stays while they are closed.
+  The assumptions page and the subscriptions page belong to one organization: a change of the organization in the address starts them anew, so nothing typed, saved or refused for one is shown or sent for the next.
   "Save prices" sends the tiers whose field changed (`PUT /v1/orgs/{org}/costs/value/settings`, `prices`), says "Saved" or "Saved: nothing changed" from the hub's `written`, and reads the stored settings and the answer again; the page shows no figure computed from the change.
   A field that holds no price is marked and stops the save; a refused save names its reason.
-  Every other member reads the prices in the table of the tiers and one line says that an admin sets them.
+  Every other member reads the prices in the tables of the tiers and one line says that an admin sets them.
 - **Counted subscriptions** (`/o/:org/costs/value/subscriptions`, `FullListPage`, list id `value.subscriptions`).
-  The hub's `subscriptions` (an admin's answer only), each named by its owner from the organization's member list (`owner_id`), as "Operator pool" (`pool`), or as "No active member of the organization" while it has neither (`owner_id` null and `pool` false: its owner is no active member, also an operator whose pool no longer reaches the organization).
+  A record the organization itself holds (`owner_id` is the organization of the page) is named by the organization's name, "Organization" while the name is not known, for either kind of record.
+  The hub's `subscriptions` (an admin's answer only) are otherwise each named by the owner from the organization's member list (`owner_id`), as "Operator pool" (`pool`), or as "No active member of the organization" while it has neither (`owner_id` null and `pool` false: its owner is no active member, also an operator whose pool no longer reaches the organization).
   No part of its ID is shown (C9 of §12.3c): the row's tier and the creation of its record tell two records of one owner apart, and the copy control of `NameWithId` gives the ID on request.
   Each row also shows its provider, its stored tier, when its record was created, its active days, its cost and why it is counted.
   The search filters by that name and the provider.
   An admin chooses the tier in a select, which waits until the stored settings are read; the choice is saved at once (`assignments`) and the page reads the stored settings and the answer again.
+  The select offers the plans of the subscription's provider only (`offered_tiers`); an older hub names none and counts subscriptions of the first provider only, so its six plans are offered.
   The client suggests no tier: the plan of a subscription is sealed in its record, and the client does not read it for this page.
   A member is told that only an admin sees the single subscriptions.
 - **Overlap with the cost monitoring.**

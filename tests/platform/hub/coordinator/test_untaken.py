@@ -370,6 +370,75 @@ def test_a_resume_under_way_keeps_the_time_of_the_session(ops: Ops) -> None:
     assert [row[1] for row in _main_sessions(ops, task)] == ["stopped", "requested"]
 
 
+def test_an_outage_shorter_than_the_bound_never_restarts_the_time(ops: Ops) -> None:
+    """A pass runs every minute; the device is lost 10 seconds after one and back 14:55 minutes later, again and again,
+    so the first pass that sees it online runs 15:50 after its last contact. Red on the old state: that pass started the
+    time again, each time, and the session was never replaced."""
+    task, session, now = _ordered(ops)
+    start, cycle = now + ABLE, 16
+    _able(ops, now)
+    bound = int((outdated.GRACE + DELIVERY_BOUND) / timedelta(minutes=1))
+    for minute in range(1, bound + 3):
+        at, first = start + timedelta(minutes=minute), start + timedelta(minutes=minute // cycle * cycle)
+        if minute % cycle == 0:
+            _connected(ops, at - timedelta(seconds=55))
+            _online(ops, at)
+        else:
+            _online(ops, at)
+            ops.desk.execute(
+                "UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s",
+                *(first + timedelta(seconds=10), str(ops.device.id)),
+            )
+        _sweep(ops, at)
+        if minute < bound:
+            assert _main_sessions(ops, task) == [(session, "idle", None)], minute
+    assert [row[1] for row in _main_sessions(ops, task)] == ["stopped", "requested"]
+
+
+def test_a_long_resume_never_restarts_the_time(ops: Ops) -> None:
+    """The device stays online and each resume takes 16 minutes and fails; one pass meets the session at rest between
+    two of them. Red on the old state: the contact stood still during a resume, so the pass started the time again."""
+    task, session, now = _ordered(ops)
+    _able(ops, now)
+    at = now + ABLE
+    for _resume in range(3):
+        _ended(ops, session, "resuming", at + timedelta(seconds=30))
+        for minute in range(1, 17):
+            _online(ops, at + timedelta(minutes=minute))
+            _sweep(ops, at + timedelta(minutes=minute))
+            assert _main_sessions(ops, task) == [(session, "resuming", None)]
+        _ended(ops, session, "suspended", at + timedelta(minutes=16, seconds=30))
+        at += timedelta(minutes=17)
+        _online(ops, at)
+        _sweep(ops, at)
+        if len(_main_sessions(ops, task)) > 1:
+            break
+    assert [row[1] for row in _main_sessions(ops, task)] == ["stopped", "requested"]
+
+
+def test_a_gap_no_pass_saw_during_a_resume_starts_the_time_again(ops: Ops) -> None:
+    """No pass runs for 30 minutes of a resume: the time starts again with the first pass after them, still during the
+    resume. Red on the old state: it started only with the first pass at rest, so the session stayed longer."""
+    task, session, now = _ordered(ops)
+    _able(ops, now)
+    start = now + ABLE
+    _ended(ops, session, "resuming", start + timedelta(seconds=30))
+    for minute, state, sessions in (
+        (1, "resuming", 1),
+        (31, "resuming", 1),
+        (36, "resuming", 1),
+        (40, "suspended", 1),  # 40 minutes after the first pass, 9 after the gap
+        (47, "suspended", 2),
+    ):
+        at = start + timedelta(minutes=minute)
+        if minute == 40:
+            _ended(ops, session, "suspended", at)
+        _online(ops, at)
+        _sweep(ops, at)
+        found = _main_sessions(ops, task)
+        assert (len(found), found[0][1]) == (sessions, state if sessions == 1 else "stopped"), minute
+
+
 def test_a_resume_that_fails_does_not_restart_the_hour(ops: Ops) -> None:
     task, session, now = _ordered(ops)
     for minute in (20, 50):
