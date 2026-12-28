@@ -701,6 +701,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/subscriptions/ProviderList.tsx',
     // `loginPath` as well; the card links only the subscription of the own sessions, whose place is "Model access"
     'src/ui/subscriptions/SubscriptionCard.tsx',
+    // `loginPath` too: the rows of this list while an older hub's figures are not there
+    'src/ui/subscriptions/UnfiguredList.tsx',
   ],
   '/subscriptions/usage': [
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
@@ -720,6 +722,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     // "Add subscription" of the list
     'src/ui/screens/subscriptions/parts.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
+    // "Manage" of a row without figures (an older hub's)
+    'src/ui/subscriptions/UnfiguredList.tsx',
     // the way back of its full list
     'src/ui/subscriptions/SubscriptionManager.tsx',
   ],
@@ -728,6 +732,7 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/task-tabs/chat/ModelAccessCard.tsx',
     'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
+    'src/ui/subscriptions/UnfiguredList.tsx',
     // the subscription of the own sessions of either provider on "Manage subscriptions"
     'src/ui/subscriptions/SubscriptionCard.tsx',
     // the way back of the full list of the organizations' KAS logins
