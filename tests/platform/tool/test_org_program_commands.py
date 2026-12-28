@@ -328,7 +328,7 @@ def _unreadable(routes: Routes) -> tuple[str, Json]:
     record = _program(routes.account, author="bob")
     rid = str(record["header"]["id"])
     routes.hub.program[rid] = record
-    return rid, {"id": rid, "unverifiable": "author_not_writer"}
+    return rid, {"id": rid, "provider": "openai", "unverifiable": "author_not_writer"}
 
 
 def test_a_move_names_the_records_it_was_not_compared_with(routes: Routes) -> None:

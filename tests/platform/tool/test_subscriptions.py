@@ -346,10 +346,15 @@ def test_the_address_write_names_the_version_of_the_opened_header_never_the_newe
         lambda _account, _opener, _record, email, orgs: ([_written(org, email) for org in orgs], {}),
     )
     found = subaddresses.store(opened_account, type("Args", (), {"org": None})(), None)
-    assert found["written"] == [{"id": newer, "orgs": [ORG]}, {"id": first, "orgs": [ORG]}]
+    assert found["written"] == [{"id": rid, "provider": "claude", "orgs": [ORG]} for rid in (newer, first)]
     # the record that does not verify is never written
     assert found["skipped"] == [
-        {"id": stranger, "reason": "unreadable", "next": subaddresses.STEPS["unreadable"]},
+        {
+            "id": stranger,
+            "provider": "claude",
+            "reason": "unreadable",
+            "next": subaddresses.STEPS["unreadable"],
+        },
     ]
     assert puts == [
         (newer, {"version": 3, "sig": newer_record["sig"], "addresses": [_written(ORG, "team@example.com")]}),

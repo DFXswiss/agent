@@ -5701,8 +5701,9 @@
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
         },
         "provider": {
-          "$ref": "#/$defs/provider_family",
-          "description": "ADR-1882 (amendment of 2026-12-27): the provider of the subscription, in GET /v1/orgs/{org}/quotas only (an account of the summary names its own beside its entry); absent from an older hub"
+          "type": "string",
+          "const": "claude",
+          "description": "ADR-1882 (amendment of 2026-12-27): the provider family (provider_family) of the subscription, always this one since every token file of a platform device is the first program's; in GET /v1/orgs/{org}/quotas only (an account of the summary names its own beside its entry); absent from an older hub"
         },
         "state": {
           "type": "string",

@@ -49,7 +49,7 @@ sections 4.8 and 6.1), and the subscriptions of other owners that the caller's s
   access kind (`agent_hub.agents.defaults`) and the explanation of a decision (`agent_hub.models.explain`) ask it.
   `admin_orgs_by_device` is the reading with a device for many devices at once, in one statement
   (`ADMIN_ORGS_BY_DEVICE`, the same `ON_DEVICE`): the placement of a new session asks it for every candidate device
-  (`agent_hub.scheduler.reach.admin_subscriptions`), with the volume bound counted once over the union of the devices'
+  (`agent_hub.scheduler.reach.subscriptions`), with the volume bound counted once over the union of the devices'
   sets (`withheld_sets`), so it prefers a device on which the decision finds an access by the same rule (#2397).
   `admin_orgs_of` reads the same as the reading without a device for several private organizations at once (the figure
   of `agent_hub.subscriptions.summary`, the job `urgency.sweep`, the occasions). The list
@@ -890,7 +890,7 @@ def admin_orgs_by_device(
     connection: Connection, org: UUID | str, owner: UUID | str, devices: Sequence[UUID | str], *, on: bool
 ) -> dict[str, tuple[str, ...]]:
     """`admin_orgs` with `device` for every device of `devices` at once (the placement of a new session,
-    `agent_hub.scheduler.reach.admin_subscriptions`): by device, the organizations the decision of a session of `org`
+    `agent_hub.scheduler.reach.subscriptions`): by device, the organizations the decision of a session of `org`
     of `owner` on that device would find (`ADMIN_ORGS_BY_DEVICE`, the one rule with `ON_DEVICE`, one statement); a
     device that serves none is left out. The volume bound is counted once, over the union of the devices' sets
     (`withheld_sets` with that one set, only when the rule names an organization on some device, never noted): the
