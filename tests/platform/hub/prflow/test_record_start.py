@@ -650,6 +650,7 @@ def test_starts_the_rate_limit_keeps_refusing_end_after_a_bounded_number(
     owner: psycopg.Connection[Any],
     hub_pool: Pool,
     monkeypatch: pytest.MonkeyPatch,
+    *,
     repo: str,
     recovered: int,
 ) -> None:

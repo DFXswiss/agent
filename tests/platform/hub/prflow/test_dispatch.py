@@ -388,7 +388,7 @@ QUOTA = DfxAppError("rate_limited", 403)
     ],
 )
 def test_the_kept_outcome_tells_the_rate_limit_from_a_missing_permission(
-    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, first: Any, second: Any, outcome: str
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, *, first: Any, second: Any, outcome: str
 ) -> None:
     key = _start(owner, _seed(owner), clock())
     provider = Provider({_path(REPO, "pr-check.yml"): first, _path(REPO, "static.yml"): second})
