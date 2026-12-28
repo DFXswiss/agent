@@ -672,6 +672,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     per model the hub's result for a picker (KONZEPT E-58, the clients compute none of it): `state` `available` when an access offers it now, else `quota_used_up` with `until` the earliest known release among the used-up accesses, else `dfx_setting` when only a DFX access the fallback settings bar would offer it, else `not_preferred` when only an access outside the preference would offer it,
     else `no_access` when an access the catalog allows for it is missing, else `not_offered`, and `selectable` for `available` and `quota_used_up`; `withheld` the models the provider does not offer at all.
     For the owner of an admin's private organization, while the switch `admin_private_accesses` is on, the organization's pool also holds the subscriptions and the operator's pool of the organizations its owner is an active admin of that a device of the private organization can serve, as the decision places its sessions (ADR-1907).
+    The pool counts only subscriptions the hub's verdict verifies, for both agent programs (ADR-641 §4).
     Built from the catalog and the readings of `GET /v1/orgs/{org}/quotas`; read log `read.org.models`
 - Endpoint: `GET /v1/platform/log`
   - Right: user
@@ -1835,6 +1836,7 @@ platform device), for the second the organization's records of the pinned kind w
 (`shared.org_held`), the primary one on every device and a further one only on a device whose runner
 opens further records (`model.program_records`, ADR-1882).
 The order in which the access decision walks the records plays no part.
+While the owner has an own access of the walk - an own subscription that may serve, for `auto` also the own API key - the organizations' records count only where the session may cross (the setting `fallback_own_to_dfx` or the task's consent), as in the access decision (ADR-818 section 2).
 For a session of an admin's private organization (ADR-1907 section 2, #2397, `reach.subscriptions` with `private`), while the
 switch `admin_private_accesses` of the configuration the hub bound is on (`agent_hub.scheduler.settings.access`, as the
 access decision reads it) and the workgroup's organization is private, the placement judges each candidate by device, by the one rule of the access decision: `shared.admin_orgs_by_device`
@@ -1853,6 +1855,8 @@ candidate, with the volume bound over that union: when each device's set is unde
 union is over it, the placement falls back to the private organization's own releases (fail closed, the former
 placement).
 When the rule serves no organization on any candidate, the session is judged as one of any organization.
+The main session of a hosted orchestrator (ADR-320) is judged on each candidate by the organization whose subscriptions serve it there, for either program and as its access decision takes them (`access.orchestrator_orgs`, `access.pool_org`): the first by ID, of those its owner is a user of and the device acts in, that has a subscription the hub verifies and the device may open.
+The owner's own accesses count only on a device where no such organization serves; there the session is judged as every other one.
 Only while the switch is off is the organization read alone (`load.ORG_OF`); while it is on, a session with an
 owner and two or more candidates whose walk reaches a subscription reads its workgroup's organization with whether it
 is private (`load.PRIVATE_ORG_OF`) instead - for a new task's and a follow-up's main session in the scheduler's worker
