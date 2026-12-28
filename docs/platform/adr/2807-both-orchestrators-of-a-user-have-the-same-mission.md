@@ -68,7 +68,8 @@ With write rights such a text could do harm, so the bound does not rest on the m
 - **What remains.**
   A deceived orchestrator of an organization's admin could repeat a release or a deployment of a repository the hub does not coordinate, through `workflow-run rerun` ([ADR-3800](3800-re-run-of-workflow-runs-in-every-repository.md)), and no person confirms it first.
   The run may put an older state into production again.
-  What limits it: it repeats only a run GitHub already holds, at that run's commit and with its inputs, never new code; GitHub's rights and environment protection judge it, and the audit names the user and the agent.
+  What limits it: it repeats only a run GitHub already holds, at that run's commit and with its inputs; GitHub's rights and environment protection judge it, and the audit names the user and the agent.
+  The repository's own commit stays the same, but a workflow or action the run references by a movable ref (a branch or a tag) may have changed since.
   A deceived orchestrator could write a wrong or unwanted comment or issue, also one that carries text it read elsewhere into a public repository, or give a task a wrong prompt.
   The rules forbid carrying private content into another repository, no check can prove it, and the audit names each write.
   It could also carry private text out in the address of a page it opens in the platform browser (`browser.open`, `browser_navigate`, `browser_tabs`: any http or https address of at most 4,096 characters) or in the words of a web search (`WebSearch`, where the session's model access offers it).

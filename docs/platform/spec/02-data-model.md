@@ -1876,7 +1876,8 @@ The backup exports none of them: a restored hub projects its audit again.
     An open start reads `not_open` once its pull request closed, `not_the_head` once its head was pushed over (both from `core_pull`) and `expired` after one hour; the job `cistart.ended` stores that state as its end, every minute for at most 100 starts.
     Ended, never deleted (rule E-66), every update kept in `row_history`
 - Table: `workflow_run_request`
-  - Columns: `id` PK, `org_id`, `repo` text (`owner/name` in lower case, a repository the hub keeps, listed and coordinated, or with `outside` any other the organization's installation reaches), `action` (`start`, `rerun`), `workflow` text NULL (the file name below `.github/workflows/`), `branch` text NULL, `number` integer NULL (the open pull request whose head branch it is), `head_sha` text NULL, `heavy` boolean,
+  - Columns: `id` PK, `org_id`, `repo` text (`owner/name` in lower case, a repository the hub keeps, listed and coordinated, or with `outside` any other the organization's installation reaches), `action` (`start`, `rerun`),
+    `workflow` text NULL (the file name below `.github/workflows/`), `branch` text NULL, `number` integer NULL (the open pull request whose head branch it is), `head_sha` text NULL, `heavy` boolean,
     `outside` boolean (a `rerun` in a repository the hub does not coordinate, ADR-3800; only then `workflow`, `branch`, `head_sha` and `run_attempt` may be NULL, where the mirror held none),
     `run_id` bigint NULL, `run_attempt` integer NULL and `failed_only` boolean NULL (all three exactly for a `rerun`), `made_run_id` bigint NULL (the run GitHub's answer to a `start` named),
     `actor_id`, `agent_id` uuid NULL (the user's agent that asked), `lead_agent` uuid NULL and `lead_name` text NULL (the orchestrator that asked, as `orchestrator_lead` names a holder), `idempotency_key` text (UNIQUE with `org_id` and `actor_id`),

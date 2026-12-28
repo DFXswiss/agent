@@ -60,7 +60,7 @@ The device decides nothing here ([E-76](../KONZEPT.md#e-76)).
 | Event, branch, or whether it is a tag, not known; workflow file not known, but for a push run | refused `unknown` |
 | Branch `main`, `master`, `staging`, or one whose name holds a word of the hard deny | refused `release_branch` |
 | Every event but `push`, and a workflow file whose name the hard deny holds | refused `release_workflow` |
-| Repository the hub coordinates | refused `coordinated` |
+| Listed, coordinated repository of the task's organization | refused `coordinated` |
 | Every other run of the repository itself | passes, and GitHub judges it |
 
 A release to production stays with a person, and in a coordinated repository the hub gives the one heavy slot of each branch and the order of the runs.
@@ -73,6 +73,9 @@ A name is all the hub sees: a release whose workflow file and branch are both na
 
 GitHub names a tag as the `head_branch` of a tag's run, so the device asks for the refs of that name, only for a run that could be a tag's.
 A deleted branch is `unknown`, because nothing tells it from a deleted tag.
+
+The hub checks only the list of the task's own organization.
+A repository another organization has listed is therefore judged as outside the list for a task whose GitHub account may write to it: `coordinated` does not refuse its run, while every other row of the table holds.
 
 ### 4. Older versions
 
