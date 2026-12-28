@@ -5,6 +5,8 @@ the volume of the core pull requests' own timing test (`tests/platform/hub/pulls
 repositories with 1,000 open pull requests each, 500,000 changes, about 303,000 task links of 2,000 tasks), with kept
 facts for every pull request, a quarter of them finished by the reader's rows (12,500, far more than are ever open), and
 an involvement and a link for every task link.
+First the links' tables have no statistics (`without_statistics`): `_LINKS_OF` alone, its first cold call included,
+and its plan, a probe by key into each table.
 
 Each of `CALLS` calls - every finished pull request, the pull requests of one build, every finished pull request while
 the hub leaves the links of 1,000 of them alone (`left_alone`) and while every link of one holds a handed attempt whose
@@ -54,6 +56,9 @@ INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)
 SELECT wg_id, epoch, tag, task_id, {V7}, created_at FROM hub.pr_involvement WHERE wg_id = %(wg)s
 ON CONFLICT DO NOTHING
 """
+LINK_TABLES = ("hub.pr_involvement", "hub.pr_link", "hub.auto_merge_state")
+"""The tables `_LINKS_OF` reads by the key of a task link, left without statistics for its first calls
+(`without_statistics`)."""
 SEEDED = (*SEEDED_PULLS, "hub.core_pull_facts", "hub.pr_involvement", "hub.pr_link")
 """The tables the seed fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 
@@ -128,6 +133,80 @@ def left_alone(
     finally:
         owner.execute("DELETE FROM hub.auto_merge_state WHERE wg_id = %s", (str(scene_.wg),))
         quiet(database, "hub.auto_merge_state")
+
+
+def links_of_values(owner: psycopg.Connection[Any], now: datetime) -> dict[str, Any]:
+    """The parameters of `_LINKS_OF` as the sweep names them: the pull requests of `_FINISHED_PULLS`, none left
+    alone."""
+    pulled = owner.execute(hubdecide._FINISHED_PULLS.replace("{pulls}", ""), values_of(now)).fetchall()
+    assert len(pulled) == hubdecide.SCAN_LIMIT
+    return {
+        "repos": [row[0] for row in pulled],
+        "numbers": [row[1] for row in pulled],
+        "builts": [row[2] for row in pulled],
+        "left_wgs": [],
+        "left_epochs": [],
+        "left_tags": [],
+        "left_builts": [],
+        "limit": hubdecide.SCAN_LIMIT,
+    }
+
+
+def seeded(owner: psycopg.Connection[Any], database: HubDatabase, values: dict[str, Any]) -> None:
+    """The seed, every table quieted but those of the links (`LINK_TABLES`), which no autovacuum analyzes."""
+    with database.admin() as admin:
+        for table in LINK_TABLES:
+            admin.execute(f"ALTER TABLE {table} SET (autovacuum_enabled = false)")
+    for statement in (*SEED.split(";"), *FINISHED.split(";")):
+        if statement.strip():
+            owner.execute(statement, values if "%(" in statement else None)
+    quiet(database, *(table for table in SEEDED if table not in LINK_TABLES))
+
+
+def without_statistics(
+    owner: psycopg.Connection[Any],
+    hub: Any,
+    now: datetime,
+    *,
+    database: HubDatabase,
+    measured: dict[str, list[float]],
+) -> None:
+    """`_LINKS_OF` while the tables of the links have never been analyzed (a new table, a restore, an autovacuum that
+    has not come yet), the first cold call of the statement included: the planner then guesses a row or a few of each,
+    and as one join it crossed every link of the task with every named pull request before it compared the task link,
+    217 ms for 2,500 links (`test_hubdecide.py`, #4109). Each table is read by a probe by its key in that order (the
+    task links of a pull request, then `pr_involvement_pkey`, then `pr_link_pkey` and `auto_merge_state_pkey`), never
+    by the partial index of the open links, which would read every open link of the workgroup for each."""
+    names = [table.removeprefix("hub.") for table in LINK_TABLES]
+    unanalyzed = owner.execute(
+        "SELECT count(*) FROM pg_stat_user_tables WHERE schemaname = 'hub' AND relname = ANY(%s)"
+        " AND last_analyze IS NULL AND last_autoanalyze IS NULL",
+        (names,),
+    ).fetchone()
+    assert unanalyzed == (len(LINK_TABLES),)
+    of = links_of_values(owner, now)
+    with hub.pool.connection() as connection:
+        connection.execute("DISCARD PLANS")
+        started = time.perf_counter()
+        rows = connection.execute(hubdecide._LINKS_OF, of).fetchall()
+        cold = time.perf_counter() - started
+        assert len(rows) == hubdecide.SCAN_LIMIT
+        print("ms the first cold call of the links of 40 pull requests without statistics", round(cold * 1000, 1))
+        measured["the links of 40 pull requests without statistics, the first cold call included"] = [
+            cold,
+            *timed(lambda: connection.execute(hubdecide._LINKS_OF, of).fetchall()),
+        ]
+        found = hubdecide._candidates(connection, now, None)
+        assert len(found) == hubdecide.DECIDE_PER_PASS
+    plan = "\n".join(row[0] for row in owner.execute("EXPLAIN " + hubdecide._LINKS_OF, of).fetchall())
+    for index in ("core_pull_task_pull", "pr_involvement_pkey", "pr_link_pkey", "auto_merge_state_pkey"):
+        assert f" {index} " in plan, plan
+    assert "pr_link_open" not in plan, plan
+    assert "Seq Scan" not in plan, plan
+    with database.admin() as admin:
+        for table in LINK_TABLES:
+            admin.execute(f"ALTER TABLE {table} RESET (autovacuum_enabled)")
+    quiet(database, *LINK_TABLES)
 
 
 def timed(call: Any) -> list[float]:
@@ -293,13 +372,12 @@ def test_the_statement_of_the_hubs_decision_stays_below_100_ms(
 ) -> None:
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
     values = {"org": str(scene_.org), "wg": str(scene_.wg), "user": scene_.reader.id, "now": hub.clock()}
-    for statement in (*SEED.split(";"), *FINISHED.split(";")):
-        if statement.strip():
-            owner.execute(statement, values if "%(" in statement else None)
-    quiet(migrated_db, *SEEDED)
+    seeded(owner, migrated_db, values)
     now = hub.clock()
     # the hub merges only an admin's pull request: the seed's tasks belong to one person
     role(owner, scene_, "admin")
+    measured: dict[str, list[float]] = {}
+    without_statistics(owner, hub, now, database=migrated_db, measured=measured)
     pulls = [
         (repo, number)
         for repo, number in owner.execute(
@@ -307,7 +385,6 @@ def test_the_statement_of_the_hubs_decision_stays_below_100_ms(
             (str(scene_.org),),
         ).fetchall()
     ]
-    measured: dict[str, list[float]] = {}
     with hub.pool.connection() as connection:
         found = hubdecide._candidates(connection, now, None)
         assert len(found) == hubdecide.DECIDE_PER_PASS  # the seed's links are found: the statement does its work

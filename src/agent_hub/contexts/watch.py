@@ -297,9 +297,6 @@ DeviceReason = Literal[
     "keeper",
 ]
 DEVICE_REASONS: tuple[str, ...] = get_args(DeviceReason)
-UNOPENED = "unopened"
-"""The device reason of a link the device cannot open (`DEVICE_REASONS`): it hands no `tell` of its report's answer to
-the session, so the report keeps the auto-merge notice the hub keeps (`automerge.Report.unopened`)."""
 """Why the device's report did not read the link (`checking`: `pending` GitHub or the merge has not settled it,
 `unopened` the device cannot open the link or holds no record of its session, `owner_gone`/`no_owner` nobody's
 records act, `identity`/`not_connected` no GitHub identity of the task, `repo_not_allowed` outside the workgroup's
@@ -307,6 +304,9 @@ repositories, `quota` the account's quota is kept for persons, `github` GitHub r
 failure) or did not tell its conflict (`conflict`: `handed` handed and not taken yet, `waiting` a person's prompt, a
 pause or the session's lock comes first, `in_turn` the session in its turn took the same files on the same head,
 `keeper` left to the branch keeper's round). Stored with the link's state (`pr_link_watch.reason`)."""
+UNOPENED = "unopened"
+"""The device reason of a link the device cannot open (`DEVICE_REASONS`): it hands no `tell` of its report's answer to
+the session, so the report keeps the auto-merge notice the hub keeps (`automerge.Report.unopened`)."""
 TEXT_CODES = (
     "details_unclosed",
     "summary_missing",

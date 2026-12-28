@@ -229,10 +229,11 @@ _LINKS_OF = (
     " FROM unnest(%(repos)s::uuid[], %(numbers)s::int[], %(builts)s::timestamptz[]) d(repo, number, built)"
     " CROSS JOIN LATERAL (SELECT ct.id FROM hub.core_pull_task ct WHERE ct.repo_id = d.repo AND ct.number = d.number"
     f" ORDER BY ct.at DESC LIMIT {ROWS_PER_PULL}) ct"
-    " JOIN hub.pr_involvement i ON i.id = ct.id"
-    " JOIN hub.pr_link l ON l.wg_id = i.wg_id AND l.epoch = i.epoch AND l.tag = i.tag"
+    " CROSS JOIN LATERAL (SELECT i.wg_id, i.epoch, i.tag FROM hub.pr_involvement i WHERE i.id = ct.id OFFSET 0) i"
+    " CROSS JOIN LATERAL (SELECT l.outcome, s.wg_id, s.state, s.attempt, s.handed FROM hub.pr_link l"
     " LEFT JOIN hub.auto_merge_state s ON s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag"
-    f" WHERE l.outcome IS NULL AND (s.state IS NULL OR s.state = 'waiting' OR {_ENDED_ATTEMPT})"
+    " WHERE l.wg_id = i.wg_id AND l.epoch = i.epoch AND l.tag = i.tag OFFSET 0) s"
+    f" WHERE s.outcome IS NULL AND (s.state IS NULL OR s.state = 'waiting' OR {_ENDED_ATTEMPT})"
     " AND NOT EXISTS (SELECT 1 FROM unnest(%(left_wgs)s::uuid[], %(left_epochs)s::int[], %(left_tags)s::text[],"
     " %(left_builts)s::timestamptz[]) t(wg, epoch, tag, built)"
     " WHERE t.wg = i.wg_id AND t.epoch = i.epoch AND t.tag = i.tag AND t.built = d.built)"
@@ -245,7 +246,13 @@ task links each: at most three times `SCAN_LIMIT` times `ROWS_PER_PULL` index ro
 requests or of a pull request's task links (a statement of its own, so each stays within 100 ms). A pull request two of
 those statements name is read twice; the grouping by link names each link once, with its newest build and that build's
 pull request. A link the hub leaves alone on the same build (`TRIED`, the `left_*` arrays) is left out before the
-limit, so it takes no place of another."""
+limit, so it takes no place of another.
+Each table is read by its key, one probe per row before it, whatever the statistics say: the task links of a pull
+request (`core_pull_task_pull`), their involvement (`pr_involvement_pkey`), then the link and its state (`pr_link_pkey`,
+`auto_merge_state_pkey`), each a lateral read the planner neither joins the other way round nor gives a condition of the
+outer query (`OFFSET 0`). As one join, on tables without statistics, it crossed every link of the task with every named
+pull request before it compared the task link (217 ms for 2,500 links, #4109), and with `outcome IS NULL` inside it read
+the link by the partial index `pr_link_open`, every open link of the workgroup for each."""
 _PULLS = " AND (p.repo_id, p.number) IN (SELECT * FROM unnest(%(repos)s::uuid[], %(numbers)s::int[]) u(repo, number))"
 """Only the pull requests a facts build found finished (`decide_finished` with `pulls`)."""
 _KEY_SHARE = "SELECT 1 FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE NOWAIT"
