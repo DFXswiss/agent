@@ -24,8 +24,9 @@ record that is due - every `openai_subscription` record of an owner is measured 
   device has not read yet - a new record, a new login, a renewal - at once; after `429` not before `max(Retry-After,
   300 s)`, also for a new version; after a refusal of the login (`refused`) the record version is not read again for
   `UNAVAILABLE_S`. When the first reading of a version fails for a passing reason (a transport error, another status,
-  an invalid document or one without windows) it is tried again after `further.EARLY_RETRY_S`; a record that does not
-  open yet (its key is not synced) is tried again at the next tick;
+  an invalid document or one without windows) it is tried again after `renewal.EARLY_RETRY_S`, once until a reading
+  settles, then with every round; a record that does not open yet (its key is not synced) is tried again at the next
+  tick;
 - **how**: `GET` with the header set the pinned program's own client sends (tag `rust-v0.166.0`,
   `codex-rs/backend-client/src/client.rs` lines 257 and 294-313): its `User-Agent` (`user_agent`, the form of
   `codex-rs/login/src/auth/default_client.rs` lines 152-178 for the pinned version `config.PROGRAM_VERSION`, with the
@@ -71,10 +72,10 @@ from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.model import provision
 from agent_runner.orgs.db import session as store_session
 from agent_runner.quota import program_account
-from agent_runner.quota.further import EARLY_RETRY_S, owners
+from agent_runner.quota.further import owners
 from agent_runner.quota.parsers import UsageInvalid, program_windows
 from agent_runner.quota.reader import ClientFactory, backoff, default_client
-from agent_runner.quota.renewal import Outcome
+from agent_runner.quota.renewal import EARLY_RETRY_S, Outcome
 from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S, OwnerState
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.runtime import runtime
@@ -226,6 +227,9 @@ class Login:
         return {"User-Agent": user_agent(), "Authorization": f"Bearer {self.token}", ACCOUNT_HEADER: self.account}
 
 
+SPENT = len(EARLY_RETRY_S) + 1
+
+
 @dataclass
 class RecordState(OwnerState):
     """The schedule of one record (module docstring, "when")."""
@@ -234,7 +238,8 @@ class RecordState(OwnerState):
     read: int | None = None
     """The version of the last read whose record opened; another version is read at once."""
     failures: int | None = None
-    """The passing failures of the first reading of the version so far, None once it settled."""
+    """The passing failures of the first reading of the version so far, None once it settled, `SPENT` once its early
+    tries are used up (no new ones until a reading settles)."""
     unopened: int | None = None
     """The version that did not open in the last read (logged once per version), None when it opened."""
     ref: str | None = None
@@ -364,11 +369,11 @@ class ProgramQuotaPoller:
     def _again(self, item: Subscription, state: RecordState, now: float) -> None:
         """After a passing failure: the first reading of a version is tried again after `EARLY_RETRY_S`, bounded; any
         other reading waits for its round (`POLL_S`; `further.FurtherPoller.again`)."""
-        if state.failures is None:
+        if state.failures is None or state.failures >= SPENT:
             return
         if state.failures >= len(EARLY_RETRY_S):
             self.line(f"program_early_read_failed owner={item.owner} tries={state.failures + 1} id={item.id}")
-            state.failures = None
+            state.failures = SPENT
             return
         after = EARLY_RETRY_S[state.failures]
         state.failures += 1
@@ -438,7 +443,7 @@ class ProgramQuotaPoller:
             return
         if outcome is Outcome.WAITS:
             self.line(f"program_renewal_waits owner={item.owner} id={item.id}")
-            state.failures = state.failures or 0
+            state.failures = state.failures or 0  # a new early sequence only when the last reading settled
             self._again(item, state, now)
             return
         state.unavailable_version = item.version
