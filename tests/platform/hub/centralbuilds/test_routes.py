@@ -22,9 +22,7 @@ from .test_store import CHANNEL, HEAD, RULE_ID, SESSION_ID, _fixed_task, item
 
 STEPS, REPORTS = "/v1/device/central-builds/steps", "/v1/device/central-builds/reports"
 STATE = "/v1/device/state"
-builds_off = pytest.mark.parametrize(
-    "switches", [feature_switches.without(CENTRAL_BUILDS)], ids=["central-builds-off"]
-)
+builds_off = pytest.mark.parametrize("switches", [feature_switches.without(CENTRAL_BUILDS)], ids=["central-builds-off"])
 """A test hub with every feature on but `central_builds`."""
 
 
@@ -176,7 +174,8 @@ def test_the_job_does_nothing_while_the_switch_is_off(
     desk: Desk, executor: Actor, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Off: a pass reads no rule and no head, writes no row and tells nobody, also with a build it would end on."""
-    app, told = App(), []
+    app = App()
+    told: list[UUID] = []
     monkeypatch.setitem(jobs._state, "heads", jobs.Heads(app))  # type: ignore[arg-type]
     monkeypatch.setattr(jobs, "hint", lambda device, kind: told.append(device))
     monkeypatch.setattr(store, "to_read", _unread)
@@ -198,9 +197,7 @@ def test_the_job_does_nothing_while_the_switch_is_off(
 @pytest.mark.parametrize(
     ("switches", "units"), [(None, 1), (feature_switches.without(CENTRAL_BUILDS), 0)], ids=["on", "off"]
 )
-def test_a_build_counts_on_its_device_only_while_the_hub_orders_builds(
-    desk: Desk, executor: Actor, units: int
-) -> None:
+def test_a_build_counts_on_its_device_only_while_the_hub_orders_builds(desk: Desk, executor: Actor, units: int) -> None:
     """The occupancy of the placements (`occupancy.bind`, bound by the app): on, the build is a work unit of its
     device; off it runs nowhere, so it takes no room."""
     runner: Actor = desk.fleet.platform_device()[0]

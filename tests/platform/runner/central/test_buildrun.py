@@ -1,4 +1,5 @@
-"""The central executor's pass of the image builds (ADR-538 section 4c; `agent_runner.central.buildrun`): the feature, the GitHub reads with the narrowed installation token, the registry of a rule and the reports."""
+"""The central executor's pass of the image builds (ADR-538 section 4c; `agent_runner.central.buildrun`): the feature,
+the GitHub reads with the narrowed installation token, the registry of a rule and the reports."""
 
 from __future__ import annotations
 
