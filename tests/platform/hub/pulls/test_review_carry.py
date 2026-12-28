@@ -140,6 +140,7 @@ class App:
         self.answers[f"contents/{path}@{ref}"] = {
             "encoding": "base64",
             "content": base64.encodebytes(text.encode()).decode(),
+            "size": len(text.encode()),
         }
 
 
@@ -603,6 +604,28 @@ def test_a_text_counts_only_as_the_blob_the_commit_names(app: App, ref: str) -> 
         app.asked.clear()
         assert judge(app) == Judged(reason="unreadable")
         assert f"git/blobs/{'8' * 40}" not in app.asked
+
+
+@pytest.mark.parametrize("large", [False, True], ids=["in the answer", "in its blob"])
+def test_a_text_counts_only_whole_and_as_utf_8(app: App, large: bool) -> None:
+    """The new head holds the automatic merge and a line by hand after it: a text cut before that line would prove the
+    review, though every blob is the one the commit names."""
+    app.compared(OTHER, OLD_BASE, file(TEXT))
+    app.compared(HEAD, MAIN, file(TEXT, "@@ -1 +1 @@\n-x\n+y"))
+    texts(app, CODE, OWN, CODE.replace("four", "four base"), MERGED + "by hand\n")
+    address = f"contents/{TEXT}@{HEAD}"
+    whole = app.answers[address] | {"sha": "3" * 40}  # the blob `texts` gives it there
+    if large:
+        app.answers[address] = whole | {"encoding": "none", "content": ""}
+        address = f"git/blobs/{whole['sha']}"
+        app.answers[address] = whole
+    assert judge(app).reason == "own_change"
+    data = base64.b64decode(whole["content"])
+    for wrong in (MERGED.encode(), b"", b"\xff" + data[1:]):  # cut, empty, no UTF-8 of the right size
+        app.answers[address] = whole | {"content": base64.b64encode(wrong).decode()}
+        assert judge(app) == Judged(reason="unreadable")
+    app.answers[address] = whole | {"content": "*" + whole["content"]}  # no base64
+    assert judge(app) == Judged(reason="unreadable")
 
 
 def test_a_place_counts_only_as_the_blob_the_merge_base_names(app: App) -> None:

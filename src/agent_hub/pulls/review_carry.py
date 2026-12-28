@@ -65,7 +65,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import binascii
 import re
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
@@ -380,17 +379,13 @@ class Reads:
             raise Unproven(UNREADABLE)
         if found.get("encoding") == "none":  # over 1 MB: this answer names the blob only
             return await self._blob(entry[1], found.get("size"))
-        content = found.get("content")
-        if found.get("encoding") != "base64" or not isinstance(content, str):
+        if found.get("encoding") != "base64" or not isinstance(found.get("content"), str):
             raise Unproven(TOO_LARGE)
-        try:
-            return base64.b64decode(content).decode()
-        except (binascii.Error, UnicodeDecodeError):
-            raise Unproven(UNREADABLE) from None
+        return _whole(found.get("content"), found.get("size"))
 
     async def _blob(self, sha: str, size: object) -> str:
-        """The text of the blob of a file over 1 MB, of at most `MAX_TEXT_BYTES`: whole, of the size GitHub names for
-        the file, else it proves nothing. Nothing of the answer is kept."""
+        """The text of the blob of a file over 1 MB, of at most `MAX_TEXT_BYTES`, of the size GitHub names for the
+        file. Nothing of the answer is kept."""
         if type(size) is not int:
             raise Unproven(UNREADABLE)
         if size > MAX_TEXT_BYTES:
@@ -398,14 +393,21 @@ class Reads:
         found = (await self.app.rest(f"/repos/{self.item.repo}/git/blobs/{sha}", keep=False)).data
         if not isinstance(found, dict) or found.get("sha") != sha or found.get("encoding") != "base64":
             raise Unproven(UNREADABLE)
-        content = found.get("content")
-        try:
-            data = base64.b64decode("".join(content.split()), validate=True) if isinstance(content, str) else b""
-            if len(data) != size:  # cut
-                raise Unproven(UNREADABLE)
-            return data.decode()
-        except ValueError:  # no base64 or no UTF-8
-            raise Unproven(UNREADABLE) from None
+        return _whole(found.get("content"), size)
+
+
+def _whole(content: object, size: object) -> str:
+    """The text of a file GitHub answered in base64: whole, of the size it names for the file, else it proves
+    nothing."""
+    if not isinstance(content, str) or type(size) is not int:
+        raise Unproven(UNREADABLE)
+    try:
+        data = base64.b64decode("".join(content.split()), validate=True)
+        if len(data) != size:  # cut
+            raise Unproven(UNREADABLE)
+        return data.decode()
+    except ValueError:  # no base64 or no UTF-8
+        raise Unproven(UNREADABLE) from None
 
 
 def _absent(file: own_change.File, at: int) -> bool:
