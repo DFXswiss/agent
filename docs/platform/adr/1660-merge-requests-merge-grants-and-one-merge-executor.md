@@ -14,6 +14,7 @@ The hub orders no device to merge; an attempt goes only to this executor, and a 
 Where this decision says a link "keeps the device's way" or "the device gets the order", read since then: it waits with one of these reasons.
 Amended by [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) (2026-12-21, the owner's decision): a platform session asks for the merge of its own task's pull request through its operation `github.merge` (`requests.for_task`), as its task owner under that person's grant.
 The routes of section 2 stay refused to an agent acting as a session (`mode_needs_instruction`), as grants, managers and the freeze do.
+Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): a person may merge through their own GitHub account past these conditions ([amendment](#amendment-2026-12-28-a-persons-own-act-beside-the-merge-request)).
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -190,6 +191,7 @@ What existed before this decision:
 ## Consequences
 
 - A person merges only through the hub and only what an admin granted them, at the head they saw.
+  Since 2026-12-28 a person also merges through the platform with their own GitHub account what GitHub lets them merge (amendment of that day).
 - Releases (`staging`, `main`) have an explicit route with grants of their own; nothing automatic reaches them.
 - Losing rights, a revoked grant, a moved head, a new policy version or a freeze stops a queued merge before its write.
 - Until the shared provider is in place and the switches are on, nothing changes in production: auto-merge still runs through the device, and people with write on GitHub still merge what stays with a person.
@@ -271,3 +273,20 @@ A waiting request holds back no younger request of its base: the same pass takes
 It claims it at once, so that `revalidate` ends it, when the reader's row no longer holds its head, base or open state or its authority ends.
 After 30 minutes from its creation (`FACTS_WAIT_SECONDS`) it is refused `assessment_failed` with the blocker `facts_pending`.
 The reader builds the facts of a pull request a live request names first (ADR-695, addendum of 2026-12-15, amendment of 2026-12-22).
+
+## Amendment (2026-12-28): a person's own act beside the merge request
+
+[ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md) (rule [E-102](../KONZEPT.md#e-102)) amends sections 1, 2, 4, 5, 6 and 7 for one case: a person who merges in the browser through their own connected GitHub account.
+A merge request of the hub, whoever asked for it, keeps every condition of this decision.
+
+- Section 1: such an act needs no merge grant.
+  GitHub judges the right of the person's account at the write, and the page offers the act by the role GitHub gives that account.
+- Section 2: it is an act of the organization (`POST /v1/orgs/{org}/person-acts`) and needs no task that links the pull request.
+- Sections 4 and 5: this executor and its assessment do not judge it.
+  The person names every open condition of the platform instead, and the hub refuses a list that leaves one out.
+- Section 6: a freeze holds the hub's merges and those of agents; for the person's own act it is one of the named conditions.
+- Section 7: the hub's merge writer stays the one that merges for the hub.
+  The person's merge is written by the central executor of [ADR-538](538-a-runner-is-only-hardware.md) with the person's account, once and with the head pinned.
+- The act is audited as `pr.person_act`.
+- A release of DFXswiss/agent into `main` goes with its approval ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 16).
+  Its merge request names the act (`person_act`), this executor never claims it, and the job `personacts.settle` ends it by the hub's own facts.

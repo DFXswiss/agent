@@ -1,9 +1,10 @@
 # ADR-3726: What a person may do on GitHub works on the platform
 
-Status: Proposed (2026-12-28), on the owner's order of that day that the platform is never stricter than GitHub for merges and comparable actions (rule E-102 of the KONZEPT).
-It amends [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) sections 1 and 4 and [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) sections 5, 7, 8 and 12.
+Status: Accepted (2026-12-28), on the owner's order of that day that the platform is never stricter than GitHub for merges and comparable actions (rule [E-102](../KONZEPT.md#e-102)).
+It amends [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) sections 1, 2 and 4 to 7 and [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) sections 1, 4, 5, 7, 8 and 12, whose new section 16 describes the release.
+It also amends what [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1298](1298-no-ready-before-review-1-and-review-2.md) and the decisions that build on them say about a person; each names this ADR.
 
-- [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93)
+- [KONZEPT](../KONZEPT.md): [E-102](../KONZEPT.md#e-102), [E-62](../KONZEPT.md#e-62), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
 - Summary: beside every refusal of the platform a person sees the same act through their own GitHub account, names what they pass over, and GitHub alone decides whether that account may do it.
 
@@ -75,36 +76,49 @@ Read in the source at `d4304cc5`, before any change.
 ## Decision
 
 1. **One act through the person's own account.**
-   A person merges, marks ready, approves, closes, reopens or re-runs a check with a device request `github.person_act`, sealed to the central executor.
+   A person merges, marks ready, approves, closes or reopens a pull request, re-runs a run (`rerun`) or starts a workflow (`dispatch`) with a device request `github.person_act`, sealed to the central executor.
    Only the central executor carries it out, with the person's own connected GitHub account, never with the App and never on a runner device.
    GitHub judges that account's rights at the write, so nobody gains a right.
 2. **A lock becomes a warning for the person GitHub would let through.**
    The page shows each condition of the platform that does not hold, and beside it the act.
    It is offered by the right GitHub gives the person's account in that repository.
-   What GitHub itself requires is offered only with the right `admin`; without the needed right the lock stays a lock.
+   What GitHub itself requires (`blocked`, `behind`) is offered only with the right `admin`; without the needed right the lock stays a lock.
+   So do a merge conflict, a pull request in the wrong state and a head that moved.
+   The act asks for no merge grant.
 3. **The bypass is explicit and complete.**
    The request names every condition the person passes over, as the page showed it.
    The hub computes the conditions again and refuses a list that leaves one out.
 4. **Every act is audited** as `pr.person_act`: who, which act, the pull request and head, what was passed over, the right and the time it was read, and later the outcome.
 5. **The right is read in the background.**
    A client names the GitHub account of its person, which it knows from the sealed record.
-   A job reads the collaborators of each kept repository with the App and keeps the right of the named accounts.
-   The name proves nothing and needs no proof: it decides only what the page offers, and GitHub judges the real account.
+   A job reads the collaborators of each kept repository with the App every 120 seconds, never inside a request, and keeps the right of the named accounts.
+   The name proves nothing: it decides only what the page offers.
+   Before every write the central executor names the account it really opened, and the hub confirms the named one or replaces it and judges the right again.
+   GitHub judges the real account at the write.
+   A rollout writes nothing on GitHub, so nothing there would judge the account: without a merge grant of `main` it asks for an account the central executor has confirmed.
 6. **A release with open conditions keeps its one button.**
    The approval with the passkey takes the act beside it and orders the merge through the person's account in place of the App's.
    A person whom GitHub lets merge into `main` needs no release grant for it.
    The key on the device's allowlist stays necessary, because it decides what production runs, and GitHub has no such step.
 7. **A release merged on GitHub is rolled out from the page.**
-   The hub takes the approval of the same release text also after the merge, when the pull request was merged at exactly the text's head and the last facts before it named the text's base and tree.
+   The hub takes the approval of the same release text also after the merge, when the pull request was merged at exactly the text's head and the last facts of that head, where the hub keeps them, name the text's base and tree.
    The order then has its merge already, and nothing is written to GitHub.
    The receiving device checks the merge commit, its parents and its tree itself, as before.
 8. **A person's hold gives way to the person's own act.**
    A freeze, an opt-out and the switch hold what the hub does by itself and what sessions ask for.
    They are named in the warning like every other condition.
 9. **Sessions keep their limits.**
-   No session, subagent or automatic path gives such an act: the central executor takes only a request the person's own identity signed.
+   The browser alone gives such an act: no session, no subagent, no command line and no automatic path does.
+   The central executor takes only a request the person's own identity signed.
 
 There is no feature switch.
+
+## Limits
+
+- An account on a ruleset's bypass list that is no administrator is not visible to the hub.
+  The page does not offer it the merge while GitHub's rule holds the pull request.
+- The acts cover the repositories whose pull requests the hub keeps (listed and coordinated); for another one the hub knows no head and no right.
+- The hub offers an act only while the right it read is not older than 15 minutes.
 
 ## Consequences
 
@@ -113,7 +127,7 @@ There is no feature switch.
   When the answer is lost, the page says so and the hub's facts show what came of it.
 - A change of the right at GitHub shows on the page after the next read; the write is judged by GitHub at once.
 - The release text is valid for 24 hours.
-  After that the device has to propose the merged release again, which is a change of its gate outside this repository.
+  After that its gate outside this repository has to propose the merged release again, which is a change of that gate.
 
 ## Alternatives
 
