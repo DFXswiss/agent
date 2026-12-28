@@ -8,6 +8,8 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { OPERATION_PARAMS } from '../../src/core/records/sealed';
 import type { ReleaseReview, ReleaseReviews as Answer } from '../../src/core/release/reviews';
 import { type GrantPlace, ReleaseReviews } from '../../src/ui/release/ReleaseReviews';
+import { ReleaseReviewsAll } from '../../src/ui/release/ReleaseReviewsAll';
+import { PullDeepLinkAllScreen } from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
 import {
   AT,
   eventsRoute,
@@ -294,6 +296,24 @@ describe('the reviews of a release', () => {
     expect(row).toHaveAttribute('data-state', 'passed');
   });
 
+  it('keeps asking an organization whose older read answers late that it keeps no release', async () => {
+    const { t, given } = await section((w) => answer(w.wg));
+    const [row] = await rows();
+    let late: (error: HubError) => void = () => undefined;
+    given.now = () => new Promise((_, reject) => (late = reject));
+    again();
+    await settled(t, 2);
+    given.now = () => answer(t.wg, {}, { state: 'running', can_start: false });
+    again();
+    await waitFor(() => expect(row).toHaveAttribute('data-state', 'running'));
+    await act(async () => late(new HubError('not_found', 404)));
+    given.now = () => answer(t.wg, {}, { state: 'passed', findings: 0 });
+    again();
+    await settled(t, 4);
+    await waitFor(() => expect(row).toHaveAttribute('data-state', 'passed'));
+    expect(row).toBeInTheDocument();
+  });
+
   it('shows nothing for a closed pull request, without an organization, and where no organization keeps it', async () => {
     const closed = await section((t) => answer(t.wg, { open: false }));
     await settled(closed.t, 1);
@@ -321,6 +341,91 @@ describe('the reviews of a release', () => {
     expect(orgs.map((item) => item.getAttribute('data-org'))).toEqual([OTHER_ORG, t.org]);
     for (const item of orgs) expect(within(item).getByRole('heading')).not.toBeEmptyDOMElement();
     expect(screen.getAllByTestId('release.reviews.gate')).toHaveLength(1);
+  });
+
+  it('shows ten of eleven organizations and leads to the list page with every one', async () => {
+    const others = Array.from({ length: 10 }, (_, n) => `0190f000-0000-7000-8000-00000000f${100 + n}`);
+    const { t } = await section((w) => answer(w.wg));
+    await screen.findByTestId('release.reviews.org');
+    cleanup();
+    for (const org of others) t.client.on(route(org), () => answer(t.wg));
+    profile(t, [...others, t.org]);
+    const path = `/github/${REPO}/pull/${NUMBER}`;
+    const routes = [
+      { path: '/', element: <ReleaseReviews pull={PULL} release={false} /> },
+      { path: '/github/:owner/:repo/pull/:number/all', element: <PullDeepLinkAllScreen /> },
+    ];
+    const { router } = mount(t, routes, '/');
+    const all = await screen.findByTestId('release.reviews.orgs.show-all');
+    const shown = () => screen.getAllByTestId('release.reviews.org').map((item) => item.getAttribute('data-org'));
+    expect(shown()).toEqual(others);
+    // the hub names no total of them, so the link names none
+    expect(all).toHaveTextContent(/^Show all$/);
+    expect(all).toHaveAttribute('href', `${path}/all?list=reviews`);
+    fireEvent.click(all);
+    const page = await screen.findByTestId('release.reviews.all');
+    expect(page).toHaveAttribute('data-calm-page', 'full-list');
+    await waitFor(() => expect(shown()).toEqual([...others, t.org]));
+    for (const item of screen.getAllByTestId('release.reviews.org'))
+      expect(within(item).getByRole('heading')).not.toBeEmptyDOMElement();
+    fireEvent.change(screen.getByTestId('release.reviews.all.sort'), { target: { value: 'name' } });
+    expect(router.state.location.search).toBe('?list=reviews&sort=name');
+    expect(shown()).toHaveLength(11);
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'no such organization' } });
+    await waitFor(() => expect(screen.queryByTestId('release.reviews.org')).toBeNull());
+  });
+
+  it('says on the list page that there is none only when no read failed', async () => {
+    const { t, given } = await section((w) => answer(w.wg, { open: false }));
+    await settled(t, 1);
+    cleanup();
+    const page = () => mount(t, [{ path: '/', element: <ReleaseReviewsAll pull={PULL} /> }], '/');
+    page();
+    expect(screen.getByTestId('release.reviews.all.empty')).toHaveAttribute('data-status', 'loading');
+    await waitFor(() =>
+      expect(screen.getByTestId('release.reviews.all.empty')).toHaveAttribute('data-status', 'ready'),
+    );
+    cleanup();
+    given.now = () => {
+      throw new HubError('unavailable', 503);
+    };
+    page();
+    expect(await screen.findByTestId('release.reviews.unread')).toBeInTheDocument();
+    expect(screen.queryByTestId('release.reviews.all.empty')).toBeNull();
+    // the failed first read is read again from the alert
+    given.now = () => answer(t.wg);
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await rows()).toHaveLength(2);
+    expect(screen.queryByTestId('release.reviews.unread')).toBeNull();
+  });
+
+  it('names no number on the list page, and speaks of what was read while the read of an organization failed', async () => {
+    const others = Array.from({ length: 10 }, (_, n) => `0190f000-0000-7000-8000-00000000f${100 + n}`);
+    const { t, given } = await section((w) => answer(w.wg));
+    await rows();
+    cleanup();
+    for (const org of others) t.client.on(route(org), () => answer(t.wg));
+    profile(t, [...others, t.org]);
+    given.now = () => {
+      throw new HubError('unavailable', 503);
+    };
+    mount(t, [{ path: '/', element: <ReleaseReviewsAll pull={PULL} /> }], '/');
+    const shown = () => screen.getAllByTestId('release.reviews.org');
+    await waitFor(() => expect(shown()).toHaveLength(10));
+    expect(screen.queryByTestId('release.reviews.all.count')).toBeNull();
+    // a search without a match speaks of the organizations read alone
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'no such organization' } });
+    expect(await screen.findByTestId('release.reviews.all.none-loaded')).toBeInTheDocument();
+    expect(screen.queryByTestId('release.reviews.all.none')).toBeNull();
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    given.now = () => answer(t.wg);
+    fireEvent.click(screen.getByTestId('release.reviews.unread.retry'));
+    await waitFor(() => expect(shown()).toHaveLength(11));
+    expect(screen.queryByTestId('release.reviews.unread')).toBeNull();
+    // every organization is read: the page still names no number, because the hub holds none
+    expect(screen.queryByTestId('release.reviews.all.count')).toBeNull();
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'no such organization' } });
+    expect(await screen.findByTestId('release.reviews.all.none')).toBeInTheDocument();
   });
 
   it('hands on the workgroups of the grants when they change, and keeps them after a failed read', async () => {
