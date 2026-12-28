@@ -1166,6 +1166,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `agent_hub.models.explain`): every subscription record that served the session from `hub.subscription_usage`, the latest use first (times exact to five minutes, `token_share` of the session's tokens), `current` the one of the latest use while `access` (the session's `model_access`) is `subscription` and the session has not ended, else null,
     `unattributed_tokens` the session's tokens no subscription row holds; record IDs and figures only, never a name or a token
     `provider` is the provider family of the record, as in every list of subscriptions (SUB-PROVIDER); a subscription of `decision` names it also without its name, null when the record no longer exists.
+    In `served` and `current`, `owner_id` is the owner at the use, and `primary` is true for a person's own subscription of either provider while that person still holds it, and false for every one an organization holds or held at the use, as in `GET /v1/me/subscriptions/usage`.
     Each entry of `served` also carries `address` (ADR-1892 §6c, `subscription_address`): the record's e-mail address sealed for the members of the session's organization, which only they open, or `missing` with the reason, exactly one of the two; never a plain address.
 - Endpoint: `GET /v1/tasks/{task}/logs/{object}` / `GET /v1/tasks/{task}/logs/{object}/chunks/{index}` **(new, KOR-43)**
   - Right: task:read
@@ -3634,7 +3635,8 @@ Malformed query: `400 request_invalid` with the pointer |
 `{period,since?,until?,order?,subscriptions:[{subscription_id,owner_id,primary,provider,own,workspace,since,until,measured:{used_percent,resets_at,fetched_at}\|null,total\|null,people:[{user_id,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,tokens,sessions,token_share,estimated_percent,by_session?:[{session_id,task_id\|null,readable,wg_id\|null,org_id\|null,first_at,last_at,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,tokens}],by_session_truncated?}]}]}`:
 who used how much of which subscription, of every agent program (KOR-75, ADR-103, ADR-1882 amendment of 2026-12-27).
 Each entry names its `provider` like every list of subscriptions (SUB-PROVIDER).
-`primary` is true for the one record of a person, of either provider and also of another person, that a form without an ID means, and false for every one an organization holds.
+Each subscription is listed once, one of another owner under its owner at the use, or under the one that holds it now when that one held it at a use as well.
+`primary` is true for the one record of a person, of either provider and also of another person, that a form without an ID means, while that person still holds it, and false for every one an organization holds or held at the use.
 `by_session` (ADR-103 §5): the person's sessions on the subscription in the span, the latest use first, at most 500 (`by_session_truncated: true` when cut); `readable` with `wg_id` and `org_id` (else null) when the caller reads the session's workgroup, so the client may open the task's title; times exact to five minutes.
 It is listed only for a request with `subscription`, `session` or `task` (ADR-103 §8, SUB-USAGE-SESSIONS): the sessions of every subscription together do not fit into 100 ms (ADR-1191).
 `subscription` (a UUID, `400 request_invalid` otherwise) keeps that subscription's entry alone, with `people` and `people_total` over it.

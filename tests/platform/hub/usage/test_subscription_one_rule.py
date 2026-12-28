@@ -294,7 +294,7 @@ def test_a_subscription_no_session_may_use_makes_no_duplicate(meter: Meter) -> N
 def test_the_rule_answers_each_organization_it_is_asked_for() -> None:
     """`Release.orgs`: the named organizations and those of the pool, once each, sorted."""
     first, second = "01930001-0000-7000-8000-000000000001", "01930001-0000-7000-8000-000000000002"
-    release = shared.Release(UUID(int=1), UUID(int=2), (second,), (first, second))
+    release = shared.Release(UUID(int=1), UUID(int=2), shared.FIRST_PROGRAM, (second,), (first, second))
     assert release.orgs() == [first, second]
-    found: Any = shared.Release(UUID(int=1), UUID(int=2), (), ())
+    found: Any = shared.Release(UUID(int=1), UUID(int=2), shared.FIRST_PROGRAM, (), ())
     assert found.orgs() == []

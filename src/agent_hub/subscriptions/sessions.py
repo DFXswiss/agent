@@ -46,16 +46,16 @@ SERVED_MAX = 1000
 that may serve it, so the cut is a guard, never expected; `unattributed_tokens` counts every record)."""
 SERVED = (
     "SELECT u.session_id, u.credential_id, u.owner_id,"
-    " c.owner_kind = 'user' AND c.id = hub.subscription_unnamed(c.owner_id, c.kind), u.org_id,"
-    " c.kind, min(u.slot), max(u.slot), "
+    " c.owner_kind = 'user' AND c.owner_id = u.owner_id AND c.id = hub.subscription_unnamed(c.owner_id, c.kind),"
+    " u.org_id, c.kind, min(u.slot), max(u.slot), "
     + ", ".join(f"sum(u.{name})" for name in COUNTS)
     + " FROM hub.subscription_usage u JOIN hub.credential c ON c.id = u.credential_id"
     " WHERE u.session_id = ANY(%s) GROUP BY u.session_id, u.credential_id, u.owner_id, u.org_id, c.id"
 )
 """The records that served each session with their sums; `org_id` is the session's organization (one per session, so
 the grouping by it splits no record), and `kind` the record's own (`c.id` is the key of its row). `primary` is true for
-the record of a person, of either program, that a form without an ID means, and false for every one an organization
-holds, as in the use per person (`usage.FOREIGN`)."""
+the record of a person, of either program, that a form without an ID means, while the owner at the use holds it, and
+false for every one an organization holds or held then, as in the use per person (`usage.FOREIGN`)."""
 
 
 def figures(values: tuple[Any, ...]) -> dict[str, int]:

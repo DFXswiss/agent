@@ -570,6 +570,35 @@ def test_a_task_named_for_a_far_overrun_lets_no_newer_failure_through(
     assert f"- {UNITS}: {far} {FAR}" in capfd.readouterr().out.splitlines()
 
 
+@pytest.mark.parametrize(
+    ("until", "why", "message"),
+    [
+        ("2027-01-23T12:00:00Z", TASK, f"2027-01-23T12:00:00Z {FAR}"),
+        ("2027-01-23T12:00:00Z", "", f"2027-01-23T12:00:00Z {FAR}"),
+        ("2026-12-26T00:00:00Z", "", f"ignored until 2026-12-26T00:00:00Z {UNNAMED}"),
+        ("2026-12-26T00:00:00Z", TASK, ""),
+        ("2027-01-23T12:00:00Z", "107.0 ms: COMMIT", ""),
+    ],
+)
+def test_nothing_takes_the_place_of_an_overrun_of_the_base_with_its_far_time(
+    repository: Repository, capfd: pytest.CaptureFixture[str], until: str, why: str, message: str
+) -> None:
+    """The entry of the overrun is removed and another one gives its run the time. Red on the old state: nothing said
+    any more that the time was for one run, so it would have held every later failure."""
+    file = repository.root / RESULTS
+    repository.write(f"{RESULTS.removesuffix('.csv')}/README.md", "What these files are.\n")
+    repository.rows[UNITS] = "2026-12-24T09:00:00Z,1.000,4,fail"
+    repository.save()
+    due.results.ignore(file, UNITS, "2027-01-23T12:00:00Z", NOW, OVER)
+    base = repository.commit()
+    for entry in file.with_suffix("").glob("*.csv"):
+        entry.unlink()
+    due.results.ignore(file, UNITS, until, NOW, why)
+    capfd.readouterr()
+    assert call(repository, "check", "--base", base, now=NOW) == int(bool(message))
+    assert (f"- {UNITS}: {message}" in capfd.readouterr().out.splitlines()) == bool(message)
+
+
 def test_a_time_a_merge_brings_from_develop_is_none_of_the_branch(
     repository: Repository, capfd: pytest.CaptureFixture[str]
 ) -> None:
