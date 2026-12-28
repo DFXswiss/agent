@@ -15,6 +15,7 @@ import { PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useAppEnv } from '../shell/context';
 import { OrgChecks } from './OrgChecks';
 import { failureCode, useRefusal } from './refusal';
+import type { Writes } from './writes';
 import '../../core/i18n/lazy/subscription-login';
 
 export function OrgName({ org }: { readonly org: string }) {
@@ -85,17 +86,15 @@ function Choices({
 export function UseEditor({
   id,
   use,
-  onWrite,
-  onLateFailure,
+  writes,
   onSaved,
 }: {
   readonly id: string;
   /** The use the form opens with; a later one changes nothing the person sees or chose. */
   readonly use: SubscriptionUse;
-  /** Told when a write is started. */
-  readonly onWrite: () => void;
-  /** Told of a write that failed after the form was closed, which the form itself can say no more. */
-  readonly onLateFailure: (error: unknown) => void;
+  /** The writes of the subscription: a save takes its turn among them, and one that failed after the form was closed is
+   *  told there, as the form itself can say it no more. */
+  readonly writes: Writes;
   /** Told when the record holds another use than before: a saved one, or one another device set meanwhile. */
   readonly onSaved: () => void;
 }) {
@@ -136,14 +135,15 @@ export function UseEditor({
   }, []);
   const save = async () => {
     setState({ kind: 'saving' });
-    onWrite();
+    writes.start();
     try {
-      start(await setSubscriptionUse(app.tasks, id, seen, shared ? { pool, orgs: chosen } : null));
+      const wanted = shared ? { pool, orgs: chosen } : null;
+      start(await writes.inTurn(() => setSubscriptionUse(app.tasks, id, seen, wanted)));
       setState({ kind: 'saved' });
       onSaved();
     } catch (error) {
       if (shown.current) setState({ kind: 'error', code: failureCode(error) });
-      else onLateFailure(error);
+      else writes.failed('use', error);
       if (!(error instanceof UseChanged)) return;
       start(error.use);
       onSaved();
