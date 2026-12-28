@@ -279,7 +279,16 @@ def test_a_start_whose_file_opens_too_late_starts_no_process(
         link, reports = Hub(), Reports()
         target = carrier(vms, reports, link)
         vm = await started(target, reports)
-        shell, job = source_shell(link), jobs.new_job_id()
+        shell, job, plain = source_shell(link), jobs.new_job_id(), vms.deps.shell_for
+
+        def from_file(found: records.WorkVm) -> Any:
+            async def call(argv: Sequence[str], *, stdin: Any, **options: Any) -> jobs.ShellResult:
+                read = sealfile.read_bytes(stdin) if argv[3] == "start" else stdin  # the kit takes a start's as bytes
+                return await plain(found)(argv, stdin=read, **options)
+
+            return call
+
+        vms.deps.shell_for = from_file
 
         async def known() -> bool:
             found = await shell(jobs.wait_argv(job, None, 4096, 0), stdin=None, timeout=10.0, limit=8192)
