@@ -1045,7 +1045,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   It has the way back to the overview, a search over the addresses, the names the admins gave and the organizations (in the state of the page, as above), "Sort by" ("longest waiting", the default, and "alphabetical") and, with more than one organization or a chosen one, the filter of it (`?org=`).
   A chosen organization of which the reader is no admin any more stays chosen as "Not available" / "Nicht verfügbar", never as its ID; no row matches it, and "Reset" leads back to the others.
   Its rows are exactly the subscriptions the hub names in `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, the cases the tile "Needs a decision" adds for the admin, and after them each record whose address could not be stored for the members, which waits for nothing.
-  A row is titled with the address, opened with the organization's key, and shows its own name, its organization, what it needs, since when and its actions (`OrgEntryRow` of `ui/subscriptions/OrgSubscriptions.tsx`).
+  A row is titled with the address, opened with the organization's key, and shows its own name, its provider ("Provider not reported" for a kind of record the web does not know), its organization, what it needs, since when and its actions (`OrgEntryRow` of `ui/subscriptions/OrgSubscriptions.tsx`).
   What concerns the records of an organization as a whole stands above the list as a notice per organization that has something to say (`OrgNotices`): a failed read of its subscriptions with its reason, a rotation that is due, open signature checks and addresses that could not be stored for the members.
   The page says that none waits only once every organization is read and none has an open signature check.
   Opening it stores the addresses of the organizations' records for their members (`syncOrgAddresses`).
@@ -1282,6 +1282,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      exactly them (`/subscriptions/all?waiting=1`) with the hub's `count` of `owner_requests`, `home.situation.subscriptions`, beside it for an
      admin the link to the organizations' ones, `home.situation.subscriptions.orgs`) as long as the hub names the need; a `subscription.attention`
      notification arriving live (the stream is opened with `account=1`) loads them again at once.
+     Each names its provider below its name (`attention.subscription.provider`, ADR-1882 as amended on 2026-12-27).
      The list holds the rows whose key the hub names in `owner_requests` of its summary (`ownerAsks`); only while the hub names none (an older hub, or its summary not read) the rows whose status asks.
      The tile's number beside it is the hub's `subscription_requests`, counted by the hub's same rule without the names.
      The page is the
@@ -5047,6 +5048,7 @@ device can run logins side by side (`can` `subscription_parallel`: it announced 
   for the rate waits its `Retry-After`, 1 s without one, and is tried again, three attempts in all), shows each row
   as soon as its login started with the progress of that subscription (stages, the check for humans, link and code,
   done or failed; "again" restarts that row's login) and starts no further login once the dialog is closed.
+  Each row of the progress names its provider (`subbatch.provider`), always the first program's: the dialog adds no other.
   The rows'
   fallback reads together stay within 150 a minute (`watchRequest`, `tickEvery`; a read refused for the rate shows
   "read failed" and is read again on the row's next tick); after finished rows the list is read again at most every

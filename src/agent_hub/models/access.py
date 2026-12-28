@@ -963,7 +963,7 @@ def _program_reads(connection: Connection, scope: Scope, family: str) -> OrgRead
         owners |= dict.fromkeys(shared_rule.org_further(connection, scope.org, kind), scope.org)
         for org, records in shared_rule.admin_further(connection, scope.org, scope.admin, kind).items():
             owners |= dict.fromkeys(records, UUID(org))
-    releases = [Release(record, org, (str(org),), (), kind) for record, org in owners.items()]
+    releases = [Release(record, org, kind, (str(org),), ()) for record, org in owners.items()]
     keys = [str(release.id) for release in releases]
     by_family = {str(record): limits.own_key(org, family) for record, org in unnamed.items()}
     found = limits.active(connection, [*keys, *by_family.values()], scope.now)

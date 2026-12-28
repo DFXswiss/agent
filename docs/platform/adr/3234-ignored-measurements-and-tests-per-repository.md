@@ -26,7 +26,7 @@ Amended on 2026-12-27 (#3421): the time of a number after a failed read (point 1
 3. A marker counts once, also where it stands on a group of tests: the hub reads the code and runs nothing, so it cannot know how many tests the group has.
 4. A marker that depends on a condition does not count, because its test runs where the condition holds: `skipif`, `test.skip(condition, …)`, `condition ? describe : describe.skip`, a skip while the test runs, and every marker inside a branch of an `if`.
    A marker whose first argument is a variable looks like a condition and does not count either.
-   A marker in a comment or a docstring is no code and does not count.
+   A marker in a comment, a docstring or a template literal is no code and does not count.
    `agent_hub.pulls.skips` holds the forms of the JavaScript and Python runners; a test holds each of them.
 5. **The branch** of the markers is `develop`, else the repository's default branch, else its first listed one.
    The lists are read on `develop` alone, as before (ADR-2784): only pull requests into `develop` renew them, so a repository without that branch keeps none.
