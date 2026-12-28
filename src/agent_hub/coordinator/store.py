@@ -656,12 +656,14 @@ class Touches:
             if not touch.mid:
                 self._own.setdefault(touch.session, []).append(touch)
         self._subagents = subagents
+        self._mains = [touch for touch in self._all if touch.session not in subagents]
 
     def on(self, session: UUID, at: datetime | None) -> str | None:
         """The pull request (`key_of`) `session` works on at `at` (None: now): the one it wrote or got a job of last
         until then. A subagent that did neither: a review (`reviews`) works on the job that was the task's newest turn
-        to a pull request when the subagent was created, any other one on nothing the hub knows as a head
-        (`ELSEWHERE`), since only a push makes it one. Else the hub cannot tell (None): `every` then asks what a review
+        to a pull request when the subagent was created - one without the profile on the job that asked for it
+        (`_asked`) -, any other one on nothing the hub knows as a head (`ELSEWHERE`), since only a push makes it one.
+        Else the hub cannot tell (None): `every` then asks what a review
         read. Nor can it where a write that decides may be missing (`cut`): for a review created until then, and for
         what the main session did last before it."""
         own = _last(self._own.get(session, []), at)
@@ -672,6 +674,8 @@ class Touches:
             return ELSEWHERE
         if self._from is not None and (subagent is None or subagent.at <= self._from):
             return None
+        if subagent is not None and not subagent.reviews:
+            return cast(Touch, self._asked(subagent)).pull
         newest = _last(self._all, at if subagent is None else subagent.at)
         if newest is None or not newest.job or (newest.mid and newest.session == session):
             return None  # a job handed into a turn of `session` itself turned it to nothing
@@ -698,12 +702,16 @@ class Touches:
 
     def reviews(self, session: UUID) -> bool:
         """Whether the subagent `session` is a review: its profile is `review`, or it wrote no head and was created
-        when the task's newest turn was a review job that names no profile (`Touch.plain`)."""
+        when the task was asked for a review by a job that names no profile (`_asked`)."""
         subagent = self._subagents[session]
-        if subagent.reviews:
-            return True
-        newest = _last(self._all, subagent.at)
-        return newest is not None and newest.plain and session not in self._own
+        return subagent.reviews or (session not in self._own and self._asked(subagent) is not None)
+
+    def _asked(self, subagent: Subagent) -> Touch | None:
+        """The review job that names no profile (`Touch.plain`) and was the main session's newest turn to a pull request
+        when `subagent` was created, None without one. What another subagent wrote in between is not that session's
+        turn: the job is still the one it starts a subagent for."""
+        newest = _last(self._mains, subagent.at)
+        return newest if newest is not None and newest.plain else None
 
 
 def _at(touch: Touch) -> datetime:
