@@ -881,17 +881,19 @@ def _seal_use(body: dict[str, Any], org: str, target: str | None, kind: str, use
     organization, so the record serves somebody and the hub's mirror no longer names the user.
 
     Back at the person a use that names this organization alone ends, for both programs: it is the organization's own,
-    and a person's record serves others only by the person's choice."""
-    own = subscriptions.org_use(org)
+    and a person's record serves others only by the person's choice. Beside the own sessions, which a tool from before
+    left in the use on the way to the organization, it ends as well, and they stay."""
+    own, use = subscriptions.org_use(org), body.get("use")
     if target is None:
-        use = body.get("use")
         if use is not None and user in use["orgs"]:
             left = {**use, "orgs": [item for item in use["orgs"] if item != user]}
             body["use"] = left if left["pool"] or left["orgs"] else own
         elif kind == subscriptions.KIND:
             body.setdefault("use", own)
-    elif body.get("use") == own:
+    elif use is not None and not use["pool"] and [item for item in use["orgs"] if item != user] == [org]:
         del body["use"]
+        if user in use["orgs"]:
+            body["use"] = subscriptions.org_use(user)
 
 
 def _item_use(body: dict[str, Any], target: str | None) -> dict[str, Any]:
