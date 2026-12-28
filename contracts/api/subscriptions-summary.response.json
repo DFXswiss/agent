@@ -696,7 +696,7 @@
                   "rank": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 6200
+                    "maximum": 6399
                   }
                 },
                 "required": [
@@ -718,7 +718,7 @@
                   "rank": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 6200
+                    "maximum": 6399
                   }
                 },
                 "required": [
