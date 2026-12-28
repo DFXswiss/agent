@@ -142,15 +142,13 @@ export function SubscriptionLogin({
     if (phase.kind !== 'starting') return;
     let closed = false;
     const target = owner.current;
+    const { program, stored, plain, ownMailbox, mailbox } = first.current;
+    // a device that keeps the mailbox of a stored record, also of one that does not open here
+    const parallel = stored === true || plain === true || ownMailbox === true || mailbox !== undefined;
     const devices =
       target === undefined
-        ? loginDevices(app.tasks, first.current.program)
-        : orgLoginDevices(
-            app.tasks,
-            target,
-            first.current.ownMailbox === true || first.current.mailbox !== undefined,
-            first.current.program,
-          );
+        ? loginDevices(app.tasks, program, parallel)
+        : orgLoginDevices(app.tasks, target, parallel, program);
     devices
       .then(async (found) => {
         if (closed) return;

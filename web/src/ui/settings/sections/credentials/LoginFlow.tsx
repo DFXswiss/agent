@@ -12,12 +12,11 @@
 // is missing; 2026-12-07), with the cause when none can. The second program's login (`program.login`, the owner's order
 // of 2026-12-27: both log in alike) runs through the same flow; it differs only in how a person confirms: at the
 // address with the code shown here (`Confirm`), so nothing is pasted back, and its login names the account itself; a
-// record that holds a mailbox gets a device that keeps it (`primaryProgramDevices`).
+// device takes it only when it keeps the mailbox a stored record holds (`loginDevices` with `parallel`).
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { isEmail } from '../../../../core/credentials/records';
 import {
   loginDevices,
-  primaryProgramDevices,
   type Program,
   startPrimaryProgramLogin,
 } from '../../../../core/credentials/subscriptions';
@@ -77,7 +76,7 @@ const FLOWS: Readonly<Record<Program, Flow>> = {
     manual: 'credentials.claude.mode.manual',
     done: 'credentials.claude.done',
     asksEmail: true,
-    devices: loginDevices,
+    devices: (context, program) => loginDevices(context, program),
     send: startLogin,
   },
   openai: {
@@ -88,7 +87,7 @@ const FLOWS: Readonly<Record<Program, Flow>> = {
     manual: 'credentials.program-login.mode.manual',
     done: 'credentials.program-login.done',
     asksEmail: false,
-    devices: primaryProgramDevices,
+    devices: (context, program) => loginDevices(context, program, true),
     send: startPrimaryProgramLogin,
   },
 };
@@ -257,6 +256,8 @@ export function LoginRequest({
       setSendError(failureCode(error));
     }
   };
+  // a login the device did not store: its answer has no words of its own for that
+  const words = (code: string) => (code === 'token_invalid' ? t('login-check.not-stored') : reason(code));
   const readError = follow.readError ?? original.readError;
   return (
     <div className="flex flex-col gap-4">
@@ -298,7 +299,7 @@ export function LoginRequest({
       {progress.step === 'failed' && (
         <>
           <p role="alert" data-testid={`${id}.failed`} data-code={progress.code}>
-            {t('credentials.claude.failed', { reason: reason(progress.code) })}
+            {t('credentials.claude.failed', { reason: words(progress.code) })}
           </p>
           <button type="button" className={BUTTON} onClick={onRetry} data-testid={`${id}.retry`}>
             {t('credentials.retry')}

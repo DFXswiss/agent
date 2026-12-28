@@ -114,7 +114,7 @@ export function cardRow(item: Subscription): SubscriptionRow {
 
 /** The login of the card's subscription, of either provider: by its ID, so the device fills that record and keeps what
  *  it holds, but an own primary one of the second provider and an organization's that holds nothing to keep by the plain
- *  login every device takes (`agent_platform.subscriptions.login`). */
+ *  login (`agent_platform.subscriptions.login`). */
 function CardLogin({
   item,
   provider,
@@ -134,6 +134,7 @@ function CardLogin({
     program: provider,
     subscriptionId: item.id,
     mode: 'manual' as const,
+    stored: true,
     ownMailbox: item.mailbox !== null,
     ...(plain && { plain }),
   };

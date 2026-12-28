@@ -217,6 +217,8 @@ async function withCard(extra: Parameters<SubHub['add']>[2] = {}, content: unkno
 describe('SubscriptionCard', () => {
   it('logs a subscription in that is not logged in, and in again', async () => {
     const { hub, d } = await page({
+      // a stored one goes only to a device that keeps its mailbox
+      features: ['subscriptions', 'subscriptions.addresses', 'subscriptions.parallel'],
       seed: (seeded) => seeded.add(A, { email: null, kind: 'setup_token', name: 'Out' }),
     });
     const card = await screen.findByTestId(`subcard.${A}`);
@@ -518,7 +520,7 @@ describe('the list of the subscriptions', () => {
           wg_ids: [t.wg],
           online: true,
           last_seen_at: null,
-          features: ['subscriptions', 'subscriptions.addresses'],
+          features: ['subscriptions', 'subscriptions.addresses', 'subscriptions.parallel'],
         },
       ],
     }));

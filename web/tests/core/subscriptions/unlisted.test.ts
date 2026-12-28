@@ -23,13 +23,13 @@ describe('the login of a subscription no list holds', () => {
   it('is the one of its record: by link and code, or from its own mailbox', async () => {
     const { t, hub } = await world();
     await hub.add(A, nameless({ name: 'Former' }));
-    const input = { program: 'claude', subscriptionId: A, mode: 'manual' };
+    const input = { program: 'claude', subscriptionId: A, mode: 'manual', stored: true };
     expect(await unlistedLogin(t.context, A)).toEqual({ kind: 'link', name: 'Former', input });
     await hub.add(A, nameless({ mailbox: MAILBOX }));
     expect(await unlistedLogin(t.context, A)).toEqual({
       kind: 'link',
       name: null,
-      input: { program: 'claude', subscriptionId: A, mode: 'automatic', ownMailbox: true },
+      input: { program: 'claude', subscriptionId: A, mode: 'automatic', stored: true, ownMailbox: true },
     });
     // one that does not open here is logged in all the same: the login needs its ID only
     await hub.add(A, nameless({ name: 'Shut' }), { key: Secret.random() });
@@ -39,7 +39,7 @@ describe('the login of a subscription no list holds', () => {
   it('is the same for a further one of the second provider', async () => {
     const { t, hub } = await world();
     const kind = 'openai_subscription';
-    const input = { program: 'openai', subscriptionId: P2, mode: 'manual' };
+    const input = { program: 'openai', subscriptionId: P2, mode: 'manual', stored: true };
     await hub.add(P2, programBody({ name: 'Former' }), { kind });
     expect(await unlistedLogin(t.context, P2)).toEqual({ kind: 'link', name: 'Former', input });
     await hub.add(P2, programBody({ mailbox: MAILBOX }), { kind });
@@ -80,14 +80,14 @@ describe('the login of a subscription no list holds', () => {
       kind: 'link',
       name: 'Tessa',
       org,
-      input: { program: 'claude', subscriptionId: A, mode: 'manual' },
+      input: { program: 'claude', subscriptionId: A, mode: 'manual', stored: true },
     });
     // the plain login is the primary one's; a further one is named by its ID, and so is one that does not open here
     const second = (id: string, name: string | null, plain = {}) => ({
       kind: 'link',
       name,
       org,
-      input: { program: 'openai', subscriptionId: id, mode: 'manual', ...plain },
+      input: { program: 'openai', subscriptionId: id, mode: 'manual', stored: true, ...plain },
     });
     expect(await unlistedLogin(w.t.context, P1)).toEqual(second(P1, null, { plain: true }));
     expect(await unlistedLogin(w.t.context, P2)).toEqual(second(P2, 'Second'));

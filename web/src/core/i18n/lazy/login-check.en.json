@@ -14,5 +14,6 @@
   "reason.unknown_page": "The provider showed an unknown page.",
   "reason.mail_timeout": "The login e-mail did not arrive in time.",
   "reason.browser_failed": "The sandbox's browser failed.",
-  "reason.device_code_off": "The account does not allow the sign-in with a code yet. Its holder turns it on once in the provider's security settings, in a workspace its admin does."
+  "reason.device_code_off": "The account does not allow the sign-in with a code yet. Its holder turns it on once in the provider's security settings, in a workspace its admin does.",
+  "not-stored": "Nothing was stored: the login is not one of this subscription's account, most likely because another account was confirmed. Log in again and confirm it with the subscription's own account. To give the subscription another account, remove its own mailbox and log in by hand, or add that account as a new subscription."
 }

@@ -137,11 +137,15 @@ export async function manageWorld(options: ManageOptions = {}) {
   };
   const byId: typeof hub.handle = (method, id, sent) => {
     const known = hub.rows.get(id);
-    if (method === 'PUT' && 'expected_sig' in sent) {
+    if (method === 'PUT' && ('expected_sig' in sent || 'compared' in sent)) {
       // a field an older hub does not know: it points at the body
       if (older) throw new HubError('request_invalid', 400, { pointers: [''] });
       if (known !== undefined && (known.record as Sealed).sig !== sent.expected_sig)
         throw new HubError('version_conflict', 409);
+    }
+    if (method === 'PUT' && 'compared' in sent) {
+      if (hub.alone) throw new HubError('request_invalid', 400, { pointers: [''] });
+      hub.checkCompared(sent.compared as Parameters<typeof hub.checkCompared>[0]);
     }
     if (method === 'PUT' && hub.failPut.length === 0 && (known?.version ?? 0) !== sent.expected_version)
       throw new HubError('version_conflict', 409);
@@ -323,9 +327,12 @@ export async function manageWorld(options: ManageOptions = {}) {
     const failure = fail.item.shift();
     if (failure !== undefined) throw failure;
     const { record, expected_version: expected } = sent.body as { record: Sealed; expected_version: number };
+    const { expected_sig: sig } = sent.body as { expected_sig?: string };
+    if (older && sig !== undefined) throw new HubError('request_invalid', 400, { pointers: [''] });
     checkAddresses(sent.body as AddressedWrite, true, job.direction === 'to_org' ? [t.org] : []);
     const row = hub.rows.get(subscription!)!;
-    if (row.version !== expected) throw new HubError('version_conflict', 409);
+    if (row.version !== expected || (sig !== undefined && (row.record as Sealed).sig !== sig))
+      throw new HubError('version_conflict', 409);
     const header = record.header as Record<string, unknown>;
     const target_ = job.direction === 'to_org' ? t.org : me;
     if (header.owner !== target_ || header.id !== subscription || header.version !== expected + 1)
