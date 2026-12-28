@@ -113,6 +113,9 @@ All of these are closed by RA-07 unless another package is named; until then the
 - **T31:** a figure is stored per set of repositories, so a number that counts a removed repository is never sent (section 2.17 of the specification).
   A withheld figure says that some membership or assignment of the organization changed in the last seconds, and not which one.
 - **T64:** the state over all pull requests is recorded and shown to admins only.
+  A notification needs both the recorded transition and the state within the recipient's reach (ADR-1049).
+  What remains: a responsible person whose page says "reached" and who gets no notification can guess that something they do not reach is still open.
+  It names no repository and no number; severity low.
 - **T49:** whether a session can query the hub's own log today could not be verified.
 - **T65:** sessions get the rule not to name such a repository there.
 - **T66:** section 5.7 of the specification describes the request and its confirmation.
@@ -192,7 +195,7 @@ Each line is a test of the named package, beside its acceptance criteria.
 - RA-06: the assignment is removed between every two steps of a merge, and so is the write right of the person who asked.
 - RA-06: after a revert on a database with an `off` set since the deployment, also on a link made later, auto-merge merges nothing of it.
 - RA-07: an assignment is removed while the job of the figures is stopped; no answer holds a number that counts the repository.
-- RA-07: two databases that differ only in one hidden private repository; every answer of every route, every notification and every frame for a member is the same in both.
+- RA-07: two databases that differ only in one hidden private repository; every answer of every route, every notification and every frame for a member is the same in both, except the missing notification of a milestone (T64).
 - RA-07: an admin asks for an owner nobody has and for one another organization has; the two answers differ only in the ID and the name asked for.
 - RA-08: requests for an existing, a missing and a deleted name by a member, a session and a member of another workgroup.
 - RA-09: a rollout by a workgroup with the assignment and without the release, and one with the release and without the assignment.

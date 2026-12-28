@@ -575,6 +575,8 @@ A set no reach row has named for 31 days is removed with its figures.
 2. While the reach row is current, every figure is one of exactly the reader's repositories.
 3. While it is stale, or the job has not built the set yet, the figure is withheld: the answer has `null` and the state `updating`, and the page shows "being updated" in its place.
    A number that still counts a removed repository is therefore never sent, and no request computes a replacement.
+   This is the rule for a stored count whose reach has an older revision than the organization: it is not shown, not shown with a warning, and not corrected.
+   A figure needs no revision of its own, because its set never changes; `facts_at` says how old the counted facts are.
 4. For an organization admin the live role decides, so the figures of the set `everything` are served also while the row is stale.
 5. The rows of a list do not wait for it: selecting stored rows is reading (E-101), so a list is filtered by S2 at once.
 
@@ -606,8 +608,10 @@ A state that depends on a hidden repository would reveal it, so from RA-07 on:
 - figures, state, reasons and `reached_at` are those of the reader's set, computed by the one function of ADR-1049 over the pull requests whose repository is in the set, each once however many workgroups linked it;
 - `hidden.prs` ends, and `hidden.tasks` stays as today, because it names no repository;
 - a pull request whose repository is not resolved counts for admins only;
-- the transitions of `hub.milestone_transition` and the milestone's own `reached_at` go on recording the state over all rows, and only readers of the set `everything` see them;
-- the responsible person is notified of the state of their own set, each state once, whatever the recorded transition says: a missing notification beside a page that says "reached" would reveal a hidden pull request.
+- the recorded transition of `hub.milestone_transition` and the milestone's own `reached_at` stay one fact over all live rows; that fact alone decides when the milestone has ended, and only readers of the set `everything` see it;
+- a notification is sent with a recorded transition, and only when the state also holds within the recipient's reach; its text says only what the recipient reaches;
+  while the recipient's reach is stale the hub waits for the rebuild before it judges this;
+- so a person can see "reached" without a notification while a hidden pull request is still open; `threat-model.md` (T64) names what that tells.
 
 `hub.admission_preview` (RA-02), the gain an admin sees before an admission, because it depends on what the admin chose:
 
@@ -1096,7 +1100,12 @@ The admin assigns it to one or more workgroups or puts it aside; a request for i
   - **What the hub cannot see**, a private repository only a person's own account reaches, ends as `not_found`.
     The admin then sees "The platform cannot see this repository; enter its ID from GitHub" and enters it (R18, `github_id`), so an admin is never stuck.
     The record gets `source = 'account'` and counts as private.
-    From RA-12 on the central executor of ADR-538, which holds the account, reads it on the same cadence, and nobody has to enter an ID.
+    Until RA-12 the central side has no credential for such a repository, because only devices open a person's GitHub record, and no device reads for this decision.
+  - **From RA-12 on** the central executor of ADR-538 reads the ID, on the cadence of the job and never triggered by an operation (E-93 point 3), and nobody has to enter it.
+    - Its credential is the GitHub identity of the person in `requested_by`: for a task its owner, as ADR-628 asks, for a request in person that person.
+    - The identity must be released to the workgroup of the request, and the person must still have access there; otherwise the name stays `not_found`, and the admin enters the ID.
+    - It is never the account of the deciding admin or of anybody else, and it reads only the metadata of the one released name.
+    - The token stays in the central executor; the hub gets the ID, the name and the visibility.
   - **A wrong ID opens nothing.**
     The device compares the ID GitHub answers with the record's before it uses anything (section 4.2), and a difference ends the operation and is shown to the admins.
   - With the ID the hub makes the record, the assignment and the end of the request in one transaction, in the name of the admin who released it, and the held operation goes on.
@@ -1535,7 +1544,8 @@ Deployed before RA-05.
   - every stored figure equals the count over the rows its reader sees, for random histories of memberships, assignments and pull requests;
   - after an assignment, a membership or an admin role is removed, and while the job is stopped, no answer holds a figure that counts the removed repository: it is withheld;
   - no route of section 6.2 computes a figure: the test of the statements of section 8.3;
-  - a milestone with a pull request of a hidden repository has for a member the state, the figures and the notifications of a milestone without it;
+  - a milestone with a pull request of a hidden repository has for a member the state and the figures of a milestone without it, and no notification names or counts that pull request;
+  - a notification of a milestone is sent only when the recorded transition and the state within the recipient's reach agree;
   - the walk over the route table of section 6.2;
   - the tests of the export of section 6.3;
   - an admin maps an owner without a record, and the answer is the same, apart from the ID, when another organization has the owner.
@@ -1591,7 +1601,7 @@ Deployed before RA-05.
 - **Modules:** `src/agent_runner/central/`, `src/agent_hub/central/`, `src/agent_hub/dfx_app/`; the runner loses the App's key.
 - **Tables:** those of ADR-538.
 - **Routes, command line, web, migration:** those of ADR-538's packages P4 to P6; this package adds the decision before the token and its test.
-- **Acceptance:** no operation gets a token without a row of the decision in the same transaction; no device receives the App's key.
+- **Acceptance:** no operation gets a token without a row of the decision in the same transaction; no device receives the App's key; the ID of a released name is read with the requester's identity alone (section 7.3).
 - **Depends on:** RA-05 and ADR-538 P4 to P6.
 - **For users on the day:** nothing.
 
@@ -1618,7 +1628,7 @@ They complete the frame of ADR-3765 and are not the owner's decisions.
 17. Only an admin's client seals the copies of a deploy target, also after a change of the target or a rotation of a workgroup key; the hub opens none, and an older epoch stops no rollout (section 2.13).
 18. RA-05 closes the reads of the hub's mirror for an operation, RA-06 the other reads of a device (section 6.2).
 19. Figures are stored per set of repositories and workgroups, and a figure is withheld while the reader's reach is stale, never shown too high and never computed on request (section 2.17).
-20. A milestone has the state of its reader's reach; the state over all pull requests is recorded and shown to admins only (section 2.17).
+20. A milestone has the state of its reader's reach; the state over all pull requests is recorded, decides when it has ended, and is shown to admins only (section 2.17).
 21. The hub's background job reads a released name it has no record of; an admin enters the ID of a repository the hub cannot see (section 7.3).
 22. Every operation type that names a repository carries it to the hub, not only the types of GitHub (section 4.2).
 23. RA-10 waits until every active deploy target names its repository (section 2.13).
