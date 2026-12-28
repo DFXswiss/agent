@@ -2064,9 +2064,9 @@ ANEW_SQL = "rollout_at=CASE WHEN %s::boolean THEN %s::timestamptz ELSE rollout_a
 
 
 def anew(reason: str | None, now: datetime) -> tuple[bool, datetime]:
-    """The two parameters of `ANEW_SQL`: a judgement with a grant (`reason` None) or a reason the backstop does not bound
-    (`BOUNDED`) marks the ticket, so a later wait for the disk or a move counts from there and never holds the time the
-    ticket waited for something else."""
+    """The two parameters of `ANEW_SQL`: a judgement with a grant (`reason` None) or a reason the backstop does not
+    bound (`BOUNDED`) marks the ticket, so a later wait for the disk or a move counts from there and never holds the
+    time the ticket waited for something else."""
     return reason not in BOUNDED, now
 
 

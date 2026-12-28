@@ -531,10 +531,12 @@ def closed_poll(db: Connection, work_start: int, now: datetime) -> dict[str, Any
 
 
 def _give_back(db: Connection, work_start: int, now: datetime) -> None:
+    """The open ticket of a placement that ended before its start waits again. The backstop counts from here
+    (`starts.anew`): the ticket held a place until now, however long the placement lived."""
     db.execute(
-        "UPDATE hub.work_start SET target = NULL, granted_at = NULL, retry_at = %s, reason = 'refused' WHERE seq = %s"
-        " AND closed_at IS NULL",
-        (now, work_start),
+        "UPDATE hub.work_start SET target = NULL, granted_at = NULL, retry_at = %s, reason = 'refused',"
+        " rollout_at = %s WHERE seq = %s AND closed_at IS NULL",
+        (now, now, work_start),
     )
 
 
@@ -593,9 +595,9 @@ def _cancelled(db: Connection, found: Placement, gone: str, now: datetime) -> di
     _end(db, found.id, "cancelled", gone, now)
     if gone == SOURCE_GONE:
         db.execute(
-            "UPDATE hub.work_start SET target = NULL, granted_at = NULL, retry_at = %s WHERE seq = %s"
+            "UPDATE hub.work_start SET target = NULL, granted_at = NULL, retry_at = %s, rollout_at = %s WHERE seq = %s"
             " AND closed_at IS NULL",
-            (now, found.work_start),
+            (now, now, found.work_start),
         )
     else:
         db.execute(
