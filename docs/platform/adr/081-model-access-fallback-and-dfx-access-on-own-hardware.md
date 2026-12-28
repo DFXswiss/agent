@@ -11,6 +11,7 @@ Amended by [ADR-791](791-one-model-and-provider-family-per-session.md) (2026-12-
 inside the provider family it is bound to.
 Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-73): §2 to §5 - the hub keeps the limits, walks the order, chooses the subscription with the most free quota and decides moves, pauses and waits; the runner reports facts and carries the hub's order out.
 The cost classes and the crossing rule of §1 stay.
+Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, pull request #3401): §2, §3 and §6 - a token file is no subscription any more; the operator pool consists of further subscriptions with `use: pool`, and what the text below says of files is history.
 
 - [KONZEPT](../KONZEPT.md): [§4 Punkt 4](../KONZEPT.md#k-4-b4), [§6 Punkt 2](../KONZEPT.md#k-6-b2), [Idee 45](../KONZEPT.md#k-idee-45), [Idee 46](../KONZEPT.md#k-idee-46), [E-02](../KONZEPT.md#e-02), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-07](../KONZEPT.md#e-07), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19), [A4](../KONZEPT.md#a-4)
 - Deviates from DESIGN.md: no
@@ -43,7 +44,7 @@ The cost classes and the crossing rule of §1 stay.
 
 ### 1. Cost classes and the one rule about crossing them
 - Every model access belongs to one **cost class**: `own` – the user's own subscription (`subscription`) or own API key
-  (`api_key`), paid by the user outside the platform; `dfx` – an operator subscription (ADR-052) or DFX model access
+  (`api_key`), paid by the user outside the platform; `dfx` – an operator subscription (ADR-538) or DFX model access
   through OpenRouter (`platform`, also the per-device key of §7), both charged by ADR-062.
 - An owner **belongs to `own`** for a session when a step of the preference names an own credential and the owner
   has such a record (cached on the device, or the hub answers anything but "missing" when it is fetched).
@@ -75,14 +76,14 @@ values.
 The read of the usage endpoint at once after a `429` stays on the runner as measurement, with the limits of
 this section - at most once per access per `CHECK_S`, the wait the endpoint demands after its own `429`, repeated
 until answered or 900 s passed: the device that measures the access brings its next poll forward and sends the
-reading with the items of the polls (`quota`, `operator_quota`); it marks nothing and decides nothing - the hub acts
+reading with the items of the polls (`quota`; until 2026-12-27 also `operator_quota`); it marks nothing and decides nothing - the hub acts
 on the reading it is sent.)
 (Amended 2026-12-14 by the guest change OWN-REFUSAL, `contracts/changes/OWN-REFUSAL.md`: a request the gateway answered itself - its turn gate's `403`, its budget's `429`, marked `gateway_refusal` - is no refusal of the provider; the runner reports it as no fact and brings no read forward for it.)
 
 - Only subscription accesses are exhausted in this sense (an API key or OpenRouter answers `429` for a short rate
   limit; the platform budget and the credit have their own rules, ADR-026/ADR-062).
   An **access key** names one
-  subscription: `own:<owner_id>` or `operator:<file name>`.
+  subscription: `own:<owner_id>` or `operator:<entry>`, the entry `sub-<record ID>` (until 2026-12-27 also a file name).
 - **Trigger**: a gateway `usage` record with status `429` of a session on such an access.
   **Confirmation**:
   - *readable quota* – the runner reads the usage endpoint with the same token at once (at most once per access per
@@ -126,8 +127,8 @@ Within the operator pool the estimated load of a device is replaced: the entry w
 free figure of "My subscriptions" wins, less `START_SHARE` = 10 points for each session the hub placed on it since
 its reading, on any device; `LIVE_SHARE` is dropped, and an entry without a reading ranks last.
 Amended again by ADR-818 §6, 2026-12-16: the highest product of the share left of the 5-hour window and of the week
-wins, unrounded, across the owner's own subscription, the organization's further subscriptions and the operator's
-token files; the sessions placed since a reading only break a tie.
+wins, unrounded, across the owner's own subscription and the organization's further subscriptions (until 2026-12-27 also the operator's token files);
+the sessions placed since a reading only break a tie.
 Amended again by ADR-818, 2026-12-21: a window a readable reading does not report counts as whole.)
 
 `model.access.resolve` walks the steps of the preference as before (`auto`: own subscription → own API key → operator
@@ -292,14 +293,11 @@ session also shows why it runs on its subscription.)
 ### 6. Quotas visible, as far as readable
 - **Own subscriptions**: as before (05 §10.6, `GET /v1/me/quotas`), plus the latest observed limit: the `quota` outbox
   item may carry `limited: {at, until, readable}` (`runner.access_limit`), stored in `hub.quota_limit`.
-- **Operator subscriptions**: the runner of a platform device polls every file's token like an own subscription (every
-  900 s and at a confirmation, §2) and sends one snapshot item `operator_quota` when something changed (at most every
-  60 s): per file its label (the file name chosen by the operator), state (`usable`, `exhausted`, `blocked`,
-  `ignored`), windows (or `readable: false`), `limited_at`, `until` – never a token.
-  The hub keeps the newest snapshot
-  per device (`hub.operator_quota`).
-- `GET /v1/orgs/{org_id}/quotas` (members of the org): the caller's own subscription, the operator's subscriptions when
-  the organization may use them (verified platform log, ADR-079) and whether DFX access over OpenRouter is available.
+- **Operator subscriptions**: further subscriptions with `use: pool`, measured per record like every further subscription (ADR-538 §5a).
+  Until 2026-12-27 the runner of a platform device polled every token file and sent the snapshot item `operator_quota`, which the hub kept per device (`hub.operator_quota`).
+  The hub drops the item since then.
+- `GET /v1/orgs/{org_id}/quotas` (members of the org): the caller's own subscription, whether the operator's subscriptions are released for
+  the organization (`operator.granted`, verified platform log, ADR-079; the list beside it is always empty since 2026-12-27) and whether DFX access over OpenRouter is available.
   "Not readable" is shown honestly with the last observed limit time.
   The web shows it in the organization settings
   ("Modellzugang und Kontingente"); the CLI has `agent-platform quotas --org ORG` (E-04, `agent-parity.md`).

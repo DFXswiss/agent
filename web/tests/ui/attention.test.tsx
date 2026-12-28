@@ -594,9 +594,9 @@ describe('situation view', () => {
     const way = await screen.findByTestId('home.situation.subscriptions');
     expect(way).toHaveAttribute('href', '/subscriptions/all');
     expect(group).not.toContainElement(way);
-    // a new `subscription.attention` reloads the subscriptions at once - and with them the hub's count of the tile
+    // a new `subscription.attention` reads the hub's figures again at once - and with them the hub's count of the tile
     // (owner rule 2026-12-10)
-    const lists = t.client.of('GET /v1/me/subscriptions').length;
+    const figures = t.client.of(HUB_SUMMARY).length;
     const counts = t.client.of('GET /v1/me/attention/summary').length;
     act(() =>
       t.store.update('notifications', (notifications) => ({
@@ -611,7 +611,7 @@ describe('situation view', () => {
         },
       })),
     );
-    await waitFor(() => expect(t.client.of('GET /v1/me/subscriptions').length).toBeGreaterThan(lists));
+    await waitFor(() => expect(t.client.of(HUB_SUMMARY).length).toBeGreaterThan(figures));
     // (at most once a second: `refreshAcross` reads after its throttle)
     await waitFor(() => expect(t.client.of('GET /v1/me/attention/summary').length).toBeGreaterThan(counts), {
       timeout: 3000,
@@ -634,7 +634,7 @@ describe('situation view', () => {
     await waitFor(() => expect(tile()).toHaveAttribute('data-count', '0'));
     expect(screen.queryByTestId('home.situation.subscriptions')).toBeNull();
     // the tile shows the hub's number, also where it differs from the rows this browser opened (a record it cannot
-    // open, a token file it does not load): the database decides
+    // open): the database decides
     const differs = await world();
     differs.client.on('GET /v1/me/subscriptions', () => listed(false));
     requests(differs, 3);

@@ -126,7 +126,7 @@ def _load(
         _further(keys, writer) if fetched is None else _further(keys, writer, 10.0, fetched=fetched)
         for fetched in _readings(now, len(volume.candidates))
     ]
-    others = [f"operator:other-{number}" for number in range(40)]
+    others = [uuid7() for _ in range(40)]
     assigned: list[str | None] = []
     for record, count in zip(records, volume.candidates, strict=True):
         assigned += [record] * count

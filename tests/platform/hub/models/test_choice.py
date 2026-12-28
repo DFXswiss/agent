@@ -321,9 +321,9 @@ def test_a_stale_row_of_another_device_does_not_count(keys: Keys) -> None:
     assert _access(_models(keys), "claude-fable-5-2")["subscription"] == (True, None, None)
 
 
-def _further(keys: Keys, owner: str, *, orgs: list[str], pool: bool, windows: list[Json] | None, read: bool) -> None:
+def _further(keys: Keys, owner: str, *, orgs: list[str], pool: bool, windows: list[Json] | None, read: bool) -> str:
     """A further subscription of `owner` with its mirrored `use` and, with `read`, a reading (`windows` None:
-    unreadable)."""
+    unreadable); its record ID."""
     record, now = uuid7(), keys.hub.clock()
     keys.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
@@ -354,12 +354,31 @@ def _further(keys: Keys, owner: str, *, orgs: list[str], pool: bool, windows: li
             now,
             keys.device.id,
         )
+    return record
+
+
+def _held(keys: Keys, access_key: str, kind: str, until: datetime | None = None) -> None:
+    """A limit the hub keeps for the access `access_key` since a second (`hub.access_limit`)."""
+    _task, session = keys.bill.scene.start_session(None)
+    keys.execute(
+        "INSERT INTO hub.access_limit (id, access_key, kind, org_id, session_id, created_at, at, until, device_id)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        uuid7(),
+        access_key,
+        kind,
+        keys.org,
+        session,
+        keys.hub.clock(),
+        keys.hub.clock() - timedelta(seconds=1),
+        until,
+        keys.issuer.id,
+    )
 
 
 def test_subscriptions_shared_with_the_organization_count(keys: Keys) -> None:
     """ADR-090 section 3: the runner's pool also serves an organization with subscriptions shared with it (`use.orgs`),
-    and with those shared with the operator's pool (`use.pool`) while the organization is granted the pool - also
-    without any token file. The list counts them under `operator`, with their own readings."""
+    and with those shared with the operator's pool (`use.pool`) while the organization is granted the pool. The list
+    counts them under `operator`, with their own readings."""
     writer, reader = keys.bill.scene.writer, keys.bill.scene.reader
     later = keys.hub.clock() + timedelta(days=2)
     # shared with the operator's pool only: nothing while the organization is not granted
@@ -376,7 +395,7 @@ def test_subscriptions_shared_with_the_organization_count(keys: Keys) -> None:
     assert _access(_models(keys), "claude-fable-5-2")["operator"] == (True, None, None)
     _further(keys, reader.id, orgs=[keys.org], pool=False, windows=None, read=True)
     assert _access(_models(keys), "claude-fable-5-2")["operator"] == (True, None, None)
-    # granted without any token file: the shared subscriptions still make up the pool
+    # granted: the shared subscriptions make up the pool
     _grant_operator_subscriptions(keys)
     assert _access(_models(keys), "claude-opus-4-8")["operator"] == (True, None, None)
 
@@ -395,6 +414,16 @@ def test_a_subscription_shared_with_the_operators_pool_counts_once_granted(keys:
     log.add("org_operator_subscriptions", org=keys.org, granted=True)
     insert_platform_entries(keys.hub.pool, log.entries, keys.hub.clock())
     assert _access(_models(keys), "claude-fable-5-2")["operator"] == (False, "no_access", None)
+    # a snapshot of token files an earlier hub kept offers nothing either (ADR-538, amended 2026-12-27)
+    keys.bill.platform(keys.issuer)
+    keys.execute(
+        "INSERT INTO hub.operator_quota (device_id, at, snapshot, received_at) VALUES (%s, %s, %s, %s)",
+        keys.issuer.id,
+        keys.hub.clock(),
+        json.dumps([_subscription("max-01", "usable")]),
+        keys.hub.clock(),
+    )
+    assert _access(_models(keys), "claude-fable-5-2")["operator"] == (False, "no_access", None)
     # the owner holds the role: its used-up week of Fable counts
     log.add("role_grant", subject=reader, role="operator")
     insert_platform_entries(keys.hub.pool, log.entries[2:], keys.hub.clock(), first=2)
@@ -405,15 +434,18 @@ def test_a_subscription_shared_with_the_operators_pool_counts_once_granted(keys:
 def test_the_dfx_subscriptions_and_dfx_access(keys: Keys) -> None:
     now = keys.hub.clock()
     soon, later = now + timedelta(hours=1), now + timedelta(days=2)
+    operator = keys.bill.scene.reader.id
     keys.bill.platform(keys.issuer)
-    snapshot = [
-        _subscription("max-01", "usable", windows=[window("weekly:Fable", 100, format_time(later))]),
-        _subscription("max-02", "exhausted", readable=False, limited_at=format_time(now), until=format_time(soon)),
-        _subscription("max-03", "blocked"),
-    ]
-    assert keys.status("operator_quota", {"at": keys.bill.meter.time(-1), "subscriptions": snapshot}) == ("ok", None)
+
+    def pooled(*windows: Json) -> str:
+        return _further(keys, operator, orgs=[], pool=True, windows=list(windows), read=bool(windows))
+
+    fable_full = pooled(window("weekly:Fable", 100, format_time(later)))
+    limited, blocked = pooled(), pooled()
+    _held(keys, limited, "exhausted", soon)
+    _held(keys, blocked, "blocked")
     assert _access(_models(keys), "claude-opus-4-8")["operator"] == (False, "no_access", None)  # not granted
-    _grant_operator_subscriptions(keys)
+    _grant_operator_subscriptions(keys, operator)
     keys.online(keys.issuer)
     found = _models(keys)
     assert _access(found, "claude-opus-4-8")["operator"] == (True, None, None)
@@ -423,57 +455,56 @@ def test_the_dfx_subscriptions_and_dfx_access(keys: Keys) -> None:
     assert _access(found, PLATFORM[0])["platform"] == (True, None, None)
     # (the relayed families' models need the caller's own record of the family, ADR-1027: not offered here)
     unavailable = [item["model_id"] for item in found["models"] if not item["available"] and item["model_id"] in LISTED]
-    # the week of Fable used up on max-01, max-02 used up, max-03 blocked: no Fable model is offered
+    # the week of Fable used up on the first, the second used up, the third blocked: no Fable model is offered
     assert unavailable == [model for model in CATALOG["models"] if "fable" in model]
-    # every file used up for an unknown time, or blocked: no time is named, or no access at all
-    unknown = [_subscription("max-04", "usable", windows=[window("seven_day", 100, None)]), snapshot[2]]
-    assert keys.status("operator_quota", {"at": keys.bill.meter.time(), "subscriptions": unknown}) == ("ok", None)
+    # every one used up for an unknown time, or blocked: no time is named, or no access at all
+    withdraw = "DELETE FROM hub.subscription_use WHERE credential_id = ANY(%s::uuid[])"
+    keys.execute(withdraw, [fable_full, limited])
+    unknown = pooled(window("seven_day", 100, None))
     assert _access(_models(keys), "claude-sonnet-5")["operator"] == (False, "quota_used_up", None)
     assert _summary(_models(keys), "claude-sonnet-5") == ("quota_used_up", None, True)
-    assert keys.status("operator_quota", {"at": keys.bill.meter.time(1), "subscriptions": [snapshot[2]]}) == (
-        "ok",
-        None,
-    )
+    keys.execute(withdraw, [unknown])
     assert _access(_models(keys), "claude-sonnet-5")["operator"] == (False, "no_access", None)
 
 
-def test_a_deferred_file_is_used_up_until_its_deferral_ends() -> None:
-    """`_operator`: a deferred file offers no choice for a new session, and a task on a model waits on it - until the
+def test_a_deferred_subscription_is_used_up_until_its_deferral_ends() -> None:
+    """`_operator`: a deferred one offers no choice for a new session, and a task on a model waits on it - until the
     release of a window it has used up for the model, else until its deferral ends -, as the hub's decision orders it
     (`access.pool`, ADR-818 section 3: a start whose candidates are all deferred waits)."""
     now = parse_time("2026-12-07T12:00:00.000Z")
     soon, later = format_time(now + timedelta(hours=1)), format_time(now + timedelta(days=2))
     ends = format_time(now + timedelta(seconds=120))
 
-    def file(state: str, *windows: Json, until: str | None = None) -> Json:
+    def entry(state: str, *windows: Json, until: str | None = None) -> Json:
         return {"state": state, "windows": list(windows), "until": until}
 
-    def operator(files: list[Json], model: str) -> tuple[bool, str | None, str | None]:
-        found = choice._operator(files, model, now)
+    def operator(entries: list[Json], model: str) -> tuple[bool, str | None, str | None]:
+        found = choice._operator(entries, model, now)
         assert found["kind"] == "operator"
         return found["available"], found["reason"], found["until"]
 
-    # the windows of a deferred file count as those of a usable one: the later release of the used-up ones
-    opus_full = file("deferred", window("five_hour", 100, soon), window("weekly:Opus", 100, later))
+    # the windows of a deferred one count as those of a usable one: the later release of the used-up ones
+    opus_full = entry("deferred", window("five_hour", 100, soon), window("weekly:Opus", 100, later))
     assert operator([opus_full], "claude-opus-4-8") == (False, "quota_used_up", later)
     assert operator([opus_full], "claude-sonnet-5") == (False, "quota_used_up", soon)
-    assert operator([file("deferred", window("weekly:Opus", 100, None))], "claude-opus-4-8") == (
+    assert operator([entry("deferred", window("weekly:Opus", 100, None))], "claude-opus-4-8") == (
         False,
         "quota_used_up",
         None,
     )
-    # nothing of it is used up: the end of the deferral, the hub's or its device's - without one the longest it lasts
+    # nothing of it is used up: the end of the deferral - without one the longest it lasts
     free = window("weekly:Opus", 40, later)
-    assert operator([file("deferred", free, until=ends)], "claude-opus-4-8") == (False, "quota_used_up", ends)
-    assert operator([file("deferred", free)], "claude-opus-4-8") == (
+    assert operator([entry("deferred", free, until=ends)], "claude-opus-4-8") == (False, "quota_used_up", ends)
+    assert operator([entry("deferred", free)], "claude-opus-4-8") == (
         False,
         "quota_used_up",
         format_time(now + limits.DEFER),
     )
-    assert access.deferral(file("deferred", until=ends), now) == parse_time(ends)
-    # a usable file besides it offers the model; a blocked or ignored one offers nothing
-    assert operator([opus_full, file("usable")], "claude-opus-4-8") == (True, None, None)
-    assert operator([file("blocked"), file("ignored")], "claude-opus-4-8") == (False, "no_access", None)
+    assert access.deferral(entry("deferred", until=ends), now) == parse_time(ends)
+    # a usable one besides it offers the model; a blocked one offers nothing, and neither does an empty pool
+    assert operator([opus_full, entry("usable")], "claude-opus-4-8") == (True, None, None)
+    assert operator([entry("blocked")], "claude-opus-4-8") == (False, "no_access", None)
+    assert operator([], "claude-opus-4-8") == (False, "no_access", None)
 
 
 def test_the_result_for_a_picker() -> None:
@@ -536,9 +567,9 @@ def test_an_own_access_bars_the_dfx_accesses_without_the_fallback_setting(keys: 
     selectable."""
     writer = keys.bill.scene.writer
     keys.bill.platform(keys.issuer)
-    snapshot = [_subscription("max-01", "usable")]
-    assert keys.status("operator_quota", {"at": keys.bill.meter.time(-1), "subscriptions": snapshot}) == ("ok", None)
-    _grant_operator_subscriptions(keys)
+    operator = keys.bill.scene.reader.id
+    _further(keys, operator, orgs=[], pool=True, windows=[], read=True)
+    _grant_operator_subscriptions(keys, operator)
     keys.online(keys.issuer)
     found = _models(keys)
     # no own access: the pool and DFX access serve
@@ -566,23 +597,12 @@ def test_a_refused_own_subscription_offers_the_free_pool_but_no_paid_dfx_access(
     `dfx_setting` until the owner allows it."""
     writer = keys.bill.scene.writer
     keys.bill.platform(keys.issuer)
-    snapshot = [_subscription("max-01", "usable")]
-    assert keys.status("operator_quota", {"at": keys.bill.meter.time(-1), "subscriptions": snapshot}) == ("ok", None)
-    _grant_operator_subscriptions(keys)
+    operator = keys.bill.scene.reader.id
+    _further(keys, operator, orgs=[], pool=True, windows=[], read=True)
+    _grant_operator_subscriptions(keys, operator)
     keys.online(keys.issuer)
     _record(keys, writer.id, "claude_subscription")
-    _task, refused = keys.bill.scene.start_session(None)
-    keys.execute(
-        "INSERT INTO hub.access_limit (id, access_key, kind, org_id, session_id, created_at, at, device_id)"
-        " VALUES (%s, %s, 'blocked', %s, %s, %s, %s, %s)",
-        uuid7(),
-        limits.own_key(writer.id),
-        keys.org,
-        refused,
-        keys.hub.clock(),
-        keys.hub.clock() - timedelta(seconds=1),
-        keys.issuer.id,
-    )
+    _held(keys, limits.own_key(writer.id), "blocked")
     found = _models(keys)
     assert _access(found, "claude-opus-4-8")["subscription"] == (False, "no_access", None)
     assert _access(found, "claude-opus-4-8")["operator"] == (True, None, None)
