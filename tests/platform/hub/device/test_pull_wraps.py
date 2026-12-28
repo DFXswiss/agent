@@ -16,7 +16,8 @@ import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from itertools import product
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -26,6 +27,7 @@ from agent_hub.device.access import DeviceView, device_view
 from agent_hub.events import read
 from agent_hub.events.read import heads as read_heads
 from agent_hub.http import timing
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.device.test_pull_epochs import Epochs
 from tests.platform.hub.orgs.support import Actor, World, new_id
@@ -219,3 +221,60 @@ def test_the_route_runs_two_statements_less_per_scope(
     scopes = len(params["cursor"])
     print(f"GET /v1/device/pull every scope from 0, scopes={scopes}: statements before={before} now={now}")
     assert before - now == 2 * scopes - 1
+
+
+SCOPES, EPOCHS, CREDS, RECIPIENTS = 4, 5, 400, 21
+WRAPS = f"""
+INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)
+SELECT w.scope, w.scope_id, w.epoch, w.recipient_id, decode(repeat('ab', 120), 'hex'), md5('admin')::uuid,
+  decode(repeat('cd', 64), 'hex'), timestamptz '2026-12-01' + make_interval(secs => w.epoch)
+FROM (
+  SELECT CASE WHEN s = 0 THEN 'org' ELSE 'wg' END AS scope, md5('scope-' || s)::uuid AS scope_id, e AS epoch,
+    md5('recipient-' || r)::uuid AS recipient_id
+  FROM generate_series(1, {RECIPIENTS}) r, generate_series(0, {SCOPES - 1}) s, generate_series(1, {EPOCHS}) e
+  UNION ALL
+  SELECT 'cred', md5('cred-' || c)::uuid, e, md5('recipient-1')::uuid
+  FROM generate_series(1, {CREDS}) c, generate_series(1, {EPOCHS}) e
+) w
+ORDER BY md5(w.scope_id::text || w.recipient_id::text || w.epoch)
+"""
+"""The device is recipient 1: the wraps of its view's scopes, which the others hold as well, and 100 times as many of
+credential scopes, in a hashed order, so that they lie spread over the table (87 pages)."""
+PAGES = 40
+"""The most pages the read may touch: by the index it is 12, every wrap of the device from the table would be 87."""
+BUFFERS = re.compile(r"Buffers: shared(?: hit=(\d+))?(?: read=(\d+))?")
+
+
+def test_the_read_of_the_wraps_touches_only_the_index_entries_of_the_views_scopes(migrated_db: HubDatabase) -> None:
+    """`pull.WRAPPED` reads the entries of the view's scopes in the index `key_wrap_recipient_scope`, with the scope in
+    the index condition and without the table, and never the device's wraps of credential scopes, which the view does
+    not ask for; its plan needs no JIT. Every scope of the view is answered, in a custom and in a generic plan."""
+    with migrated_db.admin(autocommit=False) as admin, admin.transaction():
+        admin.execute("SET LOCAL session_replication_role = replica")
+        admin.execute(WRAPS)
+    with migrated_db.admin() as admin:
+        admin.execute("VACUUM ANALYZE hub.key_wrap")
+        [(device,)] = admin.execute("SELECT md5('recipient-1')::uuid::text").fetchall()
+        scopes = admin.execute(
+            "SELECT CASE WHEN s = 0 THEN 'org' ELSE 'wg' END, md5('scope-' || s)::uuid::text"
+            " FROM generate_series(0, %s) s ORDER BY s",
+            (SCOPES - 1,),
+        ).fetchall()
+    ids = [scope_id for _scope, scope_id in scopes]
+    view = cast(DeviceView, SimpleNamespace(device_id=device, orgs=(SimpleNamespace(scopes=lambda: scopes),)))
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection:
+        connection.execute("SET jit = on")  # production's setting
+        for mode in ("force_custom_plan", "force_generic_plan"):
+            connection.execute(f"SET plan_cache_mode = {mode}")
+            assert [pull.Wrapped(connection, view).lowest(*scope) for scope in scopes] == [1] * SCOPES
+            rows = connection.execute(pull.WRAPPED, (device, ids), prepare=True).fetchall()
+            assert {(str(row[0]), str(row[1])): int(row[2]) for row in rows} == dict.fromkeys(scopes, 1)
+        connection.execute("RESET plan_cache_mode")
+        explained = connection.execute(f"EXPLAIN (ANALYZE, BUFFERS) {pull.WRAPPED}", (device, ids)).fetchall()
+    plan = "\n".join(str(row[0]) for row in explained)
+    assert "JIT:" not in plan, plan
+    assert "Index Only Scan using key_wrap_recipient_scope on key_wrap" in plan, plan
+    assert "scope_id = ANY" in plan.split("Index Only Scan", 1)[1].split("\n", 2)[1], plan  # an index condition
+    touched = BUFFERS.search(plan)
+    assert touched is not None, plan
+    assert sum(int(found or 0) for found in touched.groups()) <= PAGES, plan
