@@ -505,34 +505,47 @@ class _Explained:
 MANY = """
 INSERT INTO hub.ci_placement (id, source_id, ticket, session_id, wg_id, epoch, cpus, memory_mib, order_sealed,
   target_id, state, result_sealed, created_at, placed_at, started_at, ended_at)
-SELECT gen_random_uuid(), %(source)s, 'f' || lpad(to_hex(i), 31, '0'), %(session)s, %(wg)s, 1, 2, 4096, 'o', %(target)s,
-  'ended', 'r', %(at)s, %(at)s, %(at)s, %(at)s FROM generate_series(1, 5000) i;
+SELECT gen_random_uuid(), %(source)s, 'f' || lpad(to_hex(i), 31, '0'), %(session)s, %(wg)s, 1, 2, 4096, 'o',
+  CASE WHEN i %% 2 = 0 THEN %(target)s::uuid ELSE %(other)s::uuid END, 'ended', 'r', %(at)s, %(at)s, %(at)s, %(at)s
+FROM generate_series(1, 5000) i;
+INSERT INTO hub.ci_placement (id, source_id, ticket, session_id, wg_id, epoch, cpus, memory_mib, order_sealed,
+  target_id, state, created_at, placed_at, started_at)
+SELECT gen_random_uuid(), %(source)s, 'e' || lpad(to_hex(i), 31, '0'), %(session)s, %(wg)s, 1, 2, 4096, 'o', %(other)s,
+  'running', %(at)s, %(at)s, %(at)s FROM generate_series(1, 1000) i;
 INSERT INTO hub.ci_placement (id, source_id, ticket, session_id, wg_id, epoch, cpus, memory_mib, order_sealed,
   target_id, state, created_at, placed_at, started_at)
 SELECT o.id, %(source)s, lpad(to_hex(o.i), 32, '0'), %(session)s, %(wg)s, 1, 2, 4096, 'o', %(target)s,
   CASE WHEN o.i %% 2 = 0 THEN 'placed' ELSE 'running' END, %(at)s, %(at)s, CASE WHEN o.i %% 2 = 1 THEN %(at)s END
 FROM unnest(%(ids)s::uuid[]) WITH ORDINALITY o(id, i)
 """
-"""5,000 ended placements of one target, which the hub keeps (E-66), and the open ones `ids`, half of them running."""
+"""5,000 ended placements of two targets, which the hub keeps (E-66), 1,000 running ones of the `other` target, and the
+open ones `ids` of the first, half of them running."""
 
 
-def test_many_placements_of_one_target_are_polled_ordered_and_ended_within_their_bounds(scene: Moves) -> None:
+def test_many_placements_of_one_target_are_polled_ordered_and_ended_within_their_bounds(
+    scene: Moves, migrated_db: HubDatabase
+) -> None:
     """A poll of `POLL_MAX` placements answers every one of them, and one more is refused. The target's orders are found
-    by the index of the open placements, whatever number has ended. Of a lost target's open placements a round of the
-    job ends `DUE_MAX`."""
+    by its key in the index of the open placements, whatever number has ended or is open on another target. Of a lost
+    target's open placements a round of the job ends `DUE_MAX`."""
     session = linked(scene)
     scene.desk.online(scene.short, FULL)
+    other = scene.device(FULL)  # online and without room: its placements stay, and it takes none of the lost target
     ids = sorted(new_id() for _index in range(store.POLL_MAX))
-    values = {"source": scene.short.id, "target": scene.room.id, "session": session, "wg": scene.desk.wg}
+    values = {"source": scene.short.id, "target": scene.room.id, "other": other.id, "session": session}
+    values["wg"] = scene.desk.wg
     with seeding(scene.desk.hub.pool) as connection:
         for statement in MANY.split(";"):
             connection.execute(statement, {**values, "ids": ids, "at": scene.now() - timedelta(hours=2)})
-        connection.execute("ANALYZE hub.ci_placement")
+    with migrated_db.admin() as admin:  # PostgreSQL skips the `ANALYZE` of a role that does not own the table
+        admin.execute("ANALYZE hub.ci_placement")
+    with scene.desk.hub.pool.connection() as connection:
         explained = _Explained(connection)
         found = store.device_orders(cast(Any, explained), UUID(scene.room.id))
     assert {item["id"] for item in found} == set(ids)
     [plan] = explained.plans
     assert "ci_placement_target" in plan, plan
+    assert f"Index Cond: (target_id = '{scene.room.id}'::uuid)" in plan, plan
     client = scene.fleet.client(scene.short)
 
     def states() -> list[str]:
