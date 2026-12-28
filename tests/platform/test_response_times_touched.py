@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
 import pytest
 
@@ -440,21 +440,26 @@ def test_an_entry_changed_in_place_is_read_from_its_commit(listed: Listed, *, co
     assert times.entries_at(touched.asked(root), root, file.relative_to(root), "base", times.with_entries) == before
 
 
-def test_an_entry_a_call_removes_while_it_is_read_is_read_from_its_commit(
-    listed: Listed, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("call", ["removes", "replaces"])
+def test_an_entry_a_call_changes_while_it_is_read_is_the_one_of_its_commit(
+    listed: Listed, monkeypatch: pytest.MonkeyPatch, call: str
 ) -> None:
+    """Replaced it is red on the old state: the content was compared in one read and its text came from a second."""
     times, (root, file, enter, commit) = touched.times, listed
     enter("2026-12-24T09:00:00.000Z", "3.0")
     commit()
     [entry] = times.entries.folder(file).glob("*.csv")
-    text, read = entry.read_text("utf-8"), Path.read_text
+    text, read = entry.read_text("utf-8"), Path.read_bytes
 
-    def removed(path: Path, *args: Any, **options: Any) -> str:
-        if path == entry:
+    def changed(path: Path) -> bytes:
+        if path == entry and call == "removes":
             path.unlink(missing_ok=True)
-        return read(path, *args, **options)
+        data = read(path)
+        if path == entry:
+            path.write_text(text.replace("3.0", "4.0"), "utf-8")
+        return data
 
-    monkeypatch.setattr(Path, "read_text", removed)
+    monkeypatch.setattr(Path, "read_bytes", changed)
     ask, name = touched.asked(root), file.relative_to(root)
     assert times.entries_at(ask, root, name, "HEAD", times.with_entries) == {entry.name: text}
 
