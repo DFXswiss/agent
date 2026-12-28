@@ -1,18 +1,20 @@
 """`GET /v1/me/quotas` (03-api.md section 4.1): the subscription quota windows of the signed-in user.
 
-Only the caller's own `quota_snapshot` rows (`owner_id` = the user), newest fetch first (then by window name). The read
-log row `read.me.quotas` is written by the pipeline (`read_resource`). The request also binds the hub configuration
-for the budget hook and the `quota` handler (`agent_hub.usage.binding`).
+Only the caller's own `quota_snapshot` rows (`owner_id` = the user), newest fetch first (then by window name). With
+`before` or `limit` one page of them with `next_before` and `total`. The read log row `read.me.quotas` is written by the
+pipeline (`read_resource`). The request also binds the hub configuration for the budget hook and the `quota` handler
+(`agent_hub.usage.binding`).
 """
 
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.events import ordered, paging
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.usage import binding
@@ -54,8 +56,25 @@ def quota_rows(connection: Any, user_id: UUID) -> list[dict[str, Any]]:
 
 
 @router.get("/v1/me/quotas", auth="browser", right="user", read_resource="me.quotas")
-async def get_my_quotas(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
+async def get_my_quotas(
+    context: Context, principal: CurrentPrincipal, before: str | None = None, limit: str | None = None
+) -> dict[str, Any]:
     binding.bind(context.config)
     user = cast(UUID, principal.principal_id)
+    size = ordered.size(limit)
+    if before is not None:
+        ordered.parsed(before, _PLACE)
     quotas, since = await asyncio.to_thread(my_quotas_state, context, user)
-    return {"quotas": quotas, "unreadable": None if since is None else {"since": format_time(since)}}
+    extra: dict[str, Any] = {}
+    if before is not None or limit is not None:
+        page = ordered.page(quotas, _place, _PLACE, before=before, limit=size)
+        quotas, extra = page.rows, page.extra()
+    return {"quotas": quotas, "unreadable": None if since is None else {"since": format_time(since)}, **extra}
+
+
+_PLACE = (int, str)
+
+
+def _place(item: dict[str, Any]) -> tuple[int, str]:
+    """The place of a window of `quota_rows` in its order: the newest fetch first, then by the window's name."""
+    return -((parse_time(item["fetched_at"]) - paging.EPOCH) // timedelta(milliseconds=1)), item["window"]

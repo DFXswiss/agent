@@ -2,8 +2,15 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/me-step-confirmations.request.json",
   "title": "GET /v1/me/step-confirmations request",
-  "description": "GET /v1/me/step-confirmations carries no body (ADR-1750 gap G1, feature step_confirmation).",
+  "description": "GET /v1/me/step-confirmations carries no body (ADR-1750 gap G1, feature step_confirmation); query parameters: `limit` (1 to 200) and `before` read one page (LISTS-ADMIN)",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "before": {
+      "$ref": "../common.json#/$defs/q_before"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_list"
+    }
+  },
   "additionalProperties": false
 }
