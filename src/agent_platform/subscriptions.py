@@ -1799,11 +1799,15 @@ class OwnNames:
         record's name as `list` shows it (one that does not verify with its `status` and `code`), another owner's record
         by the address the hub returns with the entry (else with its row of the list; `foreign`), never by its owner's
         name. Whether it is the user's own is what the hub says (`own` of `subscriptions usage`): `owner_id` is the
-        owner at the use, also after the user gave the subscription away. An entry without `own` (a session's) goes by
-        `owner_id`, and one the user holds no longer by the address it carries."""
+        owner at the use, also after the user gave the subscription away. An entry without `own` (a session's) is the
+        user's own when the user held it at the use and still holds it: the list holds it, or it is `primary`, which the
+        hub says only while that owner holds it. One given away or removed since is named like every other shared one,
+        by the address it carries."""
         said = entry.get("own")
         own = said if isinstance(said, bool) else entry["owner_id"] == self.account.user_id
         found = self.get(entry["subscription_id"]) if own else {}
+        if not isinstance(said, bool) and not found and not entry["primary"]:
+            own = False
         # the sealed address is opened below, never shown
         shown = {
             **{key: value for key, value in entry.items() if key != "address"},
