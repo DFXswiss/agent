@@ -36,7 +36,8 @@
 # the light workflow's file at the head SHA and dispatches only a file that declares the input `head` (so its first step
 # checks the head and its run is in the group a newer commit's canceller joins): a branch created before ADR-902 carries
 # the old light workflows, whose workflow_dispatch declares no inputs, and such a copy - like a file without
-# workflow_dispatch or a missing one - is skipped with the notice "take develop once, then Review 1 for the new head".
+# workflow_dispatch or a missing one - is skipped with the notice "take develop once; the new head needs its own
+# dispatch".
 # There is no dispatch without inputs and no second try: any dispatch or read error fails the gate. The order on a draft
 # is binding: set the label `ci` first, THEN post the Review 1 comment; the platform sets `ci` itself right before it
 # posts a defect-free Review 1 comment on a draft (ADR-1145). A draft without `ci` gets nothing, and setting `ci` later
@@ -119,7 +120,7 @@ jobs:
           TITLES = ("First review with ", "Erster Review mit ")
           FENCE = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
           SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-          REMEDY = "take develop once, then Review 1 for the new head"
+          REMEDY = "take develop once; the new head needs its own dispatch"
           # Heads the gate never dispatches, compared without case as GitHub compares concurrency group names.
           LONG_LIVED = {"develop", "staging", "main"}
           # Every light workflow, with the path prefixes a change must touch for its dispatch (None: every change).

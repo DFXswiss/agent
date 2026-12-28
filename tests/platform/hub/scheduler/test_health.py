@@ -24,7 +24,7 @@ from agent_hub.storage.textfile import render
 from tests.platform.hub.device.support import org_device_scene
 from tests.platform.hub.failover.test_sweep import operation
 from tests.platform.hub.orgs.support import Actor, World, new_id
-from tests.platform.hub.scheduler.test_core import NOW, ROOT, A, B, C, dev
+from tests.platform.hub.scheduler.test_core import CROWDED, NOW, ROOT, A, B, C, dev
 from tests.platform.hub.tasks.support import CAPACITY, Desk
 
 FULL = {**CAPACITY, "memory_measured_free_mib": 0, "memory_free_mib": 0}
@@ -91,8 +91,8 @@ def test_avoiding_a_device_never_makes_a_failing_one_eligible() -> None:
 
 
 def test_avoiding_a_device_never_makes_a_strained_one_eligible() -> None:
-    """VMs wait for RAM on B (strained `queue`) while A has room: A takes the attempt again."""
-    found = choose([dev(A, load=10), dev(B, load=5, vm="running", host_free=60000, queued=1024)], now=NOW, avoid=A)
+    """VMs wait for RAM on B (strained `queue`), whose VM has no room, while A has some: A takes the attempt again."""
+    found = choose([dev(A, load=10), dev(B, load=5, vms=CROWDED, host_free=60000, queued=1024)], now=NOW, avoid=A)
     assert isinstance(found, Placement)
     assert found.device_id == A
     assert "avoided=" not in found.detail
@@ -280,11 +280,12 @@ def test_the_counted_code_is_what_the_runner_answers_for_a_failed_work_vm_start(
     """Tied to the runner's code (`agent_runner.workvm.manager`, read as a syntax tree): in every function that counts
     a failed start (`self.start_times.failures += 1`), the operation answers raised after the count are
     `health.WORKVM_START_FAILED` - in the clone and boot of a new VM and in the resume of a stopped one - and the
-    warm pool, which counts its own failed starts, answers no operation. The one exception is the resume
-    (`_start_stopped`): when its failed start is followed by the volume of the slot homes being away, or by an instance
-    that cannot be confirmed gone, it keeps the VM stopped with its disk and answers `workvm_unavailable`, a state of
-    the device's setup the hub does not count (module docstring of `agent_hub.scheduler.health`). Any other path that
-    answers `workvm_unavailable` after a counted failure fails this test."""
+    warm pool, which counts its own failed starts, answers no operation. Two exceptions answer `workvm_unavailable`, a
+    state of the device's setup the hub does not count (module docstring of `agent_hub.scheduler.health`): the resume
+    (`_start_stopped`), when its failed start is followed by the volume of the slot homes being away, or by an instance
+    that cannot be confirmed gone, and it keeps the VM stopped with its disk; and the boot of a new VM (`_boot`), when
+    the network boundary does not hold. Any other path that answers `workvm_unavailable` after a counted failure fails
+    this test."""
     tree = ast.parse(RUNNER_WORKVM.read_text(encoding="utf-8"))
     found: dict[str, set[str]] = {}
     for function in ast.walk(tree):
@@ -313,8 +314,9 @@ def test_the_counted_code_is_what_the_runner_answers_for_a_failed_work_vm_start(
     answering = {name: codes for name, codes in found.items() if codes}
     assert len(answering) >= 2, found
     assert len(found) > len(answering), found  # the warm pool counts and answers nothing
+    setup = {"_start_stopped", "_boot"}
     for name, codes in answering.items():
-        allowed = {health.WORKVM_START_FAILED} | ({"workvm_unavailable"} if name == "_start_stopped" else set())
+        allowed = {health.WORKVM_START_FAILED} | ({"workvm_unavailable"} if name in setup else set())
         assert health.WORKVM_START_FAILED in codes, (name, codes)
         assert codes <= allowed, (name, codes)
     assert health.WORKVM_START_FAILED != "workvm_unavailable"

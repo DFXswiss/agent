@@ -9,16 +9,17 @@
 //   (`ChartControls`, section 3d, its state kept by the page); the start page sets its compact form (`compact`: no
 //   milestones, the controls "Data table" out of sight until focused), "My subscriptions" keeps the full one;
 // - `TokenUseSection`: the token use per hour alone, for a person whose page lists no subscription.
-import { useMemo, useState } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { entries, historyRange, type Variant } from '../../core/subscriptions/summary';
 import { useNow } from '../countdown/useNow';
+import type { ChartAxis } from '../charts/types';
 import { useStore } from '../hooks/useStore';
 import { useAppEnv } from '../shell/context';
 import { loginTarget } from '../shell/guard';
 import { ChartControls, FreeChart, useCourse } from './FreeChart';
 import { TICK_MS, useTexts } from './texts';
-import { useNamedSummary, useSubscriptions, useSummary } from './useSubscriptions';
+import { useSubscriptions, useSummary } from './useSubscriptions';
 import { type TokenUse, TokenUseChart } from './WorkspaceHoursChart';
 
 /** The user's subscriptions with the hub's figures in the variant `fable` (ADR-091 section 3a), read with the window of
@@ -27,14 +28,12 @@ export function useSubscriptionsRead(rangeId: string | null, fable: boolean) {
   const { app } = useAppEnv();
   const location = useLocation();
   const unlocked = useStore((state) => state.session.phase === 'unlocked', app.store);
-  // the figures first (owner rule 2026-12-12: within 100 ms): the records are opened once they are there or failed -
-  // at once for the holder of the role `operator`, whose figures need the names of the opened records
-  const named = useNamedSummary();
+  // the figures first (owner rule 2026-12-12: within 100 ms): the records are opened once they are there or failed
   const [figured, setFigured] = useState(false);
-  const { rows, error, reload, addresses } = useSubscriptions(!named && !figured);
+  const { rows, error, reload, addresses } = useSubscriptions(!figured);
   const now = useNow(true, TICK_MS);
   // only the variant shown is read (SUB-VARIANT, 06-web.md section 12.2a): half the answer of both
-  const read = useSummary(rows, rangeId, fable ? 'fable' : 'general');
+  const read = useSummary(rangeId, fable ? 'fable' : 'general');
   if (!figured && (read.summary !== null || read.error !== null)) setFigured(true);
   const variant = read.summary === null ? null : fable ? read.summary.fable : read.summary.general;
   // the subscriptions that ask their owner to act, as the hub names them (the same in both variants)
@@ -46,7 +45,7 @@ export function useSubscriptionsRead(rangeId: string | null, fable: boolean) {
   );
   // the page lists subscriptions: also while the variant just switched to is read (its figures follow), so the switch,
   // the search and the order stay where they are
-  // (judged from the variant the newest read holds: an operator's token files are in the figures, not in the rows)
+  // (judged from the variant the newest read holds)
   const held = read.summary === null ? null : fable ? read.summary.general : read.summary.fable;
   const listed = page !== null ? page.entries.size > 0 : held !== null && rows !== null && entries(rows, held).size > 0;
   return {
@@ -57,6 +56,8 @@ export function useSubscriptionsRead(rangeId: string | null, fable: boolean) {
     now,
     page,
     read,
+    /** The newest reads of the list and of its figures did not fail: `page` is what the hub says now. */
+    current: error === null && !read.failed,
     // the list and its figures: loading until both are there, a failure of either with "Reload"
     load: {
       rows: page === null ? null : rows,
@@ -86,6 +87,7 @@ export function NetFreeChart({
   testId,
   use,
   compact = false,
+  below,
 }: {
   readonly variant: Variant;
   readonly ready: boolean;
@@ -104,6 +106,8 @@ export function NetFreeChart({
   /** The form of the start page (owner, 2026-12-15): closer rows, no milestones "When free again" and the control "Data
    *  table" of both charts out of sight until it has the keyboard focus (`Chart.quietTable`). */
   readonly compact?: boolean;
+  /** A further chart below both, on their time axis (the GitHub quota of the start page). */
+  readonly below?: ((axis: ChartAxis | undefined) => ReactNode) | undefined;
 }) {
   const range = historyRange(rangeId);
   const course = useCourse(variant, ready, foresee);
@@ -128,6 +132,7 @@ export function NetFreeChart({
         workspace={use.workspace}
         compact={compact}
       />
+      {below?.(course.axis)}
     </section>
   );
 }

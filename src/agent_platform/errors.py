@@ -183,7 +183,7 @@ NEXT: dict[str, str] = {
         "reads it instead. `--anyway` sends the instruction without this check."
     ),
     "ssh_missing": (
-        "This computer has no `ssh`, which the window of a cloud task needs to reach Claude Code: macOS has it at "
+        "This computer has no `ssh`, which the window of a cloud task needs to reach its session: macOS has it at "
         "/usr/bin/ssh; elsewhere install the OpenSSH client and run the command again. The task on agent.dfx.swiss is "
         "not affected."
     ),
@@ -342,7 +342,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "login to another organization."
     ),
     ("invalid_argument", "program_missing"): (
-        "You hold no own subscription login of the second agent program to move (`agent-platform credentials list`); "
+        "You hold no own subscription login of the second agent program to move (`agent-platform subscriptions list`); "
         "nothing was changed."
     ),
     ("invalid_argument", "same_account"): (
@@ -409,7 +409,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("hub_refused", "program_exists"): (
         "The new owner already holds a subscription login of the second agent program, so nothing was moved. A person "
-        "holds one: to take one back, first move or delete your own (`agent-platform credentials list`). An "
+        "holds one: to take one back, first move or remove your own (`agent-platform subscriptions list`). An "
         "organization holds several only on a hub with `org_program_subscriptions` on, which the platform switches per "
         "environment."
     ),
@@ -506,6 +506,14 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("hub_refused", "summary_waiting"): (
         "The hub has not made the figures of the subscriptions within a minute; none are printed. Run the command "
         "again shortly."
+    ),
+    ("hub_refused", "hours_waiting"): (
+        "The hub has not made the token use per hour within a minute; no figure is printed. Run the command again "
+        "shortly."
+    ),
+    ("hub_refused", "usage_waiting"): (
+        "The hub has not made the figures of the span within a minute; none are printed. Run the command again "
+        "shortly, or name a shorter span."
     ),
     ("hub_refused", "course_changing"): (
         "The subscriptions of the course changed between its pages several times in a row (a subscription was added, "
@@ -609,15 +617,16 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "command again."
     ),
     ("invalid_argument", "human_only"): (
-        "Only a person does this, and this tool acts with an identity of its own. A login's check for humans: the user "
-        'clicks into the picture in the web ("Meine Abos"); an agent may only give the automation up (`subscriptions '
-        "check --relay`). The screen of a platform browser: `agent-platform vnc --session <session_id>` opens its "
-        'page, where the user presses "Bildschirm übernehmen".'
+        "The device takes a click into a login's check for humans only from the person. Open the screen of the check "
+        "for your user with `agent-platform vnc --login <request_id>`, or let your user click into the picture in the "
+        'web ("Alle Abos"); `agent-platform subscriptions check --request <request_id> --relay` gives the automation '
+        "up."
     ),
     ("invalid_argument", "owner_only"): (
-        "This command replaces passwords at the mail provider, so only the account's own identity runs it: run it with "
-        "this tool holding that identity (`agent-platform status` names the mode), not with an agent identity of its "
-        "own."
+        "This command replaces or shows the passwords of the mail provider; it needs the account's own identity, which "
+        "an agent of a person never holds. Your user sets a mailbox password in the provider's web panel; then store "
+        "it with `agent-platform subscriptions mailbox --id <subscription_id> --mailbox-password-stdin ...`. The "
+        'password of an organization\'s KAS login an admin of it reads in the web ("Passwort anzeigen").'
     ),
     ("invalid_argument", "kas_missing"): (
         "No KAS login is stored: store it once with `printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials "
@@ -697,9 +706,9 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("hub_refused", "human_only"): (
         "This step stays with the person. A session makes nobody an admin of an organization where the person cannot "
         "confirm it with a passkey. The hub never gives the organization's KAS login to a session, nor rotates an "
-        "organization that holds it for one, and shows its password only to the person's own identity, never to an "
-        "agent. The user runs the command with this tool signed in as the user (for the password `agent-platform "
-        "credentials reveal-kas --org <org_id>`)."
+        "organization that holds it for one, and shows its password to no agent of a person: an admin reads it in the "
+        "web (`agent-platform credentials show-kas --org <org_id>` names the login). The screen of a "
+        "sandbox opens only from the agent tool on your user's own computer (`agent-platform vnc`)."
     ),
     ("hub_refused", "kas_takeover_running"): (
         "Another run of `subscriptions mailbox --from-kas` holds the organization's KAS login until `until` (an admin "
@@ -762,11 +771,16 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("invalid_argument", "vnc_target"): (
         "Name exactly one screen: `--login <request_id>` (a Claude login waiting for a check for humans), "
-        "`--session <session_id>` or `--task <task_id>` (an open platform browser)."
+        "`--session <session_id>` or `--task <task_id>` (an open platform browser), or `--mac <session_id>` (the "
+        "dedicated Mac of a session)."
     ),
     ("no_device", "device_offline"): (
         "A device can serve this, but none of them is online now; wait until one is back (`agent-platform device "
         "list`) and run the command again."
+    ),
+    ("no_device", "device_outdated"): (
+        "The device's version does not support this yet (`agent-platform device list`): run the command again once the "
+        "platform updated the device."
     ),
     ("no_device", "login_cli_missing"): (
         "No device can take this now: the login program (Claude Code at the version the golden pins) is missing on "
@@ -788,6 +802,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("hub_refused", "hub_outdated"): (
         "The hub does not support this yet (custom fields, labels, saved views, links or the import of ADR-455, or "
         "the unique name of an organization); nothing was changed. Run the command again once the platform is updated."
+    ),
+    ("hub_refused", "removal_hub_outdated"): (
+        "The hub must be updated first: before that it removes your login of this provider without checking which "
+        "one it is, so it could remove another one; nothing was removed. Until then log it out with `agent-platform "
+        "subscriptions logout --id <subscription_id>`, and remove it once the platform is updated."
     ),
     ("invalid_argument", "unique_name_invalid"): (
         "The hub does not take this as a unique name; nothing was changed. It holds 2 to 40 letters a-z, digits and "
@@ -858,7 +877,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("invalid_argument", "setting_invalid"): (
         "`--set` takes NAME=VALUE, each name once: orchestrator_model, executor_model and session_model take a model "
-        "ID of `agent-platform models --org <org_id>`, default_handling takes todo, session or orchestrator."
+        "ID of `agent-platform models --org <org_id>`, default_handling takes todo, session or orchestrator, "
+        "default_modes takes none or coordinator."
     ),
     ("hub_refused", "device_retirement_off"): (
         "Retiring devices is switched off on this hub, or the hub does not have it yet; nothing was sent. It is "
@@ -929,9 +949,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("hub_refused", "ai_value_setting_refused"): (
         "The hub refused an entry of the settings (`options` names it, `pointers` the hub's place): a tier of pro, "
-        "max_5x, max_20x, team_standard, team_premium or enterprise, a price of at most USD 1000000, a subscription "
-        "the organization counts (`agent-platform costs value --org <org_id>` lists them for an admin), at most 500 "
-        "`--tier` in one call. Nothing was changed; correct it and run the command again."
+        "max_5x, max_20x, team_standard, team_premium, enterprise, openai_plus, openai_pro_100, openai_pro_200, "
+        "openai_pro_500, openai_business_standard, openai_business_premium, openai_enterprise or openai_edu, a price "
+        "of at most USD 1000000, a subscription the organization counts (`agent-platform costs value --org <org_id>` "
+        "lists them for an admin) with a tier of its provider (`offered_tiers` there), at most 500 `--tier` in one "
+        "call. Nothing was changed; correct it and run the command again."
     ),
     ("hub_refused", "merge_requests_off"): (
         "Merge requests to the hub are switched off on this hub, or the hub does not have them yet; nothing was sent "
@@ -1260,8 +1282,13 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("hub_refused", "mode_needs_instruction"): (
         "An agent inside a platform session cannot switch on a mode here: use the operation task.mode with a quote of "
-        "the instruction, or work on without the mode and name in your last answer, as a remaining point, that a "
-        "person switches it on in the task page."
+        "the instruction, or work on without the mode and say in your last answer that it "
+        "stayed off."
+    ),
+    ("hub_refused", "mode_stays_on"): (
+        "An agent inside a platform session cannot switch the coordinator off while the task has an open pull "
+        "request; nothing was changed. Work on with the mode: finish, commit and push the change, then end the turn; "
+        "the hub gives the next job."
     ),
     ("hub_refused", "mode_needs"): (
         "The mode needs other modes that are off (`missing`, when the hub names them; `modes list` shows what each "

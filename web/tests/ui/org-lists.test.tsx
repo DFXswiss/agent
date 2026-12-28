@@ -3,15 +3,17 @@
 // (two pages at first, at most `MAX_ROWS`; the heavy member rows two pages, `MEMBER_MAX_ROWS`, and the heavy device
 // cards one page, `DEVICE_MAX_ROWS`), the chips of a row are bounded with "N more – show", server paging shows
 // "Load more", and the rows' memo compares content (`sameValue`).
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { formatTime } from '../../src/core/encoding/time';
 import { createI18n } from '../../src/core/i18n';
+import { HubError } from '../../src/core/net/signedFetch';
 import type { DeviceRow } from '../../src/core/org/devices';
 import { type Directory, EMPTY_DIRECTORY } from '../../src/core/tasks/directory';
 import type { InviteRow } from '../../src/core/org/invites';
+import type { ListPage } from '../../src/core/org/pages';
 import type { MemberRow } from '../../src/core/org/members';
 import type { WorkgroupRow } from '../../src/core/org/workgroups';
 import type { PlatformInviteRow } from '../../src/core/platform/invites';
@@ -19,9 +21,11 @@ import { DEVICE_MAX_ROWS, DeviceList, deviceListRows } from '../../src/ui/screen
 import { MAX_ROWS, PAGE, sameValue } from '../../src/ui/screens/members/lists';
 import { MEMBER_MAX_ROWS, MemberList } from '../../src/ui/screens/members/MembersScreen';
 import { InviteList } from '../../src/ui/screens/members/OpenInvites';
+import { usePagedList } from '../../src/ui/screens/members/usePagedList';
 import { PlatformInviteRows } from '../../src/ui/screens/platform-invites/PlatformInvitesScreen';
 import { WorkgroupList } from '../../src/ui/screens/workgroups/WorkgroupsScreen';
 import { I18nProvider } from '../../src/ui/i18n';
+import { toEnd } from './reach';
 
 // the default device line of a workgroup row reads the workgroup from the hub (KOR-41): counted, not sent
 const placementReads = vi.hoisted(() => ({ count: 0 }));
@@ -54,16 +58,6 @@ function show(node: ReactNode) {
 function shown(testId: string) {
   const list = screen.getByTestId(testId);
   return { rows: list.querySelectorAll(':scope > li').length, total: list.dataset.total, shown: list.dataset.shown };
-}
-
-/** Clicks "more" until the window reached the end of what is loaded (one query of the page per click). */
-function showAll(testId: string) {
-  let more = screen.queryByTestId(`${testId}.older`);
-  for (let i = 0; i < 20 && more !== null; i += 1) {
-    fireEvent.click(more);
-    more = screen.queryByTestId(`${testId}.older`);
-  }
-  expect(more).toBeNull();
 }
 
 const member = (id: string, i: number): MemberRow => ({
@@ -218,8 +212,8 @@ describe('organization lists at volume', () => {
     show(<DeviceList items={deviceListRows(rows, context, null)} actions={{ org: 'o', flip: () => undefined }} />);
     // its cards are heavy rows: a window of one page (`DEVICE_MAX_ROWS`, ADR-086 section 1), not the table's
     expect(shown('devices.list').rows).toBe(DEVICE_MAX_ROWS);
-    expect(screen.getByTestId('devices.list.older')).toHaveTextContent('more entries – show');
-    showAll('devices.list');
+    expect(screen.getByTestId('devices.list.older')).toBeInTheDocument();
+    toEnd('devices.list');
     expect(shown('devices.list').rows).toBe(DEVICE_MAX_ROWS);
     const first = screen.getAllByTestId('devices.item')[0]!;
     // the workgroups are one quiet line
@@ -240,7 +234,7 @@ describe('organization lists at volume', () => {
     }));
     const loadMore = vi.fn();
     const onRevoke = vi.fn();
-    const paging = { hasMore: true, loading: false, loadMore };
+    const paging = { hasMore: true, loading: false, failed: false, loadMore };
     const view = show(
       <InviteList prefix="devices.invites" rows={rows} busy={false} onRevoke={onRevoke} paging={paging} />,
     );
@@ -293,7 +287,7 @@ describe('organization lists at volume', () => {
         rows={rows.slice(0, 2)}
         busy={false}
         onRevoke={() => undefined}
-        paging={{ hasMore: true, loading: true, loadMore }}
+        paging={{ hasMore: true, loading: true, failed: false, loadMore }}
       />,
     );
     expect(screen.getByTestId('platform-invites.rows.load-more')).toBeDisabled();
@@ -315,5 +309,35 @@ describe('organization lists at volume', () => {
     // maps are compared by identity only (one selector per list delivers the same map)
     expect(sameValue(map, new Map(map))).toBe(false);
     expect(sameValue({}, map)).toBe(false);
+  });
+});
+
+describe('a hub list read page by page', () => {
+  const id = (row: string) => row;
+
+  it('says that the next entries failed only after a failed further page, never after a failed re-read', async () => {
+    let fail = false;
+    const read = async (before: string | null): Promise<ListPage<string>> => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { rows: [before ?? 'first'], nextBefore: before === null ? 'second' : null, truncated: false };
+    };
+    const { result, rerender } = renderHook(({ version }) => usePagedList(read, id, version), {
+      initialProps: { version: 0 },
+    });
+    await waitFor(() => expect(result.current.rows).toEqual(['first']));
+    // the re-read of a change fails: the page says so, the end of the list does not
+    fail = true;
+    rerender({ version: 1 });
+    await waitFor(() => expect(result.current.code).toBe('unavailable'));
+    expect(result.current.rows).toEqual(['first']);
+    expect(result.current.paging).toMatchObject({ hasMore: true, failed: false });
+    // a further page that fails is said at the end of the list, until a read brings entries again
+    act(() => result.current.paging.loadMore());
+    await waitFor(() => expect(result.current.paging).toMatchObject({ failed: true, loading: false }));
+    fail = false;
+    act(() => result.current.paging.loadMore());
+    await waitFor(() => expect(result.current.rows).toEqual(['first', 'second']));
+    expect(result.current.code).toBeNull();
+    expect(result.current.paging).toMatchObject({ hasMore: false, failed: false });
   });
 });

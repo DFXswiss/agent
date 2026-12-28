@@ -361,6 +361,61 @@ def test_a_loop_that_ends_stores_the_last_position(harness: Harness) -> None:
     run(body)
 
 
+def test_a_fatal_error_stores_the_position_that_waits(harness: Harness) -> None:
+    """The next push meets a corrupt row, so its own transaction is rolled back: the position the hub acknowledged
+    before is stored with the fatal state, not lost with that transaction."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            await enqueue_many(env, "metrics", [METRICS])
+            assert (await env.sync.pusher._push()).acked_through == 1  # the loop's push: the position waits
+            await enqueue_many(env, "metrics", [METRICS])
+            async with env.pool.connection() as conn:
+                assert await outbox.pushed_origin_seq(conn) == 0
+                await conn.execute("UPDATE runner.outbox SET body_ct = 'x'::bytea WHERE origin_seq = 2")
+            await env.sync.pusher.run(env.context.stopping)
+            assert "runner.sync stopped code=outbox_corrupt\n" in env.log()
+            async with env.pool.connection() as conn:
+                assert await outbox.sync_fatal(conn) == "outbox_corrupt"
+                assert await outbox.pushed_origin_seq(conn) == 1
+
+    run(body)
+
+
+def test_a_cancelled_loop_stores_the_position_that_waits(harness: Harness) -> None:
+    """The daemon cancels the loop while the next push is on the way: the position of the push before is stored."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            await enqueue_many(env, "metrics", [METRICS])
+            pusher = env.sync.pusher
+            push = pusher._push
+            hanging = asyncio.Event()
+
+            async def once() -> PushOutcome:
+                if not posts(env):
+                    return await push()
+                hanging.set()
+                await asyncio.Event().wait()
+                raise AssertionError("never set")
+
+            pusher._push = once  # type: ignore[method-assign]
+            loop = asyncio.create_task(pusher.run(env.context.stopping))
+            async with asyncio.timeout(10):
+                await hanging.wait()
+            async with env.pool.connection() as conn:
+                assert await outbox.pushed_origin_seq(conn) == 0
+            loop.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await loop
+            async with env.pool.connection() as conn:
+                assert await outbox.pushed_origin_seq(conn) == 1
+
+    run(body)
+
+
 def test_nothing_due_within_the_interval_does_not_wait(harness: Harness) -> None:
     async def body() -> None:
         async with harness.env() as env:

@@ -3,11 +3,11 @@
 | Route | Caller |
 |---|---|
 | `POST /v1/workgroups/{wg}/deploy-targets` | a member who writes the workgroup (`targets.create`) |
-| `GET /v1/workgroups/{wg}/deploy-targets?before=&limit=` | a member who reads the workgroup: one page, newest first |
+| `GET /v1/workgroups/{wg}/deploy-targets?before=&limit=&total=` | a member who reads the workgroup: one page |
 | `GET /v1/deploy-targets/{id}` | a member who reads the target's workgroup |
 | `PUT /v1/deploy-targets/{id}/ask` | a member who writes the workgroup: the people to ask (`targets.set_ask`) |
 | `POST /v1/deploy-targets/{id}/retire` | a member who writes the workgroup (`targets.retire`) |
-| `GET /v1/deploy-targets/{id}/entries?after=&limit=` | the device (section 3.6) or a member who reads the workgroup |
+| `GET /v1/deploy-targets/{id}/entries?after=&before=&limit=` | the device (section 3.6) or a reader of the workgroup |
 | `POST /v1/deploy-targets/{id}/proposals` | the device |
 | `PUT /v1/deploy-targets/{id}/status` | the device |
 | `POST /v1/deploy-targets/{id}/signatures` | a member who reads the workgroup |
@@ -37,6 +37,7 @@ from starlette.responses import JSONResponse, Response
 
 from agent_hub.attention.read import readable_workgroups
 from agent_hub.credentials.routes import user_author
+from agent_hub.db import snapshot
 from agent_hub.deploy import attention, entries, targets
 from agent_hub.deploy.targets import NewTarget, Target
 from agent_hub.device.tasks import decode_cursor, encode_cursor
@@ -161,17 +162,30 @@ async def create_target(wg: str, body: CreateBody, context: Context, principal: 
     "/v1/workgroups/{wg}/deploy-targets", auth="browser", right="wg:read", read_resource="workgroup.deploy_targets"
 )
 async def list_targets(
-    wg: str, context: Context, principal: CurrentPrincipal, before: str | None = None, limit: str | None = None
+    wg: str,
+    context: Context,
+    principal: CurrentPrincipal,
+    *,
+    before: str | None = None,
+    limit: str | None = None,
+    total: str | None = None,
 ) -> dict[str, Any]:
     wg_id, user = _path(wg), user_id(principal)
     count = _count(limit, targets.PAGE_DEFAULT, 1, targets.PAGE_MAX)
     cursor = None if before is None else parse_id(before)
     if before is not None and cursor is None:
         raise HubError("request_invalid")
-    found, more = await _in_transaction(
-        context, lambda c: targets.listing(c, user=user, wg=wg_id, before=cursor, limit=count)
-    )
-    return {"targets": [targets.view(target) for target in found], "more": more}
+    if total not in (None, "true"):
+        raise HubError("request_invalid", detail={"pointers": ["/total"]})
+
+    def work(connection: Any) -> dict[str, Any]:
+        found, more = targets.listing(connection, user=user, wg=wg_id, before=cursor, limit=count)
+        answer: dict[str, Any] = {"targets": [targets.view(target) for target in found], "more": more}
+        if total is not None and cursor is None:  # the first page names it, the count only when more follow
+            answer["total"] = targets.total(connection, wg_id) if more else len(found)
+        return answer
+
+    return await asyncio.to_thread(snapshot.read, context.pool, work)  # the page and its total see the same targets
 
 
 @router.get("/v1/deploy-targets/{id}", auth="browser", right="wg:read", read_resource="deploy_target")
@@ -235,15 +249,19 @@ async def list_deploy_attention(
     count = _count(limit, ATTENTION_DEFAULT, 1, ATTENTION_MAX)
     cursor = None if before is None else decode_cursor(before)
 
-    def work(connection: Any) -> tuple[list[dict[str, Any]], Any]:
+    def work(connection: Any) -> tuple[list[dict[str, Any]], Any, int]:
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org_id)
         wgs = readable_workgroups(connection, org_id, user)
         return attention.list_mine(
             connection, org=org_id, user=user, wgs=wgs, now=context.clock(), before=cursor, limit=count
         )
 
-    items, following = await _in_transaction(context, work)
-    return {"items": items, "next_before": None if following is None else encode_cursor(*following)}
+    items, following, total = await _in_transaction(context, work)
+    return {
+        "items": items,
+        "next_before": None if following is None else encode_cursor(*following),
+        "total": total,
+    }
 
 
 # --- the mailbox (ADR-849 sections 3.5 and 3.6) ---
@@ -262,6 +280,7 @@ async def get_entries(
     context: Context,
     principal: CurrentPrincipal,
     after: str | None = None,
+    before: str | None = None,
     limit: str | None = None,
 ) -> Response:
     if _member(principal):
@@ -269,10 +288,13 @@ async def get_entries(
         target = await _in_transaction(context, lambda c: targets.readable(c, user, target_id))
     else:
         target = await _device(context, request, id)
-    first = _count(after, 0, 0, MAX_SAFE_INTEGER)
+    newest = before is not None
+    if newest and after is not None:  # one direction per read
+        raise HubError("request_invalid")
+    start = _count(before if newest else after, 0, 0, MAX_SAFE_INTEGER)
     count = _count(limit, entries.PAGE_DEFAULT, 1, entries.PAGE_MAX)
     entries.read_limit(context, target)
-    page = await asyncio.to_thread(entries.page, context, target, after=first, limit=count)
+    page = await asyncio.to_thread(entries.page, context, target, start=start, limit=count, newest=newest)
     return Response(content=page, media_type="application/json")
 
 

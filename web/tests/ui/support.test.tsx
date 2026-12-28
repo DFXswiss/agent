@@ -1,7 +1,7 @@
 // DFX support in jsdom (ADR-096, KOR-56): the release section of the workgroup settings with its confirmation dialog
 // (release, change, revoke, refusals, readers, archived workgroups), the support area of a support person (releases,
-// workgroup, conversation, composer, read release, ended release, polling), members' names of support authors in the
-// chat and in the audit, and the navigation entry.
+// workgroup, conversation with its list pages, composer, read release, ended release, polling), members' names of
+// support authors in the chat and in the audit, and the navigation entry.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { senderMark } from '../../src/core/community/mark';
@@ -22,9 +22,10 @@ import { idOf } from '../core/log/world';
 import { auditRow, T0 } from '../core/monitoring/fixtures';
 import { type OrgWorld, orgWorld } from '../core/org/world';
 import { type SupportWorld, supportWorld, TASK } from '../core/support/world';
-import { taskRow } from '../core/tasks/world';
+import { sessionRow, taskRow } from '../core/tasks/world';
 import { mount, names } from './org-world';
 import { appStandIn } from './app-stand-in';
+import { reach, readOn } from './reach';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -171,19 +172,147 @@ function samWorld(s: SupportWorld): OrgWorld {
   } as unknown as OrgWorld;
 }
 
-function serveTasks(s: SupportWorld, closed: string | null = null) {
-  const row = taskRow(
-    { org: s.w.org, wg: s.one, me: s.a.bob },
-    { task_id: TASK, main_session_id: null, closed_at: closed },
-  );
+const SESSION = '0190f000-0000-7000-8000-0000000000a7';
+const OPERATION = '0190f000-0000-7000-8000-0000000000b7';
+
+/** The task as the hub answers it to support; `named`: with its session, as the hub names the first 100 of a task. */
+function serveTasks(s: SupportWorld, closed: string | null = null, named = false) {
+  const scope = { org: s.w.org, wg: s.one, me: s.a.bob };
+  const row = taskRow(scope, { task_id: TASK, main_session_id: named ? SESSION : null, closed_at: closed });
+  const session = sessionRow(scope, { session_id: SESSION, task_id: TASK, device_id: s.a.dev1.id, state: 'idle' });
   s.client.on(`GET /v1/workgroups/${s.one}/tasks`, () => ({ tasks: [row], next_before: null }));
-  s.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: row, sessions: [] }));
+  s.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: row, sessions: named ? [{ session, transitions: [] }] : [] }));
   s.client.on('GET /v1/support/releases', () => ({
     releases: [
       { org_id: s.w.org, wg_id: s.one, access: 'write', granted_seq: 5, granted_at: '2026-11-21T12:00:00.000Z' },
     ],
   }));
 }
+
+/** A released task whose device changed twelve files and listed eleven issues, the first with eleven labels. */
+async function workedWorld(named = true) {
+  const s = await supportWorld({ access: 'read' });
+  await s.w.world.admitDevice(s.a.ada, s.a.dev1, [s.one]);
+  serveTasks(s, null, named);
+  await s.write(s.a.bob, 'task.meta', { title: 'Broken build' });
+  for (let at = 0; at < 12; at += 1)
+    await s.write(
+      s.a.dev1,
+      'session.file',
+      { path: `src/f${at}.txt`, op: 'write', sha256: 'a'.repeat(64), size: at },
+      { session: SESSION },
+    );
+  const issues = Array.from({ length: 11 }, (_, n) => ({
+    number: 20 - n,
+    title: `Issue ${n}`,
+    state: 'open',
+    author: 'octo',
+    labels: n === 0 ? Array.from({ length: 11 }, (_label, at) => `label-${at}`) : [],
+    url: `https://github.com/dfx/agent/issues/${20 - n}`,
+  }));
+  const of = { session: SESSION, ref: OPERATION };
+  const type = 'github.list_issues';
+  await s.write(s.a.dev1, 'operation.params', { operation_id: OPERATION, type, params: { repo: 'dfx/agent' } }, of);
+  const result = { issues, next_page: null, truncated: false };
+  await s.write(s.a.dev1, 'operation.result', { operation_id: OPERATION, status: 'succeeded', result }, of);
+  const operation = {
+    operation_id: OPERATION,
+    org_id: s.w.org,
+    wg_id: s.one,
+    task_id: TASK,
+    session_id: SESSION,
+    device_id: s.a.dev1.id,
+    actor_id: s.a.bob.id,
+    type,
+    state: 'succeeded',
+    error_code: null,
+    retryable: false,
+    duplicate_of: null,
+    attempt: 1,
+    params_event_id: null,
+    result_event_id: null,
+    created_at: '2026-11-21T12:00:00.000Z',
+    decided_at: null,
+    started_at: null,
+    finished_at: null,
+  };
+  s.client.on(`GET /v1/tasks/${TASK}/operations`, () => ({ operations: [operation], next_before: null }));
+  s.client.on(`GET /v1/operations/${OPERATION}`, () => ({ operation, transitions: [] }));
+  return { s, task: `/support/${s.w.org}/${s.one}/${TASK}` };
+}
+
+describe('the list pages of a released task', () => {
+  it.each([
+    ['of a session the hub names', true],
+    ['of a session the store does not know', false],
+  ])('leads from the conversation to every file %s, below /support', async (_name, named) => {
+    const { s, task } = await workedWorld(named);
+    const { router } = mount(samWorld(s), supportRoutes as never, task);
+    fireEvent.click(await screen.findByTestId('chat.files.toggle'));
+    expect(screen.getAllByTestId('chat.file')).toHaveLength(10);
+    expect(s.store.getState().tasks.sessions[SESSION] !== undefined).toBe(named);
+    fireEvent.click(screen.getByTestId('chat.files.show-all'));
+    expect(router.state.location.pathname).toBe(`${task}/sessions/${SESSION}/files`);
+    await waitFor(() => expect(screen.getByTestId('chat.files.page.rows')).toHaveAttribute('data-total', '12'));
+    expect(screen.getByTestId('chat.files.page.title')).toHaveTextContent('Broken build');
+    const paths = screen.getAllByTestId('chat.file.path').map((path) => path.textContent);
+    expect(paths).toEqual(Array.from({ length: 12 }, (_, n) => `src/f${11 - n}.txt`));
+    fireEvent.click(screen.getByTestId('chat.files.page.back'));
+    expect(await screen.findByTestId('support.task.back')).toBeVisible();
+  });
+
+  it('opens the files at their address directly', async () => {
+    const { s, task } = await workedWorld();
+    mount(samWorld(s), supportRoutes as never, `${task}/sessions/${SESSION}/files`);
+    await waitFor(() => expect(screen.getByTestId('chat.files.page.rows')).toHaveAttribute('data-total', '12'));
+    expect(screen.getAllByTestId('chat.file')).toHaveLength(12);
+  });
+
+  it('leads from the card of an operation to every entry and every label it answered with', async () => {
+    const { s, task } = await workedWorld();
+    const { router } = mount(samWorld(s), supportRoutes as never, task);
+    const card = within(await screen.findByTestId('operation.card'));
+    await waitFor(() => expect(card.getAllByTestId('operation.entry')).toHaveLength(10));
+    fireEvent.click(card.getByTestId('operation.listing.show-all'));
+    const page = `${task}/operations/${OPERATION}/result`;
+    expect(router.state.location.pathname).toBe(page);
+    await waitFor(() => expect(screen.getByTestId('task.result.page.rows')).toHaveAttribute('data-total', '11'));
+    fireEvent.click(screen.getByRole('link', { name: 'All labels of #20' }));
+    await waitFor(() => expect(screen.getAllByTestId('operation.entry.label')).toHaveLength(11));
+    expect(router.state.location.pathname).toBe(page);
+    fireEvent.click(screen.getByTestId('task.result.page.back'));
+    await waitFor(() => expect(screen.getAllByTestId('operation.entry')).toHaveLength(11));
+    fireEvent.click(screen.getByTestId('task.result.page.back'));
+    expect(await screen.findByTestId('support.task.back')).toBeVisible();
+  });
+
+  it('opens the result at its address directly', async () => {
+    const { s, task } = await workedWorld();
+    mount(samWorld(s), supportRoutes as never, `${task}/operations/${OPERATION}/result`);
+    await waitFor(() => expect(screen.getByTestId('task.result.page.rows')).toHaveAttribute('data-total', '11'));
+  });
+
+  it('shows no list without a release, of a task of another workgroup, or to a user outside the roster', async () => {
+    const files = `sessions/${SESSION}/files`;
+    const none = await supportWorld({ access: null });
+    serveTasks(none);
+    mount(samWorld(none), supportRoutes as never, `/support/${none.w.org}/${none.one}/${TASK}/${files}`);
+    expect(await screen.findByTestId('support.gone')).toBeVisible();
+    cleanup();
+    const { s, task } = await workedWorld();
+    const row = taskRow({ org: s.w.org, wg: await idOf('other wg'), me: s.a.bob }, { task_id: TASK });
+    s.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: row, sessions: [] }));
+    mount(samWorld(s), supportRoutes as never, `${task}/${files}`);
+    expect(await screen.findByTestId('support.gone')).toBeVisible();
+    expect(screen.getByTestId('support.list.back')).toHaveAttribute('href', task);
+    expect(s.client.of(`GET /v1/scopes/${s.one}/events`)).toHaveLength(0);
+    cleanup();
+    const former = await supportWorld({ former: true });
+    mount(samWorld(former), supportRoutes as never, `/support/${former.w.org}/${former.one}/${TASK}/${files}`);
+    expect(await screen.findByTestId('support.area.none')).toBeVisible();
+    expect(former.client.calls).toHaveLength(0);
+  });
+});
 
 describe('support area', () => {
   it('lists the releases by the names of support.info, opens the workgroup and the conversation and writes', async () => {
@@ -196,6 +325,9 @@ describe('support area', () => {
     await waitFor(() =>
       expect(within(release).getByTestId('support.release.name')).toHaveTextContent('Team in DFX AG'),
     );
+    // the list moves on while it is scrolled: nothing stands below it
+    const reload = screen.getByTestId('support.area.reload');
+    expect(reload.compareDocumentPosition(release)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(within(release).getByTestId('support.release.access')).toHaveTextContent('Read and write');
     fireEvent.click(within(release).getByTestId('support.release.open'));
     expect(await screen.findByTestId('support.wg.access')).toHaveAttribute('data-access', 'write');
@@ -235,6 +367,24 @@ describe('support area', () => {
       'Workgroup without a name in Organization without a name',
     );
   });
+
+  it('opens a long conversation at its head, and brings older items only when the reader comes back', async () => {
+    const s = await supportWorld({ access: 'read' });
+    serveTasks(s);
+    for (let at = 0; at < 120; at += 1) await s.write(s.a.bob, 'prompt', { text: `Item ${at}`, attachments: [] });
+    mount(samWorld(s), supportRoutes as never, `/support/${s.w.org}/${s.one}/${TASK}`);
+    const list = await screen.findByTestId('chat.timeline', undefined, { timeout: 20_000 });
+    await waitFor(() => expect(list).toHaveAttribute('data-total', '120'), { timeout: 20_000 });
+    const older = () => screen.getByTestId('chat.timeline.older');
+    const shown = Number(list.dataset.shown);
+    expect(shown).toBeLessThan(120);
+    // the older end stands in view below the head of the page when it opens
+    reach(older());
+    expect(list).toHaveAttribute('data-shown', String(shown));
+    reach(older(), false);
+    reach(older());
+    expect(list).toHaveAttribute('data-shown', '120');
+  }, 60_000);
 
   it('ends a view whose release is gone, reports a failed check and polls', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -308,7 +458,8 @@ describe('support area', () => {
       return { tasks: targets.length === 1 ? [row] : [], next_before: targets.length === 1 ? 'older' : null };
     });
     mount(samWorld(s), supportRoutes as never, `/support/${s.w.org}/${s.one}`);
-    fireEvent.click(await screen.findByTestId('support.tasks.load-more'));
+    await screen.findByTestId('support.tasks.older');
+    readOn('support.tasks');
     await waitFor(() => expect(targets.some((target) => target.includes('before=older'))).toBe(true));
   });
 

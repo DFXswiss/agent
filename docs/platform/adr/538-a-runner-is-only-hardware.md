@@ -63,6 +63,10 @@ The `CK` of persons sealed for the platform key stays on the runner devices unti
 The same pull request #1846 builds the execution part of the central executor (section 4b point 8) and registers its reconcile step, which acts only while a valid central certificate names the installation; by decision (2) no executor was certified in production, so the step made no call there; that hold ended on 2026-12-21 (amendment above, central-executor.md section 13).
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the largest work VM (`WORKVM_MAX_SIZE`, `WORKVM_MAX_CPUS`) is the hub's `workvm.max_size` and operator root in the guests (`GUEST_OPERATOR_ROOT`) the hub's `guest_operator_root`, sent in the device state's `decisions`.
 Sharpened by [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (2026-12-22, rule [E-96](../KONZEPT.md#e-96)): after the strip a runner device keeps on macOS the launcher of ADR-2020 section 3 and nothing else; section 6 is read that way, and every function it leaves on the device runs inside a Lima VM.
+Amended 2026-12-27 (pull request #3401): a token file on a device is no subscription and no access any more, before the strip of P6 and on every device.
+An entry that counts as a subscription always has a mail address, of every kind and from every source; a token file holds only a token and can have none.
+A further subscription of the operator with `use: pool` replaces it and serves as before, released by `org_operator_subscriptions` of the platform log alone (sections 2, 5, 6, 7 and 10).
+Section 5a says what the hub, the runner and the stored data do with the token files that are left.
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
@@ -92,9 +96,9 @@ request, `adr/README.md`.)
     installs the `login` extra and Chromium (`login/profile.py`), the installer downloads Claude Code for the host
     (`install/hosttools.py`), and `doctor` checks it (`login_cli`);
   - renews further subscriptions at the provider's token endpoint (`quota/renewal.py`) and measures every
-    subscription's quota (`quota/subscription.py`, `quota/further.py`, `quota/operator.py`, `quota/reader.py`) and the
+    subscription's quota (`quota/subscription.py`, `quota/further.py`, `quota/operator.py` until 2026-12-27, `quota/reader.py`) and the
     platform key's spend (`quota/openrouter.py`);
-  - reads operator secrets from files: subscription token files (`OPERATOR_SUBSCRIPTION_DIR`, `model/operator.py`),
+  - reads operator secrets from files: subscription token files (`OPERATOR_SUBSCRIPTION_DIR`, `model/operator.py`; ended on 2026-12-27, section 5a),
     the operator's GitHub token (`OPERATOR_GITHUB_TOKEN_FILE`, `github/operator.py`), the platform OpenRouter key
     (`OPENROUTER_KEY_FILE`, `model/provision.py`) and the OpenRouter management key of the DFX key issuer
     (`OPENROUTER_MANAGEMENT_KEY_FILE`, `dfxkeys/`);
@@ -204,7 +208,7 @@ sentence names devices of an organization itself, that sentence holds.
 - Function today on the runner: Renewal of further subscriptions, quota of every subscription, the operator pool's quota, the platform key's spend
   - Central executor: The central executor's periodic tasks; the election of ADR-090 §4 runs among central executors only.
 - Function today on the runner: Operator subscription token files
-  - Central executor: Further subscriptions of the operator with `use: pool` ([ADR-090](090-every-subscription-logged-in-centrally.md) §3), logged in centrally; no token file exists any more.
+  - Central executor: Further subscriptions of the operator with `use: pool` ([ADR-090](090-every-subscription-logged-in-centrally.md) §3), logged in centrally; since 2026-12-27 a token file is no subscription and no device reads one (section 5a).
 - Function today on the runner: Operator GitHub token file
   - Central executor: A GitHub identity record of the operator (company record of the operator organization, [ADR-078](078-github-identities.md)).
 - Function today on the runner: `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`
@@ -274,7 +278,7 @@ sentence names devices of an organization itself, that sentence holds.
     They were read from the provider's sign-in page in the image's browser; refused, the page had no scripts and could request no sign-in mail.
     They are destinations of the proxy only, never of a login's authorize URL.
     The containers run in the service account's own rootless Docker engine; the executor never uses the host's system engine (central-executor.md §2).
-    Building it confirms nothing: the confirmation is the orchestrator's of 2026-12-19 above (pull request #1846), and the hub host's hold of section 7 stays in force until a person has approved the activation of the container mode on the hub host.
+    Building it confirms nothing: the confirmation is the orchestrator's of 2026-12-19 above (pull request #1846), and the hub host's hold of section 7 stayed in force until a person approved the activation of the container mode on the hub host; the owner's approval of 2026-12-21 ended it (pull request #1962, central-executor.md section 2).
 
 ### 3. Model access through the central model relay
 
@@ -462,8 +466,7 @@ relay accepts only tokens it issued.
 record, opened by the central executor through the platform key (ADR-470 §3); `api_key`/`own` - the owner's
 `anthropic_api_key`; `subscription`/`shared` - the further subscription `subscription_id`, opened and checked against its
 sealed use for the session's organization (ADR-090 §3, the check of ADR-818 §5 executed at the relay); `subscription`/
-`file` - an operator subscription imported as a further subscription with `use: pool` (section 5; no token file is read
-at the relay); `platform` - the platform key record `platform_model_key` (section 2), with the organization's daily
+`file` - refused as `missing` (no token file is read at the relay, and since 2026-12-27 the hub orders none, section 5a); `platform` - the platform key record `platform_model_key` (section 2), with the organization's daily
 budget of the guest gateway unchanged.
 A check that fails is reported as `access_refused {session_id, seq, reason}`
 by the central executor (the reasons of 05-runner.md §10.1) and the request is refused; the relay takes no other
@@ -890,7 +893,7 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
   The ending is `params_invalid` for a `boot_sig` that does not verify against the registering device's key in its own verified platform log, or for items that do not belong to the operation.
   It is `params_lost`, retryable, when it keeps no items of the operation's pre-check, and `upstream_error`, retryable, for an upward transfer (the archive channel of sessions is not built) and for a type it does not execute yet.
 - A record in its own store (`runner.central_ended`) makes that end exactly once across a restart; the end, the result event and the transition are one transaction.
-- Built in `agent_runner.central.execution`; the reconcile step `central_operations` runs it after the protocol's round, only while a valid central certificate names the installation, and by the hold of section 7 step 5 no executor is certified in production.
+- Built in `agent_runner.central.execution`; the reconcile step `central_operations` runs it after the protocol's round, only while a valid central certificate names the installation; by the hold of section 7 step 5 no executor was certified in production when this part was built, and the owner's approval of 2026-12-21 ended that hold (pull request #1962, central-executor.md section 2).
 - No type is executed yet, and this part names why.
   The execution of a type through the session device's own executors (reused, never copied, [E-67](../KONZEPT.md#e-67)) needs the task owner, whose records alone an operation may open ([E-72](../KONZEPT.md#e-72), ADR-636), from a source the executor trusts; no field of the hub's lists names the owner today.
   It also needs the `operation.params` event, whose stored form the kept parameters must equal (04-crypto.md §4.15g), and which binds the workgroup, task and session to the registering device's signature.
@@ -1087,10 +1090,9 @@ Until then they stay with the CI controller on the pool device, which takes no b
   The central executor opens them
   through the platform key exactly as a platform device does today (ADR-470 §3): the `CK` sealed for the platform key
   by today's platform devices is valid for the central executor once it holds the epoch.
-- Operator token files: the operator logs each subscription in once as a further subscription with `use: pool` (or
-  imports the current token of the file into such a record with the operator CLI, which seals it to the central
-  executor (section 1), never to the platform key of ADR-470; no device is needed for that).
-  The files are deleted when the strip of section 7 runs.
+- Operator token files: the operator logs each subscription in once as a further subscription with `use: pool`, which gives it its mail address.
+  A token file is no subscription since 2026-12-27 (section 5a).
+  The operator deletes the files; the platform deletes none ([operator-subscriptions.md](../runbooks/operator-subscriptions.md) section 4).
 - Operator GitHub token, OpenRouter key and management key: imported once with the operator CLI as records (section 2).
 - Before the strip (step P5 of section 7) no new secret is sealed for a platform key the runner devices hold (they
   stay W2 recipients of the `cred` scopes until the recipient rule of P6, whose rotations of every person's `CK` and
@@ -1219,10 +1221,47 @@ Until then they stay with the CI controller on the pool device, which takes no b
     Both are part of this
     residual and end with that rotation.
 
+### 5a. Token files are no subscriptions (amendment of 2026-12-27)
+
+**Rule.**
+An entry that counts as a subscription always has a mail address, for every kind of subscription and every source.
+
+**Reason.**
+The address says whose account an entry is: without it two entries of one account cannot be told from two accounts, nobody can be asked to log it in again, and a figure over all subscriptions counts what nobody can name.
+A token file holds one access token and a label, so it can never have an address; no change of its format gives it one, because the login that knows the address happens outside the platform.
+Its replacement exists and works: the further subscription with `use: pool` is logged in, renewed and measured centrally.
+
+**The hub.**
+- It lists, counts, places on, orders and notifies about no token file, and stores no reading of one.
+- The item `operator_quota` of an older runner is accepted and dropped; a device of an organization that sends one is refused as before.
+- A session whose current order is on a token file is decided again by the normal walk within the periodic review (at most 60 s).
+- `GET /v1/orgs/{org}/quotas` keeps `operator.granted`; `operator.subscriptions` is always empty.
+
+**The runner.**
+- It reads, measures and reports no token file, provisions no session from one and deletes none.
+- `OPERATOR_SUBSCRIPTION_DIR` and `OPERATOR_SUBSCRIPTION_ORGS` are retired names on every device: no value stops the daemon.
+  At the start it logs `config_ignored` with the name and the reason `replaced_by_further_subscription_use_pool`; `doctor` warns `token_files_ignored` in the check `operator_subscriptions`.
+- An order for a token file, which only an older hub gives, is refused as `missing`, and the hub decides again.
+- A session still bound to a token file loses that access at its gateway at once and gets a new order.
+- The organizations of the pool come from `org_operator_subscriptions` of the verified platform log alone; the list in the environment grants nothing.
+
+**What stays as history.**
+- `hub.operator_sample` keeps what was measured until its retention of 90 days ends, each pruned row with its copy in `hub.row_history`.
+- `hub.operator_quota` is emptied by the migration `20261227165119_no_token_files`, each row with its copy in `hub.row_history`.
+  The prepared figures `hub.operator_course`, `operator_newest`, `operator_step_gap` and `operator_step` are emptied without a copy, because they derive from the samples (rule E-66).
+  The empty tables stay for a rollback to the hub code before.
+- The decisions, observations and limits on token files, the use counted with the origin `operator`, the events and the audit stay as they are; an answer about an old decision still names its source `file`.
+
+**Rejected.**
+- A mail address written beside the token file: nothing checks it against the account, and the secret would still lie on a device's disk (rule E-50).
+- Reading the files on until the strip: the lists would go on counting entries that break the rule.
+
+There is no feature switch: the rule holds wherever the release runs.
+
 ### 6. Settings, programs and checks of a runner device after the strip
 
 - Refused with `config_invalid <NAME>`: `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`,
-  `OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_SUBSCRIPTION_ORGS`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPERATOR_GITHUB_USERS`,
+  `OPERATOR_GITHUB_TOKEN_FILE`, `OPERATOR_GITHUB_USERS`,
   `OPERATOR_GITHUB_ORG`, `LOGIN_ARGV`, `SUBSCRIPTION_LOGIN_ARGV`, `LOGIN_AUTOMATION`, `LOGIN_SANDBOX`,
   `CLAUDE_TOKEN_URL`, `CLAUDE_OAUTH_CLIENT_ID`, `ANTHROPIC_USAGE_URL`, `GITHUB_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_ID`,
   `GITHUB_APP_SLUG`, `DFX_KEY_MAX_HEADROOM_USD`, `DFX_KEY_MAX_PER_ORG`, `DFX_KEY_MAX_KEYS`,
@@ -1230,6 +1269,7 @@ Until then they stay with the CI controller on the pool device, which takes no b
   `MODEL_UPSTREAM_OPENROUTER`, `GITHUB_API_URL`, `GITHUB_WEB_URL`, `MAC_MDM_COMMAND` (after P3 and P4 the runner calls
   no provider, no GitHub API and no MDM).
   They become settings of the central executor.
+  `OPERATOR_SUBSCRIPTION_DIR` and `OPERATOR_SUBSCRIPTION_ORGS` are not refused: they are ignored with a log line since 2026-12-27 and become settings of nothing (section 5a).
 - **Devices of an organization** (a customer's own hardware, including the own Mac of ADR-074) are a recorded
   exception until open decision D-538-1 is taken: the rule E-62 covers them as well, but how a customer's credentials
   reach central work without handing that customer's keys to DFX's central executor (section 4a) is the owner's
@@ -1384,7 +1424,7 @@ path is removed only after every running session moved over by itself.
    The operator's secrets stay in their files on the runner devices, and no central secret is written before a valid central executor exists.
    This hold and its order are the decision of pull request #1448 in reply to a review finding, confirmed by the orchestrator on 2026-12-19 under the owner's standing rule.
    The container mode is built since pull request #1860, which keeps the hold until the proposal of section 2 is confirmed and a person has approved its activation on the hub host (central-executor.md §2).
-   The confirmation is the orchestrator's of 2026-12-19; the approval of the activation is not given, so the hold stands.
+   The confirmation is the orchestrator's of 2026-12-19; the owner gave the approval of the activation on 2026-12-21, and the hold ended with it (pull request #1962, central-executor.md §2; §13 there is the order of the activation in production).
    **The
    program and its role:** the central executor is the runner program, enrolled and certified like a platform
    device, while a valid central certificate names it (`agent_runner.central.role`): the hub sends the certificate,
@@ -1423,8 +1463,8 @@ path is removed only after every running session moved over by itself.
    newest copy of every executor is `refused`, and keeps its row while one copy is refused and another - of another
    executor or of the same executor's newer certification - is still open.
    **Not yet,
-   and where:** the operator's token files with their quota, the platform key's spend and the DFX key issuer stay on
-   the runner devices that hold these files until P3 imports them as records; a client may still address a login or a
+    and where:** the platform key's spend and the DFX key issuer stay on
+    the runner devices that hold these files until P3 imports them as records (the operator's token files stayed there likewise until 2026-12-27, section 5a); a client may still address a login or a
    check to a runner device it names itself (the hub only prefers the central executor) until the strip (P6); devices
    of an organization are outside (section 6, D-538-1): they are candidates of the election only for an owner no
    central executor is eligible for, finish their own renewals and hand nothing over.
@@ -1473,7 +1513,7 @@ path is removed only after every running session moved over by itself.
    DFX key issuer and the measurement of the platform key's spend run there with the secrets (`agent_runner.relay.keys`);
    every token of the pool is written into a further subscription of the operator with `use: pool` (section 2), which
    the hub orders as `shared` and the relay serves from that record.
-   The relay reads no token file and no key file.
+    The relay reads no token file and no key file; since 2026-12-27 no device reads a token file either (section 5a).
    A
    runner device of the platform stops issuing DFX keys and measuring the spend while the hub names `secrets`.
    Left to
@@ -1503,9 +1543,10 @@ path is removed only after every running session moved over by itself.
    For Q5 there was no recommendation; the orchestrator chose variant A under the same mandate, as [KONZEPT part D](../KONZEPT.md#d-offen) records.
    Moving live credentials - the App key and registry token of the CI controller, the bot token of the Telegram bridge - is left out of P4.
    By the proposal of pull request #1448 of 2026-12-16, confirmed by the orchestrator on 2026-12-19 under the owner's standing rule (section 2), P4 also contains the container mode of `LOGIN_SANDBOX` for the logins of the central executor on the hub host; pull request #1860 builds it as an opt-in setting.
-   The container mode comes before the first certification of the hub host in production: it is confirmed by the orchestrator on 2026-12-19, and until a person has approved its activation the hub host is neither enrolled nor certified.
-   Until then every central function, the operations of P4 that the central executor carries out (not those rule E-88 gives the hub) among them, stays on the runner devices (P2 above).
-   Part 6 of P4 (pull request #1846, section 4b point 8) builds the execution part of the central executor and registers the reconcile step `central_operations`; it acts only while a valid central certificate names the installation, so in production, where by this hold no executor is certified, it makes no call and writes nothing.
+   The container mode comes before the first certification of the hub host in production: it is confirmed by the orchestrator on 2026-12-19, and until a person approved its activation the hub host was to be neither enrolled nor certified.
+   Until then every central function, the operations of P4 that the central executor carries out (not those rule E-88 gives the hub) among them, stayed on the runner devices (P2 above).
+   The owner's approval of 2026-12-21 ended this hold (pull request #1962, central-executor.md section 2).
+   Part 6 of P4 (pull request #1846, section 4b point 8) builds the execution part of the central executor and registers the reconcile step `central_operations`; it acts only while a valid central certificate names the installation, so in production, where by this hold no executor was certified, it made no call and wrote nothing while the hold stood.
    By rule E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md)) the outcome reads, the branch keeper's reads and the moved-target check named above go to the hub instead (section 4b points 6 and 7), and so does every item of this list ADR-1316 places on the hub.
 6. **P5 central platform key** (section 5): the release that knows the central family is on the central executors and
    in the operator CLI; the operator certifies its first epoch and wraps it for the central executors only; `CK` are
@@ -1679,7 +1720,7 @@ path is removed only after every running session moved over by itself.
   This changes the threat model of D-538-2 of 2026-12-12, which had ruled the hub host out because a compromised hub host yielded ciphertext only ([KONZEPT §5](../KONZEPT.md#k-5), ADR-003).
   What still separates the hub application from the central executor: separate processes under separate accounts, no shared key, and the central executor's keys and the credentials it opens never enter the hub's process, so the hub application stays blind as a process (section 1).
   What no longer separates them: the host boundary; root on the hub host, or a process that escapes to it from the hub, from the central executor or from the sandbox of a login (the container per login of section 2; it shares the hub host's kernel), reaches both.
-  That container mode is confirmed by the orchestrator on 2026-12-19 under the owner's standing rule and built as an opt-in setting by pull request #1860, unused until a person has approved its activation.
+  That container mode is confirmed by the orchestrator on 2026-12-19 under the owner's standing rule and built as an opt-in setting by pull request #1860, to stay unused until a person approved its activation; the owner approved it on 2026-12-21 (pull request #1962, central-executor.md section 2).
   The zero knowledge towards the hub of [KONZEPT §5](../KONZEPT.md#k-5) holds for the hub application, not against whoever controls the hub host; the decision of 2026-12-16 places the executor there despite that reach.
   This reach is recorded as an open deviation of its own: the row "[E-62](../KONZEPT.md#e-62) Kompromittierter Hub-Host" of the [open deviations](../KONZEPT.md#d-offen).
 
@@ -1714,7 +1755,7 @@ path is removed only after every running session moved over by itself.
   requirement of 2026-12-12 that the host must run the login VMs - hardware virtualization for Lima, the work image
   with its updates, and room for the parallel logins of ADR-100 - no longer applies to the hub host: there no login
   runs nested in the hub host's VM; the owner's words of 2026-12-16 doubt that a login needs a VM of its own and, if one is needed, place it in a separate Lima VM next to the hub host's VM; a container per login is the proposal of pull request #1448 (section 2).
-  It is confirmed by the orchestrator on 2026-12-19 under the owner's standing rule and built as an opt-in setting by pull request #1860, unused until a person has approved its activation.
+  It is confirmed by the orchestrator on 2026-12-19 under the owner's standing rule and built as an opt-in setting by pull request #1860, to stay unused until a person approved its activation; the owner approved it on 2026-12-21 (pull request #1962, central-executor.md section 2).
   The two further questions the text of D-538-2 named are not
   part of this decision and stay open as D-538-4 and D-538-5.
 - **D-538-3** Sealed session content (P7, section 4a): (a) the central executor is the session's executing principal
@@ -1800,7 +1841,7 @@ path is removed only after every running session moved over by itself.
 - [ADR-070](070-personal-connections-follow-the-instruction.md): `OPERATOR_GITHUB_USERS` and the operator's token
   are no runner settings; the operator's GitHub identity is a record the central executor uses (sections 2 and 6).
 - [ADR-079](079-no-approval-as-precondition.md) decision (c): the operator pool is served by the central executor
-  from further subscriptions of the operator, not from `OPERATOR_SUBSCRIPTION_DIR` on a runner device.
+  from further subscriptions of the operator; `OPERATOR_SUBSCRIPTION_DIR` serves nothing on any device, and the organizations come from the platform log alone (section 5a).
 - [ADR-106](106-vnc-when-a-human-is-needed.md): the login VM with its screen runs on the central executor's host,
   isolated from its keys, and `vnc.open {kind: "login"}` is routed to the central executor (section 2).
 - [ADR-100](100-parallel-subscription-logins.md) §3: the login VMs run on the central executor's host, never on a
@@ -1825,8 +1866,7 @@ path is removed only after every running session moved over by itself.
 - [ADR-681](681-github-app-company-identity.md): the central executor holds the App's private key and mints the
   installation tokens for sessions on platform devices; the organization's `cred` scope is rotated at the strip
   (section 5, P6).
-- [ADR-052](052-operator-subscriptions.md): the token files and their settings are replaced by further subscriptions
-  of the operator with `use: pool`.
+- [ADR-052](052-operator-subscriptions.md): superseded; the token files and their settings are replaced by further subscriptions of the operator with `use: pool`, and they ended on 2026-12-27 (section 5a).
 - [ADR-053](053-operator-github-account.md), [ADR-078](078-github-identities.md) §7: the token file is replaced by a
   GitHub identity record of the operator.
   ADR-078 also in its holder of identity records and signing keys: for

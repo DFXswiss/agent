@@ -3,11 +3,13 @@
 Status: Accepted (2026-12-24), the orchestrator's decision of 2026-12-24 (option A for the two open points of V11), reversible by the owner.
 Point 7 amended 2026-12-26 by #2897: the backfill of a token file checks its samples before it writes, and `prepared` is read before the rows; amended again by #2958: the check of the newest rows after a start.
 Points 10 and 11 added 2026-12-27 by #3134: the figures are ordered and their answer is fetched, and the course comes whole.
+Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, pull request #3401): a token file is no subscription any more, so the course, its backfill, its checks and its rehearsal handle records alone.
+What the points below say of token files, `hub.operator_step` and `hub.operator_newest` describes the time before; the migration `20261227165119_no_token_files` emptied these tables.
 Amends [ADR-2469](2469-page-the-course-of-the-subscription-summary.md) points 3 and 4 and [ADR-091](091-subscriptions-at-a-glance.md) §3c; builds on the step tables of #2448 and their backfill of #2458.
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
-- Summary: Every value of the course of `GET /v1/me/subscriptions/summary` comes from a row written with the sample, never from a sample read in the request: the step rows, and after the newest sample of a subscription the stretches of its figure in `hub.subscription_newest` and `hub.operator_newest`.
+- Summary: Every value of the course of `GET /v1/me/subscriptions/summary` comes from a row written with the sample, never from a sample read in the request: the step rows, and after the newest sample of a subscription the stretches of its figure in `hub.subscription_newest`.
   A span the kept steps do not hold is answered on the one they hold, and `history` names it.
   At its start the hub reads once what the summary reads, before it lends a connection.
   After a restart of the database under a running hub one thread finds the broken connections and opens new ones, one at a time and without the warm-up.
@@ -32,12 +34,12 @@ Neither the page size nor autovacuum caused it; the first reads of a server that
 
 1. **One source per value.**
    The figure of a subscription at a time is that of its newest sample before it.
-   A step that ends no later than the newest sample has its step row (`hub.subscription_step`, `hub.operator_step`).
+   A step that ends no later than the newest sample has its step row (`hub.subscription_step`).
    Every later step, the one that holds now included, takes the figure of the newest sample's row at the step's time.
    No request reads a sample for the course, and no other code computes a value of it.
 2. **The newest sample's row.**
    A figure changes after its sample only at times the sample itself names: the resets of its windows and the releases of its states.
-   So the write path stores it once as the stretches between them (`steps.stretches`): `starts`, `general` and `fable`, per record and owner in `hub.subscription_newest`, and per device, token file and whether the sample read it in `hub.operator_newest`.
+   So the write path stores it once as the stretches between them (`steps.stretches`): `starts`, `general` and `fable`, per record and owner in `hub.subscription_newest`.
    The figures are those of `summary.sample_free`, the function the step rows use.
 3. **A late sample.**
    It writes the steps it is the newest sample before, and the newest row only when no later one is stored.
@@ -57,24 +59,22 @@ Neither the page size nor autovacuum caused it; the first reads of a server that
    A step cut by the end of the span is answered whole.
    No span is refused that was answered before.
 7. **The backfill.**
-   The job `subscriptions.fill_steps` writes the newest rows of the samples kept before, after the steps: one sample per transaction, found by one probe of an index, backwards through the pairs of record and owner and then of device and token file, with a cursor moved in the same transaction.
+   The job `subscriptions.fill_steps` writes the newest rows of the samples kept before, after the steps: one sample per transaction, found by one probe of an index, backwards through the pairs of record and owner, with a cursor moved in the same transaction.
    A transaction locks the row of one pair alone, so it never waits in a circle with a write that stores several samples.
    Its commit does not wait for the disk (`synchronous_commit` off for that transaction only), and neither does one of `subscriptions.fill_usage_hours`, whose commits took up to 103.8 ms: a crash of the database forgets such a step as a whole, and the job does it again.
-   It begins right after the hub's start.
+   It begins 5 to 10 seconds after the hub's start (since #3143; before, right after it).
    Until it is done a value may be missing, and the answer says so: `history_page.prepared` is false, the web and the agent tool name the course incomplete, and the card "Model availability" draws no past.
    The request never falls back to the samples.
    It reads whether the backfill is done before it reads the rows, so a backfill that ends in between never makes an incomplete page look prepared.
-   A sample never read may replace a token file's read sample while a step works with it, and a row of the replaced one would beat every later sample never read.
-   So before it writes, a step takes the device's row of `hub.device_stream`, by which the device's pushes follow each other, without waiting for it, and checks that the read samples it used are still stored (`steps._hold_file`).
-   When a push runs or a sample is gone, it writes nothing and leaves its cursor; the next step reads the samples again.
-   The migration `20261226121933_subscription_step_repair` removes such rows an earlier backfill may have left, and only then lets it do the token files again.
+   Until 2026-12-27 it did the same for the token files, holding the device's row of `hub.device_stream`, because a sample never read may replace a token file's read one while a step works with it.
+   The migration `20261226121933_subscription_step_repair` removed such rows an earlier backfill had left.
    An earlier hub release that still writes after the migration, or after a rollback, stores samples without their newest row.
-   So after each start the job `subscriptions.check_newest` goes once over the pairs of record and owner and of device and token file, and brings a newest row up to the newest stored sample; it works like the backfill, one pair per transaction, and never waits for a push.
+   So after each start the job `subscriptions.check_newest` goes once over the pairs of record and owner, and brings a newest row up to the newest stored sample; it works like the backfill, one pair per transaction, and never waits for a push.
    Such a release also deletes samples without their newest row, so the job then goes over the rows themselves and removes those of a pair without any sample.
    A read row later than the read sample a step found goes only when its own sample is no longer stored: a push may have stored it after the step looked.
 8. **The hub's start.**
    While the served pool opens its lanes it runs the summary's reads once, on the first connection it opens, for both lanes together and before any connection is lent (`pool.Rehearsed`, `subscriptions.rehearsal`).
-   It reads for at most 100 persons with a live browser session, and 10 sessions of each, what a request without a course reads, then the prepared rows of every subscription and token file in the four lengths, in small statements of their own.
+   It reads for at most 100 persons with a live browser session, and 10 sessions of each, what a request without a course reads, then the prepared rows of every subscription in the four lengths, in small statements of their own.
    It ends after 10 seconds at the latest.
    An error of it is logged and never keeps the hub from opening.
 9. **A restart of the database under a running hub.**
@@ -100,6 +100,7 @@ Neither the page size nor autovacuum caused it; the first reads of a server that
       Requests of one user for the same figures share an order that has not begun, and never one that has.
       One lock holds the orders that wait and the one being made, so none changes between the two while a request shares or drops it, and the hub's stop finds the one being made.
     - An order belongs to the user who left it; anybody else's request with its ID leaves an order of its own.
+      The token use per hour is ordered the same way ([ADR-2880](2880-the-token-use-per-hour-is-read-from-day-rows.md) point 9), on the same thread and under the same limits; an order also belongs to its route and organization.
     - An answer lies in the memory of the process for 60 seconds, at most 64 of them.
       An order no longer kept, also after a restart of the hub, is an unknown one, and the request with it leaves a new one.
     - No order is refused and none has a time limit.
@@ -110,6 +111,7 @@ Neither the page size nor autovacuum caused it; the first reads of a server that
       `history_page` keeps its fields: `next` is null, `counted` is `total` and `restarted` is false; `cursor` is accepted and ignored.
     - An agent tool from before this change reports `response_invalid` for the summary until it is updated.
       A second way that answers with the figures at once would keep the work inside the request, so there is none.
+    - Since 2026-12-27 the use of a chosen span is ordered the same way ([ADR-103](103-subscription-usage-per-person.md) section 9, SUB-USAGE-ORDER): the same thread makes it, and an order is found only for the read it was left for.
 11. **Less work per answer.**
     - The verdict of a subscription of another owner reads the digest the database keeps of the record's stored bytes (`record_digest`, [ADR-1963](1963-the-access-decision-reads-a-prepared-candidate-list.md) section 3) instead of the bytes, when the hub's process keeps the check of these bytes.
       The kept check is found by the digest and the author's key; the key, the epochs, the owner and the kind are read at every verdict as before.
@@ -140,7 +142,7 @@ Rejected:
 ## Consequences
 
 - An own record with a former owner has no value before the caller's first sample, where a value of the former owner stood for some spans.
-- A subscription keeps one row more per owner, a token file at most two per device.
+- A subscription keeps one row more per owner.
 - After a restart of the database under a running hub a single request took at most 65 ms on one core and 58 ms on four ([F-PR2721](../hub-call-inventory/F-PR2721.md)).
 - Of six requests at once right after such a restart with an empty disk cache some still go over 100 ms: 11 of 72 on four cores, at most 138 ms.
   Each of them meets a new connection without caches and reads from the disk, at the same time as the other five.

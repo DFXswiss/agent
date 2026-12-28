@@ -1,9 +1,24 @@
 """Fan-out signals of new events: the PostgreSQL channel and the after-commit announcement.
 
-**Channel.** `send` runs `pg_notify(CHANNEL, payload)` for every newly stored event inside the storing transaction;
-PostgreSQL delivers it to every `LISTEN`ing connection only when that transaction commits (never on a rollback), so
-every hub process (HUB-07's bus) learns of every committed event. The payload is canonical JSON with identifiers and
-the order, and the kind and session that tell a listener whether it needs the event at all:
+**Channel.** Every newly stored event is notified once on `CHANNEL` when its transaction is committed (never on a
+rollback), so every hub process (HUB-07's bus) learns of every committed event. Who sends it depends on the connection
+that stores the event (`carried`):
+
+- In a hub process the live bus sends it right after the commit, in a transaction of its own (`hold`,
+  `agent_hub.stream.bus`). A transaction that ran `pg_notify` holds one lock of the whole database server until its
+  commit is on the disk, so with the notification inside, all commits that store events went to the disk one after the
+  other and waited for each other (ADR-1191, #3300). The bus's transaction writes nothing and waits for no disk.
+- Without a bus (a command, a plain connection) the storing statement runs `pg_notify` itself, and PostgreSQL delivers
+  it at the commit.
+
+After the commit two notifications of one scope may overtake each other, and a process that dies between the commit
+and the notification sends none; the listener closes both gaps by the `scope_seq`, which has none
+(`agent_hub.stream.service`). One the bus fails to send it sends again, and an orderly stop of the hub sends what
+is left, the jobs' last ones included (`agent_hub.stream.bus`, `agent_hub.app`); what cannot be sent then either is
+lost and logged, a gap like that of a process that dies. When more messages wait than the bus keeps (`QUEUE_MAX`
+there), one message that reports a gap takes their place, and every process resyncs its receivers. The payload is
+canonical JSON with identifiers and the order, and the kind and session that tell a listener whether it needs the event
+at all:
 `{"org_id", "scope", "scope_id", "scope_seq", "kind", "session"}` (`session` null without one; well below the
 8000-byte limit of PostgreSQL). A hub process reads a watched kind only when one of its streams watches the session
 (13-work-vm.md section 13.6). It never carries content (other header fields, ciphertext, signatures); a listener reads
@@ -36,6 +51,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
@@ -45,6 +61,7 @@ import psycopg
 from agent_hub import signals
 from agent_hub.crypto.encoding import canonical
 from agent_hub.events import watched
+from agent_hub.http.timing import TimedConnection
 from agent_hub.stream.publish import UNCONSUMED, Audience, publish
 
 if TYPE_CHECKING:  # the store imports this module
@@ -117,9 +134,16 @@ def payload_around(stored: StoredEvent) -> tuple[str, str]:
     return before + key, after.removeprefix(str(stored.scope_seq))
 
 
-def send(connection: psycopg.Connection[Any], stored: StoredEvent) -> None:
-    """Queue the notification of a stored event in the current transaction (delivered at commit)."""
-    connection.execute("SELECT pg_notify(%s, %s)", (CHANNEL, payload(stored)))
+def carried(connection: psycopg.Connection[Any]) -> bool:
+    """Whether the live bus of this process sends the notifications of the connection's transactions after their commit
+    (`hold`); otherwise the storing statement notifies (module docstring)."""
+    return isinstance(connection, TimedConnection) and connection.carrier is not None
+
+
+def hold(connection: psycopg.Connection[Any], stored: Iterable[StoredEvent]) -> None:
+    """Leave the notifications of the stored events, in their order, to the live bus, which sends them once the running
+    transaction is committed; only for a connection that is `carried`."""
+    cast(TimedConnection, connection).hold([payload(event) for event in stored])
 
 
 def _uuid(value: object) -> UUID:

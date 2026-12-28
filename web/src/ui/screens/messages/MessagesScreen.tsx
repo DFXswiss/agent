@@ -3,9 +3,9 @@
 // the main pane, as a conversation's own page does with its person; beside it the card "Conversations" with the hub's
 // counts (conversations, unread messages), "Show all {n}" to the full list and the control to write to another member
 // (the design's People column is a later step). The full list of conversations is
-// the sub-page `/o/:org/messages/all`, read page by page from the hub ("Load more"), with its search by name and its
-// order. A row is a link to the conversation (its name, the hub's unread count, the number of messages and the time of
-// the newest one).
+// the sub-page `/o/:org/messages/all`, read page by page from the hub as it is scrolled, with its search by name and
+// its order. A row is a link to the conversation (its name, the hub's unread count, the number of messages and the time
+// of the newest one).
 import '../../../core/i18n/lazy/direct';
 import '../../../core/i18n/lazy/names';
 import { useId, useMemo, useState } from 'react';
@@ -16,6 +16,7 @@ import { memberRows } from '../../../core/org/members';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import type { RowProps } from '../../lists/WindowedList';
 import { personName } from '../../names/names';
 import { LoadError } from '../errors/pages';
@@ -84,8 +85,8 @@ export function LoadState({ load, retry }: { readonly load: Load<unknown>; reado
   return <LoadError code={load.code} testId="direct.error" retry={retry} />;
 }
 
-/** A failed "Load more" of a full list, above the rows it keeps: the error catalog's title in an alert, as the paged
- *  lists of `usePagedList` show their `code` (members' invites, devices); "Load more" stays to try again. */
+/** A failed further page of a full list, above the rows it keeps: the error catalog's title in an alert, as the paged
+ *  lists of `usePagedList` show their `code` (members' invites, devices); the end of the list tries again. */
 export function MoreError({ code, testId }: { readonly code: string | null; readonly testId: string }) {
   const { error } = useI18n();
   if (code === null) return null;
@@ -145,23 +146,23 @@ function StartConversation({ org }: { readonly org: string }) {
       }}
       data-testid="direct.start"
     >
-      <label htmlFor={fieldId} className="flex min-w-0 flex-col gap-1">
-        <span className="text-xs text-gray-500">{t('direct.start.label')}</span>
-        <select
+      <div className="flex min-w-0 flex-col gap-1">
+        <label htmlFor={fieldId} className="text-xs text-gray-500">
+          {t('direct.start.label')}
+        </label>
+        <PickerSelect
           id={fieldId}
           className="min-h-11 w-full min-w-0 max-w-[560px] rounded-[10px] border border-gray-300 bg-white px-4 text-sm"
+          options={[
+            { value: '', label: t('direct.start.choose') },
+            ...others.map((row) => ({ value: row.id, label: memberName(t, row) })),
+          ]}
           value={chosen}
-          onChange={(event) => setChosen(event.target.value)}
-          data-testid="direct.start.member"
-        >
-          <option value="">{t('direct.start.choose')}</option>
-          {others.map((row) => (
-            <option key={row.id} value={row.id}>
-              {memberName(t, row)}
-            </option>
-          ))}
-        </select>
-      </label>
+          onChange={setChosen}
+          testId="direct.start.member"
+          overlay
+        />
+      </div>
       <button type="submit" className={PRIMARY} disabled={chosen === ''} data-testid="direct.start.open">
         {t('direct.start.open')}
       </button>
@@ -283,6 +284,7 @@ export function ConversationsScreen() {
       ready={load.status === 'ready'}
       hasMore={load.status === 'ready' && load.data.nextBefore !== null}
       loading={busy}
+      failed={moreError !== null}
       onLoadMore={more}
       empty={
         load.status === 'ready' ? (

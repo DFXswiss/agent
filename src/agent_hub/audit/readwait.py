@@ -37,22 +37,24 @@ A chained first row is the very row the read would have appended at once (`at` t
 and detail); a chained repeat row is the row the sweeper would have appended, with `first_seq` in place of
 `first_wait`; only their place in the chain is later, after rows of writers that committed meanwhile.
 
-Four write routes take the same way for their own audit row (migrations `20261221090500_audit_wait_writes`, ADR-1191
-V51, `20261221113000_audit_wait_head_read`, ADR-1778 section 9, `20261226234000_org_unique_name`, ADR-2813, and
-`20261227044500_audit_wait_installation`, ADR-1191 V52): `org.pull_overview` of `PUT /v1/orgs/{org}/pull-overview`,
-`github.head_read_installation` of `PUT /v1/github-identities/{id}/head-read-installation`, `github.installation` of
-`PUT /v1/github-identities/{id}/installation` and `org.unique_name` of `PUT /v1/orgs/{org}/unique-name`, whose
-lock is the row of the organization's current name, so its changes are in the order of their commits: the actions of
-`ORDERED`, each written with `record` in the route's own transaction - appended at once while the lock is free, else
-stored here, committed with the change it records. Such a row is stored, never appended at once, while a row of the same
-action and organization still waits here, so rows the route's own row lock orders reach the chain in that order (the
-passes append in `id` order). That lock decides what is ordered: the overview's lock is the organization's setting row,
-so the saves of one organization are in the order of their commits; the lock of both installation routes is one company
-record's `hub.github_app` row, so the writes of one record are, while writes of two different records (two App
-identities of one organization) are ordered only by when each took its place, which for two writes at the same instant
-may differ from their commit order. Each row carries its own record as its target, so none is lost or attributed to
-another. The route then declares its audit deferred (`agent_hub.audit.recorder.deferred`), so the write log adds no row
-of its own.
+Five write routes take the same way for their own audit row (migrations `20261221090500_audit_wait_writes`, ADR-1191
+V51, `20261221113000_audit_wait_head_read`, ADR-1778 section 9, `20261226234000_org_unique_name`, ADR-2813,
+`20261227044500_audit_wait_installation`, ADR-1191 V52, and `20261227090552_core_merge_rule`, ADR-1153):
+`org.pull_overview` of `PUT /v1/orgs/{org}/pull-overview`, `github.head_read_installation` of
+`PUT /v1/github-identities/{id}/head-read-installation`, `github.installation` of
+`PUT /v1/github-identities/{id}/installation`, `org.unique_name` of `PUT /v1/orgs/{org}/unique-name` and
+`org.merge_rule` of `PUT /v1/orgs/{org}/merge-rules`: the actions of `ORDERED`, each written with `record` in the
+route's own transaction - appended at once while the lock is free, else stored here, committed with the change it
+records. Such a row is stored, never appended at once, while a row of the same action and organization still waits
+here, so rows the route's own row lock orders reach the chain in that order (the passes append in `id` order). That
+lock decides what is ordered: the overview's lock is the organization's setting row and the unique name's the row of
+the organization's current name, so the saves of one organization are in the order of their commits; the merge rules'
+lock is the row of one repository and base, so the saves of one rule are, and those of two rules only by when each took
+its place; the lock of both installation routes is one company record's `hub.github_app` row, so the writes of one
+record are, while writes of two different records (two App identities of one organization) are ordered only by when each
+took its place, which for two writes at the same instant may differ from their commit order. Each row carries its own
+record as its target, so none is lost or attributed to another. The route then declares its audit deferred
+(`agent_hub.audit.recorder.deferred`), so the write log adds no row of its own.
 
 The write log's first row of a key (`request.write` of an unchanged save, `request.refused` of a refused one) of the
 same routes takes the way of a read's first row (`deferrable_write`): exactly the method and route template of one of
@@ -104,15 +106,23 @@ So do the write log's first rows of the central admission of a VM start and of a
 (ADR-1191 V23 and V66; `WORK_START_ROUTES`: `POST /v1/device/work-start`, `POST /v1/device/run-placements/report` and
 `.../cancel`, the check widened in migration `20261226103900_audit_wait_work_start`); the routes write no audit row of
 their own (their records are `hub.work_start` and `hub.run_placement` with their history). Only the row waits here: a
-work start the hub judges still takes the lock for its judgement (`agent_hub.capacity.starts`, "Lock order").
+work start the hub judges takes the lock of the placements alone (`agent_hub.capacity.starts`, "Lock order"), so no
+path of it waits for the lock of the chain.
 
 So do the write log's first rows of a device's asks for the answer of a log query (ADR-1191; `LOKI_ROUTE`:
 `POST /v1/device/loki/query`, the check widened in migration
 `20261227081000_audit_wait_loki`). Only the asks wait here: the admission of a query and its outcome write their
 own rows `loki.read` as before.
 
+So do the write log's first rows of a report of the pull request watch (ADR-1191 V17; `PR_WATCH_ROUTE`:
+`POST /v1/device/pr-watch`, the check widened in migration `20261227153000_audit_wait_pr_watch`): the row of a report
+that audits nothing is stored in the report's own transaction (`agent_hub.http.writelog.append_first`), the row of a
+refused one in a transaction of its own as before. The rows `pr.conflict` and `pr.auto_merge` of a report are appended
+as before.
+
 `status` is what `GET /v1/orgs/{org}/audit/verify` tells of these rows (`agent_hub.audit.verification`): how many wait
-and since when.
+and since when, together with the windows of accepted pieces that are over and whose row no sweep has written yet
+(`agent_hub.audit.pieces.unwritten`).
 """
 
 from __future__ import annotations
@@ -120,7 +130,8 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Any, LiteralString
 
 import psycopg
@@ -149,7 +160,13 @@ FOUND_BATCH = 1000
 REPEAT_ACTION = "audit.repeat"
 FIRST_WAIT = "first_wait"
 """The detail key of a waiting repeat row whose first row waits too: that first row's `id` here."""
-ORDERED = ("org.pull_overview", "github.head_read_installation", "github.installation", "org.unique_name")
+ORDERED = (
+    "org.pull_overview",
+    "github.head_read_installation",
+    "github.installation",
+    "org.unique_name",
+    "org.merge_rule",
+)
 """The actions of the write routes that write their row with `record` (module docstring)."""
 WRITE_LOG = ("request.write", "request.refused")
 """The write log's actions (`agent_hub.http.writelog`) whose first row may wait here, for `ROUTES` only."""
@@ -162,6 +179,9 @@ INSTALLATION_ROUTE = ("PUT", "/v1/github-identities/{id}/installation")
 """The route of `github.installation` (ADR-1759 section 1, ADR-1191 V52), which takes the same way as `ROUTE`."""
 UNIQUE_NAME_ROUTE = ("PUT", "/v1/orgs/{org}/unique-name")
 """The route of `org.unique_name` (ADR-2813), which takes the same way as `ROUTE`."""
+MERGE_RULE_ROUTE = ("PUT", "/v1/orgs/{org}/merge-rules")
+"""The route of `org.merge_rule` (ADR-1153, amendment of 2026-12-26, migration `20261227090552_core_merge_rule`), which
+takes the same way as `ROUTE`."""
 TARGETED = ("device.launcher_order", "pr.release_approval")
 """The actions whose rows are written with `record_targeted`, ordered per target (module docstring, ML-03; of the
 release approvals only the rows of `agent_hub.release.update`, ADR-1821 section 14)."""
@@ -210,11 +230,15 @@ WORK_START_ROUTES = (
 LOKI_ROUTE = ("POST", "/v1/device/loki/query")
 """The route of a log query, whose write log rows - a device's asks for the answer - wait here (ADR-1191,
 `agent_hub.loki.routes`, migration `20261227081000_audit_wait_loki`)."""
+PR_WATCH_ROUTE = ("POST", "/v1/device/pr-watch")
+"""The report of the pull request watch, whose write log rows wait here (ADR-1191 V17,
+`agent_hub.contexts.routes.post_pr_watch`, migration `20261227153000_audit_wait_pr_watch`)."""
 ROUTES = (
     ROUTE,
     HEAD_READ_ROUTE,
     INSTALLATION_ROUTE,
     UNIQUE_NAME_ROUTE,
+    MERGE_RULE_ROUTE,
     *LAUNCHER_ROUTES,
     *CI_PLACEMENT_ROUTES,
     *WORK_PLACEMENT_ROUTES,
@@ -225,6 +249,7 @@ ROUTES = (
     *MEASURING_ROUTES,
     *WORK_START_ROUTES,
     LOKI_ROUTE,
+    PR_WATCH_ROUTE,
 )
 """Exactly the write routes whose write log rows wait here, method and route template each (their own rows: `ORDERED`
 and `TARGETED`; the routes of a placed CI check write none)."""
@@ -298,6 +323,15 @@ def store(connection: Connection, row: AuditRow) -> int:
     found = connection.execute(_STORE, _values(row)).fetchone()
     assert found is not None
     return int(found[0])
+
+
+@dataclass(frozen=True)
+class Waiting:
+    """A prepared row stored here to wait for its place, with its `id`; `agent_hub.audit.chain.StoredAudit` is
+    an appended one."""
+
+    id: int
+    row: AuditRow
 
 
 _EARLIER: LiteralString = (
@@ -543,16 +577,19 @@ def chained(pool: ConnectionPool[Connection], ids: Sequence[int]) -> dict[int, i
     return found
 
 
-def status(connection: Connection) -> dict[str, Any]:
+def status(connection: Connection, *, unwritten: tuple[int, datetime | None] = (0, None)) -> dict[str, Any]:
     """`{waiting, more, oldest_at}`: the rows that wait for their place now, counted up to `STATUS_LIMIT` (`more`:
     more wait), and the `at` of the oldest of them by `id` - a read's time, or for a repeat row the end of its window -
     (null when none waits); in the caller's transaction, reading at most `STATUS_LIMIT` + 1 waiting rows by an index
-    (`audit_read_wait_open`), never the chained rows."""
+    (`audit_read_wait_open`), never the chained rows. `unwritten` are the committed records whose row is not even
+    stored here yet and the time of the oldest of those counted (`agent_hub.audit.pieces.unwritten`): they wait as
+    well, so they are counted with these rows. With `more` the time is that of the counted ones alone."""
     found = connection.execute(_STATUS, (STATUS_LIMIT + 1,)).fetchone()
     assert found is not None
-    counted = int(found[0])
+    counted = int(found[0]) + unwritten[0]
+    times = [at for at in (found[1], unwritten[1]) if at is not None]
     return {
         "waiting": min(counted, STATUS_LIMIT),
         "more": counted > STATUS_LIMIT,
-        "oldest_at": None if found[1] is None else format_time(found[1]),
+        "oldest_at": format_time(min(times)) if times else None,
     }

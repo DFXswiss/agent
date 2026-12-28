@@ -129,7 +129,9 @@ describe('the tab Consumption', () => {
     expect(screen.getByTestId('consumption.workvm')).toHaveTextContent(
       'Work VM wvm-0a1b2c3d of session 0190f000 · measured 1 min · CPU 1 min 30 s (peak 2.00 cores)',
     );
-    expect(screen.queryByTestId('consumption.truncated')).toBeNull();
+    // both lists are whole here: no link to a page of either
+    expect(screen.queryByTestId('consumption.sessions.overview.show-all')).toBeNull();
+    expect(screen.queryByTestId('consumption.breakdown.overview.show-all')).toBeNull();
     // the Macs of the task from their sealed events
     // an assigned Mac runs: its runtime grows from its assignment
     const mac = {
@@ -313,6 +315,236 @@ describe('the tab Consumption', () => {
     );
   });
 
+  it('shows the jobs stored before work VMs stopped being logged, and that they end there', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.parse('2026-11-21T12:00:00.000Z'));
+    const t = await consumptionTab(() => consumptionBody(TASK));
+    await waitFor(() => expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('none'));
+    // a task without stored jobs says nothing of them
+    expect(screen.queryByTestId('consumption.jobs')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Per work VM and test run' })).toBeVisible();
+    const job = {
+      workvm_id: 'wvm-0a1b2c3d',
+      job_id: 'j-000000000001',
+      kind: 'exec',
+      command: 'npm',
+      state: 'exited',
+      exit_code: 0,
+      started_at: '2026-11-21T11:00:00.000Z',
+      ended_at: '2026-11-21T11:02:00.000Z',
+      duration_ms: 120_000,
+      output_bytes: 0,
+    };
+    // its end is not known: no run time, and nothing of it grows
+    const unended = { ...job, job_id: 'j-000000000002', state: 'running', exit_code: null, ended_at: null };
+    act(() =>
+      putEvents(t.store, t.wg, [
+        verified(t, 'workvm.run', job, { seq: 1 }),
+        verified(t, 'workvm.run', { ...unended, duration_ms: 0 }, { seq: 2 }),
+      ]),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('consumption.jobs')).toHaveTextContent(
+        '2 (exited: 1, end and run time not known: 1) · ran 2 min · only up to the release that stopped recording them',
+      ),
+    );
+    // one figure: the breakdown keeps its rows, and no job stands there
+    expect(screen.getByRole('heading', { name: 'Per work VM and test run' })).toBeVisible();
+    expect(screen.getByTestId('consumption.breakdown')).not.toHaveTextContent('j-00000000000');
+    expect(screen.queryByTestId('consumption.jobs-unread')).toBeNull();
+    // an event this browser cannot read is named, never left out in silence
+    act(() => putEvents(t.store, t.wg, [{ ...verified(t, 'workvm.run', null, { seq: 3 }), status: 'locked' }]));
+    expect(screen.getByTestId('consumption.jobs-unread')).toHaveTextContent('could not read: 1.');
+    expect(screen.getByTestId('consumption.jobs')).toHaveTextContent('2 (exited: 1');
+  });
+
+  it('says that the stored jobs could not be read when this browser can open none of them', async () => {
+    const t = await consumptionTab(() => consumptionBody(TASK), 'de');
+    await waitFor(() => expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('keine'));
+    const locked = (seq: number): EventEntry => ({ ...verified(t, 'workvm.run', null, { seq }), status: 'locked' });
+    act(() => putEvents(t.store, t.wg, [locked(1), locked(2)]));
+    expect(screen.getByTestId('consumption.jobs')).toHaveTextContent('konnte nicht gelesen werden');
+    expect(screen.getByTestId('consumption.jobs-unread')).toHaveTextContent('nicht lesen konnte: 2.');
+  });
+
+  it('reads the stored jobs apart from the test runs and Macs, which they never displace', async () => {
+    const reads: string[] = [];
+    const t = await consumptionTab(
+      () => consumptionBody(TASK),
+      'en',
+      (target) => {
+        const kinds = new URL(target, 'https://hub.example').searchParams.getAll('kinds').join(',');
+        reads.push(kinds);
+        // endless older jobs, but every test run and Mac on the first page
+        if (!kinds.includes('workvm.run')) return { events: [], next_before: null, head: 9 };
+        return { events: [], next_before: Math.min(Number(/before=(\d+)/.exec(target)![1]) - 1, 100_000), head: 9 };
+      },
+    );
+    expect(await screen.findByTestId('consumption.jobs-cut')).toHaveTextContent('only the newest stored jobs');
+    expect(reads.filter((kinds) => kinds.includes('workvm.run'))).toHaveLength(5);
+    expect(reads.filter((kinds) => kinds.includes('test.run'))).toHaveLength(1);
+    expect(reads.some((kinds) => kinds.includes('workvm.run') && kinds.includes('test.run'))).toBe(false);
+    expect(screen.queryByTestId('consumption.machines-cut')).toBeNull();
+    // the event store over its bound: the jobs go, the test run stays, and a line names the missing jobs only
+    const entry = (seq: number, kind: string): EventEntry => ({
+      org: t.org,
+      scopeId: t.wg,
+      scopeSeq: seq,
+      receivedAt: null,
+      event: { header: { kind, task: TASK } },
+      status: 'pending',
+      code: null,
+      header: null,
+      body: null,
+    });
+    act(() => putEvents(t.store, t.wg, [entry(1, 'test.run')]));
+    act(() =>
+      putEvents(
+        t.store,
+        t.wg,
+        Array.from({ length: 2 * MAX_EVENTS + 1 }, (_, index) => entry(10 + index, 'workvm.run')),
+      ),
+    );
+    expect(t.store.getState().events[t.wg]!.entries.has(1)).toBe(true);
+    expect(t.store.getState().events[t.wg]!.entries.has(10)).toBe(false);
+    expect(screen.queryByTestId('consumption.machines-evicted')).toBeNull();
+    expect(screen.getByTestId('consumption.jobs-cut')).toBeVisible();
+  });
+
+  it('says that older stored jobs are missing once the event store dropped some, also while it reads them again', async () => {
+    let finish: () => void = () => undefined;
+    let wait = false;
+    const none = { events: [], next_before: null, head: 9 };
+    const t = await consumptionTab(
+      () => consumptionBody(TASK),
+      'en',
+      (target) =>
+        wait && target.includes('workvm.run')
+          ? new Promise((resolve) => {
+              finish = () => resolve(none);
+            })
+          : none,
+    );
+    await waitFor(() => expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('none'));
+    // every job was read
+    expect(screen.queryByTestId('consumption.jobs-cut')).toBeNull();
+    const jobs = Array.from({ length: MAX_EVENTS + 1 }, (_, index): EventEntry => ({
+      org: t.org,
+      scopeId: t.wg,
+      scopeSeq: 10 + index,
+      receivedAt: null,
+      event: { header: { kind: 'workvm.run', task: TASK } },
+      status: 'pending',
+      code: null,
+      header: null,
+      body: null,
+    }));
+    act(() => putEvents(t.store, t.wg, jobs));
+    expect(screen.getByTestId('consumption.jobs-cut')).toHaveTextContent('only the newest stored jobs');
+    // "Reload": the figures miss the dropped jobs until the new read is done
+    wait = true;
+    const before = t.client.of(`GET /v1/scopes/${t.wg}/events`).length;
+    fireEvent.click(screen.getByTestId('consumption.reload'));
+    await waitFor(() => expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(before + 2));
+    expect(screen.getByTestId('consumption.jobs-cut')).toBeVisible();
+    await act(async () => finish());
+    await waitFor(() => expect(screen.queryByTestId('consumption.jobs-cut')).toBeNull());
+  });
+
+  it('keeps the newer read of the stored jobs when the first one, overtaken after dropped events, fails late', async () => {
+    const reads: { readonly finish: () => void; readonly fail: () => void }[] = [];
+    const none = { events: [], next_before: null, head: 9 };
+    const t = await consumptionTab(
+      () => consumptionBody(TASK),
+      'en',
+      (target) =>
+        target.includes('workvm.run')
+          ? new Promise((resolve, reject) => {
+              reads.push({ finish: () => resolve(none), fail: () => reject(new HubError('unavailable', 503)) });
+            })
+          : none,
+    );
+    await waitFor(() => expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('none'));
+    expect(reads).toHaveLength(1);
+    // the event store drops jobs while the first read is still under way; the newest one stays and is readable
+    const dropped = Array.from({ length: MAX_EVENTS }, (_, index): EventEntry => ({
+      org: t.org,
+      scopeId: t.wg,
+      scopeSeq: 10 + index,
+      receivedAt: null,
+      event: { header: { kind: 'workvm.run', task: TASK } },
+      status: 'pending',
+      code: null,
+      header: null,
+      body: null,
+    }));
+    const job = {
+      workvm_id: 'wvm-0a1b2c3d',
+      job_id: 'j-000000000001',
+      kind: 'exec',
+      command: 'npm',
+      state: 'exited',
+      exit_code: 0,
+      started_at: '2026-11-21T11:00:00.000Z',
+      ended_at: '2026-11-21T11:02:00.000Z',
+      duration_ms: 120_000,
+      output_bytes: 0,
+    };
+    const newest = verified(t, 'workvm.run', job, { seq: 10 + MAX_EVENTS });
+    act(() => putEvents(t.store, t.wg, [...dropped, newest]));
+    expect(t.store.getState().events[t.wg]!.entries.has(10)).toBe(false);
+    // nothing was read to its end: no figure and no note of it yet, also not while "Reload" reads anew
+    const nothingYet = () => {
+      expect(screen.queryByTestId('consumption.jobs')).toBeNull();
+      expect(screen.queryByTestId('consumption.jobs-cut')).toBeNull();
+    };
+    nothingYet();
+    fireEvent.click(screen.getByTestId('consumption.reload'));
+    await waitFor(() => expect(reads).toHaveLength(2));
+    nothingYet();
+    await act(async () => reads[1]!.finish());
+    const figure = '1 (exited: 1) · ran 2 min · only up to the release that stopped recording them';
+    await waitFor(() => expect(screen.getByTestId('consumption.jobs')).toHaveTextContent(figure));
+    expect(screen.queryByTestId('consumption.jobs-cut')).toBeNull();
+    // the late failure of the first read changes nothing
+    await act(async () => reads[0]!.fail());
+    expect(screen.getByTestId('consumption.jobs')).toHaveTextContent(figure);
+  });
+
+  it('shows a stored job only with the note on where the jobs end, and says when they cannot be read', async () => {
+    let fail: () => void = () => undefined;
+    const t = await consumptionTab(
+      () => consumptionBody(TASK),
+      'en',
+      (target) =>
+        target.includes('workvm.run')
+          ? new Promise((_, reject) => {
+              fail = () => reject(new HubError('unavailable', 503));
+            })
+          : NO_EVENTS(),
+    );
+    await waitFor(() => expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('none'));
+    // the chat had read this job before the tab opened
+    const job = {
+      workvm_id: 'wvm-0a1b2c3d',
+      job_id: 'j-000000000001',
+      kind: 'exec',
+      command: 'npm',
+      state: 'exited',
+      exit_code: 0,
+      started_at: '2026-11-21T11:00:00.000Z',
+      ended_at: '2026-11-21T11:02:00.000Z',
+      duration_ms: 120_000,
+      output_bytes: 0,
+    };
+    act(() => putEvents(t.store, t.wg, [verified(t, 'workvm.run', job, { seq: 1 })]));
+    expect(screen.queryByTestId('consumption.jobs')).toBeNull();
+    await act(async () => fail());
+    expect(screen.getByTestId('consumption.jobs')).toHaveTextContent('could not be read');
+    // the test runs do not depend on it
+    expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('none');
+  });
+
   it('reads no machine events while the task row is not known', async () => {
     const t = await taskWorld();
     t.client.on(`GET /v1/tasks/${TASK}/consumption`, () => consumptionBody(TASK));
@@ -346,6 +578,35 @@ describe('the tab Consumption', () => {
     expect(new Set(titles).size).toBe(titles.length);
   });
 
+  it('reads and shows the ten newest of each list and links to the page of all', async () => {
+    const body = consumptionBody(TASK);
+    const [session] = body.sessions as Record<string, unknown>[];
+    const [vm] = body.workvms as Record<string, unknown>[];
+    const id = (n: number) => String(n).padStart(2, '0');
+    const answer = (workvms: number) =>
+      consumptionBody(TASK, {
+        total: { ...(body.total as object), sessions: 1234, workvms },
+        sessions: Array.from({ length: 10 }, (_, n) => ({ ...session, session_id: `s${id(n)}` })),
+        workvms: Array.from({ length: 10 }, (_, n) => ({ ...vm, workvm_id: `wvm-${id(n)}` })),
+      });
+    const t = await consumptionTab(() => answer(11));
+    expect(await screen.findAllByTestId('consumption.session.row')).toHaveLength(10);
+    expect(t.client.of(`GET /v1/tasks/${TASK}/consumption`)[0]!.target).toMatch(/\?limit=10$/);
+    // the number of the sessions is the hub's, never that of the rows
+    const sessions = screen.getByTestId('consumption.sessions.overview.show-all');
+    expect(sessions).toHaveTextContent('Show all 1,234');
+    expect(sessions).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/consumption/sessions`);
+    // the breakdown holds sealed test runs nobody counts: its link names no number
+    expect(screen.getAllByTestId('consumption.workvm')).toHaveLength(10);
+    const machines = screen.getByTestId('consumption.breakdown.overview.show-all');
+    expect(machines).toHaveTextContent(/^Show all$/);
+    expect(machines).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/consumption/machines`);
+    cleanup();
+    await consumptionTab(() => answer(10));
+    expect(await screen.findAllByTestId('consumption.workvm')).toHaveLength(10);
+    expect(screen.queryByTestId('consumption.breakdown.overview.show-all')).toBeNull();
+  });
+
   it('says when its page limit left older machine events out', async () => {
     const t = await consumptionTab(
       () => consumptionBody(TASK),
@@ -360,7 +621,8 @@ describe('the tab Consumption', () => {
     expect(await screen.findByTestId('consumption.machines-cut')).toHaveTextContent(
       'Only the newest 10,000 events of Macs and test runs were read',
     );
-    expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(10);
+    // ten pages of them, five of the stored jobs
+    await waitFor(() => expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(15));
     cleanup();
     await consumptionTab(() => consumptionBody(TASK));
     await waitFor(() => expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('none'));
@@ -377,7 +639,8 @@ describe('the tab Consumption', () => {
     const t = await consumptionTab(
       () => consumptionBody(TASK),
       'en',
-      () => {
+      (target) => {
+        if (target.includes('workvm.run')) return NO_EVENTS();
         pulls += 1;
         return pull();
       },
@@ -418,10 +681,12 @@ describe('the tab Consumption', () => {
     await consumptionTab(
       () => consumptionBody(TASK),
       'en',
-      () =>
-        new Promise((resolve) => {
-          late = () => resolve(NO_EVENTS());
-        }),
+      (target) =>
+        target.includes('workvm.run')
+          ? NO_EVENTS()
+          : new Promise((resolve) => {
+              late = () => resolve(NO_EVENTS());
+            }),
     );
     await screen.findByTestId('consumption.summary');
     cleanup();
@@ -464,7 +729,8 @@ describe('the tab Consumption', () => {
     const t = await consumptionTab(
       () => consumptionBody(TASK),
       'en',
-      () => {
+      (target) => {
+        if (target.includes('workvm.run')) return NO_EVENTS();
         pulls += 1;
         return NO_EVENTS();
       },
@@ -505,10 +771,9 @@ describe('the tab Consumption', () => {
     expect(screen.queryByTestId('consumption.tab')).toBeNull();
   });
 
-  it('says what was never measured, cuts the list, fails and reloads', async () => {
+  it('says what was never measured, fails and reloads', async () => {
     let answer: () => unknown = () =>
       consumptionBody(TASK, {
-        truncated: true,
         measured_at: null,
         total: {
           ...(consumptionBody(TASK).total as object),
@@ -541,7 +806,6 @@ describe('the tab Consumption', () => {
     );
     expect(infoTexts('consumption.info')[2]).toMatch(/^Der Netzwerk-Egress zählt die Modellanfragen der Sessions/);
     expect(screen.queryByTestId('consumption.models')).toBeNull();
-    expect(screen.getByTestId('consumption.truncated')).toBeVisible();
     await waitFor(() => expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('keine'));
     expect(screen.getByTestId('consumption.reserved')).toHaveTextContent('der Verbrauch steht unter CPU');
     // a failed re-read shows its failure, never the figures of an earlier read as if they were current (owner rule

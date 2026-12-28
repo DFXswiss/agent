@@ -12,11 +12,13 @@
     ["changed_by", "uuid"],
     ["reason", "text"],
     ["driver_state", "jsonb"],
-    ["settings_sealed", "jsonb"]
+    ["settings_sealed", "jsonb"],
+    ["wg_id", "uuid"]
   ],
   "primary_key": ["task_id", "mode"],
   "indexes": [
-    "(chosen_by) WHERE (state = 'on'::text)"
+    "(chosen_by) WHERE (state = 'on'::text)",
+    "(wg_id, changed_at DESC, task_id DESC) WHERE ((mode = 'monitor'::text) AND (state = 'on'::text))"
   ],
   "closed": [
     ["state", ["on", "off"]],
@@ -24,9 +26,21 @@
     ["reason", ["person", "session", "chooser_left"]]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "triggers": [
+    ["task_mode_wg", "O", ["row", "before", "insert"], "task_mode_wg"]
+  ],
   "notes": {
     "columns": [
-      "the working modes of tasks (KOR-75, migration 0057, ADR-098)"
+      "the working modes of tasks (KOR-75, migration 0057, ADR-098); the workgroup of the task (migration",
+      "20261227070500_task_mode_wg)"
+    ],
+    "indexes": [
+      "the tasks whose mode monitor is on per workgroup, for the list of the monitors (migration",
+      "20261227070500_task_mode_wg)"
+    ],
+    "triggers": [
+      "the workgroup of a mode set from its task before every insert, also of the previous hub code (migration",
+      "20261227070500_task_mode_wg)"
     ]
   }
 }

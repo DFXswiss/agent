@@ -4,7 +4,7 @@ This document is part of [ADR-2032](../adr/2032-webhook-deliveries-replace-githu
 It was read from the code at commit `a3896471`.
 
 It lists every request that `src/agent_hub`, `src/agent_platform` and `src/agent_core` send to GitHub, without tests and without `src/agent_doubles`.
-The IDs H-01 to H-112 are stable; H-67 to H-70 are not used.
+The IDs H-01 to H-115 are stable; H-67 to H-70 are not used.
 
 Three findings shape the plan:
 
@@ -76,8 +76,10 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
 - **E1 and E2, the reader client:**
   - Job `pulls.read` → `reader.read_pulls` → `Reader._pass` → `reconcile` and `read_pull`.
   - Job `pulls.ready` (every 5 s and at once by an event, #2939) → `ready.run` → `hubfacts.build_told`, with a client of its own under the same rate guard.
-    It begins no pass while less than half of the window's quota is left (`ready.RESERVE`).
+    While less than half of one of the installation's two REST budgets or of its GraphQL quota is left (`ready.RESERVE`), it builds only the pulls with a live merge request, or with the clean reviews their base needs, no failed check and no conflict, also while their checks still run (`hubfacts._AWAITED`, #3336).
+    It also builds the release pull request then (`_RELEASE`, note 7).
     It sends the rows of a build of the facts, no new exit and no new request row.
+    After a Ready that changed nothing else it sends H-14 and the checks of the merge commit, usually 4 requests, in place of a build (note 7, #3487).
   - The same pass → `hubfacts.build_due` → `build` and the rule modules, `mergepolicy.inputs.with_inputs`, `coordinator.basemerge.with_overlap`.
   - The same pass → `coordinator.carry.judge_due` and `coordinator.scope.judge_due`.
   - Job `glance.stages` → `check_stages` → `run_pass` → `_check` → `stages.decide` → `AppSource.ask`.
@@ -100,6 +102,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   No new exit (the hub call inventory F-PR2319).
 - Amended on 2026-12-24: #2441 adds one caller to E2, the job `prflow.dispatch` (`agent_hub.prflow.dispatch.Dispatcher`), only while the switches `hub_pr_orchestration` and `records_decide` are on.
 - Amended on 2026-12-26: #2915 adds one caller to E2, the job `prflow.ci_status` (`agent_hub.prflow.cistatus.StatusWriter`), every 15 s while the switches `hub_pr_orchestration`, `records_decide`, `github_mirror` and `github_mirror_checks_model` are on.
+  Since #3276 it sends nothing for a head its own task still works on.
 - Amended on 2026-12-24: #2549 adds one caller to E2, the job `records.outside_light` (`agent_hub.records.outside_light.Dispatches`, role `coordinator`, operation `actions.dispatch`), only while the switch `pull_records_outside_hub` acts; it sends H-77 for a pull request outside the core list.
   With the role `coordinator` and the existing operation `actions.dispatch` it sends H-77, `POST /repos/{o}/{r}/actions/workflows/{file}/dispatches`, once per light workflow of a marked intent `ci_dispatch` or `ci_recover`, and nothing else (`Dispatcher._call`); it reads nothing at GitHub.
   Each marked intent is sent at most once (`prflow.live` leaves it out), at most `LIMIT` 100 per page and `PAGES` 10 pages per pass every 30 s; no new exit.
@@ -115,12 +118,19 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   Each result is sent once; one GitHub did not take is sent again after 30 seconds and then after growing waits of at most 15 minutes, while the pull request stays open at that head.
   No new exit.
 - Amended on 2026-12-27: #3152 adds one caller to E2, the job `measuring.publish` (`agent_hub.measuring.writer.ResultWriter`), with the role `coordinator` and the new operation `measuring.results`.
-  Once per finished measuring run it reads the heads of develop and of the branch `measuring/results`, the open pull request of that branch, the changed lists (`contents` and `git/blobs`) and the commit of the branch.
+  Once per finished measuring run it reads the heads of develop and of the branch `measuring/results`, the open pull request of that branch, the changed lists (`contents` of the directory each one is in, which also names the folder of its entries, and `git/blobs`) and the commit of the branch.
   It then sends `POST …/git/trees`, `POST …/git/commits`, `POST …/git/refs` or `PATCH …/git/refs/heads/measuring/results`, and `POST …/pulls` or `PATCH …/pulls/{n}`: at most 12 requests per run.
   A pass that fails is repeated every 30 seconds for at most six hours; the provider's rate guard holds it like every other caller.
+  No new exit.
 - Amended on 2026-12-27: #3205 adds one caller to E2, the job `measuring.source` (`agent_hub.measuring.sources.SourceReader`), with the role `reader` and the new operation `measuring.source`.
   For a VM of a measuring run that waits for its source it sends `GET /repos/{o}/{r}/tarball/{sha}`, once per repository the VM needs, and keeps the link of the redirect, which it never follows; no code reaches the hub.
-  VMs that wait at the same time share a link, a failed read is repeated every 5 seconds for at most 20 minutes, and nothing is read while no VM waits; no new exit.
+  VMs that wait at the same time share a link, a failed read is repeated every 5 seconds for at most 20 minutes, and nothing is read while no VM waits.
+  No new exit.
+- Amended on 2026-12-27: #3234 adds one caller to `SourceReader` (E2, role `reader`, operation `measuring.source`), the job `pulls.skips` (`agent_hub.pulls.skips.Source`), which counts the tests a core repository skips in its code.
+  For a private repository it sends `GET /repos/{o}/{r}/tarball/{sha}` once per read; a public one needs no request of the API.
+  A repository is read only when its head changed, at most once in three hours, or one hour after a failed read: at most eight counted requests a day and private repository, and 24 only when every read fails.
+  It then downloads the archive itself from GitHub's archive host (`codeload.github.com`), which is no request of the API and spends no quota; the code passes through memory and is stored nowhere (E-67).
+  Each pass, every 30 seconds, first calls `Scope.refresh_installed` (E2 or E3) like the jobs above; all share one scope, and the first caller asks GitHub again once 300 seconds have passed since the start of the request that gave the last answer, or 30 seconds since the start of one that failed or gave a partial answer.
   No new exit.
 - Amended on 2026-12-23 (#2187): package S1c adds to the same job `deliveryledger.compare`, with no new exit:
   - E2, the App's JWT: `DfxAppProvider.hook_redeliver` (`POST /app/hook/deliveries/{id}/attempts`) and `DfxAppProvider.hook_address` (`GET /app/hook/config`, at most once an hour per hook), sent like `hook_page` as requests of the ledger.
@@ -174,7 +184,7 @@ One row per distinct call site: one endpoint in one function.
 | H-11 | src/agent_hub/pulls/reader.py | `read_pull` | GraphQL | `Pull`: list fields, merged state, comment bodies, head contexts (note 6) | Queue key `pull` from deliveries, reconcile, `mergeable` retry | Once per queued pull × pages of 100; ≥ 3 s apart | Reader guard, GraphQL points (note 1) | `store.write_pull`: `hub.core_pull`, `hub.core_check`, review rows | Seconds; feeds merge readiness |
 | H-12 | src/agent_hub/glance/github.py | `ask` | GraphQL | Per branch `ref{target{oid} compare{status behindBy}}`, per pull `mergeCommit{oid}` | Timer `glance.stages` `PASS_SECONDS` 150 | ≤ `TAKE` 5 pulls per pass × ≤ 5 queries; only while the guard is `ok` | Hub reader guard, GraphQL points; reader (note 1) | `hub.core_pull_stage` | Minutes; display of stages |
 | H-13 | src/agent_hub/centralbuilds/jobs.py | `_one` | REST | `GET /repos/{o}/{r}/branches/{branch}` | Timer `centralbuilds.loop` `INTERVAL_SECONDS` 60 | Once per rule in force per 60 s, conditional | Hub reader guard, core bucket, 304 free; reader (note 1) | Head SHA for the build decision | 60 s |
-| H-14 | src/agent_hub/automerge/hubfacts.py | `build` | REST | `GET /repos/{o}/{r}/pulls/{n}` | Facts build of a due pull (note 7) | Twice per build (start and head-moved check) | Reader, core bucket, 304 free (note 1) | Facts `open`, `draft`, `fork`, `mergeable`, base and head | Seconds before a merge decision |
+| H-14 | src/agent_hub/automerge/hubfacts.py | `build` | REST | `GET /repos/{o}/{r}/pulls/{n}` | Facts build of a due pull, or its Ready alone (note 7) | Twice per build (start, head-moved check), once per Ready alone, up to 3 more while `mergeable` is null | Reader, core bucket, 304 free (note 1) | Facts `open`, `draft`, `fork`, `mergeable`, base and head | Seconds before a merge decision |
 | H-15 | src/agent_hub/automerge/hubfacts.py | `build` | REST | `GET /repos/{o}/{r}` | Facts build, only when the pull names no default branch | At most once per build | Reader, core bucket, 304 free (note 1) | Default branch | Hours |
 | H-16 | src/agent_hub/automerge/hubfacts.py | `changed_files` | REST | `GET /repos/{o}/{r}/pulls/{n}/files?per_page=100&page=` | Facts build | Once per build × pages ≤ `FILE_PAGES` 30 | Reader, core bucket, always counted (note 1), once per base and head SHA (note 7) | Facts `protected`, `change_class`, `fork_approval` | Per head |
 | H-17 | src/agent_hub/automerge/rules/guard_config.py | `trusted` | REST | `GET /repos/{o}/{r}/contents/.github/pr-guard.json?ref={default}` | Facts build, `light_passes`, `with_inputs` | Up to 3 per build, same address | Reader, core bucket, 304 free (note 1) | Trusted guard configuration | Minutes; changes by a merge to the default branch |
@@ -185,7 +195,7 @@ One row per distinct call site: one endpoint in one function.
 | H-22 | src/agent_hub/automerge/hubfacts.py | `check_lists` | REST | `GET …/commits/{sha}/check-runs?per_page=100&page=` | Facts build; also `mergepolicy.inputs.release_gate` | Head and merge commit per build × pages ≤ 10 (note 8) | Reader, core bucket, 304 free (note 1); a draft from the mirror (7) | Facts `checks`, `red_checks`; merge commit rows in `hub.core_check` | Seconds before a merge |
 | H-23 | src/agent_hub/automerge/hubfacts.py | `check_lists` | REST | `GET …/commits/{sha}/status?per_page=100` | Same as H-22 | Head and merge commit per build (note 8) | Reader, core bucket, 304 free (note 1); a draft head from the mirror (7) | Commit statuses for the same facts | Seconds before a merge |
 | H-24 | src/agent_hub/automerge/hubfacts.py | `workflow_runs` | REST | `GET …/actions/runs?head_sha=&per_page=100&page=` | Facts build when the lifecycle names workflows | Head and merge commit per build × pages ≤ 10 | Reader, core bucket, 304 free (note 1); a draft head from the mirror (7) | `light_missing`, required workflows, ignored suites | Seconds to a minute |
-| H-25 | src/agent_hub/coordinator/checks.py | `_annotations` | REST | `GET …/check-runs/{id}/annotations?per_page=50` | Facts build with cancelled or failed runs | ≤ `READS` 10 per build, and as many for the other red runs of a coordinator pull | Reader, core bucket, 304 free (note 1) | Facts `check_details`: runs a time limit stopped, and `triage`: kind of each red check | Per head |
+| H-25 | src/agent_hub/coordinator/checks.py | `annotations_of` | REST | `GET …/check-runs/{id}/annotations?per_page=50` | Facts build with ended runs | ≤ `READS` 10 per build, as many for the other red runs of a coordinator pull, + 1 to 21 (note 7) | Reader, core bucket, 304 free (note 1) | Facts `check_details`: runs a time limit stopped, and `triage`: kind of each red check | Per head |
 | H-26 | src/agent_hub/coordinator/checks.py | `_workflow_runs` | REST | `GET …/actions/runs?head_sha=` | Facts build of a coordinator pull, in `rerun` | Once per build × pages ≤ 10 | Reader, core bucket, 304 free (note 1); a draft head from the mirror (7) | Triage: whether a failed run may be re-run | Minute |
 | H-27 | src/agent_hub/automerge/rules/gate.py | `light_passes` | REST | `GET /repos/{o}/{r}/pulls/{n}` | Facts build | Once per build, same address as H-14 | Reader, core bucket, 304 free (note 1) | Base and labels for the light-check rule | Seconds |
 | H-28 | src/agent_hub/automerge/rules/gate.py | `branches` | REST | `GET /repos/{o}/{r}` | Facts build, only without a default branch in the pull | At most once per build | Reader, core bucket, 304 free (note 1) | Default branch | Hours |
@@ -260,15 +270,18 @@ One row per distinct call site: one endpoint in one function.
 | H-101 | src/agent_hub/automerge/rules/migrations.py | `_listing` | REST | `GET …/contents/{parent of a series directory}` at the base, then `GET …/git/trees/{sha}` | Facts build of a pull that changes a migration | 2 per declared series per build | Reader, core bucket, 304 free (note 1) | Fact `migrations`: the file names of the base | Minutes |
 | H-102 | src/agent_hub/automerge/rules/migrations.py | `_required` | REST | `GET …/git/blobs/{sha}` | The same build, for the new files of an ID series | Once per blob SHA, ≤ `MAX_NEW` 500, no ETag | Reader, core bucket, always counted (note 1) | The `-- requires:` lines per blob, kept without other content | Immutable |
 | H-103 | src/agent_hub/automerge/rules/migrations.py | `_released` | REST | `GET …/contents/{series directory}/released.txt` at the base | The same build, when the pull renames a migration of the base | 1 per series with a rename | Reader, core bucket, 304 free (note 1) | Whether a repair moves a released file | Minutes |
-| H-104 | src/agent_hub/prflow/cistatus.py | `StatusWriter.post` | REST | `POST /repos/{o}/{r}/statuses/{sha}` | `prflow.ci_status` 15 s, an entry that differs from the last one posted (#2915) | Once per change of the state of a head's light checks, about 4 per head; ≤ `POSTS` 15 per pass | WRITE; DFX Agent App `status.hub` | Status `agent/light-checks` on the head | Not replaceable |
-| H-105 | src/agent_hub/pulls/review_carry.py | `Reads.parents` | REST | `GET …/git/commits/{sha}` | Comparison of a new head with its reviewed head (ADR-2930), in the `pulls.read` pass | One per merge commit after the reviewed head, ≤ `MAX_STEPS` 20 | Reader, core bucket (note 1) | The parents of the branch's own commits | Per commit, immutable |
-| H-106 | src/agent_hub/pulls/review_carry.py | `Reads.compare` | REST | `GET …/compare/{base branch}...{sha}` | The same comparison | One per merged commit and one per head compared | Reader, core bucket (note 1) | The merge base and the pull request's own patches at a head | Per head, fixed once the base branch was taken in |
-| H-107 | src/agent_hub/pulls/review_carry.py | `Reads.text` | REST | `GET …/contents/{path}?ref={sha}` | The same comparison, only for a list of test runs or response times and for a file both sides changed | 4 per list, 2 per such file | Reader, core bucket (note 1) | The rows of a list, or whether a change has one place | Per commit, immutable |
+| H-104 | src/agent_hub/prflow/cistatus.py | `StatusWriter.post` | REST | `POST /repos/{o}/{r}/statuses/{sha}` | `prflow.ci_status` 15 s, an entry that differs from the last one posted (#2915) | Once per change of the state of a head's light checks, about 5 per head; ≤ `POSTS` 15 per pass | WRITE; DFX Agent App `status.hub` | Status `agent/light-checks` on the head | Not replaceable |
+| H-105 | src/agent_hub/pulls/review_carry.py | `Reads.parents`, `Reads.only_lists` | REST | `GET …/git/commits/{sha}`; with one parent also `GET …/commits/{sha}` | Comparison of a new head with the reviewed one (ADR-2930), pass `pulls.read` | ≤ 2 per commit since, ≤ `MAX_STEPS` 20 commits | Reader, core bucket (note 1) | Parents and files of the branch's commits | Per commit, immutable |
+| H-106 | src/agent_hub/pulls/review_carry.py | `Reads.compare`, `Reads.removed` | REST | `GET …/compare/{base branch}...{sha}` or of the two merge bases | The same comparison | One per merged commit, head compared and Markdown file the base dropped | Reader, core bucket (note 1) | The merge base and the pull request's own patches at a head | Per head, fixed once the base branch was taken in |
+| H-107 | src/agent_hub/pulls/review_carry.py | `Reads.text`, `Reads._blob` | REST | `GET …/contents/{path}?ref={sha}`; over 1 MB also `GET …/git/blobs/{sha}` | The same comparison, for a file whose text decides, never a CSV file | ≤ 6 per such file, twice over 1 MB | Reader, core bucket (note 1) | Whether a change has one place or its merge no decision | Per commit, immutable |
 | H-108 | src/agent_hub/pulls/review_carry.py | `Reads.entries` | GraphQL | `Entries`: `Commit.file(path){mode oid}` of the changed files at four commits | The same comparison | One per 50 files (`FILES_PER_QUERY`) | Reader, GraphQL bucket | The mode and blob of each changed file | Per commit, immutable |
 | H-109 | src/agent_hub/pulls/review_carry.py | `Reads.pull` | REST | `GET …/pulls/{n}` | The same comparison, only outside the core repositories | One per comparison | Reader, core bucket (note 1) | Whether it is open, its head, its base branch and the default branch | Seconds |
-| H-110 | src/agent_hub/pulls/review_carry.py | `Reads.retargeted` | GraphQL | `RETARGETS`: `PullRequest.timelineItems` of the changes, forced pushes and deletions of the base branch | The same comparison, only when everything else proved the review | One per comparison | Reader, GraphQL bucket | Whether the base branch of the pull request was ever changed or rewritten | Until the next change |
+| H-110 | src/agent_hub/pulls/review_carry.py | `Reads.retargeted` | GraphQL | `RETARGETS`: `PullRequest.timelineItems` of the changes, forced pushes and deletions of the base branch | The same comparison, last, after the own changes of both heads | One per comparison | Reader, GraphQL bucket | Whether the base branch was ever changed or rewritten | Until the next change |
 | H-111 | src/agent_hub/workflowruns/sender.py | `send` | REST | `POST …/actions/workflows/{file}/dispatches` | `workflowruns.send` for a stored start | Once per request, never retried | WRITE; `actions.dispatch` | Start a permitted workflow | Not replaceable |
 | H-112 | src/agent_hub/workflowruns/sender.py | `send` | REST | `POST …/actions/runs/{id}/rerun-failed-jobs` or `…/rerun` | `workflowruns.send` for a stored re-run | Once per request, never retried | WRITE; `actions.runs` | Run a finished run again | Not replaceable |
+| H-113 | src/agent_hub/measuring/writer.py | `Repository.standing`, `Repository.write` | REST | Two branches, a commit, the open pull, the lists and their blobs, then the writes of section 6 | `measuring.publish` 30 s, a finished measuring run (#3152) | ≤ 12 per run and pass, at most six hours | DFX Agent App `measuring.results` | Commit and pull request of a run | Seconds |
+| H-114 | src/agent_hub/measuring/sources.py | `SourceReader.link` | REST | `GET /repos/{o}/{r}/tarball/{sha}`, redirect not followed | `measuring.source` 5 s, a VM that waits (#3205) | Once per repository and group of waiting VMs | DFX Agent App `measuring.source` | The download links the VM gets | Seconds: a link ends after minutes |
+| H-115 | src/agent_hub/automerge/hubfacts.py | `AppRead.merge_settings` | GraphQL | `repository { mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed }` | Facts build, only when H-52 names no merge setting (a token without contents write, #3336) | Once per repository and `standing.STANDS_S` 300 s | Reader, graphql bucket | Fact `merge_methods` | Hours |
 
 Notes:
 
@@ -286,6 +299,8 @@ Notes:
 6. `Pull` adds `baseRefOid merged mergedAt closedAt changedFiles mergedBy`, `allComments{databaseId createdAt body author}` and the head's `contexts`.
    A context is a `CheckRun` with its suite, app and workflow name, or a `StatusContext`.
 7. A pull is due (`hubfacts._DUE`) when it is open in a coordinated repository and named by an open task link not set `off`, by a coordinator task or by a live merge request, or, while `records_decide` is on, when its current head has a review record (`_RECORDED`, #2501).
+   Since #3586 the open release pull request `staging` -> `main` of DFXswiss/agent is due without any of these (`_RELEASE`), with the rank of a live merge request.
+   There is at most one, and a fork's `staging` is built once: one more pull request that is built when it changes and after `REBUILD_S`, whose unchanged rebuilds send nothing or conditional requests as below.
    It must also have no facts row, a moved head, a `changed_at` after the build's `source_read_at`, or a build older than `REBUILD_S` 300.
    Before #2576, at most `PER_PASS` 5 builds ran per pass of 1 s.
    Amended on 2026-12-24 (#2576): a pass builds the changes first, up to `URGENT_PER_PASS` 24, then up to `PER_PASS` 24 of all, `CONCURRENT` 4 builds at once, each taking the next due pull when it starts.
@@ -293,7 +308,7 @@ Notes:
    Amended on 2026-12-26 (#2864 and its follow-up): a pull with two clean reviews, or with a clean Review 1 where Review 2 follows the merge, whose build is older than `RENEW_S` 420 takes turns with the mere changes of others; the number of builds stays.
    One that cannot be merged as it is and did not change is due only after `REBUILD_UNMERGEABLE_S` 480.
    While the guard is slow (below `SLOW_BELOW`), one build reads at a time and only changes are built.
-   The builds read in the lane `read` of the hub's meter, REST only (resource `core`), and the floors of the executors' lanes do not hold them; only the guard's `PAUSE_BELOW` and GitHub's rate limits do.
+   The builds read in the lane `read` of the hub's meter, REST (resource `core`) except the merge settings of H-115 (resource `graphql`), and the floors of the executors' lanes do not hold them; only the guard's `PAUSE_BELOW` and GitHub's rate limits do.
    Amended on 2026-12-24 (follow-up of #2576): with the client of the one App of DFX Agent, whose requests are synchronous, one build reads at a time (`hubfacts.at_once`), and each call of `build_due` starts new builds for at most `PASS_S` 30 s.
    The code-bearing answers fixed by their own SHAs - the commits and comparisons of two SHAs (H-35, H-37, H-38, H-41, H-48, H-51, H-54) - are kept across passes without any patch (`hubfacts.SETTLED`).
    They are counted reads without an ETag; a rebuild of a head that did not move now sends none of them.
@@ -305,6 +320,29 @@ Notes:
    It is kept (`hubfacts.AppRead._file`): at a commit's SHA for good, once GitHub gave that commit after the `404`; at a branch as long as the listing of its directory, a conditional request, does not name it.
    A listing of `LISTING_MAX` 1000 entries may be cut, so the file is asked for as before.
    Measured in `tests/platform/hub/automerge/test_hubfacts_requests.py`.
+   Amended on 2026-12-27 (#3107): `hubfacts.SETTLED` also keeps git trees and files and directories at a commit's SHA, and keeps of a commit or a comparison only what the rules read.
+   After a push to the base the comparison of a pull (H-16, H-33, H-41, H-46) comes from the kept one and the comparison of the two bases, one counted read for all pulls of the base (`hubfacts._rebased`).
+   The repository and the rules of a branch (H-15, H-52, H-53 and the reads of H-56) are shared by all builds for `standing.STANDS_S` 300 s, or until a delivery of `standing.EVENTS`.
+   A file or directory of a branch (H-18, H-19, H-36, H-45, H-50) is shared by all builds while the tip of the branch is proven and the same (`agent_hub.automerge.standing`).
+   Measured in `tests/platform/hub/automerge/test_hubfacts_standing.py`.
+   The comments (H-32), reviews (H-43) and timeline (H-34) of the pull, the checks of its head and merge commit (H-20 to H-24, H-26, H-29, H-30) and the read for a moved head (H-14) come from the mirror (`agent_hub.automerge.mirrored`).
+   That holds for every pull, not only a draft, while the conditions of ADR-2939, "Requests of a build", prove the mirror complete; else GitHub is asked.
+   A build within about 65 seconds of a change of the pull asks its comments, reviews, timeline, the workflow runs of the head and the checks of the merge commit, until the ledger compared that time.
+   Within the same time after a check, a status or a workflow run of the head it asks the head's workflow runs (H-24, H-26, H-29), and each list of its checks the mirror holds empty.
+   A commit the mirror holds only a workflow run of is always asked at GitHub.
+   Without the ledger the workflow runs of a draft's head are asked as well (`agent_hub.automerge.heldchecks`).
+   The activity of the head's branch (H-47) is asked once per head and then kept, and the annotations (H-25) once per ended check run.
+   Since [ADR-3478](../adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md) (amended on 2026-12-28) the build also asks those of the ended job `platform tests` of a head of `DFXswiss/agent`, which hold the verdict on the rows of its heavy runs (`agent_hub.automerge.heavyrows`).
+   Where a job that passed names no verdict, it reads the workflow file at the head as well, once per head (`GET …/contents/.github/workflows/platform-pr-check.yml?ref={sha}`).
+   Where that file has the check, the job is a copy of a partial re-run; there, and with several runs of the workflow at one head, the build lists the job's attempts (`GET …/commits/{sha}/check-runs?check_name=&filter=all&status=completed`) and reads the annotations of its original and of the other runs, at most `READS` 10 each.
+   Measured in `tests/platform/hub/automerge/test_mirrored.py`: a build again with nothing changed sends one request instead of 14.
+   A due pull whose inputs did not change is not built at all and sends no request (`agent_hub.automerge.unchanged`, measured in `test_hubfacts_unchanged.py`), except once in `WHOLE_S` 3600 s.
+   Amended on 2026-12-27 (#3487): a Ready that changed nothing but the draft keeps the facts without a build (`agent_hub.automerge.readied`, measured in `test_readied.py`): usually with 4 requests, one read of the pull (H-14) and the check runs, statuses and workflow runs of its merge commit.
+   When GitHub made another merge commit at the Ready, those three are asked of both, so 7 requests; the hub's own rows prove them only once the ledger looked about 65 seconds beyond the Ready.
+   Only a merge state `unstable` adds the checks of the head.
+   While GitHub names no merge state for a pull that is no draft, every build and every such Ready reads it again after each of `MERGEABLE_WAITS`; before, only `pulls.ready` did.
+   Still without one, the pull is built again up to 4 times (`told.AGAIN_S`).
+   A delivered GitHub review, and while the comments decide an edited or deleted comment, makes the pull due at once (`handoff.OUTDATED`): one build more when the reader's read then changes the row too.
    A pull request outside the core repositories is never due here: it has no row of `hub.core_pull`, and its facts come from H-97 alone (#2531).
 8. `release_gate` calls `check_lists` for the head a second time in the same build; the second call is a conditional request of the same address.
 9. `gate_passes` returns true before any request unless `gated` is passed, and `hubfacts._gate_holds` never passes it.
@@ -320,7 +358,7 @@ Notes:
     Amended on 2026-12-24: #2531 sets `live.WRITER` at the hub's start while the switch `pull_records_outside_hub` is on and `hub_pr_live` is off, with a writer that writes H-73 alone (`prflow.ready_writer`, every other kind refused before a call); with the switch off nothing sets it.
     The switch is the default predicate of `ready_writer.register` (keyword `wanted`); a later caller may pass its own, and the other conditions stay.
 12. Every REST read of the reader client is a conditional request keyed by path and parameters (`ETAGS_MAX` 4096 addresses).
-    A `304` costs no budget, except for the reads with `keep=False`: H-42, H-58, H-60 and H-102.
+    A `304` costs no budget, except for the reads with `keep=False`: H-42, H-58, H-60, H-102, H-105 (`Reads.only_lists` alone), H-106, H-107 and H-109.
     Amended on 2026-12-22 (#2101): each client keeps at most 32 MiB of answers (`ETAGS_MAX_BYTES`) and no single answer over 1 MiB (`ETAGS_MAX_ANSWER_BYTES`).
     No answer that carries code - a comparison, a pull request's files, a commit with its files, a git blob (`github_app.carries_code`) - is kept or read with its ETag, so each such read costs budget; the configuration files at a ref stay kept.
 13. `agent_core` is the legacy hub with its own entry point `agent-core` (`pyproject.toml`).
@@ -346,11 +384,13 @@ Notes:
     A row whose build of its head waits for the merge without a hold counts busy (#2598), so a retarget is read within a minute; it adds no request beyond the 360 an hour.
 16. The builds outside the core list (#2558): the reader's pass builds the facts of at most `outside_merge.PER_PASS` 1 pull request outside the core list, and at most `outside_merge.HOUR_MAX` 30 in any hour of the hub process.
     Only a row whose last read of H-97 names it open, no draft, green and mergeable, with a clean Review 1 and Review 2 record of its head, is built, again only once the row changed or its build is older than `hubfacts.MAX_AGE_S` 600 s.
-    A row never built goes first, then the oldest build; a build held for good (its head asked already, `held:release_base`, `held:person`, and since #2687 `held:stage`) is built again only once the row changed, and a row out of scope spends no build (#2598).
+    A row never built goes first, then the oldest build; a build held for good (`held:release_base`, `held:person`, since #2687 `held:stage`, and since #3178 `held:asked`), or one whose merge request waits, runs or merged, is built again only once the row changed, and a row out of scope spends no build (#2598).
+    Since #3178 a head whose request ended without the merge is built again for its age until nothing is open any more, within the same 30 builds an hour.
     Each build is the requests of H-14 to H-56 of one build of a core pull request, mostly conditional, so they add at most 30 builds an hour to B.
     Amended on 2026-12-26 (#3032): these builds share `hubfacts.SETTLED` with those of note 7, so a rebuild of a head that did not move sends none of its counted reads of commits and comparisons.
     `tests/platform/hub/contexts/test_merge_outside_hub.py` holds the hour's bound.
 17. The lists of test runs and response times (#2784): the first page of `Reconcile` (H-10) also asks the blob ID of both files on `develop` and `staging`, which adds no request.
+    Since #3245 it asks the tree ID of the folder of entries beside each file as well, and `Lists` reads the entries of a changed list with its file, in the same requests.
     H-100 reads the content of all changed files of a repository in one query, at most every 300 s, so six repositories with a list add at most 72 requests an hour.
 
 ## 3. Timers and constants
@@ -378,6 +418,10 @@ Notes:
 | `REBUILD_UNMERGEABLE_S`, `URGENT_PER_PASS`, `CONCURRENT` | `automerge/hubfacts.py` | 480 s, 24, 4 | Facts builds H-14 to H-56 (#2576) |
 | `FILE_PAGES`, `CHECK_PAGES`, `WORKFLOW_PAGES`, `PAGE` | `automerge/hubfacts.py` | 30, 10, 10, 100 | Page bounds of H-16, H-22, H-24 |
 | `COMPARE_FILES` | `automerge/hubfacts.py` | 300 | Most files of a pull taken from the comparison, H-16, H-33, H-46 (note 7) |
+| `STANDS_S`, `SETTLES_S`, `RECONCILED_S` | `automerge/standing.py` | 300 s, 10 s, 120 s | How long shared answers of a repository stand, and what proves a branch's tip (note 7) |
+| `PROJECTED_S`, `DRAFTS_MAX`, `PAGES_MAX` | `automerge/hubfacts.py`, `automerge/mirrored.py` | 2 s, 50, 20 | Wait for the projector, and the draft events and pages of a list taken from the mirror (note 7) |
+| `WHOLE_S`, `SEEN_MAX` | `automerge/unchanged.py` | 3600 s, 4096 | Longest time without a whole build, and the builds remembered (note 7) |
+| `MERGEABLE_WAITS`, `DRAFTED_MAX` | `automerge/hubfacts.py`, `automerge/readied.py` | 1, 1, 1 s, 4096 | Re-reads of H-14 while `mergeable` is null, and the drafts remembered for their Ready (note 7) |
 | `LISTING_MAX` | `automerge/hubfacts.py` | 1000 | Entries from which a directory's listing no longer proves a file missing (note 7) |
 | `RECONCILED_S` | `automerge/heldchecks.py` | 120 s | Oldest reconciliation beside which the mirror's checks of a draft are taken (note 7) |
 | `COMMENT_PAGES`, `FILE_PAGES` | `automerge/rules/guard.py` | 20, 30 | H-32 to H-34 |
@@ -503,8 +547,12 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-100 | ≤ 12 per hour × repositories with a list, 0 while no list changes |
 | H-101, H-103 | Builds of pulls that change a migration × (2 per series, plus 1 per series with a rename), mostly 304 |
 | H-102 | Once per blob SHA of a new migration |
-| H-104 | About 4 per head of an open pull request: waits, started, runs, ended; ≤ 60 per minute |
+| H-104 | About 5 per head of an open pull request: Review 1 ordered, runs, checks started, run, ended; ≤ 60 per minute |
 | H-105 to H-110 | Once per head whose clean review names an earlier head; per pass ≤ 5 in and 5 outside the core repositories |
+| H-111, H-112 | One per request a user's agent stored, ≤ 20 per pass of 5 s |
+| H-113 | ≤ 12 per finished measuring run: one per repository and night, and those started by hand |
+| H-114 | ≤ 1 per measuring VM and repository it needs |
+| H-115 | About 12 per hour and repository that hides its settings, no bound (note 24) |
 
 Notes to the formulas:
 
@@ -518,6 +566,9 @@ Notes to the formulas:
     Now the listing of `.github` at the same ref decides whether that path is asked; while the listing is unchanged and its entry is kept (`ETAGS_MAX` 4096 addresses, least recently used out first, keyed by path and parameters), it answers `304`.
     The listing's counted `200`s are one per (repository, base) after each change under `.github`, after each new token whose `ETag` GitHub does not match, and after the entry was pushed out of the cache.
     A repository without `.github` keeps one counted `404` per `build_due` call and again after `MEMO_S` (the listing's); a listing that fails, is no list, has 1,000 entries or has an entry that is no object or whose `name` is no string asks the path as before.
+
+24. H-115 is one request per `standing.STANDS_S` 300 s in a steady hour.
+    More are sent when builds that find no kept answer ask at once, after a failed read, which is not kept, after a delivery of `standing.EVENTS` and after a restart.
 
 ### Figures in the repository
 
@@ -706,9 +757,12 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-107 | `c-key` | No delivery carries a file | Once per head, its result kept (ADR-2930) | - |
 | H-108 | `c-key` | No delivery names a file's mode and blob | Once per head, its result kept (ADR-2930) | - |
 | H-109 | `c-key` | The hub keeps no base branch of a pull request outside the core repositories | Once per comparison, its result kept (ADR-2930) | - |
-| H-110 | `c-key` | The deliveries the hub received name a change of the base branch, but a lost one would be missed, so they prove none | Once per proven comparison, its result kept (ADR-2930) | - |
+| H-110 | `c-key` | The deliveries the hub received name a change of the base branch, but a lost one would be missed, so they prove none | Once per comparison of two own changes, its result kept (ADR-2930, ADR-3099) | - |
 | H-111 | `none` | A user's order; its run arrives as `workflow_run` | None; a write confirmed by `workflow_run` | - |
 | H-112 | `none` | A user's order; its attempt arrives as `workflow_run` | None; a write confirmed by `workflow_run` | - |
+| H-113 | `c-event` | `push` to the two branches and `pull_request` give the heads and the open pull request; no delivery carries a file | Once per run; a gap of E-93 until the hub's own rows answer it | - |
+| H-114 | `c-key` | No delivery carries a link, which ends after minutes | Once per VM; a gap of E-93 until the owner decides | - |
+| H-115 | `b` | The repository object of every payload | A field of the anchor reconciliation's repository query | S8 |
 
 Notes to the verdicts:
 
@@ -782,10 +836,10 @@ A row that ends gets no new work in any package; its verdict and package above s
 | `a + c-event` | 2 |
 | `a + c-key` | 1 |
 | `b` | 8 |
-| `c-event` | 9 |
-| `c-key` | 28 |
+| `c-event` | 10 |
+| `c-key` | 29 |
 | `c-content` | 0 |
 | `c-token` | 10 |
 | `write` | 13 |
 | `none` | 9 |
-| Total | 108 |
+| Total | 110 |

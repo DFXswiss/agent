@@ -117,7 +117,7 @@ The reader's behavior is tested there against isolated synthetic fixtures rather
 The variables below exist from the release that carries the App client of ADR-1137 on; a hub before it refuses every unknown `AGENT_HUB_*` name, so set them only once the environment's branch contains that release.
 Without them the reader does not run and every answer of the pull request routes says `reader: "not_configured"`.
 A partial or malformed set of the three App variables refuses the hub's start; the message names the variable and never its value.
-With them the job `pulls.read` reconciles every listed repository every 60 seconds (300 below 1,000 remaining GraphQL points) and writes the reader's state on every core repository.
+With them the job `pulls.read` reconciles every listed repository every 60 seconds (300 below 1,000 remaining points of a REST budget or the GraphQL quota) and writes the reader's state on every core repository.
 Beside it the job `pulls.ready` builds the facts of the pull requests a merge waits for, with the same rate budget (ADR-2939).
 
 1. **The webhook secret** (platform operator): `agent-platform github webhook create --owner DFXswiss` (or `POST /v1/platform/github-hooks {"owner":"DFXswiss"}`) answers the secret once; keep it only for the next step.
@@ -215,8 +215,9 @@ It does not prove that the organization owns or installed that installation.
 So, until package S5 of ADR-2032 replaces the binding by GitHub's own installation facts (`gh_installation`), an `app` hook's deliveries are stored and fed to the platform devices' sealed feed but never handed to the pull reader, whose rows the members of an organization read (`agent_hub.webhooks.relay.APP_HOOK_HANDOFF`); operators see only their counts.
 With S2 alone, the deliveries of owners without a hook of their own are stored for the mirror's later projection and replay (S3) and feed no reader.
 An `app` hook's delivery is refused `403` and counted
-- with the reason `installation` when its installation is bound by no public organization, or when it names none - `github_app_authorization`, `security_advisory` and a `ping` that names another App (an App's own `ping` names no installation and is accepted when its `hook.app_id` is the hook's App; its stored row is the App's account's);
-- with the reason `owner` when it names no owner (a repository whose owner login differs from its full name, an installation event without its account).
+- with the reason `installation` when its installation is bound by no public organization, or when it names none - `github_app_authorization`, `security_advisory` and a `ping` that names another App, each only when it names an owner (an App's own `ping` names no installation and is accepted when its `hook.app_id` is the hook's App; its stored row is the App's account's);
+- never with the reason `owner`.
+A delivery through either kind of hook whose owner cannot be read (a repository without a valid full name or whose owner login differs from it, an installation event without its account) is malformed: it is refused `400` and counted with the reason `owner_unread` (since 2026-12-27; before `403`, `owner`).
 Switching it on for an environment is a one-line change of `src/agent_hub/features.json` in a pull request.
 Only the owner of the GitHub organizations and of the App can take the steps below; no pull request does them.
 
@@ -401,6 +402,7 @@ It keeps the App's webhook on an `owner` hook; its only deadline is the one betw
   Check, within minutes: the first real delivery gives the `app` hook a `last_delivery_at`, no new `signature` refusal appears, and `handoff_skipped` with the reason `app_hook` does not grow.
   The target query, read with `received_at > '<the time of the move plus five minutes, UTC>'` in place of the hour, shows `integration` for the `app` hook and `organization` only for the main organization's new `owner` hook; with the hour it still shows that hook's `integration` rows from before the move.
   The refusals with the reason `installation` then count two kinds, both expected: the deliveries of an installation no public organization of the platform chose, and the deliveries that name no installation at all - `github_app_authorization` and `security_advisory`, which reach every App, and a `ping` of another App (the list at the head of this section, `routes._check`).
+  Each of these counts so only when it names an owner; one that names none is refused `400` and counted `owner_unread`.
   A `ping` is no general check here: GitHub lists a delivery for three days only, and a `ping` the hub stored already is refused with the reason `replay` (`409`); only a `ping` of the App's webhook listed within three days and not yet stored could be sent again from its "Recent Deliveries".
   Way back: a new `owner` hook of the main organization (step 3), whose secret goes into the App's webhook and into the organization webhook within its day.
   A pause of a week after it: harmless; the main organization's `owner` hook stays active for its organization webhook.

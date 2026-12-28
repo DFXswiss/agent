@@ -36,6 +36,13 @@ EXPECTED_HEADERS = {
     "cross-origin-opener-policy": "same-origin",
     "permissions-policy": "publickey-credentials-get=(self), publickey-credentials-create=(self)",
 }
+MERGE_HISTORY = (
+    "/github/DFXswiss/agent/pull/1526/merge-history/0193002d-0000-7000-8000-000000000001"
+    "/0193002d-0000-7000-8000-000000000002"
+)
+RELEASE = MERGE_HISTORY.replace("merge-history", "release")
+RELEASE_STEPS = MERGE_HISTORY.replace("merge-history", "release-steps")
+RELEASE_SIGN = MERGE_HISTORY.replace("merge-history", "release-sign")
 INDEX_HTML = b'<!doctype html><html><head><script type="module" src="/assets/app-1a2b.js"></script></head></html>'
 
 router = HubRouter()
@@ -272,6 +279,34 @@ def test_every_spa_route_serves_the_page(web: HubHarness, path: str) -> None:
     assert response.headers["content-type"] == "text/html; charset=utf-8"
 
 
+def test_the_list_pages_of_a_task_a_whiteboard_entry_and_the_muted_users_are_answered() -> None:
+    # each shows every entry of a list another page shows ten of (06-web.md section 12.3c C3)
+    task = "/o/{org}/t/{task}"
+    assert {
+        f"{task}/links",
+        f"{task}/fields",
+        f"{task}/labels",
+        f"{task}/queue",
+        f"{task}/operations",
+        f"{task}/sessions",
+        f"{task}/sessions/{{session}}/record",
+        f"{task}/charges",
+        f"{task}/charges/people",
+        f"{task}/consumption/sessions",
+        f"{task}/consumption/machines",
+        f"{task}/sessions/{{session}}/files",
+        f"{task}/operations/{{operation}}/result",
+        f"{task}/people",
+        f"{task}/history",
+        f"{task}/whiteboard",
+        f"{task}/whiteboard/{{entry}}/history",
+    } <= set(SPA_ROUTES)
+    assert {"/o/{org}/whiteboard/{entry}/history", "/o/{org}/w/{wg}/whiteboard/{entry}/history"} <= set(SPA_ROUTES)
+    assert "/community/mutes" in SPA_ROUTES
+    support = "/support/{org}/{wg}/{task}"
+    assert {f"{support}/sessions/{{session}}/files", f"{support}/operations/{{operation}}/result"} <= set(SPA_ROUTES)
+
+
 def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # 27 + the support area (ADR-096) + the hosted orchestrator, unassigned monitoring, "Who used how much" and the
     # platform overview of devices and VMs, and the way into the app next to the landing page (06-web.md section 2.4a),
@@ -314,11 +349,21 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # requests waiting for the reader (ADR-849 section 7); and the full to-do list of a task and the full list of the
     # organizations' KAS logins (ADR-418): a direct load of either was answered 404; and the backlog of a topic, a view
     # of the topic shell, with the full lists of one sprint and of the backlog proper (WM-21), routes of work management
-    # too; and the full list of the notes of tasks about a pull request (ADR-2925); and the overview page of a GitHub
-    # owner with the three lists behind its figures (ADR-2895); and the full list of the person's approval keys below a
-    # workgroup's pull requests page (ADR-1821)
-    assert len(SPA_ROUTES) == 142
-    assert "/o/{org}/w/{wg}/pulls/release-keys" in SPA_ROUTES
+    # too; and the list of the organizations' subscriptions that wait for an admin (ADR-796 section 13, ADR-1892);
+    # and the full list of the notes of tasks about a pull request (ADR-2925); and the overview page of a GitHub
+    # owner with the three lists behind its figures (ADR-2895); and the full list of the person's approval keys below
+    # a workgroup's pull requests page (ADR-1821); and the organization's setting of when the hub merges with its
+    # full list (ADR-1153, amendment of 2026-12-26); and the measuring runs of develop with their full list (ADR-2852)
+    # and the workgroups one item of the agent vault may be used in (06-web.md section 8.5); and the repositories of a
+    # GitHub owner with how much each ignores (ADR-3234); and the list pages of a task, of the versions of a whiteboard
+    # entry and of the muted users, each every entry of a list another page shows ten of (06-web.md section 12.3c C3),
+    # with the two of a released task that its conversation in the support area leads to (ADR-096)
+    assert len(SPA_ROUTES) == 183
+    assert {
+        "/o/{org}/repos/measuring",
+        "/o/{org}/repos/measuring/runs/all",
+        "/o/{org}/w/{wg}/pulls/release-keys",
+    } <= set(SPA_ROUTES)
     assert {"/o/{org}/t/{task}/todos", "/subscriptions/access/kas"} <= set(SPA_ROUTES)
     assert {
         "/o/{org}/topics/{topic}/board",
@@ -354,9 +399,15 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     assert "/o/{org}/t/{task}/children" in SPA_ROUTES
     pull = "/github/{owner}/{repo}/pull/{number}"
     assert {pull, f"{pull}/all", f"{pull}/ci-starts/{{wg}}", f"{pull}/notes/{{org}}"} <= set(SPA_ROUTES)
-    owner = "/github/{owner}"
-    assert {owner, f"{owner}/tests", f"{owner}/endpoints", f"{owner}/ignored"} <= set(SPA_ROUTES)
-    assert {"/o/{org}/open-pulls", "/o/{org}/open-pulls/all", "/o/{org}/settings/pull-overview"} <= set(SPA_ROUTES)
+    lists = ("", "/tests", "/endpoints", "/ignored", "/ignored/repositories")
+    assert {f"/github/{{owner}}{name}" for name in lists} <= set(SPA_ROUTES)
+    assert {
+        "/o/{org}/open-pulls",
+        "/o/{org}/open-pulls/all",
+        "/o/{org}/settings/pull-overview",
+        "/o/{org}/settings/merge-rules",
+        "/o/{org}/settings/merge-rules/all",
+    } <= set(SPA_ROUTES)
     assert {"/o/{org}/repos/{owner}/{name}", "/o/{org}/repos/{former}", "/o/{org}/t/{task}/pulls"} <= set(SPA_ROUTES)
     assert {"/o/{org}/pulls/obligations", "/o/{org}/w/{wg}/pulls/obligations"} <= set(SPA_ROUTES)
     assert {"/subscriptions/limits/{subscription}", "/offers"} <= set(SPA_ROUTES)
@@ -384,7 +435,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # and every responsible person of their pull requests older than 24 hours (PR-STALE-BY-PERSON)
     assert {"/o/{org}/pulls/people", "/o/{org}/w/{wg}/pulls/people"} <= set(SPA_ROUTES)
     assert "/o/{org}/messages/{member}/all" in SPA_ROUTES
-    assert "/settings/connections/vault" in SPA_ROUTES
+    assert {"/settings/connections/vault", "/settings/connections/vault/workgroups"} <= set(SPA_ROUTES)
     assert "/o/{org}/skills" in SPA_ROUTES
     assert "/o/{org}/starts" in SPA_ROUTES
     assert "/app" in SPA_ROUTES
@@ -399,7 +450,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
         "/subscriptions/usage/all",
         "/subscriptions/usage/{subscription}",
     } <= set(SPA_ROUTES)
-    assert {"/subscriptions/manage/all", "/subscriptions/all"} <= set(SPA_ROUTES)
+    assert {"/subscriptions/manage/all", "/subscriptions/all", "/subscriptions/orgs"} <= set(SPA_ROUTES)
     assert {"/platform/fleet/all", "/platform/fleet/{device}"} <= set(SPA_ROUTES)
     assert {"/settings/preferences", "/settings/connections", "/subscriptions/manage", "/subscriptions/access"} <= set(
         SPA_ROUTES
@@ -450,6 +501,27 @@ def web_routes() -> set[str]:
     return {route_pattern(path) for path in [*screen_paths(), *topic_view_routes()]}
 
 
+def test_spa_routes_have_the_list_pages_behind_ten_entries() -> None:
+    # the pages every entry stands on where another page shows ten of them (06-web.md section 12)
+    pull, settings = "/github/{owner}/{repo}/pull/{number}", "/o/{org}/w/{wg}/settings"
+    assert {
+        "/o/{org}/situation/organizations",
+        "/o/{org}/people/{person}",
+        "/o/{org}/pulls/open",
+        "/o/{org}/repos/{owner}/{name}/pulls",
+        # the merge section of a workgroup's settings, its deploy targets and the people to ask of one
+        f"{settings}/merge-grants",
+        f"{settings}/merge-managers",
+        f"{settings}/deploy-targets",
+        f"{settings}/deploy-targets/{{target}}/people",
+        # a pull request's merge, what a release brings with its rollout, and its approval
+        f"{pull}/merge-history/{{org}}/{{wg}}",
+        f"{pull}/release/{{org}}/{{wg}}",
+        f"{pull}/release-steps/{{org}}/{{wg}}",
+        f"{pull}/release-sign/{{org}}/{{wg}}",
+    } <= set(SPA_ROUTES)
+
+
 def test_spa_routes_are_the_routes_of_the_web_client() -> None:
     """Every screen route loads directly (KOR-35): a new screen that the hub does not serve fails here, also a view of a
     topic, which is a child route of the topic shell and no entry of a `routes.tsx` (WM-22: the timeline)."""
@@ -482,6 +554,15 @@ def test_spa_routes_are_the_routes_of_the_web_client() -> None:
         "/github/DFXswiss/agent/pull/1526/ci-starts/0193002d-0000-7000-8000-000000000002",
         # the list page of the notes of tasks in one organization (ADR-2925)
         "/github/DFXswiss/agent/pull/1526/notes/0193002d-0000-7000-8000-000000000002",
+        # the sub-page of every transition of its newest merge in one workgroup (its route of `SPA_ROUTES`)
+        MERGE_HISTORY,
+        # the sub-pages of its release section: everything it brings, every step of its rollout and its approval
+        RELEASE,
+        RELEASE_STEPS,
+        RELEASE_SIGN,
+        # the list page of the repositories of a GitHub owner, in its route and in another spelling (ADR-3234)
+        "/github/DFXswiss/ignored/repositories",
+        "/GitHub/DFXswiss/Ignored/Repositories/",
     ],
 )
 def test_the_deep_link_of_a_pull_request_serves_the_page(web: HubHarness, path: str) -> None:
@@ -537,11 +618,16 @@ DEEP_LINK_PATHS = (
     "/github/DFXswiss/tests",
     "/github/DFXswiss/endpoints",
     "/github/DFXswiss/ignored",
+    "/github/DFXswiss/ignored/repositories",
     "/GitHub/DFXswiss/",
     "/github/DFXswiss/agent/pull/1526",
     "/github/DFXswiss/agent/pull/1526/all",
     "/github/DFXswiss/agent/pull/1526/ci-starts/0193002d-0000-7000-8000-000000000002",
     "/github/DFXswiss/agent/pull/1526/notes/0193002d-0000-7000-8000-000000000002",
+    MERGE_HISTORY,
+    RELEASE,
+    RELEASE_STEPS,
+    RELEASE_SIGN,
     "/GitHub/DFXswiss/agent/PULL/1526/",
     "/github/DFXswiss/agent/issues/1526",
 )
@@ -572,13 +658,18 @@ def test_the_pages_of_the_deep_link_answer_within_100_ms(web: HubHarness, monkey
 
 
 PULL_REPO_PAGES = (
+    "/o/0193002d-0000-7000-8000-000000000001/pulls/open",
     "/o/0193002d-0000-7000-8000-000000000001/pulls/repos",
     "/o/0193002d-0000-7000-8000-000000000001/pulls/repos/DFXswiss/agent",
     "/o/0193002d-0000-7000-8000-000000000001/w/0193002d-0000-7000-8000-000000000002/pulls/release-keys",
+    "/o/0193002d-0000-7000-8000-000000000001/repos/measuring",
+    "/o/0193002d-0000-7000-8000-000000000001/repos/measuring/runs/all",
 )
 """The pages of the one entry "Pull Requests" that #1828 added to `SPA_ROUTES` (ADR-1516 section 5): every repository
 of the overview and one repository's open pull requests; and the page of the person's approval keys that #2849 added
-below a workgroup's pull requests (ADR-1821 section 2)."""
+below a workgroup's pull requests (ADR-1821 section 2); and the measuring runs with their full list (ADR-2852); and the
+list pages behind the ten entries of the start page, the pull requests, a repository, the settings and a release
+(section 12)."""
 
 
 @pytest.mark.timing
@@ -587,7 +678,7 @@ def test_the_pages_of_the_repositories_of_pull_requests_answer_within_100_ms(
 ) -> None:
     """ADR-1191 sections 1, 2 and 6: every request of these pages, measured at the hub from the hand-over of the request
     to the app to the hand-over of its last byte, stays below 100 ms; `WARM` requests of each path first, then `CALLS`
-    measured ones; the figures are printed for the inventory (M62, M-PR2849)."""
+    measured ones; the figures are printed for the inventory (M62, M-PR2849, M-PR3213)."""
     timer = Timer(web.app.middleware_stack)
     monkeypatch.setattr(web.app, "middleware_stack", timer)
     for path in PULL_REPO_PAGES:
@@ -603,6 +694,49 @@ def test_the_pages_of_the_repositories_of_pull_requests_answer_within_100_ms(
         assert len(durations) == CALLS
         slowest, p99, median = figures(durations)
         print(f"PULLS-ONE-ENTRY {path}: slowest {slowest:.1f} ms, p99 {p99:.1f} ms, median {median:.1f} ms of {CALLS}")
+        assert max(durations) < BOUND_SECONDS, path
+
+
+LIST_PAGES = (
+    "/o/0193002d-0000-7000-8000-000000000001/situation/organizations",
+    "/o/0193002d-0000-7000-8000-000000000001/people/0193002d-0000-7000-8000-000000000002",
+    "/o/0193002d-0000-7000-8000-000000000001/pulls/open",
+    "/o/0193002d-0000-7000-8000-000000000001/repos/DFXswiss/agent/pulls",
+    "/o/0193002d-0000-7000-8000-000000000001/w/0193002d-0000-7000-8000-000000000002/settings/merge-grants",
+    "/o/0193002d-0000-7000-8000-000000000001/w/0193002d-0000-7000-8000-000000000002/settings/merge-managers",
+    "/o/0193002d-0000-7000-8000-000000000001/w/0193002d-0000-7000-8000-000000000002/settings/deploy-targets",
+    "/o/0193002d-0000-7000-8000-000000000001/w/0193002d-0000-7000-8000-000000000002/settings/deploy-targets"
+    "/0193002d-0000-7000-8000-000000000003/people",
+    MERGE_HISTORY,
+    RELEASE,
+    RELEASE_STEPS,
+    RELEASE_SIGN,
+)
+"""The list pages behind the first ten entries of another page (06-web.md section 12.3c), the ones of
+`test_spa_routes_have_the_list_pages_behind_ten_entries`."""
+
+
+@pytest.mark.timing
+def test_the_list_pages_behind_ten_entries_answer_within_100_ms(
+    web: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 sections 1, 2 and 6, as the pages of the deep link above: `WARM` requests of each path, then `CALLS`
+    measured ones at the hub, each below 100 ms; the figures are printed for the inventory (M-PR3372). A page is
+    `index.html` of the build and runs no statement, so the volume of the database does not change its time."""
+    timer = Timer(web.app.middleware_stack)
+    monkeypatch.setattr(web.app, "middleware_stack", timer)
+    for path in LIST_PAGES:
+        for _ in range(WARM):
+            web.anon.get(path)
+        gc.collect()
+        before = len(timer.seen)
+        for _ in range(CALLS):
+            response = web.anon.get(path)
+            assert (response.status_code, response.content) == (200, INDEX_HTML)
+        durations = timer.seen[before:]
+        assert len(durations) == CALLS
+        slowest, p99, median = figures(durations)
+        print(f"LIST-PAGES {path}: slowest {slowest:.1f} ms, p99 {p99:.1f} ms, median {median:.1f} ms of {CALLS}")
         assert max(durations) < BOUND_SECONDS, path
 
 

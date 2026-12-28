@@ -128,7 +128,7 @@ def test_without_the_fetch_a_merge_reads_each_blob_over_rest(
     github = start_github(world=world())
     advance(github, "main", {APP: "x = 3\n"})
 
-    async def refused(*args: Any) -> int:
+    async def refused(*args: Any, **_kw: Any) -> int:
         raise gitwire.FetchRefused("not our ref")
 
     monkeypatch.setattr(GitHubClient, "upload_pack", refused)
@@ -397,6 +397,38 @@ BACK = bytes([len(FIRST)])
 def test_a_malformed_pack_is_refused(raw: bytes, message: str) -> None:
     with pytest.raises(gitwire.WireInvalid, match=message):
         gitwire.blobs(raw, limit=LIMIT)
+
+
+def test_a_pack_with_more_objects_than_are_read_is_refused_before_the_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An empty object costs no byte of the limit, so their number has a bound of its own."""
+    monkeypatch.setattr(gitwire, "OBJECTS_MAX", 2)
+    assert gitwire.blobs(pack_of(FIRST, FIRST), limit=LIMIT) == {gitobj.blob_sha(b"hello world\n"): b"hello world\n"}
+    with pytest.raises(gitwire.WireInvalid, match="too many objects"):
+        next(gitwire.entries(memoryview(pack_of(FIRST, FIRST, FIRST)), limit=LIMIT))
+
+
+WIDE = b"\xff" * 9 + b"\x7f"
+"""A number of seventy bits."""
+ZEROS = b"\x80" * 5000 + b"\x00"
+"""A number of zeros that does not end."""
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        (pack_of(b"\xb0" + WIDE), "number of the pack is too large"),
+        (pack_of(b"\xb0" + ZEROS), "number of the pack is too long"),
+        (pack_of(FIRST, entry(6, delta(12, 5, COPY5), base=WIDE)), "number of the pack is too large"),
+        (pack_of(FIRST, entry(6, WIDE + b"\x05" + COPY5, base=BACK)), "number of the pack is too large"),
+        (pack_of(FIRST, entry(6, b"\x0c" + ZEROS + COPY5, base=BACK)), "number of the pack is too long"),
+    ],
+    ids=["size", "size of zeros", "distance", "size in a delta", "size of zeros in a delta"],
+)
+def test_a_number_wider_than_git_reads_is_refused(raw: bytes, message: str) -> None:
+    """The size of an object, the distance to its base and the sizes of a delta: each byte more would make the number
+    longer, and reading it slower."""
+    with pytest.raises(gitwire.WireInvalid, match=message):
+        gitwire.blobs(raw, limit=1 << 16)
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")

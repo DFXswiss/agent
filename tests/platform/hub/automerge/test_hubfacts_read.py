@@ -62,7 +62,7 @@ def test_a_rest_read_sends_the_etag_back_and_a_304_answers_from_the_kept_body(ap
     changed = run(app.rest(PULL))
     assert changed.data == {"number": 7, "x": 1}
     # the budget the answer named is the guard's reading
-    assert app.guard.remaining == 4000
+    assert app.guard.reading("core", NOW).remaining == 4000
 
 
 def test_an_answer_without_etag_is_not_kept_and_a_query_is_part_of_the_address(app: GitHubApp, github: GitHub) -> None:

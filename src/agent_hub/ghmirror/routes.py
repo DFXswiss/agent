@@ -31,8 +31,10 @@ The reads of a session's GitHub operations (ADR-2032 S9b and S9c, `agent_hub.ghm
 | `GET /v1/device/github-mirror/{owner}/{name}/actions/runs` | its newest workflow runs (`sessionchecks.runs`) |
 
 The last two name the commit by `ref` or `number`, exactly one. Each names the reading `session` and `operation`, and
-`through` when it asks again after `projecting`; the lists also `after`, the ID the page starts after. A malformed
-owner, name or number names nothing (`404 not_found`), a missing or malformed query is `400 request_invalid`. Each
+`through` when it asks again after `projecting`, and `right_age`, the seconds since GitHub answered this read to the
+operation's identity (`sessionread`, the proof of the right); the lists also `after`, the ID the page starts after. A
+malformed owner, name or number names nothing (`404 not_found`), a missing or malformed query is `400 request_invalid`;
+without `right_age` the answer is `access`. Each
 statement stands alone without a transaction (ADR-1191): the device's view, `sessionread.GATE`, the pull request and,
 for a list, its page. Every answer with `kept` false carries its `reason`, and the device reads GitHub as before.
 """
@@ -42,7 +44,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Callable
-from typing import Annotated, Any, cast
+from typing import Annotated, Any, Final, NamedTuple, cast
 from uuid import UUID
 
 from fastapi import Path
@@ -139,7 +141,8 @@ async def delete_owner(org: str, owner: Owner, context: Context, principal: Curr
 MIRROR = "/v1/device/github-mirror/{owner}/{name}"
 UUID_RE = re.compile(UUID_PATTERN)
 AFTER_RE = re.compile(r"0|[1-9][0-9]{0,17}")
-"""`after`, GitHub's ID of the last object of the page before, 0 for the first page; `through`, a stored delivery."""
+"""`after`, GitHub's ID of the last object of the page before, 0 for the first page; `through`, a stored delivery;
+`right_age`, seconds."""
 REF_LENGTH = 200
 """The longest ref of the operations (`contracts/ops/objects.json`, `ref`)."""
 type Read = Callable[[Any, sessionread.Asked, sessionread.Anchor], dict[str, Any]]
@@ -170,22 +173,34 @@ def _repo(owner: str, name: str) -> str:
     return f"{owner}/{name}".lower()
 
 
-def _asked(  # noqa: PLR0917 - the route's own path and query, in their order
-    owner: str, name: str, number: str, session: str | None, operation: str | None, through: str | None
-) -> sessionread.Asked:
+PROOF_AGE: Final = ("right_age",)
+"""The seconds since the last proof grow with every call and name no other content, so the read log leaves them out of
+the read key; a page, a delivery and an operation stay part of it (ADR-063 section 3, addendum of 2026-12-27)."""
+
+
+class Query(NamedTuple):
+    """The query every read takes: the reading session and operation, the last delivery of an answer `projecting`, and
+    the seconds since GitHub answered the read to the operation's identity."""
+
+    session: str | None
+    operation: str | None
+    through: str | None
+    right_age: str | None
+
+    def of(self, repo: str, key: str, value: object = "", *, number: int = 0) -> sessionread.Asked:
+        """The question for `key` and `value` of `repo` (`sessionread.target`); `number` is the pull request's, 0 for a
+        read of a commit or of the repository."""
+        last = None if self.through is None else _seq("through", self.through)
+        age = None if self.right_age is None else _seq("right_age", self.right_age)
+        proof = _proof(self.session, self.operation)
+        return sessionread.Asked(repo, number, *proof, last, sessionread.target(repo, key, value), age)
+
+
+def _asked(owner: str, name: str, number: str, query: Query) -> sessionread.Asked:
     repo, found = _repo(owner, name), _number(number)
     if found is None:
         raise HubError("not_found")
-    last = None if through is None else _seq("through", through)
-    return sessionread.Asked(repo, found, *_proof(session, operation), last)
-
-
-def _of_the_repo(
-    owner: str, name: str, session: str | None, operation: str | None, through: str | None
-) -> sessionread.Asked:
-    """What a device asks of a commit or of the repository: no pull request's number is part of it (0)."""
-    last = None if through is None else _seq("through", through)
-    return sessionread.Asked(_repo(owner, name), 0, *_proof(session, operation), last)
+    return query.of(repo, "number", found, number=found)
 
 
 async def _behind_the_gate(
@@ -221,7 +236,13 @@ async def _session_read(
     return await _behind_the_gate(context, principal, work)
 
 
-@router.get(MIRROR + "/pulls/{number}", auth="device", right="device:wg", read_resource="device.github_mirror_pull")
+@router.get(
+    MIRROR + "/pulls/{number}",
+    auth="device",
+    right="device:wg",
+    read_resource="device.github_mirror_pull",
+    read_cursor=PROOF_AGE,
+)
 async def get_mirror_pull(
     context: Context,
     principal: ActiveDevice,
@@ -232,8 +253,9 @@ async def get_mirror_pull(
     session: str | None = None,
     operation: str | None = None,
     through: str | None = None,
+    right_age: str | None = None,
 ) -> dict[str, Any]:
-    asked = _asked(owner, name, number, session, operation, through)
+    asked = _asked(owner, name, number, Query(session, operation, through, right_age))
     return await _session_read(context, principal, asked, sessionread.PULL, sessionread.pull)
 
 
@@ -242,7 +264,7 @@ async def get_mirror_pull(
     auth="device",
     right="device:wg",
     read_resource="device.github_mirror_comments",
-    read_cursor=("after",),
+    read_cursor=PROOF_AGE,
 )
 async def get_mirror_comments(
     context: Context,
@@ -255,8 +277,12 @@ async def get_mirror_comments(
     operation: str | None = None,
     after: str | None = None,
     through: str | None = None,
+    right_age: str | None = None,
 ) -> dict[str, Any]:
-    asked, start = _asked(owner, name, number, session, operation, through), _seq("after", after or "0")
+    asked, start = (
+        _asked(owner, name, number, Query(session, operation, through, right_age)),
+        _seq("after", after or "0"),
+    )
 
     def read(connection: Any, of: sessionread.Asked, anchor: sessionread.Anchor) -> dict[str, Any]:
         return sessionread.comments(connection, of, anchor, start)
@@ -269,7 +295,7 @@ async def get_mirror_comments(
     auth="device",
     right="device:wg",
     read_resource="device.github_mirror_reviews",
-    read_cursor=("after",),
+    read_cursor=PROOF_AGE,
 )
 async def get_mirror_reviews(
     context: Context,
@@ -282,8 +308,12 @@ async def get_mirror_reviews(
     operation: str | None = None,
     after: str | None = None,
     through: str | None = None,
+    right_age: str | None = None,
 ) -> dict[str, Any]:
-    asked, start = _asked(owner, name, number, session, operation, through), _seq("after", after or "0")
+    asked, start = (
+        _asked(owner, name, number, Query(session, operation, through, right_age)),
+        _seq("after", after or "0"),
+    )
 
     def read(connection: Any, of: sessionread.Asked, anchor: sessionread.Anchor) -> dict[str, Any]:
         return sessionread.reviews(connection, of, anchor, start)
@@ -292,16 +322,18 @@ async def get_mirror_reviews(
 
 
 async def _commit_read(
-    context: HubContext, principal: Any, asked: sessionread.Asked, commit: tuple[str | None, str | None], *, runs: bool
+    context: HubContext, principal: Any, of: tuple[str, Query], commit: tuple[str | None, str | None], *, runs: bool
 ) -> dict[str, Any]:
-    """The checks of the commit, or with `runs` its workflow runs; `commit` is its `ref` and `number` as given."""
-    ref, number = commit
+    """The checks of the commit, or with `runs` its workflow runs; `of` is the repository with the query of every read,
+    `commit` its `ref` and `number` as given."""
+    (repo, query), (ref, number) = of, commit
     found = None if number is None else _number(number)
     if (ref is None) == (number is None) or (number is not None and found is None):
         raise HubError("request_invalid", detail={"pointers": ["/ref", "/number"]})
     if ref is not None and not 0 < len(ref) <= REF_LENGTH:
         raise HubError("request_invalid", detail={"pointers": ["/ref"]})
     enabled = ci.enabled_in(context.config.features)
+    asked = query.of(repo, "ref", ref) if found is None else query.of(repo, "number", found)
 
     def work(connection: Any, asking: sessionread.Asking) -> dict[str, Any]:
         named = sessionchecks.Commit(found, ref)
@@ -310,7 +342,13 @@ async def _commit_read(
     return await _behind_the_gate(context, principal, work)
 
 
-@router.get(MIRROR + "/checks", auth="device", right="device:wg", read_resource="device.github_mirror_checks")
+@router.get(
+    MIRROR + "/checks",
+    auth="device",
+    right="device:wg",
+    read_resource="device.github_mirror_checks",
+    read_cursor=PROOF_AGE,
+)
 async def get_mirror_checks(
     context: Context,
     principal: ActiveDevice,
@@ -320,14 +358,21 @@ async def get_mirror_checks(
     session: str | None = None,
     operation: str | None = None,
     through: str | None = None,
+    right_age: str | None = None,
     ref: str | None = None,
     number: str | None = None,
 ) -> dict[str, Any]:
-    asked = _of_the_repo(owner, name, session, operation, through)
-    return await _commit_read(context, principal, asked, (ref, number), runs=False)
+    of = (_repo(owner, name), Query(session, operation, through, right_age))
+    return await _commit_read(context, principal, of, (ref, number), runs=False)
 
 
-@router.get(MIRROR + "/actions/runs", auth="device", right="device:wg", read_resource="device.github_mirror_runs")
+@router.get(
+    MIRROR + "/actions/runs",
+    auth="device",
+    right="device:wg",
+    read_resource="device.github_mirror_runs",
+    read_cursor=PROOF_AGE,
+)
 async def get_mirror_runs(
     context: Context,
     principal: ActiveDevice,
@@ -337,11 +382,12 @@ async def get_mirror_runs(
     session: str | None = None,
     operation: str | None = None,
     through: str | None = None,
+    right_age: str | None = None,
     ref: str | None = None,
     number: str | None = None,
 ) -> dict[str, Any]:
-    asked = _of_the_repo(owner, name, session, operation, through)
-    return await _commit_read(context, principal, asked, (ref, number), runs=True)
+    of = (_repo(owner, name), Query(session, operation, through, right_age))
+    return await _commit_read(context, principal, of, (ref, number), runs=True)
 
 
 def _page(base: str | None, direction: str | None, page: str | None, per_page: str | None) -> sessionlist.Page:
@@ -366,7 +412,7 @@ def _page(base: str | None, direction: str | None, page: str | None, per_page: s
     auth="device",
     right="device:wg",
     read_resource="device.github_mirror_pulls",
-    read_cursor=("page",),
+    read_cursor=PROOF_AGE,
 )
 async def get_mirror_pulls(
     context: Context,
@@ -377,12 +423,13 @@ async def get_mirror_pulls(
     session: str | None = None,
     operation: str | None = None,
     through: str | None = None,
+    right_age: str | None = None,
     base: str | None = None,
     direction: str | None = None,
     page: str | None = None,
     per_page: str | None = None,
 ) -> dict[str, Any]:
-    asked = _of_the_repo(owner, name, session, operation, through)
+    asked = Query(session, operation, through, right_age).of(_repo(owner, name), "repository")
     wanted = _page(base, direction, page, per_page)
 
     def work(connection: Any, asking: sessionread.Asking) -> dict[str, Any]:

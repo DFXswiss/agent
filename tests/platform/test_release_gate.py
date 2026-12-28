@@ -8,7 +8,8 @@ script would post (none: the gate starts no suite). A double of the heavy result
 one test runs the committed check on a real commit. Every run ends green unless it breaks (owner's choice "c" of
 2026-12-16): a superseded run stops green, the required run is never cancelled and never red on a pending or failed
 verdict, which only the status `release gate` carries. The gate creates one status, the overall `release gate`, which
-main's ruleset requires, and shows every item - each light check, the results of the heavy tests, each record kind
+the hub's merge waits for (exception: ADR-1821 section 12), and shows every item - each light check, the results of the
+heavy tests, each record kind
 (`release gate / release review`, `release gate / Cloudflare security review`) - as a row of its job summary (user
 request on DFXswiss/agent#1560); a former item status that already stands on a head is kept up to date. Owner decision
 of 2026-12-14, observed on DFXswiss/agent#1079: a check that is not started or still running and a record not posted yet
@@ -489,6 +490,7 @@ def run_release_gate(
     expect: str = "green",
     script: str | None = None,
     summary_path: str | None = "",
+    event: str = "pull_request",
 ) -> Run:
     """Run the gate's script once. `expect` is how the run must end: `green`, `red` or `cancelled` (terminated by a
     cancel of its own run, which no run of the gate may do any more). `gate_runs` the runs of the gate itself (a run
@@ -537,6 +539,7 @@ def run_release_gate(
         "FAKE_CANCELS": str(cancel_log),
         "FAKE_DISPATCHES": str(dispatch_log),
         "REPO": REPO,
+        "EVENT": event,
         "PULL_NUMBER": str(known[0]["number"]) if number is None else number,
         "PULL_HEAD": known[0]["head"]["sha"] if head is None else head,
         "SERVER": server,
@@ -682,8 +685,86 @@ def test_a_run_without_its_pull_request_ends_red_and_judges_nothing(tmp_path: Pa
 
 def test_the_pull_request_and_its_commit_come_from_the_event() -> None:
     env = step_env()
-    assert env["PULL_NUMBER"] == "${{ github.event.pull_request.number }}"
-    assert env["PULL_HEAD"] == "${{ github.event.pull_request.head.sha }}"
+    assert env["EVENT"] == "${{ github.event_name }}"
+    assert env["PULL_NUMBER"] == "${{ github.event.pull_request.number || inputs.pr }}"
+    assert env["PULL_HEAD"] == "${{ github.event.pull_request.head.sha || github.sha }}"
+
+
+DISPATCH = "workflow_dispatch"
+
+
+def test_the_dispatch_of_the_automation_judges_the_head_like_every_other_run(tmp_path: Path) -> None:
+    """ADR-1821, amendment of 2026-12-28: GitHub holds the `opened` run of the pull request the automation opened, so
+    its dispatch judges the first head: the same rules, the same status, no weaker verdict."""
+    assert run_release_gate(tmp_path, event=DISPATCH).final() == "success"
+    fresh = run_release_gate(tmp_path / "fresh", event=DISPATCH, comments=[])
+    assert fresh.final() == "pending"
+    assert fresh.description() == "4 of 6 passed; waiting for: release review, Cloudflare security review"
+    assert run_release_gate(tmp_path / "red", event=DISPATCH, heavy=heavy_failed()).final() == "failure"
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        {"sha": OTHER, "ref": "staging", "repo": {"full_name": REPO}},
+        {"sha": HEAD, "ref": "hotfix", "repo": {"full_name": REPO}},
+        {"sha": HEAD, "ref": "staging", "repo": {"full_name": "someone/agent"}},
+        {"sha": HEAD, "ref": "staging", "repo": None},
+    ],
+    ids=["moved", "another-branch", "fork", "gone"],
+)
+def test_a_dispatch_for_another_pull_request_holds_the_merge(tmp_path: Path, head: dict[str, Any]) -> None:
+    """The number is an input of whoever starts the run: no other pull request decides about the commit of staging."""
+    _wrong_number(run_release_gate(tmp_path, event=DISPATCH, pulls=[release_pull(head=head)], head=HEAD, expect="red"))
+
+
+def _wrong_number(run: Run) -> None:
+    """Older runs count this one as the newest judging run, so it must not leave their `success` standing: `pending` on
+    exactly the commit of staging it ran on, and nothing else."""
+    [status] = run.statuses
+    assert (status["path"], status["context"]) == (f"repos/{REPO}/statuses/{HEAD}", CONTEXT)
+    assert status["state"] == "pending"
+    assert "start this check with the number of the open release" in status["description"]
+    assert len(status["description"]) <= 140
+
+
+@pytest.mark.parametrize(
+    "pull",
+    [release_pull(state="closed"), release_pull(base={"ref": "develop"}), release_pull(state="closed", merged=True)],
+    ids=["closed", "another-base", "merged"],
+)
+def test_a_dispatch_for_a_pull_request_not_open_into_main_holds_the_merge(tmp_path: Path, pull: dict[str, Any]) -> None:
+    green = [{"sha": HEAD, "context": CONTEXT, "state": "success", "description": "old", "target_url": "x"}]
+    _wrong_number(run_release_gate(tmp_path, event=DISPATCH, pulls=[pull], existing=green, expect="red"))
+
+
+@pytest.mark.parametrize("number", ["", "x", "7/../8", "7 "])
+def test_a_dispatch_with_no_number_asks_github_for_no_pull_request(tmp_path: Path, number: str) -> None:
+    run = run_release_gate(tmp_path, event=DISPATCH, number=number, expect="red")
+    _wrong_number(run)
+    assert not [call for call in run.calls if "/pulls/" in str(call)]
+
+
+def test_the_runbook_names_the_reasons_in_the_words_of_the_page() -> None:
+    """Section 5 of the runbook of the one-step release: each entry begins with a sentence or title of the page."""
+    root = GATE.parents[2]
+    catalog = next((root / "web" / "src").rglob("release.en.json"))
+    words = list(json.loads(catalog.read_text(encoding="utf-8")).values())
+    runbook = (root / "docs/platform/runbooks/one-step-release.md").read_text(encoding="utf-8")
+    quoted = re.findall(r'^- (?:No section )?"([^"]+)"', runbook.partition("## 5. ")[2], re.MULTILINE)
+    assert len(quoted) == 12
+    assert [text for text in quoted if not any(word.startswith(text) for word in words)] == []
+    for text in ("Approve with your passkey", "Reviews of this release", "Release anyway"):
+        assert text in runbook, text
+        assert any(word.startswith(text) for word in words), text
+
+
+def test_the_held_run_a_person_approves_after_the_dispatch_ends_as_superseded(tmp_path: Path) -> None:
+    """The run GitHub held is the older one, so it posts nothing over the verdict of the dispatched run."""
+    done = [gate_run(5000, status="completed", conclusion="success", event=DISPATCH)]
+    run = run_release_gate(tmp_path, gate_runs=done, jobs=_with_gate_jobs(gate_jobs(5000, "completed", "success")))
+    assert run.statuses == []
+    assert "release gate: superseded; run 5000 judges" in run.output
 
 
 @pytest.mark.parametrize(
@@ -774,14 +855,14 @@ def test_a_run_that_breaks_sets_only_its_own_commit_pending(tmp_path: Path) -> N
     assert run.final(head=HEAD) == "missing"
 
 
-# --- the required run: always green, the status holds the merge ------------------------------------------------------
+# --- the run: always green, the hub's merge waits for the status -----------------------------------------------------
 
 
 def test_the_required_run_is_green_on_success_and_posts_the_statuses(tmp_path: Path) -> None:
     run = run_release_gate(tmp_path)
     assert run.final() == "success"
     assert run.cancels == []
-    assert "release gate: judged; the status release gate holds the merge" in run.output
+    assert "release gate: judged; the hub's merge waits for the status release gate" in run.output
 
 
 def test_the_required_run_is_green_on_a_failure_and_the_status_holds_the_merge(tmp_path: Path) -> None:
@@ -913,7 +994,7 @@ def test_the_launcher_pin_sees_a_suite_without_the_launcher_check() -> None:
 def test_the_required_run_never_cancels_itself_while_the_gate_is_pending(tmp_path: Path, case: str) -> None:
     """The case of the staging head 6a6c2fdc (DFXswiss/agent#1434): the required run cancelled itself while the gate was
     pending, which left a cancelled, red check run on the newest staging commit. Now it ends green, and the status
-    `release gate` stays `pending`, which blocks the merge."""
+    `release gate` stays `pending`, and the hub does not merge."""
     runs, jobs = green_runs()
     comments = passing_records()
     if case == "running":
@@ -1773,7 +1854,7 @@ def test_a_read_error_sets_the_overall_status_pending_and_ends_red(tmp_path: Pat
 
 
 def test_a_read_error_of_the_pull_request_sets_pending(tmp_path: Path) -> None:
-    """The commit is known from the event, so the run holds the merge without reading anything."""
+    """The commit is known from the event, so the run stops the hub's merge without reading anything."""
     run = run_release_gate(tmp_path, fail=["/pulls/7"], expect="red")
     assert run.final() == "pending"
     assert run.description() == "could not judge this head; re-run this check"
@@ -2376,6 +2457,10 @@ def test_no_other_workflow_of_this_repository_asks_for_statuses() -> None:
                     # the release source check also reads the pull request's facts (its last step posts the status)
                     assert scope == dispatch_status.RELEASE_SOURCE_PERMISSIONS, (name, job_name)
                     continue
+                if (name, job_name) == dispatch_status.DEVELOP_OPEN:
+                    # the release automation posts the light checks of a head of develop as open (ADR-957, addendum)
+                    assert scope == dispatch_status.DEVELOP_OPEN_PERMISSIONS, (name, job_name)
+                    continue
                 if (name, job_name) == dispatch_status.RESULTS_CHECK:
                     # the check of develop -> staging finds the head of that pull request and posts its verdict there
                     assert scope == dispatch_status.RESULTS_CHECK_PERMISSIONS, (name, job_name)
@@ -2420,20 +2505,26 @@ def test_a_job_without_a_name_named_by_its_id_is_checked_too() -> None:
 
 def test_only_the_release_pull_request_itself_starts_the_gate() -> None:
     """An ordinary check (owner's order of 2026-12-26): the release pull request is opened, reopened or gets a commit,
-    and GitHub's own re-run. No schedule, comment, other run or dispatch starts it."""
+    and GitHub's own re-run; since the owner's order of 2026-12-28 also the dispatch of the automation that opened it,
+    on staging alone. No schedule, comment or other run starts it."""
     data = workflows()["platform-release-gate.yml"]
-    assert triggers(data) == {"pull_request": {"branches": ["main"], "types": ["opened", "reopened", "synchronize"]}}
+    on = triggers(data)
+    assert set(on) == {"pull_request", "workflow_dispatch"}
+    assert on["pull_request"] == {"branches": ["main"], "types": ["opened", "reopened", "synchronize"]}
+    [(name, given)] = on["workflow_dispatch"]["inputs"].items()
+    assert (name, given["required"], given["type"]) == ("pr", True, "string")
     assert normal(data["jobs"]["gate"]["if"]) == (
-        "github.event.pull_request.head.repo.full_name == github.repository && "
-        "github.head_ref == 'staging' && github.base_ref == 'main'"
+        "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/staging') || "
+        "(github.event.pull_request.head.repo.full_name == github.repository && "
+        "github.head_ref == 'staging' && github.base_ref == 'main')"
     )
 
 
-def test_no_workflow_runs_on_a_schedule_or_starts_the_gate() -> None:
-    """Nothing takes the place of the gate's schedule."""
+def test_no_workflow_runs_on_a_schedule_and_only_the_release_automation_starts_the_gate() -> None:
+    """Nothing takes the place of the gate's schedule; `test_auto_release_pr.py` runs the automation's one dispatch."""
     for name, data in workflows().items():
         assert "schedule" not in triggers(data), name
-        if name != "platform-release-gate.yml":
+        if name not in ("platform-release-gate.yml", "auto-release-pr.yaml"):
             text = "\n".join(line for line in (WORKFLOWS / name).read_text("utf-8").splitlines() if "#" not in line)
             assert "platform-release-gate" not in text, name
 
@@ -2506,7 +2597,7 @@ MUTATIONS = (
         "    pull = release_pull(repo, number, head)",
     ),
     ("newest-commit-judged", '{**pull, "head": {**pull["head"], "sha": head}}', "pull"),
-    ("closed-pull-judged", 'if pull.get("state") != "open" or', "if"),
+    ("closed-pull-judged", "if not is_open:", "if False:"),
     (
         "ignored-rows-not-named",
         'and (not passed or verdict.get("ignored")):',
@@ -2605,8 +2696,11 @@ MUTATIONS = (
     ),
     ("any-head", "if found is None or found[1] != head:", "if found is None:"),
     ("loose-keys", 'set(data) != {"kind", "head", "result"}', 'not {"kind", "head", "result"} <= set(data)'),
-    ("any-base", ' or (pull.get("base") or {}).get("ref") != "main"', ""),
+    ("any-base", ' and (pull.get("base") or {}).get("ref") == "main"', ""),
     ("any-head-branch", 'if pull["head"].get("ref") != "staging" or', "if False and"),
+    ("any-dispatched-pull", ' or found != (head, "staging", repo)', ""),
+    ("closed-dispatched-pull", "if not is_open or found", "if found"),
+    ("wrong-start-asks-for-a-re-run", "if isinstance(error, WrongPull):", "if False:"),
 )
 
 
@@ -3018,6 +3112,19 @@ def head_from_fork(tmp_path: Path, script: str) -> bool:
 
 
 @scenario
+def dispatch_for_another_pull_holds_the_merge(tmp_path: Path, script: str) -> bool:
+    pulls = [release_pull(head={"sha": HEAD, "ref": "hotfix", "repo": {"full_name": REPO}})]
+    run = _gate(tmp_path, script, pulls=pulls, event=DISPATCH, expect="red")
+    return run.final() == "pending" and "with the number of the open release" in run.description()
+
+
+@scenario
+def dispatch_for_a_closed_pull_holds_the_merge(tmp_path: Path, script: str) -> bool:
+    pulls = [release_pull(state="closed")]
+    return _gate(tmp_path, script, pulls=pulls, event=DISPATCH, expect="red").final() == "pending"
+
+
+@scenario
 def jobs_read_30_per_page(tmp_path: Path, script: str) -> bool:
     run = _gate(tmp_path, script)
     return run.final() == "success" and all(arg.endswith("&per_page=30") for arg in _job_reads(run))
@@ -3125,6 +3232,9 @@ MUTATION_SCENARIO = {
     "loose-keys": "extra_key_record",
     "any-base": "pull_into_develop_gets_no_status",
     "any-head-branch": "head_from_fork",
+    "any-dispatched-pull": "dispatch_for_another_pull_holds_the_merge",
+    "closed-dispatched-pull": "dispatch_for_a_closed_pull_holds_the_merge",
+    "wrong-start-asks-for-a-re-run": "dispatch_for_another_pull_holds_the_merge",
 }
 
 

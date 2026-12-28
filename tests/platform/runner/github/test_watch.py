@@ -32,7 +32,7 @@ from agent_runner.sync.http import HubTransportError
 
 from ..operations.kit import TASK, WG
 from .conftest import REPO
-from .run10_kit import R10, run10
+from .run10_kit import R10, no_git, run10
 from .test_merge_base import APP, advance, repo, world
 from .watch_kit import SIGNED, Deliverer, guest, opened, state
 
@@ -1087,6 +1087,8 @@ def test_a_text_that_cannot_be_judged_is_not_reported_and_not_told(
     judge the text: its report item carries no `text` (the hub keeps the codes it stored) and no notice is handed for
     the new text. The base moves first, so its rule is read again (it is read once per base and tip,
     `watch._rule_of`)."""
+    if "contents" in unread[-1]["route"]:  # GitHub serves the file neither way
+        no_git(monkeypatch)
     github = start_github(world=world())
     advance(github, "main", {"CONTRIBUTING.md": RULES})
     hub = Hub()
@@ -1203,6 +1205,7 @@ def test_a_base_that_moves_without_changing_the_rule_reads_the_rule_once_and_tel
     """Review 2 of #1156: commits on the base that leave the rule alone neither tell a text again (once per text and
     verdict) nor cost a read per pull request: the rule is read once per base and tip for all its pull requests, and
     no pull request's changed files are read again (ADR-809 section 3); the reports keep the codes."""
+    no_git(monkeypatch)  # the way over REST, which names each file it reads
     found = world()
     found["repositories"][0]["pulls"].append(
         {"title": "Topic", "head": "topic", "base": "main", "draft": False, "user": "octo-user"}
@@ -1231,11 +1234,11 @@ def test_a_base_that_moves_without_changing_the_rule_reads_the_rule_once_and_tel
             paths = github.paths()[seen:]
             assert [report["text"] for report in hub.reports[-2:]] == [codes, codes]
             assert len(files.prompts) == 2  # nothing told again
-            contents = [path for path in paths if "/contents/" in path]
+            contents = [path for path in paths if "/contents" in path]
             assert sorted(contents) == [
-                f"GET /repos/{REPO}/contents/.github",
+                f"GET /repos/{REPO}/contents",
                 f"GET /repos/{REPO}/contents/CONTRIBUTING.md",
-            ]  # the rule: one read for the base, shared by both pull requests (the listing of `.github` first)
+            ]  # the rule: one read for the base, shared by both pull requests (the listing without `.github` first)
             assert not [path for path in paths if path.endswith("/files")]  # no pull request's files
         await watch.run_once(deliverer)  # the base did not move: not even the rule is read
         assert len(files.prompts) == 2

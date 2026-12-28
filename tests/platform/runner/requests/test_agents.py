@@ -125,10 +125,10 @@ def test_an_agent_of_a_user_the_device_does_not_serve_is_refused(store_dsn: str)
 
 
 def test_the_agent_of_a_user_or_of_an_admin_is_never_the_person_of_a_login(store_dsn: str) -> None:
-    """ADR-100 section 4 and ADR-1892: a check for humans, consents and a screen take-over count only from a person
+    """ADR-100 section 4 and ADR-1892: a click into a check for humans and consents count only from a person
     (`Incoming.person`). A request the user's agent signs acts for its user but is no person - for the user's own login
-    and for the login and the screen of the organization the user is an admin of alike (refused there, or not a
-    person) - while the same requests the user signs are."""
+    and for the login and the screen of the organization the user is an admin of alike (the screen is served to the
+    agent all the same, ADR-106 section 3b) - while the same requests the user signs are."""
     seen: list[tuple[str, str, bool]] = []
     org = pid("a/org")
 

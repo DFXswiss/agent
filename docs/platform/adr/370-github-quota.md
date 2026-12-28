@@ -18,7 +18,7 @@ Superseded in part on 2026-12-26 by rule [E-96](../KONZEPT.md#e-96) ([ADR-2020](
 Every `github.checkout` downloads its commit into the scratch directory of the operation (one counted request, where a kept archive cost none), and a merge that misses more than 20 contents downloads the archive of the base, then of the head.
 The rule of 2026-12-01 this decision quotes named no scarcity of storage; the rule of 2026-12-26 is the later one and decides what lies on a device.
 A cache of archives, should the meter show that it is needed, belongs to the central executor (ADR-538 P4).
-Amended on 2026-12-26 (#3055, last addendum): Git data - refs, commits, trees, contents, archives and comparisons - travels over the Git protocol, which GitHub does not count, and REST is the way back (§2).
+Amended on 2026-12-26 (#3055 and #3066, last addendum): Git data - refs, commits, trees, contents, archives and comparisons - travels over the Git protocol, which GitHub does not count, and REST is the way back (§2).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -346,12 +346,18 @@ Decided:
    A commit pushed over Git would carry a person's signature as well, but an App has no key of its own whose signature GitHub calls verified.
 5. **Its content comes before it with one push of a temporary ref** (`gitsend.held`), `refs/agent/transfer/<UUIDv7>`.
    No branch or tag rule, pull request or workflow can mean a ref outside `refs/heads/` and `refs/tags/`.
-   The ref is deleted when the request is done, also when it failed; one a daemon left behind is deleted with the next one after an hour.
+   The ref is deleted when the request is done, also when it failed.
+   One a daemon left behind is deleted with a later one, once this daemon has seen it for an hour by its own clock (`gitsend.STALE_S`).
+   A daemon relies on its own ref for half an hour at most (`gitsend.HELD_S`) and goes on over REST after that, so no runner deletes a transfer that is still in use.
 6. **A branch is created and moved with a push of the ref alone** (`gitsend.move`), from exactly the commit the operation saw.
-   GitHub compares that commit under its lock, so a branch that moved meanwhile is refused and never overwritten.
+   GitHub compares that commit as it moves the branch, so a branch that moved meanwhile is refused and never overwritten.
+   The way back of `github.rebase` names that commit as well: the GraphQL mutation `updateRefs` with `beforeOid` (`rebase.MOVE`).
+   The forced update of REST names no commit it expects, so nothing sends it.
+   The way back of `github.push` is the REST update without force, which GitHub takes only as a fast-forward.
    The rules of the repository for a branch hold for a push as for the REST request, and the operation's own checks before it do not change.
 7. **The way over REST stays as the way back.**
    When the Git protocol does not answer, for whatever reason, the operation sends the requests of before, whose answers and refusals the session sees.
+   Its short questions wait 30 s for an answer, as a REST request does, so a Git host that hangs does not hold up the way back.
    So nothing here depends on a behaviour GitHub does not document.
 8. **The token** goes as HTTP Basic credential to the configured web host only, without a redirect; it is in no message and no log line and reaches no VM.
 
@@ -387,6 +393,7 @@ Git data was 56 % of it; the rest are the states of pull requests, checks and lo
 
 ### What GitHub documents and what it does not
 
+- Documented: `updateRefs` moves a ref only when it points at `beforeOid`, and refuses otherwise.
 - Documented: a commit an App makes over REST without an author, a committer or a signature is signed by GitHub; protocol version 2 and its filters.
 - Observed, not documented: GitHub does not count Git traffic against the REST quota.
 - Not documented: refs outside `refs/heads/` and `refs/tags/`, and that `POST git/commits` sees a tree that came with a push.
@@ -395,6 +402,41 @@ Git data was 56 % of it; the rest are the states of pull requests, checks and lo
   A commit costs two pushes, the content and the deletion of its ref, and a move of a branch one.
   In a busy hour that is more than recommended; moving the branches over REST instead would halve the saving of commits and pushes (a factor of 8.8 on the measured operations).
   A refused push falls back to REST and is counted there.
+
+### Amendment (#3066): files by path, and the findings of the review
+
+- **Files and directories by path** come over the Git protocol too (`gitfiles.contents`): the rule of the pull request text, the override of the approval rule, the CI definition, the migration series, a workflow file.
+  The commit names its tree, and each tree on the way is one object fetched by its SHA, so a directory that did not change is never fetched again.
+- **Whether a new pull request changes only Markdown files** is told by the trees of the branch and of its merge base (`gitfiles.changed`), read only where they differ.
+- **The files of an organization skill set** come with one fetch instead of one request each (`skills.fetch`, ADR-433).
+- Counted by `tests/platform/runner/github/test_gitfiles_bounds.py`, each in a daemon that keeps nothing yet:
+
+| Read | Before | After |
+|---|---|---|
+| The rule of the pull request text, file at the root | 2 | 0 |
+| Whether a new pull request is Markdown-only | 1 | 0 |
+| The CI definition of a base | 1 | 0 |
+| The migration series of a base with their files | 3 | 0 |
+| The override of the approval rule | 1 | 0 |
+
+- **Questions to the commit graph work on a copy.**
+  Two operations share the graph of a repository, and a commit that arrived while a question was read could hide that the history was cut there; the merge base could then be wrong.
+- **Bounds against small repositories that unfold to large ones**: all paths of a listing together (`gitdata.LISTING_PATHS`), the entries a comparison visits (`gitfiles.ENTRIES_MAX`), the content of one push (`gitsend.CONTENT_LIMIT`).
+  What is beyond them goes over REST.
+- **The temporary ref** is deleted also when the operation is cancelled, and its deletion holds up a finished commit for 20 s at most.
+- **A refusal by a rule of a branch** reaches the session as GitHub's refusal; before, it was reported as a branch that had moved.
+
+Not moved, with the reason:
+
+- `GET compare` of `github.workflow_dispatch` and of the CI controller's release rule, and the reads of commits by the review check of `github.comment`: few, and kept by their SHAs or by `ETag`.
+- The archive link of a CI check on another device: only GitHub can give a link that carries no token.
+- The reads of central builds: another App with a quota of its own.
+- `GET git/trees` of a skill set: its rules need the size of every file, which the Git protocol does not name.
+- **An empty directory of a commit stays.**
+  A tree may hold an entry of an empty directory, which no workspace shows and `git` itself never writes.
+  A commit and a rebase keep these entries (`gitobj.Leaves`), and a merge treats them like files: kept by both sides or added by one.
+- **A pack has a bound for its objects** (`gitwire.OBJECTS_MAX`) **and for the width of its numbers** (`gitwire.NUMBER_BITS`), beside the bound of its bytes.
+  Empty objects cost no byte of the limit, and a number without an end would be read ever slower.
 
 ### Consequences
 

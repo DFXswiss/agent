@@ -1,0 +1,65 @@
+{
+  "org_id": "0193000a-0000-7000-8000-00000000000a",
+  "user_id": "0193000b-0000-7000-8000-00000000000b",
+  "currency": "USD",
+  "at": "2026-12-12T01:30:00.000Z",
+  "period": "today",
+  "from": "2026-12-12T00:00:00.000Z",
+  "to": "2026-12-12T01:30:00.000Z",
+  "bucket": "hour",
+  "time_zone": "UTC",
+  "recorded_since": "2026-12-12T00:00:00.000Z",
+  "egress_through": null,
+  "part": "tasks",
+  "tasks": [
+    {
+      "task_id": "0193000d-0000-7000-8000-00000000000d",
+      "number": 7,
+      "wg_id": "0193000c-0000-7000-8000-00000000000c",
+      "readable": true,
+      "state": "idle",
+      "status": "inProgress",
+      "real_micro_usd": 1400,
+      "computed_micro_usd": 2500,
+      "computed": {
+        "tokens": 2000,
+        "vcpu": 300,
+        "memory": 200,
+        "disk": 0,
+        "mac": 0,
+        "egress": 0
+      },
+      "real": {
+        "tokens": 900,
+        "runtime": 500
+      },
+      "held_ms": 3600000,
+      "tokens": 12000
+    }
+  ],
+  "next_before": "300_300_20_0193000b-0000-7000-8000-00000000000b",
+  "total": 2,
+  "totals": {
+    "real_micro_usd": 1500,
+    "computed_micro_usd": 2500,
+    "real": {
+      "tokens_micro_usd": 1000,
+      "runtime_micro_usd": 500
+    },
+    "computed": {
+      "tokens_micro_usd": 2000,
+      "vcpu_micro_usd": 300,
+      "memory_micro_usd": 200,
+      "disk_micro_usd": 0,
+      "mac_micro_usd": 0,
+      "egress_micro_usd": 0,
+      "spread_micro_usd": 0
+    },
+    "held_ms": 3600000,
+    "tokens": 12000,
+    "unpriced": [
+      "disk"
+    ],
+    "tasks": 1
+  }
+}

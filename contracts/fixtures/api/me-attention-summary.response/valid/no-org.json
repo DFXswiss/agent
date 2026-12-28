@@ -2,6 +2,7 @@
   "total": {
     "needs_decision": 0,
     "needs_decision_mine": 0,
+    "needs_decision_mine_tasks": 0,
     "blocked": 0,
     "working": 0,
     "done_since": 0,
@@ -21,5 +22,6 @@
     "open_total": 0
   },
   "orgs": [],
-  "subscription_requests": 0
+  "subscription_requests": 0,
+  "org_subscription_requests": 0
 }

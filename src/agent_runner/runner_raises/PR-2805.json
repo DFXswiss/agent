@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner ignores the hub's poll_after_ms of a waiting work start and asks again after its usual 2 s, so it learns a grant given right after that answer later"}

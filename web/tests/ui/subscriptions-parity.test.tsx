@@ -7,21 +7,17 @@
 // the same keys, and reads the rendered page.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatClock, localTimeZone } from '../../src/core/i18n/format';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase } from '../../src/core/store/slices/session';
-import { ed25519KeyPair } from '../../src/core/crypto/keys';
-import { buildPlatformEntries } from '../../src/core/log/entries';
-import { appendPlatform } from '../../src/core/log/platform';
-import { setPlatform } from '../../src/core/store/slices/orgs';
-import { KIND, OPERATOR_ROLE } from '../../src/core/subscriptions/subscriptions';
-import { nameKey } from '../../src/core/subscriptions/summary';
-import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
+import { KIND } from '../../src/core/credentials/subscriptions';
+import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsAllScreen';
+import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
-import { assertHubAnswer, assertServedPair, listedReading, SUMMARY } from '../core/subscriptions/answer';
-import { actor, seed } from '../core/log/world';
+import { assertHubAnswer, assertServedPair, iso, listedReading, SUMMARY } from '../core/subscriptions/answer';
+import { actor } from '../core/log/world';
 import { mount } from './chat-world';
 
 // the chart of the course (uPlot needs a browser; drawn in the browser specs): its data are not what this test reads
@@ -33,7 +29,7 @@ const fixture = (path: string): unknown =>
 
 interface Account {
   readonly key: string;
-  readonly source: 'record' | 'operator';
+  readonly source: 'record';
   readonly category: 'workspace' | 'view';
   readonly verdict: 'verified' | 'unverifiable';
 }
@@ -68,17 +64,23 @@ const SHOWN = (
   }
 ).variants;
 const NOW = Date.parse(ANSWER.at);
-const RECORDS = ANSWER.general.subscriptions.filter((found) => found.source === 'record');
+const RECORDS = ANSWER.general.subscriptions;
 
 const a = (n: number) => `0193002d-0000-7000-8000-0000000000a${n}`;
 /** The records of the hub's fixture (`test_subscription_summary.py`) with the names of the tool's test
  *  (`tests/platform/tool/test_subsummary.py`): a1 the primary one "Main", a2 "Zeta" for the pool, a3 "seat-a" for an
- *  organization (the token file "Seat-A" is that record), a4 "Look" measure only. */
+ *  organization, a4 "Look" measure only, a7 "seat-b" for the pool. */
 const PRIMARY = a(1);
 const SEAT_A = a(3);
 /** The record the hub verifies but the browser cannot load now: its figures are the hub's all the same. */
 const UNOPENED = a(6);
-const NAMES: Readonly<Record<string, string>> = { [a(1)]: 'Main', [a(2)]: 'Zeta', [a(3)]: 'seat-a', [a(4)]: 'Look' };
+const NAMES: Readonly<Record<string, string>> = {
+  [a(1)]: 'Main',
+  [a(2)]: 'Zeta',
+  [a(3)]: 'seat-a',
+  [a(4)]: 'Look',
+  [a(7)]: 'seat-b',
+};
 
 /** The list and the records of the fixture's keys, as the browser finds them: `UNOPENED` is refused now, one the hub
  *  names `unverifiable` is written by somebody who may not, one of "View only" is measured only, a3 is used by an
@@ -86,14 +88,6 @@ const NAMES: Readonly<Record<string, string>> = { [a(1)]: 'Main', [a(2)]: 'Zeta'
 async function world(): Promise<CredWorld> {
   const t = await credWorld();
   setPhase(t.store, 'unlocked');
-  // the holder of the platform role `operator` with the token files of the org granted, as in the hub's fixture
-  const root = await ed25519KeyPair(await seed('platform root'));
-  const fresh = await appendPlatform(null, t.platform.entries, t.platform.root);
-  const granted = await buildPlatformEntries(t.platform.state.headValue(), root.privateKey, [
-    { type: 'role_grant', subject: t.me.id, role: OPERATOR_ROLE },
-    { type: 'org_operator_subscriptions', org: t.org, granted: true },
-  ]);
-  setPlatform(t.store, await appendPlatform(fresh, granted, t.platform.root));
   t.client.on('GET /v1/me/subscriptions', () => ({
     subscriptions: RECORDS.map((found) => ({
       id: found.key,
@@ -141,9 +135,9 @@ async function world(): Promise<CredWorld> {
   return t;
 }
 
-/** What the page shows, in the form of `shown.json`. */
-function rendered(): Shown {
-  const sections = screen.getAllByTestId('subscriptions.section').map((line) => {
+/** The totals the overview shows, in the form of `shown.json`. */
+function renderedSections(): Shown['sections'] {
+  return screen.getAllByTestId('subscriptions.section').map((line) => {
     const usable = within(line).queryByTestId('subscriptions.section.usable');
     const counts = /(\d+) of (\d+)/.exec(usable?.textContent ?? '0 of 0')!;
     const release = within(line).queryByTestId('subscriptions.section.release');
@@ -157,11 +151,14 @@ function rendered(): Shown {
       next_release: release?.textContent ?? null,
     };
   });
-  const accounts = screen.getAllByTestId('subscriptions.account').map((line) => {
+}
+
+/** The subscriptions the list shows, in the form of `shown.json`. */
+function renderedAccounts(): Shown['accounts'] {
+  return screen.getAllByTestId('subscriptions.account').map((line) => {
     const free = within(line).queryByTestId('subscriptions.account.free');
     return { key: line.dataset.key!, net: free === null ? null : /^net (.+) free$/.exec(free.textContent!)![1]! };
   });
-  return { sections, accounts };
 }
 
 /** `shown.json` as the page writes it: the next release as a time of day with the time to it. */
@@ -179,6 +176,29 @@ const expected = (variant: Shown): Shown => ({
   accounts: expect.arrayContaining(variant.accounts.map((found) => expect.objectContaining(found))),
 });
 
+/** The keys of "DFX Workspace" in the one list of the page once "Sort by" is set to `choice` (the tool prints a list per
+ *  category, the page one list, so the ones of "View only" are left out here). */
+function order(choice: string): (string | undefined)[] {
+  const view = new Set(ANSWER.general.subscriptions.filter((one) => one.category === 'view').map((one) => one.key));
+  fireEvent.change(screen.getByTestId('subscriptions.all.sort'), { target: { value: choice } });
+  return screen
+    .getAllByTestId('subscriptions.account')
+    .map((line) => line.dataset.key)
+    .filter((key) => key === undefined || !view.has(key));
+}
+
+/** The list with its records opened: the figures come first, and until the names behind them are there the rows stand by
+ *  their keys (`subscriptions.opening`). */
+async function openedList(): Promise<void> {
+  await screen.findAllByTestId('subscriptions.account');
+  await waitFor(() => expect(screen.queryByTestId('subscriptions.opening')).toBeNull());
+}
+
+const PAGES = [
+  { path: '/subscriptions', element: <SubscriptionsScreen /> },
+  { path: '/subscriptions/all', element: <SubscriptionsAllScreen /> },
+];
+
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
 });
@@ -187,56 +207,55 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('the page shows the figures of the hub as they are', () => {
+describe('the pages show the figures of the hub as they are', () => {
   it('with the switch "Fable" off and on', async () => {
     const t = await world();
-    mount(t, [{ path: '/subscriptions/all', element: <SubscriptionsAllScreen /> }], '/subscriptions/all');
-    await screen.findAllByTestId('subscriptions.section');
-    for (const line of screen.getAllByTestId('subscriptions.section'))
-      fireEvent.click(within(line).getByTestId('subscriptions.section.toggle'));
-    const general = rendered();
-    expect(general).toEqual(expected(SHOWN.general));
-    expect(general.accounts).toHaveLength(SHOWN.general.accounts.length);
+    mount(t, PAGES, '/subscriptions/all');
+    await screen.findAllByTestId('subscriptions.account');
+    expect(renderedAccounts()).toEqual(expected(SHOWN.general).accounts);
+    expect(renderedAccounts()).toHaveLength(SHOWN.general.accounts.length);
     // the other variant is read behind the shown one (SUB-VARIANT): the switch shows it at once once it is there
-    await waitFor(() => expect(t.client.of(SUMMARY).some((call) => call.target.includes('variant=fable'))).toBe(true));
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
+    const fable = () => t.client.of(SUMMARY).filter((call) => call.target.includes('variant=fable'));
+    const settled = async (reads: number) => {
+      await waitFor(() => expect(fable().length).toBeGreaterThanOrEqual(reads));
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    };
+    await settled(1);
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
-    const fable = rendered();
-    expect(fable).toEqual(expected(SHOWN.fable));
-    expect(fable.accounts).toHaveLength(SHOWN.fable.accounts.length);
+    expect(renderedAccounts()).toEqual(expected(SHOWN.fable).accounts);
+    expect(renderedAccounts()).toHaveLength(SHOWN.fable.accounts.length);
     // the browser never tells the hub what it could open or load (owner rule 2026-12-10): the figures are the
     // database's, also of the record it could not load and of the one that does not open here
     const query = new URLSearchParams(t.client.of(SUMMARY).at(-1)!.target.split('?')[1]);
     expect(query.has('unloaded')).toBe(false);
     expect(query.has('skip')).toBe(false);
-    // the key of the name `seat-a` (as `name_key` of the hub): the token file "Seat-A" is that record
-    expect(query.get('names')!.split(',')).toContain(`${SEAT_A}:${await nameKey('seat-a')}`);
+    expect(query.has('names')).toBe(false);
+    // the totals stand on the overview
+    cleanup();
+    const before = fable().length;
+    mount(t, PAGES, '/subscriptions');
+    await screen.findAllByTestId('subscriptions.section');
+    expect(renderedSections()).toEqual(expected(SHOWN.general).sections);
+    await settled(before + 1);
+    fireEvent.click(screen.getByTestId('subscriptions.fable'));
+    expect(renderedSections()).toEqual(expected(SHOWN.fable).sections);
   });
 
   it('orders "DFX Workspace" for every choice of "Sorted by" exactly as the tool does', async () => {
     const t = await world();
-    mount(t, [{ path: '/subscriptions/all', element: <SubscriptionsAllScreen /> }], '/subscriptions/all');
-    const workspace = (await screen.findAllByTestId('subscriptions.section')).find(
-      (line) => line.dataset.category === 'workspace',
-    )!;
-    fireEvent.click(within(workspace).getByTestId('subscriptions.section.toggle'));
-    const order = (choice: string) => {
-      fireEvent.change(screen.getByTestId('subscriptions.all.sort'), { target: { value: choice } });
-      return within(workspace)
-        .getAllByTestId('subscriptions.account')
-        .map((line) => line.dataset.key);
-    };
+    mount(t, PAGES, '/subscriptions/all');
+    await openedList();
     // the orders of `tests/platform/tool/test_subsummary.py`, "Fable" off
-    expect(order('name')).toEqual([a(1), a(5), a(3), 'operator:seat-b', a(2)]);
-    expect(order('least-free')).toEqual(['operator:seat-b', a(2), a(3), a(1), a(5)]);
-    expect(order('usable-again')).toEqual([a(1), a(3), a(2), 'operator:seat-b', a(5)]);
+    expect(order('name')).toEqual([a(1), a(5), a(3), a(7), a(2)]);
+    expect(order('least-free')).toEqual([a(7), a(2), a(3), a(1), a(5)]);
+    expect(order('usable-again')).toEqual([a(1), a(3), a(2), a(7), a(5)]);
   });
 
   it('lists a subscription of another owner after the own ones for every choice, exactly as the tool does', async () => {
     // ADR-703: the hub counts a shared subscription in "DFX Workspace"; page and tool list the own ones in the
-    // chosen order and then, apart, the shared ones (`test_subsummary.py`, the same expected orders)
+    // chosen order and then the shared ones (`test_subsummary.py`, the same expected orders)
     const other = '0193002d-0000-7000-8000-00000000b0b0';
     const withShared = structuredClone(ANSWER) as unknown as Record<'general' | 'fable', SharedVariant>;
     for (const variant of [withShared.general, withShared.fable]) {
@@ -267,20 +286,33 @@ describe('the page shows the figures of the hub as they are', () => {
     }));
     t.client.on(SUMMARY, () => withShared);
     await assertServedPair(t.client);
-    mount(t, [{ path: '/subscriptions/all', element: <SubscriptionsAllScreen /> }], '/subscriptions/all');
-    const workspace = (await screen.findAllByTestId('subscriptions.section')).find(
-      (line) => line.dataset.category === 'workspace',
-    )!;
-    fireEvent.click(within(workspace).getByTestId('subscriptions.section.toggle'));
-    const order = (choice: string) => {
-      fireEvent.change(screen.getByTestId('subscriptions.all.sort'), { target: { value: choice } });
-      return within(workspace)
-        .getAllByTestId('subscriptions.account')
-        .map((line) => line.dataset.key);
-    };
-    expect(order('name')).toEqual([a(1), a(5), a(3), 'operator:seat-b', a(2), other]);
-    expect(order('least-free')).toEqual(['operator:seat-b', a(2), a(3), a(1), a(5), other]);
-    expect(order('usable-again')).toEqual([a(1), a(3), a(2), 'operator:seat-b', a(5), other]);
-    expect(within(screen.getByTestId('subscriptions.shared')).getAllByTestId('subscriptions.account')).toHaveLength(1);
+    mount(t, PAGES, '/subscriptions/all');
+    await openedList();
+    expect(order('name')).toEqual([a(1), a(5), a(3), a(7), a(2), other]);
+    expect(order('least-free')).toEqual([a(7), a(2), a(3), a(1), a(5), other]);
+    expect(order('usable-again')).toEqual([a(1), a(3), a(2), a(7), a(5), other]);
+    expect(screen.getAllByTestId('subscriptions.account.shared')).toHaveLength(1);
+  });
+
+  it('shows no token file of an older hub, and every figure as without it', async () => {
+    // a hub before 2026-12-27 lists the holder's token files after the own records (`operator:<label>`, its `entry`)
+    const file = 'operator:seat-c';
+    const older = structuredClone(ANSWER) as unknown as Record<'general' | 'fable', SharedVariant>;
+    for (const variant of [older.general, older.fable]) {
+      const template = variant.subscriptions.find((found) => found.key === a(7))!;
+      const entry = { label: 'seat-c', state: 'exhausted', readable: true, used_percent: 100, fetched_at: iso(NOW) };
+      variant.subscriptions.push({ ...template, key: file, source: 'operator', by_file: true, entry });
+    }
+    const t = await world();
+    t.client.on(SUMMARY, () => older);
+    mount(t, PAGES, '/subscriptions/all');
+    await screen.findAllByTestId('subscriptions.account');
+    expect(renderedAccounts()).toEqual(expected(SHOWN.general).accounts);
+    expect(renderedAccounts()).toHaveLength(SHOWN.general.accounts.length);
+    expect(document.body).not.toHaveTextContent('seat-c');
+    cleanup();
+    mount(t, PAGES, '/subscriptions');
+    await screen.findAllByTestId('subscriptions.section');
+    expect(renderedSections()).toEqual(expected(SHOWN.general).sections);
   });
 });

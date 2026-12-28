@@ -4,6 +4,7 @@ Status: Proposed (2026-12-19), on the owner's order of 2026-12-19 for DFXswiss/a
 Amended on 2026-12-24: one approval orders the release instead of two, as the correction of 2026-12-21 of ADR-758 decided for production.
 Amended on 2026-12-25 by two decisions of the owner: the platform's runner devices install the approved release by themselves (section 14), and the canary task stays on its device (section 13).
 Amended on 2026-12-26: a person approves with a passkey they already sign in with; creating an approval key is possible and never needed (sections 2, 4 and D-3).
+Amended on 2026-12-28: a release pull request no task touched is released the same way (section 15).
 Amends, for exactly the release pull request `staging` -> `main` of DFXswiss/agent, three rules.
 The rule of `CONTRIBUTING.md` that only a person merges into `main` ("Three environments" and "Release flow").
 [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md): "a release only a person merges".
@@ -340,6 +341,10 @@ A person may release with checks that did not pass where a GitHub admin could me
   - the migrations `main` does not have yet, by series, and the feature switches whose production value goes on.
 - The job `release.overview` reads the pull requests, migrations and switches from GitHub once per such pair and keeps numbers and names only (`hub.release_overview`), never a file's text; titles are those the hub keeps of its pull requests.
 - `GET /v1/workgroups/{wg}/release-overview` answers from the hub's own tables with the head the facts belong to and the time they were read; facts of another head or base are never answered.
+- Since 2026-12-26 the hub also answers these lists in short, at most `limit` entries each with their totals (a page asks for 10), and page by page.
+  The short list of the checks begins with those that did not pass and names how many there are and how many an exception has to name.
+  The page of the complete list of the checks names every open check, the exception and the lock, so an approval with an exception can be confirmed there with nothing hidden.
+  The hub decides over every check, never over a short list.
 - One function of the hub decides whether the release takes an approval and names exactly one reason (`agent_hub.release.overview`); the page shows it in one sentence and locks the button.
 - `POST .../release-approvals` asks the same function before it verifies the signature, so the page is never the only guard.
 - What the page alone knows comes on top of it there: no approval key, no target, no proposal, an expired or another commit's proposal.
@@ -349,9 +354,9 @@ A person may release with checks that did not pass where a GitHub admin could me
   Its criterion on approvals at GitHub holds no approval, since the approval gives one; the merge waits for it as for the review `main` asks for (section 7).
   A workgroup without valid kept constraints releases nothing (`merge_criteria`), as it merges nothing.
 - An exception for checks that did not pass: when nothing but checks that failed, are missing or still run holds the release, an admin may release anyway.
-  - The page names each of these checks with its state; the admin ticks one box, and the approval carries the names and the states the page showed.
+  - The page names each of these checks with its state; the admin confirms them with one button on a page that shows every one of them and no other list, and the approval carries the names and the states that page showed.
   - An admin is a person with the active role `admin` of the organization the release's workgroup belongs to, which another admin sets explicitly in the signed membership log.
-    No role on GitHub, no release grant, no merge manager and no role of the platform's operators stands for it; everyone else sees no box, and the hub refuses with `exception_not_admin`.
+    No role on GitHub, no release grant, no merge manager and no role of the platform's operators stands for it; everyone else gets no such button, and the hub refuses with `exception_not_admin`.
   - The hub accepts the exception only with the verified approval of section 4 in the same transaction, and only when the list names every check it holds as failed, missing or running for exactly this head; every approval of one release must except the same checks.
     A named check that passed meanwhile needs no exception and is not stored.
     A skipped check is named only where no other check is open, because GitHub takes it as passed.
@@ -409,6 +414,7 @@ The hub starts none by itself: without a person's counting approval of the reque
 - **Who.**
   Only a person whose own stored approval of exactly this request counts now; no session, and one canary per request.
   The hub already answers whether the person has a usable model access (`canary.model_access` of `GET .../release-approvals`), and the page says a missing one in one sentence before the click.
+  It judges the agent program and access kind the canary gets as a new task without a choice of its own - the workgroup's default, else the person's current access - by the same rule for both programs (`agent_hub.release.canary.access`).
 - **Never a second one, and never a harm to the approval.**
   The page keeps the prepared task and sends the same bytes again after a lost answer, so the hub answers the task it created.
   After a reload the page reads from the same answer which requests have their canary (`canary.created`); a second creation in any other way is refused by the hub (`exists`), which the page takes as created.
@@ -556,6 +562,10 @@ There is no feature switch.
   The first device of the rollout updates, runs the canary task of section 13 and only then the next device is ordered.
 - **Installed once by an operator.**
   A device gets the service with the first release command that names the approval keys (`RELEASE_APPROVERS`, [platform-release.md](../runbooks/platform-release.md) section 2.4); a device without it answers `service_missing`, and one whose service cannot read or trust its own files `service_not_ready`.
+  That command also installs the Python the service runs with, a build pinned by its SHA-256 in the command's own script, in the service's root-owned directory (amendment of 2026-12-27, #3362).
+  The build comes from its publisher's server and not from GitHub, because rule [E-93](../KONZEPT.md#e-93) point 11 lets a device get nothing but its own release there.
+  Before, the service took the Python of the runner's release, which on every production device belongs to the runner account, so root refused it and no device could get the service.
+  An update the device installs by itself never downloads a Python; it keeps the one the service runs with.
   Every later release keeps the script current; whom a device trusts changes only with an operator's release command, never with a release the service installs.
   A release command that names no keys keeps the list only from a configuration the service itself would trust (`update_config_untrusted`).
 - **Speed.**
@@ -563,11 +573,46 @@ There is no feature switch.
 - **Limits, stated plainly:**
   - the update runs as root and starts programs of the runner's environment as the runner account, as the operator's command always did; the service adds no new reach, it only starts the same script without a person;
   - what the runner account says about itself (which Claude Code it finds, whether it has a login browser) still decides whether the approved version is installed there;
-  - the environment of the runner's release names the Python of the service's LaunchDaemon, which root takes only when nobody but root or the administrator can change it;
+  - the Python of the service changes only with an operator's release command, so a release that needs a newer one than the devices have goes through that command first; root starts it only while nobody but root or the administrator can change it;
   - a changed LaunchDaemon of the service counts from the next start of the Mac, because the service cannot replace the process it runs in;
   - an operator who takes a device over in the minute after it fetched its order may still see that update run;
   - the exception covers the runner's own software alone: no build, test or session runs on macOS because of it, and the CI controller of one device is not part of it.
+- Not chosen for the service's Python: the one of the Command Line Tools (3.9, below the 3.11 this package needs); a copy of the runner's (the runner account wrote it); one an operator installs on each device (a step by hand, and devices that differ).
 - Not chosen: an SSH key of the hub's host to the devices (one key that opens every device); a dispatcher of the runner account (the account that runs sessions could then install software as root); a signature of the hub as the proof (a hub that was taken over could then install anything).
+
+### 15. Amendment of 2026-12-28: a release pull request no task touched
+
+The owner's order: a person with a release grant opens the page of the open release pull request `staging` -> `main` and can approve there, with no task, no link, no session and no command by hand before it.
+Production had the one-step release on since 2026-12-27, and the release pull request of the automation could not be approved, for four reasons.
+
+- **The section shows by the grant.**
+  The page showed the approval only for workgroups with a task that links the pull request, and none links the one the automation opened.
+  It now shows it for every workgroup the hub names for the person's live release grant (`start_in` of `GET /v1/orgs/{org}/release-reviews`), beside the linked ones, each once.
+  Once the hub answered for the grants, the page shows the first ten, those of a grant before the others, and "Show all" leads to the list of every one (`/github/:owner/:repo/pull/:number/all?list=release`).
+  No route and no field is added, and every check of sections 4 and 10 stays: the page still reads the grant, the target and the pull request before it shows anything.
+- **The hub builds the facts by itself.**
+  The facts of a head were due only when a task, a merge request or a review record named the pull request, so the lock stayed `checks_unread` for good.
+  The open release pull request `staging` -> `main` of DFXswiss/agent is now due like one a live merge request names (`hubfacts._RELEASE`): built first, renewed while it is open, and also while the budget of GitHub's API is scarce.
+  A pull request from a fork's branch `staging` is built once, and never again once its facts say that it is a fork's.
+  `checks_unread` then lasts the seconds until the next build.
+- **The release gate starts without a person.**
+  GitHub holds the `pull_request` run of a pull request the workflow token opened (`action_required`), so the status `release gate` was missing.
+  The automation dispatches the gate once on `staging` with the number of the pull request it opened, as it does for the release source check ([ADR-943](943-release-pull-request-within-seconds.md)).
+  The dispatched run judges the same items by the same rules and posts the same status.
+  It runs on `staging` only and judges only the open pull request into `main` from `staging` of this repository whose head is its commit.
+  With any other number it judges nothing, sets `release gate` of its own commit to `pending` and ends red, because older runs count it as the newest one and an older `success` must not stand behind it.
+  This order is newer than the one of 2026-12-26 that no dispatch starts the gate ([ADR-1065](1065-a38-test-and-review-protocol.md) section 13) and amends it for this one start.
+- **The automation opens it ready.**
+  A draft locks the approval, and section 7 has the approval as the final action on a ready pull request, so a step "Ready" on the page would be a second one.
+  Drafts are for the work of a task that waits for its reviews; the commits of `staging` had theirs.
+  `develop` -> `staging` stays a draft, as before.
+  A person who makes the release a draft holds it, as section 12 says.
+
+Nothing is weaker: the two release reviews, the gate, the allowlist, GitHub's rules and the administrator's exception hold as sections 4, 7, 10 and 12 say.
+What a person still does before the approval stands in [one-step-release.md](../runbooks/one-step-release.md).
+
+Rejected: a pull request opened with another token, whose runs GitHub does not hold, because `release source branch` accepts only the workflow's own and a new secret would open releases;
+an approval of the held run by the platform, because it would approve a run in a person's place; and a link of the release to a task made by the hub, because the approval belongs to a grant and not to a task.
 
 ## Settled points
 

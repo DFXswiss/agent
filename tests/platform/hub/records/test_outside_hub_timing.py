@@ -315,6 +315,15 @@ MERGE_SEED = (
 )
 """Some of the open pull requests ready for the hub's merge (`outside_merge.BUILD_DUE`, a row never built first), half
 of them with a build of their head that was not asked yet (`outside_merge.CANDIDATES`), the other half never built."""
+REQUEST_SEED = (
+    "UPDATE hub.pull_record_pull SET merge_asked = head_sha, merge_built_at = %(now)s - interval '1 day'"
+    f" WHERE org_id = %(org)s AND state = 'open' AND number %% {MERGE_EVERY} = 0 AND number %% 4 = 0",
+    "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
+    f" idempotency_key, state, created_at, updated_at) SELECT {V7}, %(org)s, %(wg)s, p.repo, p.number, 'develop',"
+    " p.head_sha, 'hub', 'records_outside', 'key-' || lpad(p.number::text, 8, '0'), 'queued', %(now)s, %(now)s"
+    " FROM hub.pull_record_pull p WHERE p.merge_asked IS NOT NULL",
+)
+"""Half of those builds asked a day ago, each with its request that still waits (`outside_merge.LIVE`)."""
 
 
 @pytest.mark.timing
@@ -327,8 +336,11 @@ def test_the_hubs_merge_outside_the_core_repositories_stays_below_100_ms(
     for statement in SEED.split(";"):
         owner.execute(statement, {**params, "pulls": PULLS, "repo": REPO})
     owner.execute(MERGE_SEED, {"org": ops.desk.org, "now": now - timedelta(minutes=1)})
-    owner.execute("ANALYZE " + ", ".join(SEEDED))
-    quiet(migrated_db, *SEEDED)
+    for statement in REQUEST_SEED:
+        owner.execute(statement, {"org": ops.desk.org, "wg": ops.desk.wg, "now": now})
+    seeded = (*SEEDED, "hub.merge_request")
+    owner.execute("ANALYZE " + ", ".join(seeded))
+    quiet(migrated_db, *seeded)
     took: dict[str, list[float]] = {}
     for _round in range(ROUNDS):
         ops.hub.clock.advance(1)
@@ -362,6 +374,9 @@ def _merge_jobs(ops: Ops, took: dict[str, list[float]]) -> None:
         row = found.fetchone()
         assert row is not None
         took.setdefault("merge held", []).append(ms)
+        found, ms = _timed(partial(connection.execute, outside_merge.REQUESTED, (row[0],)))
+        assert found.fetchone() is not None
+        took.setdefault("requested", []).append(ms)
         found, ms = _timed(partial(connection.execute, outside_merge.ROW, (row[1], row[3], row[4])))
         assert found.fetchone() is not None
         took.setdefault("row", []).append(ms)

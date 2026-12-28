@@ -15,7 +15,8 @@
     ["asks", "integer"],
     ["asked_at", "timestamp with time zone"],
     ["ask_at", "timestamp with time zone"],
-    ["ask_pending", "boolean"]
+    ["ask_pending", "boolean"],
+    ["repository_id", "bigint"]
   ],
   "unique": [
     "hook, delivery_id"
@@ -27,14 +28,17 @@
     "(hook, listed_at) WHERE ((closed_at IS NULL) AND (reason = ANY (ARRAY['failed'::text, 'unstored'::text])))",
     "(hook, ask_at, id) WHERE ((closed_at IS NULL) AND (ask_at IS NOT NULL))",
     "(hook, delivered_at) WHERE ((closed_at IS NULL) AND (reason = 'signature'::text) AND (ask_at IS NULL) AND (attempt_id IS NOT NULL) AND (asks < 5))",
-    "(hook) WHERE ask_pending"
+    "(hook) WHERE ask_pending",
+    "(hook, repository_id, event, delivered_at) WHERE (closed_by = ANY (ARRAY['settled'::text, 'expired'::text, 'import'::text]))",
+    "(repository_id, event, delivered_at) WHERE ((closed_by IS DISTINCT FROM 'stored'::text) AND (reason <> 'owner'::text))"
   ],
   "writer": ["SELECT", "INSERT"],
   "notes": {
     "columns": [
       "every listed GitHub delivery the hub did not hold, per webhook (ADR-2032 S1a, migration",
       "20261222182000_github_delivery_ledger): keys, GitHub's delivery ID, times and codes; since S1c (migration",
-      "20261223202833_github_delivery_redelivery) the attempt a redelivery names and the redelivery's cursor"
+      "20261223202833_github_delivery_redelivery) the attempt a redelivery names and the redelivery's cursor;",
+      "since 20261227103500_github_delivery_lost the repository GitHub's list names"
     ],
     "unique": [
       "one gap per webhook and delivery (ADR-2032 S1a, migration 20261222182000_github_delivery_ledger)"
@@ -42,7 +46,10 @@
     "indexes": [
       "the open gaps of one hook by reason, the failed ones by their listing, the due ones by when they are due, the",
       "signature ones still to be made due and the asks whose answer is not recorded: every read of the ledger's job and",
-      "route goes by hook (ADR-2032 S1a, S1c)"
+      "route goes by hook (ADR-2032 S1a, S1c); the gaps closed without their delivery, which a build of merge facts looks",
+      "for (ADR-2939, `agent_hub.automerge.mirrored.LOST`);",
+      "the newest delivery of an event of a repository the hub never stored, for the reads of a",
+      "session's operations (#3069, migration 20261227150000_github_mirror_lost_facts)"
     ],
     "writer": [
       "a gap is appended once and closed once, never deleted (E-66, ADR-2032 S1a): the writer updates only",

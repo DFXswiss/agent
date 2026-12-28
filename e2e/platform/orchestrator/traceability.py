@@ -8,7 +8,7 @@ must name a known requirement that lists the test IDs of the same title, and eve
 requirement lists must carry that requirement's tag in at least one of its titles (the report follows the markers).
 
 Checks: every requirement names at least one known test, every referenced test has a milestone and a kind, the
-matrix mirrors `01-requirements.md` row by row, no spec names an unknown test or requirement; with a milestone N,
+matrix mirrors `01-requirements.md` entry by entry, no spec names an unknown test or requirement; with a milestone N,
 every test of milestone <= N exists and every requirement of milestone <= N has an existing test of milestone <= N
 (`Report.due` lists them).
 """
@@ -29,7 +29,8 @@ REPOS = ("agent-core", "agent")
 REQUIREMENTS_DOC = Path("docs/platform/spec/01-requirements.md")
 SPEC_DIRS = ("specs", "perf", "live")
 
-_ROW_RE = re.compile(r"^\|\s*(R-(?:\d+|P)\.\d+)\s*\|")
+_ENTRY_RE = re.compile(r"- ID: (R-(?:\d+|P)\.\d+)\s*")
+_TESTS_ITEM = "  - Tests:"
 _RANGE_RE = re.compile(r"\b(E2E|PERF|ATK|LIVE|CON)-(\d{2})\.\.(?:(?:E2E|PERF|ATK|LIVE|CON)-)?(\d{2})\b")
 _TEST_RE = re.compile(r"\b(?:E2E|PERF|ATK|LIVE|CON)-\d{2}\b")
 _UNIT_RE = re.compile(r"\bU-(?:HUB|RUN|GST|DBL|WEB)-[a-z]+(?:-[a-z]+)*\b")
@@ -94,14 +95,32 @@ def expand(cell: str) -> list[str]:
 
 
 def parse_requirements(text: str) -> dict[str, list[str]]:
-    """Requirement ID → test IDs from the tables of `01-requirements.md` (last column of every `| R-…` row)."""
-    rows: dict[str, list[str]] = {}
+    """Requirement ID → test IDs from the lists of `01-requirements.md`: every entry `- ID: R-…` with its `Tests` item,
+    whose text may go on in deeper indented lines. A document without an entry, an entry without the item and an ID that
+    stands twice are errors, so a new form of the document never reads as an empty one."""
+    cells: dict[str, list[str]] = {}
+    entry: str | None = None
+    in_tests = False
     for line in text.splitlines():
-        match = _ROW_RE.match(line)
-        if match:
-            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-            rows[match.group(1)] = expand(cells[-1])
-    return rows
+        if line[:1].strip():  # a new entry, a heading or a paragraph ends the entry before it
+            match = _ENTRY_RE.fullmatch(line)
+            entry, in_tests = match.group(1) if match else None, False
+            if entry in cells:
+                raise TraceabilityError(f"{REQUIREMENTS_DOC}: {entry} stands twice")
+            if entry is not None:
+                cells[entry] = []
+        elif entry is not None and line.startswith("  - "):
+            in_tests = line.startswith(_TESTS_ITEM)
+            if in_tests:
+                cells[entry].append(line.removeprefix(_TESTS_ITEM))
+        elif entry is not None and in_tests:
+            cells[entry].append(line)
+    if not cells:
+        raise TraceabilityError(f"{REQUIREMENTS_DOC}: no requirement found (entries `- ID: R-…`)")
+    missing = [req_id for req_id, lines in cells.items() if not lines]
+    if missing:
+        raise TraceabilityError(f"{REQUIREMENTS_DOC}: no `Tests` item in {', '.join(missing)}")
+    return {req_id: expand(" ".join(lines)) for req_id, lines in cells.items()}
 
 
 def _milestone(value: Any, where: str) -> int:
@@ -269,8 +288,8 @@ def check_suite(suite: Path, *, milestone: int | None = None, agent: Path | None
     repo = suite.parents[1]
     try:
         matrix = load(suite / "traceability.json")
+        document = parse_requirements((repo / REQUIREMENTS_DOC).read_text(encoding="utf-8"))
     except TraceabilityError as exc:
         return Report(problems=[str(exc)])
-    document = parse_requirements((repo / REQUIREMENTS_DOC).read_text(encoding="utf-8"))
     roots: dict[str, Path | None] = {"agent-core": repo, "agent": agent or repo}
     return check(matrix, spec_titles(suite), document=document, milestone=milestone, roots=roots)

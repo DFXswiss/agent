@@ -91,7 +91,7 @@ LOG = logging.getLogger("agent_hub.scheduler")
 SUBSCRIPTION, API_KEY = "claude_subscription", "anthropic_api_key"
 PROGRAM_KINDS = frozenset({"openai_api_key", "openai_subscription"})
 """The second agent program's own records under `CK` (the owner decision of 2026-12-14, ADR-1027): a model access of
-the sessions pinned to its family exactly like the first program's (`agent_hub.models.access.program_step`)."""
+the sessions pinned to its family exactly like the first program's (`agent_hub.models.access.own_step`)."""
 PROGRAM_SUBSCRIPTIONS = {"openai_subscription": "openai"}
 """The second program's own subscription by its family: a stored one ends the blocks (`limits.renewed`) and the marks
 (`limits.renewed_marks`) of its key."""
@@ -266,11 +266,9 @@ def unserved(connection: Connection, keys: Sequence[str], config: HubConfig) -> 
     """The live sessions without an access that a new reading of the accesses `keys` (`limits.ACCESS_KEY`) may serve,
     by ID: for an owner's own subscription (`own:<owner>`, or `own:<family>:<owner>` of a further program's family)
     the owner's sessions; for a further subscription the sessions of the organizations the one rule releases it for
-    (`released_in`, as `_waiting_for`); for a token file
-    (`operator:<label>`) the sessions of the organizations the verified platform log grants the operator's
-    subscriptions. An order without an access is no placement and names no access key (`access.applies`), so no
-    reading of an access leads to its session by that key. The platform log is verified only when a session without
-    an access exists and a key needs it."""
+    (`released_in`, as `_waiting_for`). An order without an access is no placement and names no access key
+    (`access.applies`), so no reading of an access leads to its session by that key. The platform log is verified only
+    when a session without an access exists and a key needs it."""
     orgs = [str(row[0]) for row in connection.execute(_WITHOUT_ORGS).fetchall()]
     if not orgs:
         return []
@@ -278,14 +276,11 @@ def unserved(connection: Connection, keys: Sequence[str], config: HubConfig) -> 
     owners = sorted({limits.owned(key)[1] for key in keys if key.startswith(limits.OWN)})
     found = set(_sessions(connection, _WITHOUT_OF, owners))
     records = {key for key in keys if limits.RECORD_RE.fullmatch(key)}
-    files = any(key.startswith(limits.OPERATOR) for key in keys)
-    if records or files:
+    if records:
         platform = platform_state(connection, config.platform_root_key)
         asked = _asked(connection, orgs, config)
         released = released_in(connection, asked, platform)
         served = {org for release in released if str(release.id) in records for org in release.orgs()}
-        if files and platform is not None:
-            served.update(org for org in asked if platform.operator_subscribed(org))
         found.update(_sessions(connection, _WITHOUT_IN, _with_private(connection, served, config)))
     return sorted(found)
 
@@ -296,7 +291,7 @@ def serving(
     """New readings of the accesses `keys` reached the hub (`agent_hub.models.outbox`), or an answered request ended
     the block of one (trigger `observation`): the live sessions without an access they may serve (`unserved`) whose
     order would change, to decide again. A reading can end what left such a session without an access - the block of
-    a token file or of a record, a subscription used up without a known release -, and nothing else would tell: its
+    a record, a subscription used up without a known release -, and nothing else would tell: its
     order names no access. Each session is looked at without any lock first (`access.changes`, with the pass
     `verified` of the caller: the platform state, each organization's figure and the open holds are read once):
     readings arrive all the time, and a session whose order stays takes no lock."""
@@ -367,11 +362,11 @@ def waiting_orgs(connection: Connection) -> list[UUID]:
 
 
 def outage(connection: Connection, org: UUID, now: datetime, verified: access.Verified) -> list[Notification]:
-    """The notice of an outage of one organization with a waiting session whose subscriptions as a whole are out
-    (`access.org_outage`, `agent_hub.notifications.rules.no_access_rule`, once per outage): asked for each such
-    organization in each pass of the periodic job, whatever the decisions of its sessions - a waiting order that stays
-    as it is decides nothing again, and the subscriptions of the organization may run out only after it was made (a
-    device that reports its reading later), so the admins are told within `REVIEW_SECONDS`. The rule takes its locks
-    only when an admin is not told yet. The rows are published after the caller's commit."""
+    """The notice of an outage of one organization with a waiting session whose subscriptions of every agent program as
+    a whole are out (`access.org_outage`, `agent_hub.notifications.rules.no_access_rule`, once per outage): asked for
+    each such organization in each pass of the periodic job, whatever the decisions of its sessions - a waiting order
+    that stays as it is decides nothing again, and the subscriptions of the organization may run out only after it was
+    made (a device that reports its reading later), so the admins are told within `REVIEW_SECONDS`. The rule takes its
+    locks only when an admin is not told yet. The rows are published after the caller's commit."""
     found = access.org_outage(connection, org, now, verified(connection))
     return [] if found is None else rules.no_access_rule(connection, org, found.until, now)

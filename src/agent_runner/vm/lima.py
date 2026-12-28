@@ -191,10 +191,20 @@ def ask(name: str) -> Asked:
     return asked
 
 
+def _all_asked() -> list[Asked]:
+    """The starts asked for so far. One may go with its last holder in another thread just as the walk begins, which
+    Python answers with a `RuntimeError`: then once more."""
+    while True:
+        try:
+            return list(_asked)
+        except RuntimeError:
+            continue
+
+
 def end_starts(ended: Callable[[str], bool]) -> None:
     """The starts asked for so far of the instances `ended` names leave none of them running (`Lima.start`)."""
     with _asked_lock:
-        for asked in list(_asked):
+        for asked in _all_asked():
             if ended(asked.name):
                 asked.ended = True
 
@@ -544,14 +554,17 @@ class Lima:
                     self._call("start", [*argv, own], timeout=timeout)
                 except LimaError as exc:
                     failed = exc
-                if asked.over():  # the end may have come before the instance ran
-                    self._end_again(own)
-                    raise LimaError("lima_cut_off", "start") from failed
-                if failed is None:
-                    return
-                failed.attempts = attempt
-                if failed.reason not in TRANSIENT_REASONS or attempt == START_ATTEMPTS:
-                    raise failed
+                try:
+                    if asked.over():  # the end may have come before the instance ran
+                        self._end_again(own)
+                        raise LimaError("lima_cut_off", "start") from failed
+                    if failed is None:
+                        return
+                    failed.attempts = attempt
+                    if failed.reason not in TRANSIENT_REASONS or attempt == START_ATTEMPTS:
+                        raise failed
+                finally:
+                    del failed  # its traceback holds this frame (HOT-63)
                 with contextlib.suppress(LimaError):  # the host agent that came up late, before the next try
                     self._call("stop", ["stop", "-f", own])
             self.pause(START_PAUSE_S * attempt)

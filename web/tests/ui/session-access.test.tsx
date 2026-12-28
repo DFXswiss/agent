@@ -13,7 +13,7 @@ import consumption from '../../src/core/i18n/lazy/consumption.en.json';
 import { setPhase } from '../../src/core/store/slices/session';
 import { loadSession } from '../../src/core/store/slices/sessions';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
-import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { KIND } from '../../src/core/credentials/subscriptions';
 import { SessionAccess } from '../../src/ui/screens/session/SessionAccess';
 import { SessionScreen } from '../../src/ui/screens/session/SessionScreen';
 import { credWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
@@ -95,11 +95,11 @@ describe('why a session runs on its subscription', () => {
     expect(found).toHaveAttribute('data-most-free', 'true');
     expect(found).toHaveAttribute('data-kind', 'subscription');
     expect(found).not.toHaveTextContent('does not carry out');
-    // no second list: the candidates are not named, the line leads to "My subscriptions"
+    // no second list: the candidates are not named, the line leads to the list of the subscriptions
     expect(found).not.toHaveTextContent('max-02');
     expect(found).not.toHaveTextContent(SUB);
     const link = screen.getByTestId('session.access.link');
-    expect(link).toHaveAttribute('href', '/subscriptions');
+    expect(link).toHaveAttribute('href', '/subscriptions/all');
     // the link the home screen and the settings have, not a second wording
     expect(shell['link.subscriptions']).toBe('Go to your AI subscriptions');
     expect(link).toHaveTextContent(shell['link.subscriptions']);

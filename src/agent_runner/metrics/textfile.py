@@ -11,10 +11,6 @@ Labels are IDs or fixed values only (`vm`, `wg`, `session`, `state`, `direction`
 without a workgroup (pool) has an empty `wg`. Series of a session exist while it has not ended and for 15 min after
 (`session.RETENTION_S`); a value that was not measured is left out rather than reported as 0.
 
-The total of the VM slots is `agent_runner_device_vm_slots`, not the `agent_runner_device_vm_slots_total` of the table:
-`_total` is reserved for counters and `promtool check metrics`, which section 7 runs on this file, refuses a gauge with
-it (decisions/RUN-15.md).
-
 The threads of the daemon process (`threads.count`, 2026-12-02): `agent_runner_process_threads`, left out when not
 measured; the alert `agent-runner-threads-high` fires above 2048 for 5 minutes. The memory it costs now
 (`procmem.memory_bytes`, 2026-12-04): `agent_runner_process_memory_bytes`, left out when not measured; the alert
@@ -30,13 +26,6 @@ and `agent-runner-guest-memory-growing` (steady growth) watch them.
 `agent_runner_device_model_spend_usd{window}` (platform key, daily) comes from the spend query of RUN-12
 (`quota.openrouter.spend_metrics`, passed by the sampler as `spend`); without fresh spend data the metric is left out
 (decisions/RUN-15.md, decisions/RUN-12.md).
-
-The operator's subscriptions (KOR-23, ADR-052; only while `OPERATOR_SUBSCRIPTION_DIR` is set, passed by the sampler as
-`operator`): `agent_runner_operator_subscription_files{state}` (usable: this device reads a token from the file;
-ignored - the states blocked, exhausted and deferred ended with ADR-818 section 10: the hub keeps the limits of an
-access, `hub.access_limit`), `agent_runner_operator_subscription_sessions{file}` (the label is the file name without
-`.token`, chosen by the operator; never a token or an organization) and
-`agent_runner_operator_subscription_newest_change_age_seconds` (left out when no file was seen).
 
 The subscriptions this device measures that cannot be measured (2026-12-01, `quota.need.Watch`):
 `agent_runner_subscription_unmeasurable_seconds{subscription,cause,blocker}` - seconds since the record (its ID, no
@@ -109,8 +98,6 @@ from typing import Literal
 from agent_runner.metrics.counters import DEVICE_COUNTERS, SESSION_COUNTERS
 from agent_runner.metrics.memory import STATES as MEMORY_STATES
 from agent_runner.metrics.snapshot import SESSION_STATES, VM_STATES, Snapshot
-from agent_runner.model.operator import STATES as OPERATOR_STATES
-from agent_runner.model.operator import Summary
 from agent_runner.quota.need import Need
 
 FILE_NAME = "agent_runner.prom"
@@ -211,16 +198,6 @@ def _device(snapshot: Snapshot, spend: Mapping[str, float] | None) -> list[Metri
         "agent_runner_device_outbox_held", "Outbox items waiting in scope queues (no key or log head yet).", device.held
     )
     single("agent_runner_device_outbox_held_scopes", "Scopes whose outbox queue waits.", device.held_scopes)
-    single(
-        "agent_runner_device_vm_slots",
-        "VMs of the default size the RAM above the reserve holds (from the bytes, ADR-364).",
-        capacity.slots_total,
-    )
-    single(
-        "agent_runner_device_vm_slots_free",
-        "VMs of the default size that fit into the really free room now (ADR-364).",
-        capacity.slots_free,
-    )
     single("agent_runner_device_vm_memory_budget_bytes", "Memory budget for VMs.", capacity.budget_mib * MIB)
     single(
         "agent_runner_device_vm_memory_used_bytes",
@@ -541,23 +518,6 @@ def _sessions(snapshot: Snapshot) -> list[Metric]:
     return [*gauges.values(), *counters]
 
 
-def _operator(summary: Summary) -> list[Metric]:
-    files = _gauge("agent_runner_operator_subscription_files", "Token files of the operator's subscriptions by state.")
-    for state in OPERATOR_STATES:
-        files.add((("state", state),), summary.states[state])
-    sessions = _gauge(
-        "agent_runner_operator_subscription_sessions", "Sessions bound to a token file of the operator's subscriptions."
-    )
-    for name, count in sorted(summary.sessions.items()):
-        sessions.add((("file", name),), count)
-    age = _gauge(
-        "agent_runner_operator_subscription_newest_change_age_seconds",
-        "Seconds since the newest change of a token file of the operator's subscriptions.",
-    )
-    age.add((), None if summary.newest_age_s is None else round(summary.newest_age_s, 3))
-    return [files, sessions, age]
-
-
 MEMORY_KINDS = (("agent", "vms"), ("work", "workvms"))
 
 
@@ -622,12 +582,10 @@ def _unmeasurable(entries: Sequence[tuple[str, float, Need]], wall: float) -> li
 def metrics_of(
     snapshot: Snapshot,
     spend: Mapping[str, float] | None = None,
-    operator: Summary | None = None,
     unmeasurable: Sequence[tuple[str, float, Need]] = (),
 ) -> list[Metric]:
     """Every metric of 08-monitoring.md section 3 for `snapshot` (device, store connections, work VM slots, VMs,
-    sessions in that order), then the operator's subscriptions when they are configured and the subscriptions that
-    cannot be measured."""
+    sessions in that order), then the subscriptions that cannot be measured."""
     found = [
         *_device(snapshot, spend),
         *_store(snapshot),
@@ -638,6 +596,4 @@ def metrics_of(
         *_vm_memory(snapshot),
         *_sessions(snapshot),
     ]
-    if operator is not None:
-        found += _operator(operator)
     return [*found, *_unmeasurable(unmeasurable, snapshot.wall)]

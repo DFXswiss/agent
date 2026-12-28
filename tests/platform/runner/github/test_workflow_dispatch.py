@@ -963,6 +963,8 @@ def test_a_stacked_pull_request_is_compared_with_the_default_branch(
 
     def handle(http: httpx.Request) -> httpx.Response:
         path = http.url.path
+        if ".git/" in path:
+            return httpx.Response(403)  # no answer of the Git protocol: the file is read over REST
         reads.append(f"{path}?ref={http.url.params.get('ref')}")
         if http.method == "POST":
             posted.append(path)

@@ -427,8 +427,8 @@ def without_size_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
 
 
 RELEASES = Change("MERGE-RELEASE-BASE")
-"""The guest change that knows the operation error code `merge_release_base` (`github.merge` of a release, which a
-person merges)."""
+"""The guest change that knows the operation error code `merge_release_base` (`github.merge` of a release, which that
+operation never merges)."""
 RELEASE_CODES = {"merge_release_base": "rights_denied"}
 """The operation error code of `RELEASES` -> the code a guest without it knows (the message stays)."""
 
@@ -777,6 +777,11 @@ def without_question_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
         out["error"] = {**error, "code": question_code(error.get("code"))}
     return out
 
+
+SERVED_BY = Change("USAGE-SERVED-BY")
+"""The guest change that takes the subscription record of a credential (`session-credential.request.json`,
+`subscription_id`) and names it in the `usage` record of every request that credential served: an older guest refuses
+the field (its contract is closed), so it is sent only to a guest with this change (`agent_runner.model.served`)."""
 
 MERGE_REQUESTS = Change("ADR-1905")
 """The guest change that knows the hub's merge request as the result of `github.merge` (`result_github_merge_requested`,

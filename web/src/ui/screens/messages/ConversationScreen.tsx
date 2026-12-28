@@ -2,7 +2,7 @@
 // page `/o/:org/messages/:member` is the card "Conversation with <name>" (the hub's unread count in its head), the
 // composer at its top and below it the newest `MESSAGES_SHOWN` messages, newest first as the design's feed, each with the sender's
 // initials beside its bubble, then "Show all {n}"; the whole conversation is the
-// sub-page `/o/:org/messages/:member/all`, newest first, with a search in the texts, the order and "Load more".
+// sub-page `/o/:org/messages/:member/all`, newest first, with a search in the texts and the order.
 //
 // A message shows who wrote it ("You", the other person's name, marked when an agent of the person signed it), "New"
 // while the signed-in person has not read it, its time (a chat shows the clock, the date in front when not today), the
@@ -188,14 +188,14 @@ function MessageRow({ item }: RowProps<Item>) {
   );
 }
 
-/** The route's organization and other person, the names, and the loaded conversation. */
-function useConversation(of?: { readonly org: string; readonly member: string }) {
+/** The route's organization and other person, the names, and the loaded conversation, `limit` messages a page. */
+function useConversation(of?: { readonly org: string; readonly member: string }, limit?: number) {
   const params = useParams() as { readonly org: string; readonly member: string };
   const { org, member } = of ?? params;
   const { t } = useI18n();
   const { state, userId } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
-  const thread = useThread(org, member, state !== null && userId !== null);
+  const thread = useThread(org, member, state !== null && userId !== null, limit);
   const name = personName(t, directory, member);
   const ownName = userId === null ? '' : personName(t, directory, userId);
   // the other person may receive messages while both are active user members (ADR-1050 section 2)
@@ -330,10 +330,10 @@ export function ConversationPane({
   readonly org: string;
   readonly member: string;
 }) {
-  const { org, member, me, name, ownName, writable, known, thread } = useConversation({
-    org: shownOrg,
-    member: shownMember,
-  });
+  const { org, member, me, name, ownName, writable, known, thread } = useConversation(
+    { org: shownOrg, member: shownMember },
+    MESSAGES_SHOWN,
+  );
   const { t, locale } = useI18n();
   const [replyTo, setReplyTo] = useState<DirectMessage | null>(null);
   const { load, reload } = thread;
@@ -471,6 +471,7 @@ function ThreadPage() {
       ready={load.status === 'ready'}
       hasMore={load.status === 'ready' && load.data.nextBefore !== null}
       loading={busy}
+      failed={moreError !== null}
       onLoadMore={more}
       empty={
         load.status === 'ready' ? (

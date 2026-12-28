@@ -6,7 +6,7 @@ Architecture: ADR-048.
 1. **Runner: leading edge, start to start, 100 ms** (`agent_runner.sync.push`).
    A push leaves at once when no push
    started within the last `MIN_INTERVAL_S`; otherwise it waits until one interval after the previous push *started*
-   and reads the batch again after the wait.
+   and reads the batch again after the wait (since #3139 it reads it once, after the wait).
    The start is recorded right before the request is sent, also when it
    then fails.
    After a refusal or a transport error the loop waits the whole `Retry-After` or backoff (1 s → 30 s);

@@ -212,6 +212,7 @@ Only into an **empty, migrated** database:
    The same limit as for the export is enough.
    Before it commits, the restore fills the kept counts no file carries (audit rows, operations, figures of the sessions, open sessions), so the restored hub answers its first requests from them.
    After the commit and the line `restored <rows>` it vacuums and analyses their tables.
+   `failed database` means that the database refused the start of the restore: nothing is restored, so repair the cause and run it again.
    `failed vacuum` after that line means that everything is restored; run `VACUUM (ANALYZE)` in the database as the owner before step 6.
 4. `agent-hub rebuild-projections --check` – one JSON line; `differences` must be empty.
    Its table comparison reads one
@@ -243,9 +244,11 @@ append-only sources; `--check` only compares (exit 1 on differences).
 Use it after a suspected projection bug; it
 never changes source rows.
 While the hub keeps running, its one transaction holds an EXCLUSIVE lock on every table that is not append-only, also with `--check`, so every request that writes to one of these tables waits until it ends (`agent_hub.backup.rebuild`).
-The one exception are the tables of `rebuild.NOT_PROJECTED` (`hub.audit_count`, `hub.audit_count_cursor`, `hub.audit_piece_window`, `hub.audit_prefix_count`, `hub.audit_read_wait`, `hub.gh_delivery_gap`,
-`hub.operation_count`, `hub.operation_count_delta`, `hub.session_figure`, `hub.session_figure_delta`, `hub.session_open_count` and `hub.session_open_delta`): no rebuilder derives them, so the rebuild neither locks nor compares them.
+The one exception are the tables of `rebuild.NOT_PROJECTED` (`hub.audit_count_closed`, `hub.audit_count_cursor`, `hub.audit_count_open`, `hub.audit_piece_window`, `hub.audit_prefix_count`, `hub.audit_read_wait`, `hub.gh_delivery_gap`,
+`hub.github_held_total`, `hub.github_quota_identity`, `hub.operation_count`, `hub.operation_count_delta`, `hub.session_figure`, `hub.session_figure_delta`, `hub.session_open_count` and `hub.session_open_delta`): no rebuilder derives them, so the rebuild neither locks nor compares them.
 A read that stores its waiting first row and the read log's sweep do not wait for it, and the hub's writer, which may lock none of the others, still runs the rebuild.
+The computed costs kept per UTC day (`hub.cost_day_org` and the other `hub.cost_day*` tables) are among them too: the job `costs.days` compares and repairs them itself.
+To have an organization's sums built anew by hand, run `UPDATE hub.cost_day_org SET state = 'building', cursor_day = NULL WHERE org_id = '<org>'`; its answers are read from the hour rows until the job is through ([ADR-1010](../adr/1010-cost-monitoring.md) section 4a).
 The wait of these writers is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
 
 ### 4a. The GitHub mirror (ADR-2032 S3a)

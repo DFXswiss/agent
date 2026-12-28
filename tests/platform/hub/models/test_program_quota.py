@@ -1,7 +1,7 @@
 """U-HUB-models (KONZEPT E-73, ADR-818 section 6, owner decision of 2026-12-14): the readings of the second agent
 program's own subscription login (`quota` with `family`) are kept with that record (`hub.subscription_quota`,
 `agent_hub.subscriptions.store.store_family_reading`), never in the first program's windows, and its own step
-(`agent_hub.models.access.program_step`) is used up by them exactly as the first program's own subscription is by its
+(`agent_hub.models.access.own_step`) is used up by them exactly as the first program's own subscription is by its
 readings (`own_step`); the hub decides again for the sessions under the family's own key (`own:<family>:<owner>`)."""
 
 from __future__ import annotations
@@ -34,6 +34,7 @@ from tests.platform.hub.orgs.support import Actor
 
 FETCHED = "2026-12-16T12:00:00.000Z"
 OWNER = "0193000a-0000-7000-8000-00000000000a"
+RECORD = "01930060-0000-7000-8000-000000000060"
 
 
 @pytest.fixture(autouse=True)
@@ -109,7 +110,6 @@ def _first_windows(keys: Keys) -> list[tuple[Any, ...]]:
 @pytest.mark.parametrize(
     "changes",
     [
-        {"subscription_id": "01930060-0000-7000-8000-000000000060"},
         {"account_ref": "a" * 64},
         {"limited": {"at": FETCHED, "until": None, "readable": True}},
         {"need": {"cause": "token_expired", "blocker": "manual"}},
@@ -124,6 +124,8 @@ def test_a_reading_of_a_family_names_nothing_of_the_first_programs_records(chang
     assert QuotaBody.model_validate(body).family == FAMILY
     unavailable = {"owner_id": OWNER, "family": FAMILY, "unavailable": True, "fetched_at": FETCHED}
     assert QuotaBody.model_validate(unavailable).windows == []
+    named = QuotaBody.model_validate({**body, "subscription_id": RECORD})  # the record it belongs to
+    assert (named.family, str(named.subscription_id)) == (FAMILY, RECORD)
 
 
 def test_a_reading_is_kept_with_the_record_and_never_in_the_first_programs_windows(keys: Keys) -> None:
@@ -151,6 +153,98 @@ def test_a_reading_is_kept_with_the_record_and_never_in_the_first_programs_windo
     assert _first_windows(keys) == []
     with keys.hub.pool.connection() as connection:
         assert store.family_reading(connection, writer, "google") is None
+
+
+def _of_record(keys: Keys, record: str, used: float | None, *, owner: str | None = None, seconds: float = 0) -> Any:
+    """Push the reading of the organization's record `record` (None: refused) from the device that polls it."""
+    now = _now(keys)
+    body: dict[str, Any] = {
+        "owner_id": owner or keys.org,
+        "family": FAMILY,
+        "subscription_id": record,
+        "fetched_at": format_time(now + timedelta(seconds=seconds)),
+    }
+    if used is None:
+        body["unavailable"] = True
+    else:
+        body["windows"] = [_window("five_hour", used, format_time(now + timedelta(hours=2)))]
+    keys.bill.meter.desk.online(keys.device)
+    announce(keys, keys.device)
+    return keys.bill.meter.status("quota", body, keys.device)
+
+
+def _kept(keys: Keys, table: str) -> dict[str, Any]:
+    column = "windows->0->'used_percent'" if table == "subscription_quota" else "reading->'windows'->0->'used_percent'"
+    return dict(keys.rows(f"SELECT credential_id::text, {column} FROM hub.{table}"))
+
+
+@pytest.fixture
+def org_records(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> tuple[str, str, str]:
+    """`(session, its record, another record)` of an organization the scene's device measures and opens records for."""
+    from tests.platform.hub.models.test_org_program_records import _sessions  # noqa: PLC0415
+
+    found = _sessions(keys)
+    as_central(keys, monkeypatch, keys.bill.meter.low, keys.device)
+    return found
+
+
+def test_each_record_of_an_organization_keeps_its_own_reading(keys: Keys, org_records: tuple[str, str, str]) -> None:
+    """The measured defect of 2026-12-27: a further record of the second program never had a reading."""
+    _session_id, first, further = org_records
+    assert _of_record(keys, further, 60) == ("ok", None)
+    assert _kept(keys, "subscription_quota") == {further: 60}
+    assert _of_record(keys, first, 20) == ("ok", None)
+    assert _kept(keys, "subscription_quota") == {first: 20, further: 60}
+    assert _kept(keys, "subscription_sample") == {first: 20, further: 60}
+    assert _of_record(keys, further, 90, seconds=-60) == ("ok", None)  # an older reading changes nothing
+    assert _kept(keys, "subscription_quota") == {first: 20, further: 60}
+    assert _of_record(keys, further, None, seconds=1) == ("ok", None)
+    assert keys.rows("SELECT credential_id::text FROM hub.subscription_quota WHERE unreadable") == [(further,)]
+
+
+def test_the_record_that_is_left_is_measured_on(keys: Keys, org_records: tuple[str, str, str]) -> None:
+    """The organization's other record was removed: the device is still elected and the reading is kept."""
+    _session_id, first, further = org_records
+    keys.execute("DELETE FROM hub.credential WHERE id = %s", first)
+    assert _of_record(keys, further, 60) == ("ok", None)
+    assert _kept(keys, "subscription_quota") == {further: 60}
+
+
+def test_a_used_up_record_hands_its_session_to_the_other(keys: Keys, org_records: tuple[str, str, str]) -> None:
+    """Several subscriptions serve the sessions: the reading of one at 100 % moves its session to the other one."""
+    from tests.platform.hub.models.test_access import _current  # noqa: PLC0415
+
+    session, first, further = org_records
+    assert _current(keys, session)[1:4] == ("subscription", "shared", first)
+    assert _of_record(keys, first, 100) == ("ok", None)
+    assert _current(keys, session)[1:4] == ("subscription", "shared", further)
+
+
+def test_a_refused_reading_of_a_record_lets_the_hub_decide_its_sessions_again(
+    keys: Keys, org_records: tuple[str, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session, first, _further = org_records
+    queued = _spied(monkeypatch)
+    assert _of_record(keys, first, None, seconds=-2) == ("ok", None)
+    assert queued == []  # a refused reading ends no limit: only a session that waits on the record is decided again
+    keys.execute("UPDATE hub.session_access SET wait = '{\"until\": null}' WHERE session_id = %s", session)
+    assert _of_record(keys, first, None, seconds=-1) == ("ok", None)
+    assert ("reported", [UUID(session)]) in queued
+    assert keys.rows("SELECT credential_id::text FROM hub.subscription_quota WHERE unreadable") == [(first,)]
+
+
+def test_a_record_of_another_owner_or_program_keeps_no_reading(keys: Keys, org_records: tuple[str, str, str]) -> None:
+    _record(keys, "subscription")
+    [(others,)] = keys.rows(
+        "SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = 'openai_subscription'",
+        keys.bill.scene.writer.id,
+    )
+    for record in (others, RECORD):
+        assert _of_record(keys, record, 60) == ("ok", None)
+        with keys.hub.pool.connection() as connection:
+            assert store.record_keys(connection, UUID(keys.org), FAMILY, UUID(record)) == []
+    assert _kept(keys, "subscription_quota") == {}
+    assert _kept(keys, "subscription_sample") == {}
 
 
 def test_a_reading_without_the_record_is_dropped(keys: Keys) -> None:
@@ -397,17 +491,23 @@ def test_the_own_step_is_used_up_by_a_reading_as_the_first_programs(keys: Keys) 
     with keys.hub.pool.connection() as connection:
         facts = access.facts_of(connection, codex, now, keys.hub.config.platform_root_key)
         assert facts is not None
-        assert access.program_step(connection, facts) == access.Step(access.FREE)
+        found = access.own_step(connection, facts, "subscription")
+        # free, ranked by the same selection figure as the first program's own subscription
+        assert found.state == access.FREE
+        assert found.rank == pytest.approx(0.5)
+        assert found.measured_at is not None
     # a window at 100 %: used up until its reset, as `own_step` reads the first program's own subscription
     assert _reading(keys, _window("five_hour", 100, format_time(reset)), seconds=0) == ("ok", None)
     with keys.hub.pool.connection() as connection:
-        assert access.program_step(connection, facts) == access.Step(access.USED_UP, until=reset)
+        assert access.own_step(connection, facts, "subscription") == access.Step(access.USED_UP, until=reset)
         # a later end of a limit the hub keeps wins
         latest = now + timedelta(hours=5)
         _limit(keys, limits.own_key(keys.bill.scene.writer.id, FAMILY), "exhausted", codex, at=now, until=latest)
-        assert access.program_step(connection, facts) == access.Step(access.USED_UP, until=latest)
+        assert access.own_step(connection, facts, "subscription") == access.Step(access.USED_UP, until=latest)
         # after the reset the window is free again
-        found = access.program_step(connection, dataclasses.replace(facts, now=reset + timedelta(seconds=1)))
+        found = access.own_step(
+            connection, dataclasses.replace(facts, now=reset + timedelta(seconds=1)), "subscription"
+        )
         assert found == access.Step(access.USED_UP, until=latest)
 
 
@@ -420,7 +520,7 @@ def test_a_used_up_window_without_a_known_reset_is_tried_again_after_the_probe(k
     with keys.hub.pool.connection() as connection:
         facts = access.facts_of(connection, codex, now, keys.hub.config.platform_root_key)
         assert facts is not None
-        found = access.program_step(connection, facts)
+        found = access.own_step(connection, facts, "subscription")
     assert found == access.Step(access.USED_UP, until=access.recheck(now, limits.PROBE, facts.waiting), probe=True)
 
 

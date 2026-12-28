@@ -13,7 +13,7 @@ Line numbers are those of `develop` at `4ef743ad6`.
   - a task's model (`PUT /v1/tasks/{task}/model`, `POST /v1/tasks`): offered by the catalog for some access kind or by a relayed family's table (`src/agent_hub/models/allowed.py:27-32`), then the task's pin:
     for `PUT` `pinning.check_model` (`src/agent_hub/agents/pinning.py:188-198`, `409 combination_fixed`), for `POST` `pinning.for_new_task` (`pinning.py:142`, `:146-147`; `defaults.checked`, `src/agent_hub/agents/defaults.py:175-176`; `400 request_invalid` at `/model_id`);
   - a person's settings: allowed for the person's access kind, any offered model for `auto` (`src/agent_hub/me/routes.py:360-371`);
-  - an organization's task-handling models: offered by the catalog (`src/agent_hub/handling/settings.py:87-91`);
+  - an organization's task-handling models: offered by the catalog (`src/agent_hub/handling/settings.py:98-102`);
   - a workgroup default: a model of its combination (`src/agent_hub/agents/defaults.py:165-177`; `model_allowed`, `src/agent_hub/agents/combinations.py:190-198`).
 - A removal rewrites no stored row: every value that named the model keeps naming it, and sections 4 to 7 say what each of them does then.
 - A merge is no release of production: an operator releases a commit of `main` by hand after its approval ([platform-release.md](platform-release.md), section 0).
@@ -89,7 +89,7 @@ ORDER BY seq;
 
    The audit cannot establish everything:
    - `task.create` records no model (`src/agent_hub/tasks/service.py:348-367`; its schema, `detail_schemas.py:4417-4435`): the model a task was created with, chosen or inherited from a workgroup default, appears in no audit row; a task created with the model and changed later is found by neither query.
-   - `org.task_handling` records only the fields that changed (`handling/settings.py:112-137`).
+   - `org.task_handling` records only the fields that changed (`handling/settings.py:124-156`).
    - `settings.put` records `subagent_model_id` only while one is set or the request named the field (`me/routes.py:455-463`).
    - The model a `subagent.request` named is in no audit row of these actions.
    The counts of step 2 are the authority for what is stored now; the audit only helps to date it.
@@ -199,10 +199,10 @@ Sections 4 to 7 correct the other four points; each holds for every later remova
 - While the feature is off, a new task gets no pin and no default, and only the model its request names is checked against the catalog (`service.py:718`, `:732-733`).
 - While it is on:
   - a new task that names no combination and no model takes the default, and `pinning.for_new_task` refuses it with `400 request_invalid` at `/model_id` (`pinning.py:143-147`); no task is created;
-  - that holds for a new task of the web or the agent tool and for a captured task or an analysis while the default's program is the first or the second (`limited`);
-  - a window of the agent tool and a task handled by an orchestrator session (`window`, `first_only`) inherit only a default of the first program; for another program's default they take the creator's current access without a model (`pinning.py:134`, `defaults.py:136-140`);
+  - that holds for a new task of the web or the agent tool, and for a captured task, an analysis, a task handled by an orchestrator session (`limited`) and a window of the agent tool (`window`) while the default's program is the first or the second;
+  - for a default of the third program those take the creator's current access without a model (`defaults.within`);
   - a request that names its own `model_id` replaces the default's model (`pinning.py:145`); it passes only when that model is one of the default's combination (`pinning.py:146-147`) and passes the general check of a task's model.
-- The hosted orchestrator is never pinned and not affected (`pinning.py:130-133`).
+- The hosted orchestrator takes the default only when it is a subscription of the first or the second program (`pinning._hosted`), and is then refused in the same way; otherwise it is not affected.
 - The reset: an admin of the workgroup's organization who also writes in the workgroup sets the default again without the model.
 - By the route: `PUT /v1/workgroups/{wg}/agent-default` with the same `agent_program`, `provider_family` and `access_kind` and `model_id` null.
 - By the agent tool: `agent-platform wg agent-default set --wg <wg> --program <program> --family <family> --access <kind>` without `--model`.
@@ -215,9 +215,9 @@ Sections 4 to 7 correct the other four points; each holds for every later remova
 - Test: `test_a_default_whose_model_left_the_catalog_refuses_new_tasks_until_an_admin_resets_it` in `test_pinned.py`.
 - The personal default, `hub.user_settings.model_id` (read for `GET /v1/orgs/{org}/models` at `src/agent_hub/models/choice.py:529-533`), is a preference and never required (`REQUIRED_MODEL` names only the request's, the setting's and the task's model), so the decision falls back to the default of the access kind.
 - A write of the personal settings that names the removed `model_id` again is refused at `/model_id` (`me/routes.py:360-371`).
-- The organization's task-handling models (`hub.org_task_handling`, answered by `GET /v1/orgs/{org}/task-handling`, `handling/settings.py:76-84`) are role models.
-- A role model is stored on a task as a preference (`model_by_role` true): for a pinned task only where its combination allows it (`fits`, `handling/settings.py:150-156`), for a task without an effective pin unchecked; as a preference it blocks no session.
-- A write of the task-handling setting checks all three models (`handling/settings.py:87-91`): while one names a removed model, an admin changes no field without replacing it.
+- The organization's task-handling models (`hub.org_task_handling`, answered by `GET /v1/orgs/{org}/task-handling`, `handling/settings.py:86-95`) are role models.
+- A role model is stored on a task as a preference (`model_by_role` true): for a pinned task only where its combination allows it (`fits`, `handling/settings.py:167-173`), for a task without an effective pin unchecked; as a preference it blocks no session.
+- A write of the task-handling setting checks all three models (`handling/settings.py:98-102`): while one names a removed model, an admin changes no field without replacing it.
 
 ## 7. A running session bound to a removed model
 
@@ -232,6 +232,8 @@ Sections 4 to 7 correct the other four points; each holds for every later remova
   - `adopt` at a device's first announcement that its runner carries out the access orders (`access.py:2794-2803`, from `src/agent_hub/stream/presence.py:149-153`);
   - the urgency signal `on_changed_work` (`src/agent_hub/urgency/signals.py:60-86`, call at `:73`) and the job `switched_off` (`src/agent_hub/urgency/jobs.py:45-86`, call at `:70`);
   - placements: `src/agent_hub/sessions/lifecycle.py:69`, `src/agent_hub/operations/children.py:214`, `src/agent_hub/sessions/child_retry.py:270` and `:318`.
+  - the registration of a `subagent.request` that places the child on another device: it leaves a row of `hub.access_pending` too, but `pending.decide` makes the child's first decision for it (`agent_hub.sessions.child_retry.begin`).
+    A child that waits without a device leaves no row; its placement decides (`agent_hub.sessions.child_retry.place`).
   Which sessions each occasion decides again, and under which further conditions (feature switches, limits, whether an order would change), is decided by the cited function; this list does not restate it.
   A session that meets none of these occasions keeps its order.
 - At a decision no step serves the removed model: for a required model a step serves only when the catalog allows the model for its access kind (`Reader.serves`, `access.py:1704-1713`).

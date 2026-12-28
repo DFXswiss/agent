@@ -37,6 +37,32 @@ def test_the_double_names_and_reads_the_files_of_a_branch(
     assert found == {"list0": {"isTruncated": False, "text": "x = 2\n"}, "list1": None}
 
 
+def test_the_double_names_and_reads_the_folder_of_a_list(
+    start_github: Callable[..., Any], seed: Callable[[], Any]
+) -> None:
+    """The entries beside a list (ADR-3245): the ID of the folder with the page, its files with the lists."""
+    world = seed()
+    files = {"docs/list.csv": "x\n", "docs/list/a.csv": "1\n", "docs/list/more/b.csv": "2\n"}
+    world["repositories"][0]["branches"][0]["commits"].append({"files": files})
+    gh = start_github(world)
+    asked = {
+        "entries0": "refs/heads/main:docs/list",
+        "entries1": "refs/heads/main:docs/list.csv",
+        "entries2": "refs/heads/main:none/list",
+        "entries3": "refs/heads/none:docs/list",
+    }
+    lists = {f"list{index}": "refs/heads/main:docs/list.csv" for index in range(4)}
+    page = ask(gh, reconcile_query(0, 4), first=True, guard=False, guardPath="", **lists, **asked)
+    assert [page[f"entries{index}"] for index in (2, 3)] == [None, None]
+    tree, blob = page["entries0"]["oid"], page["list0"]["oid"]
+    assert page["entries1"] == {"oid": blob}  # GitHub names any object, also a file
+    found = ask(gh, lists_query(2), list0=blob, entries0=tree, list1=blob, entries1="f" * 40)
+    file = {"name": "a.csv", "object": {"isTruncated": False, "text": "1\n"}}
+    assert found["entries0"] == {"entries": [file, {"name": "more", "object": {}}]}
+    assert found["entries1"] is None
+    assert ask(gh, lists_query(1, [0]), list0=blob, entries0=blob)["entries0"] == {}
+
+
 def test_a_binary_file_has_no_text(start_github: Callable[..., Any], seed: Callable[[], Any]) -> None:
     world = seed()
     world["repositories"][0]["branches"][0]["commits"].append({"files": {"docs/list.csv": {"base64": "/w=="}}})

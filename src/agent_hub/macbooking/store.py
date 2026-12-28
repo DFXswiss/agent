@@ -466,10 +466,11 @@ def end(connection: Connection, booking: Booking, user: UUID, now: datetime) -> 
 
 def on_device(connection: Connection, device_id: UUID, now: datetime) -> list[tuple[Booking, Holder | None]]:
     """The live bookings whose box is in the device's stock with their holders (`holder`), oldest first, in one
-    statement; bookings that passed are closed first (once each: only then it is read again)."""
+    statement; bookings that passed are closed first (once each: only then it is read again), but not by the
+    preparation of a connection, which reads only and throws the answer away (`agent_hub.device.rehearsal`)."""
     found = _with_holders(kept.rows(connection, on_device_read(device_id)))
     passed = sorted({booking.wg_id for booking, _held in found if booking.ends_at <= now})
-    if not passed:
+    if not passed or kept.every_list_runs():
         return found
     for wg_id in passed:
         close_passed(connection, wg_id, now)

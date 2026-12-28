@@ -12,6 +12,8 @@ const raw = (height: number, fullList = false) => ({
   rows: 0,
   list: null,
   long: ['list shows 12 rows'],
+  dialogLong: [],
+  buttons: [],
   boxes: [],
   milliseconds: [],
   states: [],

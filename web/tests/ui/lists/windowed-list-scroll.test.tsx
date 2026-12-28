@@ -1,7 +1,9 @@
-// U-WEB-ui-lists-scroll (06-web.md section 12.4): the form `byScroll` of the shared windowed list - rows come when an end
-// is near or the Tab key reaches it, one page at a time, within the bound of rows, without a control and without taking
-// the focus; a failed read keeps the rows and is repeated on request only.
+// U-WEB-ui-lists-scroll (06-web.md section 12.4): what a list page relies on (the lists of a GitHub owner first) - rows
+// come when an end is near or the Tab key reaches it, one page at a time, within the bound of rows and without a
+// control; a failed read keeps the rows and is repeated on request only. Where the focus goes is held by
+// `windowed-list.test.tsx`.
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { useCallback, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../../src/core/i18n';
 import { I18nProvider } from '../../../src/ui/i18n';
@@ -32,7 +34,6 @@ const view = (props: Props) => (
       page={2}
       maxRows={6}
       testId="list"
-      byScroll
       {...props}
     />
   </I18nProvider>
@@ -73,6 +74,64 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** A capped table: its rows scroll in a frame of their own, and its button turns their order around, of which the list
+ *  hears nothing. */
+function Capped({ items }: { readonly items: readonly Item[] }) {
+  const [turned, setTurned] = useState(false);
+  const frame = useCallback((node: HTMLElement | null) => {
+    if (node === null) return;
+    Object.defineProperty(node, 'scrollHeight', { value: 500 });
+    Object.defineProperty(node, 'clientHeight', { value: 100 });
+  }, []);
+  return (
+    <div ref={frame} style={{ overflowY: 'auto' }}>
+      <button type="button" data-testid="turn" onClick={() => setTurned(!turned)}>
+        turn
+      </button>
+      {(turned ? [...items].reverse() : items).map((item) => (
+        <p key={item.id} data-key={item.id}>
+          <Row item={item} />
+        </p>
+      ))}
+    </div>
+  );
+}
+const capped = (items: readonly Item[]) => view({ items, renderWindow: (rows) => <Capped items={rows} /> });
+
+/** The reader comes near the first or last row in the frame; whether that very row is watched. */
+function edge(at: 0 | -1): boolean {
+  const row = [...document.querySelectorAll('[data-key]')].at(at)!;
+  const found = watching.find(({ targets }) => targets.has(row));
+  if (found === undefined) return false;
+  act(() =>
+    found.report([{ target: row, isIntersecting: true } as unknown as IntersectionObserverEntry], null as never),
+  );
+  return true;
+}
+
+describe('a capped table that brings rows while its frame is scrolled', () => {
+  it('goes on at the row at its edge once a focused row the window had left is gone', async () => {
+    render(capped(make(9)));
+    act(() => screen.getAllByTestId('row')[0]!.focus());
+    edge(-1);
+    edge(-1);
+    // the focused row stays at the edge of the window that left it
+    expect(shown()).toEqual(['r0', ...span(2, 8)]);
+    await act(async () => screen.getAllByTestId('row')[0]!.blur());
+    expect(shown()).toEqual(span(2, 8));
+    expect(edge(0)).toBe(true);
+    expect(shown()).toEqual(span(0, 6));
+  });
+
+  it('goes on at the row at its edge after the table ordered its rows anew', async () => {
+    render(capped(make(9)));
+    await act(async () => fireEvent.click(screen.getByTestId('turn')));
+    expect(shown()).toEqual(span(0, 4).reverse());
+    expect(edge(-1)).toBe(true);
+    expect(shown()).toEqual(span(0, 6).reverse());
+  });
+});
+
 describe('a list that brings rows while scrolling', () => {
   it('moves its window at both ends, bounded and without a control', () => {
     render(view({ items: make(9) }));
@@ -96,13 +155,14 @@ describe('a list that brings rows while scrolling', () => {
 
   it('reads the next page once at the loaded end and shows it when it arrives', () => {
     const onLoadMore = vi.fn();
-    const paging = { hasMore: true, onLoadMore, loading: false };
+    const paging = { hasMore: true, onLoadMore, loading: false, failed: false };
     const list = render(view({ items: make(4), ...paging }));
     end('older');
     expect(onLoadMore).toHaveBeenCalledTimes(1);
     list.rerender(view({ items: make(4), ...paging, loading: true }));
     expect(screen.getByTestId('list.older')).toHaveTextContent('Loading…');
-    expect(end('older')).toBe(false);
+    end('older');
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
     list.rerender(view({ items: make(8), ...paging }));
     expect(shown()).toEqual(span(0, 6));
     expect(onLoadMore).toHaveBeenCalledTimes(1);
@@ -110,48 +170,23 @@ describe('a list that brings rows while scrolling', () => {
 
   it('says a failed read at its end, keeps the rows and reads again on request only', () => {
     const onLoadMore = vi.fn();
-    const paging = { hasMore: true, onLoadMore, loading: false };
-    const list = render(view({ items: make(9), ...paging, failed: true }));
+    const paging = { hasMore: true, onLoadMore, loading: false, failed: true };
+    const list = render(view({ items: make(9), ...paging }));
     // rows that are loaded still come, also for the Tab key: the end is no failed one yet
-    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByTestId('list.retry')).toBeNull();
     expect(screen.getByTestId('list.older')).toHaveAttribute('tabindex', '0');
     expect(screen.getByRole('group', { name: 'Loading…' })).toBe(screen.getByTestId('list.older'));
     act(() => screen.getByTestId('list.older').focus());
     expect(shown()).toEqual(span(0, 6));
     expect(onLoadMore).not.toHaveBeenCalled();
-    list.rerender(view({ items: make(4), ...paging, failed: true }));
-    expect(screen.getByRole('alert')).toHaveTextContent('The next entries could not be loaded.');
+    list.rerender(view({ items: make(4), ...paging }));
+    expect(screen.getByTestId('list.older')).toHaveTextContent('The next entries could not be loaded.');
     expect(shown()).toEqual(span(0, 4));
-    expect(end('older')).toBe(false);
+    end('older');
     act(() => screen.getByTestId('list.older').focus());
     expect(onLoadMore).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId('list.retry'));
     expect(onLoadMore).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId('list.older')).toHaveFocus();
-  });
-
-  it('leaves the focus where it is, sends one that waits at the end to the first new row', () => {
-    render(view({ items: make(20) }));
-    act(() => screen.getAllByTestId('row')[3]!.focus());
-    end('older');
-    expect(screen.getAllByTestId('row')[3]).toHaveFocus();
-    // the Tab key reaches the end
-    act(() => screen.getByTestId('list.older').focus());
-    expect(shown()).toEqual(span(2, 8));
-    expect(document.activeElement).toHaveAttribute('data-key', 'r6');
-  });
-
-  it('moves the focus to the nearest row shown when the window drops its row', () => {
-    render(view({ items: make(20) }));
-    act(() => screen.getAllByTestId('row')[0]!.focus());
-    end('older');
-    end('older');
-    expect(shown()).toEqual(span(2, 8));
-    expect(document.activeElement).toHaveAttribute('data-key', 'r2');
-    act(() => screen.getAllByTestId('row')[5]!.focus());
-    end('newer');
-    expect(shown()).toEqual(span(0, 6));
-    expect(document.activeElement).toHaveAttribute('data-key', 'r5');
   });
 
   it('sends the focus that waits at the end to the first row of the last page, also after a failed read', () => {
@@ -160,6 +195,9 @@ describe('a list that brings rows while scrolling', () => {
     const list = render(view({ items: make(4), ...paging, failed: true }));
     fireEvent.click(screen.getByTestId('list.retry'));
     list.rerender(view({ items: make(4), ...paging, loading: true }));
+    // the focus stays at the row the page follows; the next Tab reaches the end and waits there
+    expect(document.activeElement).toHaveAttribute('data-key', 'r3');
+    act(() => screen.getByTestId('list.older').focus());
     expect(screen.getByTestId('list.older')).toHaveFocus();
     // the last page: nothing more can be read, and the end goes once the focus went on
     list.rerender(view({ items: make(6), ...paging, hasMore: false }));

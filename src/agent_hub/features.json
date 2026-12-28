@@ -417,14 +417,6 @@
         "local": false
       }
     },
-    "coordinator_default": {
-      "environments": {
-        "dev": true,
-        "stg": true,
-        "prd": true,
-        "local": true
-      }
-    },
     "vm_launcher": {
       "environments": {
         "dev": true,
@@ -684,8 +676,8 @@
     "hub_leads_pulls": {
       "environments": {
         "dev": true,
-        "stg": true,
-        "prd": true,
+        "stg": false,
+        "prd": false,
         "local": true
       }
     }

@@ -658,7 +658,13 @@ def test_a_commit_is_judged_by_its_own_files(repository: Repository, tmp_path_fa
     repository.rows[ONE] = f"{FRESH},{RUN[:-4]}fail"
     failed = repository.commit()
     elsewhere, url = tmp_path_factory.mktemp("elsewhere"), repository.root.as_uri()
-    for commit, code in ((passed, 0), (failed, 1)):
+    # an entry beside the file counts as well (ADR-3245), a newer one over the row of the file
+    entry = f"{RESULTS.removesuffix('.csv')}/20261224T110000Z-0011aabb.csv"
+    repository.write(entry, f"0011aabb,2026-12-24T10:59:00Z,1.000,4,pass,,{ONE}\n")
+    renewed = repository.commit()
+    repository.write(entry, "of another form\n")
+    unreadable = repository.commit()
+    for commit, code in ((passed, 0), (failed, 1), (renewed, 0), (unreadable, 2)):
         assert check.main(["--commit", commit, "--url", url], elsewhere, NOW) == code
     assert list(elsewhere.iterdir()) == []
 
@@ -1070,7 +1076,8 @@ def files_found(committed: Any) -> dict[str, str]:
 def test_the_committed_file_has_one_row_per_run(committed: Any) -> None:
     text = results.RESULTS.read_text(encoding="utf-8")
     rows = results.table(text)
-    assert sorted(rows) == sorted(run.name for run in committed.runs)
+    # a run comes and goes with an entry, and the file gets its line with the next measuring run (ADR-3245)
+    assert sorted(results.held(results.RESULTS)) == sorted(run.name for run in committed.runs)
     assert results.text_of(rows, every=results.times.full(text, results.HEADER)) == text, (
         "one blank line between two rows, none elsewhere"
     )
@@ -1341,6 +1348,9 @@ def test_a_missing_entry_and_one_of_a_shared_file_are_found(repository: Reposito
             "web/src/ui/screens/home/Home.tsx",
             {"web e2e devices/dashboard and home", "web e2e volume/home and overview"},
         ),
+        # a pull request that adds a hub column owes the run that compares the columns with their map (ADR-046)
+        ("src/agent_hub/db/migrations/20991231235959_a_new_column.sql", {"hub/crypto and db"}),
+        ("tests/platform/hub/db/test_column_map.py", {"hub/crypto and db"}),
         ("pyproject.toml", set()),
     ],
 )

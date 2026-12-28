@@ -1,5 +1,6 @@
 """The kept figures of each session (V54, ADR-1191; migrations `20261226123000_session_figures` and
-`20261226190500_session_figure_identity`, `20261227042814_session_figure_waiting`).
+`20261226190500_session_figure_identity`, `20261227042814_session_figure_waiting`,
+`20261227073010_session_figure_locked`).
 
 `hub.session_figure` holds one row per session with its usage counters, its charged amount, its runtime once it ended
 and its operation counts; `hub.session_figure_delta` the changes the triggers of `hub.session`, `hub.usage_counter`,
@@ -45,7 +46,7 @@ FOLD_ROWS = 1_000
 and its index entries again, and a step of 5,000 took up to 142 ms (ADR-1191)."""
 FOLD_STEPS = 1_000
 """At most this many steps per pass of the job, each its own transaction: a million delta rows, so the hub catches up
-after a restore or a standstill of the job."""
+after a standstill of the job. A restore folds its delta rows itself (`agent_hub.backup.restore`)."""
 _KEPT = tuple("ended_ms" if name == "runtime_ms" else name for name in FIGURES)
 _PERIOD = "f.wg_id = %(wg)s AND f.started_at >= %(since)s AND f.started_at < %(until)s"
 _RUNNING = "(extract(epoch FROM %(now)s - s.created_at) * 1000)::bigint"
@@ -121,7 +122,10 @@ def of_tasks(
 
 def fold(connection: Connection) -> int:
     """One step of at most `FOLD_ROWS` delta rows into the rows of their sessions (`hub.session_figure_fold`) in its own
-    transaction; the number of folded rows, -1 when another fold held the lock."""
+    transaction; the number of folded rows, -1 when another fold held the lock. It leaves the changes of a session
+    whose row another transaction holds, so it waits for no writer. It looks at the first 20 times `FOLD_ROWS` changes
+    of sessions with a row only: changes behind so many of held sessions wait for a later pass. The changes of sessions
+    without a row are passed over without being counted, so many of them in front make a step longer."""
     with connection.transaction():
         row = connection.execute("SELECT hub.session_figure_fold(%s)", (FOLD_ROWS,)).fetchone()
     # a function call always answers one row
@@ -130,8 +134,9 @@ def fold(connection: Connection) -> int:
 
 
 def run_fold(context: Any) -> int:
-    """One pass of the job `analysis.session_figures`: steps until no delta row of a session with a row
-    waits (at most `FOLD_STEPS`); the number of folded rows, 0 when another fold held the lock."""
+    """One pass of the job `analysis.session_figures`: steps until one finds fewer than `FOLD_ROWS` delta rows of
+    sessions whose row is there and free (at most `FOLD_STEPS`); the number of folded rows, 0 when another
+    fold held the lock."""
     folded = 0
     with context.pool.connection() as connection:
         for _ in range(FOLD_STEPS):

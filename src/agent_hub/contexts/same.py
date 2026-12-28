@@ -34,7 +34,7 @@ stay the task's.
 
 Nothing here reads a repository or a number: the hub learns only that tags of one workgroup name one pull request.
 Each read is a probe of the index `pr_link_root` per open link (ADR-1191, 100 ms): almost every link has no other link
-of its pull request, so the probe finds only the link itself.
+of its pull request, so the probe finds only the link itself and nothing more is read for it.
 
 Invariant of the marks, at every commit, for the links of a workgroup the hub was told name one pull request (linked
 by marks); the marks only group the links, whatever their state, and the rule above reads the group:
@@ -103,6 +103,12 @@ def _members(member: str, link: str) -> str:
     return f"{member}.wg_id = {link}.wg_id AND {_ROOT.format(link=member)} = {_ROOT.format(link=link)}"
 
 
+def _other(member: str, link: str) -> str:
+    """SQL that holds when `member` is not the link `link` itself, for a member of its pull request (`_members`). It is
+    a comparison of the row the probe holds, so the planner decides it before every look at another table."""
+    return f"({member}.epoch, {member}.tag) <> ({link}.epoch, {link}.tag)"
+
+
 def _kept(link: str, states: str) -> str:
     """SQL that holds when the conflict watch kept one of `states` (an SQL list) for the link `link`."""
     return (
@@ -123,16 +129,13 @@ def merged(link: str) -> str:
     return f"({link}.outcome = 'merged' OR {_kept(link, "'merged'")})"
 
 
-def watched(link: str) -> str:
-    """SQL that holds when the conflict watch watches the link `link` now (`agent_hub.contexts.watch._WATCHER`): it has
-    not ended and its task is open, or its task is closed and an open task adopted it - that task's involvement row in
-    a working role names the link, and no auto-merge outcome of the link is pending."""
-    return f"({not_ended(link)} AND {_worked(link)})"
-
-
 def _worked(link: str) -> str:
-    """The part of `watched` after `not_ended`, for a link known not to have ended: its task is open, or an open task
-    adopted it."""
+    """SQL that holds when the conflict watch watches the link `link` now (`agent_hub.contexts.watch._WATCHER`), for a
+    link known not to have ended (`not_ended`): its task is open, or its task is closed and an open task adopted it -
+    that task's involvement row in a working role names the link, and no auto-merge outcome of the link is pending.
+    `OFFSET 0` keeps the second look a probe of `pr_involvement_pull` per link: without it the planner may hash the
+    involvement rows of every open task of every workgroup for the few links of closed tasks (ADR-1191: 132,400 rows,
+    about 75 ms in each of two statements of a workgroup's open list)."""
     from agent_hub.automerge.store import OUTCOME_PENDING  # noqa: PLC0415 - the contexts area imports this module
     from agent_hub.contexts.watch import WORKING_ROLES  # noqa: PLC0415 - the watch imports the readers of this area
 
@@ -143,20 +146,22 @@ def _worked(link: str) -> str:
         + OUTCOME_PENDING.format(link=link)
         + " AND EXISTS (SELECT 1 FROM hub.pr_involvement same_i JOIN hub.task same_it ON same_it.id = same_i.task_id"
         f" WHERE same_i.wg_id = {link}.wg_id AND same_i.epoch = {link}.epoch AND same_i.tag = {link}.tag"
-        f" AND same_it.state <> 'closed' AND same_i.role IN ({roles}))))"
+        f" AND same_it.state <> 'closed' AND same_i.role IN ({roles}) OFFSET 0)))"
     )
 
 
 def counted(alias: str) -> str:
     """The condition on the open link `alias` of `hub.pr_link` (module docstring, "Counting"): it is the link that
-    stands for its pull request - no link of the pull request is merged, and no other link of it that has not ended
-    ranks before it (a watched link before one that is not watched, then the newer before the older: `created_at`,
-    then epoch and tag). A link of no other link's pull request is the probe of `pr_link_root` alone, finding itself:
-    it is not merged and ranks not before itself, so the condition needs no exception for it. Both reasons stand in one
+    stands for its pull request - no other link of the pull request is merged, and no other link of it that has not
+    ended ranks before it (a watched link before one that is not watched, then the newer before the older:
+    `created_at`, then epoch and tag). `alias` itself is left out (`_other`): the caller keeps it only while it has not
+    ended (`agent_hub.contexts.store.OPEN_FILTER`), so it is not merged, and it never ranks before itself. A link of no
+    other link's pull request - almost every one - is the probe of `pr_link_root` alone: whether it is watched, a look
+    at each of its involvement rows, is asked only where two links are compared (ADR-1191). Both reasons stand in one
     condition, so the links of the pull request are read once for both."""
     return (
         f" AND NOT EXISTS (SELECT 1 FROM hub.pr_link same_link WHERE {_members('same_link', alias)}"
-        f" AND ({merged('same_link')} OR ({not_ended('same_link')}"
+        f" AND {_other('same_link', alias)} AND ({merged('same_link')} OR ({not_ended('same_link')}"
         f' AND ({_worked("same_link")}, same_link.created_at, same_link.epoch, same_link.tag COLLATE "C")'
         f' > ({_worked(alias)}, {alias}.created_at, {alias}.epoch, {alias}.tag COLLATE "C"))))'
     )
@@ -164,17 +169,18 @@ def counted(alias: str) -> str:
 
 def opened(alias: str) -> str:
     """The age of the pull request of the open link `alias` as an SQL expression (module docstring, "Counting"): the
-    `created_at` of its oldest link that has not ended, `alias` itself included."""
+    `created_at` of its oldest link that has not ended, `alias` itself included: it is open (`counted`), so only the
+    other links are asked whether they have ended."""
     return (
-        f"(SELECT min(same_age.created_at) FILTER (WHERE {not_ended('same_age')}) FROM hub.pr_link same_age"
-        f" WHERE {_members('same_age', alias)})"
+        f"LEAST({alias}.created_at, (SELECT min(same_age.created_at) FROM hub.pr_link same_age"
+        f" WHERE {_members('same_age', alias)} AND {_other('same_age', alias)} AND {not_ended('same_age')}))"
     )
 
 
 @functools.cache
 def counted_link() -> str:
     """`counted` of the link `pr_link`, as `agent_hub.contexts.store` names the table in its lists and figures. Built
-    at the first call, never at import: `watched` reads `agent_hub.contexts.watch`, which reaches this module through
+    at the first call, never at import: `_worked` reads `agent_hub.contexts.watch`, which reaches this module through
     its own imports (`agent_hub.sessions.failover`, `agent_hub.contexts.store`), so a condition built at import would
     break the import of every module that loads the watch first (Review 1 at `7af7f370`)."""
     return counted("pr_link")
@@ -228,13 +234,19 @@ class Change:
 
 
 _MEMBERS = (
-    "SELECT epoch, tag, task_id, created_at, same_epoch, same_tag FROM hub.pr_link WHERE wg_id = %(wg)s"
-    " AND ((epoch, tag) IN (SELECT * FROM unnest(%(epochs)s::int[], %(tags)s::text[]))"
-    " OR (same_epoch, same_tag) IN (SELECT * FROM unnest(%(epochs)s::int[], %(tags)s::text[])))"
-    ' ORDER BY epoch, tag COLLATE "C" FOR UPDATE'
+    "WITH named AS MATERIALIZED (SELECT * FROM unnest(%(epochs)s::int[], %(tags)s::text[]) AS n(epoch, tag)),"
+    " keys AS MATERIALIZED (SELECT epoch, tag FROM named UNION SELECT m.epoch, m.tag FROM named n"
+    " CROSS JOIN LATERAL (SELECT s.epoch, s.tag FROM hub.pr_link s WHERE s.wg_id = %(wg)s AND s.same_epoch = n.epoch"
+    " AND s.same_tag = n.tag AND s.same_tag IS NOT NULL OFFSET 0) m)"
+    " SELECT l.epoch, l.tag, l.task_id, l.created_at, l.same_epoch, l.same_tag FROM hub.pr_link l"
+    " WHERE l.wg_id = %(wg)s AND (l.epoch, l.tag) IN (SELECT epoch, tag FROM keys)"
+    ' ORDER BY l.epoch, l.tag COLLATE "C" FOR UPDATE OF l'
 )
 """The links named by the tags and those marked with one of them, locked in one order (two requests for the same pull
-request wait for each other instead of deadlocking): by the primary key and the partial index `pr_link_same`."""
+request wait for each other instead of deadlocking): the marked ones are looked up per tag by the partial index
+`pr_link_same`, then every link by the primary key. As one condition with OR it read the whole table for each request
+while it held the workgroup's lock (3.5 ms at 35,000 links, 0.15 ms by key; ADR-1191). The marks it reads first cannot
+change before the rows are locked: every writer of a mark holds that lock (`serialize`)."""
 
 
 @dataclass(frozen=True)

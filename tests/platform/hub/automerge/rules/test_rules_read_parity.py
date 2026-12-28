@@ -191,7 +191,10 @@ def test_a_malformed_or_limited_answer_holds_the_head(answers: dict[str, Any]) -
     assert _state(_declaring(answers=answers)) == "missing"
 
 
-@pytest.mark.parametrize("change", [{"type": None}, {"type": "file"}, {"mode": None}, {"path": None}])
+@pytest.mark.parametrize(
+    "change",
+    [{"type": None}, {"type": "file"}, {"mode": None}, {"path": None}, {"type": ""}, {"mode": ""}, {"path": ""}],
+)
 def test_an_entry_of_the_base_that_misses_a_part_holds_the_head(change: dict[str, Any]) -> None:
     """Review 2 of #2914: a tree entry without its type was left out, so an edit of that migration passed."""
     tree = _tree("0001_a.sql")
@@ -206,19 +209,45 @@ def test_a_directory_entry_that_misses_a_part_holds_the_head(missing: str) -> No
     parent, _, name = HUB_DIR.rpartition("/")
     entry = {key: value for key, value in (("name", name), ("type", "dir"), ("sha", TREE)) if key != missing}
     assert _state(_declaring(answers={f"/repos/o/r/contents/{parent}": [entry]}), "success") == "missing"
+    entry[missing] = ""
+    assert _state(_declaring(answers={f"/repos/o/r/contents/{parent}": [entry]}), "success") == "missing"
+
+
+def test_a_directory_entry_of_an_unknown_type_holds_the_head() -> None:
+    """Review 2 of #3027: a series whose entry had another type than a directory counted as one without files."""
+    parent, _, name = HUB_DIR.rpartition("/")
+    path = f"/repos/o/r/contents/{parent}"
+    for kind, expected in (("directory", "missing"), ("file", "success"), ("symlink", "success"), ("dir", "success")):
+        entry = {"name": name, "type": kind, "sha": TREE}
+        assert _state(_declaring(answers={path: [entry]}), "success") == expected, kind
+        beside = [{"name": name, "type": "dir", "sha": TREE}, {**entry, "name": "other"}]
+        assert _state(_declaring(answers={path: beside}), "success") == expected, kind
+
+
+def test_a_directory_that_does_not_read_holds_the_head() -> None:
+    """Only `not_found` says that a series has no directory; every other failure says nothing about its files."""
+    path = f"/repos/o/r/contents/{HUB_DIR.rpartition('/')[0]}"
+    assert _state(_declaring(answers={path: GitHubError("unreachable")}), "success") == "missing"
+    with pytest.raises(GitHubAppError):
+        _state(_declaring(answers={path: GitHubError("rate_limited")}))
+
+
+def _shared(client: FakeGitHub) -> hubfacts.AppRead:
+    """The read the builds of one pass share, whose clock stands still, so every answer stays within its memo."""
+
+    class App:
+        async def rest(self, path: str, params: Any = None, *, keep: bool = True) -> RestAnswer:
+            return RestAnswer(await Read(client).get(path, params))
+
+    migrations.REQUIRED.clear()
+    return hubfacts.AppRead(cast(Any, App()), lambda: datetime(2026, 12, 26, tzinfo=UTC))
 
 
 def test_a_build_after_a_merge_judges_on_the_base_after_it() -> None:
     """Review 2 of #2914: the builds of a pass share one `AppRead`, which gave the second build the directory of the
     base from before the merge, so a head with the ID the merged one took passed."""
     client = _declaring()
-
-    class App:
-        async def rest(self, path: str, params: Any = None, *, keep: bool = True) -> RestAnswer:
-            return RestAnswer(await Read(client).get(path, params))
-
-    shared = hubfacts.AppRead(cast(Any, App()), lambda: datetime(2026, 12, 26, tzinfo=UTC))
-    migrations.REQUIRED.clear()
+    shared = _shared(client)
 
     async def builds() -> tuple[str, str]:
         before = await migrations.state(shared, "o/r", "develop", [], ADDED)
@@ -230,13 +259,39 @@ def test_a_build_after_a_merge_judges_on_the_base_after_it() -> None:
     assert run(builds()) == ("success", "failure")
 
 
+def test_a_build_after_a_release_judges_on_the_released_files_after_it() -> None:
+    """Review 2 of #3027: the repair of a duplicate passes only until a release holds the file it moves, also for the
+    second build of a pass."""
+    stem = "20261225120000_b"
+    path = f"/repos/o/r/contents/{HUB_DIR}/released.txt"
+    tree = _tree("20261225120000_a.sql", f"{stem}.sql")
+    client = _declaring(
+        answers={f"/repos/o/r/git/trees/{TREE}": tree, path: contents(b"# seed 3\n0001_x 4\n")},
+    )
+    shared = _shared(client)
+    moved = [{**ADDED[0], "previous_filename": f"{HUB_DIR}/{stem}.sql", "status": "renamed", "changes": 0}]
+
+    async def builds() -> tuple[str, str]:
+        before = await migrations.state(shared, "o/r", "develop", [], moved)
+        client.answers[path] = contents(f"# seed 3\n0001_x 4\n{stem} 5\n".encode())
+        return before, await migrations.state(shared, "o/r", "develop", [], moved)
+
+    assert run(builds()) == ("success", "failure")
+
+
 def test_a_record_of_a_file_that_misses_a_part_holds_the_head() -> None:
     """Review 2 of #2914: an edited migration whose record had no status was left out, and the head passed."""
     edited = {"filename": f"{HUB_DIR}/0001_a.sql", "sha": NEW_BLOB, "changes": 1}
     assert _state(_declaring(), "success", files=[*ADDED, edited]) == "missing"
     assert _state(_declaring(), "success", files=[*ADDED, {**edited, "status": "moved"}]) == "missing"
     assert _state(_declaring(), "success", files=[*ADDED, {"status": "modified"}]) == "missing"
-    assert _state(_declaring(), "success", files=[{**ADDED[0], "sha": None}]) == "missing"
+    for sha in (None, ""):
+        assert _state(_declaring(), "success", files=[{**ADDED[0], "sha": sha}]) == "missing"
+    unnamed = {**edited, "status": "modified", "filename": ""}
+    assert _state(_declaring(), "success", files=[*ADDED, unnamed]) == "missing"
+    moved = {**edited, "status": "renamed", "filename": "notes/a.sql"}
+    for part in ({}, {"previous_filename": None}, {"previous_filename": ""}):
+        assert _state(_declaring(), "success", files=[*ADDED, {**moved, **part}]) == "missing"
     assert _state(_declaring(), files=[*ADDED, {"filename": "README.md"}]) == "success"  # no migration
 
 

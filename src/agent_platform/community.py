@@ -69,6 +69,12 @@ RETRY_FALLBACK_S = 6
 STATE_KEY = "community"
 ACTIONS = frozenset({"delete", "remove", "mute"})
 """The actions the hub may name on a message (`contracts/api/objects.json#/$defs/community_message_row`)."""
+MUTES_PAGE_MAX = 200
+"""The most mutes of one page (`agent_hub.events.paging.LIST_MAX`)."""
+MUTES_COUNTED_MAX = 1000
+"""The hub counts the mutes up to one more than this (`agent_hub.community.store.MUTES_TOTAL_MAX`)."""
+MUTES_CUT = f"The list is cut: these are the newest mutes, more exist. Page through them with --limit {MUTES_PAGE_MAX}."
+MUTES_NEXT = "More mutes follow: the next page is --before <next_before> with the same --limit."
 MARK_CHARS = 4
 TEXT_CONTROLS = ("\n", "\t")
 
@@ -598,13 +604,27 @@ def community_delete(account: Account, message: str) -> dict[str, Any]:
 # --- moderation ---
 
 
-def community_mutes(account: Account) -> dict[str, Any]:
-    found = account.call("GET", "/v1/community/mutes").get("mutes")
-    if not isinstance(found, list):
+def community_mutes(account: Account, before: str | None = None, limit: int | None = None) -> dict[str, Any]:
+    """The mutes that bind, newest first, and whether more follow (`truncated`, with a `note`): without `before` and
+    `limit` as many as the hub lists at once, with one of them a page with the hub's `total` (counted up to
+    `MUTES_COUNTED_MAX` + 1, "more than" in `total_shown`) and the cursor `next_before`."""
+    query = urlencode({name: value for name, value in (("before", before), ("limit", limit)) if value is not None})
+    answer = account.call("GET", f"/v1/community/mutes?{query}" if query else "/v1/community/mutes")
+    found, total, following = answer.get("mutes"), answer.get("total"), answer.get("next_before")
+    counted = isinstance(total, int) and not isinstance(total, bool) and total >= 0
+    if not isinstance(found, list) or not (following is None or isinstance(following, str)) or (query and not counted):
         raise unverified("response_invalid")
     rows = [row for row in found if isinstance(row, dict) and _text(row.get("user"))]
     mutes = [{"user": row["user"], "mark": mark(row["user"]), "muted_at": row.get("muted_at")} for row in rows]
-    return {"mutes": mutes}
+    truncated = following is not None if query else answer.get("truncated") is True
+    result: dict[str, Any] = {"mutes": mutes, "truncated": truncated}
+    if query:
+        over = cast(int, total) > MUTES_COUNTED_MAX
+        shown = f"more than {MUTES_COUNTED_MAX}" if over else str(total)
+        result |= {"total": total, "total_shown": shown, "next_before": following}
+    if truncated:
+        result["note"] = MUTES_NEXT if query else MUTES_CUT
+    return result
 
 
 def community_mute(account: Account, user: str, muted: bool) -> dict[str, Any]:
@@ -641,7 +661,7 @@ def _delete(account: Account, args: argparse.Namespace, context: Context) -> dic
 
 
 def _mutes(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return community_mutes(account)
+    return community_mutes(account, args.before, args.limit)
 
 
 def _mute(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -712,14 +732,16 @@ def register(tree: Tree) -> None:
         words="beitrag löschen community nachricht delete message post remove",
     )
     delete.add_argument("--id", required=True, help="the message ID")
-    tree.command(
+    mutes = tree.command(
         group,
         "mutes",
         _mutes,
         "the muted users (moderators)",
-        example="agent-platform community mutes",
+        example="agent-platform community mutes [--limit 50] [--before <next_before>]",
         words="stummgeschaltete nutzer community moderation muted users list",
     )
+    mutes.add_argument("--before", help="the next_before of the page before")
+    mutes.add_argument("--limit", type=int, help=f"rows of the page (1 to {MUTES_PAGE_MAX}; with --before default 50)")
     for name, work, text, words in (
         ("mute", _mute, "mute a user (moderators)", "stummschalten sperren community moderation mute silence"),
         ("unmute", _unmute, "unmute a user", "stummschaltung aufheben community moderation unmute"),

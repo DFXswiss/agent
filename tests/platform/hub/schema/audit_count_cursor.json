@@ -8,7 +8,7 @@
   "owner_written": true,
   "notes": {
     "columns": [
-      "one row: the last audit row the job audit.counts took into audit_count (V54, migration",
+      "one row: the last audit row the job audit.counts took into audit_count_open (V54, migration",
       "20261226113000_audit_counts)"
     ],
     "owner_written": [

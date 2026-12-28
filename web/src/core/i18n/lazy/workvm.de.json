@@ -53,6 +53,7 @@
   "size.session.note": "Alle Sessions der Arbeitsgruppe laufen in dieser VM. Eine VM hat 2 GiB RAM je Kern, mit 12 Kernen 24 GiB. Eine laufende VM behält ihre Größe, bis sie ersetzt wird.",
   "resources.requested": "Angefordert – {size}",
   "panel.phase.loading": "wird geladen …",
+  "panel.phase.unlisted": "keine unter den {count} zuletzt gemessenen des Tasks",
   "panel.phase.unknown": "konnte nicht gelesen werden",
   "panel.measured": "Gemessen {runtime}",
   "panel.cpu": "CPU {core} (Spitze {peak} Kerne)",

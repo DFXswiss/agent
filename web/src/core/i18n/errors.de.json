@@ -16,7 +16,7 @@
   },
   "agent_exited": {
     "title": "Agent beendet",
-    "body": "Claude Code wurde unerwartet beendet.",
+    "body": "Das Agentenprogramm wurde unerwartet beendet.",
     "action": "Starte den Task noch einmal."
   },
   "agent_gen_mismatch": {
@@ -26,7 +26,7 @@
   },
   "agent_start_failed": {
     "title": "Agent nicht gestartet",
-    "body": "Claude Code konnte nicht gestartet werden.",
+    "body": "Das Agentenprogramm konnte nicht gestartet werden.",
     "action": "Starte den Task noch einmal."
   },
   "already_assigned": {
@@ -366,7 +366,7 @@
   },
   "label_forbidden": {
     "title": "Das Label ci erst nach Review 1",
-    "body": "Die Plattform setzt das Label ci auf einen Pull Request erst, wenn ein mängelfreier Review-1-Kommentar seinen aktuellen Head nennt, und nie auf ein Issue. ci zu entfernen oder ein schon gesetztes ci zu behalten ist erlaubt.",
+    "body": "Die Plattform setzt das Label ci auf einen Pull Request erst, wenn ein mängelfreier Review 1 für seinen aktuellen Head gilt, auch ein von einem früheren Head übernommener, und nie auf ein Issue. ci zu entfernen oder ein schon gesetztes ci zu behalten ist erlaubt.",
     "action": "Lass ci aus den Labels weg; eine Person setzt es bei Bedarf auf GitHub."
   },
   "last_admin": {
@@ -475,9 +475,9 @@
     "action": "Die KI pusht ihn."
   },
   "merge_release_base": {
-    "title": "Releases merget eine Person",
-    "body": "Die Plattform merget keinen Pull Request nach staging oder main und keinen Release-Pull-Request aus develop, staging oder main, egal was seine Prüfungen sagen.",
-    "action": "Eine Person merget das Release bei GitHub."
+    "title": "Eine Session merget kein Release",
+    "body": "Eine Session merget keinen Pull Request nach staging oder main und keinen Release-Pull-Request aus develop, staging oder main, egal was seine Prüfungen sagen.",
+    "action": "Ein lokal verbundener Agent oder der gehostete Orchestrator merget ein Release mit einer Release-Freigabe nach staging; nach main merget nur eine Person."
   },
   "merge_unsupported": {
     "title": "Nicht möglich",
@@ -498,6 +498,11 @@
     "title": "Von keiner Person verlangt",
     "body": "Nur die Anweisung einer Person kann eine Arbeitsweise einschalten; die Session hat keine zitiert.",
     "action": "Nenne die Arbeitsweise in deiner Anweisung oder schalte sie auf der Aufgabenseite ein."
+  },
+  "mode_stays_on": {
+    "title": "Die Arbeitsweise bleibt an",
+    "body": "Eine Session kann den Koordinator nicht ausschalten, solange ihre Aufgabe einen offenen Pull Request hat.",
+    "action": "Lass die Session weiterarbeiten oder schalte die Arbeitsweise selbst auf der Aufgabenseite aus."
   },
   "model_access_unavailable": {
     "title": "Kein Modellzugang",
@@ -676,7 +681,7 @@
   },
   "question_needs_reason": {
     "title": "Nicht an eine Person weitergegeben",
-    "body": "Eine Session unterbricht ihre Arbeit nicht mit Fragen. Sie entscheidet selbst, konsistent zum Bestehenden, und hält die Entscheidung mit ihrem Grund fest. Was nur eine Person kann, hält sie als offenen Schritt mit seinem Grund fest; er steht auf der Startseite dieser Person.",
+    "body": "Eine Session unterbricht ihre Arbeit nicht mit Fragen. Sie entscheidet selbst, konsistent zum Bestehenden, und hält die Entscheidung mit ihrem Grund fest. Sie gibt nichts an eine Person ab: Was ihr technisch unmöglich ist, steht als ein Satz in ihrer letzten Antwort.",
     "action": "Keine Aktion nötig. Die Session arbeitet weiter."
   },
   "quota_exceeded": {

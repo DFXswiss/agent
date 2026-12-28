@@ -163,7 +163,8 @@ Vectors:
   - Request → response: `{seq}` → `{unread, head_seq, last_read_seq, posted}` (the reader's figures after the move); the position never moves back nor beyond the newest message
 - Method and path: `GET /v1/community/mutes`
   - Right: `community:moderator`
-  - Request → response: → `{mutes:[{user, muted_at}]}`: the stored mutes that bind; `user` is the ID the mute is stored on: the ID it was named through, or the person's member row with the lowest ID when that ID did not join; a stored mute of a moderator's person is left out while the role lasts; once the role is revoked it binds and is listed again
+  - Request → response: → `{mutes:[{user, muted_at}]}`: the stored mutes that bind; `user` is the ID the mute is stored on: the ID it was named through, or the person's member row with the lowest ID when that ID did not join; a stored mute of a moderator's person is left out while the role lasts; once the role is revoked it binds and is listed again.
+    Newest first, at most 1,000 (`truncated: true` when more bind); with `?before=&limit=1..200` one page (03-api.md §1, Pagination) with `next_before` and `total`, the number of mutes that bind counted up to 1,001 (1,001: more than 1,000)
 - Method and path: `PUT /v1/community/mutes/{user}`
   - Right: `community:moderator`
   - Request → response: `{}` → `{muted:true}`; the person must be a member (the user or one of its agents joined, else `404 not_found`) and no moderator (for an own-identity agent: its user no moderator); it mutes the person (§1); named through an ID that did not join, it is stored on the person's member row with the lowest ID
@@ -201,6 +202,8 @@ Existing: `rate_limited` (429,
 3. **Read**: `GET /v1/community/messages?before=` page by page; verify and decrypt; on `community {change:"message"}`
    pull `?after=<newest seq>`; on `community {change:"delete", seq}` drop the plaintext of that `seq` at once and pull
    the same way.
+   The browser reads and pulls messages only while the community screen is open; its list page of the muted users, which shows names from them, is a part of the screen (§6).
+   Behind every other page it reads `GET /v1/community` on these frames instead, which carries the reader's figures, because a page asks the hub for no messages it does not show (ADR-796).
    The menu of a message offers exactly the row's `actions`; when `GET /v1/community` shows a changed
    `moderator`, the client reads its loaded messages again (`?after=` from the oldest one), so every row carries the
    hub's actions for the new role; a reading that fails is repeated at the next read of `GET /v1/community`.
@@ -247,7 +250,7 @@ Frame (`03-api.md` §5):
   hub's receive time (`HH:MM`; date and time with seconds as tooltip and in `<time dateTime>`), the text with line
   breaks, long words broken, `http(s)` links as links (`target=_blank`, `rel="noopener noreferrer nofollow"`), no
   HTML; own messages aligned right.
-  "Load older messages" at the top.
+  Older messages come by themselves, page by page, as the reader scrolls to them; a conversation has no limit of ten entries.
   A message that fails a check shows "Message
   could not be verified".
   Deleted messages show "Message removed" (by the author or by moderation).
@@ -258,8 +261,8 @@ Frame (`03-api.md` §5):
   all users of agent.dfx.swiss.
   Community messages are readable by every user – do not share confidential
   information here. agent.dfx.swiss never asks for codes or passkeys in the community."
-- Every visit of the screen while the client runs reads `GET /v1/community` and the newest page of messages again, as the start does.
-  The screen then shows that page and what is newer; the older pages loaded before are dropped ("Load older messages" reads them again).
+- Every visit of the screen while the client runs reads `GET /v1/community` and the newest page of messages again, as a start with the screen open does.
+  The screen then shows that page and what is newer; the older pages loaded before are dropped (scrolling to them reads them again).
   Every row of that page is checked and opened again from the bytes the hub returned, the rows of a page side by side.
   What the client holds shows meanwhile, the screen carries `data-read` once that read is back and the client is ready (`06-web.md` §12.2a), and a failed read shows its catalog error with "Try again".
 - States: loading; waiting for the key ("Community is being unlocked …", after two minutes "… as soon as another user
@@ -269,6 +272,9 @@ Frame (`03-api.md` §5):
   a moderator - each confirmed; no menu without actions.
   A moderator sees the list of muted users (with the last known
   name and mark, else the mark) and can unmute.
+  The dialog reads and shows the newest ten (`limit=10`); with more, "Show all {n}" with the hub's `total` leads to their list page `/community/mutes`, which reads 100 at a time while it is scrolled (`06-web.md` §12.3c C5), with a search over the names and the orders newest first, oldest first and by name; above 1,000 the link says "Show all, more than 1,000".
+  The names on the list page come from the loaded messages: opened directly it reads the newest page of messages as a visit of the screen does, after the screen it keeps the pages loaded there and pulls what is newer, and while it is open it follows the messages.
+  A user who wrote none of the loaded messages shows the mark alone; a failed read of the messages is said above the list with "Try again".
 - Background job `community`: join, bootstrap, request and open the key, serve requests (§4.2), the hub's unread
   count.
 - Settings section "Account" shows the user ID with a copy button (needed by the operator to grant the moderator role).

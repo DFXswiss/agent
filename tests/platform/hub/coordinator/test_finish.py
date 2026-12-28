@@ -1,0 +1,448 @@
+"""U-HUB-coordinator: what holds a finished pull request (ADR-3371; `agent_hub.coordinator.machine`, "A finished pull
+request", `agent_hub.coordinator.finish`, `agent_hub.automerge.conditions.holding`), and the time of its statements
+(ADR-1191)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+from psycopg.types.json import Jsonb
+
+from agent_hub import features
+from agent_hub.automerge import conditions
+from agent_hub.coordinator import finish, machine, texts
+from agent_hub.coordinator.machine import Facts, State
+from agent_hub.db.pool import transaction
+from tests.platform.hub.automerge import test_conditions as held
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.coordinator import test_finished as rows
+from tests.platform.hub.coordinator.test_coordinator import NUMBER, REPO
+from tests.platform.hub.coordinator.test_coordinator_timing import LINKS, _timed
+from tests.platform.hub.coordinator.test_leads_machine import led, order_of
+from tests.platform.hub.coordinator.test_machine import HEAD, NOW, OTHER, clean, delivered, step
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.quiet import quiet
+
+MINUTE = timedelta(minutes=1)
+HOUR = machine.HUB_WAIT
+DONE = State(step="done", repo=REPO, number=7, head=HEAD, since=NOW, closed_head=True)
+
+
+@pytest.fixture
+def switches() -> features.Switches | None:
+    """Every feature on, `hub_leads_pulls` too (`tests/platform/feature_switches.py`)."""
+    return None
+
+
+hands_over = rows.hands_over
+
+
+def ended(hold: str | None = None, **changes: object) -> Facts:
+    """A finished head the hub leads, held by `hold`."""
+    given = {"review1": clean(1), "review2": clean(2), "ci": "success", "helpers_read": True, "hold_read": True}
+    stand = (11,) if hold == machine.CHANGES_REQUESTED else ()
+    return led(**{**given, "hold": hold, "requests": stand, **changes})
+
+
+@pytest.mark.parametrize("hold", machine.SESSION_HOLDS)
+def test_a_hold_a_session_can_remove_is_a_job_at_once(hold: str) -> None:
+    asked = step(ended(hold), DONE)
+    order = order_of(asked)
+    assert (asked.step, order.kind, order.reason, order.leads) == ("asked", "ask", hold, True)
+    assert State.of(asked.json(NOW)) == asked
+    # it comes again while nobody works on it, and ends as soon as the hold is gone, without a new head
+    given = delivered(asked)
+    assert order_of(step(ended(hold), given, 16 * MINUTE)).rested == 1
+    over = step(ended(), given, MINUTE)
+    assert (over.step, over.wait_reason, over.hub_since) == ("done", "ready_pending", NOW + MINUTE)
+    # facts the hub does not have name no end, and a red check is the head's next job
+    assert step(ended(hold_read=False), given, MINUTE).order == given.order
+    for red in ("failure", machine.ROWS_OPEN):
+        assert order_of(step(ended(hold, ci=red), given, MINUTE)).kind == "fix_checks"
+    assert order_of(step(ended(hold, mergeable="conflict"), given, MINUTE)).kind == "conflict"
+    # a review of the same head that finds a defect now is the next job as well
+    found = ended(hold, review2=replace(clean(2), result=machine.DEFECTS))
+    assert order_of(step(found, given, MINUTE)).kind == "fix_review"
+
+
+@pytest.mark.parametrize("hold", machine.SESSION_HOLDS)
+def test_a_job_no_session_got_yet_is_withdrawn_with_its_cause(hold: str) -> None:
+    """Review 2 of #3371. Red before: the job was told again and again after the hold was gone."""
+    asked = step(ended(hold), DONE)
+    assert step(ended(hold), asked, MINUTE).order == asked.order
+    assert step(ended(hold_read=False, requests=None), asked, MINUTE).order == asked.order
+    over = step(ended(), asked, 20 * MINUTE)
+    assert (over.step, over.order, over.wait_reason, over.changes) == ("done", None, "ready_pending", ())
+    # while the session's turn runs nothing is decided in its place, and then the head goes on
+    turn = step(ended(turn_ended=False), asked, MINUTE)
+    assert (turn.order, turn.wait_reason) == (None, "turn_open")
+    assert step(ended(), turn, 2 * MINUTE).wait_reason == "ready_pending"
+    for red in ("failure", machine.ROWS_OPEN):
+        assert order_of(step(ended(hold, ci=red), asked, MINUTE)).kind == "fix_checks"
+
+
+def test_an_undelivered_job_for_checks_that_ended_is_withdrawn() -> None:
+    order = replace(order_of(step(ended("pr_text"), DONE)), reason=machine.CHECKS_REASON)
+    waiting = replace(DONE, step="asked", order=order)
+    assert step(ended(ci="pending"), waiting, MINUTE).order == order
+    assert step(ended(), waiting, MINUTE).order is None
+
+
+@pytest.mark.parametrize("hold", sorted(machine.PERSON_HOLDS))
+def test_a_hold_of_a_person_is_a_wait_of_its_own(hold: str) -> None:
+    waiting = step(ended(hold), DONE)
+    assert (waiting.step, waiting.order, waiting.wait_reason) == ("done", None, "person_merge")
+    assert step(ended(hold), waiting, 10 * HOUR).order is None
+    # the person's step is done: the hub's own hour starts then
+    freed = step(ended(), waiting, 10 * HOUR)
+    assert (freed.wait_reason, freed.hub_since) == ("ready_pending", NOW + 10 * HOUR)
+
+
+def test_the_hub_has_an_hour_for_its_own_step() -> None:
+    waiting = step(ended(draft=False), DONE)
+    assert (waiting.wait_reason, waiting.hub_since) == ("merge_pending", NOW)
+    assert State.of(waiting.json(NOW)) == waiting
+    assert step(ended(), waiting, HOUR).order is None
+    late = step(ended(), waiting, HOUR + MINUTE)
+    assert (order_of(late).kind, order_of(late).reason, late.hub_since) == ("ask", "not_merged", None)
+    # the checks a Ready started count: not while one runs, and from the end of the newest one
+    assert step(ended(checking=True), waiting, HOUR + MINUTE).order is None
+    checked = ended(checked_at=NOW + 30 * MINUTE)
+    assert step(checked, waiting, HOUR + 30 * MINUTE).order is None
+    assert order_of(step(checked, waiting, HOUR + 31 * MINUTE)).reason == "not_merged"
+    # the job comes again without an end, and is over when something else holds the pull request now
+    again = step(ended(), delivered(late), HOUR + 20 * MINUTE)
+    assert (order_of(again).reason, order_of(again).rested) == ("not_merged", 1)
+    assert step(ended("not_admin"), delivered(late), HOUR + 2 * MINUTE).wait_reason == "person_merge"
+
+
+def test_an_earlier_pull_request_is_waited_for() -> None:
+    waiting = step(ended("earlier_open"), DONE)
+    assert (waiting.order, waiting.wait_reason) == (None, "earlier_open")
+    assert step(ended(), waiting, HOUR).hub_since == NOW + HOUR
+
+
+def test_the_quiet_time_of_a_link_comes_before_the_hubs_hour() -> None:
+    """A new head would start the quiet time again, so no job comes for it."""
+    waiting = step(ended(machine.QUIET_TIME, draft=False), DONE)
+    assert (waiting.order, waiting.wait_reason, waiting.hub_since) == (None, "merge_pending", None)
+    assert step(ended(machine.QUIET_TIME, draft=False), waiting, 10 * HOUR).order is None
+    over = step(ended(draft=False), waiting, 10 * HOUR)
+    assert (over.order, over.hub_since) == (None, NOW + 10 * HOUR)
+
+
+def test_a_request_for_changes_is_ordered_once() -> None:
+    """Only its reviewer takes it back: a new head that makes the changes is still held, and gets no second job."""
+    hold = machine.CHANGES_REQUESTED
+    asked = step(ended(hold), DONE)
+    assert (order_of(asked).reason, order_of(asked).requests) == (hold, (11,))
+    new = ended(hold, head=OTHER, review1=None, review2=None, ci="none")
+    pushed = step(new, delivered(asked), 10 * MINUTE)
+    assert (pushed.head, pushed.changes) == (OTHER, (11,))
+    assert step(new, asked, 10 * MINUTE).changes == ()  # no session got it: the new head is asked for it again
+    done = replace(DONE, head=OTHER, changes=(11,))
+    assert State.of(done.json(NOW)) == done
+    waiting = step(ended(hold, head=OTHER), done, HOUR)
+    assert (waiting.order, waiting.wait_reason, waiting.changes) == (None, "person_merge", (11,))
+    # taken back and requested again: a job of its own; another pull request of the task never asked
+    freed = step(ended(head=OTHER), waiting, HOUR)
+    assert (freed.wait_reason, freed.changes) == ("ready_pending", ())
+    assert order_of(step(ended(hold, head=OTHER), freed, HOUR + MINUTE)).reason == hold
+    assert step(ended(hold, number=8, review1=None), done).changes == ()
+
+
+def test_each_request_for_changes_gets_its_own_job() -> None:
+    """Review 2 of #3371. Red before: a second reviewer's request beside the first one was a person's step at once."""
+    hold = machine.CHANGES_REQUESTED
+    done = replace(DONE, changes=(11,))
+    second = step(ended(hold, requests=(11, 12)), done, HOUR)
+    assert (order_of(second).reason, order_of(second).requests) == (hold, (12,))
+    both = step(ended(hold, requests=(11, 12)), delivered(second), HOUR + MINUTE)
+    assert both.changes == (11, 12)
+    # one that comes while the job of the first one is still out
+    first = delivered(step(ended(hold), DONE))
+    beside = step(ended(hold, requests=(11, 12)), first, MINUTE)
+    assert (order_of(beside).requests, beside.changes) == ((12,), (11,))
+    # the first one taken back leaves the second one handled
+    assert step(ended(hold, requests=(12,)), replace(DONE, changes=(11, 12)), HOUR).changes == (12,)
+
+
+def test_reviews_nobody_could_read_change_no_request() -> None:
+    """Review 2 of #3371: a failed read is neither a request nor its end."""
+    first = delivered(step(ended(machine.CHANGES_REQUESTED), DONE))
+    assert step(ended(requests=None), first, MINUTE).order == first.order
+    waiting = step(ended(requests=None), replace(DONE, changes=(11,)))
+    assert (waiting.order, waiting.wait_reason, waiting.changes) == (None, "ready_pending", (11,))
+
+
+def test_a_state_of_before_the_requests_had_their_ids_orders_nothing_twice() -> None:
+    stored = State.of({**DONE.json(NOW), "changes_asked": True})
+    assert stored.changes == (machine.UNNAMED,)
+    unnamed = ended(machine.CHANGES_REQUESTED, requests=(machine.UNNAMED,))
+    assert step(unnamed, stored, HOUR).wait_reason == "person_merge"
+    # the first facts that name the request name the one a session got, so it gets no second job
+    named = step(ended(machine.CHANGES_REQUESTED), stored, HOUR)
+    assert (named.order, named.wait_reason, named.changes) == (None, "person_merge", (11,))
+
+
+def test_a_job_of_before_the_ids_that_no_session_got_is_not_booked() -> None:
+    """Review 2 of #3652. Red before: a new head dropped the job and kept its request as one a session had got."""
+    asked = step(ended(machine.CHANGES_REQUESTED), DONE)
+    old = {**asked.json(NOW), "changes_asked": True}
+    old["order"] = {name: value for name, value in old["order"].items() if name != "requests"}
+    stored = State.of(old)
+    assert (stored.changes, order_of(stored).requests) == ((), (machine.UNNAMED,))
+    new = ended(machine.CHANGES_REQUESTED, head=OTHER, review1=None, review2=None, ci="none")
+    assert step(new, stored, MINUTE).changes == ()
+    # the same job once a session got it, also when it was offered again since
+    taken = step(ended(machine.CHANGES_REQUESTED), delivered(stored), MINUTE)
+    assert (taken.changes, order_of(taken).requests) == ((11,), (11,))
+    for again in ({"rested": 1}, {"reoffered": 1}):
+        assert State.of({**old, "order": {**old["order"], **again}}).changes == (machine.UNNAMED,)
+
+
+def test_a_request_without_an_id_is_ordered_again_once_it_was_gone() -> None:
+    """Review 2 of #3652. Red before: the job the finished head still held booked the request again in every pass."""
+    unnamed = ended(machine.CHANGES_REQUESTED, requests=(machine.UNNAMED,))
+    first = delivered(step(unnamed, DONE))
+    freed = step(ended(), first, MINUTE)
+    assert (freed.wait_reason, freed.changes) == ("ready_pending", ())
+    again = step(unnamed, freed, 2 * MINUTE)
+    assert (order_of(again).reason, order_of(again).delivered_at) == (machine.CHANGES_REQUESTED, None)
+
+
+def test_a_second_request_beside_one_without_an_id_gets_its_own_job() -> None:
+    """Review 2 of #3673. Red before: the first facts with IDs took every request that stood for the ordered one."""
+    hold = machine.CHANGES_REQUESTED
+    two = ended(hold, requests=(11, 12))
+    unnamed = step(ended(hold, requests=(machine.UNNAMED,)), DONE)
+    for state in (replace(DONE, changes=(machine.UNNAMED,)), delivered(unnamed)):
+        second = step(two, state, MINUTE)
+        assert (second.changes, order_of(second).requests, order_of(second).delivered_at) == ((11,), (12,), None)
+    # a job no session got yet comes for both
+    both = step(two, unnamed, MINUTE)
+    assert (order_of(both).id, order_of(both).requests, both.changes) == (order_of(unnamed).id, (11, 12), ())
+    # and so does one of before the IDs that a session got: the older request is its own
+    old = {**delivered(unnamed).json(NOW), "changes_asked": True}
+    old["order"] = {name: value for name, value in old["order"].items() if name != "requests"}
+    old.pop("changes", None)
+    assert order_of(State.of(old)).requests == (machine.UNNAMED,)
+    assert order_of(step(two, State.of(old), MINUTE)).requests == (12,)
+
+
+@pytest.mark.parametrize("changes", [[machine.UNNAMED], [11]])
+def test_a_job_of_before_the_ids_stored_again_since_keeps_its_request(changes: list[int]) -> None:
+    """Review 1 of #3677: the code of #3652 stored such a state without `changes_asked`, its job still without the
+    requests. Red without the repair: the job counted as taken back and the head ended at the person."""
+    hold = ended(machine.CHANGES_REQUESTED)
+    asked = step(hold, DONE)
+    for state, booked in ((asked, ()), (delivered(asked), (11,))):
+        old = {**state.json(NOW), "changes": changes}
+        old["order"] = {name: value for name, value in old["order"].items() if name != "requests"}
+        kept = step(hold, State.of(old), MINUTE)
+        assert (kept.step, order_of(kept).id) == ("asked", order_of(asked).id)
+        assert (order_of(kept).requests, kept.changes) == ((11,), booked)
+        # ordered again since, a session got it before
+        again = State.of({**old, "order": {**old["order"], "delivered_at": None, "rested": 1}})
+        assert step(hold, again, MINUTE).changes == (11,)
+
+
+def test_a_request_taken_back_while_the_turn_runs_is_forgotten() -> None:
+    """Review 2 of #3673. Red before: nothing is decided while the turn runs, so the marker stayed and the next request
+    without an ID was a person's step at once."""
+    unnamed = ended(machine.CHANGES_REQUESTED, requests=(machine.UNNAMED,))
+    given = delivered(step(unnamed, DONE))
+    for state in (replace(DONE, changes=(machine.UNNAMED,)), given):
+        unread = step(ended(turn_ended=False, hold_read=False, requests=None), state, MINUTE)
+        assert unread.changes == (machine.UNNAMED,)  # reviews nobody could read take nothing back
+        gone = State.of(step(ended(turn_ended=False), state, MINUTE).json(NOW))
+        assert gone.changes == ()
+        again = step(unnamed, gone, 2 * MINUTE)
+        assert (order_of(again).reason, order_of(again).delivered_at) == (machine.CHANGES_REQUESTED, None)
+        assert order_of(again).id != order_of(given).id
+
+
+def test_a_job_whose_own_request_was_taken_back_ends_beside_a_handled_one() -> None:
+    """Review 2 of #3652. Red before: the handled request still held the merge, so the job for the other one stayed."""
+    hold = machine.CHANGES_REQUESTED
+    asked = step(ended(hold, requests=(11, 12)), replace(DONE, changes=(11,)), HOUR)
+    assert order_of(asked).requests == (12,)
+    for state in (asked, delivered(asked)):
+        over = step(ended(hold), state, HOUR + MINUTE)
+        assert (over.step, over.waiting, over.wait_reason, over.changes) == ("done", False, "person_merge", (11,))
+    # of two, the one that still stands keeps the job
+    both = step(ended(hold, requests=(12, 13)), DONE)
+    left = step(ended(hold, requests=(13,)), both, MINUTE)
+    assert (order_of(left).id, order_of(left).requests) == (order_of(both).id, (13,))
+
+
+@pytest.mark.parametrize(
+    ("kept", "requests"),
+    [
+        ({"changes_requested": False}, ()),
+        ({"changes_requested": True}, (machine.UNNAMED,)),
+        ({"changes_requested": True, "changes_by": [11, 12]}, (11, 12)),
+        ({"changes_requested": True, "changes_unread": True}, None),
+    ],
+)
+def test_the_facts_name_the_requests_that_stand(kept: dict[str, Any], requests: tuple[int, ...] | None) -> None:
+    assert finish.requests_of(kept) == requests
+
+
+def test_an_unanswered_request_for_changes_ends_at_the_person() -> None:
+    hold = machine.CHANGES_REQUESTED
+    state, at = delivered(step(ended(hold), DONE)), timedelta()
+    for number in range(1, machine.REOFFERS + 1):
+        at += 3 * HOUR
+        state = step(ended(hold), state, at)
+        assert order_of(state).rested == number
+        state = replace(state, order=replace(order_of(state), delivered_at=NOW + at))
+    waiting = step(ended(hold), state, at + 3 * HOUR)
+    assert (waiting.step, waiting.waiting, waiting.wait_reason) == ("done", False, "person_merge")
+
+
+def test_without_the_switch_a_finished_head_waits_as_before() -> None:
+    assert step(replace(ended("pr_text"), leads=False), DONE, 10 * HOUR).order is None
+
+
+def test_a_hold_the_hub_cannot_read_has_the_same_hour() -> None:
+    """ADR-3398. Red on the old state: `ready_pending` without an end while the facts lacked a field."""
+    waiting = step(ended(hold_read=False), DONE)
+    assert (waiting.order, waiting.wait_reason) == (None, "ready_pending")
+    assert step(ended(hold_read=False), waiting, HOUR).order is None
+    assert order_of(step(ended(hold_read=False), waiting, HOUR + MINUTE)).reason == "not_merged"
+
+
+def test_a_check_run_that_never_ends_holds_the_hour_no_longer_than_the_checks() -> None:
+    """ADR-3398. Red on the old state: a run GitHub never ends held the finished head for ever."""
+    running = ended(checking=True)
+    waiting = step(running, DONE)
+    assert step(running, waiting, machine.CHECKS_WAIT).order is None
+    assert order_of(step(running, waiting, machine.CHECKS_WAIT + MINUTE)).reason == "not_merged"
+
+
+def test_a_wait_for_a_person_holds_ready_and_the_merge_alone() -> None:
+    """ADR-3398: what a session can remove is still ordered; then the wait is the person's until that wait ends."""
+    assert order_of(step(ended("pr_text", held=True), DONE)).reason == "pr_text"
+    for hold in (None, "earlier_open", "not_admin"):
+        waiting = step(ended(hold, held=True), DONE)
+        assert (waiting.step, waiting.order, waiting.wait_reason) == ("done", None, "person_wait")
+        assert step(ended(hold, held=True), waiting, 10 * HOUR).order is None
+    freed = step(ended(), waiting, 10 * HOUR)
+    assert (freed.wait_reason, freed.hub_since) == ("ready_pending", NOW + 10 * HOUR)
+    late = delivered(step(ended(), freed, 11 * HOUR + MINUTE))
+    assert order_of(late).reason == "not_merged"
+    over = step(ended(held=True), late, 11 * HOUR + 2 * MINUTE)  # the wait came during that job
+    assert (over.step, over.waiting, over.wait_reason) == ("done", False, "person_wait")
+
+
+@pytest.mark.parametrize(
+    ("reason", "words"),
+    [
+        ("pr_text", "correct them with github.update_pull_request"),
+        ("summary_missing", "Add the missing summary"),
+        ("migrations", "Bring the base in with github.merge_base"),
+        ("changes_requested", "make every change it asks for"),
+        ("not_merged", "it was not marked ready or merged within 60 minutes"),
+    ],
+)
+def test_the_job_of_a_finished_head_names_the_one_step_that_is_left(reason: str, words: str) -> None:
+    order = replace(order_of(step(ended("pr_text"), DONE)), reason=reason)
+    text = texts.text(order, REPO, 7)
+    assert words in text
+    assert "one thing keeps it from its merge" in text
+    assert "Ask nothing and decide yourself how it goes on" in text
+    assert "person.request" not in text
+    assert set(texts.HOLD_REPAIR) == {*machine.SESSION_HOLDS, machine.NOT_MERGED}
+
+
+def test_the_machine_knows_every_hold_of_auto_merge() -> None:
+    assert conditions.SESSION_ENDS == machine.SESSION_HOLDS
+    kept = {finish.SET_OFF, finish.NO_ACCOUNT, finish.FROZEN, finish.UNJUDGED, finish.NO_EXECUTOR}
+    assert {*machine.PERSON_HOLDS, machine.QUIET_TIME} - kept <= {reason for reason, _test in conditions.CHECKS}
+    assert not machine.PERSON_HOLDS & set(machine.SESSION_HOLDS)
+
+
+@pytest.mark.parametrize(
+    ("changes", "hold"),
+    [
+        ({}, None),
+        ({"draft": True, "checks": "none", "guard": "missing", "mergeable": False}, None),
+        ({"draft": True, "summary_both": False}, "summary_missing"),
+        ({"summary_both": False}, None),  # Ready alone asks the summary
+        ({"from_admin": False}, "not_admin"),
+        ({"from_admin": False, "wording": False}, "pr_text"),
+        ({"draft": True, "changes_requested": True, "protected": True}, "changes_requested"),
+        ({"draft": True, "migrations": "failure", "migration_files": True}, None),  # judged once it is ready
+        ({"migrations": "failure", "migration_files": True}, "migrations"),
+        ({"earlier_open": True, "protected": True}, "earlier_open"),
+        ({"checks": "pending"}, "checks"),
+        ({"fork": True}, "fork"),
+    ],
+)
+def test_the_first_hold_a_session_can_remove_is_named_first(changes: dict[str, Any], hold: str | None) -> None:
+    assert conditions.holding(held.broken(**changes), held.NONE, held.NOW) == hold
+
+
+@pytest.mark.timing
+def test_the_read_of_a_hold_stays_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """`finish.hold_of`, its statements per pass and finished pull request, in every one of `CALLS` calls: beside
+    `LINKS` task links and as many pull requests of the repository, with 1,000 links of the measured pull request, 20
+    named earlier ones, 1,000 merge orders of the workgroup, and a link that names a check among 500 of the head and
+    20,000 of other heads (`finish._CHECKS`, read only then)."""
+    task, session, repo = rows.finished(ops, admin=False, after_pulls=list(range(1001, 1021)))
+    rows.link(ops, task, session, repo)
+    rows.ordered(ops, task)
+    owner.execute(
+        "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+        " VALUES (%s, 1, %s, 'on', %s, %s, now())",
+        (ops.desk.wg, rows.TAG, Jsonb({"checks": ["check-7"]}), ops.scene.writer.id),
+    )
+    green = (
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+        " github_id, read_at) SELECT gen_random_uuid(), %s, %s, {head}, 'check_run', 'CI', 'check-' || n, 'completed',"
+        " 'success', n, now() FROM generate_series(1, %s) n"
+    )
+    [(head,)] = ops.desk.rows("SELECT head_sha FROM hub.core_pull WHERE number = %s", NUMBER)
+    owner.execute(green.format(head=f"'{head}'"), (ops.desk.org, repo, 500))
+    owner.execute(green.format(head="lpad(to_hex(n), 40, '0')"), (ops.desk.org, repo, 20_000))
+    many = (
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " SELECT gen_random_uuid(), %s, %s, {number}, gen_random_uuid(), 'title', now() - interval '1 day'"
+        " FROM generate_series(1, %s) n"
+    )
+    owner.execute(many.format(number="1000 + n"), (ops.desk.org, repo, LINKS))
+    owner.execute(many.format(number=NUMBER), (ops.desk.org, repo, 1000))
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by)"
+        " SELECT gen_random_uuid(), %s, %s, 1000 + n, 'Invented change', 'dev-one', false, 'merged', 'develop',"
+        " 'feature', %s, now(), now(), 'draft', false, false, false, now(), 'reconcile'"
+        " FROM generate_series(1, %s) n",
+        (ops.desk.org, repo, "e" * 40, LINKS),
+    )
+    owner.execute(
+        "INSERT INTO hub.auto_merge_order (id, org_id, wg_id, person_id, repo, base, set_by, set_at)"
+        " SELECT gen_random_uuid(), %s, %s, %s, 'invented-org/invented-' || n, 'develop', %s, now()"
+        " FROM generate_series(1, 1000) n",
+        (ops.desk.org, ops.desk.wg, ops.scene.writer.id, ops.scene.writer.id),
+    )
+    tables = ("core_pull_task", "core_repo", "core_pull", "core_pull_facts", "pr_link", "pr_involvement")
+    more = ("auto_merge_order", "task", "pr_link_auto_merge", "core_check")
+    quiet(migrated_db, *(f"hub.{table}" for table in (*tables, *more)))
+    [(kept,)] = ops.desk.rows("SELECT facts FROM hub.core_pull_facts WHERE number = %s", NUMBER)
+
+    def read() -> None:
+        with transaction(ops.hub.pool) as connection:
+            assert finish.hold_of(connection, UUID(task), UUID(repo), NUMBER, "develop", kept=kept) == (True, None)
+
+    measured: tuple[tuple[str, Callable[[], None], Callable[[], None]], ...] = (("hold_of", read, lambda: None),)
+    _timed(measured)

@@ -11,15 +11,19 @@ import { createStore } from '../../../src/core/store';
 import { setConfig } from '../../../src/core/store/slices/config';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import {
+  askedAccess,
   CLAUDE_CODE,
   combinationBody,
   combinationKey,
   combinationOf,
+  CONNECT_KEY,
   familyModels,
   failureDetail,
   loadAgentSetup,
   multiAgentOn,
-  otherProgram,
+  fullProgram,
+  programOf,
+  terminalTab,
   parseAgentSetup,
   sameTriple,
   heldFor,
@@ -233,12 +237,35 @@ describe('the pinned combination of a task', () => {
     expect(taskCombination(row({ agent_program: 'x' }))).toBeNull();
   });
 
-  it('names another program than Claude Code only with a combination that says so', () => {
-    expect(otherProgram(row({ ...CODEX, model_id: null }))).toBe(true);
-    expect(otherProgram(row({ ...AGY, model_id: null }))).toBe(true);
-    expect(otherProgram(row({ ...DFX, model_id: null }))).toBe(false);
-    expect(otherProgram(row(undefined))).toBe(false);
-    expect(CLAUDE_CODE).toBe('claude-code');
+  it.each([
+    [CLAUDE, true],
+    [DFX, true],
+    [CODEX, true],
+    [AGY, false],
+    [{ ...AGY, agent_program: 'future-cli' }, false],
+  ])('runs every session type and has the terminal tab for the first and the second program (%#)', (triple, full) => {
+    const pinned = row({ ...triple, model_id: null });
+    expect(programOf(pinned)).toBe(triple.agent_program);
+    expect(fullProgram(triple.agent_program)).toBe(full);
+    expect(terminalTab(pinned)).toBe(full);
+  });
+
+  it('takes a task without a combination as one of the first program', () => {
+    expect(programOf(row(undefined))).toBe(CLAUDE_CODE);
+    expect(terminalTab(row(undefined))).toBe(true);
+  });
+
+  it('asks for the access of the pin, without one for what the settings prefer', () => {
+    for (const settings of [null, undefined, {}, { model_access: 'platform' }]) {
+      expect(askedAccess(row(CODEX), settings)).toBe('api_key');
+      expect(askedAccess(row(CLAUDE), settings)).toBe('subscription');
+      expect(askedAccess(row(DFX), settings)).toBe('platform');
+    }
+    for (const access of ['api_key', 'platform', 'subscription'])
+      expect(askedAccess(row(undefined), { model_access: access })).toBe(access);
+    for (const settings of [null, undefined, {}, { model_access: 'auto' }])
+      expect(askedAccess(row(undefined), settings)).toBe('subscription');
+    expect(new Set(Object.values(CONNECT_KEY)).size).toBe(3);
   });
 
   it('lets a model change follow into the combination, and leaves a row without one as it is', async () => {

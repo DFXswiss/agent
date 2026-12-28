@@ -7,8 +7,8 @@ SSH connection (`/usr/bin/nc 127.0.0.1 5900` on the box), `stop` switches it off
 
 `mac_offer` is the target `mac` of `vnc.open` (`{kind: "mac", id}`, `id` = a session of the task): the dedicated Mac
 that session works on (its own session Mac, else the task's), only while it is assigned and only when the requester is
-the owner of the task; the offer ends when the Mac is released. Who may take a screen over at all (the owner's own
-identity, never an agent), the tunnel and its encryption are ADR-106's.
+the owner of the task or that owner's agent; the offer ends when the Mac is released. Who may ask for a screen at all,
+the tunnel and its encryption are ADR-106's.
 """
 
 from __future__ import annotations

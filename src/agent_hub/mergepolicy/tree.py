@@ -135,6 +135,8 @@ PLACES: Mapping[str, str] = {
     "rights_lost": "last_attempt",
     "grant_revoked": "last_attempt",
     "order_ended": "last_attempt",
+    "task_closed": "last_attempt",
+    "link_conditions": "last_attempt",
     "github_refused": "last_attempt",
     "not_found": "last_attempt",
     "attempts_exhausted": "last_attempt",
@@ -170,6 +172,7 @@ ATTEMPT_REASONS = frozenset(
         "rights_lost",
         "grant_revoked",
         "order_ended",
+        "task_closed",
         "github_refused",
         "not_found",
         "attempts_exhausted",
@@ -185,7 +188,9 @@ ATTEMPT_REASONS = frozenset(
         "review_unanswered",
     }
 )
-"""The reasons of an ended merge request that say something no other entry says."""
+"""The reasons of an ended merge request that say something no other entry says (`link_conditions` is none of them: it
+holds no merge of auto-merge, and the entries of the extra conditions say which one of the workgroup's own links does
+not hold)."""
 RULE_REASON = "rule_"
 """The prefix of the reason that names a protection rule the hub does not know (`automerge.release_hold.RULE`)."""
 WAIT_REASONS = frozenset({"github_approval_pending"})
@@ -259,6 +264,8 @@ class Details:
     """The required checks without a run, and whether a run of their workflow is going."""
     helpers: frozenset[str] = frozenset()
     time_limit: frozenset[int] = frozenset()
+    ignores: tuple[tuple[str, str], ...] = ()
+    """The rows of the list of test runs the pull request ignores and may not, each with the reason (ADR-3374)."""
 
 
 @dataclass(frozen=True)
@@ -416,15 +423,17 @@ DRIVER_JOBS = (
 )  # fmt: skip
 """The jobs of the coordinator (`machine.KINDS` but the hand-back, whose pull request it leads no more)."""
 DRIVER_WAITS = (
-    "checks_pending", "checks_held", "light_missing", "auto_fix", "conflict_list", "rerun_pending", "turn_open",
-    "no_change_yet", "merge_unknown", "review_running", "quick_running", "work_running", "fix_running", "other_job",
-    "person_asked", "person_wait", "ready_pending", "merge_pending", "change_unread", "carry_pending",
-    "review2_unread", "silent", "not_read_yet", "read_failed", "read_throttled",
+    "checks_pending", "checks_held", "light_missing", "fork_head", "auto_fix", "conflict_list", "rerun_pending",
+    "turn_open", "no_change_yet", "merge_unknown", "review_running", "quick_running", "work_running", "fix_running",
+    "other_job", "person_asked", "person_wait", "ready_pending", "merge_pending", "change_unread", "carry_pending",
+    "review2_unread", "silent", "person_merge", "earlier_open", "not_read_yet", "read_failed", "read_throttled",
 )  # fmt: skip
 """The reasons of its waits (`machine.WAITS`) and of a read the hub could not make (`automerge.reads`)."""
 DRIVER_LATE = ("carry_pending", "change_unread", "light_missing", "merge_unknown", "review2_unread", "silent")
 """The causes of a late start (`machine.LATE_CAUSES`)."""
-DRIVER_PERSON = frozenset({"driver_job_ask", "driver_waits_person_asked", "driver_waits_person_wait"})
+DRIVER_PERSON = frozenset(
+    {"driver_job_ask", "driver_waits_person_asked", "driver_waits_person_wait", "driver_waits_person_merge"}
+)
 """What only a person ends."""
 
 FOUND: frozenset[str] = frozenset(
@@ -448,6 +457,7 @@ FOUND: frozenset[str] = frozenset(
         "check_passed", "check_failed", "check_running", "check_running_since", "check_running_usual",
         "check_queued", "check_queued_since", "check_skipped", "check_cancelled", "check_timed_out", "check_ignored",
         "not_started_review1", "not_started_waits", "not_started_sent", "not_started_refused", "not_started_step",
+        "ignore_unnamed", "ignore_too_far", "ignore_task_closed", "ignore_own_task", "ignore_unread",
         "gate_passed", "gate_failed", "gate_pending", "gate_missing", "gate_none",
         "migrations_ok", "migrations_untouched", "migrations_failed", "migrations_pending", "migrations_missing",
         "paths_free", "paths_protected",
@@ -671,7 +681,7 @@ class Tree:
             judged=judged,
             now=self.source.now,
             details=self.source.details,
-            missing=missing,
+            missing=[*missing, *self.ignores()],
         )
         if overall.state == RUNNING and missing and not any(node.found.startswith(GOING) for node in alone):
             # the rule's word for a required check without a run is "pending", but nothing runs
@@ -712,6 +722,22 @@ class Tree:
             for name, waits in source.details.not_started
             # not one that has started since the facts were built
             if not any(check_rules.check_matches(check.name, name) for check in source.checks)
+        ]
+
+    def ignores(self) -> list[Node]:
+        """The rows of the list of test runs the pull request ignores and may not (`agent_hub.automerge.ignores`)."""
+        details = self.source.details
+        return [
+            Node(
+                "check",
+                OPEN,
+                reason if reason in FOUND else "check_failed",
+                key=_slug("ignored", "", name),
+                name=name,
+                read_at=self.source.facts_at,
+                link=FILES,
+            )
+            for name, reason in (() if details is None else details.ignores)
         ]
 
     def gate(self) -> Node:

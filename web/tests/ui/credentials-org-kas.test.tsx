@@ -35,6 +35,7 @@ import { REFRESH_MS as SUBSCRIPTIONS_REFRESH_MS } from '../../src/ui/subscriptio
 import { seed } from '../core/credentials/world';
 import { actor, idOf, World } from '../core/log/world';
 import { mount } from './chat-world';
+import { readOn } from './reach';
 
 const consoleText: string[] = [];
 
@@ -1383,8 +1384,8 @@ describe('the organizations of the KAS login: the shared overview and its full l
     await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
     show(w);
     const choice = await screen.findByTestId('credentials.item.kas.move.org');
-    // the shared picker shows twenty rows; the names of all targets are read, so its search reaches each of them
-    expect(within(choice).getAllByRole('radio')).toHaveLength(20);
+    // the shared picker shows ten rows; the names of all targets are read, so its search reaches each of them
+    expect(within(choice).getAllByRole('radio')).toHaveLength(10);
     await waitFor(() => {
       for (const org of targets) expect(profilePulls(w, org)).toBeGreaterThan(0);
     });
@@ -1753,7 +1754,7 @@ describe("the words and the behaviour of the section on the card and its full li
     expect(screen.getByTestId('orgkas.org')).not.toHaveTextContent('(private)');
   });
 
-  it('titles the full list, names its way back and shows its remaining rows on request', async () => {
+  it('titles the full list, names its way back and shows its remaining rows at the end', async () => {
     const w = await kasWorld();
     // more organizations than the window's 50 rows
     await manyOrgs(w, 54);
@@ -1763,7 +1764,7 @@ describe("the words and the behaviour of the section on the card and its full li
     expect(screen.getByTestId('calm.filter.search')).toHaveAccessibleName('Search organizations');
     await waitFor(() => expect(screen.getAllByTestId('orgkas.row').length).toBeGreaterThan(0));
     expect(screen.getAllByTestId('orgkas.row')).toHaveLength(50);
-    fireEvent.click(screen.getByText('5 more entries – show'));
+    readOn('orgkas.all.rows');
     await waitFor(() => expect(screen.getAllByTestId('orgkas.row')).toHaveLength(55));
   });
 });

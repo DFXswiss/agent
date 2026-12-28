@@ -1,6 +1,7 @@
 # ADR-2054: Every work VM has exactly one core
 
 Status: Proposed (2026-12-22), corrected on 2026-12-24 (section "Correction of 2026-12-24"); the owner's decision of 2026-12-22 behind the switch `work_vm_one_core_all`; amends [ADR-1836](1836-ordinary-work-vms-have-one-core-test-vms-count-apart.md) and [ADR-1085](1085-vm-sizes-are-cpu-packages.md).
+Amended by [ADR-2944](2944-session-rules-are-a-core-with-a-reference-on-demand.md) (contract change `HARNESS-CORE`): a guest with it gets no context line `Work VM size: ...`; its rules point to the topic `work-vm`, which names the one core, and an older guest still gets the line.
 
 - [KONZEPT](../KONZEPT.md): [E-97](../KONZEPT.md#e-97), [E-84](../KONZEPT.md#e-84), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
@@ -64,7 +65,7 @@ Where ADR-1836 holds, such tickets can come only from the scope it leaves out: t
    One core and a request without a size are unchanged.
 3. **The hub decides (rule E-76).**
    `POST /v1/device/work-start` (`agent_hub.capacity.starts.dispatch`) answers a ticket of the kind `work` above the cap with the final answer `impossible` and the reason `cap`, the cores asked (`cpus`) and allowed (`max_cpus`) and a message that names the rule and what to do (`work_cap.start_refused`).
-   The check comes after the session check (a device that may not start work for the session still gets `403`) and before the poll without the placement lock (`_unjudged`), the placement lock (`occupancy.lock`) and every row lock of the task or session.
+   The check comes after the session check (a device that may not start work for the session still gets `403`) and before the poll without the placement lock (`_unjudged`), the placement lock (`agent_hub.scheduler.occupancy`) and every row lock of the task or session.
    On a grant path it adds a comparison in memory and no statement; a refusal runs the session check and the close of the caller's own ticket (the same `UPDATE` a `close` makes), with no placement lock and no task or session row lock, and nothing else.
    Measured (rule E-87, ADR-1191 section 6) in `tests/platform/hub/capacity/test_work_start_timing.py` at the hub's own recording, 20 requests per path, on a work VM with 1 core and 2 GiB, before (develop 6019ed73) and after (this change with that develop merged).
    Max / median in ms: the refusal by the cap 3.0/1.9 (new), admission with grant 55.0/47.6 and 55.1/47.8, with move 65.7/50.8 and 63.8/48.4, renewal 4.2/2.7 and 4.6/3.3; every path within 100 ms (inventory V23).

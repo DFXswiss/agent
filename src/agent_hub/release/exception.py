@@ -5,7 +5,7 @@ checks as long as GitHub itself does not require them.
 - **Judged** (`read`, `Found`): the hub's own merge assessment of exactly the current head (`mergepolicy.assess` on the
   kept facts, as the merge executor's assessor takes it), the check runs and statuses the hub keeps of the head and of
   GitHub's merge commit (`hub.core_check`), and the ones that are missing: what the trusted lifecycle requires
-  (`rules.checks.lifecycle_open`), the declared release gate and the contexts GitHub requires (`release.rules`).
+  (`rules.checks.lifecycle_open`), the release gate and the contexts GitHub requires (`release.rules`).
   `state` is one word: `unread` (no fresh facts of the head), `unclear` (the facts name a failure, a wait or a gap the
   hub cannot name, or more than `MAX_OPEN` checks), `running`, `missing`, `red` or `green`. `open` names every check
   that failed, is missing or runs, by `label`, with its state; the skipped ones, which GitHub takes as passed, only
@@ -66,7 +66,7 @@ from agent_hub.errors import HubError
 from agent_hub.evaluation import decide
 from agent_hub.mergepolicy import constraints, engine
 from agent_hub.mergepolicy.assess import assess
-from agent_hub.mergepolicy.inputs import KEY, declared
+from agent_hub.mergepolicy.inputs import GATE_ASKED, GATE_STATUS, KEY
 from agent_hub.merging.policy import FACTS_PENDING, Assessment, Pinned
 from agent_hub.orgs import rights
 from agent_hub.pulls.derive import FAILURE
@@ -191,6 +191,15 @@ def label(workflow: str, name: str) -> str:
 _ORDER = ("failed", "missing", "running", "skipped", "passed")
 
 
+def rank(check: Check) -> int:
+    """The place of the check's state in the order of the lists, the worst first."""
+    return _ORDER.index(check.state)
+
+
+def _undone(check: Check) -> bool:
+    return check.state not in ("skipped", "passed")
+
+
 def _worse(check: Check, before: Check | None) -> bool:
     return before is None or _ORDER.index(check.state) < _ORDER.index(before.state)
 
@@ -306,11 +315,15 @@ def completed(
     required: Sequence[str],
 ) -> tuple[Check, ...]:
     """`items` with the checks no row shows: the ones the trusted lifecycle requires and that have no run or whose
-    workflow still runs (`rules.LIFECYCLE_OPEN`), the declared release gate unless the facts say it passed, and the
-    contexts GitHub requires (`required`) - the last two on the head itself, where GitHub looks for them."""
+    workflow still runs (`rules.LIFECYCLE_OPEN`), the release gate unless the facts say that it passed or that no gate
+    is asked for (`none`, or `GATE_ASKED` false: an admin took the setting back, and what `gate` says is then the state
+    of the checks a ruleset requires), and the contexts GitHub requires (`required`) - the last two on the head itself,
+    where GitHub looks for them."""
     ran = [row for row in rows if row[1] in ("check_run", "status")]
     at_head = {str(row[3]) for row in ran if row[0] == head}
-    gates = () if gate == "success" else declared(REPO, BRANCH)
+    policy = facts.get(KEY)
+    asked = not isinstance(policy, dict) or policy.get(GATE_ASKED) is not False  # facts kept before the key: asked
+    gates = (GATE_STATUS,) if asked and gate not in ("success", "none") else ()
     kept = _lifecycle(facts)
     missing = [name for name in (*gates, *required) if name not in at_head]
     missing += [
@@ -436,6 +449,26 @@ def refusal(found: Found | None) -> str | None:
     if found.workgroup not in (None, constraints.APPROVALS):
         return found.workgroup
     return None if found.state == GREEN else f"checks_{found.state}"
+
+
+def shown(found: Found, limit: int) -> tuple[Check, ...]:
+    """The checks of a list in short (`release.parts`), at most `limit`: first the ones that did not pass, then those an
+    exception names, then the release gate and the ones GitHub requires on `main`, then the others, each group in the
+    order of the list. It only shows: every decision of the hub is made over all of `checks`."""
+    needs = {*(() if found.rules is None else found.rules.required), GATE_STATUS}
+    named = set(found.names)
+
+    def group(item: Check) -> int:
+        if _undone(item):
+            return 0
+        return 1 if item.name in named else 2 if item.context in needs else 3
+
+    return tuple(sorted(found.checks, key=group)[:limit])
+
+
+def not_passed(items: Iterable[Check]) -> int:
+    """How many checks failed, are missing or run; GitHub takes a skipped one as passed."""
+    return sum(1 for item in items if _undone(item))
 
 
 def withheld(found: Found, *, admin: bool) -> tuple[str, tuple[str, ...]] | None:

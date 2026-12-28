@@ -11,12 +11,14 @@
   "runner-below.unknown": "Runner-Version unbekannt, Mindestversion {expected} – bekommt keine neuen Aufträge",
   "start-failing": "Starts scheitern",
   "start-failing.detail": "{count} gescheiterte Starts in den letzten {minutes} Minuten – bekommt keine neuen Sessions, solange ein anderes Gerät sie übernehmen kann",
+  "features-differ": "Weicht von den anderen Geräten ab",
+  "features-differ.extra": "nur hier: {names}",
+  "features-differ.missing": "fehlt hier: {names}",
   "vms": "VMs Ihrer Workgroups ({count})",
   "values": "Messwerte",
   "host.source": "Vom Runner auf dem physischen Gerät gemessen. Die VMs unten haben ihre eigenen Werte.",
   "host.pressure": "Speicherdruck von macOS: nicht gemessen",
   "host.swap": "Auslagerung des Hosts: nicht gemessen",
-  "sessions-of": "Sessions ({count} von {limit})",
   "monitoring-link": "Die Geräte mit ihren Messwerten, VMs, Sessions und Diagrammen: Geräte",
   "calm": "Keine Warnungen: Kein Gerät ist knapp an Kapazität, und keine VM hat einen Arbeitsspeicher-Alarm."
 }

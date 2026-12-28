@@ -8,8 +8,8 @@ acts on it (`where`) and its role once the hub alone coordinates the repository 
   a GitHub approval is no authority: the hub decides from its own facts, and an employee asks through the Agent.
 - `evidence`: the input is a record the decision engine validates (poster, head, parser) before it counts. It never
   starts anything by itself: the hub reads it and plans.
-- `hold`: the input only restricts. A hold any person can set (a label `waits-for:<login>`) keeps being honoured,
-  since a restriction can never widen what is allowed.
+- `hold`: the input only restricts, which can never widen what is allowed. No trigger has this role since the label
+  `waits-for:<login>` holds nothing any more (`agent_hub.personwaits`).
 - `hub`: the event only tells the hub to read again; the hub's reconciliation covers it when it is lost.
 
 The rule behind the split: in a migrated repository a GitHub input may restrict, never grant
@@ -78,9 +78,9 @@ TRIGGERS: tuple[Trigger, ...] = (
     Trigger(
         "label:waits-for",
         "label",
-        ("src/agent_hub/openpulls/store.py", "src/agent_hub/notices/pull.py"),
-        "the pull request waits for a named person (ADR-1517)",
-        "hold",
+        (),
+        "nothing: who a pull request waits for is a row of the hub (`agent_hub.personwaits`)",
+        "ignored",
         acts_today=False,
     ),
     Trigger(
@@ -205,6 +205,7 @@ TRIGGERS: tuple[Trigger, ...] = (
                 "platform-heavy-results-check.yml",
                 "platform-hub-volume.yml",
                 "platform-pr-check.yml",
+                "platform-release-gate.yml",
                 "platform-release-source.yml",
                 "platform-runner.yml",
                 "platform-static.yml",

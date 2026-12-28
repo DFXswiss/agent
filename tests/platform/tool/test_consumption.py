@@ -89,7 +89,7 @@ def test_task_usage(tool: Tool, hub: HubFake, account: User) -> None:
         **empty(task) | {"at": shown["at"]},
         "url": f"{hub.origin}/o/{org}/t/{task}",  # the task's page (`agent_platform.weblinks`)
         "runtime": {"sessions_ms": 0, "workvms_ms": 0, "workvms": 0, "macs_ms": 0, "macs": 0, "running": False},
-        "machines": machines.machines([], NOW_MS, sizes=SIZES),
+        "machines": machines.machines([], [], NOW_MS, sizes=SIZES),
         "locked": 0,
         "invalid": 0,
         "unverified": 0,
@@ -127,6 +127,16 @@ def test_task_usage(tool: Tool, hub: HubFake, account: User) -> None:
         ("tr-000000000001", 736_065, 9066, "passed")
     ]
     assert (found["summary"]["test_runs"], shown["invalid"]) == (1, 2)
+    assert (found["jobs"], found["jobs_note"]) == ([], None)
+    # a job stored before work VMs stopped being logged (ADR-3022), with the note that no later one is listed
+    stored: dict[str, Any] = {"workvm_id": "wvm-0a1b2c3d", "job_id": "j-000000000001", "kind": "exec", "command": "npm"}
+    stored |= {"state": "exited", "exit_code": 0, "started_at": at(90), "ended_at": at(80), "duration_ms": 10_000}
+    device_event(hub, account, device, "workvm.run", {**stored, "output_bytes": 0}, **place)
+    device_event(hub, account, device, "workvm.run", {"job_id": "x"}, **place)
+    shown = tool.run("task", "usage", "--task", task)[1]
+    [job] = shown["machines"]["jobs"]
+    assert (job["job_id"], job["run_ms"], job["result"]) == ("j-000000000001", 10_000, "exited")
+    assert (shown["machines"]["jobs_note"], shown["invalid"]) == (machines.JOBS_NOTE, 3)
     # only released Macs: nothing runs any more
     device_event(hub, account, device, "mac.state", {**mac_state("mac-0a1b2c3d"), "state": "released"}, **place)
     ended = tool.run("task", "usage", "--task", task)[1]["runtime"]
@@ -146,7 +156,7 @@ def test_task_usage(tool: Tool, hub: HubFake, account: User) -> None:
     del hub.hooks[("GET", f"/v1/scopes/{wg}/events")]
     hub.wraps[:] = [wrap for wrap in hub.wraps if wrap["scope"] != "wg" or wrap["recipient_id"] != account.id]
     locked = tool.run("task", "usage", "--task", task)[1]
-    assert (locked["locked"], locked["runtime"]["workvms"], locked["runtime"]["macs"]) == (6, 2, 0)
+    assert (locked["locked"], locked["runtime"]["workvms"], locked["runtime"]["macs"]) == (8, 2, 0)
 
 
 @pytest.mark.usefixtures("fixed_now")

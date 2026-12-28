@@ -69,6 +69,19 @@ Standard output names each kept row with both values. The counts stay as they ar
 resolves the conflict markers a merge left in the file: each endpoint gets its newer measurement of the two sides, and
 `ignored_until` as `kept_until` says. The counts get their newer ones the same way.
 `scripts/last_test_results.py` uses the functions about `ignored_until` and the markers for the list of the test runs.
+
+While the file has a folder of its name beside it (`response-times/`), nobody changes the file: every call that enters
+something adds one entry to that folder, and the list is the file with its entries (`scripts/list_entries.py`,
+ADR-3245). Only a file without a row is still written as a whole.
+
+    python3 scripts/response_times.py --show
+    python3 scripts/response_times.py --fold <before>
+    python3 scripts/response_times.py --new
+
+print the list as it stands, write each row into the file that is another one than in `<before>`, an earlier output of
+`--show`, and give the file a row without a measurement for each one only its entries have. The hub's measuring run of
+develop alone changes the file, with the last two (`.agent/measuring.json`): it takes over the rows it entered itself,
+never one that only another entry renewed.
 """
 
 from __future__ import annotations
@@ -85,7 +98,7 @@ import re
 import shutil
 import sys
 import tempfile
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
@@ -173,6 +186,19 @@ def settable(until: str, now: datetime) -> str:
             f" {now + timedelta(days=7):{UNTIL}}"
         )
     return until
+
+
+def beside(name: str) -> ModuleType:
+    """Another script of this directory (`scripts/` is no package, and `python3 -I` leaves it out of the path)."""
+    spec = importlib.util.spec_from_file_location(f"response_times_{name}", Path(__file__).with_name(f"{name}.py"))
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+entries = beside("list_entries")
 
 
 def bare(row: Any) -> Any:
@@ -490,7 +516,7 @@ def counted(
     return won
 
 
-def beside(counts: Mapping[str, Count], rows: Iterable[Row]) -> dict[str, Count]:
+def without_singles(counts: Mapping[str, Count], rows: Iterable[Row]) -> dict[str, Count]:
     """The `counts` without those that name no request over the bound although the row of the same time is over it: a
     single request, which writes no count, decided that row."""
     slow = {(row.endpoint, row.measured_at) for row in rows if row.measured_at is not None and not within(row)}
@@ -545,9 +571,41 @@ def counts_text(counts: Iterable[Count]) -> str:
     return out.getvalue()
 
 
-def held_in(path: Path) -> dict[str, Row]:
-    """The rows of the file at `path`, none when it is missing."""
+def file_rows(path: Path) -> dict[str, Row]:
+    """The rows of the file at `path` alone, none when it is missing."""
     return read(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def values_of(rows: Iterable[Row]) -> dict[str, tuple[str, ...]]:
+    """The rows as `list_entries` takes them."""
+    return {
+        row.endpoint: (row.duration_ms, written(row.measured_at) if row.measured_at else NEVER, row.ignored_until)
+        for row in rows
+    }
+
+
+def with_entries(base: Mapping[str, Row], texts: Mapping[str, str]) -> dict[str, Row]:
+    """The rows of the list whose file has the rows `base` and whose entries have these `texts`; ValueError for an
+    entry with a value of another form."""
+    if not texts:
+        return dict(base)
+    rows: dict[str, Row] = {}
+    for name, values in entries.merged(entries.TIMES, values_of(base.values()), texts).rows.items():
+        row = row_of((name, *values))
+        if row is None:
+            raise ValueError(f"{name}: an entry holds a value of another form")
+        rows[name] = row
+    return rows
+
+
+def held_in(path: Path) -> dict[str, Row]:
+    """The rows of the list at `path`, its entries included, none when it is missing."""
+    return with_entries(file_rows(path), entries.held(path))
+
+
+def list_text(path: Path) -> str:
+    """The text of the list at `path` with its entries, for a reader that judges each row itself."""
+    return str(entries.merged_text(entries.TIMES, path.read_text(encoding="utf-8"), entries.held(path)))
 
 
 def counts_beside(path: Path) -> dict[str, Count]:
@@ -597,6 +655,120 @@ def store(path: Path, rows: Sequence[Row], every: bool = False) -> None:
     put(path, text_of(rows, apart(text), every or full(text)))
 
 
+Reads = Callable[[dict[str, Any], Mapping[str, str]], Any]
+"""`with_entries` of the list: ValueError for an entry it cannot read."""
+
+
+def entry_at(git: Callable[..., str], root: Path, commit: str, name: str, reads: Reads) -> str | None:
+    """The text of the entry `name` of the repository `root` at `commit`, None for a removed one that `reads` cannot
+    read: it is no entry any more, while one that is still there is an error for whoever reads it. Nobody changes an
+    entry, so one that is still here is read here: the light check has the history without the contents of its files."""
+    try:
+        return (root / name).read_text(encoding="utf-8")
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+        pass  # also when a file took the place of the folder, or a folder the one of the entry
+    try:
+        text = git("show", f"{commit}:{name}")
+        reads({}, {Path(name).name: text})
+    except ValueError:  # also a text that is no UTF-8
+        return None
+    return text
+
+
+def entries_at(git: Callable[..., str], root: Path, file: Path, commit: str, reads: Reads) -> dict[str, str]:
+    """The entries the list `file` of the repository `root` had at `commit` (`entry_at`)."""
+    listed = git("ls-tree", "--name-only", commit, "--", f"{entries.folder(file).as_posix()}/").splitlines()
+    texts = {name: entry_at(git, root, commit, name, reads) for name in listed if name.endswith(".csv")}
+    return {Path(name).name: text for name, text in texts.items() if text is not None}
+
+
+def branch_entries(
+    git: Callable[..., str], root: Path, file: Path, reads: Reads, *, start: str, base: str
+) -> dict[str, str]:
+    """The entries of the list `file` this branch added since `start`, also one that is not committed yet and one it
+    removed again; none that `base` ever had, however it came here. A removed one that `reads` cannot read is no
+    entry any more, so a wrong file holds the branch only as long as it is there."""
+    place = f"{entries.folder(file).as_posix()}/"
+    added = ("-c", "--no-renames", "--diff-filter=A", "--format=@%H", "--name-only", f"{start}..HEAD")
+    found: dict[str, str | None] = {}
+    commit = ""
+    for line in git("log", "--full-history", *added, "--", place).splitlines():
+        if line.startswith("@"):
+            commit = line[1:]
+        elif line.endswith(".csv"):
+            found[line] = entry_at(git, root, commit, line, reads)
+    committed = set(git("ls-tree", "--name-only", "HEAD", "--", place).splitlines())
+    here = {place + name: text for name, text in entries.held(root / file).items()}
+    found |= {name: text for name, text in here.items() if name not in committed}
+    return {
+        Path(name).name: text
+        for name, text in found.items()
+        if text is not None and not git("log", "-1", "--full-history", "--format=%H", base, "--", name)
+    }
+
+
+def since(ran: datetime) -> str:
+    """The option of `git log` that leaves out the commits from before a run of the time `ran`, none of which holds it.
+    The clock of the run may be `CLOCKS` ahead of the one of the commit (`list_entries`)."""
+    return f"--since={(ran - entries.CLOCKS).replace(microsecond=0).isoformat()}"
+
+
+def fetch(git: Callable[..., str], blobs: Iterable[str]) -> None:
+    """Fetch these blobs at once into a clone without the contents of its files, as `read_blobs` of the check of the
+    runner raises does: git fetches each one it lacks on its own."""
+    wanted = sorted(set(blobs))
+    if wanted and git("config", "--default", "false", "--get", "remote.origin.promisor").strip() == "true":
+        negotiation = ("-c", "fetch.negotiationAlgorithm=noop")
+        git(*negotiation, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", *wanted)
+
+
+def held_by(
+    git: Callable[..., str], file: Path, form: Any, base: str, runs: Iterable[tuple[str, str]]
+) -> set[tuple[str, str]]:
+    """Those of the `runs`, each a name and a time, that the list `file` held at any time in the history of `base`, in
+    the file or in an entry. No commit from before a run holds it (`since`), so only the later ones are read."""
+    ran = {run: at for run in runs if (at := entries.moment(run[1])) is not None}
+    if not ran:
+        return set()
+    places = (file.as_posix(), f"{entries.folder(file).as_posix()}/")
+    every = ("--full-history", "-m", "--no-renames")
+    changed = git("log", "--format=", "--raw", "--no-abbrev", *every, since(min(ran.values())), base, "--", *places)
+    fetch(git, (blob for line in changed.splitlines() if line for blob in line.split()[2:4] if blob.strip("0")))
+    found = set()
+    for run, moment in ran.items():
+        name, at = map(re.escape, run)
+        lines = rf'^("?{name}"?,([^,]*,){{{form.time}}}{at}|[0-9a-f]{{8}},{at},(.*,)?"?{name}"?$)'
+        search = (*every, "--text", since(moment), f"-G{lines}")
+        if git("log", "-1", "--format=%H", *search, base, "--", *places):
+            found.add(run)
+    return found
+
+
+def runs_in(
+    form: Any, added: Mapping[str, str], of_base: Callable[[set[tuple[str, str]]], set[tuple[str, str]]]
+) -> list[Any]:
+    """The runs these entries bring, as pairs of name and values. A line that sets or takes back `ignored_until` repeats
+    the run of its row, so it brings none that the base ever held (`of_base`), whatever the lists between say."""
+    lines = [
+        (name, values)
+        for file, text in sorted(added.items())
+        for name, values in entries.read(form, file, text).items()
+        if entries.moment(values[form.time]) is not None and values[-1] != entries.GONE
+    ]
+    repeated = of_base({(name, values[form.time]) for name, values in lines if values[-1]})
+    return [(name, values) for name, values in lines if not values[-1] or (name, values[form.time]) not in repeated]
+
+
+def save(path: Path, rows: Sequence[Row], now: datetime | None = None) -> None:
+    """Make `rows` the list at `path`: with an entry where the list has a folder for them, else in the file, which also
+    takes all of them while it has no row."""
+    base = file_rows(path)
+    if base and entries.folder(path).is_dir():
+        entries.write(entries.TIMES, path, values_of(base.values()), values_of(rows), now or datetime.now(UTC))
+    else:
+        store(path, rows)
+
+
 def store_counts(path: Path, held: Mapping[str, Count], counts: Mapping[str, Count]) -> None:
     """Write `counts` into the file `COUNTS` beside the response-time file `path`, unless it holds them already."""
     if counts != held:
@@ -624,8 +796,8 @@ def update(
             logs = {name: count for name, count in counts.items() if name in wanted and count.requests > 1}
         rows = merged(held, {name: row for name, row in found.items() if name in wanted})
         if not keep:
-            store_counts(path, before, beside(counted(before, held, logs, found), rows))
-        store(path, rows)
+            store_counts(path, before, without_singles(counted(before, held, logs, found), rows))
+        save(path, rows)
     added = sum(1 for row in rows if row.endpoint not in held)
     replaced = sum(1 for row in rows if row.endpoint in held and row != held[row.endpoint])
     over = []
@@ -648,7 +820,7 @@ def complete(path: Path, routes: Iterable[str]) -> tuple[list[str], list[str]]:
         gone = sorted(held.keys() - wanted)
         missing = sorted(wanted - held.keys())
         kept = {name: row for name, row in held.items() if name in wanted}
-        store(path, merged(kept, {name: Row(name) for name in missing}))
+        save(path, merged(kept, {name: Row(name) for name in missing}))
     return missing, gone
 
 
@@ -662,18 +834,34 @@ def resolve(path: Path, routes: Iterable[str]) -> None:
         if counts.exists():
             ours, _, theirs = (read(side) for side in sides(text))
             mine, _, base = sides(counts.read_text(encoding="utf-8"))
-            both = beside(counted(read_counts(mine), ours, read_counts(base), theirs), rows)
+            both = without_singles(counted(read_counts(mine), ours, read_counts(base), theirs), rows)
             put(counts, counts_text(count for name, count in both.items() if name in wanted))
         store(path, rows)
 
 
-def ignore(path: Path, endpoint: str, until: str) -> None:
+def ignore(path: Path, endpoint: str, until: str, now: datetime | None = None) -> None:
     """Give the row of `endpoint` this `ignored_until`, empty to take it back; ValueError without such a row."""
     with alone(path):
         held = held_in(path)
         if endpoint not in held:
             raise ValueError(f"no row {endpoint}")
-        store(path, list((held | {endpoint: held[endpoint]._replace(ignored_until=until)}).values()))
+        save(path, list((held | {endpoint: held[endpoint]._replace(ignored_until=until)}).values()), now)
+
+
+def as_file(args: argparse.Namespace) -> None:
+    """Do what the options about the file as a whole say (module docstring)."""
+    with alone(args.file):
+        rows = file_rows(args.file) if args.column else held_in(args.file)
+        if args.new:
+            rows = {name: Row(name) for name in rows} | file_rows(args.file)
+        if args.fold:
+            before = read(args.fold.read_text(encoding="utf-8"))
+            rows = file_rows(args.file) | {name: row for name, row in rows.items() if row != before.get(name)}
+        listed = sorted(rows.values(), key=order)
+        if args.show:
+            print(text_of(listed), end="")
+        else:
+            store(args.file, listed, every=args.column)
 
 
 def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None, now: datetime | None = None) -> int:
@@ -688,18 +876,20 @@ def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None, now: da
     parts.add_argument("--resolve", action="store_true", help="resolve the conflict markers of a merge in the file")
     parts.add_argument("--keep-production", action="store_true", help="merge lines of a test VM, keep production's")
     parts.add_argument("--column", action="store_true", help="give every row the column ignored_until")
+    parts.add_argument("--show", action="store_true", help="print the list with its entries")
+    parts.add_argument("--fold", type=Path, metavar="BEFORE", help="write the rows changed since into the file")
+    parts.add_argument("--new", action="store_true", help="give the file a row for each one only its entries have")
     args = parser.parse_args(argv)
     try:
         if args.ignore or args.unignore:
             name, until = args.ignore or (args.unignore, "")
             if args.ignore:
                 settable(until, now or datetime.now(UTC))
-            ignore(args.file, name, until)
+            ignore(args.file, name, until, now)
             print(f"{name}: ignored until {until}" if until else f"{name}: counts again")
             return 0
-        if args.column:
-            with alone(args.file):
-                store(args.file, list(held_in(args.file).values()), every=True)
+        if args.column or args.show or args.fold or args.new:
+            as_file(args)
             return 0
         if args.resolve:
             resolve(args.file, endpoints())

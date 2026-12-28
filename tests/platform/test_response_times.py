@@ -686,10 +686,10 @@ def test_the_routes_are_those_of_the_inventory_as_the_hub_names_them(tmp_path: P
 
 def test_every_route_of_the_hub_has_exactly_one_row_and_no_row_is_left_over() -> None:
     """The structure alone: a row `0,0` or an old measurement never fails here. `python3 scripts/response_times.py
-    --routes` repairs it. `read` refuses an endpoint that stands twice."""
+    --routes` repairs it. `held_in` refuses an endpoint that stands twice."""
     routes = REPOSITORY()
     assert len(routes) == len(list((ROOT / times.ROUTES).iterdir())), "two routes share a row"
-    rows = times.read(times.FILE.read_text(encoding="utf-8"))
+    rows = times.held_in(times.FILE)  # a route comes and goes with an entry (ADR-3245)
     assert sorted(routes - rows.keys()) == [], "routes without a row"
     assert sorted(rows.keys() - routes) == [], "rows without a route"
 

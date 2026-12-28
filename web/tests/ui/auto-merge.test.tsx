@@ -101,7 +101,7 @@ describe('the auto-merge of a linked pull request', () => {
     fireEvent.click(opened().getByTestId('pulls.auto-merge.settings.toggle'));
     const form = await waitFor(() => opened().getByTestId('pulls.auto-merge.form'));
     expect(form).not.toHaveTextContent('changes nothing in production');
-    expect(explained('pulls.auto-merge.info', form)).toContain('every merge into staging or main');
+    expect(explained('pulls.auto-merge.info', form)).toContain('every merge into the production branch');
     expect(within((openAll(), form)).getByTestId('pulls.auto-merge.setting')).toHaveValue('on');
     const route = `PUT /v1/workgroups/${t.wg}/pr-links/1/${row.tag}/auto-merge`;
     t.client.on(route, (body) => {
@@ -234,7 +234,7 @@ describe('the auto-merge of a linked pull request', () => {
     const row = await sealedRow(t, { task: TASK, ref: REF });
     await tab(t, [{ ...row, auto_merge: { ...MERGE, reason: 'not_admin' } }]);
     expect(opened().getByTestId('pulls.auto-merge')).toHaveTextContent(
-      'Auto-merge: waiting – not from an admin: the hub merges only the pull requests of an admin by itself; a person merges this one, or an admin sets a merge order',
+      'Auto-merge: waiting – the hub could not confirm that a task of an admin created it, and it merges only those by itself; a person merges this one, or an admin sets a merge order',
     );
   });
 

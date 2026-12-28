@@ -8,9 +8,8 @@ import { openView } from './views.ts';
 
 // the landing page `/o/:org/pulls` is the organization's overview since the owner's decision of 2026-12-19
 // (`open-pulls.spec.ts`); the hubs of the end-to-end suites run with every feature on, so it is the one complete page of
-// ADR-1516 section 9 (`pulls_one_page`), and every address below leads there with its workgroup (`?wg=`) and the
-// fragment of its section: each is measured through that redirect, ready once its section shows on the one page; only
-// the page of the approval keys is no view of the pull requests and stands at its own address
+// ADR-1516 (`pulls_one_page`), where the workgroup's landing page leads with its workgroup (`?wg=`); its sub-pages are the
+// list pages of that page (section 12), and the page of the approval keys stands at its own address as well
 export const COVERS = [
   'route:/o/:org/w/:wg/pulls',
   'route:/o/:org/pulls/all',
@@ -57,15 +56,13 @@ test('route:/o/:org/w/:wg/pulls/all', async ({ volume }, info) => {
   });
 });
 
-// every responsible person of the pull requests older than 24 hours (PR-STALE-BY-PERSON; half of the volume links are)
+// every person with open pull requests and the hub's numbers of each (half of the volume links are older than 24 hours)
 test('route:/o/:org/pulls/people', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org/pulls/people',
     path: orgPath(volume.data, '/pulls/people'),
-    // every person with the hub's numbers below the chart of the one page, each a choice of its filter (the shared list
-    // `pulls.people`); the address names no filter, so the way there sets both to `all`
-    ready: (page) => page.getByTestId('pulls.one.person').first(),
-    primary: (page) => page.getByTestId('pulls.one.title'),
+    ready: (page) => page.getByTestId('pulls.people.row').first(),
+    primary: (page) => page.getByTestId('pulls.people.back'),
     also: ['list:pulls.people'],
   });
 });
@@ -74,8 +71,8 @@ test('route:/o/:org/w/:wg/pulls/people', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org/w/:wg/pulls/people',
     path: orgPath(volume.data, `/w/${volume.data.wg}/pulls/people`),
-    ready: (page) => page.getByTestId('pulls.one.person').first(),
-    primary: (page) => page.getByTestId('pulls.one.title'),
+    ready: (page) => page.getByTestId('pulls.people.row').first(),
+    primary: (page) => page.getByTestId('pulls.people.back'),
   });
 });
 

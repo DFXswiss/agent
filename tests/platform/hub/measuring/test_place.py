@@ -22,6 +22,7 @@ from agent_hub.centralbuilds.store import refusal_hold
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.measuring import place, rules, store
+from agent_hub.scheduler import occupancy
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -133,8 +134,8 @@ def end(scene: Moves, device: Actor, job: dict[str, Any], outcome: str = "done",
     return bool(response.json()["taken"])
 
 
-def line(row: tuple[str, str], verdict: str = "pass") -> dict[str, str]:
-    return {"list": row[0], "entry": row[1], "line": f"line of {row[1]}", "verdict": verdict}
+def line(row: tuple[str, str], verdict: str = "pass", size: int = 0) -> dict[str, str]:
+    return {"list": row[0], "entry": row[1], "line": f"line of {row[1]}".ljust(size), "verdict": verdict}
 
 
 def jobs(scene: Moves) -> list[tuple[Any, ...]]:
@@ -421,13 +422,14 @@ def test_a_vm_belongs_to_the_task_it_was_placed_for(scene: Moves) -> None:
     assert start(scene, device, job, claim) == order  # its answer was lost; the VM may run already
 
 
-def test_a_held_placement_lock_leaves_the_jobs_to_the_next_pass(
-    scene: Moves, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("key", [AUDIT_LOCK, occupancy.LOCK], ids=["audit", "placement"])
+def test_a_held_audit_or_placement_lock_leaves_the_jobs_to_the_next_pass(
+    scene: Moves, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, key: int
 ) -> None:
     monkeypatch.setattr(place, "RETRY_SECONDS", 0.05)
     run_of(scene, vm(4, UNIT))
     with psycopg.connect(migrated_db.writer_url, autocommit=True) as holder, holder.transaction():
-        holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (key,))
         assert placed(scene) == 0
     assert placed(scene) == 1
 
@@ -473,12 +475,13 @@ def test_a_stop_takes_the_vm_from_its_device(scene: Moves) -> None:
 
 
 def change(row: tuple[str, str]) -> dict[str, str]:
-    return {"list": row[0], "entry": row[1], "was": f"{row[1]},1", "becomes": f"{row[1]},2"}
+    was, becomes = (f"{row[1]},{at}".ljust(rules.MAX_LINE_BYTES) for at in (1, 2))
+    return {"list": row[0], "entry": row[1], "was": was, "becomes": becomes}
 
 
 def test_the_largest_reports_and_orders_fit(scene: Moves) -> None:
-    """A run of 2,000 rows, as many per VM as one may have, measured and entered; a statement over
-    100 ms fails every hub test."""
+    """A run of 2,000 rows, as many per VM as one may have, each with the longest line, measured and entered; a
+    statement over 100 ms fails every hub test."""
     rows = [("response-times", f"GET /v1/{number}") for number in range(2000)]
     batches = [rows[at : at + rules.MAX_ROWS] for at in range(0, len(rows), rules.MAX_ROWS)]
     run_of(scene, *(store.Planned(rules.TIME, 2, 60, tuple(batch)) for batch in batches))
@@ -488,13 +491,14 @@ def test_the_largest_reports_and_orders_fit(scene: Moves) -> None:
             [job] = listed(scene, device)
             measured = [(row["list"], row["entry"]) for row in start(scene, device, job)["rows"]]
             assert len(measured) == rules.MAX_ROWS
-            assert end(scene, device, job, rows=[line(row) for row in measured])
+            assert end(scene, device, job, rows=[line(row, size=rules.MAX_LINE_BYTES) for row in measured])
     left = set(rows)
     while placed(scene):
         for device in (scene.short, scene.room):
             for job in listed(scene, device):
                 entered = [
-                    (row["list"], row["line"].removeprefix("line of ")) for row in start(scene, device, job)["results"]
+                    (row["list"], row["line"].removeprefix("line of ").rstrip())
+                    for row in start(scene, device, job)["results"]
                 ]
                 assert len(entered) == rules.MAX_ROWS
                 assert end(scene, device, job, changes=[change(row) for row in entered])

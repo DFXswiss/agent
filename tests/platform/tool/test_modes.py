@@ -105,7 +105,7 @@ def mode_routes(
 @pytest.fixture
 def mode_codes() -> None:
     """The hub codes of ADR-098 are in the signed client's closed list (as `contracts/enums/error-codes.json`)."""
-    assert {"mode_needs", "mode_needs_instruction"} <= sync_codes.HUB_ERROR_CODES
+    assert {"mode_needs", "mode_needs_instruction", "mode_stays_on"} <= sync_codes.HUB_ERROR_CODES
 
 
 # --- the catalogue ---
@@ -245,6 +245,12 @@ def test_task_mode_refusals(tool: Tool, hub: HubFake, account: User) -> None:
     hub.hooks[("DELETE", path)] = lambda body, request: (404, {"error": "not_found"})
     document = tool.run("task", "mode", "off", "--task", task, "--mode", "needy")[1]
     assert (document["error"], document["reason"]) == ("not_found", "mode_or_task")
+    # an agent inside a platform session and the coordinator of a task with an open pull request (ADR-1417)
+    hub.hooks[("DELETE", path)] = lambda body, request: (403, {"error": "mode_stays_on"})
+    document = tool.run("task", "mode", "off", "--task", task, "--mode", "needy")[1]
+    assert (document["error"], document["reason"]) == ("hub_refused", "mode_stays_on")
+    assert document["next"] == errors.NEXT_FOR_REASON[("hub_refused", "mode_stays_on")]
+    assert "Work on" in document["next"]
     # any other refusal stays as the hub sent it
     hub.hooks[("DELETE", path)] = lambda body, request: (403, {"error": "forbidden"})
     document = tool.run("task", "mode", "off", "--task", task, "--mode", "needy")[1]

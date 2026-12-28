@@ -218,6 +218,8 @@ class Routed:
     session_id: str
     delivered: tuple[Prompt, ...]
     pending: tuple[Prompt, ...]
+    steps: tuple[datetime | None, ...] = ()
+    """When the hub received the step that delivered each prompt of `delivered` (`delivery_steps`)."""
 
 
 def task_prompts(connection: Connection, task_ids: Sequence[UUID | str]) -> dict[str, list[Prompt]]:
@@ -228,7 +230,7 @@ def task_prompts(connection: Connection, task_ids: Sequence[UUID | str]) -> dict
 PROMPTS_SINCE_SQL = (
     "SELECT e.task_id::text, e.id::text, e.scope_id::text, e.scope_seq, e.received_at, e.author_id::text"
     " FROM unnest(%s::uuid[], %s::timestamptz[]) AS b(task_id, since) JOIN hub.event e ON e.task_id = b.task_id"
-    " AND e.kind = 'prompt' AND (b.since IS NULL OR e.received_at >= b.since)"
+    " AND e.kind = 'prompt' AND e.received_at >= COALESCE(b.since, '-infinity'::timestamptz)"
     " JOIN hub.task t ON t.id = e.task_id AND t.wg_id = e.scope_id"
     " WHERE NOT EXISTS (SELECT 1 FROM hub.prompt_withdrawal w WHERE w.event_id = e.id AND w.withdrawn_at IS NOT NULL)"
     " ORDER BY e.task_id, e.scope_seq"
@@ -236,8 +238,10 @@ PROMPTS_SINCE_SQL = (
 """The prompts of each task received since its time (all of them for NULL), in event order, without the withdrawn ones.
 Read from the index `event_task_prompt_route` alone (migration `20261215234413_prompt_route_start_index`): the rows of
 hub.event hold the sealed prompt, and the prompts of a task lie spread over the table in the order the hub received
-them, so reading them from the table took seconds when its pages were not cached (ADR-1191, KONZEPT E-87). The IDs
-come as text, as `Prompt` holds them (no conversion per row in the hub)."""
+them, so reading them from the table took seconds when its pages were not cached (ADR-1191, KONZEPT E-87). The time is
+a condition of the index as well, so only the pages from it on are read: as `b.since IS NULL OR ...` it was a filter of
+the join, and every read went through all prompts of the task, one page after the other. The IDs come as text, as
+`Prompt` holds them (no conversion per row in the hub)."""
 
 
 def _prompts_since(connection: Connection, since: Mapping[str, datetime | None]) -> dict[str, list[Prompt]]:
@@ -282,12 +286,20 @@ def delivered_count(
     takes no later prompt. Then each step of `steps` (from `since` on, in the order the hub received them) takes the
     next prompt only when the hub had received that prompt before the step (`STEP_SKEW` for the clocks of the hub's
     processes); a step before it delivers nothing, so the prompt stays pending."""
+    return len(delivery_steps(prompts, steps, counted=counted, since=since))
+
+
+def delivery_steps(
+    prompts: Sequence[Prompt], steps: Sequence[datetime], *, counted: int = 0, since: datetime | None = None
+) -> list[datetime | None]:
+    """The step that delivered each delivered prompt, in event order (`delivered_count`); None for one delivered by
+    number alone, whose step is not known."""
     before = len(prompts) if since is None else sum(1 for prompt in prompts if prompt.received_at < since)
-    count = min(counted, before)
+    found: list[datetime | None] = [None] * min(counted, before)
     for at in steps:
-        if count < len(prompts) and prompts[count].received_at <= at + STEP_SKEW:
-            count += 1
-    return count
+        if len(found) < len(prompts) and prompts[len(found)].received_at <= at + STEP_SKEW:
+            found.append(at)
+    return found
 
 
 def steps_since(connection: Connection) -> datetime | None:
@@ -386,12 +398,9 @@ def route(prompts: Sequence[Prompt], sessions: Sequence[Main], task_id: str) -> 
         until = None if follower is None else follower.created_at
         own = [p for p in prompts if p.received_at >= main.created_at and (until is None or p.received_at < until)]
         mine = [*handed, *own]
-        done = (
-            main.done
-            if main.done_at is None
-            else delivered_count(mine, main.done_at, counted=main.done, since=main.since)
-        )
-        item = Routed(task_id, main.session_id, tuple(mine[:done]), tuple(mine[done:]))
+        steps = delivery_steps(mine, main.done_at or (), counted=main.done, since=main.since)
+        done = len(steps)
+        item = Routed(task_id, main.session_id, tuple(mine[:done]), tuple(mine[done:]), tuple(steps))
         routed.append(item)
         handed = hands_on(main, item, follower)
     return routed

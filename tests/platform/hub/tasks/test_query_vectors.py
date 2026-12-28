@@ -457,12 +457,12 @@ def test_what_a_client_accepts_runs_through_the_hub_and_the_evaluator(
 
 def test_the_contract_states_the_rules_the_hub_checks() -> None:
     """What a pattern or a bound of the contract can state of a rule, it states, and it is the hub's rule - the two
-    are compared here, so one cannot change without the other: the zone name of `tz` in the three request schemas,
+    are compared here, so one cannot change without the other: the zone name of `tz` in the four request schemas,
     the bound of a cursor, a duration, the bounds of an integer and of the number of a handle, the bounds of a
     function's arguments. What a pattern cannot state - that the zone database lists a name, the years of a day and
     of an instant, the kind of an argument - the descriptions say the hub checks beyond the schema."""
     api = contracts.CONTRACTS / "api"
-    for name in ("workgroup-tasks", "orgs-tasks-counts", "me-tasks-counts"):
+    for name in ("workgroup-tasks", "orgs-tasks", "orgs-tasks-counts", "me-tasks-counts"):
         stated = json.loads((api / f"{name}.request.json").read_text(encoding="utf-8"))["properties"]["tz"]
         assert stated["pattern"] == f"^({days.UTC_NAME}|{days.ZONE_RE.pattern})$", name
         assert "the hub checks that the zone database lists the name" in stated["description"], name

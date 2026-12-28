@@ -48,13 +48,17 @@ With `subscription_id` (KOR-69, ADR-090 section 4) the reading belongs to that f
 it is kept in `hub.subscription_quota` (`agent_hub.subscriptions.store.store_reading`; the newer fetch wins, a record
 that is gone or primary drops it silently) and touches neither the owner's windows nor its limit.
 
-With `family` (the owner's own subscription login of the second agent program, owner decision of 2026-12-14; only
-from a runner told `subscriptions.api >= 8`) the reading belongs to that record of the owner: it is kept in
+With `family` (a subscription login of the second agent program, owner decision of 2026-12-14; only from a runner told
+`subscriptions.api >= 8`) the reading belongs to the record `subscription_id` names (from a runner told
+`subscriptions.api >= 10`), without it to the one record an older runner reads: it is kept in
 `hub.subscription_quota` with the record (`agent_hub.subscriptions.store.store_family_reading`; the newer fetch wins,
 an owner without such a record drops it silently) - windows, or `unreadable` for `unavailable: true` - and touches
 neither the first program's windows, its limit nor its samples. It keeps its own sample for the course of "My
-subscriptions", under that record (`agent_hub.subscriptions.history.record_family_reading`). The hub decides from it
-under the family's own key (`agent_hub.models.outbox.quota_read`, `agent_hub.models.access.program_step`). The reading
+subscriptions", under that record (`agent_hub.subscriptions.history.record_program_reading`, `record_family_reading`).
+The hub decides from it under the keys of the record (`agent_hub.models.outbox.quota_read`,
+`agent_hub.models.access.own_step`). An item with `subscription_id` but without `family` never is a reading of
+such a login: the device that renews it reports its need that way, a person's as an organization's
+(`agent_runner.quota.program_renewal`). The reading
 belongs to the feature `multi_agent` (condition 3 of the owner decision of 2026-12-14, as the second program's kinds in
 `agent_hub.credentials.routes`): while it is off in the hub's bound switches (`agent_hub.usage.binding.family_ignored`,
 the one predicate this handler and `quota_read` share) such an item is dropped silently - acknowledged like an item
@@ -280,6 +284,7 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     ):
         raise HubError("forbidden")
     fetched = moment(body.fetched_at)
+    subscription = None if body.subscription_id is None else UUID(body.subscription_id)
     if body.family is not None:
         windows = None if body.unavailable else [entry.model_dump() for entry in body.windows]
         store_family_reading(
@@ -289,11 +294,14 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
             windows=windows,
             fetched_at=fetched,
             device=item.device,
+            record=subscription,
         )
-        # its sample for the course of "My subscriptions", under the family's own record (`record_family_reading`)
-        history.record_family_reading(item.connection, UUID(body.owner_id), body.family)
+        # its sample for the course of "My subscriptions", under the record the reading belongs to
+        if subscription is None:
+            history.record_family_reading(item.connection, UUID(body.owner_id), body.family)
+        else:
+            history.record_program_reading(item.connection, UUID(body.owner_id), body.family, subscription)
         return
-    subscription = None if body.subscription_id is None else UUID(body.subscription_id)
     if body.account_ref is not None:
         accounts.measured(item.connection, UUID(body.owner_id), subscription, body.account_ref, fetched)
     wanted = None if body.need is None else (body.need.cause, body.need.blocker)

@@ -58,7 +58,7 @@ from typing import Any
 
 import psycopg
 
-from agent_hub.automerge import admins, selfmerge
+from agent_hub.automerge import admins, mergerules, selfmerge
 from agent_hub.crypto.encoding import format_time
 
 Connection = psycopg.Connection[Any]
@@ -100,6 +100,8 @@ class Read:
     """Whether GitHub reports a conflict with the current base."""
     from_admin: bool | None = None
     """Whether the pull request comes from an admin (`agent_hub.automerge.admins`), read by the same statement."""
+    review2_after: str | None = None
+    """The base Review 2 follows into by the organization's setting (`agent_hub.automerge.mergerules.FACT`)."""
 
 
 NOT_TIED = Read(mapped=False)
@@ -177,11 +179,12 @@ def missing(read: Read, *, ordered: bool = False) -> str | None:
     nothing (`conditions.Conditions.merge_order`)."""
     if not selfmerge.on() or read.repo is None or read.base is None:
         return None
+    follows = selfmerge.review2_after({mergerules.KEY: read.review2_after}, read.base)
     found = (
         ("not_admin", read.from_admin is False and not ordered),
         ("draft", read.draft is True),
         ("review1", read.review1 is False),
-        ("review2", read.review2 is False and not selfmerge.review2_after(read.repo, read.base)),
+        ("review2", read.review2 is False and not follows),
         ("checks", read.ci in ("failure", "pending")),
         ("not_mergeable", read.conflict is True),
     )
@@ -198,7 +201,7 @@ _ROWS = (
     " p.review1_on_head IS TRUE AND p.review1_result = 'no_defect' IS TRUE,"
     " p.review2_on_head IS TRUE AND p.review2_result = 'no_defect' IS TRUE,"
     " p.ci, p.mergeable_current AND p.mergeable = 'conflict',"
-    f" CASE WHEN p.id IS NOT NULL THEN {admins.CORE} END"
+    f" CASE WHEN p.id IS NOT NULL THEN {admins.CORE} END, {mergerules.FACT}"
     " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) w(wg, epoch, tag)"
     # the newest involvement row of the link that carries a task link of a core pull request (one probe of
     # `pr_involvement_pull` per link, then the primary key of `core_pull_task`)

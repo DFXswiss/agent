@@ -4,10 +4,10 @@
 // and `limit` (at most `LIMIT_MAX`) and answer one page newest first with `next_before` (null at the end). Without the
 // parameters a hub answers the whole list up to its cap, with `truncated: true` when the cap cut it.
 //
-// The views read the first page and the next one on "Load more" – never every page in a loop. A view that reads its
-// list again (a change, a revocation, the presence poll of the device list) reads the range it has loaded so far: the
-// same number of pages from the newest one (`readPages`), so rows loaded by "Load more" stay current and a removed
-// row disappears.
+// The views read the first page and the next one as the reader reaches the end – never every page in a loop. A view
+// that reads its list again (a change, a revocation, the presence poll of the device list) reads the range it has
+// loaded so far: the same number of pages from the newest one (`readPages`), so rows of further pages stay current and
+// a removed row disappears.
 //
 // An old hub does not know the parameters and answers them with `400 request_invalid`. The client then repeats the
 // request once without them – the old whole answer (`next_before` absent: the end) – and remembers for this hub (per
@@ -19,6 +19,13 @@ import { isRecord } from '../registry';
 export const LIMIT = 100;
 /** The largest page the hub serves (the device lists use it: a presence poll re-reads the loaded range). */
 export const LIMIT_MAX = 200;
+
+/** The hub counts the entries of a list exactly up to here; one more says "more than" that. */
+export const COUNTED_MAX = 10_000;
+
+/** The hub's number of the entries of a list, null when it names none; above `COUNTED_MAX` it says "more than" that. */
+export const countedTotal = (value: unknown): number | null =>
+  Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : null;
 
 /** One page of a list. */
 export interface ListPage<T> {
@@ -56,7 +63,8 @@ function hubPage(body: unknown, key: string): HubPage {
 
 /**
  * The page of `path` below `before` (null: the newest), at most `limit` items of the array `key`; on an old hub the
- * whole list (module comment). The caller checks the items (`unavailable` for a body without the array).
+ * whole list (module comment). The caller checks the items (`unavailable` for a body without the array). `more` holds
+ * further parameters of the route.
  */
 export async function readHubPage(
   client: Client,
@@ -64,9 +72,10 @@ export async function readHubPage(
   key: string,
   before: string | null,
   limit: number,
+  more: Readonly<Record<string, string>> = {},
 ): Promise<HubPage> {
   if (!unpaged.has(client)) {
-    const params = new URLSearchParams();
+    const params = new URLSearchParams(more);
     if (before !== null) params.set('before', before);
     params.set('limit', String(limit));
     try {

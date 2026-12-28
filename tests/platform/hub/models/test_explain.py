@@ -22,7 +22,7 @@ from agent_hub.models.access import SHARED
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import settings
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import LATER, T0, _decide, _file, _files, _further, _session, _settings
+from tests.platform.hub.models.test_access import LATER, T0, _decide, _further, _session, _settings
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.orgs.support import Actor
 
@@ -59,9 +59,11 @@ def _as(keys: Keys, session: str, reader: str) -> Any:
 
 
 def _shared(record: str | None, free: float | None, **more: Any) -> dict[str, Any]:
-    found: dict[str, Any] = {"source": "shared"} if record is None else {"source": "shared", "subscription_id": record}
+    named = {} if record is None else {"subscription_id": record}
     return {
-        **found,
+        "source": "shared",
+        "provider": "claude",
+        **named,
         "eligible": True,
         "reason": None,
         "free_percent": None if free is None else pytest.approx(free),
@@ -226,19 +228,51 @@ def test_a_decision_logged_before_the_amendment_is_explained_as_it_was_made(keys
     assert [(item["subscription_id"], item["rank"]) for item in shown["candidates"]] == [(freer, 70.0)]
 
 
-def test_token_files_are_named_for_the_members_of_a_granted_organization(keys: Keys) -> None:
+def test_a_former_decision_on_a_token_file_names_it_for_the_members_of_a_granted_organization(keys: Keys) -> None:
+    """A decision logged while the token files were subscriptions (before 2026-12-27) stays as it was made: its labels
+    are named for the members of a granted organization, for nobody else."""
     scene = keys.bill.scene
     writer = scene.writer
     keys.bill.platform(keys.device)
     _grant_operator_subscriptions(keys)
-    _files(keys, keys.device, _file("max-01", 30), _file("max-02", 5, state="blocked"), _file("max-03", 100))
+
+    def logged(label: str, free: float | None, reason: str | None = None, until: str | None = None) -> dict[str, Any]:
+        return {
+            "key": f"operator:{label}",
+            "source": "file",
+            "eligible": reason is None,
+            "reason": reason,
+            "free": free,
+            "measured_at": format_time(T0),
+            "placements": 0,
+            "rank": free,
+            "until": until,
+        }
+
+    entries = [
+        logged("max-01", 70.0),
+        logged("max-02", 95.0, "blocked"),
+        logged("max-03", 0.0, "used_up", format_time(LATER)),
+    ]
     session = _session(keys)
-    assert _decide(keys, session, AT, applied=True) is not None
+    keys.execute(
+        "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen,"
+        " wait, reason, candidates, applied, decided_at) VALUES (%s, %s, 1, %s, %s, 'start', 'subscription', 'file',"
+        " 'operator:max-01', NULL, NULL, %s::jsonb, true, %s)",
+        uuid7(),
+        session,
+        keys.org,
+        keys.device.id,
+        json.dumps(entries),
+        AT,
+    )
     found = _get(writer, session)["decision"]
     assert (found["kind"], found["source"]) == ("subscription", "file")
     chosen = found["chosen"]
     assert (chosen["label"], chosen["eligible"], chosen["free_percent"]) == ("max-01", True, pytest.approx(70.0))
     assert "subscription_id" not in chosen
+    # a token file is the first program's, whoever reads
+    assert {item["provider"] for item in (chosen, *found["candidates"])} == {"claude"}
     # the excluded ones follow the eligible ones, each with its reason; a used-up one with its release
     excluded = {item["label"]: (item["eligible"], item["reason"], item["until"]) for item in found["candidates"]}
     assert excluded == {"max-02": (False, "blocked", None), "max-03": (False, "used_up", format_time(LATER))}
@@ -299,6 +333,48 @@ def test_a_session_that_waits_on_a_used_up_subscription_does_not_run_on_the_most
     assert _get(writer, session)["decision"]["most_free"] is True
 
 
+def test_every_candidate_names_its_provider_and_a_record_that_is_gone_none(keys: Keys) -> None:
+    """ADR-1882 as amended on 2026-12-27: the provider of a record a decision looked at follows its kind, also for a
+    reader who gets no name; a record that no longer exists has none (null) and no name, also while a record of
+    another kind has its ID, and the owner's own subscription is the first program's."""
+    scene = keys.bill.scene
+    writer = scene.writer
+    chosen, gone, reused = _further(keys, writer.id, 10), uuid7(), uuid7()
+    keys.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
+        " is_primary) VALUES (%s, %s, 'github', 1, 1, 'h', %s, %s, now(), now(), false)",
+        reused,
+        writer.id,
+        bytes(40),
+        bytes(64),
+    )
+    session = _session(keys)
+    assert _decide(keys, session, AT, applied=True) is not None
+    others = [
+        access.Candidate(gone, SHARED, None, 40.0, T0).as_json(),
+        access.Candidate(reused, SHARED, None, 35.0, T0).as_json(),
+        {**access.Candidate(uuid7(), SHARED, None, 30.0, T0).as_json(), "key": str(writer.id), "source": "own"},
+    ]
+    keys.execute(
+        "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen, wait,"
+        " reason, candidates, applied, decided_at) SELECT %s, session_id, 2, org_id, device_id, trigger, kind, source,"
+        " chosen, wait, reason, candidates || %s::jsonb, applied, decided_at FROM hub.access_decision"
+        " WHERE session_id = %s",
+        uuid7(),
+        json.dumps(others),
+        session,
+    )
+    for found in (_get(writer, session)["decision"], _as(keys, session, scene.stranger.id)):
+        assert found["chosen"]["provider"] == "claude"
+        assert [(item["source"], item["provider"]) for item in found["candidates"]] == [
+            ("shared", None),
+            ("shared", None),
+            ("own", "claude"),
+        ]
+        assert all("subscription_id" not in item for item in found["candidates"])
+    assert _get(writer, session)["decision"]["chosen"]["subscription_id"] == chosen
+
+
 def test_the_newest_decision_counts_and_a_kept_subscription_without_a_candidate_is_still_named(keys: Keys) -> None:
     """A decision whose log names no candidate for the subscription the session was placed on (it kept the one it
     ran on) still names it, by its key alone; the answer is always the newest decision of the session."""
@@ -330,6 +406,7 @@ def test_the_newest_decision_counts_and_a_kept_subscription_without_a_candidate_
         chosen = found["chosen"]
         assert (chosen["free_percent"], chosen["rank"], chosen["placements"]) == (None, None, 0)
         assert found["most_free"] is False  # no figure: nothing is claimed
+        assert chosen["provider"] == "claude"
         if source == "shared":
             assert chosen["subscription_id"] == record
         else:

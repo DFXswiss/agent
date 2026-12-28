@@ -18,7 +18,9 @@ may be made is the caller's to know: Git itself takes one that is no fast-forwar
 push of a temporary ref, whose commit holds the tree, and the ref is deleted when the request is done, also when it
 failed. The ref is `refs/agent/transfer/<UUIDv7>`: outside `refs/heads/` and `refs/tags/`, the only names a branch or
 tag rule, a pull request or a workflow can mean, and new for every use, so two of them never meet. A ref left behind (a
-daemon that ended in between) is deleted with the next such ref once it is older than `STALE_S`. GitHub documents
+daemon that ended in between) is deleted at the end of a later one, once this daemon has seen it for `STALE_S` by its
+own clock: the time in a name is another device's, whose clock may be wrong, and nobody uses a ref longer than
+`HELD_S`, so a transfer that still runs elsewhere is never deleted. GitHub documents
 neither a ref outside those two names nor that the REST API sees objects that came with a push at once; both hold in
 practice, and a refusal of either only costs the REST requests of before.
 
@@ -27,8 +29,10 @@ The token goes as `GitHubClient` sends it to the configured web host; it is in n
 
 from __future__ import annotations
 
+import asyncio
+import time
 import zlib
-from collections.abc import AsyncIterator, Collection, Iterable, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Iterable, Sequence
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -43,16 +47,27 @@ if TYPE_CHECKING:
 HEADS = "refs/heads/"
 TRANSFER = "refs/agent/transfer/"
 """Where the temporary refs are (`held`)."""
+HELD_S = 1800.0
+"""How long the objects a temporary ref holds are used; what is not done by then goes over REST (`rebase`)."""
 STALE_S = 3600.0
-"""A temporary ref older than this belongs to no running operation: the end of the next one deletes it as well."""
+"""A temporary ref this daemon has seen for so long belongs to no running operation (`HELD_S`, with one request that
+began before its end): the end of the next one deletes it as well."""
 STALE_MAX = 50
-"""How many of them one push deletes at most."""
+"""How many of them are watched in a repository, and one push deletes at most."""
 OFFER_LIMIT = 16 * 1024 * 1024
 """The most bytes of an offer that are read; a repository with more refs than that is written over REST."""
 REPORT_LIMIT = 1024 * 1024
+CONTENT_LIMIT = 64 * 1024 * 1024
+"""The most bytes of content one push takes into memory (as `objects.PACK_LIMIT` for a fetch); more goes over REST, one
+file after the other."""
+DROP_S = 20.0
+"""How long the deletion of a temporary ref may hold up the operation whose work is done already."""
 KEEPER = signing.Person("agent-runner", "agent-runner@localhost", 0)
 """The author of the unsigned commit a temporary ref names (`held`); it is never on a branch."""
 KEEPER_MESSAGE = "Objects of a commit being created"
+
+clock = time.monotonic
+"""The clock of `HELD_S` and `STALE_S`: this process's own, which nobody sets."""
 
 Objects = Iterable[tuple[str, bytes]]
 """Objects to send: `(kind, content)`."""
@@ -197,7 +212,10 @@ async def send(
     github: GitHubClient, repo: str, updates: Sequence[Update], objects: Objects, *, offered: Offer, fmt: str
 ) -> None:
     """One push of `objects` and `updates`; `Refused`, `gitwire.WireInvalid` or `GitHubError` when it failed."""
-    packed = await bulkio.run(pack, objects, fmt)
+
+    def body() -> bytes:
+        return request(updates, offered.capabilities, pack(objects, fmt), fmt)
+
     raw = bytearray()
 
     def write(chunk: bytes) -> None:
@@ -205,21 +223,28 @@ async def send(
         if len(raw) > REPORT_LIMIT:
             raise gitwire.WireInvalid("the report is too large")
 
-    await github.receive_pack(repo, request(updates, offered.capabilities, packed, fmt), write)
+    await github.receive_pack(repo, await bulkio.run(body), write)
     report(bytes(raw), updates)
 
 
-def _stale(found: Offer, now: float) -> list[str]:
-    """The temporary refs of `found` that belong to no running operation (`STALE_S`)."""
-    named = [(ref, ref.removeprefix(TRANSFER)) for ref in found.refs if ref.startswith(TRANSFER)]
-    old = [ref for ref, name in named if ids.is_uuid7(name) and now - ids.uuid7_ms(name) / 1000 > STALE_S]
-    return old[:STALE_MAX]
+def _stale(github: GitHubClient, repo: str, found: Offer) -> list[str]:
+    """The temporary refs of `found` that belong to no running operation: those this daemon has seen for `STALE_S`
+    (`ResponseCache.transfers`, the first of them by name). A ref that is gone is forgotten."""
+    now, seen = clock(), github.cache.transfers.pop(repo.lower(), {})
+    named = sorted(ref for ref in found.refs if ids.is_uuid7(ref.removeprefix(TRANSFER)))
+    watched = {ref: seen.get(ref, now) for ref in named[:STALE_MAX]}
+    if watched:
+        github.cache.transfers[repo.lower()] = watched
+    return [ref for ref, since in watched.items() if now - since >= STALE_S]
 
 
-async def move(github: GitHubClient, repo: str, branch: str, old: str | None, new: str) -> bool | None:
+async def move(
+    github: GitHubClient, repo: str, branch: str, old: str | None, new: str, *, log: Callable[[str], None]
+) -> bool | None:
     """Set `branch` of `repo` to the commit `new`, which GitHub holds, from the commit `old` (None: there is no such
     branch yet). True when GitHub did it, False when it did not - the branch is elsewhere, a rule refuses it, no offer
-    came -, None when the push went out and its answer did not come: the branch is at either of the two then."""
+    came -, None when the push went out and its answer did not come: the branch is at either of the two then. `log` gets
+    GitHub's reason, which the way over REST may word otherwise."""
     from agent_runner.github.client import GitHubError, note_kept  # noqa: PLC0415 - the client imports `objects`
 
     fmt, ref = gitobj.object_format(new), HEADS + branch
@@ -232,9 +257,11 @@ async def move(github: GitHubClient, repo: str, branch: str, old: str | None, ne
                 return False
             sent = True
             await send(github, repo, [update], [], offered=found, fmt=fmt)
-    except Refused:
+    except Refused as refused:
+        log(f"runner.github git_push_refused reason={refused.reason.replace(ref, 'the branch')}")
         return False
-    except (GitHubError, gitwire.WireInvalid):
+    except (GitHubError, gitwire.WireInvalid) as error:
+        log(f"runner.github git_push_failed sent={sent} error={error}")
         return None if sent else False
     return True
 
@@ -245,28 +272,32 @@ async def held(
 ) -> AsyncIterator[str | None]:
     """The objects of the tree `tree` GitHub does not hold yet (`objects`, the tree itself among them) at GitHub while
     the context lasts, held by a temporary ref at an unsigned commit with `parents` (module docstring). None is given
-    when they are there, else why not: nothing was raised, and the caller sends them over REST."""
+    when they are there, else why not: nothing was raised, and the caller sends them over REST - also more than
+    `CONTENT_LIMIT` bytes of them. The ref is deleted at the end, whatever ended the context, a cancellation as well."""
     from agent_runner.github.client import GitHubError, note_kept  # noqa: PLC0415 - the client imports `objects`
 
     fmt, ref = gitobj.object_format(tree), TRANSFER + ids.uuid7(int(github.wall() * 1000))
     text = signing.commit_text(tree, list(parents), KEEPER, KEEPER, KEEPER_MESSAGE)
     commit = signing.object_id(text, fmt)
     failed: str | None = None
+    if sum(len(content) for _, content in objects) > CONTENT_LIMIT:
+        yield "too large"
+        return
     found: Offer | None = None
     try:
-        with note_kept():
-            found = await offer(github, repo, HEADS)
-            brought = [*objects, ("commit", text)]
-            await send(github, repo, [Update(ref, zero(fmt), commit)], brought, offered=found, fmt=fmt)
-    except GitHubError as error:
-        failed = error.kind
-    except (Refused, gitwire.WireInvalid) as error:
-        failed = str(error)
-    try:
+        try:
+            with note_kept():
+                found = await offer(github, repo, HEADS)
+                brought = [*objects, ("commit", text)]
+                await send(github, repo, [Update(ref, zero(fmt), commit)], brought, offered=found, fmt=fmt)
+        except GitHubError as error:
+            failed = error.kind
+        except (Refused, gitwire.WireInvalid) as error:
+            failed = str(error)
         yield failed
     finally:
         if found is not None:  # also after a failure: the push may have arrived although its answer did not
-            stale = [Update(old, found.refs[old], zero(fmt)) for old in _stale(found, github.wall())]
+            stale = [Update(old, found.refs[old], zero(fmt)) for old in _stale(github, repo, found)]
             await _drop(github, repo, [Update(ref, commit, zero(fmt)), *stale], found, fmt)
 
 
@@ -277,6 +308,7 @@ async def _drop(github: GitHubClient, repo: str, drops: Sequence[Update], found:
 
     try:
         with note_kept():
-            await send(github, repo, drops, [], offered=found, fmt=fmt)
-    except (GitHubError, Refused, gitwire.WireInvalid):
+            async with asyncio.timeout(DROP_S):
+                await send(github, repo, drops, [], offered=found, fmt=fmt)
+    except (GitHubError, Refused, TimeoutError, gitwire.WireInvalid):
         return

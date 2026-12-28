@@ -21,6 +21,7 @@ import { putSealed, sealed } from '../../core/work/fixtures';
 import { mountWork, workWorld, type WorkWorld } from '../work/world';
 import { heard, held, named, stored, TASK } from './kit';
 import { explained } from '../explained';
+import { readOn, toEnd } from '../reach';
 
 // the start of an agent (`startAgent` of the task page's "Start agent"): recorded and answered by the test; `posted`
 // says whether its request went out before it failed (`onPosting`, awaited, the moment `POST /v1/tasks/{task}/prompts`
@@ -336,6 +337,41 @@ describe('the automation of a task on its page', () => {
     expect(await screen.findByTestId('task.automation.offer.refused')).toHaveTextContent(text);
   });
 
+  it.each([
+    ['cannot be read again', true],
+    ['still reads as open', false],
+  ])('says a refused dismissal in general words where the offer %s', async (_name, unreadable) => {
+    const { t, row } = await world();
+    hub(t, { offer: offer(), runs: [run(0)] });
+    t.client.on(`POST /v1/tasks/${TASK}/offers/${OFFER}/answer`, () => {
+      if (unreadable) {
+        t.client.on(`GET /v1/tasks/${TASK}/offers`, () => {
+          throw new HubError('unavailable', 503);
+        });
+      }
+      throw new HubError('conflict', 409);
+    });
+    mount(t, row);
+    fireEvent.click(await screen.findByTestId('task.automation.offer.dismiss'));
+    const refused = await screen.findByTestId('task.automation.offer.refused');
+    expect(refused).toHaveAttribute('data-reason', 'answered');
+    expect(refused).toHaveTextContent('The offer was answered or lapsed meanwhile; the section shows it as it is now.');
+    expect(refused).not.toHaveTextContent('It now reads');
+  });
+
+  it('opens the start form empty for a task whose title was not read, and starts nothing without a prompt', async () => {
+    const { t, row } = await world();
+    t.store.update('events', (events) => {
+      const { [t.wg]: _gone, ...rest } = events;
+      return rest;
+    });
+    hub(t, { offer: offer(), runs: [run(0)] });
+    mount(t, row);
+    fireEvent.click(await screen.findByTestId('task.automation.offer.start'));
+    expect(screen.getByTestId('task.automation.offer.prompt')).toHaveValue('');
+    expect(screen.getByTestId('task.automation.offer.submit')).toBeDisabled();
+  });
+
   it('offers no answer to a reader the offer was not made to, nor to a reader who may not write', async () => {
     const { t, row } = await world();
     hub(t, { offer: offer({ offered_to: SOMEONE }), runs: [run(0)] });
@@ -547,6 +583,29 @@ describe('the start of an agent from an offer, and the section kept fresh', () =
     expect(starts.calls).toHaveLength(1);
   });
 
+  it('keeps the doubt about a start whose answer was lost when the task cannot be read again either', async () => {
+    const { t, row } = await world();
+    hub(t, { offer: offer(), runs: [run(0)] });
+    // the connection goes with the answer of the start: the read of the task after it fails as well
+    starts.fail = new HubError('unavailable', 0);
+    let before = 0;
+    starts.then = () => {
+      before = t.client.of(`GET /v1/tasks/${TASK}/offers`).length;
+      t.client.on(`GET /v1/tasks/${TASK}`, () => {
+        throw new HubError('unavailable', 0);
+      });
+    };
+    mount(t, row);
+    fireEvent.click(await screen.findByTestId('task.automation.offer.start'));
+    fireEvent.click(screen.getByTestId('task.automation.offer.submit'));
+    const doubt = await screen.findByTestId('task.automation.offer.refused');
+    expect(doubt).toHaveAttribute('data-reason', 'doubt');
+    // the section is read again all the same, and nothing is sent a second time
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/offers`).length).toBeGreaterThan(before));
+    expect(screen.getByTestId('task.automation.offer.refused')).toHaveAttribute('data-reason', 'doubt');
+    expect(starts.sent).toHaveLength(1);
+  });
+
   it('offers the answer "taken" after a reload where an agent was started after the offer, and not for an earlier one', async () => {
     const { t, row } = await world({ actions: [], main_session_id: MAIN });
     const state = { offer: offer({ offered_to: t.me.id }) as Record<string, unknown> | null, runs: [run(0)] };
@@ -670,7 +729,9 @@ describe('the start of an agent from an offer, and the section kept fresh', () =
     fireEvent.click(taken);
     fireEvent.click(taken);
     await act(async () => answer.resolve());
-    expect(t.client.of(`POST /v1/tasks/${TASK}/offers/${OFFER}/answer`)).toHaveLength(1);
+    const sent = t.client.of(`POST /v1/tasks/${TASK}/offers/${OFFER}/answer`);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.body).toMatchObject({ answer: 'taken' });
   });
 
   it('keeps what it shows of a task whose next read fails, and shows no answer of the task before', async () => {
@@ -818,15 +879,6 @@ describe('the full list of the runs on a task', () => {
     );
   }
 
-  /** Moves the list's window to its end, where "Load more" stands. */
-  function toEnd() {
-    for (let step = 0; step < 30 && screen.queryByTestId(/load-more$/) === null; step += 1) {
-      const older = screen.queryByTestId(/\.older$/);
-      if (older === null) return;
-      fireEvent.click(older);
-    }
-  }
-
   it('reads the pages by the cursor, names each rule, and says a failed further page above the list', async () => {
     const { t } = await world();
     let failSecond = true;
@@ -842,8 +894,8 @@ describe('the full list of the runs on a task', () => {
     );
     const first = await screen.findAllByTestId('task.rule-runs.item');
     expect(within(first[0]!).getByTestId('task.automation.run.rule')).toHaveTextContent('Rule "Offer an agent"');
-    toEnd();
-    fireEvent.click(screen.getByTestId(/load-more$/));
+    toEnd('task.rule-runs.page.rows');
+    readOn('task.rule-runs.page.rows');
     const failed = await screen.findByTestId('task.rule-runs.page.more-failed');
     expect(failed).toHaveTextContent('The runs could not be read');
     expect(screen.getAllByTestId('task.rule-runs.item').length).toBeGreaterThan(0);
@@ -852,6 +904,30 @@ describe('the full list of the runs on a task', () => {
     await waitFor(() => expect(screen.queryByTestId('task.rule-runs.page.more-failed')).toBeNull());
     const asked = t.client.of(`GET /v1/tasks/${TASK}/rule-runs`).map((call) => call.target.split('?')[1]);
     expect(asked).toEqual(['limit=200', `limit=200&before=${runId(199)}`, `limit=200&before=${runId(199)}`]);
+  });
+
+  it('says above the list that the names of the rules could not be read, the runs then without them', async () => {
+    const { t } = await world();
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    hub(t, { offer: null, runs: [run(1)] });
+    mountPage(t);
+    expect(await screen.findByTestId('task.rule-runs.page.names-failed')).toHaveTextContent(
+      /The names of the rules could not be read: .+\. Rules are shown without their names\./,
+    );
+    expect(screen.getByTestId('task.automation.run.rule')).toHaveTextContent('Rule "Rule without a name"');
+    expect(screen.queryByTestId('task.rule-runs.page.more-failed')).toBeNull();
+  });
+
+  it('names no rule to a reader outside the organization, and reads no names', async () => {
+    const { t } = await world();
+    hub(t, { offer: null, runs: [run(0)] });
+    t.store.update('me', (me) => ({ ...me, userId: '0190f000-0000-7000-8000-00000000beef' }));
+    mountPage(t);
+    expect(await screen.findByTestId('task.automation.run.rule')).toHaveTextContent('Rule "Rule without a name"');
+    const names = t.client.of(`GET /v1/scopes/${t.org}/events`).filter((call) => call.target.includes('rule.profile'));
+    expect(names).toEqual([]);
   });
 
   it('says a failed first read instead of the list, and reads again on request', async () => {

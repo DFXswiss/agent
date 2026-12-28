@@ -9,7 +9,9 @@
 // A tile is a switch: pressed, the tasks of that state stand below the tiles in the same card (the hub's filter
 // `work_state`, `withWorkState`, so the rows are the tasks the hub counts for it), newest activity first, as the card
 // table of the task list; "Finished today" lists exactly the tasks `done_today` counts (the hub's filter `done_today`
-// in the zone the counters were read in, `withDoneToday`). A second click on the tile or "Clear" hides them.
+// in the zone the counters were read in, `withDoneToday`). A second click on the tile or "Clear" hides them. The card
+// reads and has the first ten of them of the whole organization (`GET /v1/orgs/{org}/tasks`); "Show all {n}" with the
+// hub's number leads to the whole list with the tile's filter.
 import '../../../core/i18n/lazy/home';
 import { useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -20,11 +22,13 @@ import { readableWorkgroups } from '../../../core/tasks/overview';
 import { WORK_STATES, type WorkState, withDoneToday, withWorkState } from '../../../core/tasks/workStates';
 import { RingMark } from '../../calm/ring';
 import { useI18n } from '../../i18n';
+import { OVERVIEW_LIMIT } from '../../calm/Overview';
 import { CountingNote, useTaskCounts } from '../tasks/TaskCounters';
 import { TaskTable } from '../tasks/TaskTable';
 import { WORK_RING } from '../tasks/WorkStateLabel';
 import { CARD_BUTTON } from './HomeCards';
 import { useAcross } from './Overview';
+import '../../../core/i18n/lazy/calm';
 import '../../../core/i18n/lazy/tasks';
 
 /** "Members" and "Clear": the prototype's `btn btn-ghost btn-sm`, the outlined small button of a card's head. */
@@ -38,6 +42,10 @@ const tileLabel = (t: (key: string) => string, state: WorkState): string =>
  *  the counters were read in - none (`countsTarget` names no `tz`), so the hub's UTC day, as `done_today` counts it. */
 const tileFilter = (state: WorkState): string | null =>
   state === 'done' ? withDoneToday(null, null) : withWorkState(null, state);
+
+/** The list page of the tasks with the filter of a tile (`OverviewScreen`). */
+const tileList = (org: string, state: WorkState): string =>
+  `/o/${encodeURIComponent(org)}/tasks/all?${state === 'done' ? 'done_today=1' : `work_state=${state}`}`;
 
 export interface OrgCardProps {
   readonly org: string;
@@ -155,9 +163,21 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
               taskKeys={false}
               layout="list"
               card={false}
+              short
+              whole
               empty={<p className="px-4 pb-4 text-sm text-gray-600">{t('home.org.empty')}</p>}
             />
           </div>
+          {(count(shown) ?? 0) > OVERVIEW_LIMIT && (
+            <Link
+              className="inline-flex min-h-11 items-center self-start px-4 text-sm font-medium text-blue-800 underline"
+              to={tileList(org, shown)}
+              data-testid="home.org-card.show-all"
+              data-total={count(shown)}
+            >
+              {t('calm.overview.show-all', { count: shownNumber(count(shown)) })}
+            </Link>
+          )}
         </div>
       )}
     </section>

@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner still reads the operator's token files, starts a session on one an older hub orders and reports them with operator_quota, which the hub accepts and drops"}

@@ -49,6 +49,9 @@ TREES_QUERY = {"recursive": "git"}
 LISTING_ENTRIES = 100_000
 """GitHub's bound of the entries of a recursive tree listing, beyond which it cuts the listing (`truncated`): a longer
 one is not made here, so the caller meets GitHub's answer."""
+LISTING_PATHS = 32 * 1024 * 1024
+"""The most characters all paths of a listing made here have together: a few small trees, nested deep enough, name more
+than the memory holds."""
 REFS_LIMIT = 4 * 1024 * 1024
 """The most bytes of a listing of refs that are read."""
 _HEX = re.compile(r"^[0-9a-f]{4,64}$")
@@ -81,7 +84,7 @@ async def refs(github: GitHubClient, repo: str, prefixes: Sequence[str]) -> dict
 
         try:
             with note_kept():
-                await github.upload_pack(repo, gitwire.refs_request(prefixes, fmt), write)
+                await github.upload_pack(repo, gitwire.refs_request(prefixes, fmt), write, quick=True)
             return gitwire.parse_refs(bytes(raw))
         except (gitwire.FetchRefused, gitwire.WireInvalid):
             continue
@@ -116,7 +119,7 @@ async def resolve(github: GitHubClient, repo: str, ref: str) -> str | None:
     """The commit `ref` names - `HEAD`, a branch, a tag, or the full SHA of a commit GitHub serves - or None when only
     GitHub can say: a short SHA, a name of a branch and of a tag, a name that is neither, no answer."""
     if gitobj.OID_RE.fullmatch(ref):
-        return ref if await _is_commit(github, repo, ref) else None
+        return ref if await _commit(github, repo, ref) is not None else None
     if _HEX.fullmatch(ref):
         return None
     names = [ref] if ref == "HEAD" else [f"{HEADS}{ref}", f"refs/tags/{ref}", f"refs/{ref}", ref]
@@ -128,18 +131,29 @@ async def resolve(github: GitHubClient, repo: str, ref: str) -> str | None:
     if len(found) != 1:
         return None
     sha = found[0].peeled or found[0].sha
-    if f"{HEADS}{ref}" in listed or await _is_commit(github, repo, sha):  # a tag may name another object than a commit
+    if (
+        f"{HEADS}{ref}" in listed or await _commit(github, repo, sha) is not None
+    ):  # a tag may name another object than a commit
         github.saw_commit(repo, sha)
         return sha
     return None
 
 
-async def _is_commit(github: GitHubClient, repo: str, sha: str) -> bool:
-    """Whether GitHub serves the object `sha` of `repo` and it is a commit."""
+async def _commit(github: GitHubClient, repo: str, sha: str) -> quota.Commit | None:
+    """The commit `sha` of `repo`; None when GitHub does not serve that object or it is no commit."""
     known = github.cache.graph(repo)
     if sha not in known:
         await _learn(github, repo, known, [sha], depth=1)
-    return sha in known
+    return known.get(sha)
+
+
+async def root(github: GitHubClient, repo: str, ref: str) -> str:
+    """The tree of the commit `ref` names (`resolve`); `Unavailable` when only GitHub can say."""
+    sha = await resolve(github, repo, ref)
+    commit = None if sha is None else await _commit(github, repo, sha)
+    if commit is None:
+        raise Unavailable
+    return commit.tree
 
 
 # -- the commit graph ------------------------------------------------------------------------------------------------
@@ -201,9 +215,11 @@ async def _asked[T](
     `heads` names the commits whose histories tell it, by the repository that serves them - `repo`, or one of its fork
     network. `Unavailable` when GitHub does not give it."""
     known = github.cache.graph(repo)
+    # each question gets a copy: another operation adds commits to the shared graph while the worker thread reads it,
+    # and one that comes between its walk and its look for what is missing would hide that the walk was cut there
     for depth in DEPTHS:
         try:
-            return await bulkio.run(question, known)
+            return await bulkio.run(question, dict(known))
         except _Open:
             if not all(
                 [
@@ -213,7 +229,7 @@ async def _asked[T](
             ):
                 break
     try:
-        return await bulkio.run(question, known)
+        return await bulkio.run(question, dict(known))
     except _Open:
         raise Unavailable from None
 
@@ -324,8 +340,9 @@ def listing_path(repo: str, commit: str) -> str:
 
 def _walk(trees: Mapping[str, bytes], root: str, fmt: str) -> list[dict[str, str]]:
     """The entries of a recursive listing of the tree `root`, every tree before its entries; `KeyError` for a tree that
-    did not come, `ValueError` for one of another form or a listing beyond `LISTING_ENTRIES`."""
+    did not come, `ValueError` for one of another form or a listing beyond `LISTING_ENTRIES` or `LISTING_PATHS`."""
     found: list[dict[str, str]] = []
+    length = 0
     todo = [("", iter(gitobj.tree_entries(trees[root], fmt)))]
     while todo:
         prefix, entries = todo[-1]
@@ -336,7 +353,8 @@ def _walk(trees: Mapping[str, bytes], root: str, fmt: str) -> list[dict[str, str
         mode, name, sha = entry
         listed = gitobj.LISTED_TREE_MODE if mode == gitobj.TREE_MODE else mode
         found.append({"path": prefix + name, "mode": listed, "type": gitobj.listed_type(mode), "sha": sha})
-        if len(found) > LISTING_ENTRIES:
+        length += len(prefix) + len(name)
+        if len(found) > LISTING_ENTRIES or length > LISTING_PATHS:
             raise ValueError("too many entries")
         if mode == gitobj.TREE_MODE:
             todo.append((f"{prefix}{name}/", iter(gitobj.tree_entries(trees[sha], fmt))))
@@ -365,17 +383,21 @@ def _holds(github: GitHubClient, repo: str, commit: str) -> bool:
     return any(github.holds(listing_path(repo, commit), query) for query in (TREES_QUERY, LISTING_QUERY))
 
 
-def _listed(pack: bytes, fmt: str, wanted: Iterable[str]) -> tuple[Graph, dict[str, bytes]]:
-    """The commits of a pack and the listing of each commit of `wanted` whose trees came with it (`listing_body`)."""
+def _unpacked(pack: bytes, fmt: str) -> tuple[Graph, dict[str, bytes]]:
+    """The commits and the contents of the trees of a pack, by ID."""
     commits: Graph = {}
     trees = {gitobj.EMPTY_TREES[fmt]: b""}
     for sha, kind, content in gitwire.entries(memoryview(pack), fmt, limit=objects.CONTENT_LIMIT):
         _take(commits, trees, sha, kind, content)
-    found: dict[str, bytes] = {}
-    for sha in wanted:
-        with suppress(KeyError, ValueError):
-            found[sha] = listing_body(sha, _walk(trees, commits[sha].tree, fmt))
-    return commits, found
+    return commits, trees
+
+
+def _listed(commits: Graph, trees: Mapping[str, bytes], sha: str) -> bytes | None:
+    """The listing of the commit `sha` as it is kept (`listing_body`); None when its trees did not all come."""
+    try:
+        return listing_body(sha, _walk(trees, commits[sha].tree, gitobj.object_format(sha)))
+    except (KeyError, ValueError):
+        return None
 
 
 def _take(commits: Graph, trees: dict[str, bytes], sha: str, kind: str, content: bytes) -> None:
@@ -416,9 +438,11 @@ async def listings(github: GitHubClient, repo: str, commits: Iterable[str], *, s
     if raw is None:
         return
     try:
-        graph, found = await bulkio.run(_listed, raw, gitobj.object_format(missing[0]), missing)
+        graph, trees = await bulkio.run(_unpacked, raw, gitobj.object_format(missing[0]))
     except gitwire.WireInvalid:
         return
     learned(github, repo, graph)
-    for sha, body in found.items():
-        await keep_listing(github, repo, sha, body)
+    for sha in missing:  # one after the other: the listings of a long line of commits are large, their trees are shared
+        body = await bulkio.run(_listed, graph, trees, sha)
+        if body is not None:
+            await keep_listing(github, repo, sha, body)

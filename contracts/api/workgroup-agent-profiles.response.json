@@ -65,6 +65,12 @@
           "merge"
         ]
       }
+    },
+    "total": {
+      "description": "only with `limit`: every profile usable in the workgroup, also those the answer leaves out",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10001
     }
   },
   "required": [

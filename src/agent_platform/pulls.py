@@ -52,7 +52,7 @@ the fields): the tool prints them as the hub serves them (contracts/changes/PR-L
   decides no state. `--fresh` reads nothing more: the hub has no read on request, its answer is the current row with
   its read time and the note `fresh` (`pullstate.FRESH_NOTE`). `--no-status` skips the read. A link the hub knows as
   merged or closed (`outcome`) is not read: its `merge_state` is that outcome and its `pull` null.
-- `pr fix-conflicts` sends the fixed platform instruction (`instruction`, version `INSTRUCTION_VERSION`, v2 of
+- `pr fix-conflicts` sends the fixed platform instruction (`instruction`, version `INSTRUCTION_VERSION`, v3 of
   ADR-1088 section 9 from `agent_runner.github.fix_instruction` without its reason line; the same text as
   `web/src/core/pulls/instruction.ts`) as an ordinary prompt to the linked task (`tasks.task_prompt`), so the
   task's own session resolves the conflicts with a merge commit. It needs a conflict in the hub's row
@@ -97,7 +97,7 @@ from agent_runner.github import fix_instruction
 
 INSTRUCTION_VERSION = fix_instruction.INSTRUCTION_VERSION
 INSTRUCTION = fix_instruction.INSTRUCTION
-"""The platform instruction v2 (ADR-1088 section 9) as a person sends it, without the reason line that only the hub's
+"""The platform instruction v3 (ADR-1088 section 9) as a person sends it, without the reason line that only the hub's
 order carries; held by `agent_runner.github.fix_instruction` and imported here, so the tool, the hub and the web send
 one text."""
 PAGE = 200
@@ -168,6 +168,17 @@ AUTO_MERGE_CLASS_REASONS = (
 )
 """`auto_merge_class_reason` of contracts/api/objects.json (ADR-1276 and its correction of 2026-12-16): why a head is in
 no class, also why the class its pull request declares does not hold."""
+_ASKED = "a person with a merge grant asks for the merge (pr merge), or an admin sets a merge order (wg merge-orders)"
+AUTO_MERGE_PERSON = {
+    "not_admin": f"the hub could not confirm that a task of an admin created it: {_ASKED}",
+    "not_eligible": _ASKED,
+    "fork": "it comes from a fork: a person merges it",
+    "release_base": "the hub merges no release by itself: a person merges it",
+    "base_not_allowed": "the hub merges nothing into this base by itself: a person merges it",
+    "protected_path": "it changes a protected path, or the hub could not rule that out: a person merges it",
+}
+"""Who can merge a head that waits for a reason no session can end (`auto_merge_line`): the conditions that keep the hub
+from merging and no person."""
 READ_DETAIL_KEYS = frozenset(
     {"source", "code", "status", "message", "at", "remaining", "reset_at", "reconcile_seconds"}
 )
@@ -370,7 +381,8 @@ def auto_merge_line(value: dict[str, Any] | None) -> str | None:
     the setting and whether the hub has it in effect; a reason without facts with the hub's detail (`read_detail_text`,
     ADR-1316 P5), for example `Auto-merge: waiting - read_throttled until 2026-12-15 19:13 UTC, GitHub: rate_limited,
     HTTP 403, "API rate limit exceeded for installation ID 1."`; `not_eligible` with why the head is in no class
-    (`not_eligible: <class_reason>`, ADR-1276); null without an `auto_merge` (an older hub)."""
+    (`not_eligible: <class_reason>`, ADR-1276); a head that waits for a reason only a person ends with who can merge it
+    (`AUTO_MERGE_PERSON`); null without an `auto_merge` (an older hub)."""
     if value is None:
         return None
     if value["state"] is None:
@@ -387,6 +399,8 @@ def auto_merge_line(value: dict[str, Any] | None) -> str | None:
         text += f" {detail}"
     if value["refusals"]:
         text += f" (refusals: {value['refusals']})"
+    if value["state"] == "waiting" and value["reason"] in AUTO_MERGE_PERSON:
+        text += f" ({AUTO_MERGE_PERSON[value['reason']]})"
     return text
 
 

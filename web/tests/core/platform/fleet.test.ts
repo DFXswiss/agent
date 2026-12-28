@@ -179,6 +179,8 @@ describe('parseFleet', () => {
       active_sessions: null,
       test_vms: null,
       active_test_vms: null,
+      // ADR-3035: and no devices per state, which an older hub does not send
+      states: null,
     });
     // malformed values read as not known, the device stays
     for (const active of [null, {}, { sessions: -1, vms: 0 }, { sessions: 1, vms: 1.5 }, 'x']) {
@@ -213,6 +215,30 @@ describe('parseFleet', () => {
       const device = judged(bad);
       expect(device.device_id, JSON.stringify(bad)).toBe(DEVICE);
       expect(device.start_failures, JSON.stringify(bad)).toBeNull();
+    }
+  });
+
+  it('reads the features by which a device differs (rule E-78) and drops none, an empty or a malformed value', () => {
+    const judged = (feature_difference: unknown) =>
+      parseFleet({ ...body(), devices: [deviceJson({ feature_difference })] }).devices[0]!;
+    for (const difference of [
+      { extra: ['ci.checks'], missing: [] },
+      { extra: [], missing: ['vnc'] },
+    ]) {
+      expect(judged(difference).feature_difference).toEqual(difference);
+    }
+    for (const bad of [
+      undefined,
+      null,
+      { extra: [], missing: [] },
+      { extra: ['ci.checks'] },
+      { extra: 'ci.checks', missing: [] },
+      { extra: [''], missing: [] },
+      { extra: [1], missing: [] },
+    ]) {
+      const device = judged(bad);
+      expect(device.device_id, JSON.stringify(bad)).toBe(DEVICE);
+      expect(device.feature_difference, JSON.stringify(bad)).toBeNull();
     }
   });
 
@@ -287,6 +313,8 @@ describe('parseFleet', () => {
       active_sessions: 2,
       test_vms: { ci: 0, test_run: 0 },
       active_test_vms: { ci: 0, test_run: 0 },
+      // ADR-3035: the fixture predates the devices per state, which a hub without them leaves out
+      states: null,
     });
     // the agent VM with its two sessions is the device's active work; the pool, stopped, set aside and stale work VM
     // are inventory only

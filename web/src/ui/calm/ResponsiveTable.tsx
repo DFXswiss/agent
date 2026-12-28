@@ -58,6 +58,9 @@ export interface Column<T> {
   /** From `md` the column takes the width the others leave and no more (`w-full max-w-0`), so a one-line cell is cut
    *  with an ellipsis instead of widening the table (the task list's titles). */
   readonly fill?: boolean;
+  /** The (i) of the column beside its header (`Info`, C15): one sentence of what the column shows; from `md`, where
+   *  the table has its head row. */
+  readonly info?: ReactNode;
 }
 
 export interface TableSort {
@@ -159,9 +162,6 @@ const INNER = {
   /** A capped table's frame: rounded like the card, so the rows scrolling under it stay inside the corners. */
   frame: 'md:rounded-[11px]',
 } as const;
-/** A header of the card table on a phone: only the sort buttons stay, in one line above the rows. */
-const KIND_HEAD_PHONE = 'max-md:p-0 max-md:border-0';
-
 /** A cell of the footer row: below `md` a filled one is a line of its card (as a cell of priority 1) and an empty one is
  *  no line (as a cell of priority 2); from its breakpoint each stays in its column, a column of priority 3 from `lg`. */
 const footCell = (priority: Priority, filled: boolean): string =>
@@ -189,6 +189,18 @@ export function SortArrow({ direction }: { readonly direction: 'asc' | 'desc' | 
         d={direction === null ? 'M5 6l3-3 3 3M5 10l3 3 3-3' : direction === 'desc' ? 'M4 6l4 4 4-4' : 'M4 10l4-4 4 4'}
       />
     </svg>
+  );
+}
+
+/** The header of a column with its explanation (`Column.info`, an `Info` symbol) beside it; a column without one
+ *  shows its header alone. */
+function HeadInfo({ info, children }: { readonly info: ReactNode; readonly children: ReactNode }) {
+  if (info === undefined || info === null) return <>{children}</>;
+  return (
+    <span className="inline-flex items-center gap-1">
+      {children}
+      {info}
+    </span>
   );
 }
 
@@ -231,17 +243,16 @@ function Footer<T>(props: {
   );
 }
 
-/** The classes of a header cell; `phoneHead`: the card table's head stays on a phone with its sort buttons only. */
-function headClass<T>(column: Column<T>, kit: boolean, phoneHead: boolean, button: boolean, capped: boolean): string {
+/** The classes of a header cell. */
+function headClass<T>(column: Column<T>, kit: boolean, capped: boolean): string {
   const align = column.align === 'end' || column.kind === 'num' ? 'text-right' : 'text-left';
   const menu = column.kind === 'menu' ? ' md:w-[1%]' : '';
   const extra = kit && column.kind === 'extra' ? ' max-[1180px]:hidden' : '';
-  const phone = phoneHead ? (button ? ` ${KIND_HEAD_PHONE}` : ' max-md:hidden') : '';
   // the head of a capped table stays at the top of its frame, on the card's surface
   const sticky = capped ? ' md:sticky md:top-0 md:z-[2] md:bg-white' : '';
   return `border-b border-gray-200 px-4 py-2 text-xs font-medium text-gray-600 ${align}${menu}${extra} ${
     HEAD[column.priority ?? 1]
-  }${phone}${sticky}`;
+  }${sticky}`;
 }
 
 /** The classes of a body cell: the card table's by kind, else the stacked card's by priority. `rounded`: the last row's
@@ -273,6 +284,8 @@ function cellClass<T>(column: Column<T>, kit: boolean, menu: boolean, rounded: b
 
 interface BodyRowProps<T> {
   readonly row: T;
+  /** The key of the row, as `WindowedList` marks its rows (`data-key`). */
+  readonly id: string;
   readonly columns: readonly Column<T>[];
   readonly rowAttributes: ((row: T) => RowAttributes) | undefined;
   readonly kit: boolean;
@@ -299,7 +312,7 @@ function sameRowProps<T>(before: BodyRowProps<T>, after: BodyRowProps<T>): boole
  *  with `same`, a row the caller built anew with the same content (a further hub page read) does not render again
  *  either. */
 const BodyRow = memo(function BodyRow<T>(props: BodyRowProps<T>) {
-  const { row, columns, kit, menu, rounded, testId } = props;
+  const { row, id, columns, kit, menu, rounded, testId } = props;
   const { className = '', ...data } = props.rowAttributes?.(row) ?? {};
   return (
     <tr
@@ -312,6 +325,7 @@ const BodyRow = memo(function BodyRow<T>(props: BodyRowProps<T>) {
           : `flex min-w-0 flex-col rounded-lg border border-gray-200 bg-white px-4 py-2 md:table-row md:rounded-none md:border-0 md:p-0 ${className}`
       }
       data-calm-item=""
+      data-key={id}
       data-testid={`${testId}.row`}
       {...data}
     >
@@ -370,28 +384,30 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
                 role="columnheader"
                 scope="col"
                 {...(sorted !== null && { 'aria-sort': ARIA_SORT[sorted] })}
-                className={headClass(column, kit, false, button, capped)}
+                className={headClass(column, kit, capped)}
                 data-column={column.id}
               >
-                {button ? (
-                  <button
-                    type="button"
-                    className={`-my-2 inline-flex min-h-11 min-w-11 items-center gap-1 whitespace-nowrap rounded font-medium hover:text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700${
-                      sorted === null ? '' : ' text-gray-900'
-                    }`}
-                    aria-label={t('calm.table.sort', { column: column.header })}
-                    onClick={() => onSort(column.id)}
-                    data-testid={`${testId}.sort`}
-                    data-column={column.id}
-                  >
-                    {column.header}
-                    <SortArrow direction={sorted} />
-                  </button>
-                ) : column.kind === 'menu' ? (
-                  <span className="sr-only">{column.header}</span>
-                ) : (
-                  column.header
-                )}
+                <HeadInfo info={column.info}>
+                  {button ? (
+                    <button
+                      type="button"
+                      className={`-my-2 inline-flex min-h-11 min-w-11 items-center gap-1 whitespace-nowrap rounded font-medium hover:text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700${
+                        sorted === null ? '' : ' text-gray-900'
+                      }`}
+                      aria-label={t('calm.table.sort', { column: column.header })}
+                      onClick={() => onSort(column.id)}
+                      data-testid={`${testId}.sort`}
+                      data-column={column.id}
+                    >
+                      {column.header}
+                      <SortArrow direction={sorted} />
+                    </button>
+                  ) : column.kind === 'menu' ? (
+                    <span className="sr-only">{column.header}</span>
+                  ) : (
+                    column.header
+                  )}
+                </HeadInfo>
               </th>
             );
           })}
@@ -413,6 +429,7 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
         {shown.map((row) => (
           <BodyRow
             key={getKey(row)}
+            id={getKey(row)}
             row={row}
             columns={columns}
             rowAttributes={props.rowAttributes}

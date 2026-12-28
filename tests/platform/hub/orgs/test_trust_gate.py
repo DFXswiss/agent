@@ -9,10 +9,11 @@ import pytest
 
 from agent_hub.errors import HubError
 from tests.platform.hub.orgs.support import PlatformLog, World, insert_platform_entries
+from tests.platform.hub.seeding import storing
 
 
 def _features(world: World, device: str, features: str) -> None:
-    with world.hub.pool.connection() as connection, connection.transaction():
+    with storing(world.hub.pool) as connection:
         connection.execute("UPDATE hub.device SET features = %s::text[] WHERE id = %s", (features, device))
 
 

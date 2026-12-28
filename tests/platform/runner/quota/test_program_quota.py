@@ -21,7 +21,7 @@ import pytest
 
 from agent_runner.central import role
 from agent_runner.config import PROGRAM_USAGE_URL, PROGRAM_VERSION
-from agent_runner.credentials import cache
+from agent_runner.credentials import cache, subscriptions
 from agent_runner.login.program_login import KIND
 from agent_runner.quota import program_quota
 from agent_runner.quota.parsers import UsageInvalid, program_windows
@@ -183,6 +183,7 @@ def test_a_device_that_is_no_central_executor_never_opens_the_login(
         add(env, login())
         assert await cache.fetch(env.context, ALICE, KIND) is not None  # cached here, ready to be opened
         monkeypatch.setattr(cache, "opened", opened)
+        monkeypatch.setattr(subscriptions, "opened", opened)
         monkeypatch.setattr(cache, "fetch", fetch)
         found = program_quota.ProgramQuotaPoller(
             context=env.context, client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(endpoint.handler))
@@ -192,7 +193,7 @@ def test_a_device_that_is_no_central_executor_never_opens_the_login(
             await found.tick(desired(ALICE), at)
         assert endpoint.seen == []
         assert touched == []
-        assert found.owners == {}
+        assert found.records == {}
         assert await quota_items(env) == []
         await assert_no_secret(env)
 
@@ -220,6 +221,7 @@ def test_the_daemon_tick_reads_nothing_on_a_device_that_is_no_central_executor(
         assert await cache.fetch(env.context, ALICE, KIND) is not None  # cached here, ready to be opened
         assert not role.acting(env.context, desired(ALICE))  # no central certificate names this device
         monkeypatch.setattr(cache, "opened", opened)
+        monkeypatch.setattr(subscriptions, "opened", opened)
         monkeypatch.setattr(cache, "fetch", fetch)
         endpoint.answers.extend(httpx.Response(200, json=USAGE) for _ in range(3))
         daemon = program_quota.poller(env.context)  # the task's poller, as `quota.tasks.tick` takes it
@@ -230,7 +232,7 @@ def test_the_daemon_tick_reads_nothing_on_a_device_that_is_no_central_executor(
             await program_quota.poller(env.context).tick(desired(ALICE), at)
         assert endpoint.seen == []
         assert touched == []
-        assert daemon.owners == {}
+        assert daemon.records == {}
         assert daemon.fetched == {}
         assert await quota_items(env) == []
         await assert_no_secret(env)
@@ -248,6 +250,8 @@ def test_without_a_hub_that_takes_the_family_nothing_is_read(store_dsn: str) -> 
         assert await quota_items(env) == []
         assert not program_quota.accepted({"subscriptions": {"api": True}})
         assert program_quota.accepted({"subscriptions": {"api": 8}})
+        assert not program_quota.by_id({"subscriptions": {"api": 9}})
+        assert program_quota.by_id({"subscriptions": {"api": 10}})
 
     run(store_dsn, body)
 

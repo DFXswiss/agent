@@ -67,11 +67,12 @@ A worker thread is such a resource.
 Until #2267 every pass of a job ran on the default executor of the served hub's loop (`agent_hub.http.timing.TimedExecutor`, its general lane), whose threads also run the requests' work.
 The loops of one interval began together, and while 35 passes of 5 ms or more began within 150 ms of each other a request of 13 ms in the database waited 155.6 ms for a thread (inventory [F-PR2196](../hub-call-inventory/F-PR2196.md)).
 Since #2267 the job runner (`agent_hub.jobs.runner.JobRunner`) runs every pass on a pool of threads of its own, `agent-hub-job`, never on the requests' executor; the pass runs in a copy of the context that names the job, so its statements are still attributed to it.
-The first pass of each loop waits an offset of its own below the smaller of the interval and 5 s (`spread_offsets`), placed for all jobs together, each farthest from the passes of the jobs placed before it.
+The first pass of each loop waits an offset of its own below the smaller of the interval and the start window (`spread_offsets`), placed for all jobs together, each farthest from the passes of the jobs placed before it.
+The window is 5 s and grows by one place of 76.9 ms for each job without a delay beyond 65 (`start_window`, since #3295); a delayed job that begins inside it takes a place there too.
+No job starts later than its own interval after its delay, however wide the window is, so an interval holds only the places of 76.9 ms that fit into it: for example, at most 65 jobs without a delay that run every 5 s or more often keep them.
 With the 89 jobs of #2267 no two first passes begin within 78 ms of each other and never more than two within 150 ms, and the jobs of one interval stay 89 ms apart or more in phase; after the first pass the cadence is the one before.
 Since #2720 the offsets are places 76.9 ms apart (`OFFSET_STEP_SECONDS`), and each job takes the free place farthest from the others, because halving the widest gap put three first passes within 150 ms from the 90th job on.
 With 102 jobs no two first passes, and no two passes of one interval in phase, begin within 76 ms of each other and never more than two first passes within 150 ms.
-The window of 5 s has 65 places, of which 61 are used: four more jobs without a delay take the free ones (57, 59, 61 and 63), a fifth goes to the end of the window, 75.7 ms after the last place, and keeps the rule as well, the sixth breaks it, and the test `test_no_two_jobs_start_together` then fails.
 `JobRunner.stop` and `JobRunner.prepare` end the runner's threads; the stop waits for a running pass up to its grace period as before, and a pass still running after it ends on its own thread: while any pass runs, also one of a direct `run_once`, the threads are never joined on the event loop.
 Only the jobs' passes move; everything else a job or the process hands over with `asyncio.to_thread` stays on the requests' executor, and the device lane is unchanged.
 The jobs still share the general pool of connections with the requests (`agent_hub.db.pool.GENERAL_POOL_MAX`, 10).
@@ -253,7 +254,6 @@ Settings of the hub without a text of the specification:
 Tests that hold a hub route, or the work behind it, to a bound that does not fit the rule; the Python tests are marked `timing` except `tests/platform/hub/stream/test_latency.py`, and the end-to-end specs of `e2e/platform/perf` are Playwright specs:
 
 - `tests/platform/hub/tasks/test_query_cost.py`: a request of the worst task-query trees within 5 s (`BUDGET`).
-- `tests/platform/hub/contexts/test_pr_links_timing.py`: `GET /v1/workgroups/{wg}/pr-links` within 100 ms at the 95th percentile (`BUDGET_MS`), not for every request.
 - `tests/platform/hub/contexts/test_pr_who_timing.py` and `tests/platform/hub/contexts/test_pr_who.py`: `GET /v1/me/pr-involvement` within 100 ms at the 95th percentile and at the median (`BOUND_S`), not for every request.
 - `tests/platform/hub/mainagents/test_volume.py`: `GET /v1/orgs/{org}/people/agents` and `GET /v1/orgs/{org}/main-agents` within 5 s (`PAGE_SECONDS`).
 - `tests/platform/hub/starts/test_volume.py`: `GET /v1/orgs/{org}/session-starts` within 5 s (`SECONDS`).

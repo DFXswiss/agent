@@ -74,8 +74,9 @@ nothing is widened; where the placement took a subscription the list left out, t
    - #: c
      - Difference between the list and the placement before: The operator's pool, owner role and grant: the device feed sent every record with the pool flag to every platform device, without the role or the grant; the runner checked the role and the grant by the verified platform log **or** the device's environment list (`AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS`, ADR-052);
        the list counts the pool only for an organization the log grants and an owner with the role.
-     - Decision: The hub applies role and grant (log only, the hub knows no device's environment list); an organization granted only by a device's environment list no longer gets the shared subscriptions of the pool - its token files stay as they are.
-       Granting it in the platform log (ADR-079) gives it both, listed and placed.
+     - Decision: The hub applies role and grant (log only, the hub knows no device's environment list); an organization granted only by a device's environment list no longer gets the shared subscriptions of the pool.
+       Granting it in the platform log (ADR-079) gives it the pool, listed and placed.
+       Until 2026-12-27 such an organization kept the device's token files; since then the environment list grants nothing (ADR-538 section 5a).
    - #: d
      - Difference between the list and the placement before: Record kind: the device feed did not check `kind = claude_subscription`; the list did.
      - Decision: Both use the rule, which checks it.
@@ -87,7 +88,7 @@ nothing is widened; where the placement took a subscription the list left out, t
      - Decision: The duplicate check takes the owner's membership as well.
    - #: g
      - Difference between the list and the placement before: Pool on a device of an organization: the device feed sends the pool only to platform devices; the list shows a pool subscription wherever the caller's sessions run.
-     - Decision: Kept: it decides **where** the subscription runs, not whether - the operator's pool, files and shared records alike, is served by platform devices.
+      - Decision: Kept: it decides **where** the subscription runs, not whether - the operator's pool is served by platform devices.
        Nothing is placed that the list does not show.
    - #: h
      - Difference between the list and the placement before: Key eligibility: the device feed needs the device to be eligible for the owner's `CK`; the list does not look at devices.
@@ -106,7 +107,7 @@ nothing is widened; where the placement took a subscription the list left out, t
    - #: l
      - Difference between the list and the placement before: The list's bound: the list named at most 100 subscriptions of other owners, the newest changes first (`MAX_SHARED`, ADR-086 §2), and said `shared_truncated` when it cut more; the release has no bound.
      - Decision: The owner's decision (2026-12-08): "A documented exception (A) would break that rule, so it is not acceptable as the end state" - the list is no longer cut.
-       `shared` names every subscription the caller's sessions may use, `MAX_SHARED` and `shared_truncated` are gone (contract change SUB-SHARED-ALL), the page shows each group as a windowed list (`WindowedList`, list `subscriptions.shared`, ADR-086 §1) and the agent tool lists all of them;
+       `shared` names every subscription the caller's sessions may use, `MAX_SHARED` and `shared_truncated` are gone (contract change SUB-SHARED-ALL), the page shows every one in a windowed list (`WindowedList`, list `subscriptions.all`, until 2026-12-26 one list per group, ADR-086 §1) and the agent tool lists all of them;
        the contracts bound one answer to what fits the signed clients' 8 MiB, and the hub logs a caller above it instead of cutting (Consequences).
        These are subscriptions the owners validly release (the rule of §1), so showing them is what the rule asks.
        Cutting the placement instead could not follow the list: its cut was per person over all of their organizations, the placement's per organization of a session.
@@ -169,8 +170,7 @@ nothing is widened; where the placement took a subscription the list left out, t
 
 - The known limit of ADR-754 is resolved: a subscription whose owner is no longer an active member of the organization
   its use names is neither listed nor placed; a still released one is both.
-- Sessions of an organization that may use the operator's pool only through a device's environment list lose the
-  shared subscriptions of the pool until the organization is granted in the platform log (case c).
+- Sessions of an organization that only a device's environment list named have no pool until the organization is granted in the platform log (case c; since 2026-12-27 the list has no effect at all).
 - The device state grows by the organization IDs per shared row; the hub already knew them (ADR-090 consequences).
 - Contract changes SUB-RELEASE-ORGS (`contracts/changes/SUB-RELEASE-ORGS.md`) and SUB-SHARED-ALL
   (`contracts/changes/SUB-SHARED-ALL.md`).
@@ -181,7 +181,7 @@ nothing is widened; where the placement took a subscription the list left out, t
   the number of owners is not bounded.
   Its contracts' bound is what one answer can carry: 5000 subscriptions of other
   owners (`shared.SHARED_ANSWER`; measured about 0.6 KB a row of the list and 1.1 KB an item of the summary, which also
-  holds 200 own records and 1000 token files, so both stay below the 8 MiB the signed clients accept).
+  holds 200 own records and until 2026-12-27 held up to 1000 token files, so both stay below the 8 MiB the signed clients accept).
   The hub logs a
   caller above it (`subscriptions_shared_over_answer`) and still never cuts; before a caller comes near it, the list
   and the summary must be paged.

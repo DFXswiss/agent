@@ -34,6 +34,7 @@ from .comment_texts import (
     example,
     neutral,
 )
+from .run10_kit import rest_only
 from .test_executors import precheck_request
 from .test_pull_text_lines import GERMAN, PROSE_1184, TEMPLATE
 
@@ -71,6 +72,13 @@ class GitHub:
         self.compare: httpx.Response = httpx.Response(200, json={"files": [CODE_FILE]})
         self.seen: list[str] = []
 
+    def _contents(self, name: str, request: httpx.Request) -> httpx.Response:
+        if name in ("", "docs"):  # no listing: a missing path is asked again (`test_absent`)
+            return httpx.Response(200, json={})
+        asked = f"{name}@{request.url.params.get('ref', '-')}"
+        self.seen.append(asked)
+        return self.files.get(asked, NOT_FOUND)
+
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
         assert request.method == "GET"  # the gate only reads
@@ -78,11 +86,8 @@ class GitHub:
             return httpx.Response(200, json={"id": 101, "login": "octo-user"})
         if path == f"/repos/{REPO}":
             return httpx.Response(200, json={"full_name": REPO, "permissions": {"push": True}})
-        ref = request.url.params.get("ref", "-")
-        prefix = f"/repos/{REPO}/contents/"
-        if path.startswith(prefix):
-            self.seen.append(f"{path[len(prefix) :]}@{ref}")
-            return self.files.get(f"{path[len(prefix) :]}@{ref}", NOT_FOUND)
+        if path.startswith(f"/repos/{REPO}/contents"):
+            return self._contents(path.removeprefix(f"/repos/{REPO}/contents").lstrip("/"), request)
         self.seen.append(path)
         if path == FILES:
             return self.changed
@@ -116,7 +121,7 @@ def tried(ref: str, until: str | None = None, *, listed: bool = False) -> list[s
 def with_github(dsn: str, github: GitHub, body: Callable[[Env], Awaitable[None]]) -> None:
     async def main() -> None:
         async with kit_env(dsn, github_url="https://api.mock") as env:
-            env.context.github_options = GitHubOptions(transport=httpx.MockTransport(github))
+            env.context.github_options = GitHubOptions(transport=rest_only(github))
             env.hub.records[(ALICE, "github")] = make_record(github_body())
             await env.add_ck()
             await body(env)

@@ -31,8 +31,10 @@ from agent_hub.device import rehearsal, routes, state
 from agent_hub.device.rehearsal import DEVICES, prepare
 from agent_hub.device.routes import STATE_SNAPSHOT
 from agent_hub.http import timing
+from agent_hub.operations import rehearsal as registration
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.device.varied_state import Varied
 from tests.platform.hub.orgs.support import Actor
 
 PREPARED = "SELECT statement, generic_plans, custom_plans FROM pg_prepared_statements"
@@ -41,6 +43,13 @@ STATEMENTS = 20
 
 PREPARE_THRESHOLD = 5
 """psycopg's own: a statement is prepared at its sixth use."""
+
+
+@pytest.fixture(autouse=True)
+def state_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The connections of these tests hold the statements of the device state alone: those of a registration, which the
+    warm-up prepares on both lanes, are `tests/platform/hub/operations/test_registration_rehearsal.py`'s."""
+    monkeypatch.setattr(registration, "prepare", lambda _connection: None)
 
 
 @pytest.fixture
@@ -380,6 +389,38 @@ def test_the_connection_prepares_as_before_after_a_read(
         left = planned(connection)
         assert "SELECT 'once'" not in left
         assert any(text.startswith(COUNTING) for text in left) is not fails
+
+
+def test_the_count_of_the_lists_is_prepared_for_every_device(fleet: Fleet, lane: HubPool) -> None:
+    """The preparation reads one device per kind, and every other device finds the count of its lists prepared: with
+    other features, in many organizations or in none, with work or without. The device it reads has a Mac booking that
+    passed, which it leaves to the next request to close."""
+    varied = Varied(fleet.world)
+    varied.grow(4)
+    bare, _ = varied.fleet.platform_device()  # the scene's own fleet knows the head of the platform log
+    fleet.execute("UPDATE hub.device SET features = '{}' WHERE id = %s", bare.id)
+    own = varied.desk.scene.device.id
+    fleet.execute("DELETE FROM hub.device_presence WHERE device_id <> ALL(%s::uuid[])", [varied.runner.id, own])
+    done = prepare(lane, fleet.hub.config, fleet.hub.clock)
+    assert (done.prepared, done.devices, done.error) == (DEVICE_POOL_MAX, 2, None)
+    passed = "SELECT count(*) FROM hub.mac_booking WHERE state = 'active' AND ends_at <= %s"
+    assert fleet.rows(passed, fleet.hub.clock()) == [(1,)]
+    counts = "SELECT statement, parameter_types::text FROM pg_prepared_statements WHERE starts_with(statement, %s)"
+    context: Any = SimpleNamespace(config=fleet.hub.config, clock=fleet.hub.clock)
+    with lane.lane(10) as connections:
+        connection = connections[0]
+        context.pool = Lends(connection)
+        before = connection.execute(counts, (COUNTING,), prepare=False).fetchall()
+        connection.commit()
+        assert len(before) == 2  # one per kind
+        for device in (*varied.devices.values(), bare):
+            kind = "org" if device.id == own else "platform"
+            answer = asyncio.run(routes._coalesced_state(context, UUID(device.id), kind))
+            assert answer["state"] == "active"
+            after = connection.execute(counts, (COUNTING,), prepare=False).fetchall()
+            connection.commit()
+            assert sorted(after) == sorted(before)
+    assert fleet.rows(passed, fleet.hub.clock()) == [(0,)]
 
 
 def aged(pool: HubPool) -> int:

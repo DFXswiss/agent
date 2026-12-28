@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-github-quota.request.json",
+  "title": "GET /v1/platform/github-quota request",
+  "description": "query parameters; `range`: the window that ends with the step holding the hub's clock, default `24h`; `after` and `to`: the `next_after` and the `to` of the page before, so every page has the same window",
+  "type": "object",
+  "properties": {
+    "range": {
+      "type": "string",
+      "enum": [
+        "1h",
+        "5h",
+        "24h",
+        "7d",
+        "30d",
+        "90d"
+      ]
+    },
+    "after": {
+      "type": "string",
+      "pattern": "^((account|installation|app):[0-9]{1,20}|key:[0-9a-f]{32})$"
+    },
+    "to": {
+      "$ref": "../common.json#/$defs/time"
+    }
+  },
+  "additionalProperties": false
+}

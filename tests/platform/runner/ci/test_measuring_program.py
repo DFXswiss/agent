@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import logging
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -15,6 +16,7 @@ from typing import Any
 import pytest
 
 from agent_runner.ci import measuring_program as program
+from agent_runner.ci.measuring import MAX_ROWS
 
 ROOT = Path(__file__).resolve().parents[4]
 LISTS = {
@@ -159,6 +161,52 @@ def test_results_that_were_not_entered_are_lost(tmp_path: Path, monkeypatch: pyt
     monkeypatch.setenv("AGENT_CI_SECONDS", str(program.RESERVE_S + 1.5))
     cut = entering(tmp_path / "cut", "sed -i 's/^c,1/c,2/' results.csv; sleep 30")  # a part of the lines is no result
     assert program.work(order("enter", results=RESULTS), cut) == {"outcome": "lost", "reason": "time_up", "rows": []}
+
+
+SCRIPTS = ("scripts/response_times.py", "scripts/list_entries.py", "tests/platform/hub_call_inventory.py")
+ROUTE = (
+    "| Method | Path | Auth | Kind | State |\n|---|---|---|---|---|\n| GET | `{route}` | none | plain | measured |\n"
+)
+
+
+def test_agents_own_command_reports_the_rows_it_entered_alone(tmp_path: Path) -> None:
+    """A full job beside entries of others (ADR-3245): its rows and no other are lines of the report, which holds no
+    more than the hub takes, and a value of production that stays is none of them, also when it stands in an entry."""
+    root = tmp_path / "repo"
+    given = json.loads((ROOT / ".agent/measuring.json").read_text(encoding="utf-8"))
+    setup = " && ".join(["mkdir -p opt", "touch opt/env", "python3 scripts/response_times.py --new"])
+    enter = given["lists"]["response-times"]["enter"].replace("/opt/measuring/env", "./opt/env")
+    assert "./opt/env" in enter
+    given = {"setup": setup, "lists": {"response-times": given["lists"]["response-times"] | {"enter": enter}}}
+    routes = root / "docs/platform/hub-call-inventory/routes"
+    folder = root / "docs/platform/measurements/response-times"
+    for place in (root / ".agent", root / "scripts", root / "tests/platform", routes, folder):
+        place.mkdir(parents=True)
+    (root / ".agent/measuring.json").write_text(json.dumps(given), encoding="utf-8")
+    for name in SCRIPTS:
+        shutil.copy(ROOT / name, root / name)
+    measured, others = ([f"/{kind}/{number}" for number in range(MAX_ROWS)] for kind in ("own", "other"))
+    for route in (*measured, *others):
+        (routes / f"GET{route.replace('/', '_')}.md").write_text(ROUTE.format(route=route), encoding="utf-8")
+    old, new = "2026-12-20T00:00:00.000Z", "2026-12-21T00:00:00.000Z"
+    rows = [f"GET {route},5.0,{old},\n" for route in sorted((*measured[1:], *others))]
+    file = folder.with_suffix(".csv")
+    file.write_text("endpoint,duration_ms,measured_at,ignored_until\n" + "".join(rows), encoding="utf-8")
+    slow = f"00000000,{new},150.0,,GET {measured[1]}\n"
+    lines = [f"00000000,{new},6.0,,GET {route}\n" for route in (*others, measured[0])]
+    (folder / "20261221T000100Z-00000000.csv").write_text("".join([*lines, slow]), encoding="utf-8")
+    (file.parent / "production-values.csv").write_text(
+        f"endpoint,duration_ms,measured_at\nGET {measured[1]},150.0,{new}\n", encoding="utf-8"
+    )
+    line = "2026-12-22T00:00:00.000Z hub.request method=GET route={} kind=plain status=200 ms=7.0 budget=ok"
+    results = [{"list": "response-times", "line": line.format(route)} for route in measured]
+    found = start(tmp_path, root, order("enter", results=results))
+    assert found["outcome"] == "done"
+    assert {one["entry"] for one in found["changes"]} == {f"GET {route}" for route in (measured[0], *measured[2:])}
+    changes = {one["entry"]: (one["was"], one["becomes"]) for one in found["changes"]}
+    becomes = "7.0,2026-12-22T00:00:00.000Z,"
+    assert changes[f"GET {measured[0]}"] == (f"GET {measured[0]},0,0,", f"GET {measured[0]},{becomes}")
+    assert changes[f"GET {measured[2]}"] == (f"GET {measured[2]},5.0,{old},", f"GET {measured[2]},{becomes}")
 
 
 def test_an_oversized_line_is_no_result() -> None:

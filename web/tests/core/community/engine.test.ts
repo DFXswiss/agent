@@ -6,11 +6,11 @@
 import { describe, expect, it } from 'vitest';
 import { Prefs, type PrefStorage } from '../../../src/core/account/prefs';
 import { signCert } from '../../../src/core/crypto/agent';
+import { codeOf } from '../../../src/core/community/codes';
 import {
   Community,
   community,
   communityOf,
-  codeOf,
   POLL_MS,
   RETRY_FALLBACK_S,
   SERVE_ROUNDS,
@@ -51,7 +51,8 @@ interface Client {
   readonly user: User;
 }
 
-function connect(hub: CommunityHub, user: User, withPrefs = true): Client {
+/** A client whose community screen is open (`watch`), or one behind another page (`open` false). */
+function connect(hub: CommunityHub, user: User, withPrefs = true, open = true): Client {
   const timers = new ManualTimers();
   const prefs = new Prefs(new MemoryStorage());
   const engine = new Community({
@@ -62,6 +63,7 @@ function connect(hub: CommunityHub, user: User, withPrefs = true): Client {
     random: () => 0.5,
     ...(withPrefs && { prefs }),
   });
+  if (open) engine.watch();
   return { engine, timers, prefs, user };
 }
 
@@ -135,7 +137,7 @@ describe('key distribution', () => {
       'GET /v1/community',
       'POST /v1/community/epochs',
       'GET /v1/community/messages?limit=50',
-      'GET /v1/community/requests?limit=20',
+      'GET /v1/community/requests?limit=10',
     ]);
   });
 
@@ -155,13 +157,13 @@ describe('key distribution', () => {
     expect(hub.requests.get(b.id)?.wrapped?.wrapped_by).toBe(a.id);
 
     frame(B, 'key', 1);
-    await until(() => state(B).key === 'ready' && hub.calls.at(-1) === 'GET /v1/community/requests?limit=20');
+    await until(() => state(B).key === 'ready' && hub.calls.at(-1) === 'GET /v1/community/requests?limit=10');
     expect(state(B)).toMatchObject({ key: 'ready', keyCode: null, waitingSince: null });
     expect(state(B).messages).toMatchObject([{ status: 'verified', name: 'Anna', text: 'before', author: a.id }]);
     expect(hub.wraps.has(b.id)).toBe(true);
     expect(hub.requests.has(b.id)).toBe(false);
     expect(B.timers.pending).toEqual([]);
-    expect(hub.calls.at(-1)).toBe('GET /v1/community/requests?limit=20');
+    expect(hub.calls.at(-1)).toBe('GET /v1/community/requests?limit=10');
   });
 
   it('opens its self-wrap after a new sign-in', async () => {
@@ -314,17 +316,17 @@ describe('serving requests', () => {
 
   it('serves full pages up to the round limit, once at a time, and quietly on failures', async () => {
     const { hub, A } = await withHolder();
-    const full = { requests: Array.from({ length: 20 }, () => ({ id: uuid7(), kem_pub: 'AAAA' })) };
+    const full = { requests: Array.from({ length: 10 }, () => ({ id: uuid7(), kem_pub: 'AAAA' })) };
     hub.answer.set('GET /v1/community/requests', () => full);
     hub.calls.length = 0;
     const first = A.engine.serve();
     expect(A.engine.serve()).toBe(first);
     await first;
-    expect(hub.calls).toEqual(Array(SERVE_ROUNDS).fill('GET /v1/community/requests?limit=20'));
+    expect(hub.calls).toEqual(Array(SERVE_ROUNDS).fill('GET /v1/community/requests?limit=10'));
     hub.answer.set('GET /v1/community/requests', () => ({}));
     hub.calls.length = 0;
     await A.engine.serve();
-    expect(hub.calls).toEqual(['GET /v1/community/requests?limit=20']);
+    expect(hub.calls).toEqual(['GET /v1/community/requests?limit=10']);
     hub.failWith('GET /v1/community/requests', new HubError('unavailable', 503));
     await A.engine.serve();
   });
@@ -646,6 +648,198 @@ describe('reading', () => {
   });
 });
 
+describe('a client behind another page', () => {
+  const messageReads = (hub: CommunityHub) => hub.calls.filter((call) => call.startsWith('GET /v1/community/messages'));
+
+  it('reads no message, and keeps the unread count through the state on every frame', async () => {
+    const { hub, a, raw } = await withHolder();
+    const b = await hub.user();
+    const B = connect(hub, b, true, false);
+    hub.calls.length = 0;
+    await B.engine.start();
+    expect(state(B)).toMatchObject({ phase: 'ready', loaded: false, messages: [], unread: 0 });
+    const row = await hub.sealed(a, raw, body('Anna', 'x'));
+    frame(B, 'message', row.seq);
+    await until(() => state(B).unread === 1);
+    row.deleted = 'author';
+    frame(B, 'delete', row.seq);
+    await until(() => state(B).unread === 0);
+    await hub.sealed(a, raw, body('Anna', 'y'));
+    frames.hello(b.store);
+    await until(() => state(B).unread === 1);
+    // a changed moderator role reads no message again either
+    hub.moderators.add(b.id);
+    await B.engine.refresh();
+    expect(state(B)).toMatchObject({ moderator: true, loaded: false, messages: [] });
+    await settle();
+    expect(messageReads(hub)).toEqual([]);
+    // a failed read of the state is left to the next frame
+    hub.failWith('GET /v1/community', new HubError('unavailable', 503));
+    frame(B, 'message');
+    await until(() => hub.fail.get('GET /v1/community')!.times === 0);
+    await settle();
+    expect(state(B)).toMatchObject({ phase: 'ready', unread: 1 });
+  });
+
+  it('reads the newest page at a visit and follows the messages until the screen is left', async () => {
+    const { hub, a, raw } = await withHolder();
+    await hub.sealed(a, raw, body('Anna', 'one'));
+    const reader = connect(hub, hub.signIn(a), true, false);
+    // the client is new: the visit starts it, and the start reads the page once
+    const leave = reader.engine.watch();
+    hub.calls.length = 0;
+    await reader.engine.visit();
+    expect(messageReads(hub)).toEqual(['GET /v1/community/messages?limit=50']);
+    expect(state(reader).messages.map((m) => m.text)).toEqual(['one']);
+    await hub.sealed(a, raw, body('Anna', 'two'));
+    frame(reader, 'message');
+    await until(() => state(reader).messages.length === 2);
+    // left twice counts once: a second open screen keeps following
+    const other = reader.engine.watch();
+    leave();
+    leave();
+    await hub.sealed(a, raw, body('Anna', 'three'));
+    frame(reader, 'message');
+    await until(() => state(reader).messages.length === 3);
+    other();
+    await hub.sealed(a, raw, body('Anna', 'four'));
+    hub.calls.length = 0;
+    frame(reader, 'message');
+    await until(() => state(reader).head === 4);
+    expect(hub.calls).toEqual(['GET /v1/community']);
+    // the next visit of the running client reads the state and the newest page
+    reader.engine.watch();
+    hub.calls.length = 0;
+    await reader.engine.visit();
+    expect([...hub.calls].sort()).toEqual(['GET /v1/community', 'GET /v1/community/messages?limit=50']);
+    expect(state(reader).messages.map((m) => m.text)).toEqual(['one', 'two', 'three', 'four']);
+  });
+
+  it('reads the names for the muted users like a visit, and keeps the messages the screen loaded', async () => {
+    const { hub, a, raw } = await withHolder();
+    for (let i = 0; i < 55; i += 1) await hub.sealed(a, raw, body('Anna', `m${i}`));
+    const reader = connect(hub, hub.signIn(a), true, false);
+    const leave = reader.engine.watch();
+    hub.calls.length = 0;
+    // opened directly: the newest page of messages
+    await reader.engine.visitNames();
+    expect(messageReads(hub)).toEqual(['GET /v1/community/messages?limit=50']);
+    expect(state(reader).messages.at(-1)).toMatchObject({ author: a.id, name: 'Anna' });
+    await reader.engine.loadOlder();
+    leave();
+    await hub.sealed(a, raw, body('Anna B.', 'new'));
+    // after the screen: its older pages stay, and what is newer is pulled
+    reader.engine.watch();
+    hub.calls.length = 0;
+    await reader.engine.visitNames();
+    expect(hub.calls).toEqual(['GET /v1/community/messages?after=55&limit=100']);
+    expect(state(reader).messages).toHaveLength(56);
+    expect(state(reader).messages.at(-1)).toMatchObject({ name: 'Anna B.' });
+  });
+
+  it('reads the page with a start that runs already, and none after a failed start', async () => {
+    const { hub, a } = await withHolder();
+    const late = connect(hub, hub.signIn(a), true, false);
+    // the background job started the client: its start reads the page of the screen opened meanwhile, once
+    hub.calls.length = 0;
+    const starting = late.engine.start();
+    late.engine.watch();
+    await Promise.all([starting, late.engine.visit()]);
+    expect(messageReads(hub)).toEqual(['GET /v1/community/messages?limit=50']);
+    expect(state(late).loaded).toBe(true);
+    const failed = connect(hub, hub.signIn(a));
+    hub.failWith('POST /v1/community/join', new HubError('unavailable', 503));
+    hub.calls.length = 0;
+    await failed.engine.visit();
+    expect(state(failed)).toMatchObject({ phase: 'error', code: 'unavailable', loaded: false });
+    expect(messageReads(hub)).toEqual([]);
+  });
+
+  it('reads no message for a screen left before the start or the read before it ended', async () => {
+    const { hub, a, raw } = await withHolder();
+    const reader = connect(hub, hub.signIn(a), true, false);
+    const left = reader.engine.watch();
+    hub.calls.length = 0;
+    const visit = reader.engine.visit();
+    // the join is still on its way
+    left();
+    await visit;
+    expect(state(reader)).toMatchObject({ phase: 'ready', loaded: false, messages: [] });
+    expect(messageReads(hub)).toEqual([]);
+    // a pull ends with the page during which the screen was left, and the reads that wait behind it read nothing
+    for (let i = 0; i < 101; i += 1) await hub.sealed(a, raw, body('Anna', `m${i}`));
+    const leave = reader.engine.watch();
+    hub.answer.set('GET /v1/community/messages', (result) => {
+      leave();
+      return result;
+    });
+    await Promise.all([reader.engine.pullNew(), reader.engine.readLatest(), reader.engine.pullNew()]);
+    expect(messageReads(hub)).toEqual(['GET /v1/community/messages?after=0&limit=100']);
+    // the next visit reads the newest page
+    hub.calls.length = 0;
+    reader.engine.watch();
+    await reader.engine.visit();
+    expect(messageReads(hub)).toEqual(['GET /v1/community/messages?limit=50']);
+    expect(state(reader).messages.at(-1)).toMatchObject({ seq: 101, text: 'm100' });
+  });
+
+  it('brings the unread count of a frame whose pull waited until the screen was left', async () => {
+    const { hub, a, raw } = await withHolder();
+    const first = await hub.sealed(a, raw, body('Anna', 'one'));
+    const B = connect(hub, await hub.user(), true, false);
+    const leave = B.engine.watch();
+    await B.engine.visit();
+    expect(state(B).unread).toBe(1);
+    // while a visit's page is on its way, a message arrives, its frame queues a pull, and the screen is left
+    hub.answer.set('GET /v1/community/messages', (result) => {
+      hub.answer.clear();
+      hub.insert(a.id, first.message);
+      frame(B, 'message');
+      leave();
+      return result;
+    });
+    hub.calls.length = 0;
+    await B.engine.readLatest();
+    await until(() => state(B).unread === 2);
+    await settle();
+    expect(hub.calls).toEqual(['GET /v1/community/messages?limit=50', 'GET /v1/community']);
+  });
+
+  it('reads the rows of a changed role again at the next visit when the screen was left during the reading', async () => {
+    const { hub, a, raw } = await withHolder();
+    await hub.sealed(a, raw, body('Anna', 'one'));
+    const b = await hub.user();
+    const B = connect(hub, b, true, false);
+    const leave = B.engine.watch();
+    await B.engine.visit();
+    hub.moderators.add(b.id);
+    hub.answer.set('GET /v1/community', (result) => {
+      leave();
+      hub.answer.clear();
+      return result;
+    });
+    await B.engine.refresh();
+    expect(state(B)).toMatchObject({ moderator: true });
+    expect(state(B).messages[0]!.actions).toEqual([]);
+    const again = B.engine.watch();
+    hub.answer.set('GET /v1/community/messages', (result) => {
+      again();
+      hub.answer.clear();
+      return result;
+    });
+    const reload = 'GET /v1/community/messages?after=0&limit=100';
+    hub.calls.length = 0;
+    await B.engine.refresh();
+    expect(messageReads(hub)).toEqual([reload]);
+    B.engine.watch();
+    await B.engine.refresh();
+    expect(messageReads(hub)).toEqual([reload, reload]);
+    await B.engine.refresh();
+    expect(messageReads(hub)).toEqual([reload, reload]);
+    expect(state(B).messages[0]!.actions).toEqual(['remove', 'mute']);
+  });
+});
+
 describe('live frames', () => {
   it('ignores frames before the start and unknown changes', async () => {
     const hub = new CommunityHub();
@@ -841,10 +1035,11 @@ describe('read position, deletion and moderation', () => {
     expect(state(A).unread).toBe(0); // the hub's count after the removal
     hub.failWith('DELETE /v1/community/messages/x', () => ({ deleted: 'author' })); // the old answer form
     expect(await failure(() => A.engine.remove('x'))).toBe('request_invalid');
+    const mutes = async () => (await A.engine.mutes(10)).rows;
     await A.engine.setMuted(b.id, true);
-    expect(await A.engine.mutes()).toEqual([{ user: b.id, mutedAt: T0 }]);
+    expect(await mutes()).toEqual([{ user: b.id, mutedAt: T0 }]);
     await A.engine.setMuted(b.id, false);
-    expect(await A.engine.mutes()).toEqual([]);
+    expect(await mutes()).toEqual([]);
     expect(hub.calls).toContain(`DELETE /v1/community/mutes/${b.id}`);
     // moderation is the person's (ADR-082): a moderator's agent is not muted, a mute named through an agent binds
     // its user, and an unmute through the user frees both
@@ -860,27 +1055,36 @@ describe('read position, deletion and moderation', () => {
     await A.engine.setMuted(bot.id, true);
     expect(await hub.request(b.id, 'GET', '/v1/community', undefined)).toMatchObject({ member: { muted: true } });
     await A.engine.setMuted(b.id, true); // already muted through the agent: no second row
-    expect(await A.engine.mutes()).toEqual([{ user: bot.id, mutedAt: T0 }]);
+    expect(await mutes()).toEqual([{ user: bot.id, mutedAt: T0 }]);
     await A.engine.setMuted(b.id, false);
-    expect(await A.engine.mutes()).toEqual([]);
+    expect(await mutes()).toEqual([]);
     // the person is a member when any of its IDs joined: a mute through the user's ID while only its agent joined is
     // stored and listed on the agent's row; the stored mute of a moderator's person binds nobody and is not listed
     const c = await hub.user();
     const solo = await agentOf(c);
     await A.engine.setMuted(c.id, true);
-    expect(await A.engine.mutes()).toEqual([{ user: solo.id, mutedAt: T0 }]);
+    expect(await mutes()).toEqual([{ user: solo.id, mutedAt: T0 }]);
     hub.moderators.add(c.id);
-    expect(await A.engine.mutes()).toEqual([]);
+    expect(await mutes()).toEqual([]);
     hub.moderators.delete(c.id);
-    expect(await A.engine.mutes()).toEqual([{ user: solo.id, mutedAt: T0 }]);
+    expect(await mutes()).toEqual([{ user: solo.id, mutedAt: T0 }]);
+    // page by page with the hub's number; above the bound of its count the number says "more"
+    await A.engine.setMuted(b.id, true);
+    const first = await A.engine.mutes(1);
+    expect(first).toMatchObject({ total: 2, nextBefore: '1' });
+    expect(await A.engine.mutes(1, first.nextBefore)).toMatchObject({ total: 2, nextBefore: null });
+    hub.answer.set('GET /v1/community/mutes', (answer) => ({ ...(answer as object), total: 1_001 }));
+    expect((await A.engine.mutes(1)).total).toBe(1_001);
+    hub.answer.clear();
+    await A.engine.setMuted(b.id, false);
     await A.engine.setMuted(c.id, false);
-    expect(await A.engine.mutes()).toEqual([]);
+    expect(await mutes()).toEqual([]);
     hub.answer.set('GET /v1/community/mutes', () => ({ mutes: [null, { user: 1 }, { user: 'x', muted_at: 5 }] }));
-    expect(await A.engine.mutes()).toEqual([{ user: 'x', mutedAt: 0 }]);
+    expect(await mutes()).toEqual([{ user: 'x', mutedAt: 0 }]);
     hub.answer.set('GET /v1/community/mutes', () => ({ mutes: [{ user: 'y', muted_at: 'bad' }] }));
-    expect(await A.engine.mutes()).toEqual([{ user: 'y', mutedAt: 0 }]);
+    expect(await mutes()).toEqual([{ user: 'y', mutedAt: 0 }]);
     hub.answer.set('GET /v1/community/mutes', () => null);
-    expect(await A.engine.mutes()).toEqual([]);
+    expect(await failure(() => A.engine.mutes(10))).toBe('request_invalid');
   });
 });
 
@@ -963,7 +1167,7 @@ describe('start, tick and failures', () => {
     hub.calls.length = 0;
     hub.now += TICK_MS;
     await A.engine.tick();
-    expect(hub.calls).toEqual(['GET /v1/community', 'GET /v1/community/requests?limit=20']);
+    expect(hub.calls).toEqual(['GET /v1/community', 'GET /v1/community/requests?limit=10']);
     hub.failWith('GET /v1/community', new HubError('unavailable', 503));
     hub.now += TICK_MS;
     await A.engine.tick();

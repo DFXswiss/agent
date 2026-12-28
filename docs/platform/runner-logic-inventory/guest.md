@@ -150,9 +150,9 @@
 ## Items
 
 ### GU-01  The tool set of a session is baked into the golden, in four copies
-- where: `src/agent_guest/policy.py` `Policy.evaluate` (353); `src/agent_guest/driver.py` `ClaudeCodeDriver.argv` (97); `src/agent_guest/sandbox/settings.py` `build_settings` (179); `src/agent_guest/harness.py` `TOOLS` (104)
+- where: `src/agent_guest/policy.py` `Policy.evaluate` (353); `src/agent_guest/driver.py` `ClaudeCodeDriver.argv` (97); `src/agent_guest/sandbox/settings.py` `build_settings` (179)
 - names: `agent_guest.policy:PLATFORM_TOOLS`, `agent_guest.policy:ORCHESTRATOR_TOOLS`, `agent_guest.policy:FILE_TOOLS`, `agent_guest.policy:Policy.evaluate`, `agent_guest.driver:TOOLS`, `agent_guest.driver:DISALLOWED_TOOLS`, `agent_guest.driver:ClaudeCodeDriver.argv`, `agent_guest.sandbox.settings:MCP_TOOLS`, `agent_guest.sandbox.settings:FILE_TOOLS`, `agent_guest.sandbox.settings:ALLOWED_TOOLS`,
-  `agent_guest.sandbox.settings:DENIED_TOOLS`, `agent_guest.harness:TOOLS`
+  `agent_guest.sandbox.settings:DENIED_TOOLS`
 - kind: policy-check, local-state
 - decides: which tools a session is offered and which calls the PreToolUse hook allows (rules 1 and 2).
 - inputs: constants of the guest version in the VM's golden; the tool name.
@@ -480,9 +480,9 @@
 
 ### GU-24  The session rules text comes from the golden
 - where: `src/agent_guest/harness.py` `load_rules` (227), `render` (260); `src/agent_guest/sessions.py` `SessionManager._prepare` (534), `_note` (1441), `notice_keys` (1448)
-- names: `agent_guest.harness:RULES_FILE`, `agent_guest.harness:load_rules`, `agent_guest.harness:render`, `agent_guest.harness:TOOLS`, `agent_guest.harness:MAX_CONTEXT_CHARS`, `agent_guest.harness:MAX_PERSONAL_RULES_CHARS`, `agent_guest.harness:CHANGED_SENTENCE`, `agent_guest.sessions:RESUMED_SENTENCE`, `agent_guest.sessions:CONTINUED_SENTENCE`, `agent_guest.sessions:notice_keys`
+- names: `agent_guest.harness:RULES_FILE`, `agent_guest.harness:load_rules`, `agent_guest.harness:render`, `agent_guest.harness:MAX_CONTEXT_CHARS`, `agent_guest.harness:MAX_PERSONAL_RULES_CHARS`, `agent_guest.harness:CHANGED_SENTENCE`, `agent_guest.sessions:RESUMED_SENTENCE`, `agent_guest.sessions:CONTINUED_SENTENCE`, `agent_guest.sessions:notice_keys`
 - kind: local-state, fallback
-- decides: which platform rules (`/opt/agent-guest/harness/RULES.md` of the image) and which tool descriptions a session is started with; which sentence a resumed or restored session is told when the runner sent none.
+- decides: which platform rules (`/opt/agent-guest/harness/RULES.md` of the image) a session is started with; which sentence a resumed or restored session is told when the runner sent none.
 - inputs: the file of the golden; the runner's `context_markdown`, `personal_rules`, `restore.note`.
 - hub knows today: the outcome (`harness_version`, the SHA-256 of the file, in `session.state`).
 - two devices differ: sessions of the same task, or a main session and its subagent on another device, work under different rules while goldens of two versions run; visible in how the agent behaves.
@@ -694,8 +694,8 @@
 
 **Items that belong together.**
 
-- GU-01, GU-02, GU-03, with the harness tool list of GU-24: one work package "the hub sends the session's tool and rights set".
-  Today the same list exists in `policy.py`, `driver.py`, `sandbox/settings.py`, `harness.py` and the `mcp_tools` registry, plus the name-based rules in `profiles.py`.
+- GU-01, GU-02, GU-03: one work package "the hub sends the session's tool and rights set".
+  Today the same list exists in `policy.py`, `driver.py`, `sandbox/settings.py` and the `mcp_tools` registry, plus the name-based rules in `profiles.py`.
   `sandbox/settings.py` is written once at golden build, so a sent list needs either a per-session settings file or enforcement by the hook and command line alone.
 - GU-10, GU-11, GU-12, GU-13: all part of the central model relay (P3).
   ADR-538 section 3 still says the gateway keeps "budget"; the P3 package should state that the budget decision and the provider-specific rules move to the relay.

@@ -292,10 +292,20 @@ class Provider:
 
 
 class Coordinating:
-    """Whether and for whom the hub writes (`coordinator.writes.Coordination`)."""
+    """Whether and for whom the hub writes (`coordinator.writes.Coordination`). `decided` answers, for the repositories
+    name `undecided` in the order it is asked, whether GitHub's answer decides on them (the last answer stays)."""
 
-    def __init__(self, org: str, *, ready: bool = True, permitted: bool = True) -> None:
+    def __init__(
+        self,
+        org: str,
+        *,
+        ready: bool = True,
+        permitted: bool = True,
+        undecided: str | None = None,
+        decided: tuple[bool, ...] = (False,),
+    ) -> None:
         self.org, self.ready, self.permitted = org.lower(), ready, permitted
+        self.undecided, self.decided = undecided, list(decided)
 
     def available(self) -> bool:
         return self.ready
@@ -306,8 +316,17 @@ class Coordinating:
     def known(self) -> bool:
         return True
 
+    def decides(self, repo: str) -> bool:
+        if repo != self.undecided:
+            return True
+        return self.decided.pop(0) if len(self.decided) > 1 else self.decided[0]
+
     def permits(self, org: str, repo: str) -> bool:
-        return self.permitted and org == self.org
+        """As the real one: false as well while GitHub's answer does not decide on `repo`."""
+        return bool(self.permission(org, repo))
+
+    def permission(self, org: str, repo: str) -> bool | None:
+        return self.permitted and org == self.org if self.decides(repo) else None
 
 
 def sender(estate: Estate, provider: Provider | None, **coordinating: Any) -> Sender:

@@ -11,11 +11,12 @@ and the task tab "Consumption").
   and `machines`: the test runs with their waiting and run time, result and reserved size (the cores
   and memory a record of the VM packages names; for an older record of a size name the hub's `sizes`, history), and
   their summary, from the sealed `test.run`
-  events (`agent_platform.machines`, ADR-477 section 6). The reserved capacity is the hub's (`total.equivalent`); a
+  events (`agent_platform.machines`, ADR-477 section 6), and the work VM jobs stored before ADR-3022 (`workvm.run`)
+  with a note that they end there. The reserved capacity is the hub's (`total.equivalent`); a
   reservation is never shown as use. The summary also carries the figures of the web's usage strip, as the hub sends
   them: `cache_tokens` and `context_share` (the current main session's share of its context window), from the same
   hub function as the strip's own figures, so the tool prints what the strip shows. Every session of the breakdown
-  carries `subscriptions` beside its per-model figures: the Claude subscriptions that served it, each named
+  carries `subscriptions` beside its per-model figures: the subscriptions that served it, each named
   as the user may read it, the one in use now (or `none` with the session's access) and the tokens no subscription
   holds (`subscriptions.session_served`, ADR-103 section 5; null from an older hub).
 
@@ -59,16 +60,18 @@ COUNTS = (
 PARSERS: dict[str, Callable[[object], dict[str, Any] | None]] = {
     mac.STATE_KIND: mac.parse_state,
     testruns.RUN_KIND: testruns.parse_run,
+    workvm.RUN_KIND: workvm.parse_run,
 }
-"""The sealed events of a task's dedicated Macs and test runs, each with the parser of its body."""
+"""The sealed events of a task's dedicated Macs, test runs and stored work VM jobs, each with the parser of its body."""
 
 
-def _bodies(account: Account, task: str) -> tuple[dict[str, list[tuple[str, dict[str, Any]]]], dict[str, int]]:
-    """Per kind of `PARSERS` the task's valid bodies with the time of their event (verified, in log order), and the
-    counts of what was left out."""
-    wg = str(task_row(account, task)["wg_id"])
+def _bodies(
+    account: Account, task: str, org: str, wg: str
+) -> tuple[dict[str, list[tuple[str, dict[str, Any]]]], dict[str, int]]:
+    """Per kind of `PARSERS` the valid bodies of the task of the workgroup `wg` with the time of their event (verified,
+    in log order), and the counts of what was left out."""
     items, _last = pull(account, wg, {"kinds": ",".join(PARSERS), "task": task})
-    events, skipped = open_all(account, find_org(account, wg), (WG, wg), items)
+    events, skipped = open_all(account, org, (WG, wg), items)
     found: dict[str, list[tuple[str, dict[str, Any]]]] = {kind: [] for kind in PARSERS}
     invalid = locked = 0
     for event in sorted(events, key=lambda item: int(item["seq"])):
@@ -102,11 +105,15 @@ def task_usage(account: Account, task: str) -> dict[str, Any]:
         or not isinstance(answer.get("sizes", {}), dict)
     ):
         raise unverified("response_invalid")
-    found, left_out = _bodies(account, task)
+    wg = str(task_row(account, task)["wg_id"])
+    org = find_org(account, wg)
+    found, left_out = _bodies(account, task, org, wg)
     macs = [body for _ts, body in found[mac.STATE_KIND]]
     now = workvm.now_ms()
     names = subscriptions.OwnNames(account)
-    shown = [{**row, "subscriptions": subscriptions.session_served(row.get("subscriptions"), names)} for row in rows]
+    shown = [
+        {**row, "subscriptions": subscriptions.session_served(row.get("subscriptions"), names, org)} for row in rows
+    ]
     return {
         **answer,
         "sessions": shown,
@@ -118,7 +125,9 @@ def task_usage(account: Account, task: str) -> dict[str, Any]:
             "macs": len(mac.current(macs)),
             "running": any(state["state"] == "assigned" for state in mac.current(macs).values()),
         },
-        "machines": machines.machines(found[testruns.RUN_KIND], now, sizes=answer.get("sizes", {})),
+        "machines": machines.machines(
+            found[testruns.RUN_KIND], found[workvm.RUN_KIND], now, sizes=answer.get("sizes", {})
+        ),
         **left_out,
     }
 

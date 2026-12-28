@@ -1,8 +1,8 @@
 // The list of the lanes of a topic's status board (ADR-906 sections 3 and 10; calm pages C3 and C4; work package WM-20):
 // route `/o/:org/topics/:topic/board/lanes`, below the board, which shows the first ten lanes of its swimlane. Every lane
 // the hub answers for the board of `?board=` under the quick filters of `?qf=` - the person, the epic or the urgency,
-// and the lane of the cards without one -, in the hub's order, read in pages of 50 by its cursor ("Load more" on
-// request), each with the hub's count of its cards and the link that shows that lane as the board (`?lane=`).
+// and the lane of the cards without one -, in the hub's order, read in pages of 50 by its cursor as it is
+// scrolled, each with the hub's count of its cards and the link that shows that lane as the board (`?lane=`).
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { sendErrorCode } from '../../../core/tasks/send';
@@ -160,6 +160,7 @@ function LanesList() {
       ready={read.lanes.length > 0 || read.status === 'ready'}
       hasMore={read.next !== null}
       loading={read.status === 'loading'}
+      failed={read.status === 'error'}
       onLoadMore={readOn}
       testId="board.lanes.page"
       rowAttributes={(item) => ({ 'data-testid': 'board.lanes.item', 'data-lane': item.lane.key })}

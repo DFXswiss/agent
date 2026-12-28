@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint added by the list of an organization's tasks (contracts/changes/org-tasks-list.md): the tasks of every readable workgroup in one list with their total; 03-api.md section 4.6.",
+  "rights": [
+    "org:member"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/tasks",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.6"
+    }
+  ]
+}

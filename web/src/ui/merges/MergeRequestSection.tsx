@@ -16,9 +16,9 @@
 // - It never offers a GitHub merge or names a GitHub command: GitHub's merge button is not used, whatever the person's
 //   role there.
 // - The merge of this pull request the hub queued: who or what started it, its reason, and its decision history from the
-//   audit the hub writes (`core/merges/api.ts` `loadHistory`); read again every few seconds while it waits or runs and
-//   the page is visible (`core/merges/live.ts`), the history again when its state changed. The person who started it or
-//   an admin stops it.
+//   audit the hub writes, the newest ten transitions (`MergeHistory.tsx`); read again every few seconds while it
+//   waits or runs and the page is visible (`core/merges/live.ts`), the history again when its state changed. The
+//   person who started it or an admin stops it.
 //
 // The look is the DFX Work design's, as the other cards of the page: one card (`CARD_SECTION`) whose title names the
 // workgroup, the state as ring and words, the target as a quiet list of labels and values, and the history as the kit's
@@ -28,35 +28,24 @@ import { exactTime } from '../../core/calm/time';
 import { uuid7 } from '../../core/encoding/ids';
 import {
   cancelRequest,
-  findRequest,
-  type History,
-  listRequests,
   loadConditions,
-  loadHistory,
   loadTarget,
   mergeErrorReason,
   type MergeTarget,
+  newestRequest,
   requestMerge,
 } from '../../core/merges/api';
 import { type Line, lineOf, needsApproval } from '../../core/merges/conditions';
-import { nextReadIn, requestOf, WATCH_MS } from '../../core/merges/live';
-import {
-  isLive,
-  type MergeEvent,
-  type MergeRequest,
-  type RequestState,
-  reasonKey,
-  reasonValues,
-} from '../../core/merges/model';
+import { loadHistory } from '../../core/merges/history';
+import { nextReadIn, WATCH_MS } from '../../core/merges/live';
+import { isLive, type MergeRequest } from '../../core/merges/model';
 import type { ConditionTree as Tree } from '../../core/merges/tree';
 import { RELEASE_REPOSITORY } from '../../core/release/releaseText';
 import { requestErrorCode } from '../../core/requests/client';
 import { localTimeZone } from '../../core/i18n';
 import { CARD_SECTION, CARD_TITLE } from '../calm/Card';
 import { Info, InfoRow } from '../calm/Info';
-import { Disclosure } from '../calm/Disclosure';
 import { OVERVIEW_LIMIT } from '../calm/Overview';
-import { type Column, ResponsiveTable } from '../calm/ResponsiveTable';
 import type { RingKind } from '../calm/ring';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
@@ -66,23 +55,14 @@ import { useDirectory, useOrgView } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
 import { ConditionTree } from './ConditionTree';
 import { ConfirmDanger } from './ConfirmDanger';
-import { PersonName } from './parts';
+import { type HistoryLoad, MergeHistory } from './MergeHistory';
+import { Reason, STATE_RING } from './parts';
 import '../../core/i18n/lazy/merge';
 
 const BUTTON = `${KIT_BUTTON} self-start disabled:opacity-50`;
 const PRIMARY = `${KIT_PRIMARY} self-start`;
 const SHORT = 12;
 
-/** The ring of each state of a request (`StateLabel`): waiting, working, done, failed, cancelled. */
-const STATE_RING: Readonly<Record<RequestState, RingKind>> = {
-  queued: 'wait',
-  running: 'work',
-  merged: 'done',
-  refused: 'bad',
-  failed: 'bad',
-  cancelled: 'cancel',
-};
-const ringOf = (state: string): RingKind => STATE_RING[state as RequestState] ?? 'idle';
 /** The ring of the line of state. */
 const LINE_RING: Readonly<Record<Line, RingKind>> = { ...STATE_RING, closed: 'cancel', waits: 'wait' };
 /** The ended states at the shown head: the line says the reason and what happens next. */
@@ -105,20 +85,6 @@ type Load<T> =
   | { readonly kind: 'loading' }
   | { readonly kind: 'ready'; readonly value: T }
   | { readonly kind: 'failed'; readonly code: string };
-
-/** A reason in words, its code on request (calm pages C8). */
-function Reason({ code, testId }: { readonly code: string; readonly testId: string }) {
-  const { t } = useI18n();
-  return (
-    <span className="flex min-w-0 flex-col" data-testid={testId} data-reason={code}>
-      <span>{t(reasonKey(code), reasonValues(code))}</span>
-      <details className="text-xs text-gray-500">
-        <summary className="min-h-11 cursor-pointer py-3">{t('merge.reason')}</summary>
-        {t('merge.reason.code', { code })}
-      </details>
-    </span>
-  );
-}
 
 function Head({ sha }: { readonly sha: string }) {
   const { t } = useI18n();
@@ -193,151 +159,9 @@ function StateLine({ target, request }: { readonly target: MergeTarget; readonly
   );
 }
 
-/** A transition of the history with what its row needs. */
-interface HistoryItem {
-  readonly org: string;
-  readonly event: MergeEvent;
-  readonly index: number;
-}
-
-const historyItemKey = (item: HistoryItem): string => `${item.event.at} ${item.index}`;
-
-/** The columns of the decision history (the kit's card table): the state it led to as ring and word, who (a person by
- *  name, never the bare ID, or the hub), the reason, the attempt and when. */
-function useHistoryColumns(): readonly Column<HistoryItem>[] {
-  const { t } = useI18n();
-  return [
-    {
-      id: 'state',
-      header: t('merge.history.col.state'),
-      kind: 'title',
-      cell: ({ event }) => (
-        <StateLabel
-          label={t(`merge.state.${event.state}`)}
-          ring={ringOf(event.state)}
-          wrap
-          testId="merge.history.state"
-        />
-      ),
-    },
-    {
-      id: 'by',
-      header: t('merge.history.col.by'),
-      cell: ({ org, event }) =>
-        event.actorKind === 'user' && event.actorId !== null ? (
-          <PersonName org={org} id={event.actorId} testId="merge.history.person" />
-        ) : (
-          <span>{t('merge.history.by.hub')}</span>
-        ),
-    },
-    {
-      id: 'reason',
-      header: t('merge.reason'),
-      cell: ({ event }) =>
-        event.reason !== null ? <Reason code={event.reason} testId="merge.history.reason" /> : null,
-    },
-    {
-      id: 'attempt',
-      header: t('merge.history.col.attempt'),
-      kind: 'num',
-      cell: ({ event }) =>
-        event.attempts > 0 ? (
-          <span data-testid="merge.history.attempt">
-            {t('merge.history.attempt', { attempt: String(event.attempts) })}
-          </span>
-        ) : null,
-    },
-    {
-      id: 'at',
-      header: t('merge.history.col.at'),
-      kind: 'time',
-      cell: ({ event }) => <TimeLabel at={Date.parse(event.at)} testId="merge.history.at" />,
-    },
-  ];
-}
-
-const historyRow = (item: HistoryItem) => ({ 'data-testid': 'merge.history.row', 'data-state': item.event.state });
-
-function HistoryView({
-  org,
-  history,
-  onRetry,
-}: {
-  readonly org: string;
-  readonly history: Load<History>;
-  readonly onRetry: () => void;
-}) {
-  const { t } = useI18n();
-  const columns = useHistoryColumns();
-  if (history.kind === 'loading') return null;
-  if (history.kind === 'failed')
-    return (
-      <div role="alert" className="flex flex-col gap-2" data-testid="merge.history.failed" data-code={history.code}>
-        <p className="text-sm text-red-800">{t('merge.history.failed')}</p>
-        <button type="button" className={BUTTON} onClick={onRetry} data-testid="merge.history.retry">
-          {t('merge.target.retry')}
-        </button>
-      </div>
-    );
-  if (history.value.kind === 'refused')
-    return (
-      <p className="text-sm text-gray-600" data-testid="merge.history.refused" data-code={history.value.code}>
-        {t('merge.history.refused')}
-      </p>
-    );
-  const { events, cut } = history.value;
-  // the newest ten transitions on the page, the older ones in place on request (calm pages C3); oldest first in each
-  const items = events.map((event, index) => ({ org, event, index }));
-  const older = items.slice(0, Math.max(0, items.length - OVERVIEW_LIMIT));
-  const newest = items.slice(older.length);
-  return (
-    <>
-      {events.length === 0 ? (
-        <p className="text-sm text-gray-600" data-testid="merge.history.empty">
-          {t('merge.history.empty')}
-        </p>
-      ) : (
-        <>
-          {older.length > 0 && (
-            <Disclosure summary={t('merge.history.all', { count: String(items.length) })} testId="merge.history.all">
-              <div className="-mx-4 border-y border-gray-200">
-                <ResponsiveTable<HistoryItem>
-                  label={t('merge.history')}
-                  columns={columns}
-                  rows={older}
-                  limit={older.length}
-                  getKey={historyItemKey}
-                  rowAttributes={historyRow}
-                  testId="merge.history.older"
-                />
-              </div>
-            </Disclosure>
-          )}
-          {/* the table reaches the card's edges */}
-          <div className="-mx-4 border-y border-gray-200">
-            <ResponsiveTable<HistoryItem>
-              label={t('merge.history')}
-              columns={columns}
-              rows={newest}
-              getKey={historyItemKey}
-              rowAttributes={historyRow}
-              testId="merge.history"
-            />
-          </div>
-        </>
-      )}
-      {cut && (
-        <p className="text-xs text-gray-500" data-testid="merge.history.cut">
-          {t('merge.history.cut')}
-        </p>
-      )}
-    </>
-  );
-}
-
 /** The merge of this pull request the hub queued, its decision history and its stop. */
 function Current({
-  org,
+  place,
   request,
   said,
   history,
@@ -346,11 +170,11 @@ function Current({
   onCancel,
   busy,
 }: {
-  readonly org: string;
+  readonly place: { readonly org: string; readonly wg: string; readonly repo: string; readonly number: number };
   readonly request: MergeRequest;
   /** Whether the line of state above says this merge: its state is then not said twice. */
   readonly said: boolean;
-  readonly history: Load<History>;
+  readonly history: HistoryLoad;
   readonly onRetryHistory: () => void;
   readonly mayCancel: boolean;
   readonly onCancel: () => void;
@@ -388,7 +212,7 @@ function Current({
           data-state={request.state}
           data-origin={request.origin}
         >
-          {!said && <StateLabel label={t(`merge.state.${request.state}`)} ring={ringOf(request.state)} wrap />}
+          {!said && <StateLabel label={t(`merge.state.${request.state}`)} ring={STATE_RING[request.state]} wrap />}
           <span className="text-gray-600">{t(`merge.origin.${request.origin}`)}</span>
           {request.cancel_requested && live && (
             <span className="basis-full text-gray-600" data-testid="merge.request.cancel_requested">
@@ -419,7 +243,7 @@ function Current({
           {t('merge.merge_commit', { sha: request.merge_sha.slice(0, SHORT) })}
         </p>
       )}
-      <HistoryView org={org} history={history} onRetry={onRetryHistory} />
+      <MergeHistory place={place} history={history} onRetry={onRetryHistory} />
     </section>
   );
 }
@@ -454,7 +278,7 @@ export function MergeRequestSection({
   const [historyRead, setHistoryRead] = useState<{
     readonly key: string;
     readonly id: string;
-    readonly load: Load<History>;
+    readonly load: HistoryLoad;
   } | null>(null);
   const [historyAttempt, setHistoryAttempt] = useState(0);
   const [readFailed, setReadFailed] = useState<string | null>(null);
@@ -502,34 +326,28 @@ export function MergeRequestSection({
     void fetchTarget();
   }, [fetchTarget]);
 
-  const readRequest = useCallback(
-    (known: MergeRequest | null): Promise<void> => {
-      const begun = changes.current;
-      return (
-        known !== null
-          ? findRequest(app.tasks, wg, known.id)
-          : listRequests(app.tasks, wg).then((list) => requestOf(list.requests, repo, number))
-      ).then(
-        (found) => {
-          setReads((value) => value + 1);
-          if (begun !== changes.current) return;
-          setCurrent(found);
-          if (found !== null && isLive(found)) setFollowed(found.id);
-          setReadFailed(null);
-        },
-        // the last answer stays; the next tick reads again
-        (caught: unknown) => {
-          setReadFailed(requestErrorCode(caught));
-          setReads((value) => value + 1);
-        },
-      );
-    },
-    [app, wg, repo, number],
-  );
+  // the pull request's newest merge: the one that waits or runs, else the one that ended last
+  const readRequest = useCallback((): Promise<void> => {
+    const begun = changes.current;
+    return newestRequest(app.tasks, wg, repo, number).then(
+      (found) => {
+        setReads((value) => value + 1);
+        if (begun !== changes.current) return;
+        setCurrent(found);
+        if (found !== null && isLive(found)) setFollowed(found.id);
+        setReadFailed(null);
+      },
+      // the last answer stays; the next tick reads again
+      (caught: unknown) => {
+        setReadFailed(requestErrorCode(caught));
+        setReads((value) => value + 1);
+      },
+    );
+  }, [app, wg, repo, number]);
 
   useEffect(() => {
     void fetchTarget();
-    void readRequest(null);
+    void readRequest();
   }, [fetchTarget, readRequest]);
 
   // the history of the request, read again when its state changed or on "Read again"; a history read for another
@@ -541,7 +359,7 @@ export function MergeRequestSection({
   useEffect(() => {
     if (currentId === null || createdAt === null || historyKey === null || historyKey === readKey) return undefined;
     let live = true;
-    loadHistory(app.tasks, org, wg, { id: currentId, created_at: createdAt }).then(
+    loadHistory(app.tasks, org, wg, { id: currentId, created_at: createdAt }, OVERVIEW_LIMIT).then(
       (value) => live && setHistoryRead({ key: historyKey, id: currentId, load: { kind: 'ready', value } }),
       (caught: unknown) =>
         live &&
@@ -551,7 +369,7 @@ export function MergeRequestSection({
       live = false;
     };
   }, [app, org, wg, currentId, createdAt, historyKey, readKey]);
-  const history: Load<History> =
+  const history: HistoryLoad =
     historyRead !== null && historyRead.id === currentId ? historyRead.load : { kind: 'loading' };
 
   // the target with the conditions of an open pull request, and the merge with its history
@@ -568,7 +386,7 @@ export function MergeRequestSection({
   const wait = nextReadIn(current, visible);
   useEffect(() => {
     if (wait === null || current === null) return undefined;
-    const timer = window.setTimeout(() => void readRequest(current), wait);
+    const timer = window.setTimeout(() => void readRequest(), wait);
     return () => window.clearTimeout(timer);
   }, [wait, current, readRequest, reads]);
 
@@ -578,7 +396,7 @@ export function MergeRequestSection({
     if (!watching) return undefined;
     const timer = window.setTimeout(() => {
       void fetchTarget();
-      void readRequest(null);
+      void readRequest();
     }, WATCH_MS);
     return () => window.clearTimeout(timer);
   }, [watching, fetchTarget, readRequest, reads]);
@@ -618,7 +436,7 @@ export function MergeRequestSection({
       // a moved head or base: read the target again, and the next approval is of what is shown then
       if (reason === 'stale_head' || reason === 'base_mismatch' || reason === 'not_open') readTarget();
       // the merge is queued already: show it
-      if (reason === 'duplicate') await readRequest(null);
+      if (reason === 'duplicate') await readRequest();
     } finally {
       setBusy(false);
     }
@@ -784,7 +602,7 @@ export function MergeRequestSection({
       )}
       {current !== null && (
         <Current
-          org={org}
+          place={{ org, wg, repo, number }}
           request={current}
           said={said}
           history={history}

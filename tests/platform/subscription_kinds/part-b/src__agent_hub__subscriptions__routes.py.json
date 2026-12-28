@@ -1,0 +1,10 @@
+{
+  "source": "src/agent_hub/subscriptions/routes.py",
+  "why": "The routes of the subscriptions branch by kind and answer them in fields of their own.",
+  "found": {
+    "kind": 3,
+    "alias": 15,
+    "provider": 1,
+    "term": 1
+  }
+}

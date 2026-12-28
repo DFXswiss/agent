@@ -16,6 +16,7 @@ the session's device through the hub's device API, signed with the device key, a
   `duplicate_of`, `child_session_id`) with `operation_id`.
   The hub refuses every `human.question` and `human.approval` (ADR-2911); a question from before that rule still
   shows and is answered, so the double turns the refused row into the accepted one of such a hub (`_asked_before`).
+  A subagent's question was `denied` before that rule as well and stays so.
 
 Only loopback, only for tests.
 """
@@ -179,7 +180,7 @@ def operation(pool: Pool, signed: Signed, identity_of: Callable[[str], Identity]
     if answer.status_code != 200:
         raise RuntimeError(f"registration refused: {answer.text}")
     decided: Json = {"operation_id": operation_id, **answer.json()}
-    if op_type in QUESTIONS:
+    if op_type in QUESTIONS and decided["state"] == "rejected":  # a subagent's question was always `denied`
         decided = _asked_before(pool, operation_id)
     outcome = spec.get("outcome")
     if decided["state"] != "accepted" or not isinstance(outcome, dict):

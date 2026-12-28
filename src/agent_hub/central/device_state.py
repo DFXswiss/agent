@@ -320,12 +320,10 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
 
 
 def lists(request: StateRequest) -> tuple[kept.Read, ...]:
-    """The reads of `routed` and `transfers`, for the devices that have the fields."""
+    """The reads of `routed` and `transfers` for a platform device, also for one that did not announce
+    `central.handover` and gets no `transfers`: the lists follow the kind alone (`Section.lists`)."""
     row = request.device()
-    if row is None or row.kind != "platform":
-        return ()
-    routed = _routed_read(request)
-    return (routed, _transfers_read(request)) if store.HANDOVER in row.features else (routed,)
+    return (_routed_read(request), _transfers_read(request)) if row is not None and row.kind == "platform" else ()
 
 
 SECTION = Section(

@@ -58,12 +58,14 @@ def switch_off() -> Iterator[None]:
     review_records.PUBLISHED[0] = False
     yield
     review_records.PUBLISHED[0] = False
+    review_records.ASKS[0] = False
+    review_records.NAMES_BASE[0] = False
 
 
-def use(monkeypatch: pytest.MonkeyPatch, answers: Mapping[str, Any] | Exception, *, switch: bool) -> Hub:
+def use(monkeypatch: pytest.MonkeyPatch, answers: Mapping[str, Any] | Exception, *, switch: bool, api: int = 14) -> Hub:
     hub = Hub(answers)
     monkeypatch.setattr(review_records, "runtime", lambda _context: SimpleNamespace(client=hub))
-    review_records.publish({"limits": {"records_decide": switch}})
+    review_records.publish({"limits": {"api": api, "records_decide": switch}})
     return hub
 
 
@@ -247,6 +249,53 @@ def test_a_read_without_a_number_takes_only_the_pull_request_whose_current_head_
     assert (found.unread, found.pull, found.current) == (None, 1, HEAD)
 
 
+def test_whether_review_2_follows_is_asked_only_of_a_hub_that_answers_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1153, amendment of 2026-12-26: a hub of `limits.api` 16 is asked with `follows=1` about a named pull request
+    and its answer must hold `review2_follows`; an older hub is not asked, and Review 2 holds as before."""
+    after = {**NO_RECORD, "review1": CLEAN, "review2_follows": True}
+    hub = use(monkeypatch, {HEAD: after}, switch=True, api=review_records.FOLLOWS_API)
+    found = read()
+    assert (found.unread, found.follows, found.clean(1)) == (None, True, True)
+    assert hub.calls == [f"GET /v1/device/core-reviews/{REPO}/{HEAD}?number=1&follows=1"]
+    use(monkeypatch, {HEAD: {**after, "review2_follows": False}}, switch=True, api=review_records.FOLLOWS_API)
+    assert (read().unread, read().follows) == (None, False)
+    # asked, but not answered or answered outside the contract: nothing counts
+    for answer in (NO_RECORD, {**after, "review2_follows": "true"}, {**after, "pull": None, "review1": None}):
+        use(monkeypatch, {HEAD: answer}, switch=True, api=review_records.FOLLOWS_API)
+        assert (read().unread, read().follows) == (review_records.BROKEN, None)
+    # said of a head that is not the current one, it contradicts itself; an earlier head is read as before
+    moved = {**after, "pull": {"number": 1, "head_sha": EARLIER}}
+    use(monkeypatch, {HEAD: moved}, switch=True, api=review_records.FOLLOWS_API)
+    assert (read().unread, read().follows) == (review_records.BROKEN, None)
+    use(monkeypatch, {HEAD: {**moved, "review2_follows": False}}, switch=True, api=review_records.FOLLOWS_API)
+    assert (read().unread, read().follows, read().clean(1)) == (None, False, True)
+    # without a number and of an older hub the field is neither asked nor admitted
+    hub = use(monkeypatch, {HEAD: NO_RECORD}, switch=True, api=review_records.FOLLOWS_API)
+    assert (read(number=None).unread, read(number=None).follows) == (None, None)
+    assert hub.calls[0] == f"GET /v1/device/core-reviews/{REPO}/{HEAD}"
+    hub = use(monkeypatch, {HEAD: after}, switch=True)
+    assert (read().unread, read().follows) == (review_records.BROKEN, None)
+    assert hub.calls[0] == f"GET /v1/device/core-reviews/{REPO}/{HEAD}?number=1"
+
+
+def test_the_base_is_named_only_to_a_hub_that_compares_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A hub of `limits.api` 18 is told the base GitHub names, with every sign of it quoted; an older one refuses the
+    query and is asked as before, and a place that names no base asks without it."""
+    after = {**NO_RECORD, "review2_follows": True}
+    asked = f"GET /v1/device/core-reviews/{REPO}/{HEAD}?number=1&follows=1"
+
+    def calls(api: int, base: str | None) -> list[str]:
+        hub = use(monkeypatch, {HEAD: after}, switch=True, api=api)
+        found = asyncio.run(review_records.read(CONTEXT, REPO, HEAD, 1, base))
+        assert (found.unread, found.follows) == (None, True)
+        return hub.calls
+
+    assert calls(review_records.BASE_API, "develop") == [f"{asked}&base=develop"]
+    assert calls(review_records.BASE_API, "fix/a&b=c+d") == [f"{asked}&base=fix%2Fa%26b%3Dc%2Bd"]
+    assert calls(review_records.BASE_API, None) == [asked]
+    assert calls(review_records.BASE_API - 1, "develop") == [asked]
+
+
 def test_a_number_out_of_range_is_not_asked(monkeypatch: pytest.MonkeyPatch) -> None:
     hub = use(monkeypatch, {HEAD: NO_RECORD}, switch=True)
     for number in (0, -1, 2**31, True):
@@ -260,9 +309,10 @@ FIXTURES = Path(__file__).resolve().parents[4] / "contracts" / "fixtures" / "api
 @pytest.mark.parametrize("path", sorted(FIXTURES.glob("*/*.json")), ids=lambda path: f"{path.parent.name}-{path.stem}")
 def test_the_device_reads_exactly_the_answers_the_contract_admits(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
     """The contract's fixtures: a valid answer is read as a decision (the pull request it names asked), an invalid one
-    is `BROKEN`."""
+    is `BROKEN`. An answer with `review2_follows` is the one to a device that asked for it."""
     answer = json.loads(path.read_text(encoding="utf-8"))
-    use(monkeypatch, {HEAD: answer}, switch=True)
+    api = review_records.FOLLOWS_API if "review2_follows" in answer else 14
+    use(monkeypatch, {HEAD: answer}, switch=True, api=api)
     pull = answer.get("pull")
     found = read(number=pull["number"] if isinstance(pull, dict) else None)
     assert (found.unread is None) is (path.parent.name == "valid")
@@ -372,7 +422,7 @@ def test_with_the_switch_on_the_record_names_review_1(
     github = GitHub()
     found = facts(github)
     assert (found.review1, found.records, found.unread, github.paths) == (review1, True, None, [])
-    assert found.registration() == {"requested": True, "present": False, "review1": review1}
+    assert found.registration() == {"requested": True, "present": False, "review1": review1, "person": False}
 
 
 @pytest.mark.parametrize("switch", [True, False], ids=["records", "comments"])
@@ -388,7 +438,7 @@ def test_a_present_ci_keeps_the_hubs_decision_whether_the_records_decide(
     client: Any = github
     reading = label_ci.read_facts(client, REPO, 1, "github.update_pull_request", pull=present, reviews=reviews)
     found = asyncio.run(reading)
-    assert found.registration() == {"requested": True, "present": True, "review1": None}
+    assert found.registration() == {"requested": True, "present": True, "review1": None, "person": False}
     assert (found.records, found.unread, github.paths) == (switch, None, [])
     assert found.detail().get("records") is (True if switch else None)
     assert hub.calls == ([f"GET /v1/device/core-reviews/{REPO}/{HEAD}?number=1"] if switch else [])

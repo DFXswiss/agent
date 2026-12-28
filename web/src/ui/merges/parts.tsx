@@ -1,15 +1,19 @@
-// Shared pieces of the merge views: the name of a person (calm pages C9), the choice of a person in a form, and the
-// line of a failed change with the words of the reason the hub named.
-import { useId, useMemo } from 'react';
+// Shared pieces of the merge views: the name of a person (calm pages C9), the choice of a person in a form, a change
+// with the line of its failure in the words of the reason the hub named, the state and the reason of a merge, and a
+// row of a list page made of the cells of the card table that shows its first ones.
+import { useId, useMemo, useState } from 'react';
 import { mergeErrorReason } from '../../core/merges/api';
-import { reasonKey, reasonValues } from '../../core/merges/model';
+import { reasonKey, reasonValues, type RequestState } from '../../core/merges/model';
 import { requestErrorCode } from '../../core/requests/client';
 import { NameWithId } from '../calm/NameWithId';
+import type { Column } from '../calm/ResponsiveTable';
+import type { RingKind } from '../calm/ring';
 import { useI18n } from '../i18n';
 import { Picker } from '../lists/Picker';
 import type { RowProps } from '../lists/WindowedList';
 import { knownPersonName } from '../names/names';
 import { useDirectory } from '../screens/tasks/hooks';
+import '../../core/i18n/lazy/calm';
 import '../../core/i18n/lazy/merge';
 
 /** A failed change of the merge settings: its code and the words of the reason the hub named (such as
@@ -39,6 +43,122 @@ export function ChangeFailed({ failure, testId }: { readonly failure: ChangeFail
   );
 }
 
+/** One change at a time of the settings of the merges: `act` runs it and hands its answer to `done`, or keeps why it
+ *  failed. */
+export function useChange() {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<ChangeFailure | null>(null);
+  const act = async <T,>(work: () => Promise<T>, done: (answer: T) => void) => {
+    setBusy(true);
+    setFailed(null);
+    try {
+      done(await work());
+    } catch (caught) {
+      setFailed(changeFailure(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, failed, act };
+}
+
+/** The ring of each state of a request (`StateLabel`): waiting, working, done, failed, cancelled. */
+export const STATE_RING: Readonly<Record<RequestState, RingKind>> = {
+  queued: 'wait',
+  running: 'work',
+  merged: 'done',
+  refused: 'bad',
+  failed: 'bad',
+  cancelled: 'cancel',
+};
+
+/** A reason in words, its code on request (calm pages C8). */
+export function Reason({ code, testId }: { readonly code: string; readonly testId: string }) {
+  const { t } = useI18n();
+  return (
+    <span className="flex min-w-0 flex-col" data-testid={testId} data-reason={code}>
+      <span>{t(reasonKey(code), reasonValues(code))}</span>
+      <details className="text-xs text-gray-500">
+        <summary className="min-h-11 cursor-pointer py-3">{t('merge.reason')}</summary>
+        {t('merge.reason.code', { code })}
+      </details>
+    </span>
+  );
+}
+
+/** "Try again" beside the words of a failed read. */
+export function Again({ onClick, testId }: { readonly onClick: () => void; readonly testId: string }) {
+  const { t } = useI18n();
+  return (
+    <button
+      type="button"
+      className="min-h-11 min-w-11 text-left text-sm text-blue-800 underline"
+      onClick={onClick}
+      data-testid={testId}
+    >
+      {t('calm.list.retry')}
+    </button>
+  );
+}
+
+/** What a list page shows in place of its rows: the switch `merge_requests` is off, the list is being read, its first
+ *  page could not be read (with "Try again", `reload`), or it has no row. */
+export function ListState({
+  on,
+  read,
+  words,
+  testId,
+}: {
+  readonly on: boolean;
+  readonly read: {
+    readonly status: 'loading' | 'ready' | 'failed';
+    readonly code: string | null;
+    /** Reads the first page again. */
+    readonly reload?: () => void;
+  };
+  /** The keys of the texts of the three states of the read. */
+  readonly words: { readonly loading: string; readonly failed: string; readonly none: string };
+  readonly testId: string;
+}) {
+  const { t } = useI18n();
+  if (!on)
+    return (
+      <p className="text-sm text-gray-700" data-testid={`${testId}.off`}>
+        {t('merge.off')}
+      </p>
+    );
+  if (read.status === 'failed')
+    return (
+      <p role="alert" className="text-sm text-red-800" data-testid={`${testId}.failed`} data-code={read.code}>
+        {t(words.failed)}
+        {read.reload !== undefined && (
+          <>
+            {' '}
+            <Again onClick={read.reload} testId={`${testId}.retry`} />
+          </>
+        )}
+      </p>
+    );
+  return (
+    <p role="status" className="text-sm text-gray-700" data-testid={`${testId}.empty`} data-status={read.status}>
+      {t(read.status === 'loading' ? words.loading : words.none)}
+    </p>
+  );
+}
+
+/** One row of a list page: the cells of the card table's columns in one wrapping line, the menu at its end. */
+export function ColumnsLine<T>({ columns, item }: { readonly columns: readonly Column<T>[]; readonly item: T }) {
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+      {columns.map((column) => (
+        <div key={column.id} className={`min-w-0 empty:hidden ${column.kind === 'menu' ? 'ml-auto' : ''}`}>
+          {column.cell(item)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** One person of a form's searchable picker (ADR-086: the members grow with the organization). */
 interface PersonChoice {
   readonly id: string;
@@ -51,6 +171,7 @@ interface PersonChoice {
 
 const choiceKey = (item: PersonChoice): string => item.id;
 const choiceText = (item: PersonChoice): string => item.name;
+const choiceChosen = (item: PersonChoice): string | null => (item.chosen ? item.name : null);
 
 function PersonRow({ item }: RowProps<PersonChoice>) {
   return (
@@ -118,7 +239,15 @@ export function PersonPicker({
       }}
     >
       <legend className="text-xs text-gray-600">{legend}</legend>
-      <Picker items={choices} getKey={choiceKey} text={choiceText} Row={PersonRow} testId={testId} label={search} />
+      <Picker
+        items={choices}
+        getKey={choiceKey}
+        text={choiceText}
+        Row={PersonRow}
+        testId={testId}
+        label={search}
+        chosen={choiceChosen}
+      />
     </fieldset>
   );
 }

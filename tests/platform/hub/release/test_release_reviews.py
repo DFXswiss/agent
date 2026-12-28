@@ -499,8 +499,7 @@ def close_job(page: Page) -> object:
 
 def test_a_replaced_review_is_over_with_the_answer_and_the_job_closes_its_task(page: Page) -> None:
     """The start only ends the review: from its commit on the old session gives no result and takes no words. Its mark
-    outlives a restart of the hub, and the job `release.review_close`, which runs at once after one, closes the task
-    once."""
+    outlives a restart of the hub, and the next pass of the job `release.review_close` closes the task once."""
     task, session = page.start()
     resting(page, task, session)
     second, _again = page.start()

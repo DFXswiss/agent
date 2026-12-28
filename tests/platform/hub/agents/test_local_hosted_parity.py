@@ -92,7 +92,7 @@ TOOL_GAPS: dict[tuple[str, ...], str] = {
 (passkey remove, agents confirm and revoke, credentials rotate, vault confirm, decide, send and vm, mailbox write) run
 in a session since G1 was closed behind the switch: their hub route decides, as for a local agent. `recovery new` draws
 a new code each run and shows it on the agent's terminal, so the person's confirmation of one exact request cannot
-bind it and the person would never see the code; `vnc` takes over a screen with the user's own identity (ADR-106).
+bind it and the person would never see the code; `vnc` opens the viewer on the person's computer (ADR-106).
 The organization's KAS login never reaches a session (ADR-418 as amended on 2026-12-23, the owner's order): `credentials
 show-kas` and `delete-kas` read or remove it, `reveal-kas` shows its password to the person only and `move-kas` opens
 the person's own KAS record with the person's own key; the hub refuses its routes to an agent paired to a session
@@ -137,8 +137,8 @@ LOCAL_OPTION_CLASSES: dict[tuple[str, ...], dict[str, str]] = {
 """Each option of `relay.LOCAL_OPTIONS`: `local` (this computer's `gh` login or a key file of this computer; the
 platform action itself, connecting with a token on stdin, stays with both) or an open gap. `org catch-up --trust` runs
 in a session since G1 was closed behind the switch: the hub decides the trust entry with the person's confirmation for
-both sides (`agent_hub.orgs.routes.post_log`). The subscription options stay: the tool itself refuses them to every
-agent without the user's own identity (`vnc.human_only`), no hub route decides them."""
+both sides (`agent_hub.orgs.routes.post_log`). The subscription options stay: `--vnc` opens the viewer on the
+person's computer, and the tool refuses `--click` and `--from-kas` to every agent without the user's own identity."""
 
 PATH_OPTION_REASON = "a path of this computer; the platform actions with a file reach both sides (ADR-1750 gap G2)"
 
@@ -190,7 +190,11 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
     "orchestration/routes.py": (1, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
     "orchestration/store.py": (1, "a handover names an agent paired to no session, or the hosted orchestrator"),
     "modes/routes.py": (1, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
-    "automerge/routes.py": (3, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
+    "automerge/routes.py": (
+        4,
+        "a session rule (E-72): the hosted orchestrator is its user, like a local agent; the last one is the merge "
+        "rules, which a session reads and never changes (ADR-1153, amendment of 2026-12-26)",
+    ),
     "autofix/routes.py": (1, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
     "merging/routes.py": (7, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
     "workflowruns/routes.py": (
@@ -227,6 +231,11 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
         "organization's subscriptions leaves it out for an agent paired to a session, and its rotation - at once or in "
         "parts, its records and its finish (ADR-1882) - is refused to such an agent while the organization holds it "
         "(`human_only`); G1 (`TOOL_GAPS`, `subscriptions org-rotate`)",
+    ),
+    "vnc/routes.py": (
+        2,
+        "the viewer of a screen opens on the person's computer, which a session has not (ADR-106 section 3b): an agent "
+        "paired to a session sends no `vnc.open` and holds no client end (`human_only`); G1 (`TOOL_GAPS`, `vnc`)",
     ),
     "tasks/service.py": (
         1,

@@ -2,10 +2,12 @@
 
     python3 -I scripts/heavy_results_check.py [--commit <sha>] [--json <file>]
 
-It reads `docs/platform/test-results.csv`, the definition `tests/platform/heavy-suites.json` and the source of the tests
-(`scripts/heavy_tests.py`), and starts no test. It needs no dependency of the project. The release
-`staging` -> `main` requires it (ADR-2559), and the release gate runs it there; for `develop` -> `staging` a person may
-start it, and it holds nothing.
+It reads `docs/platform/test-results.csv` with its entries (`scripts/list_entries.py`), the definition
+`tests/platform/heavy-suites.json` and the source of the tests (`scripts/heavy_tests.py`), and starts no test. It needs
+no dependency of the project. The release `staging` -> `main` requires it (ADR-2559), and the release gate runs it
+there. The light check of `develop` judges the same rows earlier (`platform-pr-check`, step "The two lists of the
+release gate"); on a pull request into `develop` that step posts them as the check `heavy test rows`, which is no light
+check (ADR-3478).
 
 With `--commit` it judges the files of that commit of the repository instead of its own directory. It fetches them as
 data: nothing of the commit is run, and a symbolic link in it stays a plain file.
@@ -249,19 +251,33 @@ def fetched(commit: str, url: str, into: Path) -> Path:
         left = deadline - time.monotonic()
         subprocess.run(command, check=True, capture_output=True, timeout=left, env=quiet)
 
-    results_file = results.RESULTS.relative_to(results.ROOT).as_posix()
+    results_file = results.RESULTS.relative_to(results.ROOT)
+    kept = (f"/{results_file.as_posix()}", f"/{results.entries.folder(results_file).as_posix()}/")
     try:
         git("init", "--quiet")
         git("config", "core.symlinks", "false")
         git("remote", "add", "origin", url)
         git("fetch", "--quiet", "--depth=1", "--no-tags", "--filter=blob:none", "origin", commit)
-        git("sparse-checkout", "set", "--no-cone", "/tests/", f"/{results_file}")
+        git("sparse-checkout", "set", "--no-cone", "/tests/", *kept)
         git("checkout", "--quiet", "FETCH_HEAD")
         roots = {place.root for place in heavy.load(into).discovery.values()}
         git("sparse-checkout", "add", *(f"/{root}" for root in sorted(roots)))
     except subprocess.SubprocessError as error:
         raise ValueError(f"commit {commit[:8]} could not be fetched ({type(error).__name__})") from error
     return into
+
+
+def read(root: Path) -> tuple[Mapping[str, Any], Any, Any]:
+    """The rows of the result file of the repository `root`, its definition and its tests; an error of `run` for a file
+    that cannot be read or has another form."""
+    definition = heavy.load(root)
+    file = root / results.RESULTS.relative_to(results.ROOT)
+    # the bytes: reading as text would turn other line ends into the ones of the script
+    text = file.read_bytes().decode("utf-8")
+    if results.text_of(results.table(text), results.apart(text)) != results.completed(text):
+        why = "a row twice, the order, the blank lines or the line ends"
+        raise results.ReportError(f"not as `scripts/last_test_results.py` writes it ({why})")
+    return results.held(file), definition, heavy.tests_of(root, definition)
 
 
 def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | None = None) -> int:
@@ -285,14 +301,7 @@ def run(args: argparse.Namespace, root: Path, empty: Path, now: datetime | None)
             clear(args.json)
         if args.commit is not None:
             root = fetched(args.commit, args.url, empty)
-        definition = heavy.load(root)
-        # the bytes: reading as text would turn other line ends into the ones of the script
-        text = (root / results.RESULTS.relative_to(results.ROOT)).read_bytes().decode("utf-8")
-        rows = results.table(text)
-        if results.text_of(rows, results.apart(text)) != results.completed(text):
-            why = "a row twice, the order, the blank lines or the line ends"
-            raise results.ReportError(f"not as `scripts/last_test_results.py` writes it ({why})")
-        inventory = heavy.tests_of(root, definition)
+        rows, definition, inventory = read(root)
         verdict = judge(rows, definition, inventory, now or datetime.now(UTC).replace(microsecond=0))
         if args.json:
             write(args.json, document(verdict))

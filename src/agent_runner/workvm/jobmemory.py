@@ -29,6 +29,7 @@ result files are collected meanwhile: neither the timeline nor a result file is 
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 from collections.abc import Awaitable, Callable, Coroutine
@@ -70,6 +71,8 @@ DISK_LIMIT = 4096
 DISK_MARGIN = 1.0
 """Seconds before the end of a run's finalization at which the runner no longer waits for the record: the timeline is
 handed over then."""
+SHELL_SLACK = 0.5
+"""Seconds past its own time limit the runner still waits for the shell of the record; less than `DISK_MARGIN`."""
 
 Point = tuple[int, int | None, int | None, float | None, float | None, int | None]
 POINT_VALUES = 6
@@ -304,7 +307,8 @@ async def _disk_of(
         if wait <= 0:
             found: dict[str, Any] | str = "no_time"
         else:
-            result = await shell(disk_argv(job_id), stdin=None, timeout=wait, limit=DISK_LIMIT)
+            async with asyncio.timeout(wait + SHELL_SLACK):  # also when the shell outlives its own time limit
+                result = await shell(disk_argv(job_id), stdin=None, timeout=wait, limit=DISK_LIMIT)
             found = parse_disk(result, timeline)
     except Exception as error:  # the timeline counts without it
         found = f"error_{type(error).__name__}"

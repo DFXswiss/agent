@@ -13,7 +13,11 @@
    headers of `families.upstream_headers` (the session's own credential-like headers removed, the injection added)
    and `Accept-Encoding: identity`; a provider that cannot be reached is `502`.
 5. **Stream back unchanged** - status, the end-to-end headers and the body in chunks of at most 64 KiB as they
-   arrive. An error answer (`>= 400`) is also kept, up to `ERROR_BYTES`, for the wire's refusal check.
+   arrive. An error answer (`>= 400`) is also kept, up to `ERROR_BYTES`, for the wire's refusal check. The answer to
+   a session also names, for its gateway, the subscription record whose credential served the request, or that there is
+   none (`SUBSCRIPTION_HEADER`, `book.Served.record_id`): the order may change under one grant, so only the relay knows
+   it per request. The gateway keeps it back since the guest change `USAGE-SERVED-BY`; an older one passes it on to the
+   program (an ID, no secret). An answer to a placed test run, which has no gateway, never names one.
 6. **Report** - every `401`, `403`, `429`, `402` and refused model becomes an observation of the session's order, and
    the quota windows an answer carries become a reading of the access (`book.Reports`, written by the loop).
 
@@ -40,11 +44,13 @@ import ssl
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from agent_guest import gateway as guest_gateway
+from agent_guest.gateway_credentials import SUBSCRIPTION_HEADER
 from agent_runner.relay import book as books
 from agent_runner.relay import families, grants, runs, wires
 
@@ -71,9 +77,10 @@ DROPPED = frozenset(
         "set-cookie",
         "server",
         "date",
+        SUBSCRIPTION_HEADER,
     }
 )
-"""Response headers the relay does not pass on (it frames the body itself)."""
+"""Response headers the relay does not pass on (it frames the body itself; the record is only ever its own word)."""
 RUN_REFUSALS = {
     runs.NOT_LISTED: (400, "invalid_request_error"),
     runs.USED_UP: (403, "permission_error"),
@@ -283,11 +290,10 @@ class Relay:
             return
         reading = None
         if call is not None:
-            streaming = (upstream.getheader("Content-Type") or "").strip().lower().startswith("text/event-stream")
             call.status = upstream.status
-            call.reading = reading = runs.Reading(streaming=streaming)
+            call.reading = reading = runs.Reading()
         try:
-            kept = self._stream(handler, upstream, reading)
+            kept = self._stream(handler, upstream, served.record_id, reading)
         finally:
             connection.close()
         self._observe(wire, served, upstream, path=path, body=body, kept=kept)
@@ -296,13 +302,15 @@ class Relay:
         self,
         handler: BaseHTTPRequestHandler,
         upstream: http.client.HTTPResponse,
+        record: str | None,
         meter: guest_gateway.UsageMeter | None = None,
     ) -> bytes:
-        """Send the answer on unchanged; the start of an error answer is returned for the refusal check. With `meter`
-        (a run) the answer is read to its end also when the client went away: what it used counts either way."""
+        """Send the answer on unchanged, with the `record` that served it named in its head; the start of an error
+        answer is returned for the refusal check. With `meter` (a run) the answer is read to its end also when the
+        client went away: what it used counts either way."""
         if meter is not None:
-            return self._metered(handler, upstream, meter)
-        self._head(handler, upstream)
+            return self._metered(handler, upstream, record, meter)
+        self._head(handler, upstream, record)
         kept = bytearray()
         try:
             while chunk := upstream.read1(CHUNK):
@@ -315,23 +323,32 @@ class Relay:
         return bytes(kept)
 
     def _metered(
-        self, handler: BaseHTTPRequestHandler, upstream: http.client.HTTPResponse, meter: guest_gateway.UsageMeter
+        self,
+        handler: BaseHTTPRequestHandler,
+        upstream: http.client.HTTPResponse,
+        record: str | None,
+        meter: guest_gateway.UsageMeter,
     ) -> bytes:
         kept = bytearray()
         gone = False
         try:
-            self._head(handler, upstream)
+            self._head(handler, upstream, record)
         except OSError:
             gone = True
         with contextlib.suppress(OSError, http.client.HTTPException):  # the provider broke off: counted as far as read
             while chunk := upstream.read1(CHUNK):
-                meter.feed(chunk)
+                guest_gateway.guarded(meter, partial(meter.feed, chunk), say=self._say)
                 if upstream.status >= 400 and len(kept) < ERROR_BYTES:
                     kept.extend(chunk[: ERROR_BYTES - len(kept)])
                 if not gone:
                     gone = not self._sent(handler, chunk)
-        meter.finish()
+        guest_gateway.guarded(meter, meter.finish, say=self._say)
         return bytes(kept)
+
+    def _say(self, text: str) -> None:
+        """A line about a run's meter; one that cannot be written fails nothing."""
+        with contextlib.suppress(Exception):
+            self.log(f"relay.meter {text}")
 
     def _sent(self, handler: BaseHTTPRequestHandler, chunk: bytes) -> bool:
         """Whether the client took the chunk."""
@@ -342,12 +359,14 @@ class Relay:
             return False
         return True
 
-    def _head(self, handler: BaseHTTPRequestHandler, upstream: http.client.HTTPResponse) -> None:
-        """The status and the headers of the answer."""
+    def _head(self, handler: BaseHTTPRequestHandler, upstream: http.client.HTTPResponse, record: str | None) -> None:
+        """The status and the headers of the answer, and the subscription record that served it."""
         handler.send_response(upstream.status)
         for name, value in upstream.getheaders():
             if name.lower() not in DROPPED:
                 handler.send_header(name, value)
+        if record is not None:
+            handler.send_header(SUBSCRIPTION_HEADER, record)
         length = upstream.getheader("Content-Length")
         if length is not None and length.isdigit():
             handler.send_header("Content-Length", length)

@@ -681,7 +681,8 @@ keep arriving after your sign-in has expired; to answer, you sign in.
   Exception on the platform (ADR-695, accepted by the owner on 2026-12-11, by default since the owner decision of
   2026-12-14): every linked pull request no person set `off` (the opt-out) is merged by agent.dfx.swiss into an
   allowed base once every condition of ADR-695 §3 holds on its head; a person still merges every release pull request
-  and every protected path.
+  into a production branch and every protected path, and an agent the one into `staging`
+  ([the A38 method](a38.md#ready-and-who-merges)).
   This legacy client itself never merges.
 - Opening a port on a device.
 - A function that exists in only one front end.

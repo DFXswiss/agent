@@ -2,7 +2,8 @@
 // keep it). The lane runs no GitHub reader; the seed writes the one core repository of the volume org, `dfxswiss/agent`,
 // with the pull requests of the big task (`core_pulls` of `scripts/hub_test_volume.py`, TASK-GLANCE), as the pull
 // reader of ADR-1137 writes them: the landing page and the full list show it beside the org's membership, workgroups
-// and devices at volume, and the page of one repository shows its open pull requests (`list:repos.pulls`).
+// and devices at volume, the page of one repository shows its first five open pull requests, and their list page shows
+// all of them (`list:repos.pulls`).
 // The tests run in this order in the project's one worker.
 import { orgPath, test } from './fixtures.ts';
 import { openView } from './views.ts';
@@ -11,7 +12,11 @@ export const COVERS = [
   'route:/o/:org/repos',
   'route:/o/:org/repos/all',
   'list:repos.all',
+  'route:/o/:org/repos/measuring',
+  'route:/o/:org/repos/measuring/runs/all',
+  'list:repos.measuring',
   'route:/o/:org/repos/:owner/:name',
+  'route:/o/:org/repos/:owner/:name/pulls',
   'list:repos.pulls',
   'route:/o/:org/repos/:former',
 ];
@@ -39,6 +44,25 @@ test('route:/o/:org/repos/all', async ({ volume }, info) => {
   });
 });
 
+test('route:/o/:org/repos/measuring', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/repos/measuring',
+    path: orgPath(volume.data, '/repos/measuring'),
+    ready: (page) => page.getByTestId('measuring.run').first(),
+    primary: (page) => page.getByTestId('measuring.back'),
+  });
+});
+
+test('route:/o/:org/repos/measuring/runs/all', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/repos/measuring/runs/all',
+    path: orgPath(volume.data, '/repos/measuring/runs/all'),
+    ready: (page) => page.getByTestId('measuring.run').first(),
+    primary: (page) => page.getByTestId('measuring.all.back'),
+    also: ['list:repos.measuring'],
+  });
+});
+
 test('route:/o/:org/repos/:owner/:name', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org/repos/:owner/:name',
@@ -46,6 +70,15 @@ test('route:/o/:org/repos/:owner/:name', async ({ volume }, info) => {
     // its open pull requests: the list must show rows
     ready: (page) => page.getByTestId('repos.pull').first(),
     primary: (page) => page.getByTestId('repos.repo.release'),
+  });
+});
+
+test('route:/o/:org/repos/:owner/:name/pulls', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/repos/:owner/:name/pulls',
+    path: orgPath(volume.data, `/repos/${REPO}/pulls`),
+    ready: (page) => page.getByTestId('repos.pull').first(),
+    primary: (page) => page.getByTestId('repos.repo.all.back'),
     also: ['list:repos.pulls'],
   });
 });

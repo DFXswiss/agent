@@ -162,6 +162,23 @@ Conventions of CTR-01 (`contracts/README.md`, `decisions/CTR-01.md`) apply uncha
     Rules a schema cannot state (allowed ⊆ models, default ∈
     allowed) are checked by the test.
 
+    **Decision 31a: the second program's models** (2026-12-28, pull request #3612).
+    The example also names the two models of the family `openai` (`agent_hub.agents.programs.FAMILY_MODELS`), so that a use of them is valued at its list price like one of the first program, not at 0.
+    No access allows them there and they carry no label: the family's table alone decides who may choose them, and the entries only value the use.
+    The prices are the provider's own, read on 2026-12-28, in USD per million tokens (input, output, cached input, cache write):
+
+    - `gpt-6.3-astra`: 8.00, 40.00, 0.40, 10.00, and for a whole request above 272 000 input tokens, cached input included, 16.00, 60.00, 0.80, 20.00 (<https://developers.openai.com/api/docs/pricing>, standard processing, cache write of 30 minutes).
+    - `gpt-5.2-codex`: 1.75, 14.00, 0.175, and no price step (<https://developers.openai.com/api/docs/models/gpt-5.2-codex>).
+      The provider charges older models no additional price for a cache write, so a written token costs the input price (<https://developers.openai.com/api/docs/guides/prompt-caching>).
+
+    The context window and the maximum output are the provider's own as well, from the model page of each, read on 2026-12-28.
+    `gpt-6.3-astra` has 1 050 000 and 128 000 tokens (<https://developers.openai.com/api/docs/models/gpt-6.3-astra>), `gpt-5.2-codex` 400 000 and 128 000 (the page named above).
+
+    The price step is the optional `long_context_price` of a model entry, beside `price_per_mtok`, whose form stays.
+    It is judged per request, before requests are summed.
+    A model without an entry, as those of the family `google`, is valued at 0 and listed with the price null.
+    Rows stored before keep their value.
+
 ## Harness
 32. The CTR-01 harness gets `is_open_input`/`open_objects` (decision 22) and the mutation test validates the extra
     field instead of refusing it for such roots.

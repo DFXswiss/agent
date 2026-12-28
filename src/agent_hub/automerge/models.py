@@ -165,6 +165,25 @@ class OrderRequest(BaseModel):
     until: Time | None = None
 
 
+class MergeRuleRequest(BaseModel):
+    """Body of `PUT /v1/orgs/{org}/merge-rules`: one whole rule (`agent_hub.automerge.mergerules`)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    repo: Repo
+    base: Branch
+    merge_after: Literal["review1", "both", "release_gate"]
+    pulls: Literal["all", "admins"]
+    repair_ignores: bool | None = None
+    """Absent: as it is stored (ADR-3374)."""
+
+    @field_validator("repair_ignores")
+    @classmethod
+    def _named(cls, value: bool | None) -> bool:
+        if value is None:
+            raise ValueError("a named value is true or false")
+        return value
+
+
 class LinkRequest(BaseModel):
     """Body of `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge`."""
 

@@ -6,10 +6,12 @@ merge of a pull request (KOR-51) is `test_reviews.py`.
 
 from __future__ import annotations
 
+import asyncio
 import io
 import tarfile
 from collections.abc import Callable
-from typing import Any
+from datetime import UTC, datetime
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 import pytest
@@ -17,6 +19,9 @@ import pytest
 from agent_doubles.github import render
 from agent_doubles.github.objects import EXEC_MODE
 from agent_doubles.github.repos import CheckRun, CommitStatus, Repo, Review, SeedError, World
+from agent_hub.automerge import hubfacts
+from agent_hub.automerge.rules import methods
+from agent_hub.pulls.github_app import AppCredentials, GitHubApp, _Token
 from agent_hub.pulls.graphql import PULL_QUERY
 from agent_runner.github import pullbatch, pullquery
 
@@ -277,6 +282,56 @@ def test_the_hub_reader_s_count_of_changed_files_is_zero_until_the_merge_state_i
     advance(gh, "main", {"src/app.py": "x = 3\n"})
     assert hub_pull(gh)["changedFiles"] == 0
     assert (hub_pull(gh)["mergeable"], hub_pull(gh)["changedFiles"]) == ("CONFLICTING", 2)
+
+
+@pytest.mark.parametrize(("name", "found"), [("hello", ["squash", "rebase"]), ("none", [])])
+def test_the_hub_reader_finds_the_merge_methods_rest_hides(
+    start_github: Callable[..., Any], name: str, found: list[str]
+) -> None:
+    """The follow-up of #3336: the double hides the merge settings in REST as GitHub does and names them in GraphQL, so
+    the hub's own client finds the methods of a synthetic repository. Red on the old state: the double refused the
+    query, and no method was found."""
+    gh = start_github(seed())
+    repo = gh.double.world.repo("octo-org", "hello")
+    repo.merge_settings["allow_merge_commit"] = False
+    assert "allow_merge_commit" not in gh.get(REPO)
+    app = GitHubApp(AppCredentials(1, 1, cast(Any, None)), api_url=gh.double.url, clock=gh.clock)
+    app._token = _Token("double-user-token", gh.clock() + 3600)  # no exchange: it is not what this tests
+    read = hubfacts.AppRead(app, lambda: datetime.fromtimestamp(gh.clock(), UTC))
+    assert asyncio.run(hubfacts.merge_methods(read, f"octo-org/{name}", "main")) == found
+    answer = asyncio.run(app.graphql(methods.SETTINGS_QUERY, {"owner": "octo-org", "name": name}))
+    assert [issue.type for issue in answer.issues] == ([] if found else ["NOT_FOUND"])
+    assert (answer.data["repository"] is None) == (found == [])
+    assert gh.state()["ok"] is True
+
+
+@pytest.mark.parametrize("names", [{"owner": "octo-org"}, {"owner": "octo-org", "name": 1}, {"name": "hello"}])
+def test_the_hub_reader_refuses_a_query_without_a_repository(
+    start_github: Callable[..., Any], names: dict[str, object]
+) -> None:
+    """Review 2 of #3472: a query of the hub's reader whose owner or name is no text is refused and counted as a
+    failure of the double."""
+    gh = start_github(seed())
+    answer = gh.api("POST", "/graphql", {"query": methods.SETTINGS_QUERY, "variables": names})
+    assert (answer.status, [error["type"] for error in answer.json()["errors"]]) == (200, ["UNSUPPORTED"])
+    assert gh.state()["failures"] == ["POST /graphql: malformed hub reader query"]
+
+
+@pytest.mark.parametrize("number", [9, True, "1"])
+def test_the_hub_reader_names_a_pull_request_that_does_not_exist(
+    start_github: Callable[..., Any], number: object
+) -> None:
+    """Review 2 of #3472: the repository is answered and its pull request is null, with GitHub's `NOT_FOUND` at the
+    path of the pull request, and nothing of it is a failure of the double."""
+    gh = start_github(seed())
+    variables = {"owner": "octo-org", "name": "hello", "number": number, "withComments": False, "withContexts": False}
+    answer = gh.api("POST", "/graphql", {"query": PULL_QUERY, "variables": variables})
+    assert answer.status == 200, answer.body
+    assert answer.json()["data"]["repository"] == {"pullRequest": None}
+    assert [(error["type"], error["path"]) for error in answer.json()["errors"]] == [
+        ("NOT_FOUND", ["repository", "pullRequest"])
+    ]
+    assert gh.state()["ok"] is True
 
 
 def test_the_commit_control_route_refuses_what_it_cannot_apply(start_github: Callable[..., Any]) -> None:

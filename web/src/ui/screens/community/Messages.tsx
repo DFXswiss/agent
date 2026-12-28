@@ -6,10 +6,12 @@
 // (`MessageActions`). New messages arrive at the top, where the reader already is; after an own post the list shows
 // its top again.
 //
-// The messages are a `WindowedList` newest first (ADR-086 section 1): `WINDOW` rows at first, earlier loaded ones
-// `PAGE` at a time below, at most `MAX_ROWS` rendered; the newest message of a day carries the day label.
+// The messages are a `WindowedList` newest first (ADR-086 section 1): `WINDOW` rows at first, earlier ones `PAGE` at a
+// time as the reader scrolls down, also from the hub (`onOlder`), at most `MAX_ROWS` rendered. A conversation has no
+// limit of ten and no list page: nothing stands below it (`tests/scripts/ten-entries/scan.ts`).
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import type { Community } from '../../../core/community/engine';
+import type { ListPaging } from '../../../core/lists/window';
 import type { CommunityMessage } from '../../../core/store/slices/community';
 import { useI18n } from '../../i18n';
 import { type RowAttributes, type RowProps, WindowedList } from '../../lists/WindowedList';
@@ -17,7 +19,7 @@ import { MessageActions } from './MessageActions';
 import { initials } from '../../work/Avatar';
 import { Mark, MessageText, Received } from './parts';
 
-/** Rows rendered at first, rows added by "Show earlier", the cap. */
+/** Rows rendered at first, rows added by a move, the cap. */
 export const WINDOW = 100;
 export const PAGE = 50;
 export const MAX_ROWS = 200;
@@ -112,11 +114,14 @@ export function Messages({
   me,
   engine,
   onNotice,
+  older,
 }: {
   readonly messages: readonly CommunityMessage[];
   readonly me: string | null;
   readonly engine: Community;
   readonly onNotice: (text: string) => void;
+  /** The hub's older messages: whether there are any, and the read of the next page. */
+  readonly older: ListPaging;
 }) {
   const { t } = useI18n();
   const top = useRef<HTMLDivElement>(null);
@@ -158,6 +163,10 @@ export function Messages({
         rowClassName="[&:has([role=dialog])]:[content-visibility:visible]"
         rowAttributes={attributes}
         testId="community.list"
+        hasMore={older.hasMore}
+        loading={older.loading}
+        failed={older.failed}
+        onLoadMore={older.loadMore}
       />
     </section>
   );

@@ -92,7 +92,7 @@ import re
 from typing import Any
 from urllib.parse import quote
 
-from agent_runner.github import access, actions, dispatch_facts, gitdata, ops, reach
+from agent_runner.github import absent, access, actions, dispatch_facts, gitdata, ops, reach
 from agent_runner.github.actions import _same
 from agent_runner.github.client import GitHubClient, GitHubError, refused_here
 from agent_runner.operations import contract, rules
@@ -195,12 +195,9 @@ def _default_branch(found: dict[str, Any]) -> str:
 async def _workflow_file(github: GitHubClient, repo: str, workflow: str, ref: str) -> dict[str, Any] | None:
     """GitHub's answer for the workflow file at `ref` (a commit or a branch), None when there is no such file (`404`,
     or a directory of that name, whose listing is a list); an access refusal keeps its next step."""
-    path = f"/repos/{repo}/contents/{WORKFLOWS}/{workflow}"
     try:
-        answer = await github.request("GET", path, params={"ref": ref})
+        answer = await absent.contents(github, repo, f"{WORKFLOWS}/{workflow}", ref)
     except GitHubError as error:
-        if error.kind == "not_found":
-            return None
         refused = reach.refusal(github, repo, error)
         if refused is not None:
             try:
@@ -208,7 +205,7 @@ async def _workflow_file(github: GitHubClient, repo: str, workflow: str, ref: st
             finally:
                 del refused
         raise
-    found = answer.data
+    found = None if answer is None else answer.data
     return found if isinstance(found, dict) and found.get("type") == "file" else None
 
 

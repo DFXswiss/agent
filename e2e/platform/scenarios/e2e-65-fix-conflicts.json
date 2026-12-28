@@ -114,7 +114,7 @@
     {
       "id": "fix-merge",
       "expect": {
-        "user_text_contains": "Platform instruction \"fix merge conflicts\" (v2, priority 1) for pull request kz61-org/kz61-app-w5q8#2:",
+        "user_text_contains": "Platform instruction \"fix merge conflicts\" (v3, priority 1) for pull request kz61-org/kz61-app-w5q8#2:",
         "has_tool_result": false,
         "min_messages": 15
       },
@@ -232,7 +232,7 @@
     {
       "id": "foreign-checkout",
       "expect": {
-        "user_text_contains": "Platform instruction \"fix merge conflicts\" (v2, priority 1) for pull request kz61-org/kz61-app-w5q8#1:",
+        "user_text_contains": "Platform instruction \"fix merge conflicts\" (v3, priority 1) for pull request kz61-org/kz61-app-w5q8#1:",
         "has_tool_result": false,
         "min_messages": 27
       },

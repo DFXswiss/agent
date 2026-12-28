@@ -1,7 +1,6 @@
 """The two marks on an open pull request that hold the hub's Ready and its merge (ADR-695, addendum of 2026-12-25).
 
-- `waits_for`: the pull request carries a label `waits-for:<login>` (`LABEL`, the person-wait of
-  `agent_hub.openpulls.store`); a label without a login holds nothing.
+- `waits_for`: the pull request waits for a person, a row of the hub (`agent_hub.personwaits`); no label is read.
 - `earlier_open`: the line `Merge order` of the section `Depends on` of its text names an earlier pull request that is
   open (`after_pulls`). The forms are `#N first` and `after #N`, each also with several numbers (`after #1, #2 and #3`)
   and with the repository or the address of the pull request in front of the number (`after agent#N`) or the word itself
@@ -12,12 +11,12 @@
   read without its backticks (`rules.text`).
 
 **Until when.** Both are read from the hub's own rows in the statement that decides (`FACTS`,
-`OUTSIDE`), never from a stored verdict, so a hold ends by itself: with the label, and once the named pull
-request is no longer open. A named pull request that was closed without a merge holds nothing either, since it may never
-be merged; reopened, it holds again. A number the hub keeps no pull request of holds nothing. Two open pull requests
-that name each other hold both until one text changes.
+`OUTSIDE`), never from a stored verdict, so a hold ends by itself: once a person ended the wait, and once the
+named pull request is no longer open. A named pull request that was closed without a merge holds nothing either, since
+it may never be merged; reopened, it holds again. A number the hub keeps no pull request of holds nothing. Two open pull
+requests that name each other hold both until one text changes.
 
-**From where.** The labels are those of the reader's row of the pull request. The numbers are the kept fact
+**From where.** The wait is the row of the pull request in `hub.pull_person_wait`. The numbers are the kept fact
 `AFTER_PULLS`, which the build of the facts takes from the text it reads (`agent_hub.automerge.hubfacts.build`); a
 build without it, from before this fact, names none and is replaced within `hubfacts.MAX_AGE_S`.
 """
@@ -25,14 +24,13 @@ build without it, from before this fact, names none and is replaced within `hubf
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from typing import Any, LiteralString
 
-from agent_hub.automerge import admins
+from agent_hub import personwaits
+from agent_hub.automerge import admins, mergerules
 from agent_hub.automerge.rules import text
 
-LABEL = "waits-for:"
-"""The start of the label (`agent_hub.openpulls.store.LABEL_PREFIX`); the login follows."""
 MERGE_ORDER = "Merge order"
 """The line of the section `Depends on` that names earlier pull requests (.github/PULL_REQUEST_TEMPLATE.md)."""
 AFTER_PULLS = "after_pulls"
@@ -89,17 +87,6 @@ def after_pulls(body: object, repo: str, number: int) -> list[int]:
     return sorted(numbers - {number, 0})[:NUMBERS_MAX]
 
 
-def waits_for(labels: Iterable[object]) -> bool:
-    """A label names a person the pull request waits for (module docstring); `_WAITS` in SQL."""
-    return any(
-        isinstance(label, str) and label.lower().startswith(LABEL) and bool(label[len(LABEL) :].strip())
-        for label in labels
-    )
-
-
-_WAITS: LiteralString = (
-    "EXISTS (SELECT 1 FROM unnest(p.labels) l WHERE lower(left(l, 10)) = 'waits-for:' AND btrim(substr(l, 11)) <> '')"
-)
 _EARLIER: LiteralString = (
     "EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(f.facts -> 'after_pulls') = 'array'"
     " THEN f.facts -> 'after_pulls' ELSE '[]'::jsonb END) n JOIN hub.core_pull e ON e.repo_id = p.repo_id"
@@ -107,17 +94,20 @@ _EARLIER: LiteralString = (
 )
 FACTS: LiteralString = (
     "f.facts || jsonb_build_object('waits_for', "
-    + _WAITS
+    + personwaits.WAITS
     + ", 'earlier_open', "
     + _EARLIER
     + ", 'from_admin', "
     + admins.CORE
+    + ", 'review2_after', "
+    + mergerules.FACT
     + ") AS facts"
 )
-"""The kept facts of a pull request (`p` its row of `hub.core_pull`, `f` its kept facts) with the two holds as they are
-now and whether it comes from an admin (`agent_hub.automerge.admins`), for every statement that decides Ready or a
-merge; null without kept facts. The labels are a column of the row the statement reads anyway, each number one probe of
-the unique key `(repo_id, number)`, at most `NUMBERS_MAX`."""
+"""The kept facts of a pull request (`p` its row of `hub.core_pull`, `f` its kept facts) with the two holds, whether it
+comes from an admin (`agent_hub.automerge.admins`) and the setting of the merge (`mergerules.KEY`, no hold) as they are
+now, for every statement that decides Ready or a merge; null without kept facts. The wait is one probe
+of a primary key, each number one probe of the unique key `(repo_id, number)`, at most `NUMBERS_MAX`, and the
+setting two probes of primary keys."""
 OUTSIDE: LiteralString = (
     "(CASE WHEN jsonb_typeof(p.facts -> 'after_pulls') = 'array' THEN EXISTS (SELECT 1 FROM"
     " jsonb_array_elements_text(p.facts -> 'after_pulls') n JOIN hub.pull_record_pull e ON e.org_id = p.org_id"

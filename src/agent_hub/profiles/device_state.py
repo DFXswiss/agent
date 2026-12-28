@@ -91,9 +91,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
 
 
 def lists(request: StateRequest) -> tuple[Read, ...]:
-    """The read of the stored profiles, for a device with a workgroup."""
-    assigned = request.view.assigned()
-    return (store.definitions_read(assigned),) if assigned else ()
+    """The read of the stored profiles, for a device without a workgroup as well (`Section.lists`)."""
+    return (store.definitions_read(request.view.assigned()),)
 
 
 SECTION = Section(("agent_profiles",), provide, lists)

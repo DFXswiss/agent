@@ -6,7 +6,9 @@
 // head, the figures as its facts list (the label beside the value), then the sessions as its table - Session (the role
 // and the short ID), Model, State (ring and word), Tokens, Runtime - whose row menu opens the sheet with every figure of
 // the session in words and the subscriptions that served it; below the card the breakdown of the work VMs and test
-// runs, one row each (a `WindowedList`, newest first). Read from
+// runs, one row each, newest first. Both lists show the ten newest (`limit` of the read) and link to their pages
+// (`screens/task/ConsumptionScreen.tsx`): the sessions with the hub's number, the breakdown without one, because its
+// test runs are sealed events the hub cannot count. Read from
 // `GET /v1/tasks/{task}/consumption` when the tab opens, when the task changes its state, every minute while it works
 // (the figures grow), after a reconnect and with "Reload"; the runtime of the work VMs is what the hub measured of them
 // (a work VM is not logged, ADR-3022), that of the Macs comes from their sealed state
@@ -16,14 +18,19 @@
 // same pull come the test runs (ADR-477 section 6, `core/consumption/machines.ts`): in the summary
 // their number by result, the waiting and the run time, and a note on the capacity the task's VMs reserved - its
 // vCPU-hours and GiB-hours stand once, in the USD equivalent: a reservation, not use, and where the use was not
-// measured -, in the breakdown one row per test run
-// (all rows in one order, newest first). The pull reads at most `MACHINE_PAGES` pages; when older events
-// remain, a line says the figures miss them. A figure that was never measured says "not measured", never 0. Every
-// session row also names the Claude subscriptions that served it with their figures (ADR-103 section 5,
+// measured -, in the breakdown one row per test run. A task that ran jobs in work VMs before these stopped being
+// logged (ADR-3022) also shows those stored jobs as one figure, their number by result and their run time, with
+// the note that they end with that release; every other task shows nothing of them. Their rows are no part of the
+// breakdown (the chat of their session shows each). The pull reads at most `MACHINE_PAGES` pages; when older events
+// remain, a line says the figures miss them. The stored jobs have a pull of their own (`JOB_PAGES`) and are the first
+// the event store drops, so they never displace a test run or a Mac; they show once that pull is done, with a line
+// when older ones are missing and one for the events this browser could not read. A figure that was never measured
+// says "not measured", never 0. Every session row also names the subscriptions that served it with their figures (ADR-103 section 5,
 // `ui/subscriptions/served.ts`). The real charges of the task (its total and per session) are on the tab "Costs" only
 // (rule E-61, ADR-642: until then this tab repeated them).
 import { Card } from '../../calm/Card';
 import { Info } from '../../calm/Info';
+import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { RowMenu } from '../../calm/RowMenu';
 import { ShortId } from '../../calm/ShortId';
@@ -45,8 +52,17 @@ import {
   type WorkvmRow,
 } from '../../../core/consumption/consumption';
 import { type ServedName, servedText, useServedName } from '../../subscriptions/served';
-import { machineClock, type Machines, stillRunning, type TestRunRow } from '../../../core/consumption/machines';
 import {
+  machineClock,
+  type Machines,
+  storedJobs,
+  type StoredJobs,
+  stillRunning,
+  type TestRunRow,
+} from '../../../core/consumption/machines';
+import {
+  JOB_KINDS,
+  JOB_PAGES,
   MACHINE_KINDS,
   MACHINE_PAGES,
   type MachineStates,
@@ -66,9 +82,8 @@ import { useNow } from '../../countdown/useNow';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
-import { type RowProps, WindowedList } from '../../lists/WindowedList';
+import type { RowProps } from '../../lists/WindowedList';
 import type { TaskTabProps } from '../../registries/task-tabs';
-import { MAX_ROWS, PAGE, sameValue } from '../../screens/members/lists';
 import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
 
@@ -79,7 +94,7 @@ export type Item =
   | { readonly kind: 'workvm'; readonly row: WorkvmRow }
   | { readonly kind: 'test'; readonly row: TestRunRow; readonly now: number };
 
-function itemKey(item: Item): string {
+export function itemKey(item: Item): string {
   switch (item.kind) {
     case 'session':
       return item.row.sessionId;
@@ -117,10 +132,10 @@ export function resultsText(t: Translate, locale: Locale, results: Readonly<Reco
 }
 
 /** The size a VM reserved: "4 × package (4 cores, 8.0 GiB)" for one of the packages of 1 CPU core, 2 GiB RAM, 15 GiB disk,
- * "standard (4 cores, 8.0 GiB)" for an older one (history); the old size alone when the hub's `sizes` do not name it;
- * "–" for a run that names neither. */
+ * "standard (4 cores, 8.0 GiB)" for an older one (history); the old size alone when the hub's `sizes` do not name it
+ * (a run names exactly one of the two, `parseTestRun`). */
 function sizeText(t: Translate, locale: Locale, row: TestRunRow): string {
-  if (row.cpus === null || row.memoryMib === null) return row.size ?? '–';
+  if (row.cpus === null || row.memoryMib === null) return row.size!;
   if (row.size === null)
     return t('consumption.size.package', {
       cpus: formatNumber(row.cpus, locale),
@@ -199,10 +214,10 @@ export function memoryText(t: Translate, locale: Locale, memory: Memory | null):
 }
 
 /** A row of the session table: a session with what the sheet of its row shows (module comment). */
-type SessionItem = Extract<Item, { kind: 'session' }>;
+export type SessionItem = Extract<Item, { kind: 'session' }>;
 
 /** All figures of a session in words with the subscriptions that served it: the sheet of its row ("Details"). */
-function SessionText({ item }: { readonly item: SessionItem }) {
+export function SessionText({ item }: { readonly item: SessionItem }) {
   const { t, locale } = useI18n();
   const row = item.row;
   return (
@@ -219,7 +234,10 @@ function SessionText({ item }: { readonly item: SessionItem }) {
         cpu: cpuText(t, locale, row.cpu),
         memory: memoryText(t, locale, row.memory),
       })}{' '}
-      <span data-testid="consumption.session.subscriptions" data-current={row.subscriptions?.current ?? ''}>
+      <span
+        data-testid="consumption.session.subscriptions"
+        data-current={row.subscriptions?.current?.subscriptionId ?? ''}
+      >
         {servedText(t, locale, row.subscriptions, item.name, item.now)}
       </span>
     </span>
@@ -227,7 +245,7 @@ function SessionText({ item }: { readonly item: SessionItem }) {
 }
 
 /** "Main session", "Subagent (level 2)". */
-function roleName(t: Translate, row: SessionRow): string {
+export function roleName(t: Translate, row: SessionRow): string {
   return row.role === 'main' ? t('consumption.role.main') : t('consumption.role.subagent', { depth: row.depth });
 }
 
@@ -291,35 +309,29 @@ function sessionColumns(t: Translate, locale: Locale, open: (id: string) => void
   ];
 }
 
-/** The rows of the window are the cells of `ResponsiveTable` (`renderWindow`): no row component of its own. */
-function Unused(): null {
-  return null;
-}
-
-/** The sessions of the task as the design's table below the figures, every figure of a session in its sheet. */
-function SessionTable({ items }: { readonly items: readonly SessionItem[] }) {
+/** The ten newest sessions of the task as the design's table below the figures, every figure of a session in its sheet;
+ *  `total`: how many the task has, as the hub counts them. */
+function SessionTable({
+  items,
+  total,
+  allTo,
+}: {
+  readonly items: readonly SessionItem[];
+  readonly total: number;
+  readonly allTo: string;
+}) {
   const { t, locale } = useI18n();
   const [open, setOpen] = useState<string | null>(null);
   const shown = open === null ? undefined : items.find((item) => item.row.sessionId === open);
   return (
-    <div className="-mx-4 -mb-4 min-w-0 border-t border-gray-200" data-testid="consumption.sessions">
-      <WindowedList
-        listId="task.sessions"
-        items={items}
-        getKey={itemKey}
-        Row={Unused}
-        newest="start"
-        page={PAGE}
-        maxRows={MAX_ROWS}
-        testId="consumption.sessions.window"
-        renderWindow={(rows) => (
+    <div className="-mx-4 -mb-4 min-w-0 border-t border-gray-200 px-4" data-testid="consumption.sessions">
+      <Overview total={total} allTo={allTo} testId="consumption.sessions.overview">
+        <div className="-mx-4">
           <ResponsiveTable
             label={t('consumption.sessions')}
             columns={sessionColumns(t, locale, setOpen)}
-            rows={rows}
+            rows={items}
             getKey={itemKey}
-            limit={rows.length}
-            capped
             rowAttributes={(item) => ({
               'data-testid': 'consumption.session.row',
               'data-session': item.row.sessionId,
@@ -327,8 +339,8 @@ function SessionTable({ items }: { readonly items: readonly SessionItem[] }) {
             })}
             testId="consumption.sessions.table"
           />
-        )}
-      />
+        </div>
+      </Overview>
       {shown !== undefined && (
         <Sheet
           title={roleName(t, shown.row)}
@@ -346,9 +358,9 @@ function SessionTable({ items }: { readonly items: readonly SessionItem[] }) {
 }
 
 /** A row of the breakdown below the sessions: a work VM or a test run. */
-type MachineItem = Exclude<Item, { kind: 'session' }>;
+export type MachineItem = Exclude<Item, { kind: 'session' }>;
 
-function BreakdownRow({ item }: RowProps<MachineItem>) {
+export function BreakdownRow({ item }: RowProps<MachineItem>) {
   const { t, locale } = useI18n();
   if (item.kind === 'test') return <MachineRow item={item} />;
   const vm = item.row;
@@ -387,7 +399,7 @@ function Figure({
 }
 
 /** The events of the task's machines and what follows from them at `now` (module comment). */
-interface MachineView {
+export interface MachineView {
   readonly states: MachineStates;
   /** Null until the events are read, false when they could not be read: then nothing of them is known (never 0). */
   readonly known: boolean | null;
@@ -397,34 +409,91 @@ interface MachineView {
   readonly evicted: boolean;
   readonly now: number;
   readonly figures: Machines;
+  /** The stored jobs, none until their own pull is done. */
+  readonly jobs: StoredJobs;
+  /** Whether the pull of the stored jobs could not be read. */
+  readonly jobsFailed: boolean;
+  /** Older stored jobs were left out by the page limit or dropped by the event store (a note says so). */
+  readonly jobsCut: boolean;
+  /** The events of stored jobs this browser could not read: the figure misses them (a note says so). */
+  readonly jobsUnread: number;
 }
 
 const NO_SESSIONS: readonly SessionRow[] = [];
-const NO_MACHINES: MachineStates = { macs: [], testRuns: [] };
+const NO_MACHINES: MachineStates = { macs: [], testRuns: [], jobs: [], jobsUnread: 0 };
 const NO_SIZES: Sizes = {};
 
-function useMachines(
+/**
+ * Pulls at most `pages` pages of the task's events of `kinds`, whichever page of the chat is loaded, as the paged list
+ * `key`: whether they are read (null: not yet, false: they could not be), whether the page limit left older ones out
+ * (`cut`, ADR-086 section 1: never every page) and whether the bounded event store dropped some (`evicted`, kept until
+ * the next read is done: that read starts the boundary of the list anew while the figures still miss the events).
+ */
+function usePulled(
+  org: string,
+  wg: string | undefined,
+  task: string,
+  key: string,
+  kinds: readonly string[],
+  pages: number,
+  attempt: number,
+): Pick<MachineView, 'known' | 'cut' | 'evicted'> {
+  const { app } = useAppEnv();
+  const [pulled, setPulled] = useState<{
+    readonly task: string;
+    readonly ok: boolean;
+    readonly cut: boolean;
+    readonly dropped: boolean;
+  } | null>(null);
+  const page = useStore((state) => state.pages[key], app.store);
+  useEffect(() => {
+    if (wg === undefined) return undefined;
+    let live = true;
+    const done = (ok: boolean, cut: boolean) => {
+      if (live) setPulled({ task, ok, cut, dropped: false });
+    };
+    // the list of the events, from the bottom (boundary 0) again for each read
+    setPage(app.store, key, { status: 'ready', before: null, list: { scope: wg, query: { kinds, task } } });
+    // every opening of the tab, "Reload" and a resync read anew: while the tab was closed the live channel skipped the
+    // task's test runs (`attempt` only counts the rounds)
+    pullPages(app.tasks, org, wg, { kinds, task, pages }).then(
+      (read) => done(true, read.cut),
+      () => done(false, false),
+    );
+    return () => {
+      live = false;
+      if (boundaryOf(app.store.getState().pages[key]) > 0)
+        setPulled((last) => (last === null ? null : { ...last, dropped: true }));
+    };
+  }, [app, org, wg, task, key, kinds, pages, attempt]);
+  return {
+    known: pulled?.task === task ? pulled.ok : null,
+    cut: pulled?.task === task && pulled.cut,
+    evicted: boundaryOf(page) > 0 || (pulled?.task === task && pulled.dropped),
+  };
+}
+
+/** The machines of `task`; `withJobs` false: the stored jobs are not read (the page of the breakdown shows none). */
+export function useMachines(
   org: string,
   wg: string | undefined,
   task: string,
   found: TaskConsumption | null,
   retry: number,
+  withJobs = true,
 ): MachineView {
   const { app } = useAppEnv();
   const select = useMemo(() => (wg === undefined ? () => NO_MACHINES : selectMachineStates(wg, task)), [wg, task]);
   const states = useStore(select, app.store);
-  // the events of the task's Macs and test runs, whichever page of the chat is loaded
-  // `cut`: the page limit left older events out (ADR-086 section 1: never every page), so the figures miss them
-  const [pulled, setPulled] = useState<{ readonly task: string; readonly ok: boolean; readonly cut: boolean } | null>(
-    null,
-  );
   // while the tab is mounted it shows the task and its machine events as a paged list (core/store/focus.ts,
   // slices/pages.ts): the live channel stores the task's test runs (a bulk kind it skips for a task no view
   // shows), the bounded event store keeps the list's events before everything else and raises its boundary when it
   // still drops one (then a note says so), and a resync of the channel reads the events again
   const [resynced, setResynced] = useState(0);
   const key = `consumption ${wg ?? ''} ${task}`;
-  const page = useStore((state) => state.pages[key], app.store);
+  // the list of the stored jobs is never shown (`focus.ts`): the event store drops them before the machine events and
+  // still raises the boundary of their list
+  const jobsKey = `consumption jobs ${wg ?? ''} ${task}`;
   useEffect(() => {
     if (wg === undefined) return undefined;
     const release = show(app.store, { scope: wg, task, key, refresh: () => setResynced((n) => n + 1) });
@@ -433,36 +502,14 @@ function useMachines(
       app.store.update('pages', (pages) => {
         const rest = { ...pages };
         delete rest[key];
+        delete rest[jobsKey];
         return rest;
       });
     };
-  }, [app, wg, task, key]);
+  }, [app, wg, task, key, jobsKey]);
   const attempt = retry + resynced;
-  useEffect(() => {
-    if (wg === undefined) return undefined;
-    let live = true;
-    const done = (ok: boolean, cut: boolean) => {
-      if (live) setPulled({ task, ok, cut });
-    };
-    // the list of the machine events, from the bottom (boundary 0) again for each read
-    setPage(app.store, key, {
-      status: 'ready',
-      before: null,
-      list: { scope: wg, query: { kinds: MACHINE_KINDS, task } },
-    });
-    // every opening of the tab, "Reload" and a resync read anew: while the tab was closed the live channel skipped the
-    // task's test runs (`attempt` only counts the rounds)
-    pullPages(app.tasks, org, wg, { kinds: MACHINE_KINDS, task, pages: MACHINE_PAGES }).then(
-      (read) => done(true, read.cut),
-      () => done(false, false),
-    );
-    return () => {
-      live = false;
-    };
-  }, [app, org, wg, task, key, attempt]);
-  const known = pulled?.task === task ? pulled.ok : null;
-  const cut = pulled?.task === task && pulled.cut;
-  const evicted = boundaryOf(page) > 0;
+  const { known, cut, evicted } = usePulled(org, wg, task, key, MACHINE_KINDS, MACHINE_PAGES, attempt);
+  const stored = usePulled(org, withJobs ? wg : undefined, task, jobsKey, JOB_KINDS, JOB_PAGES, attempt);
   // by the newest state of each machine: the clock stops once everything has ended (a Mac's running flag does not
   // depend on the time); read once per change of the events, not at every tick
   const running = useMemo(() => stillRunning(states.testRuns) || macRuntime(states.macs, 0).running, [states]);
@@ -471,7 +518,15 @@ function useMachines(
   // the events are read once per change; a tick only applies the time to what grows with it (KOR-35, `machineClock`)
   const clock = useMemo(() => machineClock(states.testRuns, sizes), [states, sizes]);
   const figures = useMemo(() => clock(now), [clock, now]);
-  return useMemo(() => ({ states, known, cut, evicted, now, figures }), [states, known, cut, evicted, now, figures]);
+  // a job the chat had read before shows only with the others and the note on where they end
+  const jobs = useMemo(() => storedJobs(stored.known === true ? states.jobs : []), [states, stored.known]);
+  const jobsFailed = stored.known === false;
+  const jobsCut = stored.known === true && (stored.cut || stored.evicted);
+  const jobsUnread = stored.known === true ? states.jobsUnread : 0;
+  return useMemo(
+    () => ({ states, known, cut, evicted, now, figures, jobs, jobsFailed, jobsCut, jobsUnread }),
+    [states, known, cut, evicted, now, figures, jobs, jobsFailed, jobsCut, jobsUnread],
+  );
 }
 
 /** The test runs of the summary: their number by result, waiting and run time (ADR-477 section 6). */
@@ -488,16 +543,39 @@ function machineText(t: Translate, locale: Locale, view: MachineView): string {
   });
 }
 
+/** What the machine events miss: older ones the page limit left out, and those the event store dropped. */
+export function MachineNotes({ machines }: { readonly machines: MachineView }) {
+  const { t, locale } = useI18n();
+  if (machines.known !== true) return null;
+  return (
+    <>
+      {machines.cut && (
+        <p className="text-sm text-gray-700" data-testid="consumption.machines-cut">
+          {t('consumption.machines.cut', { events: formatNumber(MACHINE_PAGES * PAGE_MAX, locale) })}
+        </p>
+      )}
+      {machines.evicted && (
+        <p className="text-sm text-gray-700" data-testid="consumption.machines-evicted">
+          {t('consumption.machines.evicted')}
+        </p>
+      )}
+    </>
+  );
+}
+
 /** The summary and the split per model (module comment). */
 function Summary({
   found,
   machines,
   sessions,
+  pages,
   reload,
 }: {
   readonly found: TaskConsumption;
   readonly machines: MachineView;
   readonly sessions: readonly SessionItem[];
+  /** The address the pages of the two lists stand below. */
+  readonly pages: string;
   readonly reload: ReactNode;
 }) {
   const { t, locale } = useI18n();
@@ -505,6 +583,7 @@ function Summary({
   const machinesKnown = machines.known;
   const now = machines.now;
   const testRuns = machines.figures.summary.testRuns;
+  const jobs = machines.jobs;
   const total = found.total;
   const bases = total.valueBases.map((basis) => t(`consumption.basis.${basis}`)).join(', ');
   return (
@@ -580,6 +659,18 @@ function Summary({
           <Figure label={t('consumption.test-runs')} testId="consumption.test-runs">
             {machineText(t, locale, machines)}
           </Figure>
+          {/* only a task with jobs stored before work VMs stopped being logged (ADR-3022) shows them */}
+          {(machines.jobsFailed || jobs.count > 0 || machines.jobsUnread > 0) && (
+            <Figure label={t('consumption.jobs')} testId="consumption.jobs">
+              {machines.jobsFailed || jobs.count === 0
+                ? t('consumption.machines.unknown')
+                : t('consumption.jobs.value', {
+                    count: formatNumber(jobs.count, locale),
+                    results: resultsText(t, locale, jobs.results),
+                    run: formatRuntime(jobs.runMs),
+                  })}
+            </Figure>
+          )}
           <Figure label={t('consumption.reserved')} testId="consumption.reserved">
             {machinesKnown !== true
               ? t(machinesKnown === null ? 'consumption.machines.loading' : 'consumption.machines.unknown')
@@ -598,14 +689,15 @@ function Summary({
             )}
           </Figure>
         </dl>
-        {machinesKnown === true && machines.cut && (
-          <p className="text-sm text-gray-700" data-testid="consumption.machines-cut">
-            {t('consumption.machines.cut', { events: formatNumber(MACHINE_PAGES * PAGE_MAX, locale) })}
+        <MachineNotes machines={machines} />
+        {machines.jobsCut && (
+          <p className="text-sm text-gray-700" data-testid="consumption.jobs-cut">
+            {t('consumption.jobs.cut')}
           </p>
         )}
-        {machinesKnown === true && machines.evicted && (
-          <p className="text-sm text-gray-700" data-testid="consumption.machines-evicted">
-            {t('consumption.machines.evicted')}
+        {machines.jobsUnread > 0 && (
+          <p className="text-sm text-gray-700" data-testid="consumption.jobs-unread">
+            {t('consumption.jobs.unread', { events: formatNumber(machines.jobsUnread, locale) })}
           </p>
         )}
         {found.models.length > 0 && (
@@ -630,7 +722,7 @@ function Summary({
             </dl>
           </>
         )}
-        {sessions.length > 0 && <SessionTable items={sessions} />}
+        {sessions.length > 0 && <SessionTable items={sessions} total={total.sessions} allTo={`${pages}/sessions`} />}
       </div>
     </Card>
   );
@@ -668,7 +760,7 @@ export function useConsumption(
     const done = (value: Read) => {
       if (live) setRead({ task: taskId, value });
     };
-    loadTaskConsumption(app.tasks, taskId).then(
+    loadTaskConsumption(app.tasks, taskId, OVERVIEW_LIMIT).then(
       (found) => done({ status: 'ready', found }),
       (failure: unknown) => done({ status: 'error', code: sendErrorCode(failure) }),
     );
@@ -694,6 +786,13 @@ export function useDayNow(now: number): number {
   return now;
 }
 
+/** The breakdown of the work VMs and test runs in its one order. */
+export const machineItems = (vms: readonly WorkvmRow[], runs: readonly TestRunRow[], now: number): MachineItem[] =>
+  [
+    ...vms.map((vm): MachineItem => ({ kind: 'workvm', row: vm })),
+    ...runs.map((run): MachineItem => ({ kind: 'test', row: run, now })),
+  ].sort(newestFirst);
+
 export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -712,6 +811,7 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
     again();
     setRetry((n) => n + 1);
   };
+  const pages = `/o/${encodeURIComponent(orgId)}/t/${encodeURIComponent(taskId)}/consumption`;
   const rowNow = useDayNow(machines.now);
   const { testRuns } = machines.figures;
   // the session rows say "first … / last …" in relative words (`servedText`), so they take the clock of every tick
@@ -727,15 +827,10 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
   // the test-run rows are rebuilt only when a row changes: a tick within the day keeps their arrays unless one
   // of them grows (KOR-35, `useDayNow`)
   const items = useMemo<readonly MachineItem[]>(
-    () =>
-      read.status === 'ready'
-        ? [
-            ...read.found.workvms.map((vm): MachineItem => ({ kind: 'workvm', row: vm })),
-            ...testRuns.map((run): MachineItem => ({ kind: 'test', row: run, now: rowNow })),
-          ].sort(newestFirst)
-        : [],
+    () => (read.status === 'ready' ? machineItems(read.found.workvms, testRuns, rowNow) : []),
     [read, testRuns, rowNow],
   );
+  const workvms = read.status === 'ready' ? read.found.total.workvms : 0;
   const button = (
     <button type="button" className={`${BUTTON} min-h-11 md:min-h-8`} onClick={reload} data-testid="consumption.reload">
       {t('consumption.reload')}
@@ -751,7 +846,7 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
       )}
       {read.status === 'ready' && row !== undefined ? (
         // the design's card: "Reload" in its head, the figures as its facts list, the sessions as its table
-        <Summary found={read.found} machines={machines} sessions={sessionItems} reload={button} />
+        <Summary found={read.found} machines={machines} sessions={sessionItems} pages={pages} reload={button} />
       ) : (
         <span className="self-start">{button}</span>
       )}
@@ -759,35 +854,34 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
       {read.status === 'ready' && row === undefined && sessionItems.length > 0 && (
         <Card title={t('consumption.sessions')} titleId={sessionsId} headBelow={8}>
           <div className={CARD_BODY}>
-            <SessionTable items={sessionItems} />
+            <SessionTable items={sessionItems} total={read.found.total.sessions} allTo={`${pages}/sessions`} />
           </div>
         </Card>
-      )}
-      {read.status === 'ready' && read.found.truncated && (
-        <p className="text-sm text-gray-600" data-testid="consumption.truncated">
-          {t('consumption.breakdown.truncated')}
-        </p>
       )}
       {items.length > 0 && (
         <Card
           title={t('consumption.machines-breakdown')}
           titleId={breakdownId}
-          // no number beside the title: the hub may cut the breakdown (`truncated`, rule E-58)
+          // no number beside the title: the test runs are sealed, so nobody counts the breakdown (rule E-58)
           headBelow={16}
         >
-          <WindowedList
-            listId="task.consumption"
-            items={items}
-            getKey={itemKey}
-            Row={BreakdownRow}
-            same={sameValue}
-            newest="start"
-            page={PAGE}
-            maxRows={MAX_ROWS}
-            testId="consumption.breakdown"
-            className="flex flex-col gap-2 px-4 pb-4 text-sm"
-            rowHeight="sm"
-          />
+          <div className={CARD_BODY}>
+            <Overview
+              total={null}
+              more={Math.max(workvms, items.length) > OVERVIEW_LIMIT}
+              allTo={`${pages}/machines`}
+              testId="consumption.breakdown.overview"
+            >
+              <OverviewList
+                items={items}
+                getKey={itemKey}
+                Row={BreakdownRow}
+                label={t('consumption.machines-breakdown')}
+                framed={false}
+                testId="consumption.breakdown"
+              />
+            </Overview>
+          </div>
         </Card>
       )}
     </div>

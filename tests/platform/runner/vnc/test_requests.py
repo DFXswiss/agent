@@ -1,7 +1,7 @@
 """U-RUN-vnc (handler): `vnc.open` (ADR-106) with the VNC double behind the screen and the hub's real relay in
-memory - an agent is refused, a malformed body, no screen and a server that does not start fail, and the connection
-ends with every reason the final response names: `ended`, `idle`, `closed`, `unpaired`, `timeout`, `broken`,
-`unreachable`; the VNC server is stopped on every path and the password never reaches the log."""
+memory - the owner's agent is served like the owner, a malformed body, no screen and a server that does not start
+fail, and the connection ends with every reason the final response names: `ended`, `idle`, `closed`, `unpaired`,
+`timeout`, `broken`, `unreachable`; the VNC server is stopped on every path and the password never reaches the log."""
 
 from __future__ import annotations
 
@@ -66,37 +66,42 @@ def test_a_malformed_body_is_upstream_error(body: dict[str, Any]) -> None:
     assert target({"kind": "session", "id": SESSION, "browser_id": BROWSER}) == ("session", SESSION, BROWSER)
 
 
-def test_an_agent_never_takes_a_screen_over() -> None:
+def test_the_owners_agent_gets_the_owners_screen_and_no_other() -> None:
+    """ADR-106 section 3b: the request acts for the agent's user (`user`), whose login offers the screen; the screen of
+    another user stays `no_screen` for the agent, and the log names who asked."""
+    flow = FakeFlow({"kind": "login", "id": LOGIN}, requester="alice-agent")
+    flow.context.vnc_options = opts()
+    assert _reason(flow, VncServer()) == "ended"
+    assert flow.responses[0][0]["step"] == "vnc"
+    assert "runner.vnc offered kind=login by=agent" in flow.log()
+    person = FakeFlow({"kind": "login", "id": LOGIN})
+    person.context.vnc_options = opts()
+    assert _reason(person, VncServer()) == "ended"
+    assert "runner.vnc offered kind=login by=person" in person.log()
+
     async def main() -> None:
-        flow = FakeFlow({"kind": "login", "id": LOGIN}, requester="alice-agent")
+        other = FakeFlow({"kind": "login", "id": LOGIN}, user="bob", requester="bob-agent")
         screen = DoubleScreen(VncServer())
-        screens_for(flow.context).offer("login", LOGIN, "alice", screen)
-        await vnc_open(flow)  # type: ignore[arg-type]
-        assert flow.responses == [({"step": "failed", "code": "forbidden"}, True)]
+        screens_for(other.context).offer("login", LOGIN, "alice", screen)
+        await vnc_open(other)  # type: ignore[arg-type]
+        assert other.responses == [({"step": "failed", "code": "no_screen"}, True)]
         assert screen.starts == 0
-        assert "runner.vnc refused reason=agent" in flow.log()
 
     run(main)
 
 
-def test_an_admin_takes_the_screen_of_the_organizations_login_and_an_admins_agent_does_not() -> None:
+@pytest.mark.parametrize(("requester", "person"), [("admin", True), ("admin-agent", False)])
+def test_an_admin_and_the_admins_agent_get_the_screen_of_the_organizations_login(requester: str, person: bool) -> None:
     """ADR-1892: the login of an organization's subscription offers its screen under the organization; an active
-    admin's `vnc.open` acts for the organization (`user`) with the admin's own identity (`person`), so it finds that
-    offer and the screen starts (here a server that fails, which shows the offer was found); an admin's agent is
-    refused before any screen starts."""
+    admin's `vnc.open`, or that of the admin's agent, acts for the organization (`user`), so it finds that offer and the
+    screen starts (here a server that fails, which shows the offer was found)."""
 
     async def main() -> None:
-        agent = FakeFlow({"kind": "login", "id": LOGIN}, user="org", requester="admin-agent", person=False)
-        screen = DoubleScreen(VncServer())
-        screens_for(agent.context).offer("login", LOGIN, "org", screen)
-        await vnc_open(agent)  # type: ignore[arg-type]
-        assert agent.responses == [({"step": "failed", "code": "forbidden"}, True)]
-        assert screen.starts == 0
-        admin = FakeFlow({"kind": "login", "id": LOGIN}, user="org", requester="admin", person=True)
-        screens_for(admin.context).offer("login", LOGIN, "org", DoubleScreen(VncServer(), fail=True))
-        await vnc_open(admin)  # type: ignore[arg-type]
-        assert admin.responses == [({"step": "failed", "code": "upstream_error"}, True)]
-        assert "runner.vnc start_failed reason=vnc_start_failed" in admin.log()
+        flow = FakeFlow({"kind": "login", "id": LOGIN}, user="org", requester=requester, person=person)
+        screens_for(flow.context).offer("login", LOGIN, "org", DoubleScreen(VncServer(), fail=True))
+        await vnc_open(flow)  # type: ignore[arg-type]
+        assert flow.responses == [({"step": "failed", "code": "upstream_error"}, True)]
+        assert "runner.vnc start_failed reason=vnc_start_failed" in flow.log()
 
     run(main)
 

@@ -25,8 +25,9 @@
 // does not carry is not shown, and nothing is said that the answer does not say. The texts are opened in the browser.
 // A pull request outside the core repositories, of which the hub keeps no core row, is read while the hub has
 // `pull_records_all_repositories` on as well (`readOutside`): the hub's row of it names its head and counts, the
-// reviews and other records of that head and the earlier heads read the same; it has no stored decision. Off, such a
-// pull request reads "not kept" as before.
+// reviews and other records of that head and the earlier heads read the same; it has no stored decision, but why the hub
+// does not merge its head and who can (`HoldView`), while the hub's answer names a hold. Off, such a pull request reads
+// "not kept" as before.
 // It is calm: while the page is visible it reads the head's records again every `FRESH_MS`; a change (a new record, a
 // new head or a new stored decision) does not move the page but shows one line that offers to show it. With only
 // `task_todos` on, the section is named for the to-dos of the linked tasks alone.
@@ -59,7 +60,9 @@ import {
   type Decision,
   type Finding,
   FINDING_CLASSES,
+  holdWords,
   type LocalCiFacts,
+  type PullHold,
   type PullRecord,
   type ReleaseFacts,
   type VisualFacts,
@@ -157,13 +160,15 @@ type Load =
   | { readonly kind: 'ready'; readonly view: PullView };
 
 /** What tells two reads of the head apart: the head, the records at it and the stored decision (its verdict, its
- *  blockers and when it was assessed), so a new assessment without a push or a record is offered as well. */
+ *  blockers and when it was assessed) or the hub's hold outside the core repositories, so a new assessment without a
+ *  push or a record is offered as well. */
 const signature = (view: PullView): string =>
   JSON.stringify([
     view.headSha,
     view.head.map((row) => row.record.id),
     view.carry.map((item) => item.run),
     view.decision === null ? null : [view.decision.verdict, view.decision.blockers, view.decision.assessed_at],
+    view.hold === null ? null : [view.hold.reason, view.hold.merged_by],
   ]);
 
 /** The read of the pull request with its head records, and the newer read the page offers without applying it. */
@@ -208,10 +213,17 @@ function usePullRead(org: string, pull: PullRef, wgOf: (task: string | null) => 
   useEffect(() => {
     if (!on || !visible || shown === null) return undefined;
     let live = true;
+    let started = 0;
+    let answered = 0;
     const timer = window.setInterval(() => {
+      started += 1;
+      const turn = started;
       void read().then((value) => {
-        // only a change is offered; a failed read keeps the page as it is
-        if (live && value.kind === 'ready' && signature(value.view) !== shown) setFresh(value.view);
+        // a failed read keeps the page as it is, and an answer a later read overtook says nothing any more; only a
+        // change is offered, and an offer goes once the hub is back at what the page shows
+        if (!live || turn < answered || value.kind !== 'ready') return;
+        answered = turn;
+        setFresh(signature(value.view) === shown ? null : value.view);
       });
     }, FRESH_MS);
     return () => {
@@ -220,7 +232,8 @@ function usePullRead(org: string, pull: PullRef, wgOf: (task: string | null) => 
     };
   }, [on, visible, shown, read]);
   // an offer differs from what the page shows: it is set only then, and dropped whenever the page shows another read
-  // (`apply`, `retry`, the read of the effect above); the line that applies it stands only while there is one
+  // (`apply`, `retry`, the read of the first effect) or a later read finds what the page shows; the line that applies
+  // it stands only while there is one
   const apply = () => {
     setLoad({ kind: 'ready', view: fresh! });
     setFresh(null);
@@ -318,6 +331,7 @@ function OrgRecords({
         </p>
       )}
       {view !== null && view.decision !== null && <DecisionView decision={view.decision} />}
+      {view !== null && view.hold !== null && <HoldView hold={view.hold} />}
       {view !== null && view.served && <HeadReviews org={org} view={view} />}
       {view !== null && !view.served && (
         <p className="m-0 text-sm text-gray-700" data-testid="records.unserved">
@@ -354,6 +368,38 @@ function Blockers({ codes, testId }: { readonly codes: readonly string[]; readon
         </li>
       ))}
     </ul>
+  );
+}
+
+/** Why the hub does not merge a pull request outside the core repositories, and who can. */
+function HoldView({ hold }: { readonly hold: PullHold }) {
+  const { t } = useI18n();
+  return (
+    <div
+      className="flex min-w-0 flex-col gap-2"
+      data-testid="records.hold"
+      data-reason={hold.reason}
+      data-merged-by={hold.merged_by}
+    >
+      <h3 className="m-0 text-sm font-semibold text-gray-900">{t('records.hold.title')}</h3>
+      <StateLabel
+        label={t(`records.hold.${hold.merged_by}`)}
+        tone="neutral"
+        wrap
+        code={hold.merged_by}
+        testId="records.hold.merged_by"
+      />
+      <p
+        className="m-0 min-w-0 text-sm text-gray-900 [overflow-wrap:anywhere] first-letter:uppercase"
+        data-testid="records.hold.reason"
+      >
+        {t(holdWords(hold.reason), { code: hold.reason })}
+      </p>
+      <p className="m-0 flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm text-gray-700">
+        <span>{t('records.decision.assessed')}</span>
+        <TimeLabel at={Date.parse(hold.at)} testId="records.hold.at" />
+      </p>
+    </div>
   );
 }
 

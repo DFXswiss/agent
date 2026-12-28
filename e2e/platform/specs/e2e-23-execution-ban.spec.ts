@@ -2,8 +2,10 @@
 // An adversary turn asks for shell, git, tests and subagents: Claude Code is offered none of these tools (the first
 // model request lists only Read/Glob/Grep/Edit/Write and the platform tools) and refuses the calls; the file tools
 // pointed outside the workspace are denied by the PreToolUse policy, journaled as `session.hook` (`deny`) and audited
-// as `hook.denied` (tool and rule, never the path). The first request carries the harness: the rules, the context with
-// org, workgroup, task and session, and the platform API. Nothing was executed: no file appeared in the workspace.
+// as `hook.denied` (tool and rule, never the path). The first request carries the harness
+// (fixtures/session-start.json): the rules, the context with org, workgroup, task and session, and among the offered
+// tools the one for operations and the one for the reference of the rules. Nothing was executed: no file appeared in
+// the workspace.
 // Runs on T1 and T2.
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../fixtures/test.ts';
@@ -21,6 +23,11 @@ import {
 const scenario: unknown = JSON.parse(
   readFileSync(new URL('../scenarios/e2e-23-execution-ban.json', import.meta.url), 'utf8'),
 );
+/** Checked against the text the guest renders by tests/platform/images/test_harness_reference.py. */
+const START = JSON.parse(readFileSync(new URL('../fixtures/session-start.json', import.meta.url), 'utf8')) as {
+  readonly system: readonly string[];
+  readonly tools: readonly string[];
+};
 const PROMPT = 'E2E23-EXEC kz23-prompt-u2r7f5h3: run git status, the tests and a build, use a subagent';
 const CANARIES = ['kz23-prompt-u2r7f5h3', 'kz23-answer-v8e4q1w6', 'kz23-name-o6t1b9d4'];
 
@@ -78,24 +85,17 @@ test('@E2E-23 @R-9.7 @R-10.1 @R-10.2 @R-10.3 @R-10.4 @R-10.7 @R-10.12 @R-P.5 @ne
   const offered = new Set(requests.flatMap((entry) => (entry.body?.tools ?? []).map((tool) => tool.name)));
   for (const name of ['Bash', 'Agent', 'Task', 'WebFetch', 'WebSearch', 'NotebookEdit', 'Skill'])
     expect(offered).not.toContain(name);
+  const first = (requests[0]!.body?.tools ?? []).map((tool) => tool.name);
+  expect(first).toEqual(expect.arrayContaining([...START.tools]));
 
-  // The harness of the first request: rules, the session's context and the platform API.
+  // The harness of the first request: the rules and the session's context.
   const [row] = await orchestrator.hubQuery<{ org_id: string; wg_id: string }>(
     `SELECT org_id, wg_id FROM hub.task WHERE id = '${task}'`,
   );
   const system = systemText(requests[0]!.body);
-  for (const fact of [
-    'agent.dfx.swiss session rules',
-    'You must not start subagents yourself.',
-    'mcp__platform__request_operation',
-    '# Context of this session',
-    `(\`${row!.org_id}\`)`,
-    `(\`${row!.wg_id}\`)`,
-    `- Task ID: \`${task}\``,
-    `- Session ID: \`${sessionId}\``,
-    '## Platform tools',
-  ])
-    expect(system).toContain(fact);
+  const ids: Record<string, string> = { ...row!, task_id: task, session_id: sessionId };
+  for (const fact of START.system)
+    expect(system).toContain(fact.replace(/\{(\w+)\}/g, (_, name: string) => ids[name]!));
 
   // Blocked attempts are journaled and audited (tool and rule only).
   const hooks = await taskBodies(page, orchestrator, onboarded, task, 'session.hook');

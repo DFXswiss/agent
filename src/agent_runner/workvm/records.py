@@ -14,6 +14,11 @@ A work VM the hub placed on another device (`WorkVm.remote_placement`, migration
 `agent_runner.workvm.placed_source`) is a row of its session's device as well, without a slot (`NO_SLOT`), RAM or disk
 of this device: `live` and every figure of the device's slots, memory and disk leave it out, `placed` names only such
 VMs, `every` both kinds; the lookups of one VM or of a scope (`get`, `for_scope`, `for_session`) find both.
+`runner.workvm_placement_end` keeps the end of a placement that has no such row until the hub took it.
+On the device that runs it, the row names the placement in `placement` (migration
+`20261227194730_workvm_kept_placement`), so the disk of a stopped one is found again after a restart, and in
+`kept_until` until when the hub has the disk kept (migration `20261228081500_workvm_kept_until`, `keep_until`). The row
+of its session's device keeps in `remote_resumed_at` the newest resume the hub named.
 
 All queries take the daemon's `psycopg_pool.AsyncConnectionPool` (`db`). Column names in `update` are keyword names
 of the code, never input.
@@ -43,12 +48,14 @@ COLUMNS = (
     " requested_by::text AS requested_by, implicit, org_id::text AS org_id,"
     " wg_id::text AS wg_id, owner_id::text AS owner_id, size, cpus, memory_mib, disk_gib, image, state, created_at,"
     " last_used_at, stopped_at, triggered_by::text AS triggered_by, remote_placement::text AS remote_placement,"
-    " remote_target::text AS remote_target, remote_ticket"
+    " remote_target::text AS remote_target, remote_ticket, placement::text AS placement, remote_resumed_at,"
+    " kept_until"
 )
 INSERT = (
     "INSERT INTO runner.workvm (id, lima_name, slot, scope, task_id, session_id, requested_by, implicit, org_id, wg_id,"
     " owner_id, size, cpus, memory_mib, disk_gib, image, state, created_at, last_used_at, stopped_at, triggered_by,"
-    f" remote_placement, remote_target, remote_ticket, remote_key) VALUES ({', '.join(['%s'] * 25)})"
+    f" remote_placement, remote_target, remote_ticket, remote_key, remote_resumed_at)"
+    f" VALUES ({', '.join(['%s'] * 26)})"
     f" RETURNING {COLUMNS}"
 )
 """One row of `_values`."""
@@ -93,9 +100,17 @@ class WorkVm:
     """The device that holds a placed VM."""
     remote_ticket: str | None = None
     """The ticket of the start of a placed VM: its polls answer the placement (`placed_source`)."""
+    placement: str | None = None
+    """The placement of a VM the hub placed on this device (scope `placed`, `placed_target`)."""
+    remote_resumed_at: str | None = None
+    """The newest resume the hub named for a placed VM, None before the first one: what its stops and resumes name
+    (`placed_source`)."""
+    kept_until: datetime | None = None
+    """Until when the hub has this device keep the disk of its `placement`, in the hub's own words (`keep_until`); None:
+    the hub named no time that holds now."""
 
 
-async def _rows(db: Any, query: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
+async def _rows(db: Any, query: str, params: tuple[Any, ...] | Mapping[str, Any] = ()) -> list[dict[str, Any]]:
     async with db.connection() as conn:
         cursor = conn.cursor(row_factory=dict_row)
         await cursor.execute(query, params)
@@ -134,6 +149,17 @@ async def live(db: Any, *states: str) -> list[WorkVm]:
 async def placed(db: Any, *states: str) -> list[WorkVm]:
     """The sessions' work VMs on other devices, as `live`."""
     return await _not_deleted(db, "remote_placement IS NOT NULL", states)
+
+
+async def at_placement(db: Any, placement: str) -> WorkVm | None:
+    """The newest VM on this device of a placement the hub made here, not deleted (`placed_target`)."""
+    rows = await _rows(
+        db,
+        f"SELECT {COLUMNS} FROM runner.workvm WHERE placement = %s AND state <> 'deleted'"
+        " ORDER BY created_at DESC, id LIMIT 1",
+        (placement,),
+    )
+    return WorkVm(**rows[0]) if rows else None
 
 
 async def every(db: Any, *states: str) -> list[WorkVm]:
@@ -202,6 +228,7 @@ def _values(vm: WorkVm, remote_key: bytes | None = None) -> tuple[Any, ...]:
         vm.remote_target,
         vm.remote_ticket,
         remote_key,
+        vm.remote_resumed_at,
     )
 
 
@@ -221,13 +248,14 @@ async def remote_key(db: Any, workvm_id: str) -> bytes | None:
     return bytes(rows[0]["remote_key"]) if rows and rows[0]["remote_key"] is not None else None
 
 
-async def forget_placed(db: Any, workvm_id: str) -> None:
+async def forget_placed(db: Any, workvm_id: str, state: str = "starting") -> None:
     """Remove the row of a placed VM that never started: the hub gave its placement up and grants the start to this
-    device, whose VM takes the ID (`placed_source.PlacedSource.moved_here`)."""
+    device, whose VM takes the ID (`placed_source.PlacedSource.moved_here`). `state` `deleted`: the start ended there
+    first, and its caller asks for this device under the same ID (`manager.WorkVms.obtain`)."""
     await _rows(
         db,
-        "DELETE FROM runner.workvm WHERE id = %s AND state = 'starting' AND remote_placement IS NOT NULL RETURNING id",
-        (workvm_id,),
+        "DELETE FROM runner.workvm WHERE id = %s AND state = %s AND remote_placement IS NOT NULL RETURNING id",
+        (workvm_id, state),
     )
 
 
@@ -248,6 +276,31 @@ async def update(db: Any, workvm_id: str, *, expect: Sequence[str] | None = None
         params = (*params, list(expect))
     rows = await _rows(db, query + f" RETURNING {COLUMNS}", params)
     return WorkVm(**rows[0]) if rows else None
+
+
+async def claim_stopped(db: Any, vm: WorkVm, reason: str) -> bool:
+    """Mark a VM `deleting` only while it is still stopped since the stop `vm` names and the hub named no other time for
+    its disk (`keep_until`); False: it is not any more."""
+    rows = await _rows(
+        db,
+        "UPDATE runner.workvm SET state = 'deleting', delete_reason = %s"
+        " WHERE id = %s AND state = 'stopped' AND stopped_at IS NOT DISTINCT FROM %s"
+        " AND kept_until IS NOT DISTINCT FROM %s RETURNING id",
+        (reason, vm.id, vm.stopped_at, vm.kept_until),
+    )
+    return bool(rows)
+
+
+async def keep_until(db: Any, placement: str, until: datetime | None) -> None:
+    """The hub has the disk of the placement kept until `until`: only a later time than the stored one changes the row,
+    so a list or an answer that comes late takes nothing back. None: the placement runs, and no time counts."""
+    rule = "kept_until IS NOT NULL" if until is None else "(kept_until IS NULL OR kept_until < %(until)s)"
+    await _rows(
+        db,
+        "UPDATE runner.workvm SET kept_until = %(until)s"
+        f" WHERE placement = %(placement)s AND state <> 'deleted' AND {rule} RETURNING id",
+        {"until": until, "placement": placement},
+    )
 
 
 async def used_slots(db: Any) -> set[int]:
@@ -482,6 +535,31 @@ async def set_image(db: Any, name: str, state: str, at: datetime) -> None:
             " ON CONFLICT (name) DO UPDATE SET state = excluded.state, built_at = excluded.built_at",
             (name, state, at),
         )
+
+
+async def placement_end_add(db: Any, placement: str, reason: str, at: datetime) -> None:
+    """Keep the end of a placement that has no row in `runner.workvm`, until the hub took it (migration
+    `20261227132219_workvm_placement_end`, `placed_source.PlacedSource`); the first reason stays."""
+    async with db.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.workvm_placement_end (placement, reason, given_up_at) VALUES (%s, %s, %s)"
+            " ON CONFLICT (placement) DO NOTHING",
+            (placement, reason, at),
+        )
+
+
+async def placement_ends(db: Any) -> list[tuple[str, str]]:
+    """The kept ends, oldest first: the placement and its reason."""
+    rows = await _rows(
+        db,
+        "SELECT placement::text AS placement, reason FROM runner.workvm_placement_end ORDER BY given_up_at, placement",
+    )
+    return [(row["placement"], row["reason"]) for row in rows]
+
+
+async def placement_end_remove(db: Any, placement: str) -> None:
+    async with db.connection() as conn:
+        await conn.execute("DELETE FROM runner.workvm_placement_end WHERE placement = %s", (placement,))
 
 
 async def wait_add(db: Any, ticket: str, slot: int | None, at: datetime) -> None:

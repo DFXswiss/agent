@@ -2,14 +2,24 @@
 // levels"; work package WM-08). The parent is shown as the shared part that names a task - its key before its title -
 // and links to it; an epic has none. A writer changes it in the picker: the hub's tasks one level above in the task's
 // workgroup (`core/work/parents.ts`), found by a key (resolved through the hub), by a number (the hub's query) or by a
-// word of the title (over the tasks read, which the hub bounds by pages; "Search further" reads one more page, with
-// the number of tasks searched), and "Remove the parent" where the level allows none. The hub judges the choice again
-// (`409 conflict`, `hierarchy`), which the field says in words. The picker never lists a task the reader cannot read:
-// every row it shows is one the hub answered to this reader.
+// word of the title (over the tasks read, which the hub bounds by pages; while fewer candidates match than the
+// picker shows, or a search has found no task titled exactly so, it reads the next page by itself, up to the bound of
+// the picker, and says how many tasks were searched), and "Remove the parent" where the level allows none. The hub
+// judges the choice again (`409 conflict`, `hierarchy`), which the field says in words. The picker never lists a task
+// the reader cannot read: every row it shows is one the hub answered to this reader.
 //
 // Focus: opening the picker gives the focus to its search field; Escape, "Cancel" and a choice close it and give the
 // focus back to "Change the parent", which keeps it while the write waits and after the hub's answer.
-import { type KeyboardEvent, type RefObject, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  type KeyboardEvent,
+  type RefObject,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../../../core/i18n';
 import type { OrgTypes } from '../../../../core/store/slices/work';
@@ -32,13 +42,14 @@ import {
 import { loadTypes } from '../../../../core/work/types';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
+import { isWhole, matching } from '../../../lists/choices';
 import { useAppEnv } from '../../../shell/context';
 import { LiveRegion } from '../../../a11y/LiveRegion';
 import { PendingMark, RefusalBox } from '../../../work/DragDrop';
 import { useOwnType } from '../../../work/hooks';
 import { TaskKey } from '../../../work/TaskName';
 import { useRowInfo, useTitle, useTitles } from '../../tasks/hooks';
-import { ScanStatus } from '../../tasks/TaskTable';
+import { ScanWords } from '../../tasks/TaskTable';
 import { DetailItem, focusBack, refusedText, useTaskWords } from './parts';
 import { useFieldWrite } from './useFieldWrite';
 import { useKeyLookup } from './useKeyLookup';
@@ -46,6 +57,9 @@ import '../../../../core/i18n/lazy/work';
 
 const NO_TYPES: OrgTypes = { status: 'loading', types: {} };
 const NO_IDS: readonly string[] = [];
+
+/** Candidates the picker shows at most. */
+const CANDIDATES = 8;
 
 /** How long the typing rests before the picker's live region says where a search stands. */
 export const ANNOUNCE_REST_MS = 400;
@@ -140,8 +154,8 @@ export function ParentPicker({
   const [numbered, setNumbered] = useState<Numbered | null>(null);
   const [round, setRound] = useState(0);
   const [numberRound, setNumberRound] = useState(0);
-  // the cursor of the next page and the query it belongs to: a further page of the same query is read on request
-  // (`round`), never because the cursor changed; a changed query (the organization's own types arrived) starts anew
+  // the cursor of the next page and the query it belongs to: a further page of the same query is read by `round`
+  // alone, never because the cursor changed; a changed query (the organization's own types arrived) starts anew
   const cursor = useRef<{ readonly query: string; readonly next: string | null } | null>(null);
   useEffect(() => input.current?.focus(), []);
   useEffect(() => {
@@ -171,14 +185,6 @@ export function ParentPicker({
   }, [app, row.wg_id, query, round]);
   // the pages shown are those of the current query only (an earlier query's answer shows nothing of it)
   const page: Page = read.query === query ? read : { status: 'loading', query, ids: [], next: null, pages: 0 };
-  // "Search further" goes after the last page (or the fourth): the focus it had moves to the search field, never the body
-  const further = useRef<HTMLButtonElement>(null);
-  const furthered = useRef(false);
-  useEffect(() => {
-    if (!furthered.current || page.status === 'loading') return;
-    furthered.current = false;
-    if (further.current === null) focusBack(input.current);
-  }, [page.status, page.pages]);
   useEffect(() => {
     if (number === null) return;
     let live = true;
@@ -211,7 +217,10 @@ export function ParentPicker({
     app.store,
   );
   useTitles(numberRows);
-  const words = text.trim().toLowerCase();
+  const titleOf = (candidate: TaskRow): string | null => {
+    const title = info.get(candidate.task_id)?.title;
+    return title?.status === 'verified' ? title.text : null;
+  };
   const candidates: readonly TaskRow[] =
     lookup.status === 'found'
       ? lookup.row.wg_id === row.wg_id && lookup.row.task_id !== row.task_id && levelIn(lookup.row, types) === level
@@ -221,12 +230,39 @@ export function ParentPicker({
         ? numberRows
         : lookup.status !== 'none'
           ? []
-          : pageRows
-              .filter((candidate) => {
-                const title = info.get(candidate.task_id)?.title;
-                return words === '' || (title?.status === 'verified' && title.text.toLowerCase().includes(words));
-              })
-              .slice(0, 8);
+          : matching(
+              pageRows,
+              (candidate) => {
+                const title = titleOf(candidate);
+                return title === null ? [] : [title];
+              },
+              text,
+              locale,
+            ).slice(0, CANDIDATES);
+  // the task titled exactly as searched stands first once it is read; until then eight others may hide it, so the
+  // search is over with it, not with a full list
+  const first = candidates[0] === undefined ? null : titleOf(candidates[0]);
+  const unmet = text.trim() !== '' && (first === null || !isWhole(first, text, locale));
+  // too few candidates among the tasks read so far, or not the one searched for: the next page is read by itself, up to
+  // the bound of the picker
+  const further = () => {
+    setPage((was) => ({ ...was, status: 'loading' }));
+    setRound((value) => value + 1);
+  };
+  const reads = lookup.status === 'none' && number === null;
+  const wants =
+    reads &&
+    page.status === 'ready' &&
+    page.next !== null &&
+    page.pages < PARENT_PAGES &&
+    (candidates.length < CANDIDATES || unmet);
+  const onward = useRef(further);
+  useLayoutEffect(() => {
+    onward.current = further;
+  });
+  useEffect(() => {
+    if (wants) onward.current();
+  }, [wants, page.pages]);
   const notAbove = lookup.status === 'found' && candidates.length === 0;
   const searching = lookup.status === 'resolving' || (number !== null && mine === null);
   const busy = searching || (candidates.length === 0 && page.status === 'loading');
@@ -305,34 +341,24 @@ export function ParentPicker({
           {t('work.page.parent.retry')}
         </button>
       )}
-      {lookup.status === 'none' && number === null && (
-        // the shared status of a bounded search; while a page is read "Search further" stays focusable (a disabled
-        // control would drop the focus) and ignores activation
-        <ScanStatus
-          scan={{
-            scanned: page.ids.length,
-            total: null,
-            hasMore: page.status === 'error' || (page.next !== null && page.pages < PARENT_PAGES),
-            loading: page.status === 'loading',
-            searchFurther: () => {
-              furthered.current = true;
-              setPage((was) => ({ ...was, status: 'loading' }));
-              setRound((value) => value + 1);
-            },
+      {reads && (
+        <ScanWords
+          said={
+            page.next === null && page.status === 'ready'
+              ? t('work.page.parent.all')
+              : t('work.page.parent.searched', { count: formatNumber(page.ids.length, locale) })
+          }
+          failed={
+            page.status === 'error'
+              ? { text: t('work.page.parent.failed', { reason: error(page.code).title }), code: page.code }
+              : null
+          }
+          onRetry={() => {
+            // the button goes while the page is read again: the focus waits on the search field, never the body
+            input.current?.focus();
+            further();
           }}
-          own={{
-            said:
-              page.next === null && page.status === 'ready'
-                ? t('work.page.parent.all')
-                : t('work.page.parent.searched', { count: formatNumber(page.ids.length, locale) }),
-            failed:
-              page.status === 'error'
-                ? { text: t('work.page.parent.failed', { reason: error(page.code).title }), code: page.code }
-                : null,
-            further,
-            testId: `${prefix}.scan`,
-            furtherTestId: `${prefix}.further`,
-          }}
+          testId={`${prefix}.scan`}
         />
       )}
       <div className="flex flex-wrap gap-2">

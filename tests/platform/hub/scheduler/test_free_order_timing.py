@@ -11,8 +11,8 @@ and a follow-up `POST /v1/tasks/{task}/prompts` that place a new main session in
 - each held to 100 ms (`BOUND`).
 
 Then, per switch state, the calls that take no audit lock again while another writer holds the global audit lock
-(`AUDIT_LOCK`, which is also the placement lock `occupancy.LOCK`) for `HOLD` before it lets go, one holder per call:
-the candidates, the reservations and the device state, each call held to 100 ms there as well.
+(`AUDIT_LOCK`, which every booking writer takes before the placement lock, `occupancy.lock`) for `HOLD` before it lets
+go, one holder per call: the candidates, the reservations and the device state, each call held to 100 ms there as well.
 
 The decision and both routes take that lock (`load.refreshed`, the audit chain): while another writer holds it, each of
 their calls waits for the holder and lasts the holder's time plus its own - the open priority 1 overrun of the session
@@ -35,7 +35,7 @@ import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.scheduler import diskroom, load, occupancy
+from agent_hub.scheduler import diskroom, load
 from agent_hub.scheduler.core import Placement
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -71,7 +71,7 @@ LOCK_WAIT = os.environ.get("ML22_LOCK_WAIT") == "1"
 FIGURES = """
 UPDATE hub.device SET vm_class = 'M6',
   capacity = coalesce(capacity, '{}'::jsonb) || jsonb_build_object(
-    'vm_memory_budget_mib', 28672, 'vm_memory_used_mib', 8192, 'vm_slots_total', 3, 'vm_slots_free', 2,
+    'vm_memory_budget_mib', 28672, 'vm_memory_used_mib', 8192,
     'pool_ready', 0, 'memory_free_mib', 204800, 'disk_container_free_mib', 2000 * 1024,
     'disk_container_growth_mib', 100 * 1024, 'disk_container_size_mib', 2100 * 1024),
   load_score = 30, load_measured_at = %(now)s,
@@ -202,7 +202,6 @@ def test_the_placement_by_the_free_figure_answers_within_100_ms_at_production_vo
     _estate(desk, owner)
     owner.execute(FIGURES, {"now": hub.clock()})
     quiet(migrated_db, *SEEDED)
-    assert occupancy.LOCK == AUDIT_LOCK  # the placement waits for the same lock as every audited write
     stack = hub.app.middleware_stack
     assert stack is not None
     hub_time = HubTime(stack)

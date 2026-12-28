@@ -39,6 +39,7 @@ import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { explained } from './explained';
 import { withoutLazyScreens } from './lazy-screens';
+import { readOn, toEnd } from './reach';
 
 // the screens are imported and mounted directly (`PAGES`), and the routes read here are redirects: no lazy screen
 withoutLazyScreens();
@@ -68,12 +69,19 @@ const PAGES = [
   { path: '/o/:org/w/:wg/pulls', element: <p data-testid="wg-pulls">workgroup</p> },
 ];
 
-function serveCounts(t: TaskWorld, answer: () => unknown = () => COUNTS) {
+/** The hub's answer of `target`: with `limit` the first repositories of the setting and the number of all. */
+function limited(target: string, answer: { readonly repos: readonly unknown[] }) {
+  const limit = new URL(target, 'https://hub.example').searchParams.get('limit');
+  if (limit === null) return answer;
+  return { ...answer, repos: answer.repos.slice(0, Number(limit)), repos_total: answer.repos.length };
+}
+
+function serveCounts(t: TaskWorld, answer: () => { readonly repos: readonly unknown[] } = () => COUNTS) {
   const state = { reads: 0, fail: false };
-  t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => {
+  t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, (_body: unknown, target: string) => {
     state.reads += 1;
     if (state.fail) throw new HubError('unavailable', 503);
-    return answer();
+    return limited(target, answer());
   });
   return state;
 }
@@ -86,6 +94,7 @@ describe('the page "Open pull requests"', () => {
     expect([page.to, page.category]).toEqual(['/o/:org/pulls', 'work']);
     expect(page.also).toEqual(
       expect.arrayContaining([
+        '/o/:org/pulls/open',
         '/o/:org/pulls/repos',
         '/o/:org/pulls/repos/:owner/:name',
         '/o/:org/open-pulls',
@@ -101,6 +110,7 @@ describe('the page "Open pull requests"', () => {
     const paths = screenRoutes().map((route) => route.path);
     for (const path of [
       '/o/:org/pulls',
+      '/o/:org/pulls/open',
       '/o/:org/pulls/repos',
       '/o/:org/pulls/repos/:owner/:name',
       '/o/:org/open-pulls',
@@ -181,7 +191,13 @@ describe('the page "Open pull requests"', () => {
       `GET /v1/orgs/${t.org}/pulls/open-counts`,
       () =>
         new Promise((resolve) => {
-          release = () => resolve({ repos: [{ repo: 'example-org/unread', open: null }], total: null, uncounted: 1 });
+          release = () =>
+            resolve({
+              repos: [{ repo: 'example-org/unread', open: null }],
+              repos_total: 1,
+              total: null,
+              uncounted: 1,
+            });
         }),
     );
     mount(t, PAGES, `/o/${t.org}/pulls`);
@@ -219,11 +235,11 @@ describe('the page "Open pull requests"', () => {
           return new Promise((resolve, reject) => {
             release = () =>
               succeeds
-                ? resolve({ repos: [{ repo: 'example-org/old', open: 1 }], total: 1, uncounted: 0 })
+                ? resolve({ repos: [{ repo: 'example-org/old', open: 1 }], repos_total: 1, total: 1, uncounted: 0 })
                 : reject(new HubError('unavailable', 503));
           });
         }
-        return { repos: [{ repo: 'example-org/new', open: 2 }], total: 2, uncounted: 0 };
+        return { repos: [{ repo: 'example-org/new', open: 2 }], repos_total: 1, total: 2, uncounted: 0 };
       });
       mount(t, PAGES, `/o/${t.org}/pulls`);
       await waitFor(() => expect(release).not.toBeNull());
@@ -279,13 +295,14 @@ describe('the page "Open pull requests"', () => {
     t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => {
       oldCalls += 1;
       return new Promise((resolve) => {
-        release = () => resolve({ repos: [{ repo: 'example-org/old', open: 1 }], total: 1, uncounted: 0 });
+        release = () =>
+          resolve({ repos: [{ repo: 'example-org/old', open: 1 }], repos_total: 1, total: 1, uncounted: 0 });
       });
     });
     let newCalls = 0;
     t.client.on(`GET /v1/orgs/${other}/pulls/open-counts`, () => {
       newCalls += 1;
-      return { repos: [{ repo: 'example-org/new', open: 2 }], total: 2, uncounted: 0 };
+      return { repos: [{ repo: 'example-org/new', open: 2 }], repos_total: 1, total: 2, uncounted: 0 };
     });
     const { router } = mount(t, PAGES, `/o/${t.org}/pulls`);
     await waitFor(() => expect(release).not.toBeNull());
@@ -316,7 +333,7 @@ describe('the page "Open pull requests"', () => {
     t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => {
       calls += 1;
       return new Promise((resolve, reject) => {
-        release = () => (succeeds ? resolve(COUNTS) : reject(new HubError('unavailable', 503)));
+        release = () => (succeeds ? resolve({ ...COUNTS, repos_total: 3 }) : reject(new HubError('unavailable', 503)));
       });
     });
     mount(t, PAGES, `/o/${t.org}/pulls`);
@@ -342,6 +359,8 @@ describe('the page "Open pull requests"', () => {
     const all = screen.getByTestId('open-pulls.overview.show-all');
     expect(all).toHaveTextContent('Show all 50');
     expect(all).toHaveAttribute('href', `/o/${t.org}/pulls/repos`);
+    // the landing page asks the hub for ten repositories only
+    expect(t.client.calls.filter((call) => /open-counts\?limit=10$/.test(call.target))).toHaveLength(1);
     fireEvent.click(all);
     // the sub-page: the way back, its heading, the number of rows, the search and every repository in its order
     const back = await screen.findByTestId('open-pulls.all.back');
@@ -540,9 +559,10 @@ describe('the fallback read of "Open pull requests"', () => {
     let calls = 0;
     t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => {
       calls += 1;
-      if (calls > 1) return COUNTS;
+      const answer = { ...COUNTS, repos_total: 3 };
+      if (calls > 1) return answer;
       return new Promise((resolve) => {
-        release = () => resolve(COUNTS);
+        release = () => resolve(answer);
       });
     });
     mount(t, PAGES, `/o/${t.org}/pulls`);
@@ -843,13 +863,14 @@ describe('one entry "Pull Requests"', () => {
       'href',
       'https://github.com/Example-Org/App/pull/55',
     );
-    // "Load more" of the shared list reads the next page; how many are loaded stands in the address
-    fireEvent.click(screen.getByTestId('open-pulls.repo.rows.load-more'));
+    // the end of the shared list reads the next page; how many are loaded stands in the address
+    readOn('open-pulls.repo.rows');
     const total = () => screen.getByTestId('open-pulls.repo.rows').getAttribute('data-total');
     await waitFor(() => expect(total()).toBe('55'));
     expect(router.state.location.search).toBe('?pages=2');
-    expect(list.reads.slice(-2)).toEqual(['repo=Example-Org%2FApp', 'repo=Example-Org%2FApp&after=6']);
-    expect(screen.queryByTestId('open-pulls.repo.rows.load-more')).toBeNull();
+    // the first page is not read again for the second
+    expect(list.reads).toEqual(['repo=Example-Org%2FApp', 'repo=Example-Org%2FApp&after=6']);
+    expect(screen.queryByTestId('open-pulls.repo.rows.older')).toBeNull();
     // a live frame reads the same two pages again, the rows kept
     const before = list.reads.length;
     act(() => frames.pulls(t.store, { org_id: t.org }));
@@ -863,7 +884,7 @@ describe('one entry "Pull Requests"', () => {
     expect(screen.getByTestId('open-pulls.repo.back')).toHaveAttribute('href', `/o/${t.org}/pulls`);
   });
 
-  it('keeps the loaded rows and the list while "Load more" reads the next page, busy until it lands', async () => {
+  it('keeps the loaded rows, the list and the focus while the next page is read', async () => {
     const t = await taskWorld();
     let release: (() => void) | null = null;
     t.client.on(`GET /v1/orgs/${t.org}/pulls/open-list`, (_body: unknown, target: string) => {
@@ -880,21 +901,170 @@ describe('one entry "Pull Requests"', () => {
     mount(t, PAGES, `/o/${t.org}/pulls/repos/example-org/app`);
     const list = await screen.findByTestId('open-pulls.repo.rows');
     await waitFor(() => expect(list).toHaveAttribute('data-total', '50'));
-    const button = screen.getByTestId('open-pulls.repo.rows.load-more');
-    button.focus();
-    fireEvent.click(button);
+    act(() => list.querySelector<HTMLElement>('[data-key]')!.focus());
+    readOn('open-pulls.repo.rows');
     await waitFor(() => expect(release).not.toBeNull());
-    // while the next page is read, the same list with its loaded rows stays, and its button says it loads
+    // while the next page is read, the same list with its loaded rows stays, and its end says it loads
     expect(screen.getByTestId('open-pulls.repo.rows')).toBe(list);
     expect(list).toHaveAttribute('data-total', '50');
-    expect(screen.getByTestId('open-pulls.repo.rows.load-more')).toHaveTextContent('Loading');
+    expect(screen.getByTestId('open-pulls.repo.rows.older')).toHaveTextContent('Loading');
     await act(async () => {
       release!();
       await Promise.resolve();
     });
     await waitFor(() => expect(list).toHaveAttribute('data-total', '55'));
     expect(screen.getByTestId('open-pulls.repo.rows')).toBe(list);
-    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(list.querySelector('[data-key]'));
+  });
+
+  /** 210 open pull requests in five pages; a read of a page waits while `gate.held` is set, until `release`, which
+   *  may let it fail; `gate.down` fails the others. */
+  function serveFive(t: TaskWorld) {
+    const gate = {
+      reads: [] as (number | null)[],
+      held: false,
+      waiting: [] as ((down: boolean) => void)[],
+      down: false,
+    };
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-list`, async (_body: unknown, target: string) => {
+      const value = new URL(target, 'https://hub.example').searchParams.get('after');
+      const after = value === null ? 211 : Number(value);
+      gate.reads.push(value === null ? null : after);
+      const down = gate.held ? await new Promise<boolean>((resolve) => gate.waiting.push(resolve)) : gate.down;
+      if (down) throw new Error('down');
+      const pulls = Array.from({ length: Math.min(50, after - 1) }, (_, index) => openPull(after - 1 - index));
+      const next = after - 50;
+      return { repo: 'example-org/app', open: 210, pulls, more: next > 1, next: next > 1 ? next : null };
+    });
+    const release = (down = false) =>
+      act(async () => {
+        gate.held = false;
+        for (const go of gate.waiting.splice(0)) go(down);
+        await Promise.resolve();
+      });
+    return { gate, release };
+  }
+  const loaded = () => screen.getByTestId('open-pulls.repo.rows').getAttribute('data-total');
+
+  it('reads each further page alone, and every page again only on a live frame', async () => {
+    const t = await taskWorld();
+    const { gate } = serveFive(t);
+    mount(t, PAGES, `/o/${t.org}/pulls/repos/example-org/app`);
+    await waitFor(() => expect(loaded()).toBe('50'));
+    for (const total of ['100', '150', '200', '210']) {
+      toEnd('open-pulls.repo.rows');
+      readOn('open-pulls.repo.rows');
+      await waitFor(() => expect(loaded()).toBe(total));
+    }
+    // five pages are five reads, not fifteen
+    expect(gate.reads).toEqual([null, 161, 111, 61, 11]);
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    await waitFor(() => expect(gate.reads).toHaveLength(10));
+    expect(gate.reads.slice(5)).toEqual([null, 161, 111, 61, 11]);
+    expect(loaded()).toBe('210');
+  });
+
+  it('reads the next page from the focus on the last row without a synchronous update inside an effect', async () => {
+    const t = await taskWorld();
+    const { gate } = serveFive(t);
+    const { router } = mount(t, PAGES, `/o/${t.org}/pulls/repos/example-org/app`);
+    await waitFor(() => expect(loaded()).toBe('50'));
+    const told: boolean[] = [];
+    const stop = router.subscribe((_state, { flushSync }) => told.push(flushSync));
+    const rows = screen.getByTestId('open-pulls.repo.rows').querySelectorAll<HTMLElement>('[data-key]');
+    act(() => rows[rows.length - 1]!.focus());
+    await waitFor(() => expect(loaded()).toBe('100'));
+    stop();
+    expect(router.state.location.search).toBe('?pages=2');
+    expect(gate.reads).toEqual([null, 161]);
+    expect(new Set(told)).toEqual(new Set([false]));
+  });
+
+  it('reads on from the newest answer after a read that runs, and everything again when a live frame came too', async () => {
+    const t = await taskWorld();
+    const { gate, release } = serveFive(t);
+    mount(t, PAGES, `/o/${t.org}/pulls/repos/example-org/app`);
+    await waitFor(() => expect(loaded()).toBe('50'));
+    // a live read runs while the reader comes to the end: the further page follows it, alone
+    gate.held = true;
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    await waitFor(() => expect(gate.waiting).toHaveLength(1));
+    toEnd('open-pulls.repo.rows');
+    readOn('open-pulls.repo.rows');
+    await release();
+    await waitFor(() => expect(loaded()).toBe('100'));
+    expect(gate.reads).toEqual([null, null, 161]);
+    // a live frame while the third page is read: that read ends, then all three pages are read again
+    gate.held = true;
+    toEnd('open-pulls.repo.rows');
+    readOn('open-pulls.repo.rows');
+    await waitFor(() => expect(gate.waiting).toHaveLength(1));
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    await release();
+    await waitFor(() => expect(gate.reads).toHaveLength(7));
+    expect(gate.reads.slice(3)).toEqual([111, null, 161, 111]);
+    await waitFor(() => expect(loaded()).toBe('150'));
+  });
+
+  it('reads a failed further page again alone, and every page after a failed live read', async () => {
+    const t = await taskWorld();
+    const { gate, release } = serveFive(t);
+    mount(t, PAGES, `/o/${t.org}/pulls/repos/example-org/app`);
+    await waitFor(() => expect(loaded()).toBe('50'));
+    toEnd('open-pulls.repo.rows');
+    gate.down = true;
+    readOn('open-pulls.repo.rows');
+    const retry = await screen.findByTestId('open-pulls.repo.rows.retry');
+    gate.down = false;
+    fireEvent.click(retry);
+    await waitFor(() => expect(loaded()).toBe('100'));
+    expect(gate.reads).toEqual([null, 161, 161]);
+    // a live read fails while a further page waits for it: no page is appended to rows that are not confirmed
+    gate.held = true;
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    await waitFor(() => expect(gate.waiting).toHaveLength(1));
+    toEnd('open-pulls.repo.rows');
+    readOn('open-pulls.repo.rows');
+    await release(true);
+    await waitFor(() => expect(loaded()).toBe('150'));
+    expect(gate.reads.slice(3)).toEqual([null, null, 161, 111]);
+  });
+
+  it('keeps the loaded rows when a further page fails, reads it again on request, and shows no part as sorted', async () => {
+    const t = await taskWorld();
+    let fail = true;
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-list`, (_body: unknown, target: string) => {
+      const after = new URL(target, 'https://hub.example').searchParams.get('after');
+      if (after === null) {
+        const pulls = Array.from({ length: 50 }, (_, index) => openPull(55 - index));
+        return { repo: 'example-org/app', open: 55, pulls, more: true, next: 6 };
+      }
+      if (fail) throw new Error('down');
+      const pulls = Array.from({ length: 5 }, (_, index) => openPull(5 - index));
+      return { repo: 'example-org/app', open: 55, pulls, more: false, next: null };
+    });
+    mount(t, PAGES, `/o/${t.org}/pulls/repos/example-org/app`);
+    const total = () => screen.getByTestId('open-pulls.repo.rows').getAttribute('data-total');
+    await waitFor(() => expect(total()).toBe('50'));
+    toEnd('open-pulls.repo.rows');
+    readOn('open-pulls.repo.rows');
+    const retry = await screen.findByTestId('open-pulls.repo.rows.retry');
+    expect(total()).toBe('50');
+    expect(screen.queryByTestId('open-pulls.repo.failed')).toBeNull();
+    fail = false;
+    fireEvent.click(retry);
+    await waitFor(() => expect(total()).toBe('55'));
+    expect(screen.queryByTestId('open-pulls.repo.rows.retry')).toBeNull();
+    // an order of the whole list whose pages cannot all be read is the failure, never the sorted first page
+    cleanup();
+    fail = true;
+    const { router } = mount(t, PAGES, `/o/${t.org}/pulls/repos/example-org/app`);
+    await waitFor(() => expect(total()).toBe('50'));
+    await act(async () => {
+      await router.navigate(`/o/${t.org}/pulls/repos/example-org/app?sort=oldest`);
+    });
+    expect(await screen.findByTestId('open-pulls.repo.failed')).toBeInTheDocument();
+    expect(screen.queryByTestId('open-pulls.repo.row')).toBeNull();
   });
 
   it('shows no row beside a dash when the count goes away between two pages', async () => {
@@ -930,10 +1100,13 @@ describe('one entry "Pull Requests"', () => {
       'Only the newest 1,000 open pull requests are loaded',
     );
     expect(reads).toBe(20);
-    // no count of the whole list and no "Load more"
+    // no count of the whole list
     expect(screen.queryByTestId('open-pulls.repo.count')).toBeNull();
-    expect(screen.queryByTestId('open-pulls.repo.rows.load-more')).toBeNull();
     expect(screen.getAllByTestId('open-pulls.repo.row')[0]).toHaveAttribute('data-number', '51');
+    // the end of the loaded rows is the end of the list: no page beyond the most is read
+    toEnd('open-pulls.repo.rows');
+    expect(screen.queryByTestId('open-pulls.repo.rows.older')).toBeNull();
+    expect(reads).toBe(20);
   });
 
   it('sorts the whole list for "Oldest number first", reading every page first', async () => {
@@ -944,8 +1117,10 @@ describe('one entry "Pull Requests"', () => {
     // both pages read before any row is shown, and the oldest open pull request first - not the newest page reversed
     expect(list.reads).toEqual(['repo=Example-Org%2FApp', 'repo=Example-Org%2FApp&after=6']);
     expect(screen.getAllByTestId('open-pulls.repo.row')[0]).toHaveAttribute('data-number', '1');
-    // the whole list is loaded: no "Load more"
-    expect(screen.queryByTestId('open-pulls.repo.rows.load-more')).toBeNull();
+    // the whole list is loaded: its end reads no further page
+    toEnd('open-pulls.repo.rows');
+    expect(list.reads).toHaveLength(2);
+    expect(screen.queryByTestId('open-pulls.repo.rows.older')).toBeNull();
   });
 
   it('shows no row while the hub holds no current read, and the refusal of a repository outside the setting', async () => {
@@ -988,6 +1163,7 @@ describe('the filter by responsible person', () => {
           { repo: 'example-org/app', open: app },
           { repo: 'example-org/lib', open: lib },
         ],
+        repos_total: 2,
         total: app + lib,
         uncounted: 0,
       };
@@ -1076,7 +1252,7 @@ describe('the filter by responsible person', () => {
     expect(reads).toEqual([`repo=example-org%2Fapp&person=${ada}`]);
     expect(screen.getByRole('combobox', { name: 'Responsible person' })).toHaveValue(ada);
     expect(screen.getByTestId('open-pulls.repo.back')).toHaveAttribute('href', `/o/${t.org}/pulls?person=${ada}`);
-    fireEvent.click(screen.getByTestId('open-pulls.repo.rows.load-more'));
+    readOn('open-pulls.repo.rows');
     await waitFor(() => expect(screen.getByTestId('open-pulls.repo.rows')).toHaveAttribute('data-total', '51'));
     expect(router.state.location.search).toBe(`?person=${ada}&pages=2`);
     expect(reads.at(-1)).toBe(`repo=example-org%2Fapp&after=11&person=${ada}`);

@@ -27,7 +27,7 @@ state the link's own read stored counts only while its newest read did not fail 
    or a GitHub review requests changes;
 7. `pull_review_missing`: a review that is asked for is missing at the head;
 8. `pull_checks_running`, `pull_checks_missing`: the checks run, or did not run;
-9. `pull_person`: a label of the row names a person the pull request waits for (`agent_hub.automerge.holds`);
+9. `pull_person`: the pull request waits for a person (`agent_hub.personwaits`);
 10. `pull_held`: another condition is open: one of the decision (`frozen`, `pr_text`, `earlier_open` ...) or one the
     link asks for beside it (`LINK_HOLDS`);
 11. `pull_undecided`: the hub has no decision for the current head and state of the row yet, or it still waits for
@@ -38,7 +38,7 @@ Review 2 that follows the merge (`agent_hub.automerge.selfmerge.review2_after`) 
 decision that the newer row of the reader already answers (a review that arrived since, a label that is gone) names
 nothing missing: the next pass decides anew. A check of GitHub's merge commit does not move the row's time, so a
 decision whose facts are older than such a check that did not pass counts as none (as `agent_hub.merging.conditions`
-takes it).
+takes it), and a failed check of the merge commit is named also beside a newer one that runs.
 
 The hub merges a ready pull request by itself (`_hub_merges`) while the workgroup has a valid merge account and neither
 it nor a link of the pull request is set off: with the verdict `merge` while the switch `hub_self_merge` is on, and with
@@ -47,19 +47,21 @@ merge of exactly this head was refused, stopped or cannot be handed over (`GAVE_
 
 Outside the core repositories (`lack_outside`) the hub keeps the reviews of the head, and while it reads the repository
 (`agent_hub.records.outside_read`) also the state GitHub names. Without that state a pull request whose reviews are
-clean is `pull_unread`. The hub merges it once it asked for it (`merge_asked`); a build it holds for a person names the
-person's merge, any other one `pull_held`. The hold and the request count only for the base GitHub names now, and an
-earlier pull request that is open again holds it at once, whatever the hold says (`agent_hub.automerge.holds.OUTSIDE`).
+clean is `pull_unread`. The hub merges it once it asked for it (`merge_asked`), until that request ends; a build it
+holds for a person names the person's merge (`OUTSIDE_PERSON`), any other hold `pull_held`. A request that ended without
+the merge leaves it to a person, unless the build is held or the request was refused for what a person waits for as well
+(`OPEN_TO_A_PERSON`). The hold and the request count only for the base GitHub names now, and an earlier pull request
+that is open again holds it at once, whatever the hold says (`agent_hub.automerge.holds.OUTSIDE`).
 
 A push to the base makes GitHub compute the merge state again and the hub decide again, although nothing of the pull
 request changed. A record that says `merge` therefore keeps it instead of `pull_undecided` (`_settled`) while the row
 changed at most `SETTLES` ago, the hub found exactly this head ready before and the link is older than the record:
 `merge` says that every pull request the task had then was finished, so it never stands for a later one, nor for a later
-head. The last decision says that the head was ready, or, once the hub waits for GitHub's state (`OPEN_CODES`), the time
-the head was pushed (`head_at` of its facts), which then lies before the record said `merge`.
-`pull_hub_merge` stays likewise, but only for the task's one link. So the status does not flip and nobody is notified
-twice; whatever the row itself says is missing is named at once. Outside the core repositories nothing is kept: the hub
-reads GitHub's merge state there with its own next read, and until then `pull_undecided` is true.
+head. The decision names the head it found ready and keeps it while the next ones only wait for GitHub's state
+(`ready_sha`, `agent_hub.evaluation.decide.READY_KEPT`). `pull_hub_merge` stays likewise, but only for the task's one
+link. So the status does not flip and nobody is notified twice; whatever the row itself says is missing is named at
+once. Outside the core repositories nothing is kept: the hub reads GitHub's merge state there with its own next read,
+and until then `pull_undecided` is true.
 
 `furthest(...)` names one code for several pull requests: the one furthest from its merge, in the order of
 `derive.PULL_LACKS`. A statement reads `LINKS` links of each task, the newest first, and goes on after the last one it
@@ -80,7 +82,9 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import personwaits
 from agent_hub.attention.derive import IDLE, MERGE, PULL_LACKS, PULL_LATE
+from agent_hub.mergepolicy.contract import BY_A_PERSON, OPEN_CODES, OPEN_TO_A_PERSON
 
 Connection = psycopg.Connection[Any]
 LINKS = 50
@@ -96,16 +100,23 @@ GATED = frozenset({"checks", "checks_without_ci"})
 """The rules whose word is `failure` also while a light check is missing or runs (`agent_hub.automerge.hubfacts`,
 `_gate_holds`), so it says nothing: the checks of GitHub's merge commit say it themselves (`merge_known`), and the state
 of the head's own checks is `Pull.ci`."""
-OPEN_CODES = frozenset({"not_mergeable", "draft", "closed", "facts", "assessment_unavailable"})
-"""Codes that say the hub waits for GitHub's state or for its own next pass, not for a condition of its own."""
-BY_A_PERSON = frozenset({"protected_path", "fork", "base_not_allowed"})
-"""Conditions that keep the hub from merging the head for good, and nobody else: a person merges it."""
 WAITS_FOR = "waits_for"
 GAVE_UP, LINK_HOLDS = "gave_up", "link_holds"
 """What the hub's own merge of the link says of the head (`Pull.attempt`)."""
-OUTSIDE_PERSON = frozenset({"held:person", "held:not_admin", "held:release_base", *(f"held:{c}" for c in BY_A_PERSON)})
-"""The holds of a build outside the core repositories that leave the merge to a person; one of `BY_A_PERSON` is named
-only while nothing else is open (`agent_hub.records.outside_merge.named`)."""
+OUTSIDE_PERSON = frozenset(
+    f"held:{code}" for code in ("person", "not_admin", "release_base", "asked", *sorted(BY_A_PERSON))
+)
+"""The holds of a build outside the core repositories that leave the merge to a person; one of `BY_A_PERSON` and
+`release_base` are named only while nothing else is open (`agent_hub.records.outside_merge.named`, `open_to_a_person`),
+`asked` once the hub asked for the merge of the head and asks no second time."""
+
+
+def only_a_person(hold: str) -> bool:
+    """Whether a pull request outside the core repositories with this hold lacks nothing but a person's merge. Who can
+    merge it in the end, also while something else is open, says `agent_hub.records.outside_merge.merger`."""
+    return hold in OUTSIDE_PERSON
+
+
 UNREAD, UNDECIDED, HUB_MERGE = "pull_unread", "pull_undecided", "pull_hub_merge"
 SETTLES = timedelta(minutes=10)
 """How long after the newest change of a row the hub's next decision is awaited before `pull_undecided` is named."""
@@ -134,7 +145,7 @@ class Pull:
     changes_requested: bool = False
     """GitHub's review decision of the pull request requests changes."""
     waits: bool = False
-    """A label names a person the pull request waits for."""
+    """The pull request waits for a person (`agent_hub.personwaits`)."""
     verdict: str | None = None
     """The verdict of the hub's decision for exactly the current head and state of the row, None without one (also while
     it is `unknown`)."""
@@ -166,8 +177,12 @@ class Outside:
     """Why the hub does not ask for the merge (`merge_failure` of the build of exactly the head and base)."""
     request: str | None = None
     """The state of the newest merge request of exactly the head and base."""
+    blockers: frozenset[str] = frozenset()
+    """The conditions that request was refused for."""
     earlier_open: bool = False
     """An earlier pull request its text names is open now."""
+    waits: bool = False
+    """The pull request waits for a person (`agent_hub.personwaits`)."""
 
 
 def _ready(pull: Pull) -> str | None:
@@ -240,9 +255,12 @@ def _outside_merge(pull: Outside) -> str:
         return HUB_MERGE  # also until the hub reads that its own merge happened
     if pull.earlier_open:
         return "pull_held"
-    if pull.request is not None or pull.hold in OUTSIDE_PERSON:
-        return MERGE[1]  # the hub asked and did not merge it, or leaves it to a person
-    return UNDECIDED if pull.hold is None or not pull.hold.startswith("held:") else "pull_held"
+    if pull.hold is not None and pull.hold.startswith("held:"):
+        return MERGE[1] if only_a_person(pull.hold) else "pull_held"
+    if pull.request is None:
+        return UNDECIDED
+    # the hub asked and did not merge it: a person does, unless the refusal names what a person waits for as well
+    return "pull_held" if pull.blockers & OPEN_TO_A_PERSON else MERGE[1]
 
 
 def lack_outside(pull: Outside) -> str:
@@ -261,7 +279,7 @@ def lack_outside(pull: Outside) -> str:
         (UNREAD, facts is None),
         ("pull_checks_running", checks == "pending"),
         ("pull_checks_missing", checks != "success"),
-        ("pull_person", state.get(WAITS_FOR) is True),
+        ("pull_person", pull.waits),
         (UNDECIDED, state.get("mergeable") != "clean"),
     )
     return next((code for code, holds in rules if holds), None) or _outside_merge(pull)
@@ -291,21 +309,33 @@ _START = (datetime(9999, 12, 31, tzinfo=UTC), 0, "")
 """The place before a task's newest link: its time, key epoch and tag, the order in which a statement reads them."""
 
 
-def _merge_checks(which: str) -> str:
+def _merge_checks(newer: str = "") -> str:
     """The state (`failure`, `pending`) of the checks of GitHub's merge commit (`f` the facts of the head) that did not
-    pass; null without one."""
+    pass; null without one, and with the condition `newer` null while it holds for none of them. A run that is repeated
+    replaces its row, so an older failed check beside a newer one is a failed check."""
+    waits = f"WHEN bool_or({newer}) IS NOT TRUE THEN NULL " if newer else ""
     return (
-        "(SELECT CASE WHEN bool_or(c.conclusion = ANY(%(failure)s)) THEN 'failure' WHEN count(*) > 0 THEN 'pending' END"
+        f"(SELECT CASE {waits}WHEN bool_or(c.conclusion = ANY(%(failure)s)) THEN 'failure'"
+        " WHEN count(*) > 0 THEN 'pending' END"
         " FROM hub.core_check c WHERE c.repo_id = f.repo_id AND c.head_sha = f.merge_sha AND f.merge_sha <> p.head_sha"
         " AND c.kind IN ('check_run', 'status')"
-        f" AND coalesce(c.conclusion, '') NOT IN ('success', 'neutral', 'skipped'){which})"
+        " AND coalesce(c.conclusion, '') NOT IN ('success', 'neutral', 'skipped'))"
+    )
+
+
+def _outside_request(column: str) -> str:
+    """A column of the newest merge request of exactly the head and base outside the core repositories."""
+    return (
+        f"CASE WHEN u.merge_asked = u.head_sha THEN (SELECT q.{column} FROM hub.merge_request q"
+        " WHERE q.org_id = u.org_id AND q.repo = u.repo AND q.number = u.number AND q.head_sha = u.head_sha"
+        " AND q.base = u.facts ->> 'base_ref' ORDER BY q.created_at DESC, q.id DESC LIMIT 1) END"
     )
 
 
 def _columns() -> dict[str, str]:
     """The columns of the statement after `coordinated` (`_query`) by the names `_pull`, `_outside` and `_settled` read
     them with."""
-    from agent_hub.automerge import holds, orders  # noqa: PLC0415 - the automerge area reaches this package
+    from agent_hub.automerge import holds, mergerules, orders  # noqa: PLC0415 - the automerge area reaches this package
     from agent_hub.mergepolicy.engine import HEAD_BLOCKERS  # noqa: PLC0415 - as above
     from agent_hub.merging.requests import off_at  # noqa: PLC0415 - as above
     from agent_hub.pulls import review_source  # noqa: PLC0415 - as above
@@ -331,17 +361,18 @@ def _columns() -> dict[str, str]:
         "review2": f"CASE WHEN {shown['review2_on_head']} THEN {shown['review2_result']} END",
         "blockers": HEAD_BLOCKERS,
         "changes": "p.review_decision = 'CHANGES_REQUESTED'",
-        "labels": "p.labels",
-        "repo": "r.full_name",
+        "waits": personwaits.WAITS,
+        "follows": mergerules.FACT,
         "base": "p.base",
         # the decision on the newest state of the row (`agent_hub.merging.conditions.PULL`, `outdated`)
         "verdict": f"CASE WHEN {decided} AND d.verdict NOT IN ('unknown', 'ended') THEN d.verdict END",
         "codes": f"CASE WHEN {decided} THEN d.blockers END",
         "rules": f"CASE WHEN {decided} THEN d.rules -> 'rules' END",
-        # the checks of GitHub's merge commit written after the facts of the decision (`_merge_check_changed` there)
-        "merge_ci": _merge_checks(" AND c.read_at > d.facts_built_at"),
+        # the checks of GitHub's merge commit once one was written after the facts of the decision
+        # (`_merge_check_changed` there)
+        "merge_ci": _merge_checks("c.read_at > d.facts_built_at"),
         # those of whatever age, only where the decision names its rule on the checks (`GATED`)
-        "merge_known": f"CASE WHEN d.blockers && %(gated)s::text[] THEN {_merge_checks('')} END",
+        "merge_known": f"CASE WHEN d.blockers && %(gated)s::text[] THEN {_merge_checks()} END",
         "migrations_unread": "CASE WHEN 'migrations' = ANY(d.blockers) THEN f.facts ->> 'migrations_unread' = 'true'"
         " END",
         # the hub merges for a workgroup with a valid merge account (`agent_hub.automerge.store`, `Link.blocker`)
@@ -366,15 +397,14 @@ def _columns() -> dict[str, str]:
         "outside_review2": outside.BLOCKERS_2.replace("p.", "u."),
         "outside_facts": "u.facts",
         "outside_earlier": f"(SELECT {holds.OUTSIDE} FROM (SELECT u.facts, u.org_id, u.repo) p)",
+        "outside_waits": personwaits.WAITS.replace("p.id", "u.id"),
         "outside_hold": "CASE WHEN u.merge_head = u.head_sha AND u.merge_base = u.facts ->> 'base_ref'"
         " THEN u.merge_failure END",
-        "outside_request": "CASE WHEN u.merge_asked = u.head_sha THEN (SELECT q.state FROM hub.merge_request q"
-        " WHERE q.org_id = u.org_id AND q.repo = u.repo AND q.number = u.number AND q.head_sha = u.head_sha"
-        " AND q.base = u.facts ->> 'base_ref' ORDER BY q.created_at DESC, q.id DESC LIMIT 1) END",
+        "outside_request": _outside_request("state"),
+        "outside_blockers": _outside_request("blockers"),
         # the row just changed, and the hub found the head ready before (`_settled`)
-        "ready_before": "CASE WHEN p.changed_at > %(settling)s AND a.reason = ANY(%(kept)s) AND d.verdict <> 'ended'"
-        " THEN (d.verdict <> 'unknown' AND d.blockers <@ %(person)s::text[]) OR (d.blockers <@ %(awaited)s::text[]"
-        " AND (f.facts ->> 'head_at')::timestamptz <= a.since) END",
+        "ready_before": "CASE WHEN p.changed_at > %(settling)s AND a.reason = ANY(%(kept)s)"
+        " THEN d.ready_sha = p.head_sha END",
         "last_verdict": "d.verdict",
         "link_older": "l.created_at <= a.updated_at",
         "stored": "a.reason",
@@ -427,7 +457,7 @@ def _hub_merges(row: Mapping[str, Any]) -> bool:
 
 def _pull(row: Mapping[str, Any]) -> Pull:
     """The `Pull` of a row of the statement."""
-    from agent_hub.automerge import holds, selfmerge  # noqa: PLC0415 - the automerge area reaches this package
+    from agent_hub.automerge import mergerules, selfmerge  # noqa: PLC0415 - automerge reaches this package
 
     if not row["kept"]:
         return Pull(kept=False)
@@ -450,7 +480,7 @@ def _pull(row: Mapping[str, Any]) -> Pull:
         review2=row["review2"],
         blockers=int(row["blockers"] or 0),
         changes_requested=bool(row["changes"]),
-        waits=holds.waits_for(row["labels"] or ()),
+        waits=bool(row["waits"]),
         verdict=row["verdict"] if decided else None,
         codes=codes,
         words=frozenset(
@@ -461,7 +491,7 @@ def _pull(row: Mapping[str, Any]) -> Pull:
         | merge_known,
         hub_merges=_hub_merges(row),
         attempt=_attempt(row["attempt"]),
-        review2_after=selfmerge.review2_after(str(row["repo"]), str(row["base"])),
+        review2_after=selfmerge.review2_after({mergerules.KEY: row["follows"]}, str(row["base"])),
         late=row["late"],
     )
 
@@ -480,7 +510,9 @@ def _outside(row: Mapping[str, Any]) -> Outside:
         facts=facts if isinstance(facts, Mapping) else None,
         hold=row["outside_hold"],
         request=row["outside_request"],
+        blockers=frozenset(row["outside_blockers"] or ()),
         earlier_open=bool(row["outside_earlier"]),
+        waits=bool(row["outside_waits"]),
     )
 
 
@@ -519,8 +551,6 @@ def lacks_sent(
         "failure": sorted(pulls_derive.FAILURE),
         "gated": sorted(GATED),
         "kept": [MERGE[1], HUB_MERGE],
-        "person": sorted(BY_A_PERSON),
-        "awaited": sorted(BY_A_PERSON | OPEN_CODES),
         "outside": outside.kept(),
         **review_source.params(review_columns.records()),
     }

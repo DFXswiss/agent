@@ -93,13 +93,13 @@ class Calls:
         if isinstance(found, Exception):
             raise found
         state.taken.add((UUID(int=found), found))
-        return found
+        return SimpleNamespace(number=found, pull=SimpleNamespace(trigger="changed"), held=None)
 
-    async def build_one(self, _context: Any, _read: Any, _org_of: Any, state: Any, job: int, **_named: Any) -> None:
+    async def build_one(self, _context: Any, _read: Any, _org_of: Any, state: Any, job: Any, **_named: Any) -> None:
         self.running += 1
         for _ in range(5):
             await asyncio.sleep(0)
-        self.built.append(job)
+        self.built.append(job.number)
         state.kept += 1
         self.running -= 1
 
@@ -109,6 +109,14 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> Calls:
     found = Calls([])
     monkeypatch.setattr(hubfacts, "_take", found.take)
     monkeypatch.setattr(hubfacts, "_build_one", found.build_one)
+
+    async def carry(*_args: Any) -> bool:
+        return False
+
+    # its jobs are only numbered
+    monkeypatch.setattr(hubfacts, "_renew", lambda *_: False)
+    monkeypatch.setattr(hubfacts, "_carry", carry)
+    monkeypatch.setattr(hubfacts, "_follow", lambda *_: None)
     return found
 
 
@@ -148,7 +156,7 @@ def test_a_call_starts_new_builds_for_at_most_pass_s(calls: Calls, monkeypatch: 
     assert asyncio.run(hubfacts.build_due(_context(), APP, ORG_OF)) == hubfacts.CONCURRENT
 
 
-def test_a_commit_is_read_once_and_kept_across_passes_without_its_patches() -> None:
+def test_a_commit_is_read_once_and_kept_across_passes_without_its_files() -> None:
     app = FakeApp(
         {COMMIT: {"sha": HEAD, "files": [{"filename": "a.py", "status": "modified", "patch": "@@ -1 +1 @@"}]}}
     )
@@ -157,7 +165,8 @@ def test_a_commit_is_read_once_and_kept_across_passes_without_its_patches() -> N
     assert first["files"][0]["patch"] == "@@ -1 +1 @@"  # the caller that read it gets GitHub's answer
     clock.now += timedelta(hours=5)
     second = _read(app, clock, cache)  # a later pass
-    assert asyncio.run(second.get(COMMIT)) == {"sha": HEAD, "files": [{"filename": "a.py", "status": "modified"}]}
+    # only what a rule reads of a commit is kept (`hubfacts._bare`)
+    assert asyncio.run(second.get(COMMIT)) == {"sha": HEAD, "commit": {"committer": {"date": None}}, "parents": []}
     assert app.calls == [COMMIT]
     assert second.settled == 1
     assert "patch" not in str(cache[next(iter(cache))])  # no code stays in the process (E-67)

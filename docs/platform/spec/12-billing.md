@@ -93,8 +93,15 @@ field says USD.
   - Columns: `version` int PK ≥ 1, `valid_from` timestamptz, `document` jsonb, `created_at`
   - Notes: append-only
 - Table: `hub.credit_account`
-  - Columns: `org_id` uuid PK, `balance_micro_usd` bigint, `booked_micro_usd` bigint default 0, `updated_at` timestamptz default now()
+  - Columns: `org_id` uuid PK, `balance_micro_usd` bigint, `booked_micro_usd` bigint default 0, `updated_at` timestamptz default now(), `refilled_at` timestamptz NULL, `opened_at` timestamptz NULL
   - Notes: balance may be negative
+  - `refilled_at` (migration `20261227164500_credit_account_refilled`): when the balance, less the pending charges, last rose from zero or less to more while a price list was in force (`03-api.md` §4.6.2 point 9).
+    The hub writes it with its bookings, a trigger at the change of a balance by hand (migration `20261227193500_credit_account_refilled_at`: the time of the change itself, also of one back to the booked balance).
+  - `opened_at` (migration `20261227215838_credit_account_opened_at`): when the account was opened by hand with more on it than the pending charges while a price list was in force; NULL for every other account.
+    A trigger writes it when a row is inserted without it, and never replaces a time that is there.
+    One exception: a restore inserts the accounts of a backup before their pending charges.
+    So an account without this time whose balance by hand was not settled yet gets the time of the restore when that balance is above zero and a price list is in force, whatever its pending charges are.
+    It counts like `refilled_at` only without a start credit, since an organization without an account counts with that.
 - Table: `hub.credit_entry` [AO]
   - Columns: PK (`org_id` uuid, `n` integer ≥ 1, numbered per org), `at`, `kind` (`start`,`grant`,`set`,`manual`,`purchase`,`referral`), `amount_micro_usd` (signed), `balance_micro_usd` (after), `reason` text NULL (≤ 500), `actor` text (`operator`,`database`,`hub`)
   - Notes: history of credits
@@ -245,6 +252,9 @@ When an org's `exhausted` changes the hub sends `reconcile {}` to the devices as
   whose instruction caused it); the booking to the organization does not change.
   The web shows the breakdown on the
   page "Credit and usage" of the organization and the task's Costs tab.
+- Pages of a task's charges (LISTS-HUB-PARTS): every page of `GET /v1/tasks/{task_id}/charges` also carries `total`, the sessions with charges, and `people_total`, the rows of `people`, each counted up to 10001 (that many or more).
+  With `?people=<n>` (1 to 200; the answer is then a page) `people` holds at most the first `n` rows of the next route; without it `people` stays whole.
+- `GET /v1/tasks/{task_id}/charges/people` (browser, `wg:read` of the task's workgroup; read log `read.task.charges.people`): `{people, next_before, total}`, the rows of `people` page by page (`?before=&limit=`), largest `total_micro_usd` first, then by `user_id`, the row without a person last.
 - Amounts in these answers are charges; `tokens` = input + output + cache read + cache write of charged requests.
 - Errors: `credit_exhausted` (task/session reason, operation code).
 

@@ -1,38 +1,46 @@
-"""Claude subscriptions logged in centrally (KOR-69, ADR-090; 03-api.md section 4.8, 11-agent-access.md section 8.4;
+"""Subscriptions logged in centrally (KOR-69, ADR-090; 03-api.md section 4.8, 11-agent-access.md section 8.4;
 rules E-30, E-31, E-04).
 
-Every subscription is a `claude_subscription` record of the user. The primary record serves the user's own sessions
+Every subscription is a record of the user or of an organization, `claude_subscription` of the first provider or
+`openai_subscription` of the second one, and every command takes either by its ID (PR-3381, `agent_platform.sublist`
+reads the one list of both). The primary record serves the user's own sessions
 and keeps the form the web client knows (it is written by `claude login` and `claude connect`); further
 subscriptions are created by a login on a platform device and serve nothing until their use is switched on (default:
 measure only). The token is created on the device and never printed here.
 
-- `subscriptions list`: `GET /v1/me/subscriptions` (metadata and the newest reading), then every record (`GET
+- `subscriptions list`: `GET /v1/me/subscriptions?list=one` (metadata and the newest reading), then every record (`GET
   /v1/subscriptions/{id}`), checked like every own record (owner, ID and kind of the header, author the user, the
   user's agent or a device the verified logs entitle to the user's `CK`, signature, the user's `CK` of the record's
-  epoch, a body of `contracts/credentials/claude_subscription.json`). Per subscription: `name` (the primary one is
-  `own sessions`), `note`, the `email` it signed in with, `status` (`logged_in`, `not_logged_in`: no token;
-  `relogin`: the measuring device could not renew it, KOR-71; never "not readable" (SUB-NEED): with the hub's `need`
-  `login_needed`, `check_needed` (a check for humans) or `renewing` (the platform logs it in itself), with `need`
-  `{cause, blocker}` and `since` - also a subscription the provider refuses (a `blocked` limit: `login_needed` since
-  the block, cause `provider_refused`, blocker `manual`, unless its device stored a need); a refused token without a
-  need (an older hub) is `login_needed` since the refusal;
+  epoch, a body of its kind's contract under `contracts/credentials/`). `providers`: how many of the listed
+  `subscriptions` each provider has (`provider_counts`), and the same per group of `shared`; `summary_counts` says what
+  the counts of `summary` are instead. Per subscription: `provider` (`claude` or `openai`, as the hub names it), `name`
+  (the primary one is `own sessions`), `note`, the `email` it signed in with, `status` (`logged_in`, `not_logged_in`:
+  no token; `relogin`: the measuring device could not renew it, KOR-71; never "not readable" (SUB-NEED): with the
+  hub's `need` `login_needed`, `check_needed` (a check for humans) or `renewing` (the platform logs it in itself), with
+  `need` `{cause, blocker}` and `since` - also a subscription the provider refuses (a `blocked` limit: `login_needed`
+  since the block, cause `provider_refused`, blocker `manual`, unless its device stored a need); a refused token without
+  a need (an older hub) is `login_needed` since the refusal;
   `unverifiable` with its code), `use`, `login` (the kind: `oauth_login`, `setup_token`, `login_token`),
   `expires_at` of the access token, `plan` (`type`, `tier`) when the login reported it, for the primary record its
   own sealed name as `record_name` when it has one (`name` stays `own sessions`), the last reading
   (`week_percent`, `week_resets_at`, `window_percent`, `window_resets_at`, `measured_at`, `device_id`) and, for a
   further subscription that is not logged in or needs a login or a check, `next` with the command that logs it in.
   `summary`: the line of every category of the page "My subscriptions" as the hub computes it (number of
-  subscriptions, "usable now: x of y", "net x% free", the next release; `agent_platform.subsummary`) - every figure of
-  "how much is left" is in `subscriptions summary`, never computed from the readings here. From a hub that names the
+  subscriptions, per provider when there are several, "usable now: x of y", "net x% free", the next release;
+  `agent_platform.subsummary`) - every figure of "how much is left" is in
+  `subscriptions summary`, never computed from the readings here. From a hub that names the
   subscriptions asking their owner (`owner_requests`) `summary` ends with the line of the figure "Action needed" of
-  `subscriptions summary`.
+  `subscriptions summary`. When a hub before the one list could not say in its figures what the own login of the second
+  provider needs (its status `unchecked`), `summary` is null and `summary_code` says why: the list comes back without
+  asking for the same figures again.
   An own subscription whose account is already a subscription of one of the user's organizations (the hub's
   `duplicate`, HOT-39, ADR-081 section 8) carries `duplicate: true` and as `next` the command that removes it; the
   selection skips it meanwhile. Apart from them, under `shared` (ADR-703): every subscription of another owner the
   user's sessions may use (the operator's pool, an organization's share; the hub's `shared`, none from an older hub),
   grouped by the organization it is usable through (ADR-754, `shared_org`: the first organization its use names; the
-  groups `{org_id, org, subscriptions}` ordered by organization ID with the organization's verified name, then the
-  operator's pool with `org_id` and `org` null), each subscription once and most room first - `label` (`shared-` and
+  groups `{org_id, org, providers, subscriptions}` ordered by organization ID with the organization's verified name,
+  then the operator's pool with `org_id` and `org` null), each subscription once and most room first - `provider` as
+  above (null from an older hub), `label` (`shared-` and
   the last eight characters of its ID), `owner_id` and `owner` (an organization share: its owner's ID and the member
   name the organization's verified names give, `Account.names`; null while the organization names the owner nowhere
   or its names cannot be read, which leaves the rest of the list as it is;
@@ -66,15 +74,17 @@ measure only). The token is created on the device and never printed here.
   every option above; its first subscription also makes the organization's credential key (`orgsubs.ensure_key`).
   With `--program` it is one of the second agent program (ADR-1882, amendment of 2026-12-25; `--name` and `--note`
   optional): the program's own login (`creds.run_program_login`), followed with `program login --request <id>`.
-- `login`, `rename`, `note`, `logout` and `remove` with the ID of an organization's second-program subscription do for
-  it what they do for a first-program one, the primary one included; `logout` keeps its name, note and address and says
-  why there is no login (`relogin` `logged_out`). `use` and `mailbox` are the first program's (`first_program_only`).
+- `login`, `rename`, `note`, `logout` and `remove` do the same with the ID of a subscription of the second provider,
+  the user's or an organization's, the primary one included; `logout` keeps its name, note and address and says
+  why there is no login (`relogin` `logged_out`). `use` and `mailbox` are the first provider's (`first_program_only`):
+  a record of the second one seals no use and no mailbox.
 - `subscriptions login --id`: the same for an existing subscription (log in again; name, note and use stay).
 - `subscriptions rename --id --name`, `note --id (--note | --clear)`, `logout --id`: the record is opened in memory,
   changed (`logout` drops the access and the refresh token, so the device renews nothing) and sealed again under
   the user's newest `CK` (version + 1, author the actor),
-  `PUT /v1/subscriptions/{id}`; one retry after `version_conflict`/`epoch_stale`. The primary record is not changed
-  here (`invalid_argument`, `reason: primary`). The provider offers no revocation of a setup token: `logout` answers
+  `PUT /v1/subscriptions/{id}`; one retry after `version_conflict`/`epoch_stale`. The first provider's primary record is
+  not changed here (`invalid_argument`, `reason: primary`); the user's own of the second provider is written where the
+  hub takes it (`sublist.store`). The provider offers no revocation of a setup token: `logout` answers
   `revoke_at` (where the user revokes it).
 - `subscriptions use --id (--measure | [--pool] [--org <org_id>]...)`: which sessions besides the user's own may use
   the subscription (ADR-090 section 3): the sealed `use` of the record and, in the same `PUT`, its plaintext mirror
@@ -102,18 +112,23 @@ measure only). The token is created on the device and never printed here.
   use; any other subscription of another owner lists only the caller's row; a further one is named by its
   `label` as `shared` of `list` names those, without `owner_id` (ADR-703), another person's primary one by `owner_id`.
   `dfx_access` names the command with the consumption per person through DFX access (`billing`, ADR-083). Per person
-  `by_session` (ADR-103 section 5): every session with its task, first and last use, requests and tokens, and the
-  task's `title` where the user reads its workgroup (`readable`; opened like `task list`), else null; `--session` and
-  `--task` keep only the use of that session or of that task's sessions (the figures stay those of the whole span).
+  `by_session` (ADR-103 sections 5 and 8), only with `--subscription` (that subscription alone), `--session` or
+  `--task`, else null with the reason in `by_session` of the answer: every session with its task, first and last use,
+  requests and tokens, and the task's `title` where the user reads its workgroup (`readable`; opened like `task
+  list`), else null; `--session` and `--task` keep only the use of that session or of that task's sessions (the
+  figures stay those of the whole span).
   `people` (the owner's decision of 2026-12-11): every person across the subscriptions, the most consumed first, as
   the hub sends it - `quota_percent` (in percent of one subscription's quota, `unit` says how), `quota_share`,
   `token_share`, the sums, `sessions` and the `subscriptions` the person used -, with `name` and `you` as above;
   `people_total` their figures together; with `--session` or `--task` they are built from the subscriptions and
-  people the filter keeps (a person counts only the subscriptions the person is kept on).
+  people the filter keeps (a person counts only the subscriptions the person is kept on). A chosen span (`range`) is
+  ordered and its answer fetched (SUB-USAGE-ORDER, `_usage_answer`); `hub_refused` (`usage_waiting`) when the hub has
+  not made it within a minute.
 - `session_served` (ADR-103 section 5, for `session show` and `task usage`): the subscriptions that served a session,
   each named as the user may read it (`OwnNames`: an own record as `list` names it; `foreign_label`: another owner's
   further one by its `label`, without `owner_id`, ADR-703, another person's primary one by `owner_id`),
-  `now` the one in use now or `none` beside the session's `access`, and `unattributed_tokens`.
+  `now` the one in use now or `none` beside the session's `access`, and `unattributed_tokens`; each with its
+  `provider` as the hub names it (null from an older hub).
 
 Side by side, with an own mailbox and registration (KOR-73, ADR-100; rule E-33), only with a device that announced
 `subscriptions.parallel` (the purpose `subscription_parallel`; `no_device` as above); every `claude.login` to such a
@@ -141,7 +156,7 @@ device names its subscription as the plaintext `slot`, so logins of different su
   link). The check for humans is done by a person; the platform only carries the click.
 - Every `claude.login` root to such a device says `extended: true`: the tool understands `verify`, `authorize.reason`
   and the new progress stages (`devicereq`).
-- `subscriptions add|login --vnc` (ADR-106, only the user's own identity, only with a device that announced `vnc`):
+- `subscriptions add|login --vnc` (ADR-106, only with a device that announced `vnc`):
   the root says `vnc: true`; when the device answers `needs_human` with `vnc_available`, the tool opens the screen of
   the check by VNC on its own (`agent_platform.vnc.take_over`, no link to click) and follows the login again after the
   connection ended; the result carries the connection's outcome under `vnc`.
@@ -153,13 +168,14 @@ import base64
 import json
 import re
 import time
+from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import devicereq, subaddresses, subsummary, vnc, weblinks
+from agent_platform import devicereq, subaddresses, sublist, subsummary, vnc, weblinks
 from agent_platform.account import Account, Names, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import valid_mailbox, valid_program_subscription
@@ -177,7 +193,7 @@ from agent_platform.devicereq import (
 )
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
-from agent_platform.hub import may_have_taken_effect, rate_pause, segment
+from agent_platform.hub import may_have_taken_effect, rate_pause
 from agent_platform.orgs import find_org
 from agent_platform.reader import excluded
 from agent_platform.resign import Resigner, left
@@ -188,7 +204,7 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.wraps import cred_readers
 
-KIND = "claude_subscription"
+KIND = subaddresses.CLAUDE_KIND
 PROGRAM_KIND = subaddresses.PROGRAM_KIND
 """The kind of the second agent program's subscription; an organization holds one primary and further ones, each managed
 by its ID (ADR-1882, amendments of 2026-12-24 and 2026-12-25)."""
@@ -397,19 +413,16 @@ def contract_body(body: object) -> bool:
 
 # --- the hub's list and records ---
 
-
-def _meta(item: object) -> dict[str, Any]:
-    texts = ("id", "owner_id", "created_at", "updated_at")
-    if (
-        not isinstance(item, dict)
-        or not all(isinstance(item.get(name), str) for name in texts)
-        or not isinstance(item.get("primary"), bool)
-        or not isinstance(item.get("version"), int)
-        or not isinstance(item.get("epoch"), int)
-        or not (item.get("reading") is None or isinstance(item.get("reading"), dict))
-    ):
-        raise unverified("response_invalid")
-    return item
+FIRST_PROVIDER = sublist.FIRST_PROVIDER
+"""The provider of the records of `KIND` (`provider` of the hub's lists)."""
+UNKNOWN_PROVIDER = "unknown"
+SUMMARY_COUNTS = (
+    "a line of `summary` counts a category of the page, not a list of this answer: `DFX Workspace` counts every"
+    " subscription your sessions may use - those under `shared` and the own ones released for sessions; an own one that"
+    " does not verify is in the list with its `status` and counts in no line -, `View only` the own ones that are only"
+    " measured; `providers` counts exactly the entries listed beside it"
+)
+"""What the counts of `summary` are, so that nobody compares them with the length of a list."""
 
 
 def _shared_meta(item: object) -> dict[str, Any]:
@@ -427,6 +440,7 @@ def _shared_meta(item: object) -> dict[str, Any]:
         or not all(isinstance(org, str) for org in orgs)
         or not (owner is None or (isinstance(owner, str) and bool(orgs)))
         or not (item.get("reading") is None or isinstance(item.get("reading"), dict))
+        or not isinstance(item.get("provider", FIRST_PROVIDER), str)
         or not isinstance(item.get("mine"), dict)
         or not isinstance(item.get("tasks"), list)
         or not isinstance(item.get("tasks_truncated", False), bool)
@@ -435,15 +449,21 @@ def _shared_meta(item: object) -> dict[str, Any]:
     return item
 
 
-def listing(account: Account) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """`GET /v1/me/subscriptions`: the own records and `shared` - every subscription of other owners the user's sessions
-    may use (ADR-703, ADR-788; none from an older hub, whose `shared_truncated` is not read); `response_invalid` when
-    malformed."""
-    answer = account.call("GET", "/v1/me/subscriptions")
+def _older_figures(account: Account) -> dict[str, Any]:
+    """The figures in the form of a hub before the one list, for what the own login of the second provider needs."""
+    return subsummary.ordered(account, subsummary.ROUTE, {}, waiting="summary_waiting")
+
+
+def listing(account: Account, *, needs: bool = False) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """`GET /v1/me/subscriptions`: the own records of both providers (`sublist.mine`) and `shared` - every subscription
+    of other owners the user's sessions may use (ADR-703, ADR-788; none from an older hub, whose `shared_truncated` is
+    not read); `response_invalid` when malformed. `needs`: the caller shows what each record needs, which an older hub
+    names of the second provider's in its figures alone (`sublist.mine`)."""
+    answer = sublist.mine(account, (lambda: _older_figures(account)) if needs else None)
     shared = answer.get("shared", [])
     if not isinstance(shared, list):
         raise unverified("response_invalid")
-    own = [_meta(item) for item in rows_of(answer, "subscriptions")]
+    own = [sublist.checked(item) for item in rows_of(answer, "subscriptions")]
     return own, [_shared_meta(item) for item in shared]
 
 
@@ -453,13 +473,8 @@ def listed(account: Account) -> list[dict[str, Any]]:
 
 
 def fetch(account: Account, record_id: str) -> dict[str, Any] | None:
-    """`GET /v1/subscriptions/{id}`; None when the record is gone."""
-    try:
-        return account.call("GET", f"/v1/subscriptions/{segment(record_id)}")
-    except PlatformError as error:
-        if error.fields.get("hub_error") == "not_found":
-            return None
-        raise
+    """`GET /v1/subscriptions/{id}`, of either provider (`sublist.fetch`); None when the record is gone."""
+    return sublist.fetch(account, record_id)
 
 
 def _org_author_key(account: Account, org: str, author: object) -> bytes:
@@ -552,16 +567,6 @@ def open_own(
     return checked, body
 
 
-def record_kind(account: Account, answer: dict[str, Any]) -> str:
-    """The program a record of `GET /v1/subscriptions/{id}` is managed as: `PROGRAM_KIND` for an organization's
-    subscription of the second program, else `KIND` - from the header as the hub sent it, which `open_own` then checks
-    against the record's signature."""
-    record = answer.get("record")
-    header = record.get("header") if isinstance(record, dict) else None
-    named = header.get("kind") if isinstance(header, dict) else None
-    return PROGRAM_KIND if named == PROGRAM_KIND and answer.get("owner_id") != account.user_id else KIND
-
-
 def explain(error: PlatformError) -> None:
     """Names the reason of a hub refusal about a subscription in the failure, so its `next` says what to do: the limit
     of a program (`FULL`), a further second-program subscription while the switch is off (`program_exists` for a move,
@@ -612,6 +617,24 @@ def _plan(body: dict[str, Any]) -> dict[str, Any] | None:
     return {"type": body.get("subscription_type"), "tier": body.get("rate_limit_tier")}
 
 
+UNCHECKED = "unchecked"
+"""The status of a login whose need an older hub's figures did not say (`sublist.UNREAD`)."""
+
+
+def _status(meta: dict[str, Any], body: dict[str, Any], unreadable: bool) -> str:
+    """The status of an opened own record of `list`."""
+    need = meta.get("need")
+    if isinstance(need, dict):
+        # what is to be done (SUB-NEED), never "not readable"
+        blocker = need.get("blocker")
+        return "renewing" if blocker is None else "check_needed" if blocker == "human_check" else "login_needed"
+    if "token" not in body:
+        return "relogin" if body.get("relogin") == RELOGIN else "not_logged_in"
+    if sublist.UNREAD in meta:
+        return UNCHECKED  # no verdict, never "logged in"
+    return "login_needed" if unreadable else "logged_in"
+
+
 def _entry(
     account: Account,
     meta: dict[str, Any],
@@ -624,42 +647,48 @@ def _entry(
     answer = fetch(account, meta["id"])
     if answer is None:
         return None
-    entry: dict[str, Any] = {"id": meta["id"], "primary": meta["primary"], **_reading(meta)}
+    second = meta["kind"] == PROGRAM_KIND
+    entry: dict[str, Any] = {
+        "id": meta["id"],
+        "provider": meta["provider"],
+        "primary": meta["primary"],
+        **_reading(meta),
+    }
     try:
-        header, body = open_own(account, meta["id"], answer, keys)
+        header, body = open_own(account, meta["id"], answer, keys, kind=meta["kind"])
     except Unverifiable as error:
         # never usable, never offered to a session (ADR-082 section 9.14): no name, no use; the rotation of `CK` as
         # `next` only when it re-signs this record (a replaced agent of the user wrote it)
         hint = resigner.hint(answer.get("record")) if error.code == "author_not_writer" else {}
         return {**entry, "status": "unverifiable", "code": error.code, **hint}
-    if versions is not None and contract_body(body):
-        # only a body the contract allows exactly is admitted to the address writers (ADR-1892)
+    if versions is not None and (second or contract_body(body)):
+        # only a body the contract allows exactly is admitted to the address writers (ADR-1892); `open_own` opens no
+        # other one of the second provider
         versions[str(meta["id"])] = (int(str(header["version"])), str(answer["record"]["sig"]))
     reading, need = meta.get("reading"), meta.get("need")
     unreadable = isinstance(reading, dict) and reading.get("unreadable") is True
-    if isinstance(need, dict):
-        # what is to be done (SUB-NEED), never "not readable"
-        blocker = need.get("blocker")
-        status = "renewing" if blocker is None else "check_needed" if blocker == "human_check" else "login_needed"
-    elif "token" not in body:
-        status = "relogin" if body.get("relogin") == RELOGIN else "not_logged_in"
-    else:
-        status = "login_needed" if unreadable else "logged_in"
+    status = _status(meta, body, unreadable)
+    if status == UNCHECKED:
+        entry["code"] = meta[sublist.UNREAD]
     entry.update(
         name=PRIMARY_NAME if meta["primary"] else body.get("name"),
         note=body.get("note"),
-        email=body["email"],
+        email=subaddresses.program_address(body) if second else body["email"],
         status=status,
-        use="own_sessions" if meta["primary"] else body.get("use", {"pool": False, "orgs": []}),
-        login=body["kind"],
+        use="own_sessions" if meta["primary"] else body.get("use") or meta["use"] or {"pool": False, "orgs": []},
+        login=body.get("kind"),
         expires_at=body.get("expires_at"),
         plan=_plan(body),
         mailbox=body["mailbox"]["email"] if "mailbox" in body else None,
     )
     if meta["primary"] and isinstance(body.get("name"), str):
-        # the primary record's own name, by which a token file named like it is that subscription (as on the page)
+        # the primary record's own name (as on the page)
         entry["record_name"] = body["name"]
-    if status not in ("logged_in", "renewing") and not meta["primary"]:
+    if second:
+        # the address is the stored one because the login's token cannot be decoded: said beside it, never silent
+        entry.update(subaddresses.fallback_field(subaddresses.address_fallback(body)))
+    # the first provider's primary login is `claude login`; every other one is logged in by its ID
+    if status not in ("logged_in", "renewing", UNCHECKED) and (second or not meta["primary"]):
         entry["next"] = subsummary.login_command(meta["id"])
     if meta.get("duplicate") is True:
         # HOT-39: the account is already a subscription of one of the user's organizations; the selection skips it
@@ -687,6 +716,8 @@ def _shared_entry(item: dict[str, Any], opener: subaddresses.Opener | None) -> d
     )
     return {
         "id": item["id"],
+        # null from an older hub, which lists both programs' records here without saying which
+        "provider": item.get("provider"),
         "label": subsummary.shared_label(item["id"]),
         **title,
         "owner_id": owner,
@@ -698,6 +729,13 @@ def _shared_entry(item: dict[str, Any], opener: subaddresses.Opener | None) -> d
         # the hub's bound of sessions left some out (ADR-086 section 2); false from an older hub
         "tasks_truncated": item.get("tasks_truncated", False),
     }
+
+
+def provider_counts(entries: list[dict[str, Any]]) -> dict[str, int]:
+    """How many of `entries` each provider has, by its ID (`provider`, `claude` or `openai`) in alphabetical order; an
+    entry an older hub names none for counts under `unknown`. The counts add up to the entries."""
+    found = Counter(str(entry.get("provider") or UNKNOWN_PROVIDER) for entry in entries)
+    return dict(sorted(found.items()))
 
 
 def _most_room(item: dict[str, Any]) -> tuple[bool, float, str]:
@@ -748,12 +786,14 @@ def _shared_groups(
         {
             "org_id": org,
             "org": None if (found := names[org]) is None else found.org,
+            "providers": provider_counts(grouped[org]),
             "subscriptions": sorted(grouped[org], key=_most_room),
         }
         for org in sorted(org for org in grouped if org is not None)
     ]
     if None in grouped:
-        groups.append({"org_id": None, "org": None, "subscriptions": sorted(grouped[None], key=_most_room)})
+        pool = sorted(grouped[None], key=_most_room)
+        groups.append({"org_id": None, "org": None, "providers": provider_counts(pool), "subscriptions": pool})
     return groups
 
 
@@ -762,23 +802,31 @@ def overview(
     named: bool = True,
     addresses: dict[str, object] | None = None,
     versions: dict[str, tuple[int, str]] | None = None,
+    *,
+    needs: bool = False,
 ) -> dict[str, Any]:
     """`subscriptions list` (module docstring), most room first (unknown last); the subscriptions of other owners the
     user's sessions may use apart, every one, under `shared` grouped by organization (`_shared_groups`, ADR-754).
     Without `named` the organizations and owners of `shared` are not read (the callers that need the own entries only:
     `subsummary` for `summary` and `history`, `OwnNames`, `kas_mailbox`); `addresses` receives the hub's `address` of
     each shared row (`_shared_groups`); `versions` the version of the verified header and the signature of every
-    own record that opened with a body `contract_body` admits (`subaddresses.store` names both in each write)."""
-    found, shared = listing(account)
+    own record that opened with a body `contract_body` admits (`subaddresses.store` names both in each write).
+    `needs`: the caller shows the status of the own entries, for which an older hub may first have to make its figures
+    (`listing`); without it such a hub's login of the second provider has a status that says nothing of its need, so
+    the caller must not show it. `summary_code`: why those figures could not be read; only then is it there."""
+    found, shared = listing(account, needs=needs)
     keys = account.cred_keys() if found else {}
     resigner = Resigner(account)  # reads the logs only for a record a former author wrote
     entries = [entry for meta in found if (entry := _entry(account, meta, keys, resigner, versions)) is not None]
     for entry in entries:
         # the one name of a subscription (owner order of 2026-12-23): its address, else why there is none
         entry.update(subaddresses.own_title(entry))
+    unread = [meta[sublist.UNREAD] for meta in found if sublist.UNREAD in meta]
     return {
+        "providers": provider_counts(entries),
         "subscriptions": sorted(entries, key=_most_room),
         "shared": _shared_groups(account, shared, named, addresses),
+        **({"summary_code": unread[0]} if unread else {}),
     }
 
 
@@ -826,10 +874,7 @@ def _next(request_id: str, found: dict[str, Any]) -> str | None:
         )
         if not found.get("vnc_available"):
             return human
-        return (
-            f"{human}; where this tool is signed in as the user, also on its screen with "
-            f"`agent-platform vnc --login {request_id}`"
-        )
+        return f"{human}; or open its screen for your user with `agent-platform vnc --login {request_id}`"
     if found["step"] in ("progress", "waiting"):
         return f"agent-platform subscriptions check --request {request_id}"
     return None
@@ -923,11 +968,14 @@ def _seal_put(
     *,
     org: str | None = None,
     kind: str = KIND,
+    primary: bool = False,
+    same_login: bool = False,
 ) -> dict[str, Any]:
     """Seal `body` as the next version of the own further subscription under the newest `CK` - with `org` of the
     organization's subscription under the newest epoch of its key (ADR-1892) - and `PUT` it with the mirror of its
-    use (the first program's only: a second-program record has none); a new record of the organization names it
-    (`org_id`)."""
+    use (the first provider's only: a record of the second one seals none); a new record of the organization names it
+    (`org_id`). The user's own primary login of the second provider (`primary`) goes where the hub takes it, and says
+    whether its login is the stored one (`same_login`, `sublist.store`)."""
     latest = max(keys)
     fields = new_header(
         id=record_id,
@@ -944,7 +992,8 @@ def _seal_put(
         put["use"] = body.get("use", {"pool": False, "orgs": []})
     if org is not None and version == 0:
         put["org_id"] = org
-    return account.call("PUT", f"/v1/subscriptions/{segment(record_id)}", put)
+    own_second = primary and org is None and kind == PROGRAM_KIND
+    return sublist.store(account, record_id, put, own_second=own_second, same_login=same_login)
 
 
 def owner_keys(account: Account, answer: dict[str, Any]) -> tuple[str | None, dict[int, bytes]]:
@@ -1069,8 +1118,6 @@ def _run_login(
     """Send the login of `record_id` (`known`: an existing record, `login --id`; `org`: one of that organization,
     ADR-1892) and follow it up to `--wait`; a failure after it was sent says what is running (`_resumable`)."""
     screen = getattr(args, "vnc", False) is True
-    if screen:
-        vnc.human_only(account)
     wide = parallel or entry["extended"] or screen
     target = _device(account, args.device, parallel=wide, screen=screen, org=org)
     prepared = _start(account, target, record_id, {**entry, "vnc": screen}, org)
@@ -1171,14 +1218,15 @@ def _run_program_login(
     account: Account,
     args: Any,
     context: Context,
-    org: str,
+    org: str | None,
     record_id: str | None,
     *,
     words: dict[str, str] | None = None,
     known: bool = False,
 ) -> dict[str, Any]:
-    """Send the second program's login of the organization's subscription `record_id` (None: its primary one) and follow
-    it up to `--wait`; `known`: the record exists, so a failed login starts again for it."""
+    """Send the login of the subscription `record_id` of the second provider (None: the primary one of the user, or with
+    `org` of the organization) and follow it up to `--wait`; `known`: the record exists, so a failed login starts again
+    for it."""
     from agent_platform import creds  # noqa: PLC0415 - creds imports modules that build on this one
 
     try:
@@ -1189,24 +1237,25 @@ def _run_program_login(
         if known and error.code == "device_request_failed" and record_id is not None:
             resume = f"agent-platform subscriptions login --id {record_id}"
             error.fields.update(subscription_id=record_id, resume=resume)
-        error.fields.setdefault("org_id", org)
+        if org is not None:
+            error.fields.setdefault("org_id", org)
         raise
-    result = {**({} if record_id is None else {"subscription_id": record_id}), "org_id": org, **found}
+    owner = {} if org is None else {"org_id": org}
+    result = {**({} if record_id is None else {"subscription_id": record_id}), **owner, **found}
     if found["step"] != "done":
         result["next"] = f"agent-platform program login --request {found['request_id']} --wait 120"
     return result
 
 
 def _login_program(account: Account, args: Any, context: Context, record_id: str, answer: Any) -> dict[str, Any]:
-    """`subscriptions login --id` of an organization's second-program subscription. The primary one is logged in as
-    `program login --org` does, which every device takes, unless the record holds a name or a note: only a device that
-    keeps the records by their ID leaves those on it."""
+    """`subscriptions login --id` of a subscription of the second provider. The primary one is logged in as `program
+    login` does (with `--org` for an organization's), which every device takes, unless an organization's record holds a
+    name or a note: only a device that keeps the records by their ID leaves those on it. A user's own record keeps its
+    name and note on the device itself, without its ID in the request (`program_records.store_login`)."""
     _program_options(args)
     org, keys = owner_keys(account, answer)
-    if org is None:
-        raise PlatformError("not_found")
     by_id = answer.get("primary") is not True
-    if not by_id:
+    if not by_id and org is not None:
         try:
             _header, body = open_own(account, record_id, answer, keys, org=org, kind=PROGRAM_KIND)
         except Unverifiable:
@@ -1224,14 +1273,15 @@ def login(account: Account, args: Any, context: Context) -> dict[str, Any]:
     del entry["name"]
     record_id = uuid_argument(args.id)
     for meta in listed(account):
-        if meta["id"] == record_id:
+        if meta["id"] == record_id and meta["kind"] == KIND:
             if meta["primary"]:
                 raise PlatformError("invalid_argument", reason="primary")
             parallel = _own_mailbox(account, record_id)
             return _run_login(account, args, context, record_id, entry, parallel=parallel, known=True)
-    # a subscription of an organization the user is an active admin of (ADR-1892): every admin logs it in alike
+    # one of the second provider, or of an organization the user is an active admin of (ADR-1892), whose admins log it
+    # in alike
     answer = fetch(account, record_id)
-    if answer is not None and record_kind(account, answer) == PROGRAM_KIND:
+    if answer is not None and sublist.kind_of(answer) == PROGRAM_KIND:
         return _login_program(account, args, context, record_id, answer)
     org = None if answer is None else owner_keys(account, answer)[0]
     if answer is None or org is None or answer.get("primary") is not False:
@@ -1291,7 +1341,8 @@ def _followed(record_id: str, prepared: dict[str, Any], found: dict[str, Any]) -
 def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
     """Several subscriptions at once (ADR-100 section 2): every login starts before any is followed; the starts and
     the rounds of reads are paced to `REQUESTS_PER_MINUTE`, and a read the hub refuses for the rate (`rate_limited`)
-    waits its `retry_after` and is read again in the next round."""
+    waits its `retry_after` and is read again in the next round. Every result names its `provider`: each login is one of
+    the first program (`claude.login`)."""
     _wait_option(args)
     entries = _entries(args, context)
     target = _device(account, args.device, parallel=True)
@@ -1331,7 +1382,11 @@ def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
         # a round reads every login not yet done or failed (also those waiting at `authorize` or `verify`): rounds far
         # enough apart that the reads of the next one stay within `REQUESTS_PER_MINUTE`
         time.sleep(max(devicereq.POLL_S, reads * 60 / REQUESTS_PER_MINUTE))
-    return {"subscriptions": [{"name": entry["name"], **results[record_id]} for record_id, entry, _prepared in started]}
+    shown = [
+        {"name": entry["name"], **results[record_id], "provider": FIRST_PROVIDER}
+        for record_id, entry, _prepared in started
+    ]
+    return {"subscriptions": shown}
 
 
 def _point(text: str) -> dict[str, float]:
@@ -1445,6 +1500,13 @@ def mailbox(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 PINNED_ANY = object()
 """`change(..., owner=PINNED_ANY)`: the record's current owner, whoever it is (the default)."""
+OWNERS_WORDS = frozenset({*LIMITS, "use"})
+"""The body fields that are no part of the login: its owner's name, note and use."""
+
+
+def _login_of(body: dict[str, Any]) -> dict[str, Any]:
+    """The login of a body without its owner's words; an edit that leaves it alone is no new login (`change`)."""
+    return {name: value for name, value in body.items() if name not in OWNERS_WORDS}
 
 
 def change(
@@ -1460,13 +1522,14 @@ def change(
     `resigner` (only `resign_replaced`) a record of a replaced agent of the user opens as well. `owner` pins the owner
     the caller expects - an organization's ID, or None for the user's own - in every attempt: a record that changed
     owner meanwhile (a transfer) is `hub_refused` with `owner_changed` and nothing is written (`kas_mailbox`).
-    `program_edit` is the edit of an organization's second-program subscription, the primary one included (it is
-    managed by its ID like a further one); without it such a record is refused (`first_program_only`)."""
+    `program_edit` is the edit of a subscription of the second provider, the user's or an organization's, the primary
+    one included (it is managed by its ID like a further one); without it such a record is refused
+    (`first_program_only`)."""
     for _attempt in range(2):
         answer = fetch(account, record_id)
         if answer is None:
             raise PlatformError("not_found")
-        kind = record_kind(account, answer)
+        kind = sublist.kind_of(answer)
         if kind == PROGRAM_KIND and program_edit is None:
             raise PlatformError("invalid_argument", reason="first_program_only")
         if kind == KIND and answer.get("primary") is not False:
@@ -1479,10 +1542,16 @@ def change(
             header, body = open_own(account, record_id, answer, keys, resigner, org=org, kind=kind)
         except Unverifiable as error:
             raise unverified(error.code) from None
+        login_before = _login_of(body)
         (edit if kind == KIND else program_edit)(body)
+        same = _login_of(body) == login_before
+        login_before.clear()
         version = int(str(header["version"]))
         try:
-            stored = _seal_put(account, record_id, version, body, keys, org=org, kind=kind)
+            primary = answer.get("primary") is True
+            stored = _seal_put(
+                account, record_id, version, body, keys, org=org, kind=kind, primary=primary, same_login=same
+            )
         except PlatformError as error:
             if error.fields.get("hub_error") in CONCURRENT:
                 continue
@@ -1563,14 +1632,18 @@ def _resign(account: Account, record_id: str, resigner: Resigner) -> bool:
     if answer is None:
         raise PlatformError("not_found")
     try:
-        open_own(account, record_id, answer, account.cred_keys())
+        open_own(account, record_id, answer, account.cred_keys(), kind=sublist.kind_of(answer))
     except Unverifiable as error:
         if error.code != "author_not_writer":
             raise unverified(error.code) from None
     else:
         return False
-    change(account, record_id, lambda _body: None, resigner)
+    change(account, record_id, _unchanged, resigner, program_edit=_unchanged)
     return True
+
+
+def _unchanged(_body: dict[str, Any]) -> None:
+    """The edit of a record that is only sealed again."""
 
 
 def resign_replaced(account: Account, resigner: Resigner) -> int:
@@ -1595,28 +1668,28 @@ def resign_replaced(account: Account, resigner: Resigner) -> int:
 
 def discard(account: Account, record_id: str) -> object:
     """Remove a record; the kind the hub names of it, None from an older hub or for one that is gone (no failure)."""
-    try:
-        return account.call("DELETE", f"/v1/subscriptions/{segment(record_id)}").get("kind")
-    except PlatformError as error:
-        if error.fields.get("hub_error") != "not_found":
-            raise
-        return None
+    return sublist.discard(account, record_id)
 
 
 def remove(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     record_id = uuid_argument(args.id)
-    # which program's site ends the login: the hub names the kind it removed (also of a record it does not show while
-    # `multi_agent` is off); an older hub names none, so the record is asked before
+    # which provider's site ends the login: the hub names the kind it removed (also of a record it does not show while
+    # `multi_agent` is off); an older hub names none, so the record is asked before; the own login of
+    # the second provider is not removed at such a hub (`sublist.discard`)
     answer = fetch(account, record_id)
-    asked = None if answer is None else record_kind(account, answer)
-    kind = discard(account, record_id) or asked
+    asked = None if answer is None else sublist.kind_of(answer)
+    by_kind = answer is not None and sublist.BY_KIND in answer
+    kind = sublist.discard(account, record_id, by_kind=by_kind) or asked
     removed = {"subscription_id": record_id, "status": "removed"}
-    # nobody knows the program of a record that was gone before: no page is named rather than the wrong one
+    # nobody knows the provider of a record that was gone before: no page is named rather than the wrong one
     return removed if kind not in REVOKE_PAGES else {**removed, "revoke_at": REVOKE_PAGES[str(kind)]}
 
 
 def _list(account: Account, _args: Any, _context: Context) -> dict[str, Any]:
-    found = overview(account)
+    found = overview(account, needs=True)
+    if "summary_code" in found:
+        # the figures of an older hub failed just now: the list is not lost with them, nor waits for them once more
+        return {**found, "summary": None, "summary_counts": SUMMARY_COUNTS}
     # the line of every category of the page and the line "Action needed", from the hub (`subscriptions summary` has
     # every figure), every subscription named as the list names it
     titles = {
@@ -1625,7 +1698,8 @@ def _list(account: Account, _args: Any, _context: Context) -> dict[str, Any]:
         for item in group["subscriptions"]
         if isinstance(item.get("title"), str)
     }
-    return {**found, "summary": subsummary.summary_lines(account, found["subscriptions"], titles)}
+    lines = subsummary.summary_lines(account, found["subscriptions"], titles)
+    return {**found, "summary": lines, "summary_counts": SUMMARY_COUNTS}
 
 
 # --- who used how much (ADR-103) ---
@@ -1652,8 +1726,6 @@ class OwnNames:
         self.addresses: dict[str, object] = {}
         """The hub's `address` of each subscription of another owner the list holds, by its ID."""
         self.opener = subaddresses.Opener(account)
-        self.program: subaddresses.Program | str | None = None
-        self.program_read = False
 
     def get(self, record_id: str) -> dict[str, Any]:
         if self.found is None:
@@ -1673,33 +1745,28 @@ class OwnNames:
         if own:
             return subaddresses.own_title({"id": record_id, **own})
         if record_id not in self.owners:
-            return self.own_program(record_id) or subaddresses.missing("gone", record_id)
+            return subaddresses.missing("gone", record_id)
         owner = self.owners[record_id]
         return subaddresses.named(
             self.opener, record_id, self.addresses.get(record_id), owner if isinstance(owner, str) else None
         )
 
-    def own_program(self, record_id: str) -> dict[str, Any] | None:
-        """The title of the user's own login of the second program when `record_id` is it (its address from the opened
-        own record, `subaddresses.own_program`, read once), else None."""
-        if not self.program_read:
-            self.program = subaddresses.own_program(self.account)
-            self.program_read = True
-        found = self.program
-        # a login that does not open names no ID: it cannot be told apart from another record, which stays `gone`
-        if isinstance(found, tuple) and found[0] == record_id:
-            return subaddresses.program_title(found, record_id)
-        return None
-
-    def named(self, entry: dict[str, Any]) -> dict[str, Any]:
+    def named(self, entry: dict[str, Any], org: str | None = None) -> dict[str, Any]:
         """`entry` (a record's `subscription_id`, `owner_id` and `primary`) with `own`, the `name` the user may read and
         its `title` (owner order of 2026-12-23: its address, else why there is none with its ID and repair,
         `agent_platform.subaddresses`): an own record's name as `list` shows it (one that does not verify with its
-        `status` and `code`), the own login of the second program by its token's address, another owner's record by the
-        address the hub returns with the entry (else with its row of the list; `foreign_label`), never by its owner's
-        name."""
-        own = entry["owner_id"] == self.account.user_id
+        `status` and `code`), another owner's record by the address the hub returns with the entry (else with its row of
+        the list; `foreign_label`), never by its owner's name. Whether it is the user's own is what the hub says (`own`
+        of `subscriptions usage`): `owner_id` is the owner at the use, also after the user gave the subscription away.
+        An entry without `own` (a session's) is the user's own when the user held it at the use and still holds it: the
+        list holds it, or it is `primary`, which the hub says only while that owner holds it. One given away since is
+        named like every other shared one, by the address it carries. `org` is the organization of the session the entry
+        belongs to (`carried`)."""
+        said = entry.get("own")
+        own = said if isinstance(said, bool) else entry["owner_id"] == self.account.user_id
         found = self.get(entry["subscription_id"]) if own else {}
+        if not isinstance(said, bool) and not found and not entry["primary"]:
+            own = False
         # the sealed address is opened below, never shown
         shown = {
             **{key: value for key, value in entry.items() if key != "address"},
@@ -1714,16 +1781,24 @@ class OwnNames:
         if own:
             if found:
                 return {**shown, **subaddresses.own_title({"id": entry["subscription_id"], **found})}
-            record_id = str(entry["subscription_id"])
-            return {**shown, **(self.own_program(record_id) or subaddresses.missing("gone", record_id))}
+            title = self.carried(entry, org) if "address" in entry else self.title(str(entry["subscription_id"]))
+            return {**shown, **title}
         if "address" not in entry:
             # an answer without the address of its rows (`subscriptions usage`): the row of the list names it
             return {**foreign_label(shown), **self.title(str(entry["subscription_id"]))}
-        owner = entry.get("owner_id")
-        title = subaddresses.named(
-            self.opener, str(entry["subscription_id"]), entry["address"], owner if isinstance(owner, str) else None
+        return {**foreign_label(shown), **self.carried(entry, org)}
+
+    def carried(self, entry: dict[str, Any], org: str | None) -> dict[str, Any]:
+        """The title by the address the hub returned with `entry` of a session of the organization `org`, else the
+        reason it gives. The hub gives the reason by the present holder and `owner_id` is the owner at the use, so an
+        admin's step names `org`: the hub says `admins` only when that organization holds the record now. For an address
+        that does not open the owner at the use is named, and only when it is an organization (`subaddresses.named`)."""
+        address, owner = entry["address"], entry.get("owner_id")
+        if isinstance(address, dict) and address.get("missing") is not None:
+            owner = org
+        return subaddresses.named(
+            self.opener, str(entry["subscription_id"]), address, owner if isinstance(owner, str) else None
         )
-        return {**foreign_label(shown), **title}
 
 
 TITLE_DETAIL = "{title} ({detail})"
@@ -1764,6 +1839,7 @@ def _served_entry_valid(item: object) -> bool:
         isinstance(item, dict)
         and all(isinstance(item.get(k), str) for k in SERVED_TEXTS)
         and isinstance(item.get("primary"), bool)
+        and isinstance(item.get("provider", FIRST_PROVIDER), str)
         and _figures_valid(item)
         and isinstance(share, (int, float))
         and not isinstance(share, bool)
@@ -1780,29 +1856,35 @@ def _served_valid(block: dict[str, Any]) -> bool:
         and (current is None or (isinstance(current, dict) and isinstance(current.get("subscription_id"), str)))
         and (current is None or isinstance(current.get("owner_id"), str))
         and (current is None or isinstance(current.get("primary"), bool))
+        and (current is None or isinstance(current.get("provider", FIRST_PROVIDER), str))
         and (block.get("access") is None or isinstance(block.get("access"), str))
         and is_count(block.get("unattributed_tokens"))
     )
 
 
-def session_served(block: object, names: OwnNames) -> dict[str, Any] | None:
+def _record_and_owner(entry: dict[str, Any]) -> tuple[str, str]:
+    return str(entry["subscription_id"]), str(entry["owner_id"])
+
+
+def session_served(block: object, names: OwnNames, org: str | None) -> dict[str, Any] | None:
     """The hub's `subscriptions` of a session (ADR-103 section 5) as the tool shows it: every subscription that served
     it named (`OwnNames.named`), `now` the one in use now or `none` beside the session's `access` (an API key, the
-    platform), and the tokens no subscription holds. None from an older hub that sends none; a malformed one is
-    `response_invalid`."""
+    platform), and the tokens no subscription holds; each with its `provider`, null from a hub that names none. None
+    from an older hub that sends none; a malformed one is `response_invalid`. `org` is the session's organization."""
     if block is None:
         return None
     if not isinstance(block, dict) or not _served_valid(block):
         raise unverified("response_invalid")
     current = block.get("current")
-    # the one in use now is among the served ones, which carry its address (ADR-1892 section 6c)
-    carried = {str(item["subscription_id"]): item["address"] for item in block["served"] if "address" in item}
-    if current is not None and "address" not in current and str(current["subscription_id"]) in carried:
-        current = {**current, "address": carried[str(current["subscription_id"])]}
+    # the one in use now is among the served ones, which carry its address (ADR-1892 section 6c); found by its owner as
+    # well, since a record that was transferred during the session has one entry per owner
+    carried = {_record_and_owner(item): item["address"] for item in block["served"] if "address" in item}
+    if current is not None and "address" not in current and _record_and_owner(current) in carried:
+        current = {**current, "address": carried[_record_and_owner(current)]}
     shown = {
         "access": block.get("access"),
-        "now": "none" if current is None else names.named(current),
-        "served": [names.named(item) for item in block["served"]],
+        "now": "none" if current is None else names.named({"provider": None, **current}, org),
+        "served": [names.named({"provider": None, **item}, org) for item in block["served"]],
         "unattributed_tokens": block.get("unattributed_tokens"),
     }
     if "decision" in block:
@@ -1811,7 +1893,7 @@ def session_served(block: object, names: OwnNames) -> dict[str, Any] | None:
     return shown
 
 
-CANDIDATE_TEXTS = ("subscription_id", "label", "reason", "measured_at", "until")
+CANDIDATE_TEXTS = ("provider", "subscription_id", "label", "reason", "measured_at", "until")
 DECISION_FLAGS = ("applied", "most_free", "in_flight")
 DECISION_SHOWN = ("seq", "trigger", "decided_at", "kind", "source", "wait", "reason", *DECISION_FLAGS)
 DECISION_TEXTS = {
@@ -1913,7 +1995,8 @@ def _candidate(item: dict[str, Any], names: OwnNames) -> dict[str, Any]:
     """A subscription of a decision as the tool shows it, named as `list` names it: an own record by its `name`,
     another owner's by its `label` (`shared-` and the last eight characters of its ID), a token file by its label and
     one the hub sent without a name by none; its figure as `subscriptions summary` writes it (`net_free`, with
-    `net_free_percent` the hub's number). `address_fallback` stands beside the title when that is the stored address
+    `net_free_percent` the hub's number) and its `provider` as the hub names it, null when it names none (an older hub,
+    a record that is gone). `address_fallback` stands beside the title when that is the stored address
     of an undecodable token (`subaddresses.address_fallback`)."""
     record, free = item.get("subscription_id"), item.get("free_percent")
     own = {} if record is None else names.get(record)
@@ -1922,6 +2005,7 @@ def _candidate(item: dict[str, Any], names: OwnNames) -> dict[str, Any]:
     naming: dict[str, Any] = {} if record is None else names.title(str(record))
     return {
         **{key: value for key, value in item.items() if key != "free_percent"},
+        "provider": item.get("provider"),
         "own": bool(own),
         "name": own.get("name"),
         # an own record's address (null: none) and what the page shows for it (`email_text`): it or nothing
@@ -2037,6 +2121,15 @@ def _usage_entry(item: object) -> dict[str, Any]:
     return item
 
 
+def _provided(person: dict[str, Any]) -> dict[str, Any]:
+    """The `subscriptions` of a person of `usage`, each with its `provider` (null when the hub names none, an older
+    one); empty for a person whose answer lists none."""
+    uses = person.get("subscriptions")
+    if not isinstance(uses, list):
+        return {}
+    return {"subscriptions": [{"provider": None, **use} if isinstance(use, dict) else use for use in uses]}
+
+
 def _by_session_valid(rows: object) -> bool:
     """`by_session` of a person as `contracts/api/subscriptions-usage.response.json` `session_use` describes it."""
     return isinstance(rows, list) and all(
@@ -2083,6 +2176,55 @@ def _titles(account: Account, entries: list[dict[str, Any]]) -> dict[str, str | 
     return found
 
 
+SESSIONS_NOTE = (
+    "not listed for every subscription at once: name one with --subscription <subscription_id>, or use --session or"
+    " --task"
+)
+"""Why `by_session` of a person is null (ADR-103 section 8)."""
+
+
+USAGE_ROUTE = "/v1/me/subscriptions/usage"
+
+
+def _known_or_none(ask: Callable[[], dict[str, Any]]) -> dict[str, Any] | None:
+    """The answer of `ask`; None when the hub does not know a query parameter: it refuses one without a pointer
+    (03-api.md section 1), a wrong value with it."""
+    try:
+        return ask()
+    except PlatformError as error:
+        if error.fields.get("hub_error") == "request_invalid" and not error.detail:
+            return None
+        raise
+
+
+def _usage_answer(account: Account, query: dict[str, str]) -> dict[str, Any]:
+    """The hub's answer. A chosen span is ordered and fetched (SUB-USAGE-ORDER): it can cover 92 days, more than one
+    request may work on. An older hub is asked once more without what it does not know: one before SUB-USAGE-ORDER
+    without `order`, one before SUB-USAGE-SESSIONS without `subscription`, whose entry is then taken from its full
+    answer. The `people` of that one count every subscription, so they are left out: the entry names its own."""
+    if query["period"] == "range":
+        placed = {**query, "order": "new"}
+        made = _known_or_none(lambda: subsummary.ordered(account, USAGE_ROUTE, placed, waiting="usage_waiting"))
+        if made is not None:
+            return made
+    wanted = query.get("subscription")
+    every = USAGE_ROUTE + "?" + urlencode({name: value for name, value in query.items() if name != "subscription"})
+    if wanted is not None:
+        one = USAGE_ROUTE + "?" + urlencode(query)
+        made = _known_or_none(lambda: account.call("GET", one))
+        if made is not None:
+            return made
+    answer: dict[str, Any] = account.call("GET", every)
+    if wanted is None:
+        return answer
+    rows = [
+        row
+        for row in rows_of(answer, "subscriptions")
+        if not isinstance(row, dict) or row.get("subscription_id") == wanted
+    ]
+    return {**answer, "subscriptions": rows, "people": [], "people_total": None}
+
+
 def usage_overview(
     account: Account,
     period: str,
@@ -2091,10 +2233,11 @@ def usage_overview(
     *,
     session: str | None = None,
     task: str | None = None,
+    subscription: str | None = None,
 ) -> dict[str, Any]:
     """`subscriptions usage` (module docstring): the hub's figures, each own subscription named as in `list` (one
-    that does not verify with its `status`, `code` and `next` from `list`), and per person the sessions with the
-    title of every task the user reads."""
+    that does not verify with its `status`, `code` and `next` from `list`), and with `subscription`, `session` or
+    `task` per person the sessions with the title of every task the user reads."""
     if period not in USAGE_PERIODS or (period != "range" and (since or until)) or (period == "range" and not since):
         raise PlatformError("invalid_argument", reason="period")
     query = {"period": period}
@@ -2103,10 +2246,10 @@ def usage_overview(
             if not TIME_RE.fullmatch(value):
                 raise PlatformError("invalid_argument", reason=name)
             query[name] = value
-    for name, value in (("session", session), ("task", task)):
+    for name, value in (("session", session), ("task", task), ("subscription", subscription)):
         if value is not None:
             query[name] = uuid_argument(value)
-    answer = account.call("GET", f"/v1/me/subscriptions/usage?{urlencode(query)}")
+    answer = _usage_answer(account, query)
     entries = [_usage_entry(item) for item in rows_of(answer, "subscriptions")]
     names = OwnNames(account)
     people_names = PeopleNames(account)
@@ -2120,7 +2263,10 @@ def usage_overview(
                 "name": people_names.get(person["user_id"]),
                 "you": person["user_id"] == account.user_id,
                 # a task the user reads with the link of its page (`agent_platform.weblinks`), else null
-                "by_session": [
+                # null: the hub lists no sessions for this request (`SESSIONS_NOTE`)
+                "by_session": None
+                if "by_session" not in person
+                else [
                     {
                         **row,
                         "title": titles.get(row["task_id"]) if row["readable"] else None,
@@ -2128,12 +2274,14 @@ def usage_overview(
                         if row["readable"]
                         else None,
                     }
-                    for row in person.get("by_session", [])
+                    for row in person["by_session"]
                 ],
             }
             for person in entry["people"]
         ]
-        row: dict[str, Any] = {**entry, "name": named.get("name"), "email": named.get("email"), "people": people}
+        # null: an older hub names no provider, and its figures are of both programs' subscriptions, so none is guessed
+        row: dict[str, Any] = {"provider": None, **entry, "people": people}
+        row.update(name=named.get("name"), email=named.get("email"))
         if named.get("status") == "unverifiable":
             # a record that does not verify says so here too, with its code and repair (ADR-082 section 9.14)
             row.update({key: named[key] for key in ("status", "code", "next") if key in named})
@@ -2143,8 +2291,13 @@ def usage_overview(
         found.append({**(row if entry["own"] else foreign_label(row)), **title})
     # per person across subscriptions, the most consumed first (the owner's decision of 2026-12-11), as the hub sends it
     overall = [
-        {**person, "name": people_names.get(person["user_id"]), "you": person["user_id"] == account.user_id}
-        for person in answer.get("people", [])
+        {
+            **person,
+            **_provided(person),
+            "name": people_names.get(person["user_id"]),
+            "you": person["user_id"] == account.user_id,
+        }
+        for person in answer.get("people") or []
         if isinstance(person, dict) and isinstance(person.get("user_id"), str)
     ]
     result: dict[str, Any] = {
@@ -2156,6 +2309,8 @@ def usage_overview(
         "unit": UNIT_NOTE,
         "dfx_access": "agent-platform billing --org <org_id>",
     }
+    if any("by_session" not in person for entry in entries for person in entry["people"]):
+        result["by_session"] = SESSIONS_NOTE
     for name in ("since", "until"):
         if isinstance(answer.get(name), str):
             result[name] = answer[name]
@@ -2163,7 +2318,15 @@ def usage_overview(
 
 
 def _usage(account: Account, args: Any, _context: Context) -> dict[str, Any]:
-    return usage_overview(account, args.period, args.since, args.until, session=args.session, task=args.task)
+    return usage_overview(
+        account,
+        args.period,
+        args.since,
+        args.until,
+        session=args.session,
+        task=args.task,
+        subscription=args.subscription,
+    )
 
 
 def _login_options(sub: Any) -> None:
@@ -2174,7 +2337,7 @@ def _login_options(sub: Any) -> None:
     sub.add_argument(
         "--vnc",
         action="store_true",
-        help="when a check for humans waits, open its screen by VNC for the user (only the user's own identity)",
+        help="when a check for humans waits, open its screen in your user's VNC viewer on this computer",
     )
 
 
@@ -2193,15 +2356,16 @@ def _register_usage(tree: Tree, group: Any) -> None:
         "usage",
         _usage,
         "who used how much of which subscription: tokens, sessions and the estimated share of the quota per person,"
-        " and per person each session",
+        " and with --subscription, --session or --task per person each session",
         example="agent-platform subscriptions usage --period week",
         words="verbrauch kollegen wer wieviel tokens guthaben anteil geschätzt fenster woche zeitraum person sitzung"
         " usage colleagues who how much tokens share estimated window week period person session",
-        then="agent-platform session show --session <session_id>",
+        then="agent-platform subscriptions usage --period week --subscription <subscription_id>",
     )
     sub.add_argument("--period", default="five_hour", help="five_hour (default), week or range")
     sub.add_argument("--since", help="with --period range: start (2026-11-01T00:00:00.000Z)")
     sub.add_argument("--until", help="with --period range: end (default now)")
+    sub.add_argument("--subscription", help="only this subscription, with every session of each person")
     sub.add_argument(
         "--session", help="only the use of this session (people: only the subscriptions each person is kept on)"
     )
@@ -2244,14 +2408,16 @@ def _register_mailbox(tree: Tree, group: Any) -> None:
 
 
 def register(tree: Tree) -> None:
-    group = tree.group("subscriptions", "Claude subscriptions logged in on a platform device")
+    group = tree.group("subscriptions", "Claude and ChatGPT subscriptions logged in on a platform device")
     tree.command(
         group,
         "list",
         _list,
-        "every Claude subscription with status, use and the remaining quota (never a token)",
+        "every subscription, Claude and ChatGPT, with its provider, status, use and the remaining quota, and how many"
+        " per provider, own and per organization (never a token)",
         example="agent-platform subscriptions list",
-        words="abos abonnements kontingent übersicht rest woche messen subscriptions quota overview remaining",
+        words="abos abonnements kontingent übersicht rest woche messen anbieter anzahl wie viele claude chatgpt gpt"
+        " openai subscriptions quota overview remaining provider count how many",
     )
     _register_usage(tree, group)
     sub = tree.command(

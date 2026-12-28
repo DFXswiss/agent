@@ -24,6 +24,7 @@ import { AppEnvProvider } from '../../../src/ui/shell/context';
 import { servedViews, topicViews } from '../../../src/ui/work/topicViews';
 import { putSealed, sealed, TOPIC } from '../../core/work/fixtures';
 import { taskRow } from '../../core/tasks/world';
+import { readOn } from '../reach';
 import { held, named } from '../task-page/kit';
 import { task } from './timeline-kit';
 import { workWorld, type WorkWorld } from './world';
@@ -728,7 +729,7 @@ describe('the full list of a part', () => {
     await waitFor(() =>
       expect(screen.getAllByTestId('backlog.page.item').map((entry) => entry.dataset.task)).toEqual([A, B]),
     );
-    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    readOn('backlog.page.rows');
     await waitFor(() =>
       expect(screen.getAllByTestId('backlog.page.item').map((entry) => entry.dataset.task)).toEqual([A, B, C]),
     );
@@ -1139,11 +1140,11 @@ describe('the full list of a part and its reads', () => {
     failing = 'c1';
     fireEvent.click(screen.getByTestId('backlog.page.retry'));
     await waitFor(() => expect(shown()).toEqual([B]));
-    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    readOn('backlog.page.rows');
     expect(await screen.findByTestId('backlog.page.failed')).toHaveAttribute('data-code', 'unavailable');
     expect(shown()).toEqual([B]);
     failing = null;
-    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    readOn('backlog.page.rows');
     await waitFor(() => expect(shown()).toEqual([B, C]));
     expect(screen.queryByTestId('backlog.page.failed')).toBeNull();
     expect(screen.getByTestId('backlog.page.back')).toHaveAttribute(

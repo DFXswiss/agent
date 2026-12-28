@@ -23,29 +23,34 @@ threads never cancels a pass they accepted (`JobRunner._end_threads`). A pass th
 holds two connections at once can take more; the bound does not count that, and whether a job does it is not measured.
 
 **Start offset**: the first pass of each loop waits its `initial_delay_seconds` plus an offset of the job's own
-(`start_offsets`, by default `spread_offsets`: each job at the free place below `min(interval_seconds,
-OFFSET_MAX_SECONDS)` farthest from the passes of the jobs placed before it, the places `OFFSET_STEP_SECONDS` apart), so
-no two loops begin together, whatever their intervals. With the 102 registered jobs no two first passes, and no two
-passes of one interval in phase, are within 76 ms, and never more than two first passes within 150 ms (halving the
-widest gap instead cut gaps to 62 ms while wider ones stood elsewhere: three within 150 ms from the 90th job on). The
-cadence after the first pass is the one before, the interval after
-each pass, so a one-second job starts within its first second and then runs about every second; passes of different
-durations move the loops against each other over time as before. Tests that need the first pass at once pass
+(`start_offsets`, by default `spread_offsets`: each job at the free place below the smaller of its interval and the
+start window farthest from the passes of the jobs placed before it, the places `OFFSET_STEP_SECONDS` apart), so no two
+loops begin together, whatever their intervals. The window (`start_window`) is `OFFSET_WINDOW_MIN_SECONDS` and grows
+with the jobs, so a new job needs no delay to find a place. No job starts later than its own interval after its delay,
+so a window wider than that does not help it: 65 undelayed jobs that run every 5 s fill the first 5 s. With the 102
+registered jobs no two first passes, and no two passes of one interval in phase, are within 76 ms, and never more than
+two first passes within 150 ms (halving the widest gap instead cut gaps to 62 ms while wider ones stood elsewhere: three
+within 150 ms from the 90th job on). The cadence after the first pass is the one before, the interval after each pass,
+so a one-second job starts within its first second and then runs about every second; passes of different durations move
+the loops against each other over time as before. Tests that need the first pass at once pass
 `start_offsets=no_offsets`.
 
 **Woken by an event** (`Job.wakeable`, `wake`): a wakeable job also begins its next pass at once when the code that
 wrote what it works on calls `wake` with its name after the commit, instead of waiting out its interval; its interval
 stays as the safety net. A wake while its pass runs is kept: the next pass follows right after it, since the pass may
-have read before the write. A wake is memory only and never waits; without a running loop of the job it does nothing.
+have read before the write. A wake also ends the delay before the job's first pass. It is memory only and never waits;
+without a running loop of the job it does nothing.
 """
 
 from __future__ import annotations
 
 import asyncio
+import bisect
 import contextlib
 import contextvars
 import itertools
 import logging
+import math
 import re
 import threading
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -58,8 +63,8 @@ from agent_hub.http import timing
 
 LOG = logging.getLogger("agent_hub.jobs")
 STOP_GRACE_SECONDS = 10.0
-OFFSET_MAX_SECONDS = 5.0
-"""The widest window of a start offset (`spread_offsets`): every job starts its first pass within 5 s of its delay."""
+OFFSET_WINDOW_MIN_SECONDS = 5.0
+"""The smallest start window (`start_window`): it holds 65 places of `OFFSET_STEP_SECONDS` and grows beyond them."""
 THREAD_PREFIX = "agent-hub-job"
 JOB_WORKERS_MAX = GENERAL_POOL_MAX // 2
 """The most threads of the job runner (`job_workers`): half of the general pool's connections, so that the passes,
@@ -100,16 +105,20 @@ _LOOPS: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Event]] = {}
 _LOOPS_LOCK = threading.Lock()
 
 
-def wake(name: str) -> bool:
-    """Begin the next pass of the wakeable job `name` now (module docstring, "Woken by an event"); on any thread, after
-    the commit of what the pass is to read. Whether a loop of the job runs in this process."""
+def wake(name: str, after: float = 0.0) -> bool:
+    """Begin the next pass of the wakeable job `name` now, or `after` so many seconds (module docstring, "Woken by an
+    event"); on any thread, after the commit of what the pass is to read. Whether a loop of the job runs in this
+    process."""
     with _LOOPS_LOCK:
         found = _LOOPS.get(name)
     if found is None:
         return False
     loop, woken = found
     try:
-        loop.call_soon_threadsafe(woken.set)
+        if after > 0:
+            loop.call_soon_threadsafe(loop.call_later, after, woken.set)
+        else:
+            loop.call_soon_threadsafe(woken.set)
     except RuntimeError:  # the loop closed meanwhile: the process ends
         return False
     return True
@@ -129,43 +138,78 @@ def check_jobs(jobs: Iterable[object]) -> list[Job]:
 
 OFFSET_STEP_SECONDS = 1 / 13
 """The distance of the places of `spread_offsets`, 76.9 ms: more than half of 150 ms, so never three first passes
-begin within 150 ms while a place is free; the 5 s of `OFFSET_MAX_SECONDS` hold 65 places."""
+begin within 150 ms while a place is free."""
 
 
-def _placing_order(job: Job) -> tuple[float, float, str]:
-    """The order in which `spread_offsets` places the jobs: the narrowest window first, then interval and name."""
-    return (min(job.interval_seconds, OFFSET_MAX_SECONDS), job.interval_seconds, job.name)
+def _distance(points: Sequence[float], place: float) -> float:
+    """The distance from `place` to the nearest of the sorted `points`; infinite without a point."""
+    at = bisect.bisect_left(points, place)
+    return min((abs(place - point) for point in points[max(at - 1, 0) : at + 1]), default=math.inf)
 
 
-def spread_offsets(jobs: Sequence[Job]) -> dict[str, float]:
-    """The start offset of each job (module docstring), below `min(interval_seconds, OFFSET_MAX_SECONDS)`, its window.
-    The jobs are placed one after the other (`_placing_order`); each takes the place of its window, a multiple of
-    `OFFSET_STEP_SECONDS`, farthest from the jobs placed before it: from their first passes (`initial_delay_seconds`
-    plus offset) and, for a job of the same interval, also from their later passes (the first pass plus whole
-    intervals). A place nearer than one step to such a pass is taken; when every place of the window is taken, the job
-    goes to the middle of the widest gap. So no two jobs share a first pass, whatever their intervals, and the jobs of
-    one interval keep apart after it. The same jobs get the same offsets in every process."""
+def _place(jobs: Sequence[Job], window: float) -> tuple[dict[str, float], int]:
+    """The offsets of the jobs in this start window (`spread_offsets`), and how many found no free place although
+    their interval is longer than the window: a wider one has a place for them."""
     placed: list[tuple[float, float]] = []  # (interval, first pass) of the jobs placed so far
     offsets: dict[str, float] = {}
-    for job in sorted(jobs, key=_placing_order):
+    left = 0
+
+    def order(job: Job) -> tuple[float, float, float, str]:
+        return (min(job.interval_seconds, window), job.initial_delay_seconds, job.interval_seconds, job.name)
+
+    for job in sorted(jobs, key=order):
         interval, delay = job.interval_seconds, job.initial_delay_seconds
         points: list[float] = []  # the passes of the placed jobs, relative to this job's delay
         for other, first in placed:
             if other == interval:
                 phase = (first - delay) % interval
                 points += [phase - interval, phase, phase + interval]
-            else:
-                points.append(first - delay)
-        edge = min(interval, OFFSET_MAX_SECONDS) * (1 - 1 / 4096)  # the last point of the window
+            points.append(first - delay)
+        points.sort()
+        edge = min(interval, window) * (1 - 1 / 4096)  # the last point of the job's window
         places = [number * OFFSET_STEP_SECONDS for number in range(int(edge / OFFSET_STEP_SECONDS) + 1)]
-        candidates = [c for c in places if all(abs(c - p) > OFFSET_STEP_SECONDS - 1e-9 for p in points)]
-        if not candidates:  # every place is taken: halve the widest gap
-            inside = sorted(point for point in points if 0 <= point <= edge)
+        candidates = [c for c in places if _distance(points, c) > OFFSET_STEP_SECONDS - 1e-9]
+        if not candidates and interval > window:
+            left += 1
+            continue
+        if not candidates:  # every place within its interval is taken: halve the widest gap
+            inside = [point for point in points if 0 <= point <= edge]
             candidates = [0.0, edge, *((a + b) / 2 for a, b in itertools.pairwise([0.0, *inside, edge]))]
-        offset = max(candidates, key=lambda c: (round(min((abs(c - p) for p in points), default=0.0), 9), -c))
+        offset = max(candidates, key=lambda c: (round(_distance(points, c), 9), -c))
         placed.append((interval, delay + offset))
         offsets[job.name] = offset
-    return offsets
+    return offsets, left
+
+
+def _spread(jobs: Sequence[Job]) -> tuple[float, dict[str, float]]:
+    """The start window of the jobs and their offsets in it (`start_window`, `spread_offsets`)."""
+    more = 0
+    while True:
+        window = OFFSET_WINDOW_MIN_SECONDS + more * OFFSET_STEP_SECONDS
+        offsets, left = _place(jobs, window)
+        if not left:
+            return window, offsets
+        more += left
+
+
+def start_window(jobs: Sequence[Job]) -> float:
+    """The start window of these jobs in seconds: `OFFSET_WINDOW_MIN_SECONDS`, and one place of `OFFSET_STEP_SECONDS`
+    more for each job that finds none in it. So it grows by one place for each job without a delay beyond 65; a delayed
+    job that begins inside it takes a place there too."""
+    return _spread(jobs)[0]
+
+
+def spread_offsets(jobs: Sequence[Job]) -> dict[str, float]:
+    """The start offset of each job (module docstring), below the smaller of its interval and `start_window`.
+    The jobs are placed one after the other, those with the shortest interval first and, among those the whole window
+    is open to, the ones with the shortest delay first; each takes the place of its window, a multiple of
+    `OFFSET_STEP_SECONDS`, farthest from the jobs placed before it: from their first passes (`initial_delay_seconds`
+    plus offset) and, for a job of the same interval, also from their later passes (the first pass plus whole
+    intervals). A place nearer than one step to such a pass is taken; when every place is taken the window grows, and
+    only a job whose own interval ends before the window goes to the middle of the widest gap. So no two jobs share a
+    first pass, whatever their intervals, and the jobs of one interval keep apart after it. The same jobs get the same
+    offsets in every process."""
+    return _spread(jobs)[1]
 
 
 def no_offsets(jobs: Sequence[Job]) -> dict[str, float]:
@@ -324,23 +368,27 @@ class JobRunner:
         return self._stop.is_set()
 
     async def _loop(self, job: Job) -> None:
-        if await self._wait(job.initial_delay_seconds + self.offsets.get(job.name, 0.0)):
-            return
+        delay = job.initial_delay_seconds + self.offsets.get(job.name, 0.0)
         if job.wakeable:
-            await self._woken_loop(job)
+            await self._woken_loop(job, delay)
+            return
+        if await self._wait(delay):
             return
         while True:
             await self._pass(job, stoppable=True)
             if await self._wait(job.interval_seconds):
                 return
 
-    async def _woken_loop(self, job: Job) -> None:
-        """The loop of a wakeable job: a wake before a pass begins is that pass, one during it is the next."""
+    async def _woken_loop(self, job: Job, delay: float) -> None:
+        """The loop of a wakeable job, its first pass after `delay` or a wake: a wake before a pass begins is that
+        pass, one during it is the next."""
         woken = asyncio.Event()
         mine = (asyncio.get_running_loop(), woken)
         with _LOOPS_LOCK:
             _LOOPS[job.name] = mine
         try:
+            if await self._wait_or_woken(delay, woken):
+                return
             while True:
                 woken.clear()
                 await self._pass(job, stoppable=True)

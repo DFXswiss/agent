@@ -16,10 +16,10 @@ the condition's reason.
   request never asks it (`agent_hub.mergepolicy.engine`). It comes first of the conditions on the facts, so everybody
   sees at once that a person merges it; what else the head misses (`beside_author`) still decides the start of its light
   checks and what its task is told.
-- `waits_for`, `earlier_open` (`agent_hub.automerge.holds`): the pull request carries a label `waits-for:<login>`, or
-  its line `Merge order` names an earlier pull request that is still open. They come before `draft`, so a held draft
-  shows what it waits for, and hold Ready as well as the merge, whoever asked for it (`ready_wanted`,
-  `agent_hub.operations.readying.refusal_of`).
+- `waits_for`, `earlier_open` (`agent_hub.automerge.holds`): the pull request waits for a person
+  (`agent_hub.personwaits`), or its line `Merge order` names an earlier pull request that is still open. They come
+  before `draft`, so a held draft shows what it waits for, and hold Ready as well as the merge, whoever asked for it
+  (`ready_wanted`, `agent_hub.operations.readying.refusal_of`).
 - `release_base`: the base is one of the release branches the hub names (`base_release`), a base of `a38.exclude`
   (`base_excluded`), a base of a release rule (`base_release_rule`), or the repository's default branch while the
   trusted `.github/pr-guard.json` does not list it in `auto_merge.bases` (`base_default` without `base_listed`: a
@@ -38,8 +38,8 @@ the condition's reason.
   (a second run of an older head the guard lets cover it is `missing`, owner decision of 2026-12-15, DFXswiss/app#1983);
   `defects`, `missing` and `waived` (the word of an older runner for an opener of `one_review_authors` without a second
   run) do not - `one_review_authors` waives no Review 2 for a merge (ADR-1153). Where Review 2 follows the merge
-  (`Conditions.review2_after`, ADR-1153 amendments of 2026-12-24 and 2026-12-27) a Review 2 that is still `missing`
-  holds nothing, but `defects` does: a merge blocker recorded at the head holds the merge (`review2_holds`).
+  (`Conditions.review2_after`, ADR-1153 amendments of 2026-12-24, 2026-12-26 and 2026-12-27) a Review 2 that is still
+  `missing` holds nothing, but `defects` does: a merge blocker recorded at the head holds the merge (`review2_holds`).
 - `checks`: only `success` passes - every check of the head and of GitHub's merge commit ran and concluded `success`
   and every workflow and check the trusted lifecycle requires ran on them and passed; `none` (nothing ran but the
   documented skips and the verdicts on the pull request), skipped, neutral, cancelled, missing or pending checks do not
@@ -78,10 +78,10 @@ draft, not set off.
 
 With the switch `hub_self_merge` (`agent_hub.automerge.selfmerge`) no head needs a class (`Conditions.self_merge`): the
 hub merges every finished pull request of an admin into an allowed base once every condition after `not_eligible` holds,
-as under a merge order; the class stays recorded information. In a repository and base of `selfmerge.REVIEW2_AFTER`
-Review 2 then follows the merge (`Conditions.review2_after`): Review 1 and the checks decide as long as no Review 2 of
-the head reported a defect, and a draft leaves draft only once its checks passed (`ready_wanted`), since nothing but
-them is left to wait for.
+as under a merge order; the class stays recorded information. Where the organization's setting of the repository and
+base names Review 1 (`agent_hub.automerge.mergerules`) Review 2 then follows the merge (`Conditions.review2_after`):
+Review 1 and the checks decide as long as no Review 2 of the head reported a defect, and a draft leaves draft only once
+its checks passed (`ready_wanted`), since nothing but them is left to wait for.
 
 `dispatch_wanted` is the hub's decision to have the light checks of ADR-902 started for a head that has none: the
 first missing condition is `guard`, `review2` or `checks` (`DISPATCH_AFTER`), Review 1 of the head is clean, no check
@@ -230,7 +230,8 @@ class Facts:
     switch `records_decide` (`review_columns.HELD_AT`): no review comment releases it there, the Review 1 record of
     exactly the head newer than it does (`review_columns.released`); None in every other build."""
     waits_for: bool = False
-    """A label `waits-for:<login>` as the deciding statement read it (`agent_hub.automerge.holds.FACTS`)."""
+    """The pull request waits for a person (`agent_hub.personwaits`) as the deciding statement read it
+    (`agent_hub.automerge.holds.FACTS`)."""
     earlier_open: bool = False
     """An earlier pull request the line `Merge order` names is open, read by the same statement."""
     from_admin: bool = False
@@ -239,6 +240,9 @@ class Facts:
     summary_both: bool = True
     """The text has every summary block its repository requires (`hubfacts.SUMMARY_BOTH`); Ready alone asks it
     (`ready_wanted`), no condition of a merge does."""
+    rows_open: bool = False
+    """The check of the rows of the heavy runs is red or has no result yet (`rules.checks.LIGHT_ALONE`, ADR-3478);
+    Ready alone asks it (`ready_wanted`), since a merge waits for `checks`."""
 
 
 def classed(facts: Facts) -> bool:
@@ -295,9 +299,9 @@ class Conditions:
     `agent_hub.automerge.selfmerge`): the head needs no class, every other condition holds. Never stored with the
     link's conditions; the hub sets it from the switch when it reads the link or the request."""
     review2_after: bool = False
-    """Review 2 follows the merge of this pull request: a missing one does not hold it, one with a defect does
-    (`review2_holds`, `selfmerge.review2_after`, ADR-1153 amendments of 2026-12-24 and 2026-12-27). Never stored with
-    the link's conditions, as `self_merge`."""
+    """Review 2 follows the merge of this pull request by the setting of its repository and base: a missing one does not
+    hold it, one with a defect does (`review2_holds`, `selfmerge.review2_after`, ADR-1153 amendments of 2026-12-26 and
+    2026-12-27). Never stored with the link's conditions, as `self_merge`."""
 
 
 NOT_YET = ("missing", "waived")
@@ -439,8 +443,9 @@ def ready_wanted(facts: Facts, conditions: Conditions, now: datetime, missing: s
     (`red_checks` exactly `False`), and every condition outside `READY_WAITS` holds - Review 2, no fork, no release, an
     allowed base, no change requested, the text, no protected path, a merge method. Where Review 2 follows the merge
     (`Conditions.review2_after`) a missing one is enough and the checks passed as well. A text without a required
-    summary block waits (`Facts.summary_both`), though no merge waits for it."""
-    if facts.summary_both is not True:
+    summary block waits (`Facts.summary_both`), though no merge waits for it, and so does a head whose rows of the
+    heavy runs nobody found complete (`Facts.rows_open`)."""
+    if facts.summary_both is not True or facts.rows_open is not False:
         return False
     if missing != "draft" or facts.draft_hold != "none" or facts.review1 != "clean" or facts.red_checks is not False:
         return False
@@ -454,6 +459,28 @@ def author_alone(facts: Facts, conditions: Conditions, now: datetime) -> bool:
     draft (`ready_wanted`)."""
     beside = beside_author(facts, conditions, now, NOT_ADMIN)
     return beside is None or ready_wanted(facts, replace(conditions, merge_order=True), now, beside)
+
+
+SUMMARY_MISSING = "summary_missing"
+"""The text of a draft lacks a summary block its repository requires (`Facts.summary_both`), the one hold of Ready
+beside the open rows of the heavy runs (`Facts.rows_open`) that is no condition of the merge (`holding`)."""
+SESSION_ENDS = ("pr_text", SUMMARY_MISSING, "migrations", "changes_requested")
+"""What holds a finished head that a session can remove (`holding`), in the order it is named: a change of the text
+needs no new head, a requested change does."""
+
+
+def holding(facts: Facts, conditions: Conditions, now: datetime) -> str | None:
+    """What keeps the hub from the next step of a finished head - Ready of a draft (the conditions outside
+    `READY_WAITS` and the summary blocks), else the merge -, None when nothing does. Of several the first one a session
+    can remove (`SESSION_ENDS`), whoever has to merge: everything before a person's step is finished first. The
+    coordinator orders the next job by it (`agent_hub.coordinator.finish`), only of a head whose rows of the heavy runs
+    are complete, so `Facts.rows_open` is no hold here."""
+    draft = facts.draft is not False
+    missing = [reason for reason, test in CHECKS if test(facts, conditions, now)]
+    left = [reason for reason in missing if not (draft and reason in READY_WAITS)]
+    if draft and facts.summary_both is not True:
+        left.append(SUMMARY_MISSING)
+    return next((reason for reason in SESSION_ENDS if reason in left), left[0] if left else None)
 
 
 def dispatch_wanted(facts: Facts, missing: str | None) -> bool:

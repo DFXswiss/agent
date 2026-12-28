@@ -1,7 +1,7 @@
 # dfx pr guard
 
 dfx pr guard explains a repository's centrally defined [A38 rules](a38.md), checks the newest author report that meets the requirements, and maintains one friendly English/German comment.
-Adopters keep only their manifest, integration, and contributing pointer; this guide is not copied into consumer repositories.
+Adopters keep only their manifest, integration, `docs/ci-runner-budget.md`, and contributing pointer; this guide is not copied into consumer repositories.
 The guard never checks out or executes pull-request code.
 A valid report is a consistent author declaration, not cryptographic proof of execution.
 
@@ -32,7 +32,7 @@ A repository whose guard and gate `ci-after-review-1.yml` are retired gets its l
 
 ## Installation
 
-The adopting repository's file checklist (manifest, `pr-guard.json`, contributing pointer, and what not to copy) is in [Adopting A38 in a repository](a38.md#adopting-a38-in-a-repository).
+The adopting repository's file checklist (manifest, `pr-guard.json`, `docs/ci-runner-budget.md`, contributing pointer, and what not to copy) is in [Adopting A38 in a repository](a38.md#adopting-a38-in-a-repository).
 This section is only the guard workflow.
 
 Install the [example workflow](../examples/a38-guard.yml) on the target repository's default branch.
@@ -83,6 +83,7 @@ The examples follow it, and an adopter installs them so:
   `DFXswiss/agent`'s `.github/workflows/ci-after-review-1.yml` is the reference of the gate.
   `DFXswiss/agent` itself goes one step further ([ADR-957](platform/adr/957-fewer-ci-runs-per-head.md)): its light workflows have no `pull_request` trigger at all, since a release pull request takes the results of the push run of its head's commit, and one canceller, `.github/workflows/ci-cancel.yml`, runs once per push with one job per target in that target's group,
   each job only calling `.github/workflows/ci-cancel-nothing.yml`, whose one job is skipped; the example keeps the release `pull_request` trigger of the light workflows.
+  The label `ci` is set only once Review 1 of the head ended without a defect, right before its comment, and never earlier ([the order of the runs](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md)).
   On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
   If the label comes after the comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label (ADR-1145).
   The Review 1 comment is never posted again for this: the platform refuses a second review comment of the same kind for the same head with the same result (`review_duplicate`, ADR-1145).
@@ -90,7 +91,7 @@ The examples follow it, and an adopter installs them so:
   The one exception is the platform's own Review 1: when it posts a defect-free Review 1 comment the A38 guard counts on a draft without `ci`, it sets `ci` right before the comment, so the gate finds the label (ADR-1145).
   So an agent sets `ci` on a draft only after that comment, and the platform then dispatches the gate for the head (ADR-1145).
   Before each dispatch the gate reads the light workflow's file at the head SHA and dispatches only a file that declares the input `head`, with `head` and, where declared, `pr`: its first step then checks the head, and its run is in the group a newer commit's canceller joins.
-  Any other file - one without inputs (a branch created before this rule carries the old light workflows, which would run without head check, and no newer commit of that branch cancels them), one without `workflow_dispatch`, or a missing one - is skipped with the notice "take develop once, then Review 1 for the new head".
+  Any other file - one without inputs (a branch created before this rule carries the old light workflows, which would run without head check, and no newer commit of that branch cancels them), one without `workflow_dispatch`, or a missing one - is skipped with the notice "take develop once; the new head needs its own dispatch".
   There is no dispatch without inputs and no second try: any dispatch or read error fails the gate.
   The `pull_request` runs of such a branch's pull request use the workflow files of the merge commit GitHub computed for it, which can still hold the old ones for a while after this rule reached the default branch, so an event of that pull request can start the old workflows until GitHub recomputes the merge commit; take the default branch in once (Old branches, below).
   A commit message with `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` or `[actions skip]`, or with the trailer `skip-checks: true` or `skip-checks:true`, starts no `push` and no `pull_request` workflow for that commit (a dispatch and the gate are not skipped):
@@ -484,7 +485,7 @@ Labels such as `ci` / `ci:full` are repository-specific scope, not the A38 gate.
 8. A human merges.
    The merger does **not** click **Approve and run workflows**.
    While auto-merge of agent.dfx.swiss is on for the pull request ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md)), the platform merges it instead, into an allowed base and only once the guard's status of the current head is `success` and every other condition of ADR-695 §3 holds;
-   a person still merges the release pull requests, pull requests from forks and every change of a protected path of ADR-695 §4, this guard included.
+   a person still merges the release pull requests into a production branch, pull requests from forks and every change of a protected path of ADR-695 §4, this guard included.
 
 The guard does **not** approve on open, push, label, or Ready alone.
 A review comment event also triggers this approval while a run is still held.
@@ -1319,9 +1320,10 @@ The exact base SHA remains in the comment.
 Policy-migration approval is bound to the current head only; a base-only move does not require a new approval.
 
 After exercising missing, valid, failed, edited, deleted and stale reports, configure branch protection to require the enforced context for each target branch.
-`develop` is excepted: by the owner's order of 2026-12-21 ([ADR-1921](platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), correction) no instruction applies a required status check to a `develop` branch, and a person can always merge into `develop` by hand.
+For `develop` and `staging` no context is required, and no rule of any branch requires one without a bypass for the owner, because GitHub never holds the owner's merge by hand ([ADR-1921, amendment](platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md#amendment-of-2026-12-27-red-light-checks-show-before-staging)).
 The JSON verdict remains false for an invalid report even in advisory mode.
-This gate does not remove other required checks or human merge rules (where agent.dfx.swiss merges by default, ADR-695 with the owner decision of 2026-12-14 - a linked pull request no person set `off` -, the platform's merge under its §3 conditions takes the place of the human merge; release pull requests and protected paths stay with a person).
+This gate does not remove other required checks or human merge rules (where agent.dfx.swiss merges by default, ADR-695 with the owner decision of 2026-12-14 - a linked pull request no person set `off` -, the platform's merge under its §3 conditions takes the place of the human merge; release pull requests into a production branch and protected paths stay with a person).
+[The A38 method](a38.md#ready-and-who-merges) names who merges the release pull request into `staging`.
 
 The local-code-gate equivalence is a private-only opt-in: the target must actually be private and its trusted base must contain a valid A38 manifest.
 Public adopters and repositories without that private opt-in keep their existing cumulative GitHub CI expectations.

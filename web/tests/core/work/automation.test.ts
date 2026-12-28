@@ -328,6 +328,9 @@ describe('the reads of the rules', () => {
     expect((await readRulesPage(t.context, t.org, { topic: undefined })).items.map((found) => found.id)).toEqual([A]);
     expect(t.client.of(route)[1]!.target).not.toContain('archived');
     expect(t.client.of(route)[1]!.target).not.toContain('topic=');
+    // a landing page asks for no more rules than it shows
+    await readRulesPage(t.context, t.org, { limit: 10 });
+    expect(new URL(t.client.of(route)[2]!.target, 'https://hub').searchParams.get('limit')).toBe('10');
     expect(t.client.of(route)[1]!.target).not.toContain('before=');
     t.client.on(route, () => ({ rules: 'no' }));
     await expect(readRulesPage(t.context, t.org)).rejects.toMatchObject({ code: 'unavailable' });
@@ -417,6 +420,10 @@ describe('the writes of the rules', () => {
       rule: { ...rule(A), actions: [{ status: 'completed', kind: 'status' }], condition: {} },
     }));
     expect((await createRule(t.context, t.org, A, spec)).outcome).toBe('stored');
+    // the fields of its condition as well, whose order the hub's answer keeps
+    t.client.on(read, () => ({ rule: rule(A, { condition: { where: { state: 'open', labels: ['a'], due: null } } }) }));
+    const filtered = { ...spec, condition: { where: { due: null, labels: ['a'], state: 'open' } } };
+    expect((await createRule(t.context, t.org, A, filtered)).outcome).toBe('stored');
     // another admin changed it since (switched off, another action, another topic) or archived it: nothing is written
     // and the stored rule is told as changed
     for (const changed of [

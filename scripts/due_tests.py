@@ -18,11 +18,16 @@ the row. When develop entered a newer row of the same run meanwhile, that one st
 But a run of the branch that failed stays a failure then, and an older row in place of the one the branch entered is no
 pass. A central file touches no run; it is named as a hint. A row whose `ignored_until` lies ahead, by at most 30 days,
 holds nothing back: it is counted in the first line and named with its state and that time. One further ahead or
-unreadable is refused, in any row (`scripts/last_test_results.py` sets and takes it back).
+unreadable is refused, in any row (`scripts/last_test_results.py` sets and takes it back). So is a time the branch set
+or moved further ahead, in any row, more than 3 days ahead or without the ID of the task that repairs it, unless its
+entry names the overrun of 100 ms the row is red for (`unrepaired`, ADR-3374); a time develop has stays valid until it
+comes, but one for an overrun only for the run it was given for and while the row still names an overrun.
 
-`check` is the same comparison with `origin/develop` (`--base` names another commit) as the light check of every pull
-request (`scripts/light_consistency.py platform`): it fails while a touched run is not renewed or did not pass. It
-starts nothing and does not see whether the branch changed its files again after the run.
+`check` is the same comparison with `origin/develop` (`--base` names another commit, `base_of`): it fails while a
+touched run is not renewed or did not pass. It starts nothing and does not see whether the branch changed its files
+again after the run. On a pull request the check `heavy test rows` says the same (`scripts/list_checks.py --rows`,
+ADR-3478), which is no light check; the light checks run `check` on develop, staging and main alone
+(`scripts/light_consistency.py`).
 
 `run` starts one run with its own commands, in a directory of its own that is removed at the end, and needs no other
 run. It lists the cases of the run first, so a case that did not run is noticed. What the suite's workflow installs has
@@ -36,7 +41,7 @@ whose preparation they need, as two lines `runs=` and `suites=` with a list in J
 by `;` because a name may hold a comma, or without a name every run the change since `--base` touches. A name that is no
 run is refused.
 
-Every result is entered in `docs/platform/test-results.csv` and printed on standard output as one line of JSON;
+Every result is entered in the list `docs/platform/test-results.csv` and printed on standard output as one line of JSON;
 everything else goes to standard error. A test VM keeps no file, so the checkout that commits the row reads that line
 with `enter`. The line holds a hash of the run's commands and test files, and `enter` refuses one that is not of the
 files of this checkout.
@@ -50,6 +55,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
+import functools
 import hashlib
 import importlib.util
 import json
@@ -68,6 +74,8 @@ from typing import Any, NamedTuple, TextIO
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = "origin/develop"
+BUNDLE_BASE = "origin/base"
+"""The base in a clone of the platform's bundle, which holds no other branch of the repository."""
 SCHEMA = "heavy-run/v1"
 FIELDS = ("schema", "test", "last_run", "duration_seconds", "cpu_cores", "result", "sources")
 NO_TESTS = 5
@@ -118,6 +126,18 @@ def git(root: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout
 
 
+def base_of(root: Path, named: str | None) -> str:
+    """The commit to compare with: the one `named`, else `BASE`, or `BUNDLE_BASE` in a clone that has only that one."""
+    if named is not None:
+        return named
+
+    def there(name: str) -> bool:
+        call = ["git", "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}"]
+        return subprocess.run(call, cwd=root, check=False, capture_output=True).returncode == 0
+
+    return BUNDLE_BASE if not there(BASE) and there(BUNDLE_BASE) else BASE
+
+
 def changed(root: Path, base: str) -> tuple[str, list[str]]:
     """The commit this checkout left `base` at, and every file that differs from it, also an uncommitted one."""
     start = git(root, "merge-base", base, "HEAD").strip()
@@ -126,17 +146,59 @@ def changed(root: Path, base: str) -> tuple[str, list[str]]:
     return start, sorted({name for name in (differing + new).split("\0") if name})
 
 
-def rows_at(root: Path, commit: str) -> Mapping[str, Any]:
-    """The rows of the result file at `commit`; none when it did not have the file in this form. A file that is there
-    and cannot be read is an error: without it every row would look renewed."""
+def table_at(root: Path, commit: str) -> dict[str, Any]:
+    """The rows of the result file at `commit`, without its entries; none when it did not have the file in this form. A
+    file that is there and cannot be read is an error: without it every row would look renewed."""
     name = results.RESULTS.relative_to(results.ROOT).as_posix()
     if not git(root, "ls-tree", "--name-only", commit, "--", name):
         return {}
     text = git(root, "show", f"{commit}:{name}")
     try:
-        return bare(results.table(text))
+        found: dict[str, Any] = results.table(text)
     except ValueError:
         return {}
+    return found
+
+
+def rows_at(root: Path, commit: str) -> Mapping[str, Any]:
+    """`table_at` without the times of ignored rows."""
+    return bare(table_at(root, commit))
+
+
+def reasons(texts: Mapping[str, str], rows: Mapping[str, Any]) -> dict[str, str]:
+    """Why the entries `texts` ignore each of `rows` until its time, empty where none says it."""
+    found: dict[str, str] = results.entries.reasons(results.entries.TESTS, texts, rows)
+    return found
+
+
+def covers(old: Any, before: str, new: Any, why: str) -> bool:
+    """Whether a commit with the row `old`, ignored for the reason `before`, already has the time of the row `new`,
+    which is ignored for `why`. A time for an overrun holds that run alone, and only while the row still says so: with
+    another reason in its place it would hold every later failure as well."""
+    moment, over = results.entries.moment, results.entries.overrun  # one time may be written in two forms
+    until, held = moment(new.ignored_until), moment(old.ignored_until)
+    if until is None or held is None or until > held:
+        return False
+    return bool(not over(before) or (moment(new.last_run) == moment(old.last_run) and over(why)))
+
+
+def unrepaired(root: Path, start: str, base: str, held: Mapping[str, Any], now: datetime) -> dict[str, str]:
+    """The rows of the list `held` that are ignored longer than at `start`, where the branch left `base`, and at `base`
+    now, although nobody may ignore them so (`refused` of `scripts/last_test_results.py`), and why. A time `base` has is
+    none of the branch, and neither is a shorter one (`covers`)."""
+    file = results.RESULTS.relative_to(results.ROOT)
+    longer = {name: row for name, row in held.items() if results.times.ignored(row.ignored_until, now)[0]}
+    why = reasons(results.entries.held(root / file), longer) if longer else {}
+    for commit in (start, base):
+        if not longer:
+            return {}
+        texts = results.times.entries_at(functools.partial(git, root), root, file, commit, results.with_entries)
+        rows = results.with_entries(table_at(root, commit), texts)
+        before = {name: rows.get(name, results.EMPTY) for name in longer}
+        said = reasons(texts, before)
+        longer = {name: row for name, row in longer.items() if not covers(before[name], said[name], row, why[name])}
+    found = {name: results.refused(row.ignored_until, why[name], row.result, now) for name, row in longer.items()}
+    return {name: why for name, why in found.items() if why}
 
 
 def bare(rows: Mapping[str, Any]) -> dict[str, Any]:
@@ -146,21 +208,24 @@ def bare(rows: Mapping[str, Any]) -> dict[str, Any]:
 
 def known(root: Path, base: str, run: str, row: Any) -> bool:
     """Whether the result file held this row of this run at any time in the history of `base`. No commit from before the
-    run holds it, so only the later ones are read: the light check has the history without the contents of its files and
-    fetches each one it reads."""
+    run holds it (`since`), so only the later ones are read: the light check has the history without the contents of its
+    files and fetches each one it reads."""
     name = results.RESULTS.relative_to(results.ROOT).as_posix()
     line = results.text_of({run: row}).splitlines()[1].removesuffix(",")  # whatever its `ignored_until`, or without
-    later = ("--full-history", "-m", f"--since={row.last_run}")
+    ran = results.entries.moment(row.last_run)
+    later = ("--full-history", "-m", *([results.times.since(ran)] if ran else []))
     return bool(git(root, "log", "-1", "--format=%H", *later, f"-S{line}", base, "--", name))
 
 
 def renewed(root: Path, start: str, base: str) -> dict[str, Any]:
     """The newest row the branch itself entered since `start` of each run, committed or not. A row of a commit is one of
     the branch when none of the commit's parents holds it or a newer one, because a run only ever replaces an older row,
-    and when `base` never held it: a row of develop is no run of the branch, however it came here."""
-    name = results.RESULTS.relative_to(results.ROOT).as_posix()
+    and when `base` never held it: a row of develop is no run of the branch, however it came here. An entry
+    (`scripts/list_entries.py`) is one of the branch when the branch added it."""
+    file = results.RESULTS.relative_to(results.ROOT)
+    name = file.as_posix()
     listed = git(root, "rev-list", "--full-history", f"{start}..HEAD", "--", name).splitlines()
-    here: Mapping[str, Any] = bare(results.held(root / name))
+    here: Mapping[str, Any] = bare(results.file_rows(root / name))
     changes = [(here, [rows_at(root, "HEAD")])]
     for commit in listed:
         parents = git(root, "rev-parse", f"{commit}^@").split()
@@ -172,6 +237,12 @@ def renewed(root: Path, start: str, base: str) -> dict[str, Any]:
             newer = row not in held and all(row.last_run >= old.last_run for old in held)
             if newer and row > own.get(run, results.EMPTY) and not known(root, base, run, row):
                 own[run] = row
+    ask = functools.partial(git, root)
+    added = results.times.branch_entries(ask, root, file, results.with_entries, start=start, base=base)
+    of_base = functools.partial(results.times.held_by, ask, file, results.entries.TESTS, base)
+    for run, values in results.times.runs_in(results.entries.TESTS, added, of_base):
+        row = results.times.bare(results.Run(*values))
+        own[run] = max(row, own.get(run, results.EMPTY))
     return own
 
 
@@ -185,9 +256,9 @@ def state_of(row: Any, own: Any | None) -> str:
     return "older than the run of the branch" if row.last_run < own.last_run else row.result or "no result"
 
 
-def touched_text(root: Path, base: str, now: datetime) -> tuple[str, list[str], bool]:
+def touched_text(root: Path, base: str, now: datetime) -> tuple[str, list[str], dict[str, str]]:
     """What the change since `base` touches, the touched runs that are not renewed or did not pass and are not ignored
-    at the time `now`, and whether every `ignored_until` of the file is one that may stand there."""
+    at the time `now`, and each row whose `ignored_until` may not stand there (`unrepaired`) with the reason."""
     definition = heavy.load(root)
     start, files = changed(root, base)
     touched = heavy.touched(definition, files)
@@ -197,6 +268,7 @@ def touched_text(root: Path, base: str, now: datetime) -> tuple[str, list[str], 
     marks = {name: results.times.ignored(row.ignored_until, now) for name, row in held.items()}
     ignored = {name: held[name].ignored_until for name in states if name in held and marks[name][0]}
     wrong = {name: check.REASONS[reason][0] for name, (_until, reason) in marks.items() if reason}
+    wrong |= unrepaired(root, start, base, held, now)
     lines = [f"{len(states)} heavy test runs touched since {start[:12]}, {len(ignored)} ignored"]
     for name, state in states.items():
         by = touched.runs[name]
@@ -208,16 +280,16 @@ def touched_text(root: Path, base: str, now: datetime) -> tuple[str, list[str], 
         lines += ["", f"{len(touched.central)} central files touch no run by themselves"]
         lines += [f"- {file}" for file in touched.central]
     lacking = [name for name, state in states.items() if state != "pass" and name not in ignored]
-    return "\n".join(lines), lacking, not wrong
+    return "\n".join(lines), lacking, wrong
 
 
 def touched_check(root: Path, base: str, now: datetime) -> int:
-    text, lacking, valid = touched_text(root, base, now)
+    text, lacking, wrong = touched_text(root, base, now)
     print(text)
     if lacking:
         print("\nStart each one alone, enter the line it prints, commit the row (a red run needs its repair first):")
         print("\n".join(f"  python3 scripts/due_tests.py run {shlex.quote(name)}" for name in lacking))
-    return int(bool(lacking) or not valid)
+    return int(bool(lacking or wrong))
 
 
 def due_text(root: Path, now: datetime) -> str:
@@ -235,7 +307,7 @@ def due_text(root: Path, now: datetime) -> str:
             due[name] = check.REASONS[reason][0]
     lines = [f"{len(due)} of {len(definition.runs)} heavy test runs are due, {len(ignored)} ignored"]
     lines += [f"- {name}: {why}" for name, why in (due | ignored).items()]
-    text = (root / times.times.FILE.relative_to(times.times.ROOT)).read_text(encoding="utf-8")
+    text = times.times.list_text(root / times.times.FILE.relative_to(times.times.ROOT))
     verdict = times.judge(times.rows_of(text), times.times.endpoints(root), now)
     endpoints = [(name, reason) for reason, names in verdict.problems.items() for name in names]
     lines += ["", f"{len(endpoints)} of {verdict.routes} endpoints are due, {len(verdict.ignored)} ignored"]
@@ -410,10 +482,10 @@ def main(
     named = parts.add_parser("list", help="name what is due; nothing is started")
     named.add_argument("--base", help="name what the change since this commit touches, for example origin/develop")
     judged = parts.add_parser("check", help="fail while a touched run is not renewed or did not pass")
-    judged.add_argument("--base", default=BASE, help=f"the commit to compare with, {BASE} by default")
+    judged.add_argument("--base", help=f"the commit to compare with, else {BASE}, or {BUNDLE_BASE} without it")
     parts.add_parser("run", help="start runs and enter them").add_argument("runs", nargs="+", metavar="run")
     chosen = parts.add_parser("select", help="print the runs due-tests.yml starts and their suites; nothing is started")
-    chosen.add_argument("--base", default=BASE, help=f"the commit to compare with, {BASE} by default")
+    chosen.add_argument("--base", help=f"the commit to compare with, else {BASE}, or {BUNDLE_BASE} without it")
     chosen.add_argument("--runs", default="", help="names of runs, separated by `;`; empty: every touched run")
     parts.add_parser("enter", help="enter the lines of runs, read from standard input")
     args = parser.parse_args(argv)
@@ -421,12 +493,12 @@ def main(
         if args.part in ("list", "select"):
             now = now or datetime.now(UTC)
             if args.part == "select":
-                print(selected(root, args.base, args.runs))
+                print(selected(root, base_of(root, args.base), args.runs))
             else:
                 print(touched_text(root, args.base, now)[0] if args.base else due_text(root, now))
             return 0
         if args.part == "check":
-            return touched_check(root, args.base, now or datetime.now(UTC))
+            return touched_check(root, base_of(root, args.base), now or datetime.now(UTC))
         checkout = opened(root)
         if args.part == "run":
             return run_all(checkout, args.runs, now)

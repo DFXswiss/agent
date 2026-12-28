@@ -79,8 +79,8 @@ from uuid import UUID
 from agent_hub import github_access
 from agent_hub.db.pool import transaction
 from agent_hub.features import FINDING_CLASSES, RECORDS_DECIDE
-from agent_hub.pulls import core_repos, derive, frames, lists, metrics, rules, store, told
-from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, RateGuard
+from agent_hub.pulls import core_repos, derive, etag_figures, frames, lists, metrics, rules, store, told
+from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, RateGuard, named
 from agent_hub.pulls.graphql import (
     GUARD_FILE,
     PULL_QUERY,
@@ -243,7 +243,7 @@ class Reader:
         from agent_hub.records import outside_read  # noqa: PLC0415 - it imports auto-merge's rules
 
         if self.outside is None and (outside_read.acting_in(context) or review_carry.outside_on(context)):
-            self.outside = github_access.client_for(context.config, outside=True)
+            self.outside = named(github_access.client_for(context.config, outside=True), etag_figures.OUTSIDE)
         if self.outside is not None and self.app is not None:
             self.outside.guard = self.app.guard
         return self.outside
@@ -326,19 +326,21 @@ class Reader:
 
     def _failed(self, context: Any, repo: store.Repo, error: GitHubAppError) -> None:
         """Record the failed read (`store.set_read_failure`, ADR-1316 P5): the code, status and message of GitHub's
-        answer, and the remaining points and reset of the guard of the repository's installation (`_guard_on`) - the
-        time a rate limit names, else the window's."""
-        guard = self._guard_on(repo)
-        reset = error.reset_at if error.reset_at is not None else guard.reset_at
+        answer, and the remaining points and reset of the guard of the repository's installation (`_guard_on`), of the
+        tightest live window of its two quotas (`RateGuard.tightest`) - the time a rate limit names, else the
+        window's."""
+        now = context.clock()
+        reading = self._guard_on(repo).tightest(now.timestamp())
+        reset = error.reset_at if error.reset_at is not None else reading.reset_at
         failure = store.Failure(
             code=error.code,
             status=error.status,
             message=error.message,
-            remaining=guard.remaining,
+            remaining=reading.remaining,
             reset_at=None if reset is None else datetime.fromtimestamp(reset, UTC),
         )
         with transaction(context.pool) as connection:
-            store.set_read_failure(connection, repo, failure, context.clock())
+            store.set_read_failure(connection, repo, failure, now)
         metrics.READ_FAILURES.count(error.code)  # after the record, which is the durable one
 
     async def reconcile(self, context: Any, repo: store.Repo) -> bool:
@@ -357,6 +359,7 @@ class Reader:
         branches = {f"branch{index}": f"refs/heads/{branch}" for index, branch in enumerate(repo.branches)}
         files = lists.specs(repo.full_name, repo.branches)
         branches |= {f"list{index}": spec.expression for index, spec in enumerate(files)}
+        branches |= {f"entries{index}": spec.entries for index, spec in enumerate(files)}
         seen: set[int] = set()
         queued: set[Key] = set()
         cursor: str | None = None
@@ -428,8 +431,12 @@ class Reader:
             for branch in page.branches:
                 changed = store.write_branch(connection, repo, branch, now) or changed
             files = lists.specs(repo.full_name, repo.branches)
-            named = {files[index]: sha for index, sha in page.lists.items()}
+            objects = {
+                files[index]: (blob, page.entries[index]) for index, blob in page.lists.items() if index in page.entries
+            }
+            named = {file: lists.identity(*found) for file, found in objects.items()}
             seen, wanted = lists.see(connection, repo, files, named, now)
+            wanted = tuple(lists.Wanted(item.spec, item.sha, *objects[item.spec]) for item in wanted)
         for file in files:
             if file not in named:
                 LOG.warning("pulls.read lists repo=%s %s of %s: GitHub failed", repo.id, file.list, file.branch)
@@ -463,18 +470,20 @@ class Reader:
         the repository (its next reconciliation keeps that read error)."""
         assert self.app is not None
         owner, name = _owner_name(repo)
-        blobs = {f"list{index}": item.sha for index, item in enumerate(wanted)}
-        answer = await self.app.graphql(lists_query(len(wanted)), variables(owner, name, **blobs))
+        objects = {f"list{index}": item.blob or item.sha for index, item in enumerate(wanted)}
+        folders = {index: item.tree for index, item in enumerate(wanted) if item.tree is not None}
+        objects |= {f"entries{index}": tree for index, tree in folders.items()}
+        answer = await self.app.graphql(lists_query(len(wanted), folders), variables(owner, name, **objects))
         if repository_error(answer) is not None:
             return False
-        for item, found in zip(wanted, parse_lists(answer, len(wanted)), strict=True):
+        for item, found in zip(wanted, parse_lists(answer, len(wanted), folders), strict=True):
             if found is None:
                 LOG.warning("pulls.read lists repo=%s %s of %s: no blob", repo.id, item.spec.list, item.spec.branch)
                 continue
             try:
                 if found.text is None or found.cut:
                     raise lists.ListUnreadable("too_large" if found.cut else "unreadable")
-                rows = lists.parse(item.spec.list, found.text)
+                rows = lists.parse(item.spec.list, lists.texts(item.spec.list, found.text, found.entries))
             except lists.ListUnreadable as error:
                 LOG.warning("pulls.read lists repo=%s %s of %s: %s", repo.id, item.spec.list, item.spec.branch, error)
                 with transaction(context.pool) as connection:
@@ -665,10 +674,10 @@ def reader_of(context: Any) -> Reader:
     nothing."""
     found = _state["reader"]
     if found is None:
-        found = Reader(app_of(context.config), github_access.scope_of(context))
+        found = Reader(named(app_of(context.config), etag_figures.READER), github_access.scope_of(context))
         _state["reader"] = found
     elif found.app is None and getattr(context.config, "dfx_app", None) is not None:
-        found.app = app_of(context.config)
+        found.app = named(app_of(context.config), etag_figures.READER)
     return found
 
 

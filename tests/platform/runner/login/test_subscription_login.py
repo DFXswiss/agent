@@ -4,7 +4,7 @@ subscription with the access and refresh token, expiry, scopes and plan the prog
 from the request, the record's own kept otherwise), never the primary record; the keychain is refused through the
 private `security`; a login without `user:profile` ends `scope_missing`; the record's address is handed to the program
 as `--email`; malformed subscription fields end `upstream_error` before the login program starts; `email` replaces the
-mailbox's address of an automatic login."""
+mailbox's address of an automatic login. A login over a stored one keeps its owner's words for both providers."""
 
 from __future__ import annotations
 
@@ -18,16 +18,29 @@ import pytest
 
 from agent_doubles.login_cli import codes
 from agent_doubles.login_cli.authpage import CHALLENGE_BOX, Scenario
+from agent_runner import config as runner_config
+from agent_runner.quota import after_login
 
-from ..credentials.kit import ALICE
-from ..credentials.subscription_kit import SubscriptionHub, subscription_body
+from ..credentials.kit import ALICE, Env
+from ..credentials.subscription_kit import PROGRAM_KIND, SubscriptionHub, subscription_body
 from ..sync.fakehub import SCHEMAS
 from .conftest import FAST, USER, Login, Run, code_for, full_argv, mailbox_body, run_request, script_argv
+from .test_program_login import ACCOUNT, TOKEN, program, tokens
 
 RECORD = "01930099-0000-7000-8000-0000000000b1"
 
 
-def test_a_login_fills_the_named_subscription(store_dsn: str, tmp_path: Path, doubles: Callable[..., Login]) -> None:
+@pytest.fixture(autouse=True)
+def read(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The owners whose first reading a login asked for (`quota.after_login`)."""
+    found: list[str] = []
+    monkeypatch.setattr(after_login, "soon", lambda _context, owner: found.append(owner))
+    return found
+
+
+def test_a_login_fills_the_named_subscription(
+    store_dsn: str, tmp_path: Path, doubles: Callable[..., Login], read: list[str]
+) -> None:
     login = doubles()
 
     async def check(run: Run) -> None:
@@ -37,6 +50,7 @@ def test_a_login_fills_the_named_subscription(store_dsn: str, tmp_path: Path, do
         follow = await run.follow({"code": pasted})
         await run.settle()
         assert run.bodies(follow) == [{"step": "done"}]
+        assert read == [ALICE]  # the login brings the first reading with it
         token, refresh = codes.access_token(codes.DEFAULT_SEED, 1), codes.refresh_token(codes.DEFAULT_SEED, 1)
         stored = hub.opened(RECORD)
         expires = stored.pop("expires_at")
@@ -59,6 +73,55 @@ def test_a_login_fills_the_named_subscription(store_dsn: str, tmp_path: Path, do
 
     body = {"mode": "manual", "subscription_id": RECORD, "name": "Team 2", "note": "for the reviews"}
     run_request(store_dsn, tmp_path, "claude.login", body, check, config={"subscription_login_argv": full_argv(login)})
+
+
+@pytest.mark.parametrize("provider", ["first", "second"])
+def test_a_login_over_a_stored_login_keeps_its_owners_words(
+    store_dsn: str,
+    tmp_path: Path,
+    doubles: Callable[..., Login],
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str,
+) -> None:
+    """PR-3381: a person logs an own, named and annotated subscription in again on the device, with a request that names
+    neither the name nor the note (as an older client's never does). The first provider's request names the record; a
+    person's primary login of the second one is named by its kind alone. The new login is stored over the old one, and
+    the owner's words and the address of the same account stay."""
+    words = {"name": "Team 2", "note": "for the reviews"}
+    second = provider == "second"
+    hubs: list[SubscriptionHub] = []
+    if second:
+        kind, request = PROGRAM_KIND, "program.login"
+        body = {"kind": PROGRAM_KIND}
+        old = {"token": "old", "account_id": ACCOUNT, "kind": "oauth_login", "email": USER, **words}
+        token, config = TOKEN, {}
+        argv = (str(program(tmp_path, tokens=tokens())), "login", "--device-auth")
+        monkeypatch.setattr(runner_config, "PROGRAM_LOGIN_ARGV", argv)
+    else:
+        login = doubles()
+        kind, request = "claude_subscription", "claude.login"
+        body = {"mode": "manual", "subscription_id": RECORD}
+        old = subscription_body("old", email=USER, **words)
+        token, config = codes.access_token(codes.DEFAULT_SEED, 1), {"subscription_login_argv": full_argv(login)}
+
+    def before(env: Env) -> None:
+        hubs.append(SubscriptionHub(env.hub).install())
+        hubs[0].add(old, owner=ALICE, kind=kind, primary=second, record_id=RECORD)
+
+    async def check(run: Run) -> None:
+        first = await run.wait_bodies(1)
+        answered = None
+        if not second:
+            answered = await run.follow({"code": await asyncio.to_thread(code_for, login, first[0]["url"])})
+        await run.settle()
+        assert run.bodies(answered)[-1] == {"step": "done"}
+        stored = hubs[0].opened(RECORD)
+        assert hubs[0].served[RECORD].record["header"]["version"] == 2
+        assert stored["token"] == token
+        assert {name: stored[name] for name in ("name", "note", "email")} == {**words, "email": USER}
+        assert SCHEMAS.errors(f"credentials/{kind}.json", stored) == []
+
+    run_request(store_dsn, tmp_path, request, body, check, config=config, before=before)
 
 
 WRONG_CODE = Path(__file__).parent / "fixtures" / "auth-login-2.1.355-wrong-code.json"
@@ -103,7 +166,9 @@ double's `auth login` with a failing lookup shows the same, `doubles/login_cli/t
 its private `security` answers lookups with 44, so the double cannot fail there and a one-off stands for it)."""
 
 
-def test_a_failed_save_of_the_full_login_stays_login_cli_failed(store_dsn: str, tmp_path: Path) -> None:
+def test_a_failed_save_of_the_full_login_stays_login_cli_failed(
+    store_dsn: str, tmp_path: Path, read: list[str]
+) -> None:
     """The other arm of CLI-355 decision 7: a full login that ends non-zero without the refusal text is no refused code;
     the relay answers `login_cli_failed` and stores nothing."""
 
@@ -114,7 +179,7 @@ def test_a_failed_save_of_the_full_login_stays_login_cli_failed(store_dsn: str, 
         follow = await run.follow({"code": "some#code"})
         await run.settle()
         assert run.bodies(follow) == [{"step": "failed", "code": "login_cli_failed"}]
-        assert hub.puts == []
+        assert (hub.puts, read) == ([], [])
 
     body = {"mode": "manual", "subscription_id": RECORD}
     argv = script_argv(FULL_THEN)

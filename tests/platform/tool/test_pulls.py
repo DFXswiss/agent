@@ -68,7 +68,7 @@ def core_paths(hub: HubFake) -> list[str]:
 
 def test_instruction_is_the_fixed_text() -> None:
     """The text v2 itself is checked in `test_auto_fix.py` (ADR-1088 section 9)."""
-    assert pulls.instruction("Octo/Repo", 5).startswith('Platform instruction "fix merge conflicts" (v2, priority 1)')
+    assert pulls.instruction("Octo/Repo", 5).startswith('Platform instruction "fix merge conflicts" (v3, priority 1)')
     assert not pulls.instruction("a/b", 1).endswith("\n")
 
 
@@ -986,7 +986,7 @@ def test_fix_conflicts_sends_the_instruction(tool: Tool, hub: HubFake, account: 
         task,
         "Octo/Repo",
         text,
-        2,
+        3,
     )
     assert (sent["merge_state"], sent["pull"]["mergeable"], sent["status_error"]) == ("conflict", "conflict", None)
     assert sent["state_line"] == f"state_source: hub, reader: ok (every 60 s), read at {READ_AT}"

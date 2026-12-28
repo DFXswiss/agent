@@ -280,6 +280,11 @@
       "WATCH_SECONDS": "WV-21"
     },
     "agent_runner.workvm.manager": {
+      "END_AGAIN_SECONDS": "WV-20",
+      "FLUSH_SECONDS": "WV-20",
+      "HELD_SECONDS": "WV-20",
+      "LOCK_SECONDS": "WV-20",
+      "STORE_SECONDS": "WV-20",
       "VOLUME_POLL": "WV-19",
       "WorkVms._free_slot": "WV-11"
     },
@@ -293,7 +298,8 @@
       "DISK_INTERVAL": "WV-45",
       "HEALTH_INTERVAL": "WV-45",
       "INTERVAL": "WV-45",
-      "PROOF_INTERVAL": "WV-45"
+      "PROOF_INTERVAL": "WV-45",
+      "UNTAKEN_INTERVAL": "WV-45"
     },
     "agent_runner.workvm.proof": {
       "GONE_S": "WV-52",
@@ -315,6 +321,10 @@
       "PASS_S": "MQ-54",
       "WINDOW_S": "MQ-54",
       "quota_body": "MQ-54"
+    },
+    "agent_runner.runplace.modelaccess": {
+      "POLL_SECONDS": "WV-51",
+      "WAIT_SECONDS": "WV-51"
     },
     "agent_runner.runplace.source": {
       "FOLLOW_POLL": "WV-51",

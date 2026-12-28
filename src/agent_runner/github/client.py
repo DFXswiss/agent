@@ -71,9 +71,10 @@ import asyncio
 import base64
 import inspect
 import json
+import math
 import re
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -82,7 +83,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 import httpx
 
 from agent_runner import bulkio, hub_binding
-from agent_runner.github import gitobj, objects, quota, ready_shapes, vendor_names
+from agent_runner.github import gitobj, objects, quota, ready_shapes, rights, vendor_names
 from agent_runner.httpshare import AsyncClient, tls_context
 
 TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
@@ -95,6 +96,8 @@ GIT_USER_AGENT = "git/agent-runner"
 """The user agent of the Git requests (`_git`): GitHub speaks protocol version 2 with Git clients."""
 TIMEOUT_S = 30.0
 UPLOAD_PACK_TIMEOUT_S = 300.0
+GIT_PIECE_BYTES = 256 * 1024
+"""The largest piece of the body of a Git request that is sent at once."""
 MAX_REFUSAL_BYTES = 64 * 1024
 """How much of a refused Git fetch's body is read for its classification (`upload_pack`)."""
 MAX_BODY_BYTES = 16 * 1024 * 1024
@@ -910,6 +913,22 @@ class GitHubClient:
         for sha in commits:
             self.cache.saw_commit(repo, sha)
 
+    def _proved(self, ask: _Ask, status: int) -> None:
+        """Keep what GitHub's answer `status` says of the token's right to the read (`rights`)."""
+        read = None if ask.key is None else rights.read_of(self._relative(ask.target))
+        if read is not None and (status < 400 or status in rights.REFUSED):
+            self.cache.proved((self._token_key, *read), self.wall() if status < 400 else None)
+
+    def right_age(self, repo: str, reads: Iterable[str]) -> int | None:
+        """The seconds, rounded up, since GitHub answered each of `reads` in `repo` to this client's reading token, of
+        the oldest answer; None when it answered one of them never or by the clock not yet (`rights`)."""
+        found = [self.cache.rights.get((self._token_key, repo.lower(), read)) for read in reads]
+        known = [at for at in found if at is not None]
+        if self._token is None or len(known) < len(found):
+            return None
+        age = self.wall() - min(known)
+        return math.ceil(age) if age >= 0 and max(known) <= self.wall() else None
+
     async def _asked(self, ask: _Ask) -> tuple[GitHubResponse, quota.Cached | None]:
         """`_ask`, with the request named in a failure it raises (`GitHubError.call`, its endpoint)."""
         try:
@@ -937,6 +956,7 @@ class GitHubClient:
             request = self._client.build_request(method, target, headers=headers, params=params, content=content)
             status, answer_headers, raw = await self._send(request, MAX_BODY_BYTES)
             exhausted = self._note_limit(answer_headers, resource)
+            self._proved(ask, status)
             if status == 304 and cached is not None:
                 self.count(resource, endpoint, "not_modified")
                 confirmed = replace(
@@ -1168,22 +1188,25 @@ class GitHubClient:
             quota.unavailable()
             raise GitHubError("unreachable", retryable=True, cause=type(error).__name__) from None
 
-    async def upload_pack(self, repo: str, body: bytes, write: Callable[[bytes], Awaitable[None] | None]) -> int:
+    async def upload_pack(
+        self, repo: str, body: bytes, write: Callable[[bytes], Awaitable[None] | None], *, quick: bool = False
+    ) -> int:
         """A Git fetch (smart HTTP, protocol version 2, HOT-58) or a listing of refs: `POST
         <web>/<repo>.git/git-upload-pack` with `body` (`gitwire.fetch_request`, `gitwire.refs_request`), the answer
-        streamed into `write`; the number of bytes (`_git`)."""
+        streamed into `write`; the number of bytes (`_git`). `quick`: a question GitHub answers without computing a
+        large pack, so silence means that it does not answer, and the way over REST must not wait for it."""
         headers = {
             "Content-Type": "application/x-git-upload-pack-request",
             "Accept": "application/x-git-upload-pack-result",
             "Git-Protocol": "version=2",
         }
-        return await self._git("POST git-upload-pack", f"{repo}.git/git-upload-pack", headers, body, write)
+        return await self._git("POST git-upload-pack", f"{repo}.git/git-upload-pack", headers, body, write, quick=quick)
 
     async def receive_pack_refs(self, repo: str, write: Callable[[bytes], Awaitable[None] | None]) -> int:
         """What GitHub offers to a push: `GET <web>/<repo>.git/info/refs?service=git-receive-pack`, the request Git's
         HTTP protocol asks for before a push, streamed into `write` (`gitsend.Offer`; `_git`)."""
         path = f"{repo}.git/info/refs?service=git-receive-pack"
-        return await self._git("GET info/refs", path, {"Accept": "*/*"}, None, write)
+        return await self._git("GET info/refs", path, {"Accept": "*/*"}, None, write, quick=True)
 
     async def receive_pack(self, repo: str, body: bytes, write: Callable[[bytes], Awaitable[None] | None]) -> int:
         """A Git push (smart HTTP): `POST <web>/<repo>.git/git-receive-pack` with `body` (`gitsend.request`), the
@@ -1208,19 +1231,27 @@ class GitHubClient:
         headers: Mapping[str, str],
         body: bytes | None,
         write: Callable[[bytes], Awaitable[None] | None],
+        *,
+        quick: bool = False,
     ) -> int:
         """One request of Git's smart HTTP protocol, its answer streamed into `write`; the number of bytes. The token
         goes as HTTP Basic credential (`x-access-token`, the form Git over HTTPS takes for every token kind) to the
         configured web host only; a redirect is never followed (`invalid_response`), refusals are classified as API
         answers (a `401` or `404`: the token does not reach the repository). Git traffic does not count against the REST
         quota; the meter counts it under `label`. The timeout is `UPLOAD_PACK_TIMEOUT_S`: GitHub may compute the pack of
-        a large repository for a while before the first byte."""
+        a large repository for a while before the first byte; for the connection, and all of a `quick` request, it is
+        `TIMEOUT_S`. A large body goes in pieces, so its encryption never holds up the event loop."""
         sent = {**headers, "User-Agent": GIT_USER_AGENT}
         if self._token is not None:
             secret = base64.b64encode(f"x-access-token:{self._token}".encode()).decode()
             sent["Authorization"] = f"Basic {secret}"
         method, url = label.split(" ", 1)[0], f"{self.web_url}/{path}"
-        request = self._client.build_request(method, url, headers=sent, content=body, timeout=UPLOAD_PACK_TIMEOUT_S)
+        content: bytes | AsyncIterator[bytes] | None = body
+        if body is not None and len(body) > GIT_PIECE_BYTES:
+            sent["Content-Length"] = str(len(body))
+            content = _pieces(body)
+        timeout = httpx.Timeout(TIMEOUT_S if quick else UPLOAD_PACK_TIMEOUT_S, connect=TIMEOUT_S)
+        request = self._client.build_request(method, url, headers=sent, content=content, timeout=timeout)
         try:
             response = await self._client.send(request, stream=True)
             try:
@@ -1247,6 +1278,11 @@ class GitHubClient:
         except httpx.HTTPError as error:
             quota.unavailable()
             raise GitHubError("unreachable", retryable=True, cause=type(error).__name__) from None
+
+
+async def _pieces(body: bytes) -> AsyncIterator[bytes]:
+    for at in range(0, len(body), GIT_PIECE_BYTES):
+        yield body[at : at + GIT_PIECE_BYTES]
 
 
 def _from_cache(cached: quota.Cached) -> GitHubResponse:

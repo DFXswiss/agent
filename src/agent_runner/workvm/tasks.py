@@ -1,9 +1,9 @@
-"""Daemon task `workvm` (docs/platform/spec/13-work-vm.md sections 6.4, 7 and 12): reconciliation after a restart (the
+"""Daemon tasks of the work VMs (docs/platform/spec/13-work-vm.md sections 6.4, 7 and 12).
+
+`workvm`: reconciliation after a restart (the
 live VMs are taken first; the test runs still `running` go on in their VMs or end `error`, with the log of a run VM that
 still runs, which goes after its capture; then every VM taken that nobody goes on with goes, ADR-087 section 5), then
-every `INTERVAL` seconds (and at once after a
-pool entry was assigned) the boundary guard (every live VM is ended when the host filter check fails; a session's VM
-keeps its disk), the
+every `INTERVAL` seconds (and at once after a pool entry was assigned) the
 idle pass of the platform browser sessions (`browser_idle`), the test runs of sessions that ended (`ended_pass`), the
 idle pass of the work VMs (an idle VM is stopped and gives its slot back), the stopped VMs of suspended sessions that
 hold nothing unsaved (`give_back_pass`: their disk is given back), the pressure pass (idle work VMs give way while the
@@ -17,10 +17,12 @@ away); every deletion a pass decides because something is absent waits for a fre
 stayed in place since the pass gathered that evidence (`WorkVms.volume_gone`). Every pass of this task that stops or
 deletes VMs is held while the volume is away (`WorkVms.volume_away`): the reconciliation of the test runs and of the
 work VMs, the browser idle pass with its sweep, the idle pass, the pass that gives disks back, the pressure pass, the
-space pass, the slot pass, the sweep and the pool refill - except the boundary guard (`guard_pass`): a host filter that
-no longer holds is a breach of the boundary, and every VM ends at once whatever the volume (an instance whose deletion
-counted as done stays on the volume and the sweep deletes it as an orphan once the volume is back). The task ends at
-once on a device without work VMs."""
+space pass, the slot pass, the sweep and the pool refill. The task ends at once on a device without work VMs.
+
+Beside it `workvm_guard` runs the boundary guard every `INTERVAL` seconds (`guard_pass`: every live VM is ended when the
+host filter check fails; a session's VM keeps its disk). It is not held while the volume is away: a host filter that no
+longer holds is a breach of the boundary, and every VM ends at once whatever the volume (an instance whose deletion
+counted as done stays on the volume and the sweep deletes it as an orphan once the volume is back)."""
 
 from __future__ import annotations
 
@@ -79,6 +81,7 @@ async def run_workvm(context: Any) -> None:
         await _reconcile_runs(context, workvms)
     if workvms.runs_reconciled and not workvms.reconciled:
         await workvms.reconcile(left)
+    workvms.taken_up.set()
     browsers = browsers_of(context, workvms)
     while not context.stopping.is_set():
         await _round(workvms, "volume_pass", workvms.volume_pass())  # first: every pass after it reads this look
@@ -88,7 +91,6 @@ async def run_workvm(context: Any) -> None:
             await _round(workvms, "reconcile", workvms.reconcile(await workvms.left_over()))
             if _reconciled(workvms):  # the pass runs no more: its alarm, if any, ends with it
                 workvms.alarm.clear("reconcile")
-        await _round(workvms, "guard_pass", workvms.guard_pass())
         await _round(workvms, "browser_idle_pass", browsers.idle_pass())
         await _round(workvms, "run_sessions_pass", runs_of(context, workvms).ended_pass())
         await _round(workvms, "idle_pass", workvms.idle_pass())
@@ -101,6 +103,22 @@ async def run_workvm(context: Any) -> None:
         await _round(workvms, "run_files_pass", runs_of(context, workvms).files_pass())
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(_either(context.stopping, workvms.pool_wanted), INTERVAL)
+
+
+async def run_workvm_guard(context: Any) -> None:
+    """Daemon task `workvm_guard`: every `INTERVAL` seconds the boundary is looked at and, when it does not hold, every
+    VM ended (`WorkVms.guard_pass`). A task of its own: a pass of the other task that waits for the store, Lima or a VM
+    never keeps a VM running without the boundary. Its first round follows the first try of the start reconciliation
+    (`WorkVms.taken_up`), so a leftover test run keeps its log, and waits at most `INTERVAL` for it."""
+    workvms = workvms_for(context)
+    if workvms is None:
+        return
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(_either(context.stopping, workvms.taken_up), INTERVAL)
+    while not context.stopping.is_set():
+        await _round(workvms, "guard_pass", workvms.guard_pass())
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(context.stopping.wait(), INTERVAL)
 
 
 HEALTH_INTERVAL = 30.0
@@ -138,7 +156,8 @@ async def run_workvm_disk(context: Any) -> None:
 
 async def run_workvm_placed(context: Any) -> None:
     """Daemon task `workvm_placed` (ML-18): every `INTERVAL` seconds the sessions' work VMs on other devices are held
-    against what the hub says of their placements (`placed_source.PlacedSource.settle`). A task of its own: a call to
+    against what the hub says of their placements, and the hub gets the list of the placements this device holds
+    (`placed_source.PlacedSource.settle`). A task of its own: a call to
     another device never delays the passes of this device's own VMs, the boundary guard above all."""
     workvms = workvms_for(context)
     if workvms is None or workvms.deps.placed is None:
@@ -147,6 +166,23 @@ async def run_workvm_placed(context: Any) -> None:
         await _round(workvms, "placed_pass", workvms.deps.placed.settle(workvms))
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(context.stopping.wait(), INTERVAL)
+
+
+UNTAKEN_INTERVAL = 5.0
+"""How often `workvm_untaken` looks: as little as possible of the teardown window (ADR-1849) passes before the look."""
+
+
+async def run_workvm_untaken(context: Any) -> None:
+    """Daemon task `workvm_untaken`: every `UNTAKEN_INTERVAL` seconds the VMs of other devices' runs nobody took up
+    after a restart go once their time is over (`TestRuns.untaken_pass`). A task of its own: a pass of the other task
+    that takes long, or waits for a disk, never keeps such a VM beyond its lifetime."""
+    workvms = workvms_for(context)
+    if workvms is None:
+        return
+    while not context.stopping.is_set():
+        await _round(workvms, "untaken_pass", runs_of(context, workvms).untaken_pass())
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(context.stopping.wait(), UNTAKEN_INTERVAL)
 
 
 PROOF_INTERVAL = 5.0
@@ -168,8 +204,10 @@ async def run_workvm_proof(context: Any) -> None:
 
 TASKS = [
     TaskSpec("workvm", run_workvm),
+    TaskSpec("workvm_guard", run_workvm_guard),
     TaskSpec("workvm_health", run_workvm_health),
     TaskSpec("workvm_disk", run_workvm_disk),
     TaskSpec("workvm_placed", run_workvm_placed),
+    TaskSpec("workvm_untaken", run_workvm_untaken),
     TaskSpec("workvm_proof", run_workvm_proof),
 ]

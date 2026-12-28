@@ -3,7 +3,7 @@
 // the page of a pull request) shows the first ten to-dos and "Show all" to here (`records/TodoList.tsx`). The route
 // belongs to the feature `task_todos` (`TODOS_ROUTE`): while the hub has it off, the address is the not-found page.
 //
-// - The task's to-dos in the hub's order, read page by page with the hub's `next_after` ("Load more" on request), in the
+// - The task's to-dos in the hub's order, read page by page with the hub's `next_after` as the list is scrolled, in the
 //   shared sub-page shell (`FullListPage`, list `task.todos`): the way back to the task, the search over the opened
 //   texts, the orders (the list's order, open first, newest change first), the windowed list and the state in the
 //   address. Each row says the to-do as the card does (`TodoCells`) with the same actions by the person's rights.
@@ -108,6 +108,7 @@ function TodosPage({ row }: { readonly row: TaskRow }) {
         ready={load.kind === 'ready'}
         hasMore={load.kind === 'ready' && load.next !== null}
         loading={more.busy}
+        failed={more.code !== null}
         onLoadMore={loadMore}
         testId="task.todos.page"
         {...(load.kind === 'ready' && {

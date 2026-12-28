@@ -8,12 +8,12 @@ import {
   type FullListBodyProps,
   FullListPage,
   type FullListPageProps,
-  FullListSection,
   type ListView,
   type SortDef,
 } from '../../../src/ui/calm/FullListPage';
 import { Info } from '../../../src/ui/calm/Info';
 import { address, mount } from './harness';
+import { readOn } from '../reach';
 
 interface Sub {
   readonly id: string;
@@ -99,7 +99,7 @@ describe('FullListPage', () => {
     expect(order.slice(0, 3)).toEqual(['HEADER', 'calm.list.intro', 'calm.filter']);
   });
 
-  it('sets the (i) of the caller beside the heading, of a page and of a section', () => {
+  it('sets the (i) of the caller beside the heading', () => {
     const info = (
       <Info topic="All subscriptions" testId="list.info">
         Every subscription you may see.
@@ -114,26 +114,6 @@ describe('FullListPage', () => {
     expect(screen.getByTestId('list.info.text')).toHaveTextContent('Every subscription you may see.');
     fireEvent.click(screen.getByTestId('list.info.close'));
     view.update(page());
-    expect(screen.queryByRole('button', { name })).toBeNull();
-    const section = (props: { readonly info?: typeof info }) => (
-      <FullListSection<Sub>
-        id="subs"
-        title="All subscriptions"
-        listId="tasks.list"
-        items={SUBS}
-        getKey={getKey}
-        Row={Row}
-        text={text}
-        empty={null}
-        {...props}
-      />
-    );
-    view.update(section({ info }));
-    // the (i) stands beside the heading, so the name of the section stays the heading's
-    expect(screen.getByRole('region', { name: 'All subscriptions' })).toBe(screen.getByTestId('calm.list'));
-    const second = screen.getByRole('heading', { level: 2, name: 'All subscriptions' });
-    expect(second.parentElement).toContainElement(screen.getByRole('button', { name }));
-    view.update(section({}));
     expect(screen.queryByRole('button', { name })).toBeNull();
   });
 
@@ -401,6 +381,26 @@ describe('FullListPage', () => {
       expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^2 entries$/);
     });
 
+    it('says "x of y" of items the hub filtered only while the search narrows them', () => {
+      const chips = [{ key: 'repo', label: 'Repository', value: 'web', onRemove: vi.fn() }];
+      const count = () => screen.getByTestId('calm.list.count');
+      mount(
+        page({ text, filters: FILTERS, filteredByHub: true, custom: { controls, chips } }),
+        'en',
+        '/all?state=active',
+      );
+      // both filters are the hub's: the number of the items alone
+      expect(count()).toHaveTextContent(/^3 entries$/);
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zen' } });
+      expect(names()).toEqual(['Zentrale']);
+      expect(count()).toHaveTextContent(/^1 of 3 entries$/);
+      expect(count()).toHaveAttribute('data-count', '1');
+      // blanks search nothing
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: ' ' } });
+      expect(names()).toHaveLength(3);
+      expect(count()).toHaveTextContent(/^3 entries$/);
+    });
+
     it('keeps the open state of "More filters" in the address under the key of the page', () => {
       mount(page({ text, custom: { controls, chips: [] }, moreKey: 'filters' }), 'en', '/all?filters=1&sort=used');
       // a link opens the filters
@@ -469,17 +469,17 @@ describe('FullListPage', () => {
     expect(rows.firstElementChild!.className).toContain('row-extra');
     // an opened action menu of a row is not cut at the row's edge
     expect(rows.firstElementChild!.className).toContain('[&:has([role=menu])]:[content-visibility:visible]');
-    fireEvent.click(screen.getByTestId('calm.list.rows.older'));
+    readOn('calm.list.rows');
     expect(rows).toHaveAttribute('data-shown', '6');
     view.update(page({ ...props, items: many.map((item) => ({ ...item })) }));
     expect(same).toHaveBeenCalled();
     // the window reaches the loaded end only after further moves
-    fireEvent.click(screen.getByTestId('calm.list.rows.older'));
-    fireEvent.click(screen.getByTestId('calm.list.rows.older'));
-    fireEvent.click(screen.getByTestId('calm.list.rows.load-more'));
+    readOn('calm.list.rows');
+    readOn('calm.list.rows');
+    readOn('calm.list.rows');
     expect(onLoadMore).toHaveBeenCalledTimes(1);
     view.update(page({ ...props, loading: true }));
-    expect(screen.getByTestId('calm.list.rows.load-more')).toBeDisabled();
+    expect(screen.getByTestId('calm.list.rows.older')).toHaveTextContent('Loading…');
   });
 
   it('states no number of results while the hub has a further page', () => {
@@ -502,7 +502,7 @@ describe('FullListPage', () => {
     expect(screen.getByTestId('calm.list.sort').closest('div')!.className).toContain('justify-between');
   });
 
-  it('keeps "Load more" and says nothing of the whole list when no loaded item is shown and the hub has more', () => {
+  it('reads on and says nothing of the whole list when no loaded item is shown and the hub has more', () => {
     const onLoadMore = vi.fn();
     const props: Partial<FullListPageProps<Sub>> = { text, filters: FILTERS, matches, hasMore: true, onLoadMore };
     const view = mount(page(props), 'en', '/all#q=nothing');
@@ -513,55 +513,81 @@ describe('FullListPage', () => {
     expect(screen.getByTestId('calm.list.none-loaded')).toHaveTextContent(
       /^No entry loaded so far matches this selection\.$/,
     );
-    const more = screen.getByTestId('calm.list.rows.load-more');
-    expect(more).toHaveTextContent(/^Load more$/);
-    fireEvent.click(more);
+    readOn('calm.list.rows');
     expect(onLoadMore).toHaveBeenCalledTimes(1);
     view.update(page({ ...props, loading: true }));
-    expect(screen.getByTestId('calm.list.rows.load-more')).toBeDisabled();
-    expect(screen.getByTestId('calm.list.rows.load-more')).toHaveAttribute('aria-busy', 'true');
-    expect(screen.getByTestId('calm.list.rows.load-more')).toHaveTextContent(/^Loading…$/);
+    expect(screen.getByTestId('calm.list.rows.older')).toHaveTextContent(/^Loading…$/);
     // the same with a filter instead of a search, and without a way to load: the text alone
     view.update(page({ text, filters: FILTERS, matches: () => false, hasMore: true }));
     expect(screen.getByTestId('calm.list.none-loaded')).toBeInTheDocument();
-    expect(screen.queryByTestId('calm.list.rows.load-more')).toBeNull();
-    // no item is loaded at all: neither the caller's "no item at all" nor a text about matches, only "Load more"
+    expect(screen.queryByTestId('calm.list.rows.older')).toBeNull();
+    // no item is loaded at all: neither the caller's "no item at all" nor a text about matches
     view.update(page({ ...props, items: [] }));
     expect(screen.queryByTestId('page.empty')).toBeNull();
     expect(screen.queryByTestId('calm.list.none')).toBeNull();
     expect(screen.queryByTestId('calm.list.none-loaded')).toBeNull();
-    fireEvent.click(screen.getByTestId('calm.list.rows.load-more'));
+    readOn('calm.list.rows');
     expect(onLoadMore).toHaveBeenCalledTimes(2);
     // the last page is read: the page says that no entry matches, and offers no further page
     view.update(page({ ...props, hasMore: false }));
     expect(screen.getByTestId('calm.list.none')).toHaveTextContent('No entry matches this selection.');
     expect(screen.queryByTestId('calm.list.none-loaded')).toBeNull();
-    expect(screen.queryByTestId('calm.list.rows.load-more')).toBeNull();
+    expect(screen.queryByTestId('calm.list.rows.older')).toBeNull();
     view.update(page({ ...props, hasMore: false, items: [] }));
     expect(screen.getByTestId('page.empty')).toBeInTheDocument();
   });
 
-  it('keeps the search while a further page arrives: no match keeps "Load more", a match is shown and focused', () => {
+  it('keeps the search while a further page arrives: no match reads on, a match is shown, the focus stays', () => {
     const onLoadMore = vi.fn();
     const props: Partial<FullListPageProps<Sub>> = { text, hasMore: true, onLoadMore };
     const view = mount(page({ ...props, items: SUBS.slice(0, 2) }), 'en', '/all#q=zen');
     expect(screen.getByTestId('calm.list.none-loaded')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('calm.list.rows.load-more'));
-    // the page that arrives holds no match either and the hub has more: text and control stay, the control works
+    readOn('calm.list.rows');
+    // the page that arrives holds no match either and the hub has more: the text stays, and the list reads on
     const other: Sub = { id: 's4', name: 'Lager Basel', used: 1, state: 'active' };
     view.update(page({ ...props, items: [...SUBS.slice(0, 2), other] }));
     expect(names()).toEqual([]);
     expect(screen.getByTestId('calm.list.none-loaded')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('calm.list.rows.load-more'));
+    readOn('calm.list.rows');
     expect(onLoadMore).toHaveBeenCalledTimes(2);
-    // the last page holds a match: its row is shown and focused, and the page states the numbers of the whole list
+    // the last page holds a match: its row is shown, and the page states the numbers of the whole list
     view.update(page({ ...props, hasMore: false, items: [...SUBS.slice(0, 2), other, SUBS[2]!] }));
     expect(names()).toEqual(['Zentrale']);
-    expect(document.activeElement).toBe(screen.getByTestId('calm.list.rows').querySelector('li'));
+    expect(document.activeElement).toBe(document.body);
     expect(screen.queryByTestId('calm.list.none-loaded')).toBeNull();
-    expect(screen.queryByTestId('calm.list.rows.load-more')).toBeNull();
+    expect(screen.queryByTestId('calm.list.rows.older')).toBeNull();
     expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^1 of 4 entries$/);
     expect(address()).toBe('/all#q=zen');
+  });
+
+  it('says that a page could not be read as the caller knows it, and reads it again on request only', () => {
+    const onLoadMore = vi.fn();
+    const props: Partial<FullListPageProps<Sub>> = { text, hasMore: true, onLoadMore };
+    const view = mount(page({ ...props, failed: true }));
+    expect(screen.getByTestId('calm.list.rows.older')).toHaveTextContent('could not be loaded');
+    fireEvent.click(screen.getByTestId('calm.list.rows.retry'));
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+    view.update(page({ ...props, failed: false }));
+    expect(screen.queryByTestId('calm.list.rows.retry')).toBeNull();
+  });
+
+  it('counts a page as read whose entries the search leaves out', () => {
+    const onLoadMore = vi.fn();
+    const props: Partial<FullListPageProps<Sub>> = { text, hasMore: true, onLoadMore };
+    const view = mount(page({ ...props, items: SUBS.slice(0, 1) }), 'en', '/all#q=nothing');
+    readOn('calm.list.rows');
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+    // the read brought an entry, though none is shown: no failure, the list reads on
+    view.update(page({ ...props, items: SUBS.slice(0, 2) }));
+    expect(screen.queryByTestId('calm.list.rows.retry')).toBeNull();
+    readOn('calm.list.rows');
+    expect(onLoadMore).toHaveBeenCalledTimes(2);
+    // the next one brought none at all: a failure only where the caller says so
+    view.update(page({ ...props, items: SUBS.slice(0, 2), loading: true }));
+    view.update(page({ ...props, items: SUBS.slice(0, 2), loading: false }));
+    expect(screen.queryByTestId('calm.list.rows.retry')).toBeNull();
+    view.update(page({ ...props, items: SUBS.slice(0, 2), loading: false, failed: true }));
+    expect(screen.getByTestId('calm.list.rows.retry')).toBeInTheDocument();
   });
 
   it('says in German that no loaded entry matches', () => {

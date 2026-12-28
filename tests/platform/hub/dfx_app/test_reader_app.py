@@ -10,13 +10,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub import github_access
-from agent_hub.dfx_app import shared
+from agent_hub.dfx_app import reader_app, shared
 from agent_hub.dfx_app.identity import load
 from agent_hub.dfx_app.reader_app import ReaderApp
 from agent_hub.pulls import graphql, reader
@@ -218,7 +222,52 @@ def test_a_query_reads_with_a_read_only_token_of_exactly_its_repository(app: Rea
     (mint,) = github.mints()
     assert mint.body == {"repositories": ["app"], "permissions": dict(load().operations["pulls.read"].permissions)}
     assert "write" not in mint.body["permissions"].values()
-    assert app.guard.remaining == 4999
+    assert app.guard.reading("graphql", github.clock[0]).remaining == 4999
+
+
+@pytest.fixture
+def threads(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The threads of the parallel clients, of this test alone and ended with it."""
+    own: dict[str, ThreadPoolExecutor] = {}
+    monkeypatch.setattr(reader_app, "_THREADS", own)
+    yield
+    for pool in own.values():
+        pool.shutdown()
+
+
+@pytest.mark.usefixtures("threads")
+def test_a_parallel_client_asks_beside_each_other_and_passes_each_error_on(
+    github: GitHub, key: rsa.RSAPrivateKey
+) -> None:
+    """The client of the job `pulls.ready` (`parallel`): four requests are in flight at once - each is answered only
+    once all four arrived, so one after another would never end -, and the refusal of one reaches its own caller with
+    the reader's code while the others get their answers."""
+    paths = [f"/repos/DFXswiss/agent/pulls/{number}" for number in range(1, 5)]
+    for path in paths[:3]:
+        github.answers[("GET", path)] = (200, {"path": path}, {})
+    github.answers[("GET", paths[3])] = (404, {"message": "Not Found"}, {})
+    together = threading.Barrier(len(paths))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path in paths:
+            together.wait(timeout=10)
+        return github.handler(request)
+
+    app = ReaderApp(
+        provider(github, key, transport=httpx.MockTransport(handler)), clock=lambda: github.clock[0], parallel=True
+    )
+
+    async def ask() -> list[object]:
+        await app.rest("/repos/DFXswiss/agent")  # the token, minted once
+        asked = [app.rest(path, keep=False) for path in (*paths, "/orgs/DFXswiss/repos")]
+        return list(await asyncio.gather(*asked, return_exceptions=True))
+
+    *found, missing, refused = asyncio.run(ask())
+    assert [answer.data for answer in found] == [{"path": path} for path in paths[:3]]  # type: ignore[attr-defined]
+    assert isinstance(missing, GitHubAppError)
+    assert (missing.code, missing.status) == ("not_found", 404)
+    assert isinstance(refused, GitHubAppError)
+    assert (refused.code, refused.message) == ("forbidden", "dfx_app path_refused")
 
 
 def test_the_readers_own_queries_pass_the_provider_unchanged(app: ReaderApp, github: GitHub) -> None:
@@ -346,7 +395,7 @@ def test_a_query_answer_without_rate_limit_is_taken_as_it_is(app: ReaderApp, git
     github.answers[("POST", "/graphql")] = (200, {"data": {"repository": {"id": "R_9"}}}, {})
     answer = _run(app.graphql(QUERY, {"owner": "DFXswiss", "name": "agent"}))
     assert answer.data == {"repository": {"id": "R_9"}}  # type: ignore[attr-defined]
-    assert app.guard.remaining is None
+    assert app.guard.reading("graphql", github.clock[0]).remaining is None
 
 
 def test_each_failed_rest_read_is_the_readers_error(app: ReaderApp, github: GitHub) -> None:

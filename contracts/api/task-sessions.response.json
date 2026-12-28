@@ -24,8 +24,10 @@
             ]
           },
           "children": {
-            "$ref": "../common.json#/$defs/count",
-            "description": "how many sessions it started itself"
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 101,
+            "description": "how many sessions it started itself; counted up to 101, which means that many or more"
           }
         },
         "required": [

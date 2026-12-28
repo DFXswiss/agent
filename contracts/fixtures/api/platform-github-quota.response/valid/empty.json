@@ -1,0 +1,15 @@
+{
+  "range": "7d",
+  "from": "2026-12-20T10:00:00.000Z",
+  "to": "2026-12-27T10:00:00.000Z",
+  "step": 3600,
+  "resource": "core",
+  "held": 0,
+  "scarcest": null,
+  "times": [
+    1798362000,
+    1798365600
+  ],
+  "lines": [],
+  "next_after": null
+}

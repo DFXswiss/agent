@@ -8,8 +8,8 @@
 - `Placing`: the scheduler's real scene - the two devices of a workgroup (`tests/platform/hub/tasks/support.py`), online
   with room and measured disk figures (`MEASURED`), made platform devices of the class sold that announced
   `vm.image_build` - and a certified central executor, online, that announced `central.images` and reported its archive
-  channel, so `store.place_pass`,
-  `store.run_pass` and the job run as in production; doubles only at the outer boundary (the clock).
+  channel, so `store.run_pass`, `store.delete_pass`, `store.place_pass` and the job run as in production; doubles only
+  at the outer boundary (the clock).
 
 Every report names the build's attempt (`placements`); `Bench.report` and `Placing.report` read it from the row unless a
 test names another one.
@@ -263,14 +263,25 @@ class Placing:
         return jobs.place(self.hub.pool, self.hub.clock, self.hub.config.device_online_seconds)
 
     def run(self, *, launcher: bool = True) -> store.Pass | None:
+        """The transactions of a pass before its placement, as the job runs them: `store.run_pass`, then, with
+        `launcher` (the switch `vm_launcher` on), `store.delete_pass`."""
         with self.hub.pool.connection() as connection, connection.transaction():
-            return store.run_pass(
+            done = store.run_pass(
                 connection,
                 root_key=self.hub.config.platform_root_key,
                 now=self.hub.clock(),
                 online_seconds=self.hub.config.device_online_seconds,
-                launcher=launcher,
             )
+        if done is not None and launcher:
+            deletes = self.delete()
+            assert deletes is not None  # no other pass runs
+            done.deletes = deletes
+        return done
+
+    def delete(self) -> int | None:
+        """`store.delete_pass` in a transaction of its own at the hub's clock."""
+        with self.hub.pool.connection() as connection, connection.transaction():
+            return store.delete_pass(connection, now=self.hub.clock())
 
     def job(self) -> store.Pass | None:
         return jobs.loop(SimpleNamespace(config=self.hub.config, pool=self.hub.pool, clock=self.hub.clock))

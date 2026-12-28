@@ -24,6 +24,7 @@ from agent_runner.credentials import program_records
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.login import program_login
 from agent_runner.login.relay import LoginOptions
+from agent_runner.quota import after_login
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
@@ -152,6 +153,14 @@ def stored(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, dict[str, An
     return found
 
 
+@pytest.fixture(autouse=True)
+def read(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The owners whose first reading a login asked for (`quota.after_login`)."""
+    found: list[str] = []
+    monkeypatch.setattr(after_login, "soon", lambda _context, owner: found.append(owner))
+    return found
+
+
 def run(flow: Flow) -> None:
     """`program_login` with the test's double in place of the fixed login command (no device setting names it)."""
     from agent_runner import config  # noqa: PLC0415
@@ -174,10 +183,11 @@ def test_the_login_command_is_the_installed_pinned_build() -> None:
 
 
 def test_the_login_answers_the_address_and_code_and_stores_the_owners_record(
-    tmp_path: Path, stored: list[tuple[str, str, dict[str, Any], str]]
+    tmp_path: Path, stored: list[tuple[str, str, dict[str, Any], str]], read: list[str]
 ) -> None:
     flow = Flow(tmp_path, program(tmp_path, tokens=tokens()))
     run(flow)
+    assert read == ["user-1"]  # the login brings the first reading with it
     assert flow.answers == [
         ({"step": "authorize", "url": URL, "user_code": CODE}, False),
         ({"step": "done"}, True),
@@ -275,7 +285,7 @@ def test_a_missing_program_fails_at_once(tmp_path: Path, stored: list[Any]) -> N
     ],
 )
 def test_a_failed_write_is_answered_with_its_code(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception, code: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, read: list[str], error: Exception, code: str
 ) -> None:
     async def put(*_args: Any, **_kwargs: Any) -> int:
         raise error
@@ -284,6 +294,7 @@ def test_a_failed_write_is_answered_with_its_code(
     flow = Flow(tmp_path, program(tmp_path, tokens=tokens()))
     run(flow)
     assert flow.answers[-1] == ({"step": "failed", "code": code}, True)
+    assert read == []
 
 
 def test_a_central_executor_runs_the_login_itself_and_stores_under_ck(

@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner goes on calling a placed work VM whose target reported it stopped after a restart, and never resumes it"}

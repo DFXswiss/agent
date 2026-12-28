@@ -25,8 +25,8 @@ caller publishes them after its commit (`agent_hub.notifications.rules.publish_r
 only of the workgroups they read now (the rule of `agent_hub.attention.read.readable_workgroups`), so a person who
 lost the workgroup sees nothing before the job ends the record. `GET /v1/orgs/{org}/deploy-attention` lists them
 like a task's record of `needs_decision` (longest waiting first, a cursor of the form of the task lists), each with
-its link; the counters `needs_decision` and `needs_decision_mine` of the org's summary count them like a task's
-record that waits for the caller ("Waiting for me").
+its link, and names their total; the counters `needs_decision` and `needs_decision_mine` of the org's summary count
+them like a task's record that waits for the caller ("Waiting for me").
 
 Nothing here reads a sealed box, a text, a label or a repository.
 """
@@ -51,6 +51,9 @@ Connection = psycopg.Connection[Any]
 KIND = "deploy.attention"
 CATEGORY, REASON = "needs_decision", "approval"
 REF_PREFIX = "deploy"
+MINE_TOTAL_MAX = 10_000
+"""The most records the total of `list_mine` counts exactly: the count reads at most one more, so a total of
+`MINE_TOTAL_MAX` + 1 says "more than `MINE_TOTAL_MAX`" (the contract's `maximum`, as the total of a rule's runs)."""
 
 
 def reference(target: UUID | str, request: str) -> str:
@@ -180,19 +183,28 @@ def list_mine(
     now: datetime,
     before: tuple[datetime, UUID] | None,
     limit: int,
-) -> tuple[list[dict[str, Any]], tuple[datetime, UUID] | None]:
+) -> tuple[list[dict[str, Any]], tuple[datetime, UUID] | None, int]:
     """The caller's records in the workgroups `wgs` of the org (those the caller reads), longest waiting first
-    (`since ASC, target_id ASC`, the order of `needs_decision`), at most `limit`, and the cursor of the next page. A
-    record whose request expired before the job ended it is left out."""
+    (`since ASC, target_id ASC`, the order of `needs_decision`), at most `limit`, the cursor of the next page and the
+    total of the list. A record whose request expired before the job ended it is left out.
+
+    The total counts the whole list, not only what follows the cursor: it is counted in the statement of the page, under
+    the same conditions without the cursor, and bounded (`MINE_TOTAL_MAX`). Each page is a read of its own: between two
+    of them the total may change, and a target with a newer request stands at the end of the list, so a later page may
+    name a target again that an earlier one named with the request before."""
     params: list[Any] = [user, org, list(wgs), now]
-    query = DEPLOY_MINE
-    if before is not None:
-        query += " AND (since, target_id) > (%s, %s)"
-        params.extend(before)
-    rows = connection.execute(query + " ORDER BY since, target_id LIMIT %s", (*params, limit + 1)).fetchall()
-    page = rows[:limit]
-    following = (page[-1][3], page[-1][0]) if len(rows) > limit else None
-    return [row_json(row) for row in page], following
+    after = "" if before is None else " AND (since, target_id) > (%s, %s)"
+    rows = connection.execute(
+        "SELECT counted.total, page.target_id, page.request, page.wg_id, page.since, page.not_after FROM"
+        f" (SELECT count(*) AS total FROM ({DEPLOY_MINE} LIMIT %s) mine) counted"
+        f" LEFT JOIN LATERAL ({DEPLOY_MINE}{after} ORDER BY since, target_id LIMIT %s) page ON true"
+        " ORDER BY page.since, page.target_id",
+        (*params, MINE_TOTAL_MAX + 1, *params, *(before or ()), limit + 1),
+    ).fetchall()
+    found = [row[1:] for row in rows if row[1] is not None]  # an empty page still answers its total, in a row of nulls
+    page = found[:limit]
+    following = (page[-1][3], page[-1][0]) if len(found) > limit else None
+    return [row_json(row) for row in page], following, int(rows[0][0])
 
 
 _EXPIRED = "SELECT DISTINCT target_id FROM hub.deploy_attention WHERE not_after <= %(now)s"

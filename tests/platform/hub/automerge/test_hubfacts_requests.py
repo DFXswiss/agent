@@ -34,6 +34,7 @@ from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.ghmirror import test_checks as mirror
 from tests.platform.hub.ghmirror.support import Sent
+from tests.platform.hub.seeding import storing
 
 REPO, HEAD, BASE = parity.REPO, parity.HEAD, parity.BASE
 STORED = REPO.lower()
@@ -83,8 +84,11 @@ class GitHub:
     world: parity.World
     counted: list[str] = field(default_factory=list)
     known: dict[tuple[str, str], str] = field(default_factory=dict)
+    asked: int = 0
+    """Every request, the free ones (`304`) included."""
 
     async def rest(self, path: str, params: Any = None, *, keep: bool = True) -> RestAnswer:
+        self.asked += 1
         path = path.replace(f"/repos/{STORED}", f"/repos/{REPO}", 1)
         key = (path, str(sorted((params or {}).items())))
         try:
@@ -155,7 +159,8 @@ class Desk:
         )
 
     def deliver(self, *payloads: tuple[str, dict[str, Any]]) -> None:
-        with self.desk.hub.pool.connection() as connection, connection.transaction():
+        """The mirror's rows of these deliveries, stored as a test's own data (`storing`, F-PR2306)."""
+        with storing(self.desk.hub.pool) as connection:
             mirror.deliver(
                 connection, [Sent(event, {**payload, **OWNER}) for event, payload in payloads], self.context.clock()
             )
@@ -216,7 +221,7 @@ class Older:
 
 BEFORE = (26, 6, 6, 10)
 """The counted requests of the first build, of two rebuilds with nothing changed and of the one after the delivery."""
-AFTER = (21, 3, 0, 0)
+AFTER = (22, 3, 0, 1)
 
 
 def test_the_counted_requests_of_a_build(stored: Desk) -> None:
@@ -242,7 +247,8 @@ def test_the_counted_requests_of_a_build(stored: Desk) -> None:
     clock.advance(5)
     stored.deliver(("check_run", DONE), ("workflow_run", FLOWED))
     stored.stored("success", {"success": 1})
-    assert step(DONE, FLOWED) == []
+    # the workflow runs alone: without the ledger nothing shows a lost one
+    assert step(DONE, FLOWED) == [f"/repos/{REPO}/actions/runs"]
     assert (tuple(before), tuple(after)) == (BEFORE, AFTER)
 
 
@@ -297,6 +303,8 @@ def test_a_current_draft_s_checks_are_answered_from_the_hub_s_rows(stored: Desk)
     found = stored.head()
     assert found is not None
     assert (found.repo, found.number, found.sha, found.checks.state) == (STORED, NUMBER, HEAD, "success")
+    # the reader's counts leave the workflow runs out, so nothing here shows a lost one
+    assert found.answer(FLOWS_AT, OF_HEAD) is None
     assert stored.head(enabled=False) is None
 
 
@@ -305,8 +313,7 @@ def test_a_current_draft_s_checks_are_answered_from_the_hub_s_rows(stored: Desk)
     [
         "UPDATE hub.core_pull SET draft = false WHERE repo_id = %s",
         "UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s",
-        "UPDATE hub.core_pull SET review1_on_head = true, review1_result = 'no_defect', review2_on_head = true,"
-        " review2_result = 'no_defect' WHERE repo_id = %s",
+        "UPDATE hub.core_pull SET review1_on_head = true, review1_result = 'no_defect' WHERE repo_id = %s",
         "UPDATE hub.core_pull SET ci = 'pending' WHERE repo_id = %s",
         "UPDATE hub.core_pull SET ci_counts = '{\"success\": 2}' WHERE repo_id = %s",
         "UPDATE hub.core_pull SET head_sha = repeat('e', 40) WHERE repo_id = %s",
@@ -354,6 +361,26 @@ def test_the_hub_s_entry_of_the_light_checks_keeps_the_rows_answering(stored: De
     assert [status.context for status in found.checks.statuses] == [derive.LIGHT_STATUS]
 
 
+def test_a_check_that_runs_again_is_not_answered_with_its_old_green_result(stored: Desk) -> None:
+    stored.deliver(("workflow_run", FLOWED), ("check_run", DONE))
+    stored.stored("success", {"success": 1})
+    assert stored.head() is not None
+    # the workflow runs again; its check runs come later, and the reader follows the same deliveries
+    stored.deliver(("workflow_run", mirror.workflow_run(2, "in_progress", 6, suite=500)))
+    assert stored.head() is None
+
+
+def test_a_lost_delivery_of_a_check_sends_the_build_to_github(stored: Desk) -> None:
+    stored.deliver(("workflow_run", FLOWED), ("check_run", DONE))
+    stored.stored("success", {"success": 1})
+    stored.desk.execute(
+        "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at)"
+        " VALUES ('app:1', 'lost', 'check_run', 0, 'failed', %s, now())",
+        stored.context.clock(),
+    )
+    assert stored.head() is None
+
+
 def test_an_old_reconciliation_confirms_nothing(stored: Desk) -> None:
     stored.deliver(("workflow_run", FLOWED), ("check_run", DONE))
     stored.stored("success", {"success": 1})
@@ -373,9 +400,9 @@ OF_HEAD: heldchecks.Query = (("head_sha", HEAD),)
 PAGE: heldchecks.Query = (("per_page", "100"),)
 
 
-def held(**lists: Any) -> heldchecks.Head:
+def held(*, flows: bool = True, **lists: Any) -> heldchecks.Head:
     checks = {"runs": (RUN,), "statuses": (STATUS,), "workflow_runs": (FLOW,), **lists}
-    return heldchecks.Head(STORED, NUMBER, HEAD, ci.HeadChecks("success", **checks))
+    return heldchecks.Head(STORED, NUMBER, HEAD, ci.HeadChecks("success", **checks), flows=flows)
 
 
 def test_the_rows_answer_in_github_s_form() -> None:
@@ -402,7 +429,8 @@ def test_the_rows_answer_in_github_s_form() -> None:
     [
         (held(), "/repos/other/app/actions/runs", OF_HEAD),
         (held(), FLOWS_AT, (("head_sha", OTHER),)),
-        (held(workflow_runs=()), FLOWS_AT, OF_HEAD),
+        (held(flows=False), FLOWS_AT, OF_HEAD),
+        (held(flows=False, workflow_runs=()), FLOWS_AT, OF_HEAD),
         (held(workflow_runs=(FLOW._replace(created_at=None),)), FLOWS_AT, OF_HEAD),
         (held(workflow_runs=(FLOW._replace(workflow_file=None),)), FLOWS_AT, OF_HEAD),
         (held(), RUNS_AT.replace(HEAD, OTHER), ()),
@@ -479,12 +507,12 @@ def test_what_a_patch_says_of_a_migration_is_kept_without_the_patch() -> None:
     patch = "@@ -1 +1 @@\n--- requires: 20260101000000_a\n+-- requires: 20260101000001_b"
     github, cache = GitHub(world()), KeptAnswers()
     github.world.answers[COMPARE] = {"files": [{**FILE, "patch": patch}]}
-    asyncio.run(reader(github, cache).get(COMPARE.replace(REPO, STORED)))  # kept before, without its patches
+    asyncio.run(reader(github, cache).get(COMPARE.replace(REPO, STORED)))  # read by another rule before
     for _ in range(2):
         [files] = ask(reader(github, cache), LISTED)
         assert migrations.changes_of(files) == migrations.changes_of([{**FILE, "patch": patch}])
         assert files[0][migrations.REQUIREMENTS_ONLY] is True
-    assert github.spent().count(COMPARE) == 2
+    assert github.spent().count(COMPARE) == 1  # what its patches said was read before they were left out
 
 
 @pytest.mark.parametrize(

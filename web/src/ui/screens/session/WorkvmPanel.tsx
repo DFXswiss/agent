@@ -2,12 +2,14 @@
 // session's `workvm.request` operation is open the countdown to the 10 s target; once the hub measured a work VM of the
 // session its measured runtime, CPU and memory with the time of the last measurement. A work VM is not logged: no event
 // names its start, its end or its commands, so the panel never says whether it still runs, and "none" only that none
-// was measured. The test runs of the session are the `test.run` items of its chat (rule E-61, ADR-642).
+// was measured (`unlisted` when the hub's list left work VMs of the task out: one of the session may be among them).
+// The test runs of the session are the `test.run` items of its chat (rule E-61, ADR-642).
 // The panel has no "release" button: only the session can request operations (decision UI-1 of KOR-29); the VM is
 // torn down when the session releases it, after the idle time or when the session ends.
 import { useEffect, useMemo } from 'react';
 import { formatRuntime, selectWorkvmRequests, START_TARGET_MS, workvmPanel } from '../../../core/chat/workvm';
 import type { WorkvmRow } from '../../../core/consumption/consumption';
+import { formatNumber } from '../../../core/i18n';
 import { formatBytes, formatCores, formatDuration } from '../../../core/monitoring/units';
 import { ensureOperations } from '../../../core/operations/load';
 import { Info, InfoRow } from '../../calm/Info';
@@ -62,7 +64,7 @@ export function WorkvmPanel({
   readonly workvms: SessionWorkvms;
 }) {
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const seconds = useSeconds();
   const requests = useStore(
     useMemo(() => selectWorkvmRequests(session), [session]),
@@ -75,8 +77,9 @@ export function WorkvmPanel({
   const starting = workvmPanel(workvms.rows, requests, 0).phase === 'starting';
   const now = useNow(starting, TICK_MS);
   const panel = workvmPanel(workvms.rows, requests, now);
-  // not read yet or not readable: never "none"
-  const phase = panel.phase === 'none' && workvms.status !== 'ready' ? workvms.status : panel.phase;
+  // not read yet, not readable or not in the hub's cut list: never "none"
+  const unnamed = workvms.status !== 'ready' ? workvms.status : workvms.partial ? 'unlisted' : 'none';
+  const phase = panel.phase === 'none' ? unnamed : panel.phase;
   return (
     <section
       className="flex min-w-0 flex-col gap-4 rounded-xl border border-gray-200 bg-white p-4"
@@ -98,7 +101,7 @@ export function WorkvmPanel({
           {t('workvm.panel.title')}
           {phase !== 'measured' && (
             <span className="text-sm font-normal tracking-normal text-gray-600" data-testid="workvm.panel.state">
-              {t(`workvm.panel.phase.${phase}`)}
+              {t(`workvm.panel.phase.${phase}`, { count: formatNumber(workvms.listed, locale) })}
             </span>
           )}
         </h2>

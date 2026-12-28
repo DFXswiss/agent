@@ -8,7 +8,7 @@
 // merge state the platform keeps, past the bound of ADR-608, or none kept yet) and "Auto-merge" (the hub's states of
 // ADR-695), the order ("Needs action first", the default and the order of the landing page, "Newest first", the hub's
 // order, or "Oldest first"), and every loaded row (`PullRow`) in the shared windowed list – only the rendered rows read
-// their state through a device –, with "Load more" while the hub has further pages. Search, filters and order stand in
+// their state through a device –, read on while the hub has further pages. Search, filters and order stand in
 // the address, the search text in the fragment (D-796-4), so a filtered list is a link that can be kept and sent.
 //
 // While a filter or "Oldest first" is set, the page reads every page of the open list (only the open pull requests of
@@ -20,14 +20,14 @@ import { useEffect, useMemo } from 'react';
 import { pullLabel } from '../../../core/pulls/address';
 import { AGE_FILTERS, AUTO_FILTERS, byAge, matchesFilters, needRank, STATE_FILTERS } from '../../../core/pulls/order';
 import { matchesPerson, readPeople, selectLinkPeople } from '../../../core/pulls/person';
-import { featureOn, PULLS_STALE_BY_PERSON } from '../../../core/work/features';
+import { featureOn, PULLS_STALE_BY_PERSON, pullsOnePageOn } from '../../../core/work/features';
 import { idOf } from '../../../core/pulls/state';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import type { FilterDef } from '../../calm/FilterBar';
 import { useQueryParam } from '../../calm/useQuery';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
-import { type LinkEntry, LinkError, linkKey, LinkRow, LinkState, useLinks } from '../../pulls/LinkList';
+import { type LinkEntry, LinkError, linkKey, LinkRow, LinkState, PULLS_MAX_ROWS, useLinks } from '../../pulls/LinkList';
 import { PullHead } from '../../pulls/PullRow';
 import { useAppEnv } from '../../shell/context';
 import { Unlocking } from '../../unlock/Unlocking';
@@ -36,15 +36,14 @@ import { personName } from '../../names/names';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { usePeople } from '../tasks/tickets';
 import { Levels, type PullsScope, ScopeGate, useLocked } from './parts';
+import { HubAll } from './PullsHubLists';
 
-/** The most rows the full list renders: four of its pages of 25. A pull request row is a heavy row (its name and title,
- *  the actions, the state words, the task, person and age, the verdict, the auto-merge and auto-fix lines and
- *  "Details"), so the list sets its window from that weight, below the 200 of a table (ADR-086 section 1, "Weight, not
- *  only rows"; 06-web.md: heavy rows fewer): 175 rows measured 6 515 elements, over the page budget of 6 000 (KOR-35). */
-export const PULLS_MAX_ROWS = 100;
-
+/** The list as the hub orders, filters and counts it while the feature `pulls_one_page` is on (`HubAll`, ADR-1516
+ *  section 12), else the page of before. */
 export function PullsAllScreen() {
-  return <ScopeGate>{(scope) => <All key={scope.wg} scope={scope} />}</ScopeGate>;
+  const { app } = useAppEnv();
+  const List = useStore(pullsOnePageOn, app.store) ? HubAll : All;
+  return <ScopeGate>{(scope) => <List key={scope.wg} scope={scope} />}</ScopeGate>;
 }
 
 /** What the search matches: the pull request's address (a link without details has none). */
@@ -87,7 +86,7 @@ function All({ scope }: { readonly scope: PullsScope }) {
   useEffect(() => {
     if (whole && list.status === 'ready' && list.nextCursor !== null) more();
   }, [whole, list.status, list.nextCursor, more]);
-  // a failure after rows were loaded (a failed "Load more" or new read) stands above them (Review 2, defect 2)
+  // a failure after rows were loaded (a failed further page or new read) stands above them (Review 2, defect 2)
   const failedAbove = !locked && list.status === 'error' && items.length > 0;
   const intro =
     scope.workgroups.length > 1 || failedAbove ? (
@@ -175,6 +174,7 @@ function All({ scope }: { readonly scope: PullsScope }) {
       maxRows={PULLS_MAX_ROWS}
       hasMore={list.nextCursor !== null}
       loading={list.status === 'loading'}
+      failed={list.status === 'error'}
       onLoadMore={links.more}
       testId="pulls.all"
     />

@@ -6,22 +6,30 @@
 // (`state=obligation`) and shows each as the other lists do (`PullRow`, with its line "Merged, review pending" or
 // "Merged, fix pending"). In the shared sub-page shell (`FullListPage`): the way back, the heading with the workgroup's
 // name and what the list is behind its (i), the level bar of the workgroups the user reads (the same list of another
-// workgroup), a search over the pull requests (`owner/name#n`, in the fragment, D-796-4) and "Load more" while the hub
+// workgroup), a search over the pull requests (`owner/name#n`, in the fragment, D-796-4); it reads on while the hub
 // has further pages. The client decides nothing: which links are listed and their state are the hub's (CONTRIBUTING
 // "The frontend shows what the database holds").
 import { useMemo } from 'react';
 import { pullLabel } from '../../../core/pulls/address';
+import { pullsOnePageOn } from '../../../core/work/features';
 import { FullListPage } from '../../calm/FullListPage';
 import { Info } from '../../calm/Info';
+import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { type LinkEntry, LinkError, linkKey, LinkRow, LinkState, useLinks } from '../../pulls/LinkList';
 import { PullHead } from '../../pulls/PullRow';
+import { useAppEnv } from '../../shell/context';
 import { Unlocking } from '../../unlock/Unlocking';
 import { sameValue } from '../members/lists';
 import { Levels, type PullsScope, ScopeGate, useLocked } from './parts';
+import { HubObligations } from './PullsHubLists';
 
+/** The list as the hub orders, filters and counts it while the feature `pulls_one_page` is on (`HubObligations`, ADR-1516
+ *  section 12), else the page of before. */
 export function PullsObligationsScreen() {
-  return <ScopeGate>{(scope) => <Obligations key={scope.wg} scope={scope} />}</ScopeGate>;
+  const { app } = useAppEnv();
+  const List = useStore(pullsOnePageOn, app.store) ? HubObligations : Obligations;
+  return <ScopeGate>{(scope) => <List key={scope.wg} scope={scope} />}</ScopeGate>;
 }
 
 /** What the search matches: the pull request's address (a link without details has none). */
@@ -72,6 +80,7 @@ function Obligations({ scope }: { readonly scope: PullsScope }) {
       }
       hasMore={list.nextCursor !== null}
       loading={list.status === 'loading'}
+      failed={list.status === 'error'}
       onLoadMore={links.more}
       testId="pulls.obligations"
     />

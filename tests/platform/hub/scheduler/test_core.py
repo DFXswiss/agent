@@ -63,12 +63,9 @@ def measured(score_pct: int, age: float = 0) -> Load:
 
 def cap(
     *,
-    free: int = 4,
-    total: int = 8,
     budget: int = 65536,
     used: int = 0,
     pool: int = 0,
-    per_vm: int = 0,
     disk: int | None = None,
     host_free: int | None = None,
     queued: int = 0,
@@ -76,10 +73,7 @@ def cap(
     return Capacity(
         vm_memory_budget_mib=budget,
         vm_memory_used_mib=used,
-        vm_slots_total=total,
-        vm_slots_free=free,
         pool_ready=pool,
-        sessions_per_vm=per_vm,
         disk_free_mib=disk,
         optional={} if host_free is None else {"memory_free_mib": host_free, "memory_queued_mib": queued},
     )
@@ -101,8 +95,9 @@ def dev(
     start_failures: int = 0,
     **capacity: Any,
 ) -> Candidate:
-    """A candidate with the stored score `load` (None: it never reported one), measured `age` seconds ago."""
-    found = (Vm("vm-0000000a", vm),) if vm is not None else vms
+    """A candidate with the stored score `load` (None: it never reported one), measured `age` seconds ago; `vm`: the
+    state of its one VM of the workgroup, which has room for the session when it runs."""
+    found = (Vm("vm-0000000a", vm, room=vm == "running"),) if vm is not None else vms
     return Candidate(
         device_id=device_id,
         online=online,
@@ -117,6 +112,10 @@ def dev(
         start_failures=start_failures,
         session_memory_mib=SESSION_RAM,
     )
+
+
+CROWDED = (Vm("vm-0000000a", "running", 12),)
+"""A running session VM of the workgroup without room for one more session."""
 
 
 def pick(candidates: list[Candidate], *, preferred: str | None = None) -> Decision:
@@ -162,7 +161,7 @@ def test_a_reported_counter_is_read_once_for_the_scheduler_and_the_disk_stamp(va
     integer up to `MAX_COUNT`, anything else 0; both callers read it alike."""
     assert counters.count(value) == expected
     assert MAX_COUNT == 2**53 - 1
-    assert Capacity.of({"vm_slots_free": value}).vm_slots_free == expected
+    assert Capacity.of({"pool_ready": value}).pool_ready == expected
     assert diskroom.stamp({diskroom.BASE: value}) == ((diskroom.BASE, expected),)
 
 
@@ -280,42 +279,42 @@ ORDER_TABLE: list[tuple[str, list[Candidate], str, int]] = [
     # the cases of ADR-626: its table of 2026-12-04 ...
     (
         "ADR-626 table: A 97 %, B 72 %, C 12 %",
-        [dev(A, load=97, vm="running"), dev(B, load=72), dev(C, load=12)],
+        [dev(A, load=97, vms=CROWDED), dev(B, load=72), dev(C, load=12)],
         C,
         8000,
     ),
     # ... and of its addendum of 2026-12-07: a small device at 95 % without free memory, the large ones at 36-38 %
     (
         "ADR-626 addendum: 95 % and no free memory against 38 %",
-        [dev(A, load=95, vm="running", free=0, host_free=0), dev(B, load=38, free=30, host_free=300000)],
+        [dev(A, load=95, vms=CROWDED, host_free=0), dev(B, load=38, host_free=300000)],
         B,
         8000,
     ),
     (
         "ADR-626 addendum: 95 % against 38 % and 36 %",
-        [dev(A, load=95, vm="running", free=0, host_free=0), dev(B, load=38, free=30), dev(C, load=36, free=30)],
+        [dev(A, load=95, vms=CROWDED, host_free=0), dev(B, load=38), dev(C, load=36)],
         C,
         8000,
     ),
     ("one point decides: no steps", [dev(A, load=21), dev(B, load=20)], B, 8000),
-    ("a running VM of the workgroup attracts nothing", [dev(A, load=51, vm="running"), dev(B, load=50)], B, 8000),
-    ("a stopped VM of the workgroup attracts nothing", [dev(A, load=51, vm="stopped"), dev(B, load=50)], B, 8000),
+    ("a running VM without room attracts nothing", [dev(A, load=51, vms=CROWDED), dev(B, load=50)], B, 8000),
+    ("a VM in another state attracts nothing", [dev(A, load=51, vm="other"), dev(B, load=50)], B, 8000),
     (
-        "free slots, a warm pool and free memory order nothing",
-        [dev(A, load=30, free=0, used=60000), dev(B, load=31, free=8, pool=3, host_free=60000)],
+        "a warm pool and free memory order nothing",
+        [dev(A, load=30, used=60000), dev(B, load=31, pool=3, host_free=60000)],
         A,
         8000,
     ),
     ("tie: the smallest device ID", [dev(C, load=40), dev(A, load=40), dev(B, load=40)], A, 8000),
     ("tie at 100: the smallest device ID", [dev(B, load=100), dev(A, load=100)], A, 8000),
-    ("tie: a running VM does not break it", [dev(A, load=40), dev(B, load=40, vm="running")], A, 8000),
-    ("tie: more free slots do not break it", [dev(A, load=40, free=1), dev(B, load=40, free=8, pool=2)], A, 8000),
+    ("tie: a running VM without room does not break it", [dev(A, load=40), dev(B, load=40, vms=CROWDED)], A, 8000),
+    ("tie: a warm pool does not break it", [dev(A, load=40), dev(B, load=40, pool=2)], A, 8000),
     ("an idle device", [dev(A, load=1), dev(B, load=0)], B, 8000),
     # which case of the room applies gives the countdown estimate and nothing else
     ("the lowest score with a running VM", [dev(A, load=10, vm="running"), dev(B, load=20)], A, 2500),
     ("the lowest score with a stopped VM", [dev(A, load=10, vm="stopped"), dev(B, load=20)], A, 6500),
     ("the lowest score with a VM in another state", [dev(A, load=10, vm="other"), dev(B, load=20)], A, 8000),
-    ("the lowest score with a warm pool", [dev(A, load=10, pool=1), dev(B, load=20, vm="running")], A, 3000),
+    ("the lowest score with a warm pool", [dev(A, load=10, pool=1), dev(B, load=20, vms=CROWDED)], A, 3000),
 ]
 
 
@@ -349,7 +348,7 @@ NOT_ELIGIBLE: list[tuple[str, Candidate, str]] = [
     ("its score is 31 seconds old", dev(A, load=0, age=31, vm="running"), "stale(31)"),
     ("its score is an hour old", dev(A, load=0, age=3600), "stale(3600)"),
     ("no free RAM", dev(A, load=0, host_free=0), NO_RAM),
-    ("no free RAM beside a VM of the workgroup", dev(A, load=0, host_free=0, vm="running"), NO_RAM),
+    ("no free RAM beside a VM of the workgroup", dev(A, load=0, host_free=0, vms=CROWDED), NO_RAM),
     ("the disk too full for a new VM", dev(A, load=0, disk=1000), "full(disk need_mib=16384 free_mib=-19480)"),
     ("refused the workgroup since its last report", dev(A, load=0, refused=True, vm="running"), "refused"),
 ]
@@ -396,7 +395,7 @@ def test_the_first_failed_point_is_named_in_the_order_of_the_points() -> None:
 WAITING: list[tuple[str, list[Candidate], str | None, str]] = [
     ("no devices at all", [], None, "device_offline"),
     ("only offline devices", [dev(A, online=False), dev(B, online=False, vm="running")], None, "device_offline"),
-    ("an online device without room", [dev(A, host_free=0), dev(B, online=False, free=8)], None, "capacity_exhausted"),
+    ("an online device without room", [dev(A, host_free=0), dev(B, online=False)], None, "capacity_exhausted"),
     ("the only device refused the workgroup", [dev(A, refused=True, vm="running")], None, "capacity_exhausted"),
     ("the credit is used up", [dev(A, unpaid=True), dev(B, online=False)], None, "credit_exhausted"),
     ("the credit is used up and nothing is measured", [dev(A, unpaid=True, load=None)], None, "credit_exhausted"),
@@ -419,7 +418,7 @@ WAITING: list[tuple[str, list[Candidate], str | None, str]] = [
     ("a stale device beside a fresh full one", [dev(A, age=31), dev(B, host_free=0)], None, "capacity_exhausted"),
     (
         "keys missing on the only device with room",
-        [dev(A, keys=False, free=4), dev(B, host_free=0)],
+        [dev(A, keys=False), dev(B, host_free=0)],
         None,
         "keys_pending",
     ),
@@ -494,12 +493,14 @@ V1, V2, V3 = "vm-0000000a", "vm-0000000b", "vm-0000000c"
 
 def test_a_chosen_vm_gives_the_estimate_and_no_number_of_its_sessions_decides() -> None:
     """A chosen VM's state gives the countdown; how many sessions it holds decides nothing (ADR-2928)."""
-    vms = (Vm(V1, "stopped", 2), Vm(V2, "running", 40))
-    assert pick([dev(A, per_vm=2, vms=vms, pinned_vm=V2)], preferred=A) == Placement(A, 2500)
-    assert pick([dev(A, per_vm=2, vms=vms, pinned_vm=V1, pending=3)], preferred=A) == Placement(A, 6500)
-    # the device is asked for the same as without the choice
-    assert pick([dev(A, host_free=0, vms=vms, pinned_vm=V2)], preferred=A) == NoPlacement("capacity_exhausted")
-    left = pick([dev(A, host_free=0, vms=vms, pinned_vm=V2), dev(B)], preferred=A)
+    vms = (Vm(V1, "stopped", 2), Vm(V2, "running", 40, room=True))
+    assert pick([dev(A, vms=vms, pinned_vm=V2)], preferred=A) == Placement(A, 2500)
+    assert pick([dev(A, vms=vms[:1], pinned_vm=V1, pending=3)], preferred=A) == Placement(A, 6500)
+    # a chosen VM with room is joined and asks the device for nothing (ADR-3028); without room the device is asked
+    assert pick([dev(A, host_free=0, vms=vms, pinned_vm=V2)], preferred=A) == Placement(A, 2500)
+    full = (vms[0], replace(vms[1], room=False))
+    assert pick([dev(A, host_free=0, vms=full, pinned_vm=V2)], preferred=A) == NoPlacement("capacity_exhausted")
+    left = pick([dev(A, host_free=0, vms=full, pinned_vm=V2), dev(B)], preferred=A)
     assert isinstance(left, Placement)
     assert left.device_id == B
     assert f"preferred={A}:{NO_RAM}" in left.detail
@@ -512,26 +513,41 @@ def test_a_chosen_vm_gives_the_estimate_and_no_number_of_its_sessions_decides() 
 
 # (name, candidate, level of the fit, needs a new VM, estimate)
 ROOM: list[tuple[str, Candidate, int, bool, int | None]] = [
-    # ADR-2928, KONZEPT E-84 point 1: a VM of the workgroup on the device only gives the estimate; the yes or no asks
-    # every device for a new session VM, and no number decides
+    # ADR-3028: a running VM with room takes the session, whatever the device has free; every other one asks the device
+    # for a whole session VM (ADR-2928), and no number decides
     ("a running VM", dev(A, vm="running"), 1, False, 2500),
-    ("a running VM without free RAM", dev(A, host_free=0, vm="running"), 0, False, None),
-    ("a running VM with many sessions", dev(A, per_vm=2, free=0, vms=(Vm(V1, "running", 40),)), 1, False, 2500),
-    ("the disk too full beside a running VM", dev(A, disk=0, vm="running"), 0, False, None),
+    ("a running VM on a device without free RAM", dev(A, host_free=0, vm="running"), 1, False, 2500),
+    ("a running VM without room, without free RAM", dev(A, host_free=0, vms=CROWDED), 0, False, None),
+    ("a running VM without room", dev(A, vms=CROWDED), 3, True, 8000),
+    (
+        "a running VM with many sessions",
+        dev(A, vms=(Vm(V1, "running", 40, room=True),)),
+        1,
+        False,
+        2500,
+    ),
+    ("a running VM beside a full disk", dev(A, disk=0, vm="running"), 1, False, 2500),
+    ("the disk too full beside a running VM without room", dev(A, disk=0, vms=CROWDED), 0, False, None),
     ("the disk too full beside a stopped VM", dev(A, disk=0, vm="stopped"), 0, False, None),
     ("a stopped VM", dev(A, vm="stopped"), 2, False, 6500),
-    ("a running VM beside a stopped one", dev(A, vms=(Vm(V2, "stopped"), Vm(V1, "running", 2))), 1, False, 2500),
+    (
+        "a running VM beside a stopped one",
+        dev(A, vms=(Vm(V2, "stopped"), Vm(V1, "running", 2, room=True))),
+        1,
+        False,
+        2500,
+    ),
     ("a stopped VM beside one in another state", dev(A, vms=(Vm(V1, "other"), Vm(V2, "stopped"))), 2, False, 6500),
-    ("a VM in another state", dev(A, vm="other"), 3, False, 8000),
-    ("a VM in another state with a warm pool", dev(A, pool=1, vm="other"), 3, False, 3000),
-    ("no VM and no free slot", dev(A, free=0, total=0), 3, True, 8000),
+    ("a VM in another state", dev(A, vm="other"), 3, True, 8000),
+    ("a VM in another state with a warm pool", dev(A, pool=1, vm="other"), 3, True, 3000),
+    ("no VM", dev(A), 3, True, 8000),
     ("exactly the free RAM of the session VM", dev(A, host_free=8192), 3, True, 8000),
     ("one MiB less", dev(A, host_free=8191), 0, False, None),
     ("a ready pool VM saves no RAM", dev(A, host_free=0, pool=1), 0, False, None),
     ("a ready pool VM", dev(A, pool=1), 3, True, 3000),
     ("exactly the free disk of a start and the reserve", dev(A, disk=16384 + 20480), 3, True, 8000),
     ("one MiB less disk", dev(A, disk=16384 + 20479), 0, False, None),
-    ("a pending session awaits a new VM already", dev(A, pending=1), 3, False, 8000),
+    ("a pending session promises no VM by itself", dev(A, pending=1), 3, True, 8000),
 ]
 
 
@@ -551,9 +567,9 @@ def test_the_room_of_a_device(name: str, candidate: Candidate, level: int, new_v
 def test_the_room_of_a_vm_orders_nothing() -> None:
     """Two devices with the same score: the ID decides, not the fuller or emptier running VM."""
     candidates = [
-        dev(B, load=30, per_vm=4, vms=(Vm(V1, "running", 0),)),
-        dev(A, load=30, per_vm=4, vms=(Vm(V2, "running", 3),)),
-        dev(C, load=30, per_vm=2, free=1),
+        dev(B, load=30, vms=(Vm(V1, "running", 0, room=True),)),
+        dev(A, load=30, vms=(Vm(V2, "running", 3, room=True),)),
+        dev(C, load=30),
     ]
     decisions = {pick(list(permutation)) for permutation in itertools.permutations(candidates)}
     assert decisions == {Placement(device_id=A, estimate_ms=2500)}
@@ -566,7 +582,7 @@ def test_the_room_of_a_vm_orders_nothing() -> None:
 def test_every_session_between_two_measurements_goes_to_the_same_device() -> None:
     """The rule taken literally: the stored scores do not move between two measurements, the hub adds nothing for the
     sessions it just placed, so all of them go to the device with the lowest score while it stays eligible."""
-    devices = {A: dev(A, load=38, free=30), B: dev(B, load=36, free=30), C: dev(C, load=12, total=3, free=3)}
+    devices = {A: dev(A, load=38), B: dev(B, load=36), C: dev(C, load=12)}
     placed = []
     for _ in range(25):
         decision = pick(list(devices.values()))
@@ -581,7 +597,7 @@ def test_every_session_between_two_measurements_goes_to_the_same_device() -> Non
 def test_what_bounds_a_burst_is_the_free_ram_not_the_order_or_a_count() -> None:
     """A device whose free RAM less what the hub promised there holds no further VM is no candidate: the burst goes on
     at the next lowest score."""
-    devices = {A: dev(A, load=38, host_free=99999, free=0), C: dev(C, load=12, host_free=3 * SESSION_RAM + 1, free=0)}
+    devices = {A: dev(A, load=38, host_free=99999), C: dev(C, load=12, host_free=3 * SESSION_RAM + 1)}
     placed = []
     for _ in range(5):
         decision = pick(list(devices.values()))
@@ -601,7 +617,7 @@ def test_the_placement_names_the_scores_of_all_candidates() -> None:
     every other device with the first point it failed on."""
     decision = pick(
         [
-            dev(A, load=97, vm="running"),
+            dev(A, load=97, vms=CROWDED),
             dev(B, load=72),
             dev(C, load=12),
             dev(D, load=None),
@@ -645,25 +661,27 @@ def test_every_reason_this_file_expects_is_a_known_waiting_reason() -> None:
 
 
 @pytest.mark.parametrize(
-    ("capacity", "low"),
+    "capacity",
     [
-        ({"vm_slots_total": 10, "vm_slots_free": 1}, False),
-        ({"vm_slots_total": 10, "vm_slots_free": 0}, True),
-        ({"vm_slots_total": 56, "vm_slots_free": 5}, True),
-        ({"vm_slots_total": 56, "vm_slots_free": 6}, False),
-        ({"vm_slots_total": 0, "vm_slots_free": 0}, True),
+        {},
+        {"vm_memory_budget_mib": 65536, "vm_memory_used_mib": 0, "pool_ready": 4},
+        # a capacity stored before contracts/changes/VM-SLOTS.md: its counters are not read, whatever they say
+        {"vm_memory_budget_mib": 65536, "vm_slots_total": 10, "vm_slots_free": 10},
+        {"vm_memory_budget_mib": 65536, "vm_slots_total": 10, "vm_slots_free": 0},
     ],
 )
-def test_capacity_low_below_ten_percent(capacity: dict[str, int], low: bool) -> None:
-    """A runner that reports no free memory: its VM slots, named as `slots`."""
+def test_a_runner_that_reports_no_free_memory_is_named_as_that(capacity: dict[str, int]) -> None:
+    """`unreported` (VM-SLOTS.md): nobody knows the room, so the warning stands, but no memory is claimed to be short
+    and nothing is decided by it."""
     found = Capacity.of(capacity)
-    assert found.low is low
-    assert found.warning() == {"capacity_low": low, "capacity_reasons": ["slots"] if low else []}
+    assert found.warning() == {"capacity_low": True, "capacity_reasons": ["unreported"]}
+    assert found.memory_use()["short"] is False
+    assert found.strain() == ()
 
 
 GIB = 1024
-BUSY_HOST = {"vm_memory_budget_mib": 488 * GIB, "vm_slots_total": 59, "vm_slots_free": 0, "cpus": 36}
-"""A host of the finding of 2026-12-02 (placeholder numbers): 488 GiB above the reserve, 36 cores, no VM slot free."""
+BUSY_HOST = {"vm_memory_budget_mib": 488 * GIB, "cpus": 36}
+"""A host of the finding of 2026-12-02 (placeholder numbers): 488 GiB above the reserve, 36 cores."""
 
 
 @pytest.mark.parametrize(
@@ -676,17 +694,16 @@ BUSY_HOST = {"vm_memory_budget_mib": 488 * GIB, "vm_slots_total": 59, "vm_slots_
         ({"memory_free_mib": 0}, ["memory"]),
         # the load of the device is no reason of the warning, however high
         ({"memory_free_mib": 259 * GIB, "cpu_use_pct": 100, "memory_use_pct": 100}, []),
-        # an older runner without `memory_free_mib`: short by its VM slots (none of 59 free)
-        ({}, ["slots"]),
-        ({"vm_slots_free": 6}, []),
+        # an older runner without `memory_free_mib`
+        ({}, ["unreported"]),
     ],
 )
 def test_the_reasons_of_the_capacity_warning(reported: dict[str, int], reasons: list[str]) -> None:
-    """`reasons` names what makes `low` true, in the order memory, promised, queued, slots; empty exactly when not
-    low, and the served `memory_use` is short exactly by the really free memory or the slots."""
+    """`reasons` names what makes `low` true, in the order memory, promised, queued, unreported; empty exactly when not
+    low, and the served `memory_use` is short exactly by the really free memory."""
     capacity = Capacity.of({**BUSY_HOST, **reported})
     assert capacity.reasons == tuple(reasons)
-    assert capacity.memory_use()["short"] is bool({"memory", "slots"} & set(reasons))
+    assert capacity.memory_use()["short"] is ("memory" in reasons)
     assert capacity.low is bool(reasons)
     # the capacity as it is stored and served: without the load measurement, which the history and the device's two
     # load columns hold
@@ -723,48 +740,33 @@ def test_the_fields_of_a_device_row() -> None:
         "capacity_reasons": ["memory"],
         "memory_use": {"used_mib": 0, "budget_mib": 0, "share": 0, "short": True, "low_below_mib": 0},
         "load": None,
-        "session_limit": None,
     }
     load = {"score_pct": 63, "cpu_pct": 63, "memory_pct": 47, "measured_at": "2026-12-08T12:00:00.000Z", "fresh": True}
     fields = capacity.fields(load)
-    assert (
-        tuple(fields)
-        == CAPACITY_FIELDS
-        == (
-            "capacity",
-            "capacity_low",
-            "capacity_reasons",
-            "memory_use",
-            "load",
-            "session_limit",
-        )
-    )
+    assert tuple(fields) == CAPACITY_FIELDS
+    assert CAPACITY_FIELDS == ("capacity", "capacity_low", "capacity_reasons", "memory_use", "load")
     assert fields["load"] == load
     assert fields["load"] is not load  # a copy: the row never shares the caller's object
 
 
-def test_the_memory_figures_and_the_session_limit() -> None:
-    """The memory in use is at most the budget; an older runner's session limit per VM is served, 0 is none."""
-    capacity = Capacity.of({**BUSY_HOST, "vm_memory_used_mib": 600 * GIB, "sessions_per_vm": 4})
+def test_the_memory_figures() -> None:
+    """The memory in use is at most the budget."""
+    capacity = Capacity.of({**BUSY_HOST, "vm_memory_used_mib": 600 * GIB})
     assert capacity.memory_use()["used_mib"] == capacity.memory_use()["budget_mib"] == 488 * GIB
     assert capacity.memory_use()["share"] == 1
     assert capacity.memory_use()["low_below_mib"] == 488 * GIB / 10
-    assert capacity.session_limit == 4
-    assert Capacity.of({**BUSY_HOST, "sessions_per_vm": 0}).session_limit is None
 
 
 M6 = {
     "vm_memory_budget_mib": 28672,
     "vm_memory_used_mib": 16853,
-    "vm_slots_total": 3,
-    "vm_slots_free": 1,
     "pool_ready": 0,
     "cpus": 12,
     "cpu_use_pct": 17,
     "memory_use_pct": 59,
 }
 """The Mac mini of the owner's report (2026-12-04): 28 GiB above the reserve, 16.5 GiB in use, 11.5 GiB really free,
-one VM slot free, the CPU at 17 % (the tenth of the RAM above the reserve is 2867.2 MiB)."""
+the CPU at 17 % (the tenth of the RAM above the reserve is 2867.2 MiB)."""
 
 
 @pytest.mark.parametrize(
@@ -793,9 +795,9 @@ one VM slot free, the CPU at 17 % (the tenth of the RAM above the reserve is 286
         ),
         # really short of memory, nothing waits: `memory` alone
         ({"memory_free_mib": 1000, "memory_measured_free_mib": 1000, "memory_queued_mib": 0}, ["memory"], 1000),
-        # the RAM is free, but every place is promised: shown, and the free RAM stays what is measured (ADR-2928)
+        # the RAM is free, but all of it is promised: shown, and the free RAM stays what is measured (ADR-2928)
         ({"memory_free_mib": 0, "memory_measured_free_mib": 11818, "memory_queued_mib": 0}, ["promised"], 11818),
-        # every place promised and VMs waiting, for which the measured RAM is enough: the promise alone
+        # all of it promised and VMs waiting, for which the measured RAM is enough: the promise alone
         (
             {"memory_free_mib": 0, "memory_measured_free_mib": 11818, "memory_queued_mib": 8192, "vms_queued": 1},
             ["promised"],
@@ -842,7 +844,7 @@ def test_the_reasons_name_what_is_short(memory: dict[str, int], reasons: list[st
     ],
 )
 def test_the_free_ram_is_the_measured_one_and_else_the_free_budget(reported: dict[str, int], expected: int) -> None:
-    stored = {"vm_memory_budget_mib": 60000, "vm_memory_used_mib": 20000, "vm_slots_free": 0, **reported}
+    stored = {"vm_memory_budget_mib": 60000, "vm_memory_used_mib": 20000, **reported}
     assert Capacity.of(stored).free_ram_mib == expected
 
 
@@ -851,7 +853,7 @@ def test_the_contract_names_the_reasons_and_the_load_figures() -> None:
     counters of the contract's capacity with the hub's bound (contracts/common.json, contracts/changes/E-71.md)."""
     defs = json.loads((ROOT / "contracts" / "common.json").read_text())["$defs"]
     schema = defs["capacity_reasons"]
-    assert tuple(schema["items"]["enum"]) == CAPACITY_REASONS == ("memory", "promised", "queued", "slots")
+    assert tuple(schema["items"]["enum"]) == CAPACITY_REASONS == ("memory", "promised", "queued", "unreported")
     assert schema["maxItems"] == len(CAPACITY_REASONS)
     for key in LOAD_KEYS:
         assert defs["capacity"]["properties"][key]["$ref"] == "#/$defs/load_pct"
@@ -886,34 +888,28 @@ def test_the_memory_bar_is_short_only_when_the_host_itself_is() -> None:
 
 @pytest.mark.parametrize(
     "stored",
-    [None, [], {"vm_slots_free": True}, {"vm_slots_free": "3"}, {"vm_slots_free": -4}, {"vm_slots_free": 1.5}],
+    [None, [], {"pool_ready": True}, {"pool_ready": "3"}, {"pool_ready": -4}, {"pool_ready": 1.5}],
 )
 def test_malformed_capacity_counts_as_zero(stored: Any) -> None:
     capacity = Capacity.of(stored)
-    assert capacity.vm_slots_free == 0
-    assert capacity.json() == {
-        "vm_memory_budget_mib": 0,
-        "vm_memory_used_mib": 0,
-        "vm_slots_total": 0,
-        "vm_slots_free": 0,
-        "pool_ready": 0,
-    }
+    assert capacity.pool_ready == 0
+    assert capacity.json() == {"vm_memory_budget_mib": 0, "vm_memory_used_mib": 0, "pool_ready": 0}
 
 
-def test_optional_counters_and_settings_are_kept() -> None:
+def test_optional_counters_are_kept() -> None:
     stored = {
         "vm_memory_budget_mib": 8,
         "vm_memory_used_mib": 0,
-        "vm_slots_total": 1,
-        "vm_slots_free": 1,
         "pool_ready": 0,
-        "sessions_per_vm": 16,
         "disk_free_mib": 30000,
         "cpus": 18,
     }
     capacity = Capacity.of(stored)
-    assert (capacity.sessions_per_vm, capacity.disk_free_mib) == (16, 30000)
+    assert capacity.disk_free_mib == 30000
     assert capacity.json() == stored
+    # a capacity stored before contracts/changes/VM-SLOTS.md is read, and served, without its number of VMs
+    former = {"vm_slots_total": 1, "vm_slots_free": 1, "sessions_per_vm": 16, "vms_max": 4}
+    assert Capacity.of({**stored, **former}) == capacity
     # the load measurement is no counter of a stored capacity: the history and the device's two columns hold it
     assert Capacity.of({**stored, "cpu_use_pct": 63, "memory_use_pct": 47}).json() == stored
     assert capacity.disk_ok is True

@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner leaves the ticket of a stopped placed test run open, so a device the hub picked right after its last answer stays reserved until the lease of the attempt ends"}

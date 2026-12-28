@@ -9,10 +9,12 @@ Red on the old state: no route and no record; the comment `/agent-ci run` was th
 from __future__ import annotations
 
 from datetime import timedelta
+from typing import Any
 
 import pytest
 
 from agent_hub.cistart import store
+from agent_hub.support import store as support
 from tests.platform.hub.cistart.support import (
     ask,
     copies,
@@ -145,7 +147,7 @@ def test_the_controller_takes_a_start_once(checkpoints: Checkpoints) -> None:
     assert device_end(checkpoints, made["id"], "taken") == (200, {"state": "taken"})
     assert device_end(checkpoints, made["id"], "taken") == (200, {"state": "taken"})
     assert device_end(checkpoints, made["id"], "refused", "unknown_check") == _refusal("ended")
-    assert device_open(checkpoints) == (200, {"starts": [], "cut": False})
+    assert device_open(checkpoints) == (200, {"starts": [], "automatic": [], "cut": False})
     events = [row[3]["event"] for row in audit_rows(desk, store.AUDIT)]
     assert events == ["requested", "taken"]
     assert listed(checkpoints, writer, 48)[1]["starts"][0]["state"] == "taken"
@@ -180,7 +182,7 @@ def test_an_open_start_no_controller_took_expires(checkpoints: Checkpoints) -> N
     assert status == 200, made
     older = timedelta(seconds=store.OPEN_FOR_S + 1)  # the start made that long ago, as the hub's clock reads it
     desk.execute("UPDATE hub.ci_start SET created_at = created_at - %s WHERE id = %s", older, made["id"])
-    assert device_open(checkpoints) == (200, {"starts": [], "cut": False})
+    assert device_open(checkpoints) == (200, {"starts": [], "automatic": [], "cut": False})
     assert device_end(checkpoints, made["id"], "taken") == _refusal("expired")
     assert listed(checkpoints, writer, 50)[1]["starts"][0]["state"] == "expired"
     assert ask(checkpoints, writer, 50)[0] == 200
@@ -199,7 +201,7 @@ def test_a_start_whose_head_was_pushed_over_reads_not_the_head(checkpoints: Chec
     status, made = ask(checkpoints, writer, 52)
     assert status == 200, made
     set_pull(checkpoints, 52, head_sha="e" * 40)
-    assert device_open(checkpoints) == (200, {"starts": [], "cut": False})
+    assert device_open(checkpoints) == (200, {"starts": [], "automatic": [], "cut": False})
     assert device_end(checkpoints, made["id"], "taken") == _refusal("not_the_head")
     assert listed(checkpoints, writer, 52)[1]["starts"][0]["state"] == "not_the_head"
     assert desk.rows("SELECT state, reason, ended_at FROM hub.ci_start WHERE id = %s", made["id"]) == [
@@ -216,7 +218,7 @@ def test_a_start_whose_pull_request_closed_reads_not_open(checkpoints: Checkpoin
     status, made = ask(checkpoints, writer, 53)
     assert status == 200, made
     set_pull(checkpoints, 53, state="closed")
-    assert device_open(checkpoints) == (200, {"starts": [], "cut": False})
+    assert device_open(checkpoints) == (200, {"starts": [], "automatic": [], "cut": False})
     assert device_end(checkpoints, made["id"], "refused", "unknown_check") == _refusal("not_open")
     assert listed(checkpoints, writer, 53)[1]["starts"][0]["state"] == "not_open"
     assert desk.rows("SELECT state FROM hub.ci_start WHERE id = %s", made["id"]) == [("open",)]
@@ -232,7 +234,7 @@ def test_a_start_of_a_repository_read_only_for_the_overview_reads_not_open(check
     assert status == 200, made
     coordinated, kept = "UPDATE hub.core_repo SET coordinated = %s WHERE id = %s", repo_id(checkpoints)
     desk.execute(coordinated, False, kept)
-    assert device_open(checkpoints) == (200, {"starts": [], "cut": False})
+    assert device_open(checkpoints) == (200, {"starts": [], "automatic": [], "cut": False})
     assert device_end(checkpoints, made["id"], "taken") == _refusal("not_open")
     assert listed(checkpoints, writer, 59)[1]["starts"][0]["state"] == "not_open"
     assert desk.rows("SELECT state, ended_at FROM hub.ci_start WHERE id = %s", made["id"]) == [("open", None)]
@@ -258,7 +260,7 @@ def test_a_device_neither_reads_nor_ends_a_start_of_another_workgroup(checkpoint
     assert status == 200, made
     other_workgroup(checkpoints, made["id"])
     for device in (None, checkpoints.scene.other_device):
-        assert device_open(checkpoints, device) == (200, {"starts": [], "cut": False})
+        assert device_open(checkpoints, device) == (200, {"starts": [], "automatic": [], "cut": False})
         assert device_end(checkpoints, made["id"], "taken", device=device) == (404, {"error": "not_found"})
     assert desk.rows("SELECT state, device_id FROM hub.ci_start WHERE id = %s", made["id"]) == [("open", None)]
     assert [row[3]["event"] for row in audit_rows(desk, store.AUDIT)] == ["requested"]
@@ -292,6 +294,25 @@ def test_the_device_reads_at_most_its_page_of_open_starts(checkpoints: Checkpoin
     status, page = device_open(checkpoints)
     assert status == 200, page
     assert ([item["id"] for item in page["starts"]], page["cut"]) == (made[: store.DEVICE_SHOWN], True)
+
+
+def test_the_hub_s_own_starts_take_only_the_places_the_members_leave(checkpoints: Checkpoints) -> None:
+    """Members' starts are listed first, however many older ones the hub ordered itself. Red on the old state: the
+    oldest came first whoever asked, so a full page of the hub's own starts hid every member's."""
+    writer, desk = checkpoints.scene.writer, checkpoints.outbox.desk
+    made = []
+    for number in range(60, 60 + store.DEVICE_SHOWN + 1):
+        reviewed(checkpoints, number)
+        status, body = ask(checkpoints, writer, number)
+        assert status == 200, body
+        made.append(body["id"])
+    own, members = made[: store.DEVICE_SHOWN], made[store.DEVICE_SHOWN :]
+    desk.execute("UPDATE hub.ci_start SET actor_id = NULL WHERE id = ANY(%s::uuid[])", own)
+    status, page = device_open(checkpoints)
+    assert status == 200, page
+    assert [item["id"] for item in page["starts"]] == members
+    assert [item["id"] for item in page["automatic"]] == own[: store.DEVICE_SHOWN - len(members)]
+    assert page["cut"] is True
 
 
 def test_the_starts_of_a_pull_request_are_paged_newest_first(checkpoints: Checkpoints) -> None:
@@ -339,6 +360,73 @@ def test_a_page_of_the_starts_holds_the_named_limit_and_the_total(
     for value in ("0", "51", "x", "", "9" * 5000):
         status, body = listed(checkpoints, writer, 57, limit=value, checked=False)
         assert (status, body["detail"]["pointers"]) == (400, ["/limit"]), value[:9]
+
+
+def test_a_page_of_the_starts_and_its_total_are_one_snapshot(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A start that commits on another connection between the page and the count is in neither of them; the next read
+    has it in both."""
+    writer = checkpoints.scene.writer
+    reviewed(checkpoints, 57)
+    status, made = ask(checkpoints, writer, 57)
+    assert status == 200, made
+    original = store.list_starts
+    meanwhile: list[str] = []
+
+    def written_between(connection: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        execute = connection.execute
+
+        def then_write(query: Any, *more: Any, **named: Any) -> Any:
+            found = execute(query, *more, **named)
+            if query == store.OF_PULL:
+                meanwhile.extend(copies(checkpoints, made["id"], 1))
+            return found
+
+        with monkeypatch.context() as patch:
+            patch.setattr(connection, "execute", then_write)
+            return original(connection, *args, **kwargs)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "list_starts", written_between)
+        page = listed(checkpoints, writer, 57)[1]
+    assert len(meanwhile) == 1
+    assert ([item["id"] for item in page["starts"]], page["total"]) == ([made["id"]], 1)
+    after = listed(checkpoints, writer, 57)[1]
+    assert ([item["id"] for item in after["starts"]], after["total"]) == ([made["id"], *meanwhile], 2)
+
+
+def test_a_first_access_recorded_by_another_call_meanwhile_is_read_anew(
+    checkpoints: Checkpoints, world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two first reads of one support person at once (ADR-096): the later one's snapshot does not see the access the
+    other recorded, so PostgreSQL refuses its record; the read answers from a new snapshot instead of failing."""
+    desk, scene_, person = checkpoints.outbox.desk, checkpoints.scene, world.user()
+    reviewed(checkpoints, 57)
+    status, made = ask(checkpoints, scene_.writer, 57)
+    assert status == 200, made
+    desk.execute("INSERT INTO hub.support_person (user_id, active, changed_at) VALUES (%s, true, now())", person.id)
+    desk.execute(
+        "INSERT INTO hub.support_release (wg_id, org_id, access, granted_seq, granted_at)"
+        " VALUES (%s, %s, 'read', 0, now())",
+        scene_.wg,
+        scene_.org,
+    )
+    original = support.note_access
+    calls: list[Any] = []
+
+    def raced(connection: Any, *args: Any) -> None:
+        calls.append(args)
+        with checkpoints.outbox.hub.pool.connection() as other, other.transaction():
+            original(other, *args)
+        original(connection, *args)
+
+    monkeypatch.setattr(support, "note_access", raced)
+    status, page = listed(checkpoints, person, 57)
+    assert status == 200, page
+    assert ([item["id"] for item in page["starts"]], page["total"]) == ([made["id"]], 1)
+    assert len(calls) == 2  # refused once, then read anew
+    assert desk.rows("SELECT count(*) FROM hub.support_access WHERE user_id = %s", person.id) == [(1,)]
 
 
 def test_the_query_of_the_list_is_checked(checkpoints: Checkpoints) -> None:

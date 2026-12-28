@@ -21,18 +21,17 @@ Before a hub serves a request, the job sums what is not summed yet, for a bounde
 these rows into the day rows. A write of an hour that is not summed holds that hour's shared lock until it commits, and
 the job sums an hour only under the exclusive one, which it only tries.
 
-**What a request reads**, in one statement and so at one moment (`Span`, `RANGES`): the day rows, the five-minute rows
-of the slots that are not summed, the late rows, and for an hour the span's end cuts the five-minute rows alone. So the
-figures are those of the five-minute rows at every moment, also while the job is not done; the more it has left, the
-longer such a read takes. A request that asks for it (`partial`, SUB-HOURS-PREPARED) gets a bounded read instead
-(`BOUNDED`): the day rows, the hour the end cuts, the newest `RAW_HOURS` after the summed ones and the oldest
-`LATE_READ` late rows, whatever is stored and whatever the job has left. When that is not all of the span, the answer
-says so (`WHOLE`, its field `prepared`). The web client always asks for it."""
+**What an answer reads** (`Span`, `BOUNDED`): the day rows, the five-minute rows of the hour the span's end cuts and of
+the newest `RAW_HOURS` after the summed ones, and the oldest `LATE_READ` late rows. That one statement is bounded
+whatever is stored, and it is all there is while the job keeps up. When the job left more of either, further bounded
+statements read the rest (`rest`) in the same snapshot, so at the same moment. Only the past the job has still to sum is
+never read: when it holds use of the answer, the answer says so (`WHOLE`, its field `prepared`, SUB-HOURS-PREPARED);
+else its figures are those of the five-minute rows. How much the hub has left for somebody else changes no answer."""
 
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from operator import add
@@ -41,10 +40,13 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.subscriptions.shared import SERVING_KIND
+
 Connection = psycopg.Connection[Any]
 
 HOUR = timedelta(hours=1)
 DAY_HOURS = 24
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 EPOCH_DAYS = 2_440_588
 """The days from the first one a time of PostgreSQL can name (4714-11-24 BC) to 1970-01-01."""
 LATE_ROWS = 500
@@ -119,22 +121,23 @@ SUBSCRIPTION_USAGE = Source(
     ),
     oldest=f"SELECT id FROM hub.subscription_usage_late ORDER BY id LIMIT {LATE_ROWS}",
     drop="DELETE FROM hub.subscription_usage_late WHERE id = ANY(%(ids)s)",
-    # only a record of this kind has such rows (`agent_hub.subscriptions.outbox`): its oldest slot by the primary key
+    # only a subscription that serves sessions has such rows (`agent_hub.subscriptions.outbox`): its oldest slot by the
+    # primary key
     first=(
         "SELECT min(m.slot) FROM hub.credential c CROSS JOIN LATERAL (SELECT u.slot FROM hub.subscription_usage u"
-        " WHERE u.credential_id = c.id ORDER BY u.slot LIMIT 1) m WHERE c.kind = 'claude_subscription'"
+        " WHERE u.credential_id = c.id ORDER BY u.slot LIMIT 1) m WHERE " + SERVING_KIND
     ),
     before=(
         "SELECT max(m.slot) FROM hub.credential c CROSS JOIN LATERAL (SELECT u.slot FROM hub.subscription_usage u"
         " WHERE u.credential_id = c.id AND u.slot < %(hour)s ORDER BY u.slot DESC LIMIT 1) m"
-        " WHERE c.kind = 'claude_subscription'"
+        " WHERE " + SERVING_KIND
     ),
     days=(
         Days("hub.subscription_usage_org_day", ("credential_id", "org_id")),
         Days("hub.subscription_usage_person_day", ("user_id", "credential_id", "org_id")),
     ),
     held=(
-        "SELECT c.id FROM hub.credential c WHERE c.kind = 'claude_subscription' AND EXISTS (SELECT 1"
+        f"SELECT c.id FROM hub.credential c WHERE {SERVING_KIND} AND EXISTS (SELECT 1"
         " FROM hub.subscription_usage u WHERE u.credential_id = c.id AND u.slot >= %(hour)s AND u.slot < %(next)s)"
     ),
     late_held="SELECT DISTINCT l.credential_id FROM hub.subscription_usage_late l WHERE l.id = ANY(%(ids)s)",
@@ -313,26 +316,17 @@ def step(connection: Connection, source: Source, now: datetime, back: int = BACK
     return None if held else False
 
 
-RANGES = (
+RAW_HOURS = 3
+"""The hours after the summed ones a statement takes from the five-minute rows at most (`BOUNDED`, `rest`). The job sums
+each hour within seconds of its end, so there is one of them; the others are for a job that is late (ADR-2880)."""
+LATE_READ = 1000
+"""The late rows an answer's first statement takes at most (`BOUNDED`): two steps of the job (`LATE_ROWS`), which moves
+them every second."""
+LATE_PAGE = 10_000
+"""The late rows each further statement takes at most (`rest`)."""
+BOUNDED = (
     "f AS MATERIALIZED (SELECT coalesce(min(folded_from), 'infinity'::timestamptz) AS lo,"
     " coalesce(min(folded_to), 'infinity'::timestamptz) AS hi FROM hub.usage_day_fill WHERE source = '{source}'),"
-    " r AS MATERIALIZED (SELECT v.lo, v.hi FROM f CROSS JOIN LATERAL (VALUES"
-    " (%(since)s::timestamptz, least(f.lo, %(cut)s::timestamptz)),"
-    " (greatest(f.hi, %(since)s::timestamptz), %(cut)s::timestamptz),"
-    " (%(cut)s::timestamptz, %(until)s::timestamptz)) AS v(lo, hi) WHERE v.lo < v.hi)"
-)
-"""The stretches `r` of the span a request reads from the five-minute rows of `source`: before and after the summed
-hours, and the hour the end of the span cuts (from `cut`). No mark: the whole span."""
-RAW_HOURS = 3
-"""The hours after the summed ones a bounded read takes from the five-minute rows at most (`BOUNDED`). The job sums each
-hour within seconds of its end, so there is one of them; the others are for a job that is late (ADR-2880)."""
-LATE_READ = 1000
-"""The late rows a bounded read takes at most (`BOUNDED`): two steps of the job (`LATE_ROWS`), which moves them every
-second."""
-BOUNDED = (
-    "f AS MATERIALIZED (SELECT coalesce(min(folded_from), '-infinity'::timestamptz) AS lo,"
-    " coalesce(min(folded_to), '-infinity'::timestamptz) AS hi,"
-    " coalesce(min(fill_to), '-infinity'::timestamptz) AS goal FROM hub.usage_day_fill WHERE source = '{source}'),"
     " r AS MATERIALIZED (SELECT v.begins, greatest(v.begins, v.newest - interval"
     f" '{RAW_HOURS} hours') AS lo, v.hi FROM f CROSS JOIN LATERAL (VALUES"
     " (greatest(f.hi, %(since)s::timestamptz), %(newest)s::timestamptz, %(cut)s::timestamptz),"
@@ -340,20 +334,62 @@ BOUNDED = (
     " WHERE v.begins < v.hi),"
     f" l AS MATERIALIZED (SELECT * FROM hub.{{source}}_late ORDER BY id LIMIT {LATE_READ})"
 )
-"""The same of a request that takes a partial answer, bounded in every state: of the hours after the summed ones the
-newest `RAW_HOURS` up to `newest` (without a mark nothing is summed, so all of the span lies after them), the hour the
-end cuts, and nothing of the past, which the job sums; `l`: the oldest late rows. The job moves these in the same order
-and a row's differences come one after the other, so no hour falls below zero. What this leaves out names `WHOLE`."""
+"""The stretches `r` of the span an answer's first statement reads from the five-minute rows of `source`, bounded in
+every state: of the hours after the summed ones the newest `RAW_HOURS` up to `newest`, the hour the end of the span cuts
+(from `cut`), and nothing of the past, which the job sums (without a mark nothing is summed, and all of the span is
+past); `l`: the oldest late rows. What this leaves out names `WHOLE`."""
 WHOLE = (
-    "ARRAY[(NOT EXISTS (SELECT 1 FROM r WHERE r.lo > r.begins)"
-    " AND NOT EXISTS (SELECT 1 FROM hub.{source}_late u WHERE u.id > (SELECT max(l.id) FROM l))"
-    " AND (SELECT greatest(f.goal, %(since)s::timestamptz) >= least(f.lo, %(cut)s::timestamptz)"
-    " AND NOT coalesce({first} < least(f.goal, %(cut)s::timestamptz), false) FROM f))::int::bigint]"
+    "ARRAY[(SELECT NOT coalesce({first} < least(f.lo, %(cut)s::timestamptz), false) FROM f)::int::bigint,"
+    " (SELECT extract(epoch FROM r.begins)::bigint FROM r WHERE r.lo > r.begins),"
+    f" (SELECT max(l.id) FROM l HAVING count(*) = {LATE_READ})]"
 )
-"""Whether a bounded read holds every slot of the span, of the same moment as its figures: 1, or 0 while hours after the
-summed ones, late rows, hours of the past the job has left or slots older than that past are left out (`BOUNDED`), which
-ends by itself. `first`: the asker's first slot of the span, by an index, which tells whether there is one of the last
-kind: most spans begin before the use does, and nothing is missing there."""
+"""What the first statement leaves out, of the same moment as its figures (`Left`): 1 when no slot that counts in the
+answer lies in the past that is not summed, else 0, which ends by itself; where the hours after the summed ones begin
+when it did not read them all, else null; the last late row it read when there may be more, else null. `rest` reads the
+last two. `first`: the first slot of the span that counts in the answer, by an index: only such a slot before the summed
+hours is missing, whether the job knows of it yet or not. How far back the job has still to sum (`fill_to`) says nothing
+here, as any organization's use moves it (ADR-896 section 2)."""
+Left = tuple[int, int | None, int | None]
+SNAPSHOT = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
+"""The first statement of an answer's transaction: all of its statements read one moment, so a late row or an hour the
+job sums between two of them counts once. The answer writes nothing, so nothing can fail for it."""
+AFTER = "u.slot >= %(begins)s AND u.slot < %(ends)s"
+"""The five-minute rows `u` of one step of the hours after the summed ones (`rest`)."""
+PAGE = "l AS MATERIALIZED (SELECT * FROM hub.{source}_late WHERE id > %(after)s AND id <= %(last)s)"
+"""The late rows `l` of one page (`rest`)."""
+PAGE_END = "SELECT max(p.id) FROM (SELECT id FROM hub.{source}_late WHERE id > %(after)s ORDER BY id LIMIT %(count)s) p"
+"""The last late row of the page after the one `after`; null when there is none."""
+
+
+@dataclass(frozen=True)
+class Rest:
+    """The statements of an answer for what its first one leaves out (`rest`), which count by the same rule as that one:
+    `after` the five-minute rows of a step (`AFTER`), `late` the late rows of a page (`PAGE`)."""
+
+    source: str
+    after: str
+    late: str
+
+
+def rest(connection: Connection, reads: Rest, params: Mapping[str, Any], left: Left) -> Iterator[Any]:
+    """The rows of what an answer's first statement left out (`WHOLE`), in statements that are each bounded: `RAW_HOURS`
+    of the hours after the summed ones, `LATE_PAGE` late rows. Nothing while the job keeps up."""
+    _past, begins, last = left
+    if begins is not None:
+        at, end = EPOCH + timedelta(seconds=begins), params["newest"] - RAW_HOURS * HOUR
+        while at < end:
+            ends = min(at + RAW_HOURS * HOUR, end)
+            yield from connection.execute(reads.after, {**params, "begins": at, "ends": ends}).fetchall()
+            at = ends
+    while last is not None:
+        after = last
+        page = {"after": after, "count": LATE_PAGE}
+        row = connection.execute(PAGE_END.format(source=reads.source), page).fetchone()
+        last = None if row is None else row[0]
+        if last is not None:
+            yield from connection.execute(reads.late, {**params, "after": after, "last": last}).fetchall()
+
+
 IN_DAYS = "d.minute = %(minute)s AND d.day BETWEEN %(first_day)s AND %(last_day)s"
 """The day rows `d` that hold hours of the span."""
 DAY_AT = "(d.day - %(first_day)s::date) * 24 - %(shift)s"

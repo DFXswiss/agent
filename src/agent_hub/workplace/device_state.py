@@ -6,14 +6,17 @@ on the device (`agent_hub.workplace.store.orders`) - the placement, the session 
 workgroup the VM is billed to, the source to serve and to read the call key from, the cores, the placement's state and
 its lease. The device obtains the VM of each (sized by its own class table), reports it
 (`POST /v1/device/work-placements/report`) and deletes the VM of one the list no longer names. Never a command, a
-workspace or a credential: those come sealed from the source. Absent for any other device.
+workspace or a credential: those come sealed from the source. Absent for any other device. A stopped placement stays in
+the list with `kept_until`, so the device keeps its disk; a resumed one has it too until its VM runs (`store`, "A
+stopped VM keeps its disk").
 
 The switch `work_vm_anywhere` gates only new placements (`agent_hub.capacity.starts.dispatch`), never this section: a
 placement made while it was on lives on after it went off until its VM ends, its source gives it up or the job
 `workplace.switched_off` ends it (`agent_hub.workplace.jobs`), and its target must keep seeing it, so the switch never
-strands a running VM. One statement (`store.orders`): the device's feature by
-its primary key and its live placements over the partial index of the live placements of a target - the device state,
-violation V1 of the hub call inventory, must not grow slower by the section (ADR-1191).
+strands a running VM. The feature comes from the kept row of the device, and a device without a live placement
+takes no statement (`Section.lists`): its placements are counted with the other lists, over the partial index of the
+live placements of a target - the device state, violation V1 of the hub call inventory, must not grow slower by the
+section (ADR-1191).
 """
 
 from __future__ import annotations

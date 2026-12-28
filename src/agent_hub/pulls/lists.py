@@ -3,12 +3,15 @@
 A core repository keeps one row per test run and one per endpoint in two CSV files (the rule:
 `images/harness/topics/tests.md`; the column `ignored_until` is ADR-2777). The pull reader (`agent_hub.pulls.reader`)
 asks for the blob IDs of both files on the branches `BRANCHES` in its reconciliation query and reads a file only when
-its ID is another one than the hub holds.
+its ID is another one than the hub holds. A file may have a folder of entries beside it (`agent_hub.pulls.list_entries`,
+ADR-3245): the hub asks for the folder's tree ID as well, one ID stands for both (`identity`), and the list is the file
+with its entries.
 
 - `specs`: the files of a repository, by its listed branches; `PATHS` where they lie elsewhere than `DEFAULT`.
 - `see`: keeps the IDs GitHub names now (`hub.core_list.seen_sha`, None for a file the branch does not have), marks
   a file GitHub failed on (`failed_at`) and answers the files still to read.
 - `reserve`: whether the content may be asked for now, kept before the request (`asked_at`).
+- `texts`: the text of a file with its entries.
 - `parse`: the rows of a file. A row that has another form, or stands twice, is kept as `unreadable`, never left out; a
   file with another header, or a row without a name the hub can keep, is refused as a whole (`ListUnreadable`).
 - `write`: the rows of a file into `hub.core_list_row`; a row the file no longer has gets `gone_at` and stays (E-66).
@@ -21,6 +24,7 @@ decide it. The hub keeps the values as the file has them.
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import math
 import re
@@ -30,6 +34,7 @@ from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import Any
 
+from agent_hub.pulls import list_entries
 from agent_hub.pulls.derive import storable
 
 TESTS = "test-results"
@@ -59,6 +64,10 @@ HEADERS: Mapping[str, tuple[str, ...]] = MappingProxyType(
 """The columns of each list; a file or a row from before the last one is read as well (ADR-2777 point 1)."""
 MAX_ROWS = 5000
 """The rows of a file the hub takes; a longer file is refused as `too_large`."""
+MAX_FILES = 3000
+"""The entries of a list the hub takes; more are refused as `too_large`. Whoever writes one removes the oldest ones no
+row needs, so there are about as many as rows."""
+FORMS: Mapping[str, list_entries.Form] = MappingProxyType({TESTS: list_entries.TESTS, TIMES: list_entries.TIMES})
 MAX_ENTRY_BYTES = 1024
 """The longest name of a row, the bound of `hub.core_list_row`. A repair names at most 200 bytes (`hub.entry_repair`,
 ADR-2778): a row with a longer name has none, but holds no other row of its file back."""
@@ -99,13 +108,21 @@ class Spec:
         """The file as a Git revision expression, for GitHub's `object(expression:)`."""
         return f"refs/heads/{self.branch}:{self.path}"
 
+    @property
+    def entries(self) -> str:
+        """The folder of the entries of the file, in the same way."""
+        return self.expression.removesuffix(".csv")
+
 
 @dataclass(frozen=True)
 class Wanted:
-    """A file still to read, with the blob ID GitHub named for it."""
+    """A file still to read, with the ID GitHub named for it (`identity`), its blob ID when that is another one, and
+    the tree ID of its folder when it has one."""
 
     spec: Spec
     sha: str
+    blob: str | None = None
+    tree: str | None = None
 
 
 @dataclass(frozen=True)
@@ -127,6 +144,23 @@ def specs(full_name: str | None, branches: Sequence[str]) -> tuple[Spec, ...]:
     """The files of a repository with these listed branches, in a stable order."""
     paths = PATHS.get(str(full_name).lower(), DEFAULT)
     return tuple(Spec(branch, name, paths[name]) for branch in BRANCHES if branch in branches for name in LISTS)
+
+
+def identity(blob: str | None, tree: str | None) -> str | None:
+    """The one ID of a file and the folder of its entries: the blob ID without a folder, None without the file."""
+    if blob is None or tree is None:
+        return blob
+    return hashlib.sha1(f"{blob} {tree}".encode(), usedforsecurity=False).hexdigest()
+
+
+def texts(name: str, text: str, entries: Mapping[str, str]) -> str:
+    """The text of the file of the list `name` with its entries (module docstring)."""
+    if len(entries) > MAX_FILES:
+        raise ListUnreadable("too_large")
+    try:
+        return list_entries.merged_text(FORMS[name], text, entries)
+    except (csv.Error, ValueError):
+        raise ListUnreadable from None
 
 
 def _time(text: str) -> datetime | None:

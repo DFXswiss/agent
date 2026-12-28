@@ -32,6 +32,7 @@ const ACCEPTED: Readonly<Record<string, string>> = {
   'core/tasks/org-events.ts:loads': 'shares one running read per scope within one store generation',
   'core/tasks/org-events.ts:byScope': 'a memo keyed by the immutable verified events object of a scope',
   'core/tasks/list.ts:rowsCache': 'a memo keyed by the immutable list and rows objects of the store',
+  'core/tasks/list.ts:listReads': 'the newest running read per list and the rows it asked for; holds no answer',
   'core/tasks/list.ts:titleQueues': 'a queue of title reads per store; their results go into the store',
   'core/store/slices/monitoring.ts:reads': 'the sequence of the newest read per key: only the newest read applies',
   'core/monitoring/charts.ts:loading': 'shares one running read per key; it holds promises, no hub answer',
@@ -47,6 +48,7 @@ const ACCEPTED: Readonly<Record<string, string>> = {
   'core/operations/load.ts:shared': 'shares one running read per operation',
   'core/account/own-name.ts:attempted': 'a write-attempt guard: writes the own name once per session',
   'core/attention/load.ts:throttles': 'throttles re-reads of the counters to one per second',
+  'core/attention/load.ts:acrossReads': 'the numbers of the reads of the counters per store: no earlier read writes',
   'core/attention/load.ts:tasks': 'shares one running read of a task row',
   'core/community/engine.ts:engines': 'the community engine of a store; it reads the hub itself',
   'core/org/orgname.ts:attempted': 'a write-attempt guard: writes an organization name once per session',
@@ -81,9 +83,10 @@ describe('the frontend shows what the database holds', () => {
 
   it('lets the hub decide the state, the figures and the order of milestones (ADR-1049 section 3)', () => {
     const api = readFileSync(join(ROOT, 'core/milestones/api.ts'), 'utf8');
-    // the list's query names only what the person chose: open or ended, a workgroup, a task, the page
+    // the list's query names only what the person chose: open or ended, at risk or overdue, a workgroup, a task, the page
     expect([...api.matchAll(/params\.set\('(\w+)'/g)].map((match) => match[1])).toEqual([
       'state',
+      'status',
       'wg',
       'task',
       'limit',

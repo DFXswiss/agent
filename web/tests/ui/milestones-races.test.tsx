@@ -1,10 +1,11 @@
 // Answers that arrive late (ADR-1049 section 9; CONTRIBUTING.md "The frontend shows what the database holds"): an
 // answer for a page that was left, for a list whose filters changed or for a milestone that is no longer the one of the
 // address is never shown; the page shows what it reads for its current address only.
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { listAnswer, M1, M2, milestoneRow, showAnswer } from '../core/milestones/fixtures';
 import { listPath, milestoneWorld, onePath, open } from './milestones-kit';
+import { readOn } from './reach';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -48,7 +49,7 @@ describe('late answers', () => {
     await act(async () => first.resolve(EMPTY));
     expect(screen.getAllByTestId('milestones.row')).toHaveLength(1);
     // the filter changes while a further page is read: that page is not added
-    fireEvent.click(screen.getByTestId('milestones.all.rows.load-more'));
+    readOn('milestones.all.rows');
     act(() => void router.navigate(`/o/${t.org}/milestones/all`));
     // the open list is read and shown before the late page arrives
     await waitFor(() => expect(calls).toBe(4));

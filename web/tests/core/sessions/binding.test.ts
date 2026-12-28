@@ -29,6 +29,8 @@ describe('binding', () => {
       family: 'claude',
       modelId: null,
     });
+    for (const family of ['openai', 'google'])
+      expect(binding(entry({ binding: { family, model_id: 'model-2' } }))).toEqual({ family, modelId: 'model-2' });
   });
 
   it('ignores a malformed family or model', () => {

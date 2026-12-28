@@ -57,7 +57,7 @@ WHERE w.wg_id = %(wg)s AND w.repo_id IS NOT NULL;
 INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
   source_read_at)
 SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, jsonb_build_object('wording', true,
-  'summary_both', true, 'text_check', 'summary-words',
+  'summary_both', true, 'text_check', 'summary-links',
   'filling', (SELECT jsonb_agg(md5(p.number || '-' || i)) FROM generate_series(1, 120) i)), true,
   now(), now()
 FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id

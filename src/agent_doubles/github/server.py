@@ -378,6 +378,9 @@ ROUTES = (
 )
 ROUTE_KEYS = frozenset(route.key for route in ROUTES)
 GET_PULL = next(route for route in ROUTES if route.name == "get_pull")
+UPDATE_REF = next(route for route in ROUTES if route.name == "update_ref")
+LEASED_RE = re.compile(r"\bbeforeOid\s*:\s*\$before\b")
+"""The lease of the mutation ``updateRefs`` in its query (`_update_refs`)."""
 """The route whose access rules the background rounds' GraphQL query follows (`_background_pulls`)."""
 # What an API route handler returns: status, JSON payload (bytes for an empty redirect body) and extra headers.
 Result = tuple[int, Any, list[tuple[str, str]]]
@@ -908,6 +911,12 @@ def _tree_item_sha(objects: ObjectStore, item: dict[str, Any], path: str, kind: 
     if sha is not None and (not isinstance(sha, str) or objects.kind(sha) != kind):
         raise unprocessable(f"Invalid tree info: {kind} {sha} does not exist")
     return sha
+
+
+def _tree_files(objects: ObjectStore, tree: str) -> dict[str, tuple[str, str]]:
+    """The files below a tree by path, and its empty directories: git keeps their entries in a tree made from it."""
+    entries = objects.walk(tree)
+    return {path: (item.mode, item.sha) for path, item in entries if not item.is_tree or not objects.tree(item.sha)}
 
 
 def _valid_path(path: Any) -> bool:
@@ -1883,7 +1892,7 @@ class _Handler(DoubleHandler):
         if base is not None:
             if not isinstance(base, str) or objects.kind(base) != "tree":
                 raise unprocessable("Invalid tree info: base_tree is not a tree")
-            files = {path: (f.mode, f.sha) for path, f in objects.files(base).items()}
+            files = _tree_files(objects, base)
         token = call.the_token
         workflow = any(isinstance(item, dict) and str(item.get("path")).startswith(WORKFLOWS_DIR) for item in entries)
         if workflow and token.kind == "installation" and not token.grants("workflows"):
@@ -1913,13 +1922,13 @@ class _Handler(DoubleHandler):
         sha = _tree_item_sha(objects, item, path, kind)
         if sha is None and not below:
             raise unprocessable(f"Invalid tree info: cannot delete missing path {path}")
-        for p in below:
+        filled = [p for p, (kept, _) in files.items() if kept == TREE_MODE and path.startswith(f"{p}/")]
+        for p in below if sha is None else [*below, *filled]:
             del files[p]
         if sha is None:
             return
-        if mode == TREE_MODE:
-            for sub, entry in objects.files(sha).items():
-                files[f"{path}/{sub}"] = (entry.mode, entry.sha)
+        if mode == TREE_MODE and objects.tree(sha):
+            files.update({f"{path}/{sub}": entry for sub, entry in _tree_files(objects, sha).items()})
         else:
             files[path] = (mode, sha)
 
@@ -2179,24 +2188,52 @@ class _Handler(DoubleHandler):
             return self._background_pulls(call, query, variables)
         if query.startswith(f"query {BRIEF_PULL}("):
             return self._brief_pull(call, query, variables)
+        if "updateRefs(" in query:
+            return self._update_refs(call, variables, leased=LEASED_RE.search(query) is not None)
         return self._more_queries(call, query, variables)
+
+    def _update_refs(self, call: Call, variables: dict[str, Any], *, leased: bool) -> Result:
+        """The mutation ``updateRefs`` as `github.rebase` sends it: one existing branch of a fork, moved by force to
+        ``after`` when it is at ``before``, else refused as GitHub refuses it: nothing is moved. A query that does not
+        hand ``before`` to ``beforeOid`` (not `leased`) moves the branch from wherever it is, as at GitHub."""
+        name, node = variables.get("name"), variables.get("repository")
+        repo = next((r for r in self.double.world.repos.values() if render.node_id("Repository", r.id) == node), None)
+        if repo is None:
+            return 200, graphql_error("updateRefs", "NOT_FOUND", f"Could not resolve to a node: '{node}'"), []
+        moving = replace(call, route=UPDATE_REF, params={"owner": repo.owner, "repo": repo.name, "ref": str(name)})
+        try:
+            self._check_repo_access(moving)
+            sha = self._commit_sha(moving, variables.get("after"))
+            if not isinstance(name, str) or repo.parent is None or name not in repo.refs:
+                raise unprocessable("no such branch of a fork")
+            if leased and repo.refs[name] != variables.get("before"):
+                raise unprocessable("the ref is not at the expected value")
+            self._workflow_gate(moving, repo.refs[name], sha)
+            self._default_branch_gate(moving, sha)
+        except Reply as refused:
+            kind = {403: "FORBIDDEN", 404: "NOT_FOUND"}.get(refused.status, "UNPROCESSABLE")
+            return 200, graphql_error("updateRefs", kind, str(refused.payload)), []
+        repo.refs[name] = sha
+        repo.pushed = int(self.double.clock())
+        return 200, {"data": {"updateRefs": {"clientMutationId": None}}}, []
 
     def _more_queries(self, call: Call, query: str, variables: dict[str, Any]) -> Result | None:
         """The CI controller's open pulls (`_ci_open_pulls`) and the hub reader's queries (`_hub_reader`)."""
         if query.startswith(f"query {CI_OPEN_PULLS}("):
             return self._ci_open_pulls(call, variables)
-        if query.startswith(("query Reconcile(", "query Pull(", "query Lists(")):
+        if query.startswith(("query Reconcile(", "query Pull(", "query Lists(", "query MergeSettings(")):
             return self._hub_reader(call, query, variables)
         return None
 
     def _hub_reader(self, call: Call, query: str, variables: dict[str, Any]) -> Result:
         """The hub's pull reader (`agent_hub.pulls.graphql`, ADR-1137, ADR-1778): ``query Reconcile`` (a page of the
         open pull requests, on the first page the default branch, the open issues, the listed branches' heads and the
-        blob IDs of the lists, and `.github/pr-guard.json` of the default branch), ``query Pull`` (one pull request
-        with its comments and its head) and ``query Lists`` (blobs by their IDs, ADR-2784), with ``rateLimit``. The
-        double keeps no check runs on a branch's rollup: it answers ``statusCheckRollup`` null. The repository is
-        checked as the REST read of a pull request: ``null`` with ``NOT_FOUND`` or ``FORBIDDEN``. So a DEV or STG hub
-        reads its synthetic repositories here with the same code as PRD."""
+        IDs of the lists and their folders, and `.github/pr-guard.json` of the default branch), ``query Pull`` (one pull
+        request with its comments and its head), ``query Lists`` (blobs and trees by their IDs, ADR-2784) and ``query
+        MergeSettings`` (`Repo.merge_settings`, which GitHub names here also to a token that only reads, #3336), with
+        ``rateLimit``. The double keeps no check runs on a branch's rollup: it answers ``statusCheckRollup`` null. The
+        repository is checked as the REST read of a pull request: ``null`` with ``NOT_FOUND`` or ``FORBIDDEN``. So a DEV
+        or STG hub reads its synthetic repositories here with the same code as PRD."""
         owner, name = variables.get("owner"), variables.get("name")
         if not isinstance(owner, str) or not isinstance(name, str):
             self.double.fail(f"{call.route.key}: malformed hub reader query")
@@ -2221,8 +2258,31 @@ class _Handler(DoubleHandler):
             return 200, {"data": {"rateLimit": rate, "repository": {"pullRequest": node}}}, []
         if query.startswith("query Lists("):
             blobs = {key: self._hub_blob(repo, sha) for key, sha in variables.items() if key.startswith("list")}
-            return 200, {"data": {"rateLimit": rate, "repository": blobs}}, []
-        return 200, {"data": {"rateLimit": rate, "repository": self._hub_reconcile(repo, variables)}}, []
+            trees = {key: self._hub_tree(repo, sha) for key, sha in variables.items() if key.startswith("entries")}
+            found: dict[str, Any] = blobs | trees
+        elif query.startswith("query MergeSettings("):
+            found = {
+                "mergeCommitAllowed": repo.merge_settings.get("allow_merge_commit", True),
+                "squashMergeAllowed": repo.merge_settings.get("allow_squash_merge", True),
+                "rebaseMergeAllowed": repo.merge_settings.get("allow_rebase_merge", True),
+            }
+        else:
+            found = self._hub_reconcile(repo, variables)
+        return 200, {"data": {"rateLimit": rate, "repository": found}}, []
+
+    def _hub_tree(self, repo: Repo, sha: object) -> dict[str, Any] | None:
+        """A folder of ``query Lists`` with its files, empty for an ID of a file; null for one the repository does not
+        have."""
+        try:
+            entries = repo.objects.tree(str(sha))
+        except ObjectError:
+            return None if self._hub_blob(repo, sha) is None else {}
+        return {
+            "entries": [
+                {"name": entry.name, "object": {} if entry.is_tree else self._hub_blob(repo, entry.sha)}
+                for entry in entries
+            ]
+        }
 
     def _hub_blob(self, repo: Repo, sha: object) -> dict[str, Any] | None:
         """A blob of ``query Lists``, its text null for a binary one; null for an ID the repository does not have."""
@@ -2288,6 +2348,13 @@ class _Handler(DoubleHandler):
                 found = repo.objects.files(repo.tree_of(tip)).get(path) if tip is not None else None
                 data[f"list{index}"] = None if found is None else {"oid": found.sha}
                 index += 1
+            index = 0
+            while isinstance(variables.get(f"entries{index}"), str):  # `<branch>:<folder>`, ADR-3245
+                branch, _, path = str(variables[f"entries{index}"]).removeprefix("refs/heads/").partition(":")
+                tip = repo.branch(branch)
+                found_at = None if tip is None else self._object_at(repo, repo.tree_of(tip), path)
+                data[f"entries{index}"] = None if found_at is None else {"oid": found_at}
+                index += 1
         if variables.get("guard") is True:
             tip = repo.branch(repo.default_branch)
             files = repo.objects.files(repo.tree_of(tip)) if tip is not None else {}
@@ -2295,6 +2362,20 @@ class _Handler(DoubleHandler):
             text = None if guard is None else repo.objects.blob(guard.sha).decode("utf-8", errors="replace")
             data["guardFile"] = None if text is None else {"text": text}
         return data
+
+    @staticmethod
+    def _object_at(repo: Repo, tree: str, path: str) -> str | None:
+        """The ID of the folder or file `path` below a tree, None when it has none."""
+        *folders, last = path.split("/")
+        found = tree
+        for part in folders:
+            below = next(
+                (entry.sha for entry in repo.objects.tree(found) if entry.name == part and entry.is_tree), None
+            )
+            if below is None:
+                return None
+            found = below
+        return next((entry.sha for entry in repo.objects.tree(found) if entry.name == last), None)
 
     def _hub_pull(self, repo: Repo, pull: Pull, variables: dict[str, Any]) -> dict[str, Any]:
         node = self._hub_listed(repo, pull)

@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 from agent_doubles.github import gitpack
-from agent_doubles.github.objects import TreeEntry
+from agent_doubles.github.objects import Commit, Signature, TreeEntry
 from agent_runner.github import gitdata, gitobj, gitsend, push, rebase
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import OperationFailed
@@ -185,7 +185,7 @@ def test_an_earlier_attempt_is_read_up_to_the_bound(monkeypatch: pytest.MonkeyPa
         (True, None, False, False),
         (None, B, False, False),  # the answer was lost, the move was not
         (False, A, True, False),
-        (None, C, False, True),  # somebody else moved it: the forced update of REST is never sent
+        (None, C, False, True),  # somebody else moved it: no second move is sent
     ],
 )
 def test_the_branch_moves_only_from_the_head_the_check_saw(
@@ -193,7 +193,7 @@ def test_the_branch_moves_only_from_the_head_the_check_saw(
 ) -> None:
     asked: list[tuple[Any, ...]] = []
 
-    async def move(_github: GitHubClient, *args: Any) -> bool | None:
+    async def move(_github: GitHubClient, *args: Any, **_kw: Any) -> bool | None:
         asked.append(args)
         return moved
 
@@ -202,10 +202,11 @@ def test_the_branch_moves_only_from_the_head_the_check_saw(
 
     monkeypatch.setattr(gitsend, "move", move)
     monkeypatch.setattr(push, "head", head)
-    served = Served(rest=lambda _path: httpx.Response(200, json={}))
+    answer = {"node_id": "R_fork", "data": {"updateRefs": {"clientMutationId": None}}}
+    served = Served(rest=lambda _path: httpx.Response(200, json=answer))
 
     async def main(github: GitHubClient) -> None:
-        await rebase._set(github, "o/fork", "work", A, B)
+        await rebase._set(github, "o/fork", "work", A, B, log=print)
 
     if refused:
         with pytest.raises(OperationFailed) as raised:
@@ -214,7 +215,7 @@ def test_the_branch_moves_only_from_the_head_the_check_saw(
     else:
         served.ask(main)
     assert asked == [("o/fork", "work", A, B)]
-    assert served.rest == (["/repos/o/fork/git/refs/heads/work"] if patched else [])
+    assert served.rest == (["/repos/o/fork", "/graphql"] if patched else [])
 
 
 # -- the operation ---------------------------------------------------------------------------------------------------
@@ -295,7 +296,64 @@ def test_without_a_push_every_tree_is_written_over_rest(
         done = await r.run(sid, "github.rebase", REBASE)
         assert done.state == "succeeded", done.answer
         writes = [line for line in rest(r.journal()[start:]) if not line.startswith("GET")]
-        assert writes == [TREE, CREATED, TREE, CREATED, f"PATCH /repos/{FORK}/git/refs/heads/work"]
+        assert writes == [TREE, CREATED, TREE, CREATED, "POST /graphql"]
+
+    rebased(store_dsn, github, tmp_path, body)
+
+
+def with_void(github: Any, repo: str, branch: str) -> str:
+    """A commit on `branch` whose tree has the empty directories `void` and `deep/void` beside its files."""
+    found = github.double.world.repo(*repo.split("/"))
+    before = found.refs[f"refs/heads/{branch}"]
+    empty = TreeEntry("void", gitobj.TREE_MODE, found.objects.put_tree([]))
+    entries = [item for item in found.objects.tree(found.objects.commit(before).tree) if item.name != "void"]
+    deep = TreeEntry("deep", gitobj.TREE_MODE, found.objects.put_tree([empty]))
+    tree = found.objects.put_tree([*entries, empty, deep])
+    who = Signature("A", "a@example.com", 1)
+    found.refs[f"refs/heads/{branch}"] = made = found.objects.put_commit(Commit(tree, (before,), who, who, "m", None))
+    return str(made)
+
+
+def voids(github: Any, repo: str, sha: str) -> list[str]:
+    """The empty directories of a commit."""
+    objects = github.double.world.repo(*repo.split("/")).objects
+    return [path for path, item in objects.walk(objects.commit(sha).tree) if item.sha == gitobj.EMPTY_TREE]
+
+
+@pytest.mark.parametrize("pushes", [True, False], ids=["git", "rest"])
+def test_a_rebase_keeps_the_empty_directories_of_the_upstream(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pushes: bool
+) -> None:
+    github = start_github(world=reader_world())
+
+    async def body(r: R10) -> None:
+        sid = await two_commits(r, github)
+        with_void(github, REPO, "main")
+        if not pushes:
+            no_pushes(monkeypatch)
+        done = await r.run(sid, "github.rebase", REBASE)
+        assert done.state == "succeeded", done.answer
+        assert done.result is not None
+        assert voids(github, FORK, done.result["new_sha"]) == ["deep/void", "void"]
+
+    rebased(store_dsn, github, tmp_path, body)
+
+
+def test_a_replay_that_takes_longer_than_a_ref_is_held_goes_on_over_rest(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another runner may delete the temporary ref once it is stale, so its objects are not relied on after `HELD_S`."""
+    github = start_github(world=reader_world())
+    times = iter([0.0, 1.0])
+
+    async def body(r: R10) -> None:
+        sid = await two_commits(r, github)
+        monkeypatch.setattr(gitsend, "clock", lambda: next(times, gitsend.HELD_S))
+        start = len(r.journal())
+        done = await r.run(sid, "github.rebase", REBASE)
+        assert done.state == "succeeded", done.answer
+        writes = [line for line in rest(r.journal()[start:]) if line.startswith("POST")]
+        assert writes == [CREATED, TREE, CREATED]
 
     rebased(store_dsn, github, tmp_path, body)
 
@@ -372,11 +430,11 @@ def test_what_the_upstream_does_not_give_the_fork_is_asked_for() -> None:
     real = GitHubClient.upload_pack
 
     async def main(github: GitHubClient) -> str | None:
-        async def upload_pack(repo: str, body: bytes, write: Any) -> int:
+        async def upload_pack(repo: str, body: bytes, write: Any, **options: Any) -> int:
             seen.append(repo)
             if repo == "o/up":
                 raise GitHubError("not_found", status=404)
-            return await real(github, repo, body, write)
+            return await real(github, repo, body, write, **options)
 
         github.upload_pack = upload_pack  # type: ignore[method-assign]
         return await gitdata.merge_base(github, "o/fork", tip, head, source="o/up")

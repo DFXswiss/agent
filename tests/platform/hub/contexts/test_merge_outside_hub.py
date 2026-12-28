@@ -46,8 +46,9 @@ from agent_hub.mergepolicy.profile import profile_of
 from agent_hub.merging import executor, requests
 from agent_hub.merging.policy import FACTS_PENDING, OUTSIDE, Pinned
 from agent_hub.operations import limits
-from agent_hub.records import outside_merge, outside_read
+from agent_hub.records import outside_merge, outside_read, store
 from tests.platform.feature_switches import without
+from tests.platform.hub import person_waits
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
 from tests.platform.hub.contexts.test_pr_involvement import done, involve
@@ -72,6 +73,7 @@ from tests.platform.hub.mergepolicy.test_engine import row as core_row
 from tests.platform.hub.operations.support import Ops, tag
 from tests.platform.hub.operations.test_review_records import ACCEPTED, told, verdict
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.tasks.support import audit_rows
 
 __all__ = ["core_org"]  # the fixture of the module it comes from
 
@@ -169,6 +171,24 @@ def marks(ops: Ops) -> list[tuple[Any, ...]]:
     return found
 
 
+def holds_audited(ops: Ops) -> list[tuple[Any, ...]]:
+    """The reason and who can merge of each hold audited `pr.merge_held` on the row, by the hub."""
+    rows = audit_rows(ops.desk, outside_merge.AUDIT)
+    row = str(ops.desk.rows("SELECT id FROM hub.pull_record_pull WHERE number = %s", NUMBER)[0][0])
+    assert {(kind, target, detail["number"]) for kind, _actor, target, detail in rows} <= {("hub", row, NUMBER)}
+    return [(detail["reason"], detail["merged_by"]) for *_who, detail in rows]
+
+
+def shown(ops: Ops) -> tuple[Any, Any] | None:
+    """The hold the first page of the records names (`store.Outside.api`): its reason and who can merge."""
+    org = UUID(str(ops.desk.org))
+    with ops.hub.pool.connection() as connection:
+        row = store.outside_of(connection, org, REPO.lower(), NUMBER)
+        assert row is not None
+        hold = row.api(outside_merge.merger_of(connection, org, row))["hold"]
+    return None if hold is None else (hold["reason"], hold["merged_by"])
+
+
 def pinned(ops: Ops) -> Pinned:
     """The request of the merge executor for `REPO#544` at `HEAD` (`executor.pinned`)."""
     ident = "01a2a7f8-0000-7000-8000-000000000001"
@@ -222,14 +242,16 @@ def test_a_head_the_conditions_hold_back_keeps_its_reason_and_asks_nothing(
     assert marks(ops) == [(None, f"held:{reason}")]
 
 
-def test_a_label_waits_for_holds_the_merge_until_the_read_names_it_no_more(ops: Ops) -> None:
-    """ADR-695, addendum of 2026-12-25; the end of the label changes the read, so the row is built again."""
-    ready(ops, seen={**READ, "waits_for": True})
+def test_the_wait_for_a_person_holds_the_merge_until_a_person_ended_it(ops: Ops) -> None:
+    """ADR-695, addendum of 2026-12-25: the wait is a row of the hub, and its end alone lets the hub ask."""
+    ready(ops)
+    person_waits.wait(ops.desk, table="pull_record_pull", number=NUMBER)
     assert merged(ops) == {"waits_for": 1}
     assert asked(ops) == []
     assert marks(ops) == [(None, "held:waits_for")]
-    assert "held:waits_for" in outside_merge.HELD_FOR_GOOD
-    read(ops, READ)
+    built(ops)
+    assert merged(ops) == {"waits_for": 1}  # a new build ends no wait
+    person_waits.end(ops.desk, table="pull_record_pull", number=NUMBER)
     built(ops)
     assert merged(ops) == {"asked": 1}
 
@@ -297,6 +319,7 @@ def test_a_members_pull_request_is_kept_for_a_person_until_its_person_is_an_admi
     assert merged(ops) == {"not_admin": 1}
     assert asked(ops) == []
     assert marks(ops) == [(None, "held:not_admin")]
+    assert holds_audited(ops) == [("not_admin", "person")]
     ops.hub.clock.advance(hubfacts.MAX_AGE_S + 1)
     assert build(ops) == 0
     by_admin(ops, task)
@@ -313,6 +336,58 @@ def test_a_task_of_an_admin_that_only_pushed_to_it_does_not_make_it_an_admins(
     owner.execute("UPDATE hub.pr_involvement SET role = 'pushed' WHERE role = 'created'")
     assert merged(ops) == {"not_admin": 1}
     assert asked(ops) == []
+
+
+def _beside(ops: Ops, *, admin: bool) -> None:
+    """A second creation of the pull request on another link that a member named by hand, of a task of an admin or of a
+    person who is none."""
+    task, person, other = new_id(), new_id(), tag("beside")
+    ops.desk.execute(
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, 'user', %s, 0)",
+        ops.desk.org,
+        person,
+        "admin" if admin else "member",
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " VALUES (%s, %s, %s, %s, 'working', now(), now(), now())",
+        task,
+        ops.desk.org,
+        ops.scene.wg,
+        person,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " SELECT %s, wg_id, epoch, %s, %s, %s, role, sealed, at, created_at FROM hub.pr_involvement"
+        " WHERE role = 'created' LIMIT 1",
+        new_id(),
+        other,
+        task,
+        new_id(),
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_by, named_at)"
+        " SELECT wg_id, epoch, %s, org_id, repo, number, 'member', %s, named_at FROM hub.pr_link_pull LIMIT 1",
+        other,
+        person,
+    )
+
+
+def test_a_name_a_member_gave_a_link_by_hand_proves_no_admins_creation(ops: Ops) -> None:
+    """Review 1 of #2786: a member may name any pull request on an admin's link (`agent-platform pr name`), so only a
+    name a device wrote proves whose it is. A member's name still counts against an admin."""
+    ready(ops)
+    ops.desk.execute("UPDATE hub.pr_link_pull SET source = 'member'")
+    assert merged(ops) == {"not_admin": 1}
+    assert asked(ops) == []
+    assert marks(ops) == [(None, "held:not_admin")]
+
+
+@pytest.mark.parametrize(("admin", "outcome"), [(True, "asked"), (False, "not_admin")])
+def test_a_members_name_beside_a_devices_only_counts_against_an_admin(ops: Ops, admin: bool, outcome: str) -> None:
+    ready(ops)
+    _beside(ops, admin=admin)
+    assert merged(ops) == {outcome: 1}
 
 
 def test_the_executor_assesses_a_request_of_the_origin_on_the_row(ops: Ops) -> None:
@@ -772,8 +847,227 @@ def test_master_is_a_release_base_of_the_hubs_merge_outside_the_core_list() -> N
         "held:release_base",
         "held:person",
         "held:stage",
-        "held:waits_for",
+        "held:asked",
     }
+
+
+@pytest.mark.parametrize(
+    ("facts", "reason"),
+    [
+        (guardless(), "release_base"),
+        # what only keeps the hub from merging is not named before the release base
+        (guardless(protected=True, fork=True), "release_base"),
+        (guardless(changes_requested=True), "changes_requested"),
+        (guardless(wording=False), "pr_text"),
+        (guardless(migrations="failure"), "migrations"),
+        (guardless(mergeable=False, wording=False), "not_mergeable"),
+    ],
+    ids=["ready", "hub-only", "changes", "text", "migrations", "first"],
+)
+def test_a_release_base_is_named_only_once_nothing_a_person_waits_for_is_open(
+    ops: Ops, facts: Any, reason: str
+) -> None:
+    """Red before: a base `main` was held `release_base` before the build was judged, so the status of the task said
+    that only a person's merge was missing."""
+    ready(ops, facts, base="main", seen={**READ, "base_ref": "main"})
+    assert merged(ops) == {reason: 1}
+    assert asked(ops) == []
+    assert marks(ops) == [(None, f"held:{reason}")]
+
+
+@pytest.fixture
+def answered(monkeypatch: pytest.MonkeyPatch, builder: list[Any]) -> dict[str, Any]:
+    """The facts and the base the next builds answer (`builder`), changed by the test."""
+    found: dict[str, Any] = {"facts": guardless(), "base": BASE}
+
+    async def build_of(_read: Any, _repo: str, _number: int, **_named: Any) -> hubfacts.Built:
+        return hubfacts.Built(HEAD, found["base"], stored(found["facts"], config=NO_FILE), cast(Any, None))
+
+    monkeypatch.setattr(hubfacts, "build", build_of)
+    return found
+
+
+def _stale(ops: Ops) -> None:
+    """The kept build is older than `hubfacts.MAX_AGE_S`."""
+    ops.hub.clock.advance(hubfacts.MAX_AGE_S + 1)
+
+
+def test_a_rebuild_holds_the_build_in_the_transaction_that_keeps_it(ops: Ops, answered: dict[str, Any]) -> None:
+    """Red before: each rebuild emptied the hold until the job's next pass, and the status of the task flipped."""
+    kept(ops)
+    read(ops, READ)
+    answered["facts"] = guardless(protected=True)
+    for _build in range(2):
+        assert build(ops) == 1
+        assert marks(ops) == [(None, "held:protected_path")]
+        assert merged(ops) == {}
+        assert holds_audited(ops) == [("protected_path", "person")]  # once while the rebuild finds the same hold
+        _stale(ops)
+    answered["facts"] = guardless()
+    assert build(ops) == 1
+    assert marks(ops) == [(None, None)]  # the job asks for it
+    assert merged(ops) == {"asked": 1}
+
+
+def test_each_new_reason_of_a_hold_is_audited_with_who_can_merge(ops: Ops, answered: dict[str, Any]) -> None:
+    """Red before: why the hub does not merge a pull request outside the core repositories was written nowhere but on
+    its row, where the next build replaces it."""
+    kept(ops)
+    read(ops, READ)
+    for facts in (guardless(wording=False), guardless(protected=True), guardless(wording=False), guardless()):
+        answered["facts"] = facts
+        assert build(ops) == 1
+        _stale(ops)
+    # the text is open again after the path: a new hold; a build that holds nothing writes nothing
+    assert holds_audited(ops) == [("pr_text", "hub"), ("protected_path", "person"), ("pr_text", "hub")]
+
+
+@pytest.mark.parametrize(
+    ("case", "hold"),
+    [
+        ((guardless(wording=False), BASE, True), ("pr_text", "hub")),
+        ((guardless(wording=False), "main", True), ("pr_text", "person")),
+        ((guardless(wording=False), BASE, False), ("pr_text", "person")),
+        ((guardless(wording=False, protected=True), BASE, True), ("pr_text", "person")),
+        ((guardless(wording=False, fork=True), BASE, True), ("pr_text", "person")),
+        ((guardless(), BASE, False), ("not_admin", "person")),
+    ],
+    ids=["hub", "release-base", "no-admin", "protected", "fork", "only-the-admin"],
+)
+def test_who_can_merge_does_not_follow_from_the_first_open_condition(
+    ops: Ops, answered: dict[str, Any], case: tuple[Any, str, bool], hold: tuple[str, str]
+) -> None:
+    """Red before: with a text to repair the page and the audit named the hub also where the hub never merges."""
+    facts, base, admin = case
+    kept(ops, admin=admin)
+    read(ops, {**READ, "base_ref": base})
+    answered.update(facts=facts, base=base)
+    assert build(ops) == 1
+    assert shown(ops) == hold
+    assert holds_audited(ops) == [hold]
+
+
+@pytest.mark.parametrize(
+    ("guard_file", "config", "merger"),
+    [(False, NO_FILE, "person"), (True, None, "hub")],
+    ids=["off-the-path", "file-unread"],
+)
+def test_a_pair_of_branches_off_the_path_is_left_to_a_person(
+    ops: Ops, guard_file: bool, config: Any, merger: str
+) -> None:
+    """A profile that names the pair off its path decides it; one whose file did not read decides nothing yet."""
+    ready(ops, seen={**READ, "head_ref": "staging", "guard_file": guard_file}, config=config)
+    assert merged(ops) == {"stage": 1}
+    assert shown(ops) == ("stage", merger)
+    assert holds_audited(ops) == [("stage", merger)]
+
+
+@pytest.mark.parametrize("known", [{"fork": True}, {"protected": True}], ids=["fork", "protected"])
+def test_a_fork_or_a_protected_path_is_left_to_a_person_while_the_file_does_not_read(
+    ops: Ops, known: dict[str, bool]
+) -> None:
+    """Red before: the stage alone was judged without the file, so the hub was named for a head of a fork."""
+    ready(ops, guardless(**known), seen={**READ, "guard_file": True}, config=None)
+    assert merged(ops) == {"stage": 1}
+    assert shown(ops) == ("stage", "person")
+    assert holds_audited(ops) == [("stage", "person")]
+
+
+@pytest.mark.parametrize(("admin", "merger"), [(True, "hub"), (False, "person")], ids=["admin", "no-admin"])
+@pytest.mark.parametrize("facts", [{}, {"head_at": "yesterday"}], ids=["empty", "time"])
+def test_a_build_whose_facts_do_not_read_still_names_who_can_merge(
+    ops: Ops, facts: dict[str, Any], admin: bool, merger: str
+) -> None:
+    """Red before: a time of another form is an error of its own kind, and the page of the records failed."""
+    kept(ops, admin=admin)
+    read(ops, READ)
+    built(ops)
+    whole = {**stored(guardless(), config=NO_FILE), **facts} if facts else {}
+    ops.desk.execute("UPDATE hub.pull_record_pull SET merge_facts = %s, merge_failure = 'held:pr_text'", Jsonb(whole))
+    assert shown(ops) == ("pr_text", merger)
+
+
+def test_a_hold_the_job_kept_while_github_answered_is_audited_once(
+    ops: Ops, answered: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: the hold before a rebuild was read before its requests, so the one the job kept meanwhile was
+    audited a second time."""
+    ready(ops, guardless(wording=False))
+    ops.desk.execute("UPDATE hub.pull_record_pull SET updated_at = %s", ops.hub.clock())
+    ops.hub.clock.advance(1)
+    ops.desk.execute("UPDATE hub.pull_record_pull SET merge_built_at = updated_at - interval '1 second'")
+    answered["facts"] = guardless(wording=False)
+    whole = hubfacts.build
+
+    async def meanwhile(*args: Any, **named: Any) -> hubfacts.Built:
+        built(ops, guardless(wording=False))
+        assert merged(ops) == {"pr_text": 1}
+        return await whole(*args, **named)
+
+    monkeypatch.setattr(hubfacts, "build", meanwhile)
+    assert build(ops) == 1
+    assert marks(ops) == [(None, "held:pr_text")]
+    assert holds_audited(ops) == [("pr_text", "hub")]
+
+
+def test_a_judgement_that_fails_keeps_the_build_for_the_job(
+    ops: Ops, answered: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept(ops)
+    read(ops, READ)
+
+    def broken(*_args: Any) -> None:
+        raise RuntimeError("invented")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(outside_merge, "_refusal", broken)
+        assert build(ops) == 1
+    assert builds(ops) == [(HEAD, BASE, None, True)]
+    assert merged(ops) == {"asked": 1}
+
+
+def _ended(ops: Ops) -> None:
+    ops.desk.execute("UPDATE hub.merge_request SET state = 'refused', ended_at = %s", ops.hub.clock())
+
+
+def test_a_head_asked_before_is_left_to_a_person_once_its_request_ended(ops: Ops, answered: dict[str, Any]) -> None:
+    """Red before: after the ask no build was judged again, so a refused merge hid what is open, and after a change of
+    the base the status stayed undecided. The hub still asks for a head once."""
+    ready(ops)
+    assert merged(ops) == {"asked": 1}
+    # while the request lives nothing is held: the executor reads the build and judges it itself
+    ops.hub.clock.advance(1)
+    ops.desk.execute("UPDATE hub.pull_record_pull SET updated_at = %s", ops.hub.clock())
+    ops.hub.clock.advance(1)
+    answered["facts"] = guardless(changes_requested=True)
+    assert build(ops) == 1
+    assert marks(ops) == [(HEAD, None)]
+    _stale(ops)
+    assert build(ops) == 0
+    _ended(ops)
+    assert build(ops) == 1
+    assert marks(ops) == [(HEAD, "held:changes_requested")]
+    # the hub asks for a head once, so a person merges it, whatever is open now
+    assert shown(ops) == ("changes_requested", "person")
+    assert holds_audited(ops) == [("changes_requested", "person")]
+    answered["facts"] = guardless()
+    assert build(ops) == 0
+    _stale(ops)
+    assert build(ops) == 1
+    assert marks(ops) == [(HEAD, "held:asked")]
+    _stale(ops)
+    assert build(ops) == 0  # held for good
+    # retargeted: the build of the new base passes as well, and the head was asked before
+    other = "develop-next"
+    answered["base"] = other
+    read(ops, {**READ, "base_ref": other})
+    ops.hub.clock.advance(1)
+    ops.desk.execute("UPDATE hub.pull_record_pull SET updated_at = %s", ops.hub.clock())
+    ops.hub.clock.advance(1)
+    assert build(ops) == 1
+    assert marks(ops) == [(HEAD, "held:asked")]
+    assert merged(ops) == {}
+    assert len(asked(ops)) == 1
 
 
 @pytest.mark.parametrize("origin", ["api", "auto_merge", "merge_order", "coordinator"])

@@ -114,7 +114,7 @@ While the hub switch `mac_booking` is on and the runner announced `mac.booking`,
 - `workvm_sync` mirrors into and out of `/workspace` on the Mac with the rules of 13-work-vm.md §3.
 - **Screen for the owner** (ADR-106, ADR-325 §4): `vnc.open {kind: "mac", id: <session>}` (`agent-platform vnc --mac
   <session>`, the session's device) – the Mac that session works on (`Macs.mac_of`), only while `assigned` and only
-  when the requester is the task's owner (else `no_screen`; an agent's request `forbidden` as for every `vnc.open`).
+  when the requester is the task's owner or the owner's agent (else `no_screen`; ADR-106 §3b).
   `agent_runner.mac.screen.mac_offer`: `MacScreen` starts Screen Sharing with the one-time password
   (`agent-mac screen-start`), joins `127.0.0.1:5900` of the box over SSH (`nc`), stops it at the end; the connection
   ends (`ended`) when the Mac is released.
@@ -286,7 +286,7 @@ Runtime of a dedicated Mac
 ## 9. Capacity, device overview, billing
 - The heartbeat's `capacity` gains `macs_total` (boxes not retired), `macs_free`, `macs_assigned`, `macs_erasing`
   (erasing or in `setup`) when the device has a stock (`<area>/capacity.py:REPORT`).
-  A box holds no RAM or VM slot of
+  A box holds no RAM of
   the controller (`USAGE` empty).
   The hub keeps them with the device's capacity; the device overview shows them.
 - Billing (ADR-062, 12-billing.md §4): every assigned Mac is metered to the second as `vm_kind` `mac`, price-list size

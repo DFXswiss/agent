@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -194,6 +195,44 @@ def test_a_take_that_waited_for_a_failing_one_keeps_its_backoff(rig: Rig) -> Non
         del ck.guest.fail["export_context"]
         assert await worker.flush_vm((await ck.pk.vm()).id) == ["taken"]
         assert exported(ck) == 2
+
+    run(rig, body)
+
+
+def test_a_failure_recorded_while_the_hub_asks_keeps_its_backoff(rig: Rig) -> None:
+    """Review 2 of #3138: the take that failed writes its next try while a request of the hub for a new checkpoint is
+    under way. The request waits for that row and keeps the backoff, instead of ending it with its own `mark_due`."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        ck.guest.archives[sid] = archive()
+        session = await ck.pk.session(sid)
+        await accept(env, sid)
+        await observe(ck, sid, state="idle", at=TS)
+        next_at = ck.contexts.now() + timedelta(minutes=5)
+        async with env.pool.connection() as failing, env.pool.connection() as watching:
+            await store.postpone(failing, sid, next_at=next_at)
+            asked = asyncio.create_task(leaving.holds(env.context, session, fresh=True))
+            async with asyncio.timeout(10):
+                while True:
+                    cur = await watching.execute(
+                        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+                        " AND wait_event_type = 'Lock'"
+                    )
+                    row = await cur.fetchone()
+                    await watching.commit()  # the statistics are read once per transaction
+                    if row is not None and row[0]:
+                        break
+                    await asyncio.sleep(0.01)
+            await failing.commit()
+            assert await asked == "checkpoint_due"
+        assert exported(ck) == 0
+        async with env.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT attempts, next_at FROM runner.context_session WHERE session_id = %s", (sid,)
+            )
+            assert await cur.fetchone() == (1, next_at)
 
     run(rig, body)
 

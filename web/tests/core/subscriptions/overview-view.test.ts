@@ -1,30 +1,22 @@
-// U-WEB-subscriptions (KOR-68, calm pages ADR-796): how the landing page of "My subscriptions" presents the hub's
-// figures – the hub's order "least free first", the one word a row says about its use, the login a row offers and the
-// figures the page opens with. Every share and count is the hub's, also who asks the owner to act (`owner_requests`).
+// U-WEB-subscriptions (KOR-68, calm pages ADR-796): how "My subscriptions" presents the hub's figures – the hub's order
+// "least free first", the one word a row says about its use, the login a row offers, the figures the overview opens
+// with, where its former addresses of the list lead and the orders of the list. Every share and count is the hub's, also
+// who asks the owner to act (`owner_requests`).
 import { describe, expect, it } from 'vitest';
 import {
+  inOrder,
   leastFreeFirst,
-  overviewCounts,
+  LIST_ORDERS,
+  movedToList,
   rowAction,
   rowState,
   waiting,
+  WAITING_ORDERS,
+  workspaceOf,
 } from '../../../src/core/subscriptions/overview-view';
 import type { Status, SubscriptionRow } from '../../../src/core/subscriptions/subscriptions';
 import { entries, parseSummary } from '../../../src/core/subscriptions/summary';
-import {
-  account,
-  asked,
-  entry,
-  factor,
-  figure,
-  headline,
-  iso,
-  part,
-  ranked,
-  section,
-  unchecked,
-  variant,
-} from './answer';
+import { account, asked, factor, figure, headline, iso, part, ranked, section, unchecked, variant } from './answer';
 
 const NOW = Date.UTC(2026, 11, 8, 12);
 
@@ -39,7 +31,6 @@ const row = (key: string, status: Status = 'measured', extra: Partial<Subscripti
   status,
   code: null,
   use: { pool: true, orgs: [] },
-  state: null,
   reading: null,
   changedAt: null,
   need: null,
@@ -60,8 +51,8 @@ function page() {
     row('windows'),
     row('new', 'logged_in'),
     row('checked', 'check_needed', { need: { ...NEED, blocker: 'human_check' }, primary: true }),
-    // the browser's row of a record carries no state (`recordRow` sets `state` null for every record); the hub's
-    // blocked state of the list (`further_state`: not usable, no binding, no release) is the account's `exhausted`
+    // the browser's row of a record carries no state; the hub's blocked state of the list (`further_state`: not
+    // usable, no binding, no release) is the account's `exhausted`
     row('refused', 'login_needed', { need: { ...NEED, cause: 'provider_refused' } }),
     row('renewed', 'renewing', { need: { ...NEED, cause: 'token_expiring', blocker: null } }),
   ];
@@ -102,15 +93,11 @@ function page() {
     usable('renewed', 50),
     // counted by the hub, not listed by the browser yet
     account('unlisted', { category: 'view' }),
-    // after every record (the hub's rows: records, then token files): a token file no device has read, not readable,
-    // as the hub sends it (`file_row`): no reading, no figure, its part "unmeasured"; its row is the browser's
-    // (`operatorRow`): it asks for a login by its status, without a need
-    account('operator:file', { source: 'operator', state: 'usable', entry: entry('file', { readable: false }) }),
   ];
-  // the sections as the hub's `totals` gives them for these rows: "DFX Workspace" with the parts of its eleven rows -
-  // a figure of usable (60), unusable (0), checked (30) and renewed (50), so the headline 35 % of 4; ten counted (all
-  // but the one it does not verify), four usable (usable, checked, renewed and the token file); no release -, and
-  // "View only" with the 90 % of view and the unlisted one not read
+  // the sections as the hub's `totals` gives them for these rows: "DFX Workspace" with the parts of its ten rows -
+  // a figure of usable (60), unusable (0), checked (30) and renewed (50), so the headline 35 % of 4; nine counted (all
+  // but the one it does not verify), three usable (usable, checked and renewed); no release -, and "View only" with
+  // the 90 % of view and the unlisted one not read
   const parts = (keys: readonly string[]) =>
     keys.map((key) => {
       const found = subs.find((sub) => sub.key === key)!;
@@ -122,20 +109,20 @@ function page() {
   const own = subs.filter((found) => found.category !== 'view').map((found) => String(found.key));
   const workspace = section('workspace', parts(own), {
     headline: headline(35, 4, NOW - 600_000),
-    counted: 10,
-    usable: 4,
+    counted: 9,
+    usable: 3,
     unverifiable: 1,
   });
   const view = section('view', parts(['view', 'unlisted']), { headline: headline(90, 1, NOW - 600_000), view_only: 2 });
   // the hub's orders: "least free" by the figure ascending, one without a figure last; "usable again" the usable
   // ones first, then the ones not usable without a known time, then the ones without a figure (`orders`)
-  const unfigured = ['broken', 'asking', 'renewing', 'windows', 'new', 'unlisted', 'operator:file'];
-  // the hub's `owner_requests` in the order of its rows (own records, token files): every own record it verifies
-  // whose need names a blocker - also the one the browser has not listed yet - and the token file that cannot be read
+  const unfigured = ['broken', 'asking', 'renewing', 'windows', 'new', 'unlisted'];
+  // the hub's `owner_requests` in the order of its rows: every own record it verifies whose need names a blocker -
+  // also the one the browser has not listed yet
   const summary = parseSummary(
     asked(
       NOW,
-      ['asking', 'checked', 'refused', 'unlisted', 'operator:file'],
+      ['asking', 'checked', 'refused', 'unlisted'],
       variant(NOW, subs, {
         sections: [workspace, view],
         orders: {
@@ -145,7 +132,12 @@ function page() {
       }),
     ),
   );
-  return { found: entries(rows, summary.general!), variant: summary.general!, asking: summary.asking };
+  return {
+    found: entries(rows, summary.general!),
+    variant: summary.general!,
+    asking: summary.asking,
+    requests: summary.requests,
+  };
 }
 
 describe('the rows of the overview', () => {
@@ -161,7 +153,6 @@ describe('the rows of the overview', () => {
       'view',
       'asking',
       'broken',
-      'operator:file',
       'new',
       'renewing',
       'windows',
@@ -192,9 +183,10 @@ describe('the rows of the overview', () => {
     expect(state('renewed')).toBe('usable');
     expect(state('windows')).toBe('no-data');
     expect(state('new')).toBe('not-measured');
-    // a token file no device has read asks for a login by its status (no need, no figure): before the branch of
-    // `asksOwner` it said "not measured yet"
-    expect(state('operator:file')).toBe('needs');
+    // the status alone asks for a login (no need, no figure): before the branch of `asksOwner` it said "not measured
+    // yet"
+    const unread = { ...found.get('new')!, row: row('new', 'login_needed') };
+    expect(rowState(unread)).toBe('needs');
   });
 
   it('offer the login a subscription asks for: of a record only, a check where the provider asks for one', () => {
@@ -206,8 +198,7 @@ describe('the rows of the overview', () => {
     expect(rowAction(row('a', 'login_needed', { primary: true }))).toBe('login');
     expect(rowAction(row('a', 'renewing'))).toBeNull();
     expect(rowAction(row('a', 'measured'))).toBeNull();
-    // a token file is replaced by the operator on the device; another owner's subscription offers no change
-    expect(rowAction(row('a', 'login_needed', { source: 'operator' }))).toBeNull();
+    // another owner's subscription offers no change
     expect(rowAction(row('a', 'not_logged_in', { source: 'shared' }))).toBeNull();
   });
 });
@@ -217,12 +208,7 @@ describe('the subscriptions waiting for their owner', () => {
     const { found, variant: general, asking } = page();
     // the hub's keys the page lists (the record the browser has not listed yet is left out, as `entries` leaves it
     // out), in the order of the page; the browser adds none of its own
-    expect(waiting(found, general, asking).map((entry) => entry.row.key)).toEqual([
-      'refused',
-      'checked',
-      'asking',
-      'operator:file',
-    ]);
+    expect(waiting(found, general, asking).map((entry) => entry.row.key)).toEqual(['refused', 'checked', 'asking']);
     // the summary is read apart from the list: a need that arrived or ended between both reads is the hub's word
     // all the same
     expect(waiting(found, general, ['usable']).map((entry) => entry.row.key)).toEqual(['usable']);
@@ -231,41 +217,137 @@ describe('the subscriptions waiting for their owner', () => {
 
   it('are the rows whose status asks when an older hub names none', () => {
     const { found, variant: general } = page();
-    expect(waiting(found, general, null).map((entry) => entry.row.key)).toEqual([
-      'refused',
-      'checked',
-      'asking',
-      'operator:file',
-    ]);
+    expect(waiting(found, general, null).map((entry) => entry.row.key)).toEqual(['refused', 'checked', 'asking']);
   });
 });
 
 describe('the figures of the overview', () => {
-  it("are the hub's totals of DFX Workspace, the listed subscriptions and who asks the owner to act", () => {
-    const { found, variant: general, asking } = page();
-    const counts = overviewCounts(found, general, asking);
-    expect(counts.all).toBe(12);
-    expect(counts.workspace).toMatchObject({ counted: 10, usable: 4, headline: { freePercent: 35 } });
-    // one only to look at is listed; the one the browser has not listed yet is not counted
-    expect(counts.view).toBe(1);
-    // "Action needed" is the number of the waiting list's entries, whatever the hub names
-    expect(counts.asking).toBe(4);
-    for (const keys of [asking, ['usable'], [], null]) {
-      expect(overviewCounts(found, general, keys).asking).toBe(waiting(found, general, keys).length);
-    }
-    expect(overviewCounts(found, general, ['usable']).asking).toBe(1);
+  it("are the hub's counts, also of one the browser has not listed", () => {
+    const { found, variant: general, requests } = page();
+    expect(workspaceOf(general)).toMatchObject({
+      total: 10,
+      counted: 9,
+      usable: 3,
+      asking: 3,
+      headline: { freePercent: 35, accounts: 4 },
+      leftOut: { unverifiable: 1, unmeasured: 4, unreadable: 0, 'no-figure': 1 },
+    });
+    expect(general.total).toBe(12);
+    expect(found.size).toBe(11);
+    expect(requests).toBe(4);
   });
 
-  it('has neither a total nor a count without the sections', () => {
+  it('have no "DFX Workspace" without its section', () => {
     // robustness only, no answer the hub sends (`sections` gives a section for every category of the rows): the page
     // must stand without one all the same
     const summary = parseSummary(unchecked(NOW, variant(NOW, [account('a')], { sections: [] })));
-    const found = entries([row('a')], summary.general!);
-    expect(overviewCounts(found, summary.general!, summary.asking)).toEqual({
-      all: 1,
-      workspace: null,
-      view: 0,
-      asking: 0,
-    });
+    expect(workspaceOf(summary.general!)).toBeNull();
+  });
+});
+
+describe('an address of before that names something of the list', () => {
+  const to = (query: string) => movedToList(new URLSearchParams(query));
+
+  it('leads to the list with every parameter the list reads', () => {
+    expect(to('login=a%20b')).toBe('/subscriptions/all?login=a+b');
+    expect(to('waiting=1')).toBe('/subscriptions/all?waiting=1');
+    expect(to('sort=least-free')).toBe('/subscriptions/all?sort=least-free');
+    expect(to('waiting=1&fable=1')).toBe('/subscriptions/all?waiting=1&fable=1');
+    // what only opened a part of the former page is dropped
+    expect(to('list=1')).toBe('/subscriptions/all');
+    expect(to('list=1&charts=1&login=x')).toBe('/subscriptions/all?login=x');
+  });
+
+  it('stays on the overview when it names nothing of the list', () => {
+    expect(to('')).toBeNull();
+    expect(to('charts=1')).toBeNull();
+    expect(to('fable=1')).toBeNull();
+    expect(to('charts=1&fable=1')).toBeNull();
+  });
+});
+
+describe('the orders of the list', () => {
+  const ORG_A = '0193002d-0000-7000-8000-00000000000a';
+  const ORG_B = '0193002d-0000-7000-8000-00000000000b';
+  const reset = (hours: number) => NOW + hours * 3600_000;
+
+  /** Three own subscriptions, one without a figure, two of organizations and one of the pool. */
+  function list() {
+    const shared = (key: string, org: string | null) =>
+      row(key, 'measured', { source: 'shared', use: { pool: org === null, orgs: org === null ? [] : [org] } });
+    const rows = [
+      row('c-own'),
+      row('a-own'),
+      row('b-own'),
+      row('none', 'logged_in'),
+      shared('a-pool', null),
+      shared('z-org', ORG_A),
+      shared('b-org', ORG_B),
+    ];
+    const read = (key: string, free: number, at: number) =>
+      account(key, {
+        measured_at: iso(NOW - 600_000),
+        state: 'usable',
+        figure: figure(free, true, at),
+        factors: [factor('five_hour', 100 - free, at, free)],
+        ...(key.endsWith('own') ? {} : { source: 'shared' }),
+      });
+    const subs = [
+      read('c-own', 10, reset(3)),
+      read('a-own', 50, reset(2)),
+      read('b-own', 90, reset(1)),
+      account('none'),
+      read('a-pool', 1, reset(0.1)),
+      read('z-org', 2, reset(0.2)),
+      read('b-org', 3, reset(0.3)),
+    ];
+    const summary = parseSummary(
+      unchecked(
+        NOW,
+        variant(NOW, subs, {
+          orders: {
+            least_free: ranked(['a-pool', 'z-org', 'b-org', 'c-own', 'a-own', 'b-own', 'none']),
+            usable_again: ranked([['a-pool', 'z-org', 'b-org', 'a-own', 'b-own', 'c-own'], 'none']),
+          },
+        }),
+      ),
+    );
+    return { found: entries(rows, summary.general!), orders: summary.general!.orders };
+  }
+
+  it('put the own ones first in every order, then those of the organizations, the pool last (ADR-703)', () => {
+    const { found, orders } = list();
+    const word = (key: string) => ({ 'a-own': 'z', 'b-own': 'm', 'c-own': 'a' })[key] ?? 'n';
+    const keys = (order: (typeof LIST_ORDERS)[number]) =>
+      inOrder([...found.values()], order, orders, (entry) => word(entry.row.key), 'en').map((entry) => entry.row.key);
+    const others = ['z-org', 'b-org', 'a-pool'];
+    expect(keys('name')).toEqual(['a-own', 'b-own', 'c-own', 'none', ...others]);
+    // the hub's rank, one without a figure last also the other way round
+    expect(keys('least-free')).toEqual(['c-own', 'a-own', 'b-own', 'none', ...others]);
+    expect(keys('most-free')).toEqual(['b-own', 'a-own', 'c-own', 'none', ...others]);
+    expect(keys('usable-again')).toEqual(['a-own', 'b-own', 'c-own', 'none', ...others]);
+    expect(keys('reset')).toEqual(['b-own', 'a-own', 'c-own', 'none', ...others]);
+    expect(keys('state')).toEqual(['c-own', 'b-own', 'none', 'a-own', ...others]);
+    // the other way round among the own ones and within each owner; one without a time stays last
+    expect(keys('name-desc')).toEqual(['none', 'c-own', 'b-own', 'a-own', ...others]);
+    expect(keys('reset-desc')).toEqual(['c-own', 'a-own', 'b-own', 'none', ...others]);
+    expect(keys('state-desc')).toEqual(['a-own', 'none', 'b-own', 'c-own', ...others]);
+  });
+
+  it('put one the hub ranks nowhere last by its rank, and behind every ranked one the other way round', () => {
+    const { found, orders } = list();
+    const unranked = { ...orders, leastFree: new Map([...orders.leastFree].filter(([key]) => key !== 'a-own')) };
+    const own = (order: (typeof LIST_ORDERS)[number]) =>
+      inOrder([...found.values()], order, unranked, () => '', 'en')
+        .map((entry) => entry.row.key)
+        .slice(0, 4);
+    expect(own('least-free')).toEqual(['c-own', 'b-own', 'none', 'a-own']);
+    expect(own('most-free')).toEqual(['b-own', 'c-own', 'a-own', 'none']);
+  });
+
+  it('offer the same choices for the waiting ones, "least free" first', () => {
+    expect(new Set(WAITING_ORDERS)).toEqual(new Set(LIST_ORDERS));
+    expect(LIST_ORDERS[0]).toBe('name');
+    expect(WAITING_ORDERS[0]).toBe('least-free');
   });
 });

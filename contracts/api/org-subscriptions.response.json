@@ -2,16 +2,29 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-subscriptions.response.json",
   "title": "GET /v1/orgs/{org}/subscriptions response",
-  "description": "The organization's subscriptions (ADR-1892), each as a row of the owner's list (objects.json subscription_row), for every active admin of the organization; program_records (ADR-1882 as amended on 2026-12-21): the organization's subscriptions of the second agent program, its openai_subscription records sealed under the organization's credential key - the primary one first, then the further ones (ADR-1882, amendment of 2026-12-24), newest change first -, which an admin's client opens and seals again with every rotation of the key (absent in the answer of a hub before it); rotation_due: a holder of the current epoch of the organization's credential key is no reader any more, so an admin's client rotates it (POST /v1/orgs/{org}/credentials/rotate).",
+  "description": "The organization's subscriptions (ADR-1892), each as a row of the owner's list (objects.json subscription_row), for every active admin of the organization; program_records (ADR-1882 as amended on 2026-12-21): the organization's subscriptions of the second agent program, its openai_subscription records sealed under the organization's credential key - the primary one first, then the further ones (ADR-1882, amendment of 2026-12-24), newest change first -, which an admin's client opens and seals again with every rotation of the key (absent in the answer of a hub before it); rotation_due: a holder of the current epoch of the organization's credential key is no reader any more, so an admin's client rotates it (POST /v1/orgs/{org}/credentials/rotate). With list=one (PR-3381) subscriptions holds those of both providers in the one shape objects.json one_subscription, kas the KAS login, and there is no program_records.",
   "type": "object",
   "properties": {
     "subscriptions": {
-      "type": "array",
-      "items": {
-        "$ref": "objects.json#/$defs/subscription_row"
-      },
-      "minItems": 0,
-      "maxItems": 200
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "$ref": "objects.json#/$defs/subscription_row"
+          },
+          "minItems": 0,
+          "maxItems": 200
+        },
+        {
+          "type": "array",
+          "description": "only with the query list=one (PR-3381): every subscription of the owner, of both providers, newest change first, at most 200 further ones of each and one primary record",
+          "items": {
+            "$ref": "objects.json#/$defs/one_subscription"
+          },
+          "minItems": 0,
+          "maxItems": 401
+        }
+      ]
     },
     "program_records": {
       "type": "array",
@@ -31,6 +44,10 @@
           },
           "id": {
             "$ref": "../common.json#/$defs/uuid"
+          },
+          "provider": {
+            "$ref": "objects.json#/$defs/provider_family",
+            "description": "ADR-1882 (amendment of 2026-12-27): the provider family of the record's agent program: `claude` for a claude_subscription, `openai` for an openai_subscription; absent from an older hub, and for the kas item, which is no subscription"
           },
           "owner_id": {
             "$ref": "../common.json#/$defs/uuid"
@@ -92,8 +109,35 @@
       "minItems": 0,
       "maxItems": 202
     },
+    "kas": {
+      "description": "only with list=one, and always then: the organization's KAS login (ADR-418 as amended on 2026-12-23), which is no subscription, sealed as stored, so an admin's client seals it again with every rotation of the organization's key; null without one and for an admin's agent paired to a platform session, which never gets it",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "kas"
+              ]
+            },
+            "record": {
+              "$ref": "../common.json#/$defs/credential_record"
+            }
+          },
+          "required": [
+            "kind",
+            "record"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "records": {
-      "description": "only with the query records=sealed (ADR-1892 amendment of 2026-12-23): every claude_subscription record of the organization sealed under its credential key, by ID, in one answer, so an admin's client opens them all with one request - to name the subscriptions that wait for a login and to seal their addresses for the members (addresses) - instead of one request per record",
+      "description": "only with the query records=sealed (ADR-1892 amendment of 2026-12-23): every claude_subscription record of the organization, with list=one every subscription record of both kinds, sealed under its credential key, by ID, in one answer, so an admin's client opens them all with one request - to name the subscriptions that wait for a login and to seal their addresses for the members (addresses) - instead of one request per record",
       "type": "array",
       "items": {
         "type": "object",
@@ -112,7 +156,7 @@
         "additionalProperties": false
       },
       "minItems": 0,
-      "maxItems": 200
+      "maxItems": 401
     },
     "addresses": {
       "description": "only with the query records=sealed (ADR-1892 section 6c as amended on 2026-12-23): every subscription record of the organization, at most 200 of the first program and 201 of the second (ADR-1882, amendment of 2026-12-24), with its address sealed for the members and whether one is due (missing, cleared by a login with a new account, or under an older epoch), which an admin's client writes with PUT /v1/subscriptions/{id}/addresses",
@@ -173,18 +217,46 @@
         "subscriptions"
       ],
       "additionalProperties": false
+    },
+    "subscriptions_total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only with `limit`: every row of `subscriptions`, exact"
+    },
+    "program_records_total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only with `limit`: every row of `program_records`, exact"
+    },
+    "part": {
+      "type": "string",
+      "enum": [
+        "subscriptions",
+        "program_records"
+      ],
+      "description": "the list this page is of; only in an answer to `part`"
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before",
+      "description": "the `before` of the next page, null at the end; only in an answer to a page"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only in an answer to `part`: every row of the list, exact, the same on every page"
     }
   },
-  "required": [
-    "subscriptions",
-    "rotation_due"
-  ],
   "anyOf": [
     {
-      "description": "with owner_requests: unchecked may stand beside it",
+      "description": "with list=one: the one shape, never program_records",
       "properties": {
-        "subscriptions": {},
-        "program_records": {},
+        "subscriptions": {
+          "type": "array",
+          "items": {
+            "$ref": "objects.json#/$defs/one_subscription"
+          }
+        },
+        "kas": {},
         "records": {},
         "addresses": {},
         "rotation_due": {},
@@ -192,6 +264,35 @@
         "unchecked": {}
       },
       "required": [
+        "subscriptions",
+        "kas",
+        "rotation_due",
+        "owner_requests",
+        "unchecked"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "description": "with owner_requests: unchecked may stand beside it",
+      "properties": {
+        "subscriptions": {
+          "type": "array",
+          "items": {
+            "$ref": "objects.json#/$defs/subscription_row"
+          }
+        },
+        "program_records": {},
+        "records": {},
+        "addresses": {},
+        "rotation_due": {},
+        "owner_requests": {},
+        "unchecked": {},
+        "subscriptions_total": {},
+        "program_records_total": {}
+      },
+      "required": [
+        "subscriptions",
+        "rotation_due",
         "owner_requests"
       ],
       "additionalProperties": false
@@ -199,13 +300,73 @@
     {
       "description": "an older hub without owner_requests names no unchecked either",
       "properties": {
-        "subscriptions": {},
+        "subscriptions": {
+          "type": "array",
+          "items": {
+            "$ref": "objects.json#/$defs/subscription_row"
+          }
+        },
         "program_records": {},
         "records": {},
         "addresses": {},
         "rotation_due": {},
-        "owner_requests": {}
+        "owner_requests": {},
+        "subscriptions_total": {},
+        "program_records_total": {}
       },
+      "additionalProperties": false,
+      "required": [
+        "subscriptions",
+        "rotation_due"
+      ]
+    },
+    {
+      "type": "object",
+      "description": "one page of the part subscriptions, without the other lists and figures; with records=sealed the sealed records of the first program and the addresses of its rows",
+      "properties": {
+        "subscriptions": {
+          "type": "array",
+          "items": {
+            "$ref": "objects.json#/$defs/subscription_row"
+          }
+        },
+        "part": {
+          "type": "string",
+          "const": "subscriptions"
+        },
+        "next_before": {},
+        "total": {},
+        "records": {},
+        "addresses": {}
+      },
+      "required": [
+        "part",
+        "subscriptions",
+        "next_before",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of the part program_records, without the other lists and figures; with records=sealed the sealed records of the first program and the addresses of its rows",
+      "properties": {
+        "program_records": {},
+        "part": {
+          "type": "string",
+          "const": "program_records"
+        },
+        "next_before": {},
+        "total": {},
+        "records": {},
+        "addresses": {}
+      },
+      "required": [
+        "part",
+        "program_records",
+        "next_before",
+        "total"
+      ],
       "additionalProperties": false
     }
   ],

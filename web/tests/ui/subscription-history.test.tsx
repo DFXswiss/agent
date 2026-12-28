@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { formatTime } from '../../src/core/encoding/time';
 import { setPhase } from '../../src/core/store/slices/session';
-import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { KIND } from '../../src/core/credentials/subscriptions';
 import { historyRange, historyWindow, leadRange } from '../../src/core/subscriptions/summary';
 import { I18nProvider } from '../../src/ui/i18n';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
@@ -201,20 +201,19 @@ afterEach(() => {
 });
 
 describe('the course of "net free"', () => {
-  it('stands open above the list with a line per category and provider, the values of the hub, and "Fable"', async () => {
+  it('stands open below the figures with a line per category and provider, the values of the hub, and "Fable"', async () => {
     const t = await world();
     page(t);
     const section_ = await screen.findByTestId('subscriptions.history');
     expect(await within(section_).findByTestId('uplot')).toHaveTextContent(
       'Net free over time: DFX Workspace · Claude',
     );
-    // below the figures, above the closed list of the page, in the open section of the charts
+    // below the figures and the link to the list, in the open section of the charts; the list itself is on its page
     const figures = screen.getByTestId('subscriptions.overview.figures');
     expect(figures.compareDocumentPosition(section_) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    const card = screen.getByTestId('subscriptions.list.card');
-    expect(section_.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // the card table "Subscriptions" below, open as the prototype's
-    expect(card).toBeVisible();
+    const all = screen.getByTestId('subscriptions.all.link');
+    expect(all.compareDocumentPosition(section_) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByTestId('subscriptions.account')).toBeNull();
     expect(screen.getByTestId('subscriptions.charts')).toContainElement(section_);
     expect(screen.getByTestId('subscriptions.history.range.label')).toHaveTextContent('Time range');
     // the summary is read with the window of 24 hours and its lead step at the app's clock, and a preview of 24 hours
@@ -577,6 +576,8 @@ describe('the course of "net free"', () => {
         .map((button) => button.textContent),
     ).toEqual(['1 h', '5 h', '24 h', '7 days', '30 days', '90 days']);
     expect(section_).toHaveAttribute('data-range', '24h');
+    // one read of the page is the variant shown and, behind it, the other one (SUB-VARIANT)
+    await waitFor(() => expect(t.client.of(SUMMARY)).toHaveLength(2));
     let release: () => void = () => undefined;
     const held = new Promise<void>((done) => (release = done));
     const served = t.client.routes.get(SUMMARY)!;
@@ -585,7 +586,8 @@ describe('the course of "net free"', () => {
       return served(body, target);
     });
     fireEvent.click(screen.getByTestId('subscriptions.history.range.1h'));
-    await waitFor(() => expect(t.client.of(SUMMARY)).toHaveLength(2));
+    // the new range is read once: its other variant waits for the answer of the shown one, held here
+    await waitFor(() => expect(t.client.of(SUMMARY)).toHaveLength(3));
     const hour = historyWindow(leadRange(historyRange('1h')), T0);
     expect(lastQuery(t).get('since')).toBe(formatTime(hour.from));
     expect(lastQuery(t).get('step')).toBe('300');

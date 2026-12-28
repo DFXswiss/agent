@@ -7,15 +7,16 @@ ADR-1137 with `AGENT_HUB_GITHUB_APP_*`; its own client and its own event loop in
 reader keeps one) outside any transaction, then decides every next row in one transaction (`store.decide`) and tells
 each executor and device whose orders changed to read its desired state (`reconcile`). Without a client every read
 gives `not_configured`; a read GitHub refused or that did not reach it gives GitHub's code, message and HTTP
-status (`agent_hub.pulls.github_app.GitHubAppError`) with the App account's quota (`RateGuard`), a branch that does
-not exist `not_found` - each recorded for the rule and shown, never a silent wait (ADR-1316 section 4). Nothing is
-read while no rule is in force.
+status (`agent_hub.pulls.github_app.GitHubAppError`) with the tightest live window of the
+installation's quotas (`RateGuard.tightest`), a branch that does not exist `not_found` - each recorded for the rule and
+shown, never a silent wait (ADR-1316 section 4). Nothing is read while no rule is in force.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Iterable, Mapping
 from typing import Any
 from urllib.parse import quote
@@ -26,8 +27,8 @@ from agent_hub.centralbuilds import store
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app.binding import HEAD_READ_BOUND, head_read_of
 from agent_hub.jobs import Job
-from agent_hub.pulls import overview
-from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
+from agent_hub.pulls import etag_figures, overview
+from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, named
 from agent_hub.pulls.reader import app_of as reader_app_of
 from agent_hub.scheduler import settings
 from agent_hub.stream.publish import hint
@@ -69,25 +70,25 @@ class Heads:
         if self.app is None:
             return store.Read(None, NOT_CONFIGURED)
         path = f"/repos/{rule.field('repo')}/branches/{quote(str(rule.field('branch')), safe='')}"
-        app = self.app
+        repo, guard = str(rule.field("repo")), self.app.guard
         try:
-            found = self._reader(str(rule.field("repo")), org)
+            found = self._reader(repo, org)
             if found is None:
                 # the rule's own organization (its task's) must hold this installation and list the repository: a
                 # rule of another organization reads exactly what a repository outside the scope reads (ADR-1778)
                 raise GitHubAppError(github_access.NOT_FOUND, 404)
-            app = found
-            answer = await app.rest(path)
+            guard = found.guard_on(repo)  # the quota of the installation that reads it, never another one's
+            answer = await found.rest(path)
         except GitHubAppError as error:
-            guard = app.guard
+            reading = guard.tightest(time.time())
             return store.Read(
                 None,
                 error.code,
                 error.message,
                 status=error.status,
-                remaining=guard.remaining,
-                limit=guard.limit,
-                reset=error.reset_at if error.reset_at is not None else guard.reset_at,
+                remaining=reading.remaining,
+                limit=reading.limit,
+                reset=error.reset_at if error.reset_at is not None else reading.reset_at,
             )
         sha = answer.data.get("commit", {}).get("sha") if isinstance(answer.data, dict) else None
         if not isinstance(sha, str) or len(sha) != 40:
@@ -116,12 +117,12 @@ def heads_of(context: Any) -> Heads:
     again (ADR-1759 section 7)."""
     found = _state["heads"]
     if found is None:
-        found = Heads(reader_app_of(context.config), github_access.scope_of(context))
+        found = Heads(named(reader_app_of(context.config), etag_figures.BUILDS), github_access.scope_of(context))
         _state["heads"] = found
     elif found.app is None and getattr(context.config, "dfx_app", None) is not None:
-        found.app = reader_app_of(context.config)
+        found.app = named(reader_app_of(context.config), etag_figures.BUILDS)
     # the head read installation (ADR-1778 section 9): from memory, None while its switch is off
-    found.head_app = github_access.head_reader_for(context.config, found.head_app)
+    found.head_app = named(github_access.head_reader_for(context.config, found.head_app), etag_figures.HEADS)
     return found
 
 

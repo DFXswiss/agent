@@ -18,19 +18,25 @@ Measured, `TRIES` calls each, at the hub (`HubTime`), every figure asserted belo
 - `admission, placed on the scene's other device`: the same where only the scene's other device may take it (the one
   device of the estate whose requests the harness can sign), so the following paths are its own;
 - the paths that take no placement lock, each without a held lock and again under `, audit lock held` while another
-  connection holds the global audit lock (`agent_hub.scheduler.occupancy.lock`) for the whole sequence: `report
+  connection holds the audit lock and the placement lock (`agent_hub.scheduler.occupancy.lock`) all along: `report
   accepted`, `poll of a placed ticket`, `report started`, `report alive`, `report alive, repeat in its window`, `poll of
-  a closed ticket` (the source's polls without the placement lock), `cancel` (the source's end of a running VM),
-  `cancel, repeat in its window` (the same cancel again, which answers the ended state) and `close` (the source's close
-  of a ticket that waits behind the placement's grant);
+  a closed ticket` (the source's polls without the placement lock), `poll of a closed ticket, session suspended` (the
+  same while the session that requested the VM is suspended), `cancel` (the source's end of a running VM), `cancel,
+  repeat in its window` (the same cancel again, which answers the ended state) and `close` (the source's close of a
+  ticket that waits behind the placement's grant);
 - `orders` (`store.orders`, the section `work_placements` of `GET /v1/device/state`), the statement alone over every
   live placement of the target; the whole device state is printed beside it (violation V1 of the hub call inventory);
 - `calls stream end opened (admitted)` (`ADMITTED`): the check the device socket runs when the source's end of a running
   placement's calls stream opens (`agent_hub.workplace.stream.admitted`, one statement over the primary key), called
   directly after `report started` of each unlocked sequence.
+- `poll of an unoffered size, once placed` (`UNOFFERED`, a test of its own with the switch off again): an open ticket of
+  `UNOFFERED_CPUS` cores, which the caller's class does not offer and whose placement ended, judged under the placement
+  lock and again under `, placement lock held` (`agent_hub.capacity.later`); `starts._unoffered_placed` settles both.
+  The statement that finds the placement among the ended ones (`starts.PLACED_SQL`) is timed by itself in each request.
 
-The admission that places a work VM takes the placement lock and waits for it while another writer holds it: it is
-measured only without a held lock, and the wait stays open in V23 of the hub call inventory.
+The admission that places a work VM takes the placement lock and is left to the hub's worker while another placement
+holds it (`agent_hub.capacity.later`, measured in `test_work_start_lock_wait_timing.py`): here it is measured without a
+held lock.
 
 The write log (`agent_hub.http.readlog`, a window of 300 s per key) writes one row for the first request of a key and
 counts the repeats in its window. The test keeps the windows open for its whole run, except under the held lock: there,
@@ -48,18 +54,23 @@ from __future__ import annotations
 import functools
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
 import pytest
 
 from agent_hub.audit import readwait
-from agent_hub.features import WORK_VM_ONE_CORE_ALL, Switches
+from agent_hub.capacity import starts
+from agent_hub.features import WORK_VM_ANYWHERE, WORK_VM_ONE_CORE_ALL, Switches
+from agent_hub.http import timing
 from agent_hub.runplace.stream import CALLS
 from agent_hub.scheduler import occupancy
+from agent_hub.vm_size import memory_mib
 from agent_hub.workplace import store
 from agent_hub.workplace import stream as workstream
 from tests.platform import feature_switches
+from tests.platform.hub.capacity.test_work_start import waits
 from tests.platform.hub.capacity.test_work_start_timing import BOUND, PATH, TRIES, _report, _seeded, body
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -78,6 +89,12 @@ ADMITTED = "calls stream end opened (admitted)"
 """The check of an end of a placement's calls stream (`_admitted`), once per placement while it runs."""
 HELD = ", audit lock held"
 """The suffix of a path measured while another connection holds the global audit lock."""
+UNOFFERED = "poll of an unoffered size, once placed"
+"""An open ticket the hub placed while the switch was on, in a size the caller's class does not offer."""
+PLACEMENT_HELD = ", placement lock held"
+"""The suffix of that poll while another connection holds the audit lock and the placement lock."""
+UNOFFERED_CPUS = 16
+"""A size the class `M5` offers and the caller's `M6` does not."""
 _ANNOUNCED = (
     "UPDATE hub.device SET kind = 'platform', owner_org = NULL, vm_class = 'M6',"
     " features = array_append(array_remove(features, 'work.placed'), 'work.placed'),"
@@ -101,6 +118,23 @@ SELECT gen_random_uuid(), w.a[1 + i %% cardinality(w.a)], t.s[1 + i %% cardinali
   %(now)s - interval '2 days', %(now)s - interval '1 day'
 FROM t, d, w, generate_series(1, %(count)s) i
 """
+_ONCE_PLACED = """
+WITH m AS (SELECT s.id, s.task_id, i FROM unnest(%(sessions)s::uuid[]) WITH ORDINALITY u(id, i)
+    JOIN hub.session s ON s.id = u.id),
+  w AS (INSERT INTO hub.work_start (session_id, ticket, caller, kind, cpus, memory_mib, disk_mib, created_at,
+      expires_at, retry_at)
+    SELECT m.id, lpad(to_hex(m.i), 16, '0'), %(caller)s::uuid, 'work', %(cpus)s, %(memory)s, %(disk)s,
+      %(now)s, %(now)s + interval '1 hour', %(now)s FROM m
+    RETURNING seq, session_id)
+INSERT INTO hub.work_placement (id, work_start, session_id, task_id, source, target, cpus, memory_mib, disk_mib, state,
+  reason, created_at, expires_at, ended_at)
+SELECT gen_random_uuid(), w.seq, m.id, m.task_id, %(caller)s::uuid, %(other)s::uuid, %(cpus)s, %(memory)s, %(disk)s,
+  'cancelled', 'switched_off', %(now)s, %(now)s, %(now)s
+FROM w JOIN m ON m.id = w.session_id
+"""
+"""One open, due ticket per session without a grant, whose only placement `workplace.switched_off` ended."""
+SUSPENDED = "poll of a closed ticket, session suspended"
+"""The poll of a running placement's ticket whose session is suspended; another session of the task may use the VM."""
 LOCK_FREE = (
     "report accepted",
     "poll of a placed ticket",
@@ -108,6 +142,7 @@ LOCK_FREE = (
     "report alive",
     "report alive, repeat in its window",
     "poll of a closed ticket",
+    SUSPENDED,
     "cancel",
     "cancel, repeat in its window",
     "close",
@@ -129,6 +164,12 @@ def _first_rows(read_log: Any) -> None:
         for key, window in list(read_log._open.items()):
             if (window.first.detail.get("method"), window.first.detail.get("route")) in routes:
                 read_log._end(key, window)
+
+
+def _suspend(hub: Any, session: str) -> None:
+    """The session is suspended: the test's own unmeasured step, off the hub's timed pool."""
+    with seeding(hub.pool) as connection:
+        connection.execute("UPDATE hub.session SET state = 'suspended' WHERE id = %s", (session,))
 
 
 def _waiting(hub: Any) -> int:
@@ -214,8 +255,9 @@ def test_the_paths_of_a_placed_work_vm_answer_within_100_ms_at_production_volume
         answer = measured("admission, placed on the scene's other device", poll, placed)
         assert answer["device_id"] == scene.other_device.id
         placement = str(answer["placement_id"])
-        # the other device holds one grant at a time: this ticket waits behind the placement until it is accepted
-        assert post(source, PATH, body(waiting, ticket + 1000))[1] == {"state": "waiting"}
+        # the other device holds one grant at a time: this ticket waits behind the placement until it is accepted, and
+        # its judged `waiting` names why (ML-16 `held_back`)
+        assert waits(post(source, PATH, body(waiting, ticket + 1000))[1]) == ("waiting", starts.BUSY)
 
         def report(event: str) -> tuple[int, dict[str, Any]]:
             return post(target, REPORT, {"placement_id": placement, "event": event, "reason": None})
@@ -229,6 +271,7 @@ def test_the_paths_of_a_placed_work_vm_answer_within_100_ms_at_production_volume
             ("report alive", functools.partial(report, "alive"), frozenset({"running"})),
             ("report alive, repeat in its window", functools.partial(report, "alive"), frozenset({"running"})),
             ("poll of a closed ticket", poll, placed),
+            (SUSPENDED, poll, placed),
             ("cancel", cancel, frozenset({"cancelled"})),
             ("cancel, repeat in its window", cancel, frozenset({"cancelled"})),
             ("close", functools.partial(post, source, PATH, body(waiting, ticket + 1000, "close")), closed),
@@ -236,16 +279,20 @@ def test_the_paths_of_a_placed_work_vm_answer_within_100_ms_at_production_volume
         assert tuple(name for name, _call, _expected in steps) == LOCK_FREE
         if suffix != HELD:
             for name, call, expected in steps:
+                if name == SUSPENDED:
+                    _suspend(hub, main)
                 measured(name, call, expected)
                 if name == "report started":  # the placement runs: its calls stream may open
                     _admitted(hub, figures, client, answers, placement=placement, source=scene.device.id)
             return
         before = _waiting(hub)
         with hub.pool.connection() as holder, holder.transaction():
-            occupancy.lock(holder)  # another writer holds the global audit lock for the whole sequence
+            occupancy.lock(holder)  # another writer holds the audit and the placement lock for the whole sequence
             for name, call, expected in steps:
                 if name in FIRST_ROWS:
                     _first_rows(hub.app.state.hub.read_log)
+                if name == SUSPENDED:
+                    _suspend(hub, main)
                 measured(name + suffix, call, expected)
         # each of the four wrote its first row while the lock was held: stored to wait, none appended, none waited
         assert _waiting(hub) - before == len(FIRST_ROWS)
@@ -293,10 +340,9 @@ def _admitted(
 def _orders(hub: Any, device: str, target: Any) -> None:
     """`orders` of the module docstring: the statement over every live placement of the target within `BOUND`, by the
     index of the live placements of a target; the whole device state printed beside it (V1)."""
+    read = store.orders_read(UUID(device))
     with hub.pool.connection() as connection:
-        plan = "\n".join(
-            str(row[0]) for row in connection.execute("EXPLAIN " + store.ORDERS_SQL, (device, "work.placed"))
-        )
+        plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + read.query, read.params))
         seconds = []
         for _ in range(TRIES):
             started = time.perf_counter()
@@ -312,3 +358,75 @@ def _orders(hub: Any, device: str, target: Any) -> None:
     )
     assert "Seq Scan on work_placement" not in plan, plan
     assert max(seconds) < BOUND, seconds
+
+
+def _probes(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The seconds of every `starts.PLACED_SQL` from now on, as the hub's own measurement takes them."""
+    placed, kept = timing.shape_of(starts.PLACED_SQL), timing.TIMINGS.statement
+    found: list[float] = []
+
+    def statement(owner: str, shape: timing.Shape, seconds: float) -> None:
+        if shape == placed:
+            found.append(seconds)
+        kept(owner, shape, seconds)
+
+    monkeypatch.setattr(timing.TIMINGS, "statement", statement)
+    return found
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(1200)
+@pytest.mark.usefixtures("work_start_tries")
+def test_the_poll_of_an_unoffered_size_the_hub_once_placed_answers_within_100_ms_at_production_volume(
+    world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`UNOFFERED` of the module docstring: each poll ends its ticket `impossible`, so each try has a ticket of its own.
+    The whole request at the hub and `starts.PLACED_SQL`, run exactly once in each, stay below `BOUND`."""
+    desk = Desk(org_device_scene(world))
+    scene, hub = desk.scene, desk.hub
+    sessions = _seeded(desk, migrated_db)[: 2 * TRIES]
+    memory, disk = memory_mib(UNOFFERED_CPUS, "M5"), store.sizes(UNOFFERED_CPUS)[1]
+    values = {"now": hub.clock(), "caller": scene.device.id, "other": scene.other_device.id}
+    tickets = {"sessions": sessions, "cpus": UNOFFERED_CPUS, "memory": memory, "disk": disk}
+    with seeding(hub.pool) as connection:  # the test's own bulk rows, off the hub's timed pool
+        connection.execute(_ANNOUNCED, values)
+        connection.execute(_HISTORY, {**values, "count": PLACEMENTS})
+        connection.execute(_ONCE_PLACED, {**values, **tickets})
+        connection.execute("ANALYZE hub.work_placement, hub.work_start, hub.device")
+    quiet(migrated_db, "hub.work_placement", "hub.work_start", "hub.device")
+    stack = hub.app.middleware_stack
+    assert stack is not None
+    hub_time = HubTime(stack)
+    monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
+    state, off = hub.app.state.hub, feature_switches.without(WORK_VM_ONE_CORE_ALL, WORK_VM_ANYWHERE)
+    monkeypatch.setattr(hub.app.state, "hub", replace(state, config=replace(state.config, features=off)))
+    probes = _probes(monkeypatch)
+    source = fleet.client(scene.device)
+    figures: dict[str, list[float]] = {}
+    client: dict[str, list[float]] = {}
+    answers: dict[str, list[str]] = {}
+
+    def poll(index: int, name: str) -> None:
+        requests, found = len(hub_time.seconds), len(probes)
+        started = time.perf_counter()
+        response = source.post(PATH, json={**body(sessions[index], index + 1), "cpus": UNOFFERED_CPUS})
+        client.setdefault(name, []).append(time.perf_counter() - started)
+        assert response.status_code == 200, (name, response.text)
+        answer = response.json()
+        assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.DISK), (name, answer)
+        assert (len(hub_time.seconds), len(probes)) == (requests + 1, found + 1), name
+        figures.setdefault(name, []).append(hub_time.seconds[-1])
+        figures.setdefault(f"PLACED_SQL of the {name}", []).append(probes[-1])
+        client.setdefault(f"PLACED_SQL of the {name}", []).append(probes[-1])
+        answers.setdefault(name, []).append(answer["state"])
+        answers.setdefault(f"PLACED_SQL of the {name}", []).append("found")
+
+    for index in range(TRIES):
+        poll(2 * index, UNOFFERED)
+        with hub.pool.connection() as holder, holder.transaction():
+            occupancy.lock(holder)
+            poll(2 * index + 1, UNOFFERED + PLACEMENT_HELD)
+    _report(figures, client, answers)
+    assert {len(found) for found in figures.values()} == {TRIES}
+    assert len(figures) == 4
+    assert all(max(found) < BOUND for found in figures.values()), figures

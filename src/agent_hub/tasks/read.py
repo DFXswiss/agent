@@ -19,6 +19,8 @@
   tasks closed at or after an instant (the route's `done_today`: the tasks `done_today` counts). Every row carries
   its `attention` (the `attention_row` with the state word, the overview, the situation and the next step; null while
   the backfill has not derived one), so a list never guesses a row's state from its filter.
+- `list_org_tasks(org, wgs)`: the tasks of several workgroups of one organization in one list, by the latest activity,
+  with the same filters and the bounded `total` of the tasks they leave (`GET /v1/orgs/{org}/tasks`).
 - `count_tasks(wgs)`: the counters of the task dashboard per status, per urgency, per overview and per situation
   (ADR-108 section 1), per task state of the design DFX Work (`agent_hub.attention.derive.WORK_STATES`) and the tasks
   closed since the start of the reader's day (`done_today`, "Finished today").
@@ -33,7 +35,7 @@
   children (oldest first), `undelivered_control`, a stop or interrupt the hub accepted that has not taken effect in
   time, with its reason (`agent_hub.sessions.controls.undelivered`; null without one), `device_online`, whether the
   session's device is online now (`agent_hub.stream.presence.is_online`, null without a device), and `subscriptions`,
-  the Claude subscriptions that served it (`agent_hub.subscriptions.sessions`, ADR-103 section 5) with `decision`,
+  the subscriptions that served it (`agent_hub.subscriptions.sessions`, ADR-103 section 5) with `decision`,
   why it runs on its model access (`agent_hub.models.explain`, ADR-818 section 8).
 
 Rows hold metadata only; the title and every content stay in events.
@@ -43,7 +45,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -95,6 +97,7 @@ Condition = tuple[list[str], list[Any]]
 NO_CONDITION: Condition = ([], [])
 JoinedCondition = tuple[list[str], list[Any], list[str]]
 """Conditions with their parameters and the joins after `hub.task t` they read (`query.joined_condition`)."""
+NO_JOINED_CONDITION: JoinedCondition = ([], [], [])
 COUNTED_SOURCES = {query_fields.ATTENTION[0]: query_fields.ATTENTION_CODES}
 """The derived sources the counters' statement holds itself (`query.joined_condition`, `provided`): it joins the
 attention record of each task as `a` (`_counted`), so `overview` and `situation` are read from that join."""
@@ -117,6 +120,9 @@ today"): its record is `done/closed` and entered it then (a closed task's `since
 `task_attention_wg` (a record carries its task's workgroup, which never changes), as one value of the statement: a
 reused connection runs the prepared statement with its generic plan, and an `EXISTS` per task there walked every
 task of the workgroup (19.6 ms at 40,000 tasks against 0.3 ms this way; inventory M56, ADR-1191)."""
+DONE_SINCE_ORG_SQL = DONE_SINCE_SQL.replace("a.wg_id = %s", "a.org_id = %s")
+"""`DONE_SINCE_SQL` for the list of an organization (`list_org_tasks`), on the index `task_attention_list`; the list's
+own condition keeps the workgroups the caller reads."""
 
 
 _AGENTS_SQL = "ARRAY(SELECT id FROM hub.agent WHERE user_id = %s)"
@@ -125,8 +131,7 @@ MINE_SQL = (
 )
 """A task of one person ("My tasks", the query `mine=1`; parameters: the user four times): the person created it or is
 assigned to it - the task's owner or its person is that user or an agent account of that user (ADR-082: an agent acts
-for its user). The agents are read once into an array (as `agent_hub.audit.query.ACCOUNT_ROWS` does), never per task
-row."""
+for its user). The agents are read once into an array, never per task row."""
 
 
 @dataclass(frozen=True)
@@ -149,25 +154,28 @@ class TicketFilter:
     work_state: str | None = None
     closed_since: datetime | None = None
 
-    def clauses(self, wg: UUID | None = None) -> tuple[list[str], list[Any]]:
+    def clauses(self, wg: UUID | None = None, org: UUID | None = None) -> tuple[list[str], list[Any]]:
         """The SQL conditions over `hub.task t` and their parameters; `wg` is the listed workgroup, which
-        `closed_since` reads its tasks of (`DONE_SINCE_SQL`; only the list of one workgroup sets it)."""
+        `closed_since` reads its tasks of (`DONE_SINCE_SQL`; only the list of one workgroup sets it), `org` the listed
+        organization, whose attention records alone are then read (`list_org_tasks`; a record carries its task's
+        organization)."""
+        record, of = ("a.task_id = t.id", []) if org is None else ("a.org_id = %s AND a.task_id = t.id", [org])
         clauses: list[str] = []
         params: list[Any] = []
         if self.mine is not None:
             clauses.append(MINE_SQL)
             params.extend([self.mine] * 4)
         if self.overview is not None:
-            clauses.append(OVERVIEW_SQL)
-            params.extend([list(OVERVIEW[self.overview]), DONE, CLOSED])
+            clauses.append(OVERVIEW_SQL.replace("a.task_id = t.id", record))
+            params.extend([*of, list(OVERVIEW[self.overview]), DONE, CLOSED])
         if self.situation is not None:
             condition, values = situation_clause(self.situation)
-            clauses.append(f"EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id AND {condition})")
-            params.extend(values)
+            clauses.append(f"EXISTS (SELECT 1 FROM hub.task_attention a WHERE {record} AND {condition})")
+            params.extend([*of, *values])
         if self.work_state is not None:
             condition, values = work_state_clause(self.work_state)
-            clauses.append(f"EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id AND {condition})")
-            params.extend(values)
+            clauses.append(f"EXISTS (SELECT 1 FROM hub.task_attention a WHERE {record} AND {condition})")
+            params.extend([*of, *values])
         if self.closed_since is not None:
             clauses.append(DONE_SINCE_SQL)
             params.extend([wg, DONE, CLOSED, self.closed_since])
@@ -327,6 +335,156 @@ def list_tasks(
     return {
         "tasks": with_attention(connection, [rows.task_row_json(row) for row in page]),
         "next_before": encode_cursor(page[-1][at_index], page[-1][0]) if len(found) > limit else None,
+    }
+
+
+ORG_TOTAL_MAX = 1_000
+"""The largest total `list_org_tasks` answers exactly; one more means more than it (`tests/platform/fixed_limits.json`,
+as `agent_hub.automation.store.RUNS_TOTAL_MAX`)."""
+
+
+HELD_MAX = 5_000
+"""The most tasks `_held` names: with more of them the walk of `list_org_tasks`, which needs 1,001, ends early."""
+
+
+def _held(connection: Connection, org: UUID, wgs: list[UUID], required: tuple[str, list[Any]]) -> list[UUID] | None:
+    """The tasks of the workgroups `wgs` of the organization whose attention record meets `required`
+    (`query.Required`). None when they are more than `HELD_MAX`, and when a task without a record meets it as well
+    (`situation empty`): no record names it. `OFFSET 0` keeps the codes of a record a value of their own: merged into
+    the condition they are derived again in each of its clauses."""
+    condition, values = required
+    ((alias, codes),) = COUNTED_SOURCES.items()
+    found = connection.execute(
+        "SELECT CASE WHEN count(*) <= %s THEN coalesce(array_agg(h.task_id), '{}') END"
+        f" FROM (SELECT {alias}.task_id FROM (SELECT a.task_id, c.* FROM hub.task_attention a"
+        f" CROSS JOIN LATERAL ({codes}) c WHERE a.org_id = %s AND a.wg_id = ANY(%s) OFFSET 0) {alias}"
+        f" WHERE {condition} LIMIT %s) h"
+        " HAVING NOT EXISTS (SELECT 1 FROM (SELECT NULL::text AS category, NULL::text AS reason) a"
+        f" CROSS JOIN LATERAL ({codes}) {alias} WHERE {condition})",
+        [HELD_MAX, org, wgs, *values, HELD_MAX + 1, *values],
+        prepare=False,
+    ).fetchone()
+    return None if found is None else found[0]
+
+
+def _narrowed(connection: Connection, org: UUID, wgs: list[UUID], required: query.Required) -> Condition:
+    """A condition over `hub.task t` that every task of the query meets and that reads no attention record, from the
+    few records the query can match (`_held`); none when too many tasks would meet it to be worth it: the walk of
+    `list_org_tasks` then ends early.
+
+    With few records in all ways of the query a task is one of theirs, or matches in a way that asks nothing of the
+    record. Else it is one of the records that match by themselves, or meets what the other ways ask of the task.
+
+    When those other ways only name tasks (`Required.named`), at most `HELD_MAX`, the condition is one list of tasks:
+    the database looks them up by their IDs, while with an `or` it walked every task (26 ms at 100,000 tasks). For a
+    long list the walk is the faster one."""
+    held, others = _held(connection, org, wgs, required.records), required.beside
+    if held is not None and required.named is not None and required.named.count <= HELD_MAX:
+        return ["t.id = ANY(%s::uuid[])"], [query.union([query.Members.of(held), required.named])]
+    if held is None:
+        others = required.rest
+        if required.alone is not None:
+            held = None if required.alone == required.records else _held(connection, org, wgs, required.alone)
+            if held is None:
+                return NO_CONDITION
+    parts = [*([] if held is None else [("t.id = ANY(%s)", [held])]), *([] if others is None else [others])]
+    if not parts:
+        return NO_CONDITION
+    return [f"({' OR '.join(sql for sql, _values in parts)})"], [value for _sql, values in parts for value in values]
+
+
+def list_org_tasks(
+    connection: Connection,
+    org: UUID,
+    wgs: list[UUID],
+    *,
+    state: str | None,
+    before: str | None,
+    limit: int,
+    ticket: TicketFilter,
+    joined: JoinedCondition = NO_JOINED_CONDITION,
+    required: query.Required | None = None,
+) -> dict[str, Any]:
+    """The tasks of the workgroups `wgs` of the organization in one list, by the latest activity, then the ID (both
+    descending), and `total`, the tasks the filters leave in all of them, not only behind the cursor, counted up to
+    `ORG_TOTAL_MAX` + 1. The caller checked that the user reads each of `wgs`. `joined` is the condition of a query's
+    hub part with the derived sources the statement joins (`agent_hub.tasks.query.joined_condition`), as the counters
+    read it, and `required` what that query requires of the attention record and of the task
+    (`agent_hub.tasks.query.required_of`).
+
+    Each page is a read of its own: a task with new activity since the page before stands at the start of the list, so
+    the later pages do not hold it, also when no page showed it yet, and `total` is counted again.
+
+    A walk through the tasks that finds few of them ends nowhere and reads the attention record of every task (75 ms
+    and more at 100,000 tasks). So the records `required` asks for are read first, and when they are few, the statement
+    reads the records of their tasks alone and of those the query can match without one (`_narrowed`). It still checks
+    the whole filter. The caller of a query runs both in one snapshot (`REPEATABLE READ`): else a task whose record came
+    to meet it between them would be missing beside one whose record ceased to, an answer of no moment.
+
+    The page and the total are one statement: `matched` walks the tasks in the list's order (the index
+    `task_org_activity`), as IDs with their activity, and ends at the total's bound (ADR-1191). The first page is its
+    start. A later page is taken from it as well while it holds every matching task. Else, with more tasks than the
+    total counts, a second statement walks from the cursor and ends with the page: both walks in one statement had the
+    database plan the condition twice for every later page. So the caller of a later page runs both in one snapshot too:
+    else a task that ceased to match between them would be counted in the total and missing on the page. Only the tasks
+    of the page get their columns. Each is planned for its own values (`prepare=False`): the generic plan of a prepared
+    statement knows neither how many workgroups the caller reads nor what a filter leaves."""
+    clauses_of, params_of, joins = joined
+    if joins:
+        # one condition, not one per clause: the planner takes each for a filter that halves the tasks, and for many of
+        # them it reads and sorts every task instead of ending the walk; `_narrowed` holds what the task alone decides
+        clauses_of = [f"COALESCE({' AND '.join(clauses_of)}, FALSE)"]
+    clauses = ["t.org_id = %s", "t.wg_id = ANY(%s)", *clauses_of]
+    params: list[Any] = [org, wgs, *params_of]
+    if state is not None:
+        clauses.append("t.state = %s")
+        params.append(state)
+    more, values = replace(ticket, closed_since=None).clauses(org=org)
+    clauses += more
+    params += values
+    if ticket.closed_since is not None:
+        clauses.append(DONE_SINCE_ORG_SQL)
+        params += [org, DONE, CLOSED, ticket.closed_since]
+    attention = ""
+    if joins:  # the records of this organization alone, as `TicketFilter.clauses` reads them
+        attention = " LEFT JOIN hub.task_attention a ON a.org_id = %s AND a.task_id = t.id"
+        params.insert(0, org)
+    more, values = NO_CONDITION if required is None else _narrowed(connection, org, wgs, required)
+    clauses += more
+    params += values
+    source = f"hub.task t{attention}{''.join(f' {join}' for join in joins)}"
+    matching = f"SELECT t.id, t.last_activity_at AS at FROM {source} WHERE {' AND '.join(clauses)}"
+    walk = " ORDER BY t.last_activity_at DESC, t.id DESC LIMIT %s"
+    most = max(limit, ORG_TOTAL_MAX) + 1
+    cursor = None if before is None else decode_cursor(before)
+
+    def walked(condition: str, values: list[Any], ends: int, behind: str, start: list[Any]) -> list[Any]:
+        """The first `ends` tasks of the walk counted, and of those `behind` the page with its columns."""
+        return connection.execute(
+            f"WITH matched AS MATERIALIZED ({matching}{condition}{walk}),"
+            " counted AS MATERIALIZED (SELECT count(*) AS total FROM matched),"
+            f" page AS MATERIALIZED (SELECT m.id, m.at FROM matched m{behind} ORDER BY m.at DESC, m.id DESC LIMIT %s)"
+            f" SELECT counted.total, page.at, {rows.task_columns('pl')} FROM counted"
+            f" LEFT JOIN page ON true LEFT JOIN hub.task t ON t.id = page.id {rows.pr_links_join('page', 'pl')}"
+            " ORDER BY page.at DESC, page.id DESC",
+            [*params, *values, ends, *start, limit + 1],
+            prepare=False,
+        ).fetchall()
+
+    if cursor is None:
+        found = walked("", [], most, "", [])
+    else:
+        behind = " WHERE (m.at, m.id) < (%s, %s) AND (SELECT total FROM counted) < %s"
+        found = walked("", [], most, behind, [*cursor, most])
+    total = found[0][0]
+    if cursor is not None and total == most:
+        found = walked(" AND (t.last_activity_at, t.id) < (%s, %s)", [*cursor], limit + 1, "", [])
+    listed = [row[1:] for row in found if row[1] is not None]  # a page without a task is one row with the total alone
+    page = listed[:limit]
+    return {
+        "tasks": with_attention(connection, [rows.task_row_json(row[1:]) for row in page]),
+        "next_before": encode_cursor(page[-1][0], page[-1][1]) if len(listed) > limit else None,
+        "total": min(total, ORG_TOTAL_MAX + 1),
     }
 
 

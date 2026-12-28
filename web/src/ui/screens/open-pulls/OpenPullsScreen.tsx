@@ -71,7 +71,8 @@ import { personName } from '../../names/names';
 import { AGE_KEY } from '../../../core/pulls/age';
 import { ALL, MINE, PERSON_KEY } from '../../../core/pulls/filters';
 import { pullsOnePageOn } from '../../../core/work/features';
-import { useNamedChoices, usePersonChoice } from './filters';
+import { AgeFilter } from './age';
+import { useAgeChoice, useNamedChoices, usePersonChoice } from './filters';
 
 /** `path` with the chosen person's query and the chosen age (ADR-1516 section 11) as `useNamedChoices` names them, so a
  *  link keeps the choices ('' adds nothing). */
@@ -189,7 +190,12 @@ export interface OrgRead<T> extends HubReadView {
   readonly answer: T | null;
   /** When the newest answer of the Agent API for `org` arrived (Unix milliseconds), null before the first. */
   readonly readAt: number | null;
+  /** Reads on from the answer the page holds, for a further page of a list (`useOrgRead`). */
+  readonly further: () => void;
 }
+
+/** What a read is asked for: everything again, or only what the page wants beyond the answer it holds. */
+type Extent = 'all' | 'further';
 
 /** The read of the counts of `org`. */
 export type OpenCountsRead = OrgRead<OpenCounts>;
@@ -198,15 +204,19 @@ export type OpenCountsRead = OrgRead<OpenCounts>;
 interface ReadControl<T> {
   /** The org and the key of what the page shows now (`scope`), the read of it and the context it goes through. */
   org: string;
-  load: ((tasks: TasksContext) => Promise<T>) | null;
+  load: ((tasks: TasksContext, held: T | null) => Promise<T>) | null;
+  grows: (answer: T) => boolean;
+  /** The newest answer of `org`, which a read of `further` goes on from; null before the first and once a read of
+   *  everything failed, so the next read starts anew. */
+  held: T | null;
   tasks: TasksContext;
   /** The number of the newest read started; an answer of an older one is dropped. */
   seq: number;
   /** The number and org of the read that runs, null while none runs. */
   running: number | null;
   runningOrg: string | null;
-  /** A follow-up read of `org` is asked for while one runs (at most one). */
-  queued: boolean;
+  /** The follow-up read of `org` asked for while one runs (at most one; everything wins), null for none. */
+  queued: Extent | null;
   /** False once the page closed: nothing is set and nothing more is read. */
   alive: boolean;
 }
@@ -214,26 +224,31 @@ interface ReadControl<T> {
 /** The counts of `org`, read again on every live frame, on "Reload" and as the visible-only fallback, one read at a
  *  time with at most one follow-up (module comment). A failed read drops the rows it replaced, so no figure looks
  *  current that is not; the time of the newest answer stays. With `ready` false (the chosen person is not known yet,
- *  `usePersonChoice`) nothing is read. */
+ *  `usePersonChoice`) nothing is read; with `limit` only the first repositories of the setting are. */
 export function useOpenCounts(
   org: string,
   person: string | null,
   age: string | null = null,
   ready = true,
+  limit: number | null = null,
 ): OpenCountsRead {
-  const load = (tasks: TasksContext) => loadOpenCounts(tasks, org, person, age);
-  return useOrgRead(org, `${person ?? ''} ${age ?? ''}`, ready ? load : null);
+  const load = (tasks: TasksContext) => loadOpenCounts(tasks, org, person, age, limit);
+  return useOrgRead(org, `${person ?? ''} ${age ?? ''} ${limit ?? ''}`, ready ? load : null);
 }
 
 /** A read of `org` under `key` (what else it depends on, for example a repository and a page), run as the module
  *  comment says: again on every live frame `pulls` of the org, on "Reload" and as the visible-only fallback, one read
  *  at a time with at most one follow-up. A new org or key reads at once, and an answer of an older one is dropped, so a
  *  live refresh keeps what the page shows selected. `load` is the read of the current org and key, null while the page
- *  cannot name it yet: then nothing is read, and the first read starts with it. */
+ *  cannot name it yet: then nothing is read, and the first read starts with it. A failed read drops the answer it
+ *  replaced; only while the page asks for more than the answer holds (`grows`: a further page of a list) the answer
+ *  stays beside the error, which goes with the next answer, `reload` or `further`. `further` gives `load` the answer
+ *  the page holds, to read only what comes after it; every other read gets null and reads everything. */
 export function useOrgRead<T>(
   org: string,
   key: string,
-  load: ((tasks: TasksContext) => Promise<T>) | null,
+  load: ((tasks: TasksContext, held: T | null) => Promise<T>) | null,
+  grows: (answer: T) => boolean = () => false,
 ): OrgRead<T> {
   const { app } = useAppEnv();
   const changes = useChanges(org);
@@ -248,20 +263,22 @@ export function useOrgRead<T>(
   const control = useRef<ReadControl<T>>({
     org: scope,
     load,
+    grows,
+    held: null,
     tasks: app.tasks,
     seq: 0,
     running: null,
     runningOrg: null,
-    queued: false,
+    queued: null,
     alive: false,
   });
-  const request = useCallback(function read(): void {
+  const request = useCallback(function read(extent: Extent): void {
     // every caller runs while the page is open (`.finally` checks `alive` itself)
     const c = control.current;
     if (c.load === null) return;
     // a read of this org runs: one follow-up, however many asks come before it ends
     if (c.running !== null && c.runningOrg === c.org) {
-      c.queued = true;
+      c.queued = c.queued === 'all' ? 'all' : extent;
       return;
     }
     const target = c.org;
@@ -269,21 +286,23 @@ export function useOrgRead<T>(
     c.seq = seq;
     c.running = seq;
     c.runningOrg = target;
-    c.queued = false;
+    c.queued = null;
     const current = () => c.alive && c.org === target && c.seq === seq;
-    c.load(c.tasks)
+    c.load(c.tasks, extent === 'further' ? c.held : null)
       .then(
         (answer) => {
-          if (current()) setState({ org: target, answer, error: null, readAt: Date.now() });
+          if (!current()) return;
+          c.held = answer;
+          setState({ org: target, answer, error: null, readAt: Date.now() });
         },
         (failure: unknown) => {
-          if (current())
-            setState((before) => ({
-              org: target,
-              answer: null,
-              error: sendErrorCode(failure),
-              readAt: before?.org === target ? before.readAt : null,
-            }));
+          if (!current()) return;
+          if (extent === 'all') c.held = null;
+          setState((before) => {
+            const mine = before?.org === target ? before : null;
+            const kept = mine !== null && mine.answer !== null && c.grows(mine.answer) ? mine.answer : null;
+            return { org: target, answer: kept, error: sendErrorCode(failure), readAt: mine?.readAt ?? null };
+          });
         },
       )
       .finally(() => {
@@ -291,34 +310,47 @@ export function useOrgRead<T>(
         if (c.running !== seq) return;
         c.running = null;
         c.runningOrg = null;
-        if (c.alive && c.queued) read();
+        if (c.alive && c.queued !== null) read(c.queued);
       });
   }, []);
+  const again = useCallback(() => request('all'), [request]);
   useEffect(() => {
     const c = control.current;
     c.alive = true;
     return () => {
       c.alive = false;
-      c.queued = false;
+      c.queued = null;
     };
   }, []);
   // the first read, a new org (its read starts at once, a follow-up asked for the old org is dropped) and every live
   // frame of the org
   // the newest `load` of the current org and key, read by the next read that starts
   control.current.load = load;
+  control.current.grows = grows;
   useEffect(() => {
     const c = control.current;
     c.tasks = app.tasks;
     if (c.org !== scope) {
       c.org = scope;
-      c.queued = false;
+      c.held = null;
+      c.queued = null;
     }
-    request();
-  }, [app, scope, ready, changes, request]);
+    again();
+  }, [app, scope, ready, changes, again]);
   // the fallback (module comment): a read it asks for while one runs is the one follow-up of `request`
-  useFreshReload(app.store, request, FALLBACK_MS, { focus: true });
+  useFreshReload(app.store, again, FALLBACK_MS, { focus: true });
+  const ask = useCallback(
+    (extent: Extent) => {
+      // an answer that stayed beside an error: the error goes with the read that is asked for
+      setState((before) => (before !== null && before.answer !== null ? { ...before, error: null } : before));
+      request(extent);
+    },
+    [request],
+  );
+  const reload = useCallback(() => ask('all'), [ask]);
+  const further = useCallback(() => ask('further'), [ask]);
   const mine = state?.org === scope ? state : null;
-  return { answer: mine?.answer ?? null, error: mine?.error ?? null, readAt: mine?.readAt ?? null, reload: request };
+  return { answer: mine?.answer ?? null, error: mine?.error ?? null, readAt: mine?.readAt ?? null, reload, further };
 }
 
 /** The count of one repository: the number, or a dash where the hub holds none (a zero the hub counts is a zero). */
@@ -471,7 +503,7 @@ export function useColumns(org: string): Column<OpenCount>[] {
 function Landing({ org }: { readonly org: string }) {
   const { t, locale } = useI18n();
   const { choice, person } = usePersonChoice();
-  const read = useOpenCounts(org, person);
+  const read = useOpenCounts(org, person, null, true, OVERVIEW_LIMIT);
   const answer = read.answer;
   const columns = useColumns(org);
   // the summary (C14): the hub's two figures as they are (E-58)
@@ -505,7 +537,7 @@ function Landing({ org }: { readonly org: string }) {
         <Overview
           figures={answer !== null && answer.repos.length > 0 ? figures(answer) : []}
           inline
-          total={answer?.repos.length ?? 0}
+          total={answer?.reposTotal ?? 0}
           limit={OVERVIEW_LIMIT}
           allTo={allReposPath(org, choice)}
           testId="open-pulls.overview"
@@ -622,15 +654,19 @@ function OpenPullLine({ item }: RowProps<OpenCount>) {
 
 function All({ org }: { readonly org: string }) {
   const { t } = useI18n();
-  const { choice, person } = usePersonChoice();
-  const read = useOpenCounts(org, person);
+  const { person, ready } = usePersonChoice();
+  const { age } = useAgeChoice();
+  const named = useNamedChoices();
+  const read = useOpenCounts(org, person, age, ready);
   const filter = usePersonFilter(org);
   const filters = useMemo(() => [filter], [filter]);
   return (
     <FullListPage<OpenCount>
       title={t('repos.open.all.title')}
-      back={{ to: openPullsPath(org, choice), label: t('repos.open.title') }}
+      back={{ to: openPullsPath(org, named.person, named.age), label: t('repos.open.title') }}
+      intro={<AgeFilter />}
       filters={filters}
+      filteredByHub
       listId="open-pulls.all"
       items={read.answer?.repos ?? []}
       getKey={(item) => item.repo}

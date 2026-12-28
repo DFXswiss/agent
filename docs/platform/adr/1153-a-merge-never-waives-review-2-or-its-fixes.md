@@ -5,8 +5,13 @@ Extends [ADR-094](094-rights-profiles-and-agent-roles.md) (the checks of `github
 Builds on [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (the hub's state of the core pull requests).
 Status of 2026-12-21 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), WP-29c): the rules stand, but the hub applies them alone - the pre-check of `github.merge` on a runner no longer refuses with `review_rule=<code>` or `checks_rule=<code>`; the hub's merge executor judges the reviews, the Review 2 model and the light checks of exactly the pinned head.
 Amended on 2026-12-24 (decision of the owner): Review 2 no longer holds a merge into `develop` of DFXswiss/agent ([amendment](#amendment-2026-12-24-merges-into-develop-of-dfxswissagent)).
+Amended on 2026-12-26 (decision of the owner): when the hub merges is a setting per repository and target branch, no constant of the code ([amendment](#amendment-2026-12-26-when-the-hub-merges-is-a-setting)).
 Amended on 2026-12-26 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): a review record the hub carried over to a head that only takes the base branch in counts as a review of exactly that head.
+Since 2026-12-27 that holds too when the merge conflicted in nothing but CSV files.
 Amended on 2026-12-27 (decision of the owner): a merge blocker any review recorded at the head holds every merge, there as well ([amendment](#amendment-2026-12-27-a-recorded-merge-blocker-holds-every-merge)).
+Amended by [ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md) (2026-12-27): the setting of a repository and target branch also says whether an ignored test run must name its repair (`repair_ignores`).
+Amended on 2026-12-27: the setting also names the bases `main` whose releases wait for their release gate ([amendment](#amendment-2026-12-27-a-release-waits-for-its-gate-by-the-setting)).
+Amended on 2026-12-28: only the setting names them, no constant of the code ([amendment](#amendment-2026-12-28-no-constant-names-a-release-gate)).
 
 - [KONZEPT](../KONZEPT.md): none
 - Deviates from DESIGN.md: no
@@ -165,6 +170,7 @@ It replaces the Review 2 condition of decision 1 and of [ADR-2294](2294-three-cl
   A merge without one is therefore made outside the platform and leaves the obligation of decision 4 on the responsible task, which stays open until Review 2 exists and the fix of a defect it found is merged.
 - **While the hub's switch `hub_self_merge` is on, the hub carries this rule out itself** ([ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), "Amendment (2026-12-24)").
   Its stored decision, auto-merge, the merge executor and its own Ready then ask such a pull request for Review 1 and the checks, and a missing Review 2 does not hold the merge (`agent_hub.automerge.selfmerge.review2_after`).
+  Since the amendment of 2026-12-26 the organization's setting names the repositories and bases this holds for.
   Changed on 2026-12-27: a Review 2 that has recorded a merge blocker at the head does hold it ([amendment](#amendment-2026-12-27-a-recorded-merge-blocker-holds-every-merge)).
   The hub takes such a draft out of draft only once its checks passed, also while a session of its task still works, since that session runs Review 2.
   Since 2026-12-26 it does this by itself only for a pull request of an admin; every other one waits for a person ([ADR-695](695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-26).
@@ -174,10 +180,85 @@ It replaces the Review 2 condition of decision 1 and of [ADR-2294](2294-three-cl
   The pull request stays a draft until the condition above holds.
   Whoever then merges it outside the platform takes it out of draft on GitHub right before the merge, since GitHub merges no draft; every other way out of draft keeps the Ready rule.
 
+## Amendment (2026-12-26): when the hub merges is a setting
+
+Decision of the owner of 2026-12-26: a rule of the organization about a repository, a branch or a person is a setting, never a constant in the code.
+The amendment of 2026-12-24 stood in the code as such a constant; it is now one value of a setting.
+
+- **The setting.**
+  `hub.core_merge_rule` (migration `20261227090552_core_merge_rule`) keeps, per organization, repository and target branch, when the hub merges a finished pull request.
+  `review1`: after a clean Review 1, and Review 2 follows the merge as the amendment of 2026-12-24 says.
+  `both`: after both reviews, which also holds without a rule.
+- **Whose pull requests.**
+  With `review1` the rule holds for `all` pull requests or only for those of `admins`: the creating task of the pull request belongs to an admin of the organization by the hub's verified membership at the decision (`agent_hub.automerge.admins`).
+  An unknown task, person or membership is no admin's, so both reviews hold.
+  `both` holds for every pull request.
+- **Who changes it.**
+  An admin of the organization, on the page "When the hub merges" (`/o/:org/settings/merge-rules`), with `agent-platform repo merge-rule set` or `PUT /v1/orgs/{org}/merge-rules`.
+  A member and a session read it (`GET`), and a session never changes it (`403 mode_needs_instruction`).
+  Each change is the audit row `org.merge_rule` with the person, the repository, the base and the values before and after, and the replaced row stays in `hub.row_history` (E-66).
+- **It acts at once.**
+  Every statement that decides Ready or a merge reads the setting itself (`agent_hub.automerge.mergerules.FACT`), the merge executor's last check before the merge included, so a change needs no deploy and no new build of the facts.
+- **It loosens nothing else.**
+  The setting lifts the condition of a Review 2 that is not there yet alone; a merge blocker recorded at the head ([amendment of 2026-12-27](#amendment-2026-12-27-a-recorded-merge-blocker-holds-every-merge)), conflicts, red or missing checks, protected paths, holds, the freeze and an auto-merge set to `off` keep their conditions.
+  `staging` and `main` take no rule: the table and the route refuse them (since 2026-12-27 `main` takes [the one that adds a condition](#amendment-2026-12-27-a-release-waits-for-its-gate-by-the-setting)).
+  It acts only while the hub merges by itself (the switch `hub_self_merge`), as the constant did.
+- **The values of 2026-12-26.**
+  The migration carries over `develop` of DFXswiss/agent: `review1` for all.
+  It also writes the value the owner gave with this decision for `develop` of DFXswiss/app: `review1` for the pull requests of admins.
+- **The device's approval gate** (`agent/approval`).
+  `limits.review2_after` of the device state names the rules for every pull request.
+  For a rule for admins the gate asks per pull request (`follows=1` of `GET /v1/device/core-reviews/{owner}/{name}/{head}`, hub API 16), and a runner from before that keeps holding such a merge on Review 2.
+  Added on 2026-12-27: that answer, the setting as it is now, decides for every rule; the list of the device state, as old as the device's last read, counts only for a hub that cannot be asked.
+  The gate also names the base GitHub shows (`base`, hub API 18), and the hub says that Review 2 follows only when it keeps the pull request with that base, so one retargeted since the hub's last read is not judged by the rule of its old base.
+  A head the gate judged before a change is judged again on the pull request's next event or on the gate's hourly pass.
+- **The principle is a review rule.**
+  A pull request that adds or widens a constant with such a rule has a merge blocker (`REVIEW.md`, "Three classes of finding").
+  The constants that stood in the code before are listed in the pull request of this amendment (#2951) for the owner's decision.
+- Contract: `contracts/changes/ADR-1153-merge-rules.md`.
+
 ## Amendment (2026-12-26): a reduced Review 2 of a conflict resolution counts for the merge
 
 While the review records decide, a head whose line holds nothing but merges of the base since its last clean reviews gets a Review 1 and a Review 2 that read only the conflict resolutions ([ADR-3099](3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)).
 Both are records that name exactly the merged head, so decision 1 holds unchanged and both count for the merge.
+
+## Amendment (2026-12-27): a release waits for its gate by the setting
+
+DFXswiss/packages has a release gate since DFXswiss/packages#409 ([ADR-1065](1065-a38-test-and-review-protocol.md) section 12), and the ruleset of its `main` does not require the gate's status.
+That the hub waits for it is a rule about a repository, so by the amendment of 2026-12-26 it is a value of the setting and no new entry of the constant `inputs.DECLARED_GATES`.
+
+- **The value.**
+  `hub.core_merge_rule` takes the value `release_gate` for the base `main` (migration `20261227185500_core_merge_rule_release_gate`): the hub merges a release into `main` only once the status `release gate` passed on its head ([ADR-1688](1688-the-merge-executor-decides-with-the-merge-assessment.md) section 3).
+  It holds for every pull request, and no other base takes it.
+- **It only adds a condition.**
+  `main` still takes no `review1`, and `staging` takes no rule at all.
+  `both` takes the rule of `main` back.
+  A gate a ruleset requires holds whatever the setting says.
+- **When it counts.**
+  The hub's reader takes the rule into the facts of a head beside the state of the gate, so a change counts with the next build of these facts and not at once; the hub builds the facts of a candidate again within minutes, and a changed rule is never skipped as unchanged.
+- **The value of 2026-12-27.**
+  The migration writes `release_gate` for `main` of DFXswiss/packages.
+  The three entries of the constant stayed until the [amendment of 2026-12-28](#amendment-2026-12-28-no-constant-names-a-release-gate).
+- **Why not a ruleset of GitHub.**
+  A required status on `main` of DFXswiss/packages would also refuse the version commit its stable release pushes there.
+- Contract: `contracts/changes/ADR-1153-merge-rules.md`.
+
+## Amendment (2026-12-28): no constant names a release gate
+
+The decision of 2026-12-26 says that a rule about a repository is a setting.
+The constant `inputs.DECLARED_GATES` still named `main` of agent, app and wallet-api, beside the setting that names packages since the amendment of 2026-12-27.
+
+- **The constant is gone.**
+  Migration `20261227235950_release_gates_of_the_constant` writes `release_gate` for `main` of the three repositories, also in place of a stored `both`, which had no effect beside the constant, so no release loses its gate.
+  A repository the organization lists later has no gate until an admin sets it, as every other repository.
+- **What changes for an admin.**
+  `both` now takes the gate of these three back as well, as it does for every other repository.
+  The approval of the platform's own release then names no missing release gate either ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 12).
+- **What is no rule about a repository.**
+  Which pull request is the platform's own release is part of the signed release text of ADR-1821 (`agent_hub.release.text.governs`); `automerge.release_hold` now asks that text and keeps no second list.
+- **What stays on the owner's list of #2951.**
+  `declared.LAYOUTS` says in which files DFXswiss/app keeps its feature switches ([ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), addendum of 2026-12-21).
+  It only finds the class of a change, and while the hub merges by itself (`hub_self_merge`) no merge needs a class, so it is no condition of a merge.
 
 ## Amendment (2026-12-27): a recorded merge blocker holds every merge
 

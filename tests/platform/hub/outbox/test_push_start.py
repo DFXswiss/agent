@@ -4,6 +4,13 @@ out in one pipeline (`agent_hub.outbox.process._position`, `agent_hub.outbox.run
 - The lock is sent first and the push waits once for the lock and the reads.
 - The reads run once the lock is held: they see what was committed while the push waited for it.
 - Items another push of the device stored meanwhile are `replayed` and count once, though their bodies were read.
+
+The push waits once as well for what the checks of its events read (`agent_hub.events.store._ask`) and for the two
+writes of a `metrics` item without a new work VM (`agent_hub.outbox.handlers_metrics.store`), and it reads the device's
+view in one statement.
+
+- The checks' reads follow the lock of the organization's row: they see what was committed while the push waited for it.
+- An event of another author locks no organization's row.
 """
 
 from __future__ import annotations
@@ -18,11 +25,13 @@ import pytest
 
 from agent_hub.consumption import prices
 from agent_hub.device import row as device_row
+from agent_hub.events import store
 from agent_hub.http import timing
-from agent_hub.outbox import process, routes, runtime
+from agent_hub.orgs import logs
+from agent_hub.outbox import handlers_metrics, process, routes, runtime
 from agent_hub.outbox.bodies import RawItem
 from tests.platform.hub.events.support import Json
-from tests.platform.hub.outbox.support import Outbox
+from tests.platform.hub.outbox.support import Outbox, item, new_vm, sample
 from tests.platform.hub.outbox.test_early_items import RUNTIME_MS, Runtime, held
 
 NOT_CONTRACT = {"contract": False}
@@ -63,17 +72,90 @@ def test_the_stream_lock_and_the_reads_of_the_runtime_items_wait_once(outbox: Ou
     # a push without a `runtime` item sends the lock alone, without a pipeline
     outbox.ok(outbox.output(5, session))
     assert sent[1] == process.POSITION
-    assert sent.count(timing.PIPELINE_WAIT) == 1  # the end of the push, which stores its event
-    assert sent.index(timing.PIPELINE_WAIT) > sent.index(process.RECEIPTS)
+    waits = [place for place, statement in enumerate(sent) if statement == timing.PIPELINE_WAIT]
+    # what the checks of its event read, and the end of the push, which stores the event
+    assert len(waits) == 2
+    assert sent[waits[0] - 1] == store.EPOCHS
+    assert waits[1] > sent.index(process.RECEIPTS)
 
 
-def _waiting(outbox: Outbox) -> bool:
-    """A backend of this database waits for a lock."""
+def _waiting(outbox: Outbox, table: str = "device_stream") -> bool:
+    """A backend of this database waits for a lock of a row of `table`."""
     [(count,)] = outbox.desk.rows(
         "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
-        " AND query LIKE '%%device_stream%%'"
+        " AND query LIKE %s",
+        f"%hub.{table} %",
     )
     return int(count) > 0
+
+
+def _shared(statement: str) -> bool:
+    """The lock of an organization's row by the checks of a push's events."""
+    return "FROM hub.org WHERE" in statement and statement.endswith("FOR SHARE")
+
+
+def test_the_checks_of_the_events_and_the_writes_of_the_metrics_wait_once_each(outbox: Outbox, sent: list[str]) -> None:
+    session = outbox.session()[1]
+    made, vm = Runtime(outbox), new_vm()
+    outbox.ok(outbox.vm(1, vm))
+    samples = [sample("vm", vm, outbox.now()), sample("session", session, outbox.now())]
+    metrics = item(4, "metrics", {"samples": samples})
+    outbox.ok(outbox.output(2, session), outbox.output(3, session), metrics, made(5, session))
+    first = sent.index(store.STORED_EVENTS)
+    assert _shared(sent[first + 1])
+    assert sent[first + 2 : first + 5] == [store.SESSIONS, store.EPOCHS, timing.PIPELINE_WAIT]
+    writes = sent.index(handlers_metrics.LATEST)
+    assert sent[writes + 1 : writes + 3] == [handlers_metrics.INSERT, timing.PIPELINE_WAIT]
+    # the head of the platform log comes with the epochs and with the organizations of the view
+    assert sent.count(logs.MEMBER_ORGS_AT_HEAD) == 1
+    assert logs.PLATFORM_HEAD not in sent
+
+
+def test_a_sample_the_database_refuses_in_the_pipeline_rejects_its_item_alone(outbox: Outbox, sent: list[str]) -> None:
+    """The bodies' check takes a `cpu_ratio` no `real` holds; the database refuses it only when the pipeline's answers
+    are read. Neither write of the item stays, and the items before and behind it are stored."""
+    session = outbox.session()[1]
+    fine, wrong = sample("session", session, outbox.now()), sample("session", session, outbox.now(), cpu_ratio=1e300)
+    refused = item(2, "metrics", {"samples": [wrong]})
+    later = item(3, "metrics", {"samples": [fine]})
+    pushed = outbox.push(outbox.output(1, session), refused, later, extensions=NOT_CONTRACT)
+    assert pushed.status_code == 200, pushed.text
+    results = [(found["origin_seq"], found["status"], found.get("error")) for found in pushed.json()["results"]]
+    assert results == [(1, "ok", None), (2, "rejected", "request_invalid"), (3, "ok", None)]
+    assert sent.count(handlers_metrics.LATEST) == 2  # both items wrote, each in its own pipeline
+    assert outbox.desk.rows("SELECT cpu_ratio FROM hub.metric_sample WHERE entity_id = %s", session) == [(0.5,)]
+    assert outbox.position() == 3
+
+
+def test_a_refused_author_locks_no_organization(outbox: Outbox, sent: list[str]) -> None:
+    session = outbox.session()[1]
+    foreign = outbox.scene.session_event(outbox.scene.other_device, session)
+    assert outbox.statuses(outbox.event(1, foreign)) == [(1, "rejected", "forbidden")]
+    assert not [statement for statement in sent if _shared(statement)]
+
+
+def test_the_checks_see_what_was_committed_while_they_waited_for_the_organization(outbox: Outbox) -> None:
+    """The session moves to another device while the push waits for the organization's row: its event is refused."""
+    session = outbox.session()[1]
+    outbox.ok(outbox.output(1, session))
+    late = outbox.output(2, session)
+    outbox.hub.clock.advance(0.3)
+    answers: list[httpx.Response] = []
+    pushing = threading.Thread(target=lambda: answers.append(outbox.push(late, pace=False)))
+    with outbox.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT id FROM hub.org WHERE id = %s FOR UPDATE", (outbox.desk.org,))
+        pushing.start()
+        until = time.monotonic() + 30
+        while not _waiting(outbox, "org"):
+            assert time.monotonic() < until, "the push never waited for the organization's row"
+            time.sleep(0.01)
+        connection.execute(
+            "UPDATE hub.session SET device_id = %s WHERE id = %s", (outbox.scene.other_device.id, session)
+        )
+    pushing.join(30)
+    [answer] = answers
+    results: list[Json] = answer.json()["results"]
+    assert [(found["status"], found.get("error")) for found in results] == [("rejected", "author_not_writer")]
 
 
 def test_the_reads_run_once_the_lock_is_held_and_an_overtaken_item_counts_once(

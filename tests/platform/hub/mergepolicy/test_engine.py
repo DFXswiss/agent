@@ -17,7 +17,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.automerge import review_columns
+from agent_hub.automerge import holds, hubfacts, review_columns
 from agent_hub.automerge.rules import policy as approval
 from agent_hub.crypto.encoding import format_time
 from agent_hub.evaluation import decide
@@ -268,6 +268,14 @@ def test_stale_facts_wait_for_the_facts(changes: dict[str, Any]) -> None:
     assert found.head_sha == ""
 
 
+def test_a_merge_state_github_has_not_computed_waits_for_the_facts() -> None:
+    """ADR-3487: neither a head that may be merged nor one that may not (`hubfacts.MERGEABLE_UNREAD`). Red on the old
+    state: such facts ended the request `not_mergeable`."""
+    unread = {**stored(feature_facts(APP, mergeable=False)), hubfacts.MERGEABLE_UNREAD: True}
+    found = assessor(row(unread)).assess(request())
+    assert (found.passes, found.reasons) == (False, (FACTS_PENDING,))
+
+
 def test_stale_facts_wait_also_where_the_workgroups_criteria_found_none_to_judge() -> None:
     """Review 2 of #2043: a workgroup whose kept criteria ask for green checks or approvals refuses stale facts with
     `facts_unread` before the hub's own rules; the request still waits for the facts instead of ending
@@ -358,7 +366,7 @@ def test_the_switched_statement_appends_the_review_columns_to_the_one_from_befor
     """Review 2 of #2296, defect 4: the executor's statement of the switch off is the one from before the switch."""
     columns, rest = engine._COLUMNS, engine._FROM.removeprefix(" FROM hub.")
     assert columns + " FROM hub." + rest == engine._ROW
-    assert "review" not in columns
+    assert "review" not in columns.replace(holds.FACTS, "")  # the setting of the merge names Review 2
     assert "open_blockers" not in engine._ROW + engine._ROW_RECORDED
     assert columns + ", " + review_columns.COLUMNS + " FROM hub." + rest == engine._ROW_RECORDED
     assert engine.row_statement(classes=False, records=False) == engine._ROW

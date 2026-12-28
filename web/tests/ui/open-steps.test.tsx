@@ -73,7 +73,7 @@ describe('the open steps on the start page', () => {
     const links = screen.getAllByTestId('home.steps.open');
     expect(links.map((link) => link.dataset.task)).toEqual(steps(t, 8).map((one) => one.task.task_id));
     expect(links[0]).toHaveAttribute('href', `/o/${t.org}/t/${id(1)}`);
-    expect(links[0]).toHaveTextContent('Step without a readable title');
+    expect(links[0]).toHaveTextContent('Task without a readable title');
     expect(screen.getAllByTestId('home.steps.since')).toHaveLength(8);
     const all = screen.getByTestId('home.steps.show-all');
     expect(all).toHaveAttribute('href', `/o/${t.org}/situation?show=steps`);
@@ -120,7 +120,9 @@ describe('the open steps on the start page', () => {
     );
     home(t);
     // the first read failed: a person must not take the empty place for "nothing waits"
-    expect(await screen.findByTestId('home.steps.failed')).toHaveTextContent(/^The open steps could not be read: \S/);
+    expect(await screen.findByTestId('home.steps.failed')).toHaveTextContent(
+      /^The tasks assigned to you could not be read: \S/,
+    );
     expect(screen.queryByTestId('home.steps.list')).toBeNull();
     fail = false;
     fireEvent.click(screen.getByTestId('home.steps.reload'));
@@ -203,13 +205,15 @@ describe('every open step on the sub-page of the situations', () => {
   it('reads only the next page while scrolling, and every shown page again on a new notice', async () => {
     const t = await world((w, before) => {
       const page = before === null ? 1 : Number(before);
-      return { items: [step(w, page)], next_before: page < 3 ? String(page + 1) : null, total: 3 };
+      // two steps a page: the focus goes on to the first new one, and only at the last one it asks for the next page
+      const items = [step(w, 2 * page - 1), step(w, 2 * page)];
+      return { items, next_before: page < 3 ? String(page + 1) : null, total: 6 };
     });
     full(t);
     const reads = () => t.client.of(ROUTE).map((call) => new URLSearchParams(call.target.split('?')[1]).get('before'));
-    for (const shown of [1, 2, 3]) {
+    for (const shown of [2, 4, 6]) {
       await waitFor(() => expect(screen.getAllByTestId('home.steps.open')).toHaveLength(shown));
-      if (shown < 3) act(() => screen.getByTestId('home.steps.page.rows.older').focus());
+      if (shown < 6) act(() => screen.getByTestId('home.steps.page.rows.older').focus());
     }
     expect(reads()).toEqual([null, '2', '3']);
     act(() => putPage(t.store, [notification('n1', { kind: 'task.attention' })], null));
@@ -261,7 +265,7 @@ describe('every open step on the sub-page of the situations', () => {
   it('says so while none waits', async () => {
     const t = await world(() => ({ items: [], next_before: null }));
     full(t);
-    expect(await screen.findByTestId('home.steps.empty')).toHaveTextContent('No open step waits for you.');
+    expect(await screen.findByTestId('home.steps.empty')).toHaveTextContent('No task waits for you.');
   });
 
   it('says that a read failed, never that none waits, and reads again on "Reload"', async () => {
@@ -271,7 +275,9 @@ describe('every open step on the sub-page of the situations', () => {
     );
     full(t);
     expect(screen.getByTestId('home.steps.loading')).toBeVisible();
-    expect(await screen.findByTestId('home.steps.failed')).toHaveTextContent(/^The open steps could not be read: \S/);
+    expect(await screen.findByTestId('home.steps.failed')).toHaveTextContent(
+      /^The tasks assigned to you could not be read: \S/,
+    );
     expect(screen.queryByTestId('home.steps.empty')).toBeNull();
     fail = false;
     fireEvent.click(screen.getByTestId('home.steps.reload'));

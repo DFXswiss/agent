@@ -91,15 +91,27 @@ export function chosenHandling(filters: readonly ColumnFilter[]): string {
 
 // --- the organization's setting ---
 
-/** The four values of the setting. */
+/** The one working mode that may be preselected for a new task (KONZEPT E-32, ADR-1417). */
+export const COORDINATOR = 'coordinator';
+
+/** The values of the setting. */
 export interface HandlingSettings {
   readonly orchestratorModel: string;
   readonly executorModel: string;
   readonly sessionModel: string;
   readonly defaultHandling: Handling;
+  /** The working modes a new task starts with ticked (ADR-1417 addendum "The default is a setting"); absent where the
+   *  hub is older than the field: then none is preselected, and none is sent with a save. */
+  readonly defaultModes?: readonly string[];
 }
 
-export const SETTING_FIELDS = ['orchestratorModel', 'executorModel', 'sessionModel', 'defaultHandling'] as const;
+export const SETTING_FIELDS = [
+  'orchestratorModel',
+  'executorModel',
+  'sessionModel',
+  'defaultHandling',
+  'defaultModes',
+] as const;
 export type SettingField = (typeof SETTING_FIELDS)[number];
 
 /** The name of each field in the hub's answer and request. */
@@ -108,6 +120,7 @@ export const WIRE_NAMES: Readonly<Record<SettingField, string>> = {
   executorModel: 'executor_model',
   sessionModel: 'session_model',
   defaultHandling: 'default_handling',
+  defaultModes: 'default_modes',
 };
 
 /** The answer of `GET /v1/orgs/{org}/task-handling`. */
@@ -122,17 +135,22 @@ export interface OrgHandling {
 
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== '';
 
-/** The four values of the hub, or null when one is missing or malformed. */
+const isTexts = (value: unknown): value is string[] => Array.isArray(value) && value.every(isText);
+
+/** The values of the hub, or null when one is missing or malformed (`default_modes` may be missing: an older hub). */
 function settingsOf(value: unknown): HandlingSettings | null {
   if (!isRecord(value)) return null;
   const { orchestrator_model: orchestrator, executor_model: executor, session_model: session } = value;
   if (!isText(orchestrator) || !isText(executor) || !isText(session) || !isHandling(value.default_handling))
     return null;
+  const modes = value.default_modes;
+  if (modes !== undefined && !isTexts(modes)) return null;
   return {
     orchestratorModel: orchestrator,
     executorModel: executor,
     sessionModel: session,
     defaultHandling: value.default_handling,
+    ...(modes !== undefined && { defaultModes: modes }),
   };
 }
 
@@ -154,13 +172,18 @@ export async function loadOrgHandling(context: RequestsContext, org: string): Pr
   return parseOrgHandling(await context.client.request('GET', settingPath(org)));
 }
 
-/** `PUT /v1/orgs/{org}/task-handling` with all four values (an admin); the answer is the setting as stored. */
+/** `PUT /v1/orgs/{org}/task-handling` with every value the setting has (an admin); the answer is the setting as stored. */
 export async function saveOrgHandling(
   context: RequestsContext,
   org: string,
   settings: HandlingSettings,
 ): Promise<OrgHandling> {
-  const body = Object.fromEntries(SETTING_FIELDS.map((field) => [WIRE_NAMES[field], settings[field]]));
+  const body = Object.fromEntries(
+    SETTING_FIELDS.filter((field) => settings[field] !== undefined).map((field) => [
+      WIRE_NAMES[field],
+      settings[field],
+    ]),
+  );
   return parseOrgHandling(await context.client.request('PUT', settingPath(org), { body }));
 }
 
@@ -180,7 +203,7 @@ export const REFUSALS = ['running', 'closed', 'orchestrator', 'analysis', 'start
 export type Refusal = (typeof REFUSALS)[number];
 
 /** The hub's reason of a refused change (`409 conflict`, `403 forbidden` with `detail.reason`; `409
- *  combination_unavailable` with `profile`: a task on another agent program never becomes an orchestrator task,
+ *  combination_unavailable` with `profile`: a task on the third agent program never becomes an orchestrator task,
  *  ADR-1012 section 7), else null. */
 export function handlingRefusal(error: unknown): Refusal | null {
   if (!(error instanceof HubError) || !isRecord(error.detail)) return null;

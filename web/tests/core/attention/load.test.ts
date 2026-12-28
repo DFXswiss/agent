@@ -223,13 +223,20 @@ describe('counters', () => {
     expect(t.client.calls[0]!.target).toBe(
       `/v1/me/attention/summary?since=${encodeURIComponent(formatTime(localMidnight(T0)))}`,
     );
-    // a hub of before HOME-TOTALS (no open_total) and failures leave the counters as they were
+    // a hub of before HOME-TOTALS (no open_total) and failures leave the counters as they were, marked as those of an
+    // earlier read until the next good one
+    const failed = () => t.store.getState().attention.acrossFailed;
+    expect(failed()).toBe(false);
     answer = { ...across, total: { ...summary, open_total: undefined } };
     await loadAcross(t.context);
+    expect(failed()).toBe(true);
     answer = new HubError('unavailable', 503);
     await loadAcross(t.context);
     expect(t.store.getState().attention.across).toEqual(across);
+    expect(failed()).toBe(true);
     answer = across;
+    await loadAcross(t.context);
+    expect(failed()).toBe(false);
     const load = loadAcross(t.context);
     t.store.reset();
     await load;
@@ -241,6 +248,38 @@ describe('counters', () => {
     refreshAcross(t.context);
     refreshAcross(t.context);
     expect(calls()).toBe(before + 1);
+  });
+
+  it('over every org of the user are those of the newest read that ended, whatever order the reads end in', async () => {
+    const t = await taskWorld();
+    const waits = (count: number) => ({
+      total: summary,
+      orgs: [{ org_id: t.org, summary }],
+      org_subscription_requests: count,
+    });
+    const ends: ((answer: unknown) => void)[] = [];
+    t.client.on('GET /v1/me/attention/summary', () => new Promise((resolve) => ends.push(resolve)));
+    /** Two reads side by side; the later one ends first, then the earlier one. */
+    const crossed = async (later: unknown, earlier: unknown) => {
+      const from = ends.length;
+      const first = loadAcross(t.context);
+      const second = loadAcross(t.context);
+      ends[from + 1]!(later);
+      await second;
+      ends[from]!(earlier);
+      await first;
+      const { across, acrossFailed } = t.store.getState().attention;
+      return [across?.org_subscription_requests, acrossFailed];
+    };
+    // no answer of a known form counts as a failure
+    expect(await crossed(waits(2), waits(1))).toEqual([2, false]);
+    expect(await crossed(waits(3), null)).toEqual([3, false]);
+    expect(await crossed(null, waits(4))).toEqual([3, true]);
+    // reads that end in their order count one after the other
+    const read = loadAcross(t.context);
+    ends.at(-1)!(waits(5));
+    await read;
+    expect(t.store.getState().attention).toMatchObject({ acrossFailed: false, across: waits(5) });
   });
 
   it('load since local midnight; failures and malformed answers keep the old ones', async () => {

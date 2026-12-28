@@ -16,10 +16,11 @@ in that workgroup:
    never changes, and the pin of step 2 already showed that the owner's connection reads it;
 4. else the commit's tree (`GET /repos/{repo}/git/trees/{sha}?recursive=1`; `truncated: true` is `tree_truncated`), the
    manifest's blob, the plan of `manifest.plan` (every limit before a blob is read), every planned blob
-   (`GET /repos/{repo}/git/blobs/{sha}`, `BLOB_PARALLEL` at once, its decoded size must be the tree's) and
-   `manifest.check_skill`; the set is
-   then kept (written to a temporary file and renamed, the least recently used kept sets beyond `CACHE_BYTES` removed;
-   keeping is a cache, so a write or trim that fails is a log line through `note`, never a failed start);
+   (one fetch over the Git protocol, which GitHub does not count, `objects.fetch`, ADR-370 addendum of 2026-12-26; one
+   it does not bring with `GET /repos/{repo}/git/blobs/{sha}`, `BLOB_PARALLEL` at once; its decoded size must be the
+   tree's) and `manifest.check_skill`; the set is then kept (written to a temporary file and renamed, the least recently
+   used kept sets beyond `CACHE_BYTES` removed; keeping is a cache, so a write or trim that fails is a log line through
+   `note`, never a failed start);
 5. a read or kept set passes the guest's own check before it is used (`manifest.fits_guest`).
 
 GitHub's failures: `404`, `409`, `410`, `422` and `403` (the connection does not reach the repository, the ref or the
@@ -52,7 +53,7 @@ from urllib.parse import quote
 from agent_runner import bulkio
 from agent_runner.credentials import acting
 from agent_runner.credentials.cache import CredentialUnavailable
-from agent_runner.github import ops
+from agent_runner.github import objects, ops
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.skills import manifest
 from agent_runner.skills.manifest import SkillError, SkillSet, Source
@@ -165,6 +166,13 @@ async def blob(github: GitHubClient, source: Source, sha: str, size: int) -> byt
     return found
 
 
+async def _bring(github: GitHubClient, source: Source, shas: Sequence[str]) -> None:
+    """Fetch the blobs `shas` with one Git fetch, so `blob` finds them kept (module docstring, step 4)."""
+    with contextlib.suppress(TimeoutError):
+        async with asyncio.timeout(REQUEST_TIMEOUT_S):
+            await objects.fetch(github, source.repo, shas)
+
+
 def read(path: Path) -> SkillSet | None:
     """A kept set (its access time renewed for the trim); None when there is none or it is damaged."""
     try:
@@ -193,9 +201,11 @@ async def _take(github: GitHubClient, source: Source, sha: str) -> SkillSet:
         raise SkillError("source_unreachable")
     if size > manifest.MAX_MANIFEST_BYTES:
         raise SkillError("size_exceeded")
+    await _bring(github, source, [str(entry["sha"])])
     dirs = manifest.listed(await blob(github, source, str(entry["sha"]), size))
     plans = manifest.plan(tree, source.manifest, dirs)
     wanted = [(blob_sha, length) for planned in plans for _path, blob_sha, length in planned.files]
+    await _bring(github, source, [blob_sha for blob_sha, _length in wanted])
     found = await _blobs(github, source, wanted)
     skills, start = [], 0
     for planned in plans:

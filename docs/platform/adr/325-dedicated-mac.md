@@ -115,7 +115,7 @@ Built and reused (nothing of it is built twice):
 ### 4. Remote screen for the owner (ADR-106)
 The box's own Screen Sharing (RFB on the box's loopback, the allocation's account) is a screen of the VNC block:
 `vnc.open {kind: "mac", id: <session>}` (`agent-platform vnc --mac <session>`) opens the dedicated Mac that session
-works on, while it is assigned, **only for the task owner's own identity** – never an agent, never another member; the
+works on, while it is assigned, **only for the task owner** and, since 2026-12-27, the owner's own agent (ADR-106 section 3b) – never another member; the
 connection ends when the Mac is released.
 The tunnel, its end-to-end encryption and the one-time password are those of
 ADR-106; the runner switches Screen Sharing on with that password (`agent-mac screen-start`) and reaches

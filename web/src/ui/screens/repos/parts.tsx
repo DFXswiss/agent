@@ -2,6 +2,7 @@
 // a branch, the state of a repository's newest read with the reader's state in plain words, the table of the
 // repositories and the notes of a red develop or staging and of a reader that does not read.
 import { Link } from 'react-router-dom';
+import { addressWith } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
 import {
   BRANCHES,
@@ -33,6 +34,17 @@ export function repoPath(org: string, repo?: string): string {
   if (repo === undefined) return base;
   const [owner = '', name = ''] = repo.split('/');
   return `${base}/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
+}
+
+/** The list page of every pull request of `repo`. */
+export const repoPullsPath = (org: string, repo: string): string => `${repoPath(org, repo)}/pulls`;
+
+/** The key of the address for what the overview shows alone (`RepoShow`), on the page and on its list page. */
+export const SHOW_KEY = 'show';
+
+/** The page of the measuring runs (ADR-2852). */
+export function measuringPath(org: string): string {
+  return `/o/${encodeURIComponent(org)}/repos/measuring`;
 }
 
 /** How a row names its repository: `owner/name`, else its alias. */
@@ -245,23 +257,43 @@ export function Status({
   return null;
 }
 
-/** The note of the repositories whose `develop` or `staging` is red: it blocks every merge there. */
-export function BlockedNote({ repos }: { readonly repos: readonly RepoRow[] }) {
-  const { t } = useI18n();
-  const blocked = repos.filter((row) => row.blocked).map(repoLabel);
-  if (blocked.length === 0) return null;
+/** The note of the repositories whose `develop` or `staging` is red: it blocks every merge there. The hub names the
+ *  first ten (`names`) of `total`; with more, the link leads to all of them. */
+export function BlockedNote({
+  org,
+  names,
+  total,
+}: {
+  readonly org: string;
+  readonly names: readonly string[];
+  readonly total: number;
+}) {
+  const { t, locale } = useI18n();
+  if (names.length === 0) return null;
   return (
     <p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-4 text-red-900" data-testid="repos.blocked">
-      {t('repos.blocked', { repos: blocked.join(', ') })}
+      {t('repos.blocked', { repos: names.join(', ') })}
+      {total > names.length && (
+        <>
+          {' '}
+          <Link
+            className="inline-flex min-h-11 items-center underline"
+            to={addressWith(`${repoPath(org)}/all`, { [SHOW_KEY]: 'blocked' })}
+            data-testid="repos.blocked.show-all"
+            data-total={total}
+          >
+            {t('calm.overview.show-all', { count: formatNumber(total, locale) })}
+          </Link>
+        </>
+      )}
     </p>
   );
 }
 
-/** The note of a reader that does not read (one reader for every repository: the first row that says so names it). */
-export function ReaderNote({ repos }: { readonly repos: readonly RepoRow[] }) {
+/** The note of a reader that does not read (one reader for every repository; null: it reads). */
+export function ReaderNote({ reader }: { readonly reader: Reader | null }) {
   const { t } = useI18n();
-  const reader = repos.find((row) => row.reader.state !== 'ok')?.reader;
-  if (reader === undefined) return null;
+  if (reader === null || reader.state === 'ok') return null;
   return (
     <p className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-900" data-testid="repos.reader.note">
       {t(reader.state === 'not_configured' ? 'repos.reader.note.not_configured' : 'repos.reader.note.throttled')}{' '}

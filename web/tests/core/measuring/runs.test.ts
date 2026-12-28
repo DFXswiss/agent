@@ -1,0 +1,154 @@
+// U-WEB-core-measuring (ADR-2852): the reads and writes of the measuring runs - the form of an answer, the requests, and
+// how a page read again meets the rows shown.
+import { describe, expect, it } from 'vitest';
+import {
+  extended,
+  loadRuns,
+  nameOf,
+  refreshed,
+  rereadRuns,
+  saveSetting,
+  startRuns,
+  stopRun,
+  taskIn,
+} from '../../../src/core/measuring/runs';
+import { taskWorld } from '../tasks/world';
+import { OLDER, OLDEST, RUN, runPage, runRow, TASK } from './answers';
+
+async function served(answer: unknown) {
+  const t = await taskWorld();
+  const asked: string[] = [];
+  t.client.on(`GET /v1/orgs/${t.org}/measuring-runs`, (_body, target) => {
+    asked.push(target);
+    return answer;
+  });
+  return { t, asked, read: (before?: string) => loadRuns(t.context, t.org, before) };
+}
+
+describe('the reads of the measuring runs', () => {
+  it('reads a page and asks for the one after it', async () => {
+    const { t, asked, read } = await served(runPage([runRow(RUN)], { next_before: RUN }));
+    const page = await read();
+    expect(page.next).toBe(RUN);
+    expect(page.setting).toEqual({ taskId: TASK, freePercent: 30 });
+    expect(page.repositories.map(nameOf)).toEqual(['dfxswiss/front-api', 'api']);
+    expect(page.runs[0]).toMatchObject({ id: RUN, state: 'done', number: 141, rows: { total: 24, failed: 2 } });
+    await read(RUN);
+    expect(asked).toEqual([`/v1/orgs/${t.org}/measuring-runs`, `/v1/orgs/${t.org}/measuring-runs?before=${RUN}`]);
+  });
+
+  it.each([
+    ['no object', null],
+    ['no runs', { ...runPage([]), runs: null }],
+    ['an unknown state', runPage([runRow(RUN, { state: 'odd' })])],
+    ['no name at all', runPage([runRow(RUN, { repo: null })])],
+    ['an ID that is none', runPage([runRow('x')])],
+    ['a text that is none', runPage([runRow(RUN, { head: 7 })])],
+    ['a repository that is no object', runPage([], { repositories: ['api'] })],
+    ['a setting without its task', runPage([], { setting: { task_id: null, free_percent: 30 } })],
+    ['a count below 0', runPage([runRow(RUN, { rows: { total: -1, passed: 0, failed: 0 } })])],
+  ])('refuses an answer with %s', async (_name, answer) => {
+    const { read } = await served(answer);
+    await expect(read()).rejects.toMatchObject({ code: 'response_invalid' });
+  });
+
+  it('keeps the older rows while the newest page meets them, else begins anew', async () => {
+    const { t } = await served(null);
+    const page = async (runs: unknown[], over: Record<string, unknown> = {}) => {
+      t.client.on(`GET /v1/orgs/${t.org}/measuring-runs`, () => runPage(runs as never, over));
+      return loadRuns(t.context, t.org);
+    };
+    const ids = (found: { readonly runs: readonly { readonly id: string }[] }) => found.runs.map((run) => run.id);
+    const shown = extended(
+      await page([runRow(OLDER)], { next_before: OLDER }),
+      await page([runRow(OLDER), runRow(OLDEST)]),
+    );
+    expect(ids(shown)).toEqual([OLDER, OLDEST]);
+    const newest = await page([runRow(RUN), runRow(OLDER, { state: 'failed', reason: 'x' })], { next_before: OLDER });
+    const met = refreshed(shown, newest);
+    expect(ids(met)).toEqual([RUN, OLDER, OLDEST]);
+    expect(met.runs[1]!.state).toBe('failed');
+    expect(met.next).toBeNull(); // the last page is shown already
+    const apart = refreshed(shown, await page([runRow(RUN)], { next_before: RUN }));
+    expect(ids(apart)).toEqual([RUN]);
+    expect(apart.next).toBe(RUN);
+  });
+
+  it('reads the older pages again only while a run shown under way stands on one of them', async () => {
+    const t = await taskWorld();
+    const asked: (string | null)[] = [];
+    const last = { state: 'measuring' };
+    t.client.on(`GET /v1/orgs/${t.org}/measuring-runs`, (_body, target) => {
+      const before = new URLSearchParams(target.split('?')[1] ?? '').get('before');
+      asked.push(before);
+      if (before === null) return runPage([runRow(RUN)], { next_before: RUN });
+      if (before === RUN) return runPage([runRow(OLDER, last)], { next_before: OLDER });
+      return runPage([runRow(OLDEST)]);
+    });
+    const newest = await rereadRuns(t.context, t.org, null);
+    expect(newest.next).toBe(RUN);
+    const shown = extended(newest, await loadRuns(t.context, t.org, RUN));
+    asked.length = 0;
+    last.state = 'stopped';
+    const again = await rereadRuns(t.context, t.org, shown);
+    expect(asked).toEqual([null, RUN]);
+    expect(again.runs.map((run) => run.state)).toEqual(['done', 'stopped']);
+    expect(again.next).toBe(OLDER);
+    asked.length = 0;
+    await rereadRuns(t.context, t.org, again);
+    expect(asked).toEqual([null]);
+  });
+});
+
+describe('the writes of the measuring runs', () => {
+  it('starts, stops and names the task', async () => {
+    const t = await taskWorld();
+    const sent: unknown[] = [];
+    const base = `/v1/orgs/${t.org}/measuring-runs`;
+    t.client.on(`POST ${base}`, (body) => {
+      sent.push(body);
+      return { runs: [{ repo: null, alias: 'api', id: RUN, joined: true, reason: null }] };
+    });
+    t.client.on(`POST ${base}/${RUN}/stop`, (body) => {
+      sent.push(body);
+      return { id: RUN, stopped: true };
+    });
+    t.client.on(`PUT /v1/orgs/${t.org}/measuring-setting`, (body) => {
+      sent.push(body);
+      return body;
+    });
+    expect(await startRuns(t.context, t.org, 'api')).toEqual([
+      { repo: null, alias: 'api', id: RUN, joined: true, reason: null },
+    ]);
+    await stopRun(t.context, t.org, RUN);
+    await saveSetting(t.context, t.org, { taskId: TASK, freePercent: 40 });
+    expect(sent).toEqual([{ repo: 'api' }, {}, { task_id: TASK, free_percent: 40 }]);
+  });
+
+  it('refuses the answer of a start that does not say whether the run was joined', async () => {
+    const t = await taskWorld();
+    t.client.on(`POST /v1/orgs/${t.org}/measuring-runs`, () => ({
+      runs: [{ repo: null, alias: 'api', id: RUN, joined: 1, reason: null }],
+    }));
+    await expect(startRuns(t.context, t.org, 'api')).rejects.toMatchObject({ code: 'response_invalid' });
+  });
+
+  it('finds the task in its address', () => {
+    expect(taskIn(TASK)).toBe(TASK);
+    expect(taskIn(` https://agent.dfx.swiss/o/x/t/${TASK}?tab=1#a `)).toBe(TASK);
+    expect(taskIn(`https://agent.dfx.swiss/o/x/t/${TASK}/`)).toBe(TASK);
+    expect(taskIn(`https://agent.dfx.swiss/o/x/t/${TASK.toUpperCase()}/files/a.txt?line=2`)).toBe(TASK);
+    // another address with an ID in it names no task
+    expect(taskIn(`https://agent.dfx.swiss/o/${TASK}`)).toBeNull();
+    expect(taskIn(`https://agent.dfx.swiss/o/${TASK}/t/x`)).toBeNull();
+    expect(taskIn(`https://agent.dfx.swiss/o/x/wg?next=/o/x/t/${TASK}`)).toBeNull();
+    expect(taskIn(`https://example.com/t/${TASK}`)).toBeNull();
+    // the task the browser would open, not one the text only passes
+    expect(taskIn(`https://agent.dfx.swiss/o/x/t/${RUN}/../${TASK}`)).toBe(TASK);
+    expect(taskIn(`https://agent.dfx.swiss/o/x/t/${TASK}/../../wg`)).toBeNull();
+    expect(taskIn(`https://no host/o/x/t/${TASK}`)).toBeNull();
+    expect(taskIn(`ftp://agent.dfx.swiss/o/x/t/${TASK}`)).toBeNull();
+    expect(taskIn('task 7')).toBeNull();
+    expect(taskIn('0190f000-0000-4000-8000-00000000aa01')).toBeNull();
+  });
+});

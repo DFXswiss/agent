@@ -1,7 +1,7 @@
 // The full list of the watchers of a task (ADR-906 sections 9 and 10; calm pages C4; work package WM-17): route
 // `/o/:org/t/:task/watchers`, the sub-page of the task page, whose detail column shows the hub's count and the first
 // watchers and "Show all {n} watchers" to here (`WatchersField.tsx`). Every watcher the hub answers to this reader (only
-// people who read the task, invariant 2), in the hub's order, read in pages of 200 ("Load more" on request), each with
+// people who read the task, invariant 2), in the hub's order, read in pages of 200 as it is scrolled, each with
 // since when and why the person watches, in the shared sub-page shell. The route belongs to work management
 // (`WORK_ROUTE`): while the hub has it off, the address shows the not-found page.
 import { useEffect, useState } from 'react';
@@ -98,10 +98,11 @@ function WatchersPage({ row }: { readonly row: TaskRow }) {
       ready={read.items.length > 0 || read.status === 'ready'}
       hasMore={read.next !== null}
       loading={read.status === 'loading'}
+      failed={read.status === 'error'}
       onLoadMore={readOn}
       testId="task.watchers.page"
       rowAttributes={(item) => ({ 'data-testid': 'task.watchers.item', 'data-user': item.user_id })}
-      // a further page that failed: said above the list, "Read again" (or "Load more") reads it again
+      // a further page that failed: said above the list, "Read again" there or "Try again" at the end reads it again
       {...(read.status === 'error' &&
         !failedFirst && {
           intro: (

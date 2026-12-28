@@ -59,6 +59,14 @@ export function withAddress(address: AddressParts, changes: AddressChanges): Add
   };
 }
 
+/** The address `to` (a path, with or without a query and a fragment) with `changes` applied: a link that takes the
+ *  chosen filters along. */
+export function addressWith(to: string, changes: AddressChanges): string {
+  const [, path, search = '', hash = ''] = /^([^?#]*)(\?[^#]*)?(#.*)?$/s.exec(to)!;
+  const next = withAddress({ search, hash }, changes);
+  return `${path!}${next.search}${next.hash}`;
+}
+
 /** Those of `keys` that have a value, in their order. */
 export function activeKeys(values: Readonly<Record<string, string>>, keys: readonly string[]): string[] {
   return keys.filter((key) => (values[key] ?? '') !== '');

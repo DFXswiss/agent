@@ -13,8 +13,10 @@ Measured per route, `TRIES` calls each, and printed (the figures of #2763):
 - the duration at the hub (`HubTime`, ADR-1191 section 2), held to the bound for every single call;
 - the statements and their time by owner (`agent_hub.http.timing`): the route's own, and the worker's
   (`signal scheduler`);
-- how long each transaction holds the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`, which the placement's
-  `occupancy.lock` is): from the statement that takes it to the `COMMIT` or `ROLLBACK` of its connection, by owner;
+- how long each transaction holds the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`) or, without it, the
+  placement lock (`agent_hub.scheduler.occupancy.LOCK`): from the statement that takes it to the `COMMIT` or `ROLLBACK`
+  of its connection, by lock and owner. The route holds the audit lock for its own events; the worker's placement holds
+  the placement lock and never the audit lock (ADR-2964);
 - the delay until the device learns its session: from the call's start at the client to the `session.start` hint
   for that session (`agent_hub.stream.publish`), one hint per call."""
 
@@ -35,6 +37,7 @@ from agent_core.record.connection import parse_connection_string
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.db import pool as pool_module
 from agent_hub.http import timing
+from agent_hub.scheduler import occupancy
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.stream import publish
 from tests.platform.hub import scheduler_hold
@@ -54,6 +57,8 @@ PROMPT = "POST /v1/tasks/{task}/prompts"
 WORKER = "signal scheduler"
 """The owners of the statements in the hub's own timing (`agent_hub.http.timing.Owner.name`): the two routes and the
 scheduler's worker."""
+AUDIT, PLACEMENT = "audit lock", "placement lock"
+"""The locks `LockHolds` tells apart; a transaction that takes both holds the audit lock."""
 START = "session.start"
 """The device hint that tells a device its new session (`agent_hub.stream.publish.hint`)."""
 
@@ -72,23 +77,30 @@ def hub_pool(migrated_db: HubDatabase) -> Iterator[ConnectionPool[psycopg.Connec
 
 
 class LockHolds:
-    """How long each transaction of the hub's timed connections holds the audit lock: from the statement that takes
-    it (`pg_advisory_xact_lock` or `pg_try_advisory_xact_lock` of `AUDIT_LOCK`) to the end of its transaction (the
-    `COMMIT` or `ROLLBACK` psycopg sends through `TimedConnection._exec_command`), by the owner that took it."""
+    """How long each transaction of the hub's timed connections holds the audit lock, or the placement lock without the
+    audit lock: from the statement that takes it (`pg_advisory_xact_lock` or `pg_try_advisory_xact_lock` of `AUDIT_LOCK`
+    or `occupancy.LOCK`) to the end of its transaction (the `COMMIT` or `ROLLBACK` psycopg sends through
+    `TimedConnection._exec_command`), by the lock and the owner that took it."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._taken: dict[int, tuple[str, float]] = {}
-        self.held: dict[str, list[float]] = defaultdict(list)
+        self._taken: dict[int, tuple[tuple[str, str], float]] = {}
+        self.held: dict[tuple[str, str], list[float]] = defaultdict(list)
 
     def taken(self, connection: object, query: object, params: object) -> None:
-        if not isinstance(params, tuple | list) or AUDIT_LOCK not in params:
+        if not isinstance(params, tuple | list) or not {AUDIT_LOCK, occupancy.LOCK}.intersection(
+            key for key in params if isinstance(key, int)
+        ):
             return
         if "advisory_xact_lock" not in timing.query_text(query):
             return
         owner = timing.CURRENT.get()
+        name = owner.name if owner is not None else "-"
         with self._lock:
-            self._taken.setdefault(id(connection), (owner.name if owner is not None else "-", time.perf_counter()))
+            found = self._taken.get(id(connection))
+            if found is None or (AUDIT_LOCK in params and found[0][0] == PLACEMENT):
+                lock = AUDIT if AUDIT_LOCK in params else PLACEMENT
+                self._taken[id(connection)] = ((lock, name), time.perf_counter() if found is None else found[1])
 
     def ended(self, connection: object) -> None:
         with self._lock:
@@ -161,13 +173,14 @@ def _measured(
     holds: LockHolds,
     starts: Starts,
     ahead: Callable[[], None],
-) -> tuple[list[float], dict[str, list[float]]]:
+) -> tuple[list[float], dict[tuple[str, str], list[float]]]:
     """`TRIES` calls of `call` (one request each, answering the session it created), each followed by the worker;
-    `ahead` runs before each, outside its times and its holds. In every single call the route and the worker each held
-    the audit lock, so a call whose hold the watchers do not see fails here. Printed: the figures of the module
-    docstring. The durations at the hub, and every hold by its owner."""
+    `ahead` runs before each, outside its times and its holds. In every single call the route held the audit lock
+    and the worker the placement lock, so a call whose hold the watchers do not see fails here, and so does a worker
+    that held the audit lock (ADR-2964). Printed: the figures of the module docstring. The durations at the hub, and
+    every hold by its lock and owner."""
     before = _statements((route, WORKER))
-    every: dict[str, list[float]] = defaultdict(list)
+    every: dict[tuple[str, str], list[float]] = defaultdict(list)
     hub: list[float] = []
     delays: list[float] = []
     for number in range(1, TRIES + 1):
@@ -182,17 +195,18 @@ def _measured(
         assert session in starts.at, f"the device of {session} was told its session"
         delays.append(starts.at[session] - begun)
         found = {owner: list(held) for owner, held in holds.held.items()}
-        assert {route, WORKER} <= set(found), f"{name}, call {number}: the audit lock was held by {sorted(found)}"
-        for owner, held in found.items():
-            every[owner].extend(held)
+        assert {(AUDIT, route), (PLACEMENT, WORKER)} <= set(found), f"{name}, call {number}: held {sorted(found)}"
+        assert (AUDIT, WORKER) not in found, f"{name}, call {number}: the placement held the audit lock"
+        for key, held in found.items():
+            every[key].extend(held)
     after = _statements((route, WORKER))
     for owner in (route, WORKER):
         count = (after[owner][0] - before[owner][0]) / TRIES
         ms = (after[owner][1] - before[owner][1]) * 1000 / TRIES
         print(f"E-87 {name} statements of {owner}: {count:.1f} per call, {ms:.1f} ms per call")
-    for owner, held in sorted(every.items()):
+    for (lock, owner), held in sorted(every.items()):
         print(
-            f"E-87 {name} audit lock held by {owner}: {len(held)} times, longest {max(held) * 1000:.1f} ms, every"
+            f"E-87 {name} {lock} held by {owner}: {len(held)} times, longest {max(held) * 1000:.1f} ms, every"
             f" ms {[round(value * 1000, 1) for value in held]}"
         )
     print(f"E-87 {name}: {max(hub) * 1000:.1f} ms; every call ms {[round(value * 1000, 1) for value in hub]}")
@@ -205,7 +219,7 @@ def _measured(
 
 class Watched:
     """The routes of one test measured with one set of watchers (`watched`): the seconds of every request at the hub by
-    name (`requests`) and of every hold of the audit lock by name and owner (`held`)."""
+    name (`requests`) and of every hold of a lock by name, lock and owner (`held`)."""
 
     def __init__(self, hub_time: HubTime, holds: LockHolds, starts: Starts) -> None:
         self._hub_time, self._holds, self._starts = hub_time, holds, starts
@@ -219,7 +233,7 @@ class Watched:
         self.requests[name], found = _measured(
             name, route, call, hub_time=self._hub_time, holds=self._holds, starts=self._starts, ahead=ahead
         )
-        self.held.update({f"{name}, audit lock held by {owner}": held for owner, held in found.items()})
+        self.held.update({f"{name}, {lock} held by {owner}": held for (lock, owner), held in found.items()})
 
     def over(self, bound: float) -> dict[str, list[float]]:
         """Every request and every hold of `bound` seconds or more, in ms, by name."""

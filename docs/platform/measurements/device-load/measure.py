@@ -17,10 +17,14 @@ It prints:
   phases are apart, so the sampling never disturbs the figures of the others.
 
 A phase is `<factor>[+<percent>][@<ms>][-profile]`: the factor times the rates of production; a thread of the hub that
-computes that share of a core, for the other work of production's process, which this scene does not have; another switch
-interval of the interpreter than the hub's own. `0` leaves the hub alone with its jobs. Endpoints that `RATES` leaves
-out (operations, reports of pull requests, the mirror: a seventh of production's requests) are replaced by more of the
-others in their proportion.
+computes that share of a core, for the other work of production's process, which this scene does not have; a switch
+interval of the interpreter other than the hub's own. `0` leaves the hub alone with its jobs. Endpoints that `RATES`
+leaves out (operations, reports of pull requests, the mirror: a seventh of production's requests) are replaced by more
+of the others in their proportion.
+
+The phase `pulls` is another one: one client sends pulls, each after the answer before it and for the next device. Its
+figures per request - processor time and waits of the process - compare two checkouts that the spread of the phases
+above does not tell apart, because nothing queues.
 
 Usage (in the root of a checkout, with `.[platform,platform-test]`, `py-spy`, `AGENT_HUB_TEST_POSTGRES` and the free
 port 8788; an older checkout by the path of this file with its `src` first in `PYTHONPATH`):
@@ -56,7 +60,8 @@ sys.path.insert(0, str(HERE.parent / "device-lane"))
 import importlib.util  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("device_lane", HERE.parent / "device-lane" / "measure.py")
-assert _spec is not None and _spec.loader is not None
+assert _spec is not None
+assert _spec.loader is not None
 lane = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(lane)
 base = lane.base
@@ -83,6 +88,7 @@ CHUNK = 256 * 1024
 CHUNKS = 8
 TICKET_POLLS = 6
 STRETCH_S = 0.01
+PULLS = "pulls"
 KINDS = "prompt,settings.skills,settings.workgroup,task.agent_name,task.meta,whiteboard.entry"
 FRAME = re.compile(r"^(?P<function>.+) \((?P<file>[^:()]+)(?::\d+)?\)$")
 
@@ -199,7 +205,8 @@ class Mix:
         ticket, step = divmod(self.polls, TICKET_POLLS + 1)
         self.polls += 1
         action = "close" if step == TICKET_POLLS else "poll"
-        body = {"session_id": self.session, "ticket": f"{ticket + 1:016x}", "cpus": 2, "kind": "work", "action": action}
+        size = {"cpus": 1, "kind": "work"}  # a work VM has one core
+        body = {"session_id": self.session, "ticket": f"{ticket + 1:016x}", **size, "action": action}
         return self.auth, {"method": "POST", "url": "/v1/device/work-start", "json": body}
 
     def github_budgets(self) -> tuple[Any, Json]:
@@ -301,6 +308,24 @@ def drive(mixes: list[Mix], factor: float, seconds: float) -> Counter[str]:
     return answers
 
 
+def pulls(mixes: list[Mix], seconds: float) -> Counter[str]:
+    """One pull after the other for `seconds`: the phase `pulls`. The devices take turns, or the rate limit of one
+    device refuses a part of them and the figures count refusals."""
+    import httpx
+
+    answers: Counter[str] = Counter()
+    with httpx.Client(base_url=base.BASE, timeout=60, verify=False) as client:
+        ends = time.perf_counter() + seconds
+        while time.perf_counter() < ends:
+            mix = mixes[answers["pull 200"] % len(mixes)]
+            auth, request = mix.pull()
+            found = client.request(auth=auth, **request)
+            found.raise_for_status()
+            answers["pull 200"] += 1
+            mix.cursors[:] = [f"{scope}:{seq}" for scope, seq in found.json()["heads"].items()]
+    return answers
+
+
 # --- the figures ---
 
 
@@ -318,6 +343,9 @@ def report(title: str, phase: str, found: Json) -> None:
     print("CPU by thread: " + ", ".join(f"{name} {100 * cpu / seconds:.1f} %" for name, cpu in kinds if cpu > 0.05))
     if not requests:
         return
+    if phase == PULLS:
+        count = len(requests)
+        print(f"Per request: {1000 * found['cpu_s'] / count:.3f} ms CPU, {found['switches'] / count:.2f} waits")
     calls: dict[str, list[list[Any]]] = defaultdict(list)
     for request in requests:
         calls[request[0]].append(request)
@@ -383,7 +411,8 @@ def main() -> int:
     from tests.platform.hub.conftest import hub_environ
 
     lane.DEVICES = DEVICES
-    phases = [(phase, *re.match(r"([\d.]+)(?:\+(\d+))?(?:@([\d.]+))?", phase).groups()) for phase in options.phases]
+    form = re.compile(r"([\d.]+)(?:\+(\d+))?(?:@([\d.]+))?")
+    phases = [(phase, *form.match("0" if phase == PULLS else phase).groups()) for phase in options.phases]
     pushes = sum(float(phase[1]) for phase in phases) * 1.2 * RATES["outbox"] * SCALE / 60 * options.seconds / DEVICES
     figures: Json = {}
     with base.fresh_database() as database, tempfile.TemporaryDirectory() as directory:
@@ -411,7 +440,10 @@ def main() -> int:
                     asked = ["record", "--pid", str(hub.pid), "--gil", "--threads", "--nolineno", "--format", "raw"]
                     asked += ["--rate", "200", "--duration", str(int(options.seconds)), "--output", str(folded)]
                     spy = subprocess.Popen([shutil.which("py-spy") or "py-spy", *asked], stdout=subprocess.DEVNULL)
-                answers = drive(mixes, float(factor), options.seconds)
+                if phase == PULLS:
+                    answers = pulls(mixes, options.seconds)
+                else:
+                    answers = drive(mixes, float(factor), options.seconds)
                 hub.stdin.write(b"end\n")
                 hub.stdin.flush()
                 base.wait_for(result.exists, hub, "the hub wrote no figures", log)

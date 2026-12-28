@@ -26,13 +26,12 @@
 //
 // The table renders at most `MAX_ROWS` rows (ADR-086 section 1); the detail's card and the rows of its open VMs are one
 // `WindowedList` (at most `DEVICE_MAX_ROWS`), memoized on their content. The hub's list is read page by page (pages of 200, newest enrolment first): while older pages exist
-// the rows end with the last device the loaded pages name and "Load more" reads the next page (`listedRows`); the log
+// the rows end with the last device the loaded pages name and reading on brings the next page (`listedRows`); the log
 // change and the presence poll read the whole loaded range again (one request per loaded page), so every shown row has
 // current presence. A capped answer of an old hub says so.
 import '../../../core/i18n/lazy/devices';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import type { ListPaging } from '../../../core/lists/window';
 import type { MonitoredDevice } from '../../../core/monitoring/overview';
 import { submitBatch } from '../../../core/org/batch';
 import {
@@ -53,6 +52,7 @@ import {
   unpairPlan,
 } from '../../../core/org/devices';
 import { keyRing } from '../../../core/org/batch';
+import { labelUnnamedDevicesOnce } from '../../../core/org/device-names';
 import { pullOnce } from '../../../core/tasks/pull';
 import { Card } from '../../calm/Card';
 import { Info } from '../../calm/Info';
@@ -98,7 +98,7 @@ const hubKey = (row: HubDevice) => row.device_id;
 
 /**
  * The hub's device list page by page (`usePagedList`, pages of 200), read again on every log change and every
- * `POLL_MS` while visible (module comment): a re-read covers the pages loaded so far, so "Load more" keeps the presence
+ * `POLL_MS` while visible (module comment): a re-read covers the pages loaded so far, so reading on keeps the presence
  * of the older devices current as well.
  */
 function useHubDevices(org: string, head: string | null): PagedList<HubDevice> {
@@ -157,7 +157,7 @@ export function deviceListRows(
       stale: monitored !== null && input !== null && staleAt(monitored, input.now),
     });
     if (!open || build === null) continue;
-    deviceChildren(build, node ?? { device: { device_id: row.id, session_limit: null } as MonitoredDevice, vms: [] });
+    deviceChildren(build, node ?? { device: { device_id: row.id } as MonitoredDevice, vms: [] });
     list.push(...build.rows.splice(0));
   }
   return list;
@@ -184,20 +184,15 @@ const listRowKey = (item: DeviceListRow): string => item.key;
  *  with 100 cards shown and up to 9 069 in the table window of 200, over the page budget of 6 000 (KOR-35). */
 export const DEVICE_MAX_ROWS = PAGE;
 
-/** The entries of the whole list while only the devices of the loaded pages are shown: every device of the log and the
- *  rows of the open cards (the list counts entries, a card and each row below it). */
-export const listTotal = (devices: number, shown: number, items: number): number => devices + (items - shown);
-
 /** The device cards with the rows of the open ones, newest device first, windowed; a poll re-renders only rows whose
  *  content changed. */
 export function DeviceList(props: {
   readonly items: readonly DeviceListRow[];
   readonly actions: TreeActions;
-  /** "Load more" of the hub's next page, and the number of all devices while only some are shown. */
-  readonly paging?: ListPaging;
-  readonly total?: number;
+  /** Something stands below the list (a dialog's button): rows come on request only (`WindowedList`, an open place). */
+  readonly byHand?: boolean;
 }) {
-  const { items, actions, paging, total } = props;
+  const { items, actions, byHand = false } = props;
   return (
     <TreeContext.Provider value={actions}>
       <WindowedList
@@ -209,12 +204,11 @@ export function DeviceList(props: {
         newest="start"
         page={PAGE}
         maxRows={DEVICE_MAX_ROWS}
+        byHand={byHand}
         testId="devices.list"
-        labels={{ older: 'devices.list.more', newer: 'devices.list.above', newest: 'devices.list.top' }}
+        newestLabel="devices.list.top"
         rowAttributes={listRowAttributes}
         rowHeight="lg"
-        {...(paging !== undefined && { hasMore: paging.hasMore, loading: paging.loading, onLoadMore: paging.loadMore })}
-        {...(total !== undefined && { total })}
       />
     </TreeContext.Provider>
   );
@@ -253,8 +247,6 @@ export function RetiredNotices(props: {
         id: 'name',
         header: t('devices.retired.column.device'),
         kind: 'title',
-        sortable: true,
-        sortValue: ({ row }) => deviceName(t, row),
         cell: ({ row, retired }) => (
           <span data-testid="devices.retired.name" title={t('devices.retired.reason', { reason: retired.reason })}>
             {deviceName(t, row)}
@@ -268,9 +260,6 @@ export function RetiredNotices(props: {
         id: 'when',
         header: t('devices.retired.column.when'),
         kind: 'time',
-        sortable: true,
-        numeric: true,
-        sortValue: ({ retired }) => Date.parse(retired.at),
         cell: ({ retired }) => <TimeLabel at={Date.parse(retired.at)} testId="devices.retired.time" />,
       },
       {
@@ -344,7 +333,10 @@ export function DevicesScreen() {
   const monitoring = useMonitoringData();
   const ready = state !== null;
   useEffect(() => {
-    if (ready) pullOnce(app.tasks, org, org, { kinds: [DEVICE_PROFILE] }).catch(() => 0);
+    if (!ready) return;
+    pullOnce(app.tasks, org, org, { kinds: [DEVICE_PROFILE] }).catch(() => 0);
+    // an admin's client labels the devices without a label here, once per org and sign-in
+    void labelUnnamedDevicesOnce(app.tasks, org);
   }, [app, org, ready]);
   // the platform log is verified by the log job of an org; a fresh session may not have run it yet
   const platformMissing = ready && verified === null;
@@ -444,7 +436,7 @@ export function DevicesScreen() {
         >
           {/* the measured values' state (not loaded, stale) belongs to them: in the detail, not above the table */}
           <OverviewNotes view={monitoring} />
-          <DeviceList items={items} actions={monitoring.actions} />
+          <DeviceList items={items} actions={monitoring.actions} byHand />
         </Dialog>
       )}
       {admin && <DeviceInvites org={org} state={state} directory={directory} />}

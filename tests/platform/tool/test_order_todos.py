@@ -257,7 +257,8 @@ def test_the_command_again_with_its_id_answers_the_task_it_created(tool: Tool, o
 
 def test_the_second_send_without_a_default_mode_keeps_the_events(tool: Tool, on: HubFake, account: User) -> None:
     """`tasks._posted`: the hub refuses a mode only a default named, and the same body goes once more without it."""
-    on.features = {"work_management": True, todos.FEATURE: True, "coordinator_default": True}
+    on.features = {"work_management": True, todos.FEATURE: True, "task_handling": True}
+    assert tool.run("org", "task-handling", "--set", "default_modes=coordinator")[0] == 0
     wg = default_wg(on, account)
     left = [1]
 

@@ -29,9 +29,12 @@ from agent_hub.audit.chain import AUDIT_LOCK, TRY_AUDIT_LOCK
 from agent_hub.credentials import eligibility, notices, records
 from agent_hub.credentials import routes as credential_routes
 from agent_hub.crypto.ids import uuid7
+from agent_hub.orgs import logs
 from agent_hub.requests import store as request_store
 from agent_hub.requests.store import expire_due
 from agent_hub.subscriptions import orgowned as transfers
+from agent_hub.subscriptions import verdict
+from agent_hub.subscriptions.outbox import slot_of
 from tests.platform.hub.credentials.test_device import (
     LOGIN_BODY,
     PROGRAM_LOGIN,
@@ -41,6 +44,7 @@ from tests.platform.hub.credentials.test_device import (
     program_device,
 )
 from tests.platform.hub.github.support import Studio
+from tests.platform.hub.seeding import storing
 from tests.platform.hub.subscriptions.test_org_owned import (
     _first_key,
     _key_epoch,
@@ -131,7 +135,7 @@ def test_the_login_of_the_organizations_subscription_gets_the_devices_of_its_key
     """`agent-platform program login --org` asks `GET /v1/me/devices?purpose=program_login&org=` (`devicereq.
     org_serving_device`): an active admin - one admitted without consent and one without own access to the
     organization's workgroups - gets every device that holds the organization's key (`purposes.ORG_KEY_PURPOSES`,
-    `eligibility.org_key_holders`), as for the login of its first-program subscriptions, with the device that runs the
+    `eligibility.HOLDERS`), as for the login of its first-program subscriptions, with the device that runs the
     program's login preferred, and its `program.login` to that device is admitted; the admitted admin's own `CK` names
     no device of the organization."""
     studio = Studio(desk)
@@ -352,6 +356,75 @@ def test_the_person_moves_the_own_login_to_the_organization_without_a_new_login_
     assert admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()["program_records"] == []
 
 
+@pytest.mark.parametrize("kind", ["claude_subscription", KIND])
+def test_every_way_to_write_an_organizations_subscription_leaves_a_record_that_verifies(desk: Any, kind: str) -> None:
+    """Each path that stores an organization's record of either program stores the signature it checked with the whole
+    header and ciphertext: the move from a person, the renewal of the elected device, the rotation of the
+    organization's key and a new login on a device. So the access decision never finds a stored record it cannot verify
+    while its writer is one of the organization - also after a restart of the hub, which keeps no check and no log."""
+    studio = Studio(desk)
+    admin, device = studio.scene.admin, studio.scene.device
+    program = kind == KIND
+    _first_key(studio)
+    program_device(desk, device)
+    _online(studio, device)
+    record_id = uuid7()
+
+    def sealed(version: int, author: Any, epoch: int = 1) -> Json:
+        return studio.desk.record(
+            studio.org_actor,
+            kind,
+            record_id=record_id,
+            version=version,
+            epoch=epoch,
+            author=author,
+            key=studio.org_key(epoch),
+            body=PROGRAM_LOGIN,
+        )
+
+    def device_write(record: Json, expected: int, request_id: str | None = None) -> Any:
+        if program:
+            extra: Json = {"renewal": True} if request_id is None else {"request_id": request_id}
+            return _store(studio, record, expected, **extra)
+        body = {"owner_id": studio.org, "record": record, "expected_version": expected}
+        if request_id is not None:
+            body["request_id"] = request_id
+        return desk.client(device).put(f"/v1/device/subscriptions/{record_id}", json=body)
+
+    def verifies(version: int) -> None:
+        verdict._SIGNED.clear()
+        verdict._NAMED.clear()
+        logs.ORG_LOGS.clear()
+        assert _owner(studio, record_id) == [(studio.org, "org", program, version)]
+        with studio.hub.pool.connection() as connection:
+            platform = logs.platform_state(connection, studio.hub.config.platform_root_key)
+            found = verdict.of_records(connection, [(UUID(record_id), UUID(studio.org))], platform, kinds=(kind,))
+        assert found == {UUID(record_id): verdict.VERIFIED}
+
+    own = studio.desk.record(admin, kind, record_id=record_id, body=PROGRAM_LOGIN)
+    url = f"/v1/me/credentials/{KIND}" if program else f"/v1/subscriptions/{record_id}"
+    assert admin.browser.put(url, json={"record": own, "expected_version": 0}).status_code == 200
+    moved = _item(studio, admin, _job(studio, admin, "to_org", record_id), sealed(2, admin), 1)
+    assert moved.status_code == 200, moved.text
+    verifies(2)
+    renewed = device_write(sealed(3, device), 2)
+    assert renewed.status_code == 200, renewed.text
+    verifies(3)
+    rotated = _key_epoch(studio, 2, [device, studio.scene.other_device, admin], [sealed(4, admin, 2)])
+    assert rotated.status_code == 200, rotated.text
+    verifies(4)
+    if program:
+        request_id = _login(studio, admin)
+    else:
+        envelope = desk.request(admin, device, "claude.login", body={"mode": "automatic", "subscription_id": record_id})
+        sent = admin.browser.post("/v1/device-requests", json={"envelope": envelope, "org_id": studio.org})
+        assert sent.status_code == 200, sent.text
+        request_id = str(envelope["header"]["id"])
+    logged_in = device_write(sealed(5, device, 2), 4, request_id)
+    assert logged_in.status_code == 200, logged_in.text
+    verifies(5)
+
+
 def _summary(person: Any) -> dict[str, dict[str, Any]]:
     response = person.browser.get("/v1/me/subscriptions/summary")
     assert response.status_code == 200, response.text
@@ -389,6 +462,22 @@ def test_the_moved_login_is_shown_as_a_subscription_of_the_organization(desk: An
         [entry] = [item for item in listed if item["id"] == record_id]
         assert (entry["via"], entry["owner_id"]) == ({"pool": False, "orgs": [studio.org]}, studio.org)
         assert entry["provider"] == "openai"
+    # who used how much of it (`GET /v1/me/subscriptions/usage`) names the provider in the same field;
+    # the row is written here as a device's report would write it (`outbox._UPSERT`)
+    studio.execute(
+        "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
+        " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)"
+        " VALUES (%s, %s, %s, %s, %s, %s, 1, 7, 0, 0, 0)",
+        record_id,
+        studio.org,
+        scene.writer.id,
+        studio.org,
+        str(uuid7()),
+        slot_of(studio.hub.clock() - timedelta(minutes=10)),
+    )
+    for person in (admin, scene.writer):
+        [used] = person.browser.get("/v1/me/subscriptions/usage?period=week").json()["subscriptions"]
+        assert (used["subscription_id"], used["workspace"], used["provider"]) == (record_id, True, "openai")
 
 
 def test_a_person_of_no_organization_is_offered_no_subscription_of_one(desk: Any) -> None:
@@ -405,7 +494,7 @@ def test_a_person_of_no_organization_is_offered_no_subscription_of_one(desk: Any
     with studio.hub.pool.connection() as connection:
         assert shared.usable_by(connection, UUID(uuid7()), None) == []
         found = shared.usable_by(connection, UUID(studio.scene.writer.id), None)
-    assert [(str(item.id), item.family) for item in found if item.family is not None] == [(record_id, "openai")]
+    assert [(str(item.id), item.kind) for item in found] == [(record_id, "openai_subscription")]
 
 
 def test_the_families_of_the_shared_list_are_those_of_the_store() -> None:
@@ -467,7 +556,7 @@ def test_a_pending_move_of_the_login_takes_no_place_of_the_further_subscriptions
     _first_key(studio)
     _job(studio, admin, "to_org", _own(studio, admin))
     now = studio.hub.clock()
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         for _ in range(records.MAX_SUBSCRIPTIONS - 1):
             connection.execute(
                 "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
@@ -577,14 +666,14 @@ def _concurrent(
     pool, found, backend = studio.hub.pool, [], []
 
     def other() -> None:
-        with pool.connection() as connection, connection.transaction():
+        with storing(pool) as connection:
             backend.append(connection.info.backend_pid)
             try:
                 found.append(second(connection))
             except HubError as error:
                 found.append(error)
 
-    with pool.connection() as connection, connection.transaction():
+    with storing(pool) as connection:
         first(connection)
         waiting = threading.Thread(target=other)
         waiting.start()
@@ -845,7 +934,7 @@ def test_a_reservation_towards_another_organization_is_released_by_a_start_in_th
         admin.id,
     )
     elsewhere = UUID(uuid7())
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         orgowned.start_transfer(
             connection,
             org=UUID(other),
@@ -955,7 +1044,7 @@ def test_a_release_ends_only_an_item_that_is_still_pending(desk: Any) -> None:
     _first_key(studio)
     record_id = _own(studio, admin)
     job = _job(studio, admin, "to_org", record_id)
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         now = studio.hub.clock()
         assert orgowned._fail_pending(connection, UUID(job), UUID(record_id), orgowned.RELEASED, now) is True
         assert orgowned._fail_pending(connection, UUID(job), UUID(record_id), "again", now) is False
@@ -964,6 +1053,22 @@ def test_a_release_ends_only_an_item_that_is_still_pending(desk: Any) -> None:
         [("failed", "released")],
         1,
     )
+    # the item names the provider of its record (SUB-PROVIDER), and none once the record is gone
+    assert [item["provider"] for item in view["items"]] == ["openai"]
+    studio.execute("DELETE FROM hub.credential WHERE id = %s", record_id)
+    view = admin.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{job}").json()
+    assert [(item["subscription_id"], item["provider"]) for item in view["items"]] == [(record_id, None)]
+    # also while a record of another kind has its ID
+    studio.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
+        " is_primary) VALUES (%s, %s, 'github', 1, 1, 'h', %s, %s, now(), now(), false)",
+        record_id,
+        admin.id,
+        bytes(40),
+        bytes(64),
+    )
+    view = admin.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{job}").json()
+    assert [(item["subscription_id"], item["provider"]) for item in view["items"]] == [(record_id, None)]
 
 
 # --- one lock order for every write of a record (Review 2 of #2266 at 9974eb5) ----------------------------------------
@@ -1137,7 +1242,7 @@ def test_a_device_that_may_not_write_for_the_organization_takes_no_lock_of_it(de
         body = {"record": record, "expected_version": 0, "request_id": str(uuid7())}
         answers.append(desk.client(stranger).put(f"/v1/device/credentials/{studio.org}/{KIND}", json=body))
 
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         connection.execute("SELECT 1 FROM hub.org WHERE id = %s FOR UPDATE", (studio.org,))
         mine = connection.info.backend_pid
         writer = threading.Thread(target=write)
@@ -1172,7 +1277,7 @@ def test_a_device_write_that_waited_for_a_demotion_of_the_requesting_admin_is_re
     record = _record(studio, scene.device)
     answers: list[Any] = []
     writer = threading.Thread(target=lambda: answers.append(_store(studio, record, 0, request_id=request_id)))
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         _demotion(studio, second)(connection)
         mine = connection.info.backend_pid
         writer.start()
@@ -1348,7 +1453,7 @@ def _previous_hub_item(studio: Studio, job: str, record_id: str) -> str | None:
     """The previous hub code's update of the item to done in its own transaction: the constraint name of the trigger's
     refusal, None when it was written."""
     try:
-        with studio.hub.pool.connection() as connection, connection.transaction():
+        with storing(studio.hub.pool) as connection:
             connection.execute(ITEM_DONE, (UUID(job), UUID(record_id)))
     except psycopg.errors.CheckViolation as error:
         return error.diag.constraint_name
@@ -1357,7 +1462,7 @@ def _previous_hub_item(studio: Studio, job: str, record_id: str) -> str | None:
 
 def _expire(studio: Studio, person: Any) -> int:
     """The expiry job's pass for `person`'s requests, an hour after their expiry (`requests.store.expire_due`)."""
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         return expire_due(connection, studio.hub.clock() + timedelta(hours=1), user_id=UUID(person.id))
 
 
@@ -1507,7 +1612,7 @@ def test_two_writes_of_one_login_request_are_serialized_by_the_owners_lock(desk:
     writer = threading.Thread(
         target=lambda: answers.append(_store(studio, _record(studio, scene.device), 0, request_id=request_id))
     )
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         connection.execute("SELECT 1 FROM hub.org WHERE id = %s FOR UPDATE", (UUID(studio.org),))
         assert request_store.bind_record(connection, UUID(request_id), first)
         writer.start()
@@ -1596,7 +1701,7 @@ def test_a_login_write_never_waits_for_a_transition_of_its_request(desk: Any) ->
     record = _record(studio, scene.device)
     answers: list[Any] = []
     writer = threading.Thread(target=lambda: answers.append(_store(studio, record, 0, request_id=request_id)))
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         assert request_store.load(connection, UUID(request_id), lock=True) is not None  # as a transition holds it
         writer.start()
         writer.join(10)
@@ -1661,7 +1766,7 @@ def test_a_login_written_through_the_previous_hub_code_never_moves_while_its_req
     ):
         connection.execute(done, (UUID(job), UUID(record_id)))
     assert previous.value.diag.constraint_name == "subscription_transfer_item_login_open"
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         assert expire_due(connection, studio.hub.clock() + timedelta(hours=1), user_id=UUID(second.id)) == 1
     assert _item(studio, second, job, moved, 2).json() == {"state": "done", "version": 3}
     fresh = desk.record(second, KIND, author=scene.device, version=1, body=PROGRAM_LOGIN)
@@ -1869,7 +1974,7 @@ def test_a_later_move_to_another_organization_at_the_same_clock_value_refuses_th
     assert _item(studio, admin, first, _record(studio, admin, version=2, record_id=record_id), 1).status_code == 200
     [(other,)] = studio.rows("SELECT id::text FROM hub.org WHERE id <> %s LIMIT 1", studio.org)
     later, now = uuid7(), studio.hub.clock()
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         connection.execute(
             "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, done, failed,"
             " created_at, updated_at) VALUES (%s, %s, %s, 'to_org', 'program', 1, 1, 0, %s, %s)",
@@ -1963,7 +2068,7 @@ def test_a_deleted_record_ends_its_pending_item_and_the_bound_reads_only_outstan
     assert (view["transfer"]["failed"], view["transfer"]["state"]) == (1, "finished")
     # a long history of pending items that count nothing: items of records that are no further subscriptions
     now = studio.hub.clock()
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         connection.execute(
             "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
             " updated_at) SELECT %s, gen_random_uuid(), %s, %s, 'pending', %s FROM generate_series(1, 2000)",
@@ -2001,7 +2106,7 @@ def test_a_further_subscription_is_reserved_once_and_its_deletion_ends_one_item(
     other, now = UUID(uuid7()), studio.hub.clock()
 
     def reserve_past_the_hub() -> None:
-        with studio.hub.pool.connection() as connection, connection.transaction():
+        with storing(studio.hub.pool) as connection:
             connection.execute(
                 "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, done, failed,"
                 " created_at, updated_at) VALUES (%s, %s, %s, 'to_org', 'other', 1, 0, 0, %s, %s)",
@@ -2031,7 +2136,7 @@ def _further_program(studio: Studio) -> str:
     `test_org_program_manage.py`)."""
     record = _record(studio, studio.scene.device)
     header = record["header"]
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         connection.execute(
             "INSERT INTO hub.credential (id, owner_id, owner_kind, kind, version, epoch, header_text, ct, sig,"
             " updated_at, created_at, is_primary) VALUES (%s, %s, 'org', %s, 1, 1, 'h', %s, %s, now(), now(), false)",
@@ -2058,7 +2163,7 @@ def test_an_item_of_a_further_record_of_either_program_is_marked(desk: Any) -> N
         "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
         " updated_at, further) VALUES (%s, %s, %s, %s, 'pending', %s, %s)"
     )
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         rows = ((second, None), (primary, None), (unknown, None), (restored, True), (old, True))
         for record_id, further in rows:
             connection.execute(insert, (job, UUID(record_id), UUID(admin.id), UUID(studio.org), now, further))
@@ -2241,7 +2346,7 @@ def test_the_replay_order_migration_numbers_the_done_moves_of_each_record_by_tim
     index = "SELECT count(*) FROM pg_indexes WHERE schemaname = 'hub' AND indexname = %s"
     assert studio.rows(index, "subscription_transfer_item_credential_last") == [(1,)]
     later, restored = UUID(uuid7()), UUID(uuid7())
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         _done_move(connection, studio, admin, later, first, at=now)
         _done_move(connection, studio, admin, restored, second, at=now, seq=9)
     assert studio.rows(numbers, str(first))[-1] == (str(later), 4)

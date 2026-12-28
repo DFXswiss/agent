@@ -220,16 +220,23 @@ def live_event(row: tuple[Any, ...]) -> LiveEvent:
     return LiveEvent(UUID(str(org_id)), UUID(str(scope_id)), int(scope_seq), str(kind), session, event)
 
 
-def read_event(connection: Connection, scope_id: UUID, scope_seq: int) -> LiveEvent | None:
-    """One stored event."""
-    row = connection.execute(
-        f"SELECT {_EVENT_COLUMNS} FROM hub.event WHERE scope_id = %s AND scope_seq = %s", (scope_id, scope_seq)
-    ).fetchone()
-    return None if row is None else live_event(row)
-
-
 Watching = Mapping[str, frozenset[UUID]]
 """The sessions a stream watches per stream parameter of a watched kind (`browser`)."""
+
+
+def read_event(connection: Connection, scope_id: UUID, scope_seq: int, watching: Watching) -> LiveEvent | None:
+    """One stored event; None when there is none or when it is of a watched kind (`agent_hub.events.watched`) whose
+    session `watching` does not name: the database leaves it out, so its content is never read (13-work-vm.md section
+    13.6)."""
+    clauses = ["scope_id = %s", "scope_seq = %s"]
+    params: list[Any] = [scope_id, scope_seq]
+    for item in watched_kinds.WATCHED:
+        clauses.append("(kind <> %s OR session_id = ANY(%s::uuid[]))")
+        params += [item.kind, [str(session) for session in watching.get(item.param, ())]]
+    row = connection.execute(
+        f"SELECT {_EVENT_COLUMNS} FROM hub.event WHERE " + " AND ".join(clauses), params
+    ).fetchone()
+    return None if row is None else live_event(row)
 
 
 def _replay_filter(scope_id: UUID, after: int, watching: Watching) -> tuple[str, list[Any]]:

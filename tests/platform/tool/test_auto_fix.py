@@ -23,24 +23,33 @@ from .fakes.sessions import add_session, device_event
 from .hubfake import HubFake, User
 from .seeding import assign_device, default_wg, new_task
 
-BRIEF = """Platform instruction "fix merge conflicts" (v2, priority 1) for pull request Octo/Repo#5:
+BRIEF = """Platform instruction "fix merge conflicts" (v3, priority 1) for pull request Octo/Repo#5:
 0. Priority 1: finish the step you are in, then do this before any other work; the work you were doing waits until \
 step 9.
-1. Call github.merge_base with {"repo": "Octo/Repo", "number": 5}.
+1. Call github.merge_base with {"repo": "Octo/Repo", "number": 5} yourself, at once; never leave the merge to a \
+subagent whose turn still runs, because an instruction reaches it only when that turn ends.
 2. If the result says up_to_date, say so and go on with step 9.
-3. If it is refused with merge_unsupported, branch_protected or repo_not_allowed, say so with the refusal's message \
-and go on with step 9.
+3. If it is refused with workspace_dirty, neither wait nor discard anything: commit and push files that are finished \
+work of this pull request and call it again; for any other files start a new subagent (subagent.request) at once, \
+whose empty workspace takes steps 1 to 5 under the rules of step 8 and which then ends its turn with the pushed SHA \
+as its answer. If it is refused with merge_unsupported, \
+branch_protected or repo_not_allowed, say so with the refusal's message and go on with step 9.
 4. Resolve every listed conflict in the workspace directory of the repository, keeping the intent of both sides; \
 remove every conflict marker; record a decision for every conflict without markers.
-5. Run the targeted tests of the files the merge changed, as far as the repository's rules allow them before a \
-review, and fix what the merge broke before you commit.
-6. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the same \
-branch.
-7. The merge commit is a new head: repeat the reviews the repository's rules require for it (a new Review 1 comment \
-for the new head before any CI of it), as for every new head.
+5. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the same \
+branch, both at once and before any test: the base moves while a test run waits. Then tell a subagent that works \
+on this branch that the branch moved (subagent.instruct); for the new subagent of step 3 the session that \
+started it does this.
+6. After the push run the targeted tests of the files the merge changed, as far as the repository's rules allow \
+them before a review, and repair what the merge broke in a further commit; the subagent of step 3 \
+does this only as the next instruction of the session that started it.
+7. The merge commit is a new head. When nothing conflicted, or only CSV files did, and nothing else was changed by \
+hand, order no new review and post none: agent.dfx.swiss compares the two heads itself and keeps the reviews, and \
+only the checks of the new head have to be green. Repeat the reviews the repository's rules require for a new head \
+only when anything else changed, or when agent.dfx.swiss asks for one.
 8. Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both \
-sides and the repository, record it in the pull request and go on; only what would change the core the person decided \
-is an open step of that person (person.request, reason order_conflict).
+sides and the repository, record it in the pull request and go on; where the sides exclude each other, keep \
+what the newest order of a person decided. Ask nothing and leave no conflict to a person.
 9. Then go back to the work you were doing before this instruction."""
 """ADR-1088 section 9, as a person sends it (without the reason line of the hub's order)."""
 ORDER = "01930033-0000-7000-8000-0000000000aa"
@@ -72,7 +81,7 @@ CHAT = {
     "head_sha": "a" * 40,
     "base_ref": "develop",
     "base_sha": "b" * 40,
-    "instruction_version": 2,
+    "instruction_version": 3,
     "priority": 1,
     "session_id": "01930033-0000-7000-8000-0000000000bb",
 }
@@ -119,7 +128,7 @@ def reads(hub: HubFake) -> list[list[str]]:
 
 def test_the_instruction_is_v2_of_the_shared_module() -> None:
     assert pulls.INSTRUCTION is fix_instruction.INSTRUCTION
-    assert pulls.INSTRUCTION_VERSION == fix_instruction.INSTRUCTION_VERSION == 2
+    assert pulls.INSTRUCTION_VERSION == fix_instruction.INSTRUCTION_VERSION == 3
     assert pulls.instruction("Octo/Repo", 5) == BRIEF
     assert "Sent by agent.dfx.swiss" not in pulls.instruction("Octo/Repo", 5)
 
@@ -130,7 +139,7 @@ def test_fix_conflicts_sends_v2_without_the_reason_line(tool: Tool, hub: HubFake
     device_link(hub, account, task, "Octo/Repo", 5)
     hub_conflict(hub, org)
     sent = tool.run("pr", "fix-conflicts", "Octo/Repo#5")[1]
-    assert (sent["instruction"], sent["instruction_version"]) == (BRIEF, 2)
+    assert (sent["instruction"], sent["instruction_version"]) == (BRIEF, 3)
     assert tool.run("task", "show", "--task", task)[1]["events"][-1]["body"]["text"] == BRIEF
 
 
@@ -504,9 +513,9 @@ def test_an_answer_of_another_form_is_invalid() -> None:
 
 
 def test_the_chat_line() -> None:
-    """The body of `body_pr_fix_instruction` exactly (note (c) of Review 2 at 8d37cda): instruction v2, priority 1, full
-    commits and a base branch of the contract's characters, as the web's `parseFixInstruction`."""
-    assert autofix.chat_line(CHAT) == LINE
+    """The body of `body_pr_fix_instruction` exactly (note (c) of Review 2 at 8d37cda): instruction v2 or v3, priority
+    1, full commits and a base branch of the contract's characters, as the web's `parseFixInstruction`."""
+    assert autofix.chat_line(CHAT) == autofix.chat_line({**CHAT, "instruction_version": 2}) == LINE
     assert autofix.chat_line({**CHAT, "number": 2147483647, "base_ref": "release/v1.2_x"}) == LINE.replace(
         "Repo#5", "Repo#2147483647"
     ).replace("develop", "release/v1.2_x")
@@ -526,7 +535,7 @@ def test_the_chat_line() -> None:
         {**CHAT, "number": 2147483648},
         {**CHAT, "instruction_version": 0},
         {**CHAT, "instruction_version": 1},
-        {**CHAT, "instruction_version": 3},
+        {**CHAT, "instruction_version": 4},
         {**CHAT, "priority": 0},
         {**CHAT, "priority": 2},
         {**CHAT, "head_sha": "xyz"},

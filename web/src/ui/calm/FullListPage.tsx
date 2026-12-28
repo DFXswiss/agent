@@ -1,8 +1,7 @@
 // The shell of a calm sub-page (ADR-796): the whole list a landing page shows only the first rows of. The link back
 // to the landing page, the heading, an optional introduction of the caller (the scope of the list, the facts of the
 // thing it belongs to), the filter bar (search and filters), the number of results, the order and the rows
-// in the shared windowed list (a window; its next rows come while scrolling with `byScroll`, else on request), or the
-// empty state. Search, order and filters
+// in the shared windowed list (a window that brings further rows by itself), or the empty state. Search, order and filters
 // live in the address (`?sort=`, a key per filter, the search text in the fragment `#q=`, which a browser never sends:
 // D-796-4), so a link leads to the same view; a page with `localSearch` keeps its search text in its own state
 // only, never in the address, because the text may be an e-mail address (the subscription pages). The shell
@@ -12,9 +11,6 @@
 // A sub-page with filters that are no single choice passes their controls, their chips and their part in "Reset"
 // through the shell (`custom`): the shell's one filter bar holds them, so the body needs no filter bar, no "More
 // filters" and no "Reset" of its own.
-// A page that shows everything itself (a `Page` with `fullList`, the owner's one page "Pull Requests" of ADR-1516
-// section 9) holds its whole list as a section (`FullListSection`): the same bar, number, order and rows under an
-// `<h2>`, without the head and the way back of a sub-page.
 import '../../core/i18n/lazy/calm';
 import { type ComponentType, type ReactNode, useCallback, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -22,6 +18,7 @@ import { activeKeys, type AddressChanges, SEARCH_KEY, searchMatches, SORT_KEY } 
 import { formatNumber } from '../../core/i18n';
 import type { ListId } from '../../core/lists/ids';
 import { useI18n } from '../i18n';
+import { PickerSelect } from '../lists/PickerSelect';
 import { type RowAttributes, type RowProps, WindowedList } from '../lists/WindowedList';
 import { type CustomFilters, FilterBar, type FilterBarProps, type FilterDef } from './FilterBar';
 import { PAGE, PAGE_TITLE } from './Page';
@@ -117,12 +114,14 @@ export interface FullListPageProps<T> extends ShellProps {
   readonly rowAttributes?: (item: T) => RowAttributes;
   /** The text the search matches; without it the page has no search. */
   readonly text?: (item: T) => string;
+  /** Whether an item passes the search whatever its text (a stable function): a row a person works in stays. */
+  readonly held?: (item: T) => boolean;
   /** The orders to choose from; without them the page has no order control. */
   readonly sorts?: readonly SortDef<T>[];
   /** Whether an item passes the chosen values of the filters. */
   readonly matches?: (item: T, values: Readonly<Record<string, string>>) => boolean;
-  /** The hub filtered the items: nobody knows how many there are without the filters, so the page names the number of
-   *  these alone. */
+  /** The hub applied every filter to the items: nobody knows how many there are without them, so a filter alone leaves
+   *  the number of the items; only the search, which looks through them here, makes it "x of y". */
   readonly filteredByHub?: boolean;
   /** Shown instead of the list when there is no item at all. */
   readonly empty: ReactNode;
@@ -133,16 +132,16 @@ export interface FullListPageProps<T> extends ShellProps {
   /** Rows added by a move of the window (default 25) and the most rows rendered (default 200). */
   readonly page?: number;
   readonly maxRows?: number;
+  /** Every row is rendered (`WindowedList`), while a person works in one of them. */
+  readonly every?: boolean;
   /** Server paging of the windowed list. While `hasMore` is true the loaded items are not the whole list, so the page
    *  states no number of results, and where none of them is shown it says so of the loaded ones only (never `empty`)
-   *  and keeps "Load more". */
+   *  and reads on. */
   readonly hasMore?: boolean;
   readonly loading?: boolean;
   readonly onLoadMore?: () => void;
-  /** Whether the last read of a further page failed, and whether further rows come by themselves while scrolling instead
-   *  of by a control (`WindowedList`): the form of every new list page. */
+  /** Whether the last read of a page failed (always given with `onLoadMore`): the list never guesses it. */
   readonly failed?: boolean;
-  readonly byScroll?: boolean;
   /** The head of the columns of a list whose rows lay their cells out as a table (the design's card table): the rows
    *  and this head stand in one card, the head on its surface with a line below it. Absent: the plain list. */
   readonly tableHead?: ReactNode;
@@ -280,49 +279,6 @@ export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBo
   );
 }
 
-export interface FullListSectionProps<T> extends Omit<FullListPageProps<T>, 'back' | 'moreKey'> {
-  /** The id of the section's element: the fragment of an address that leads to it (`#<id>`). */
-  readonly id: string;
-  /** Controls at the right of the section's heading. */
-  readonly tools?: ReactNode;
-  /** False: no filter bar of its own; the section still takes the search text of the address (`text`), when the
-   *  page's search stands in another section of it (default true). */
-  readonly bar?: boolean;
-  /** The text the search matches: a section always has the page's search. */
-  readonly text: (item: T) => string;
-}
-
-/** The whole list as a section of a page that shows everything itself (a `Page` with `fullList`, the one page "Pull
- *  Requests" of ADR-1516 section 9): the same filter bar, number of results, order and windowed rows as
- *  `FullListPage`, all in the address, under an `<h2>` instead of the head and the way back of a sub-page. */
-export function FullListSection<T>(props: FullListSectionProps<T>) {
-  const { id, title, filters = NO_FILTERS, custom, testId = 'calm.list' } = props;
-  const { bar, values, query, filtered } = useListBar(true, filters, custom, props);
-  const heading = `${id}-title`;
-  return (
-    <section id={id} aria-labelledby={heading} className="flex min-w-0 scroll-mt-4 flex-col gap-4" data-testid={testId}>
-      <header className="flex min-w-0 flex-wrap items-center gap-4">
-        <Titled
-          heading={
-            <h2 id={heading} className="min-w-0 text-lg font-bold text-gray-900" data-testid={`${testId}.title`}>
-              {title}
-            </h2>
-          }
-          info={props.info}
-        />
-        {props.tools}
-      </header>
-      {props.intro !== undefined && (
-        <div className="flex min-w-0 flex-col gap-4" data-testid={`${testId}.intro`}>
-          {props.intro}
-        </div>
-      )}
-      {props.bar !== false && <FilterBar {...bar} />}
-      {props.ready === false ? props.empty : <Listed {...props} query={query} values={values} filtered={filtered} />}
-    </section>
-  );
-}
-
 /** The control of the order (`?sort=`; the first order leaves the address as it is), or nothing without orders. */
 function SortSelect({ sorts, testId }: { readonly sorts: readonly SortChoice[] | undefined; readonly testId: string }) {
   const { t } = useI18n();
@@ -333,19 +289,15 @@ function SortSelect({ sorts, testId }: { readonly sorts: readonly SortChoice[] |
   return (
     <span className="flex min-h-11 min-w-0 items-center gap-2 text-sm">
       <label htmlFor={sortId}>{t('calm.list.sort')}</label>
-      <select
+      <PickerSelect
         id={sortId}
         className="min-h-11 min-w-0 rounded border border-gray-300 bg-white px-2"
+        options={sorts.map((found) => ({ value: found.id, label: found.label }))}
         value={sort.id}
-        onChange={(event) => setSort(event.target.value === sorts[0]!.id ? null : event.target.value)}
-        data-testid={`${testId}.sort`}
-      >
-        {sorts.map((found) => (
-          <option key={found.id} value={found.id}>
-            {found.label}
-          </option>
-        ))}
-      </select>
+        onChange={(id) => setSort(id === sorts[0]!.id ? null : id)}
+        testId={`${testId}.sort`}
+        overlay
+      />
     </span>
   );
 }
@@ -358,21 +310,23 @@ function Listed<T>(
     readonly filtered: boolean;
   },
 ) {
-  const { items, text, matches, sorts, query, values, testId = 'calm.list' } = props;
+  const { items, text, held, matches, sorts, query, values, testId = 'calm.list' } = props;
   const { t, locale } = useI18n();
   const [sortValue] = useQueryParam(SORT_KEY);
   const sort = chosen(sorts, sortValue);
   const shown = useMemo(() => {
     const found = items.filter(
       (item) =>
-        (text === undefined || searchMatches(text(item), query, locale)) &&
+        (text === undefined || held?.(item) === true || searchMatches(text(item), query, locale)) &&
         (matches === undefined || matches(item, values)),
     );
     return sort === undefined ? found : [...found].sort(sort.compare);
-  }, [items, text, query, locale, matches, values, sort]);
+  }, [items, text, held, query, locale, matches, values, sort]);
   const count = (value: number) => formatNumber(value, locale);
   // while the hub has a further page the loaded items are not the whole list: the page states no number of them
   const partial = props.hasMore === true;
+  // "x of y" where the search or a filter narrows the items here, not where the hub did
+  const narrowed = props.filteredByHub === true ? query.trim() !== '' : props.filtered;
   return (
     <>
       <div
@@ -380,7 +334,7 @@ function Listed<T>(
       >
         {!partial && (
           <p className="text-sm text-gray-600" role="status" data-testid={`${testId}.count`} data-count={shown.length}>
-            {props.filtered && props.filteredByHub !== true
+            {narrowed
               ? t('calm.list.count.filtered', { shown: count(shown.length), total: count(items.length) })
               : items.length === 1
                 ? t('calm.list.count.one')
@@ -400,6 +354,7 @@ function Listed<T>(
           newest="start"
           page={props.page ?? 25}
           maxRows={props.maxRows ?? 200}
+          {...(props.every !== undefined && { every: props.every })}
           testId={`${testId}.rows`}
           className={
             props.tableHead === undefined
@@ -413,12 +368,12 @@ function Listed<T>(
           {...(props.loading !== undefined && { loading: props.loading })}
           {...(props.onLoadMore !== undefined && { onLoadMore: props.onLoadMore })}
           {...(props.failed !== undefined && { failed: props.failed })}
-          {...(props.byScroll !== undefined && { byScroll: props.byScroll })}
+          loaded={items.length}
           empty={
             partial ? (
               // no loaded item is shown while the hub has a further page: the page says nothing about the whole list
-              // (neither "no entry matches" nor the caller's "no item at all"); the windowed list keeps its "Load more"
-              // below this text, so the next page stays reachable
+              // (neither "no entry matches" nor the caller's "no item at all"); the windowed list
+              // reads on below this text
               items.length > 0 && (
                 <p className="text-sm text-gray-600" data-testid={`${testId}.none-loaded`}>
                   {t('calm.list.none.loaded')}

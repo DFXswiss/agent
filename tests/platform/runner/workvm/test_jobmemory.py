@@ -372,6 +372,27 @@ def test_the_record_is_waited_for_only_while_the_vm_has_time(left: float | None,
     assert [call[1] for call in shell.calls[1:]] == [wait]
 
 
+def test_a_shell_that_outlives_its_time_limit_costs_only_the_record(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #3140: the timeline was handed over only after the call for the record returned."""
+    monkeypatch.setattr(jobmemory, "SHELL_SLACK", 0.0)
+
+    class Hanging(Shell):
+        async def __call__(self, argv: Sequence[str], **named: Any) -> ShellResult:
+            if argv[3] == "disk":
+                await asyncio.Event().wait()
+            return await super().__call__(argv, **named)
+
+    sent: list[dict[str, Any]] = []
+    lines: list[str] = []
+
+    async def report(body: dict[str, Any]) -> None:
+        sent.append(body)
+
+    assert remember(Hanging(result(ANSWER)), report, lines, with_disk=True, left=1.05) is not None
+    assert "disk" not in sent[0]
+    assert lines == [f"runner.workvm job_disk_missing job_id={JOB} reason=error_TimeoutError"]
+
+
 @pytest.mark.parametrize("left", [1.0, 0.0, -4.0])
 def test_without_time_the_timeline_goes_alone_at_once(left: float) -> None:
     """The finalization of a run is nearly over: the VM is not asked again, and the timeline is not lost with it."""

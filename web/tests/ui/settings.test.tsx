@@ -58,6 +58,13 @@ describe('settings', () => {
     expect(screen.getByTestId('settings.page')).toHaveAttribute('data-page', 'connections');
     expect(screen.queryByTestId('settings.sign-out')).toBeNull();
     expect(harness.router.state.location.pathname).toBe('/settings/connections');
+    // the vault's tab: its one section is the page itself, and it is on no other page
+    expect(screen.queryByTestId('settings.vault')).toBeNull();
+    fireEvent.click(screen.getByTestId('shell.subnav.settings-vault'));
+    expect(await screen.findByTestId('settings.vault')).toBeVisible();
+    expect(screen.getByTestId('settings.page')).toHaveAttribute('data-page', 'vault');
+    expect(screen.queryByTestId('settings.github')).toBeNull();
+    expect(harness.router.state.location.pathname).toBe('/settings/connections/vault');
   });
 
   it('leads every former address /settings#<section> to the new place of that section (ADR-642)', async () => {
@@ -77,8 +84,8 @@ describe('settings', () => {
       ['subscription-logins', '/subscriptions/manage', '#settings-subscription-logins'],
       ['settings-billing', '/settings', '#settings-billing'],
       // the removed sections lead to the one place of what they showed
-      ['quotas', '/subscriptions', ''],
-      ['settings-subscriptions', '/subscriptions', ''],
+      ['quotas', '/subscriptions/all', ''],
+      ['settings-subscriptions', '/subscriptions/all', ''],
       // a section of this page and an unknown anchor stay
       ['passkeys', '/settings', '#passkeys'],
       ['settings-passkeys', '/settings', '#settings-passkeys'],
@@ -108,7 +115,7 @@ describe('settings', () => {
     expect(formerTarget('language', sections, null)).toBe('/settings/preferences#settings-language');
     expect(formerTarget('passkeys', sections, 'o1')).toBeNull();
     expect(formerTarget('unknown', sections, 'o1')).toBeNull();
-    expect(formerTarget('quotas', sections, 'o1')).toBe('/subscriptions');
+    expect(formerTarget('quotas', sections, 'o1')).toBe('/subscriptions/all');
     // the keys of every object name no section: the address stays
     for (const anchor of ['constructor', 'toString', '__proto__', 'settings-constructor'])
       expect(formerTarget(anchor, sections, 'o1')).toBeNull();

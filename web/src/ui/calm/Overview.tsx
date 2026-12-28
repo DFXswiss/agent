@@ -1,12 +1,15 @@
 // The overview of a calm landing page (ADR-796: at most 1.5 screens on a desktop, 3 on a phone, at most 10 items per
 // list): up to six summary figures (label, value, an optional hint and tone), then the first rows of a list as the
 // caller renders them (`OverviewList` or a `ResponsiveTable`), then the link "Show all {n}" to the sub-page when the
-// list has more ("Show all" while nobody knows how many), and an optional folded line for a remainder group ("12 unused
-// subscriptions") that opens in place or leads to its own page. A list of an overview carries `data-calm-list` and its
-// items `data-calm-item`, so a guard can count them.
+// list has more ("Show all" while nobody knows how many, "Show all, more than {n}" past the bound of the hub's count),
+// and an optional folded line for a remainder group ("12 unused subscriptions") that opens in place or leads to its own
+// page. A list of an overview carries `data-calm-list` and its items `data-calm-item`, so a guard can count them. This
+// is the one preview of a list on a page that shows anything else as well: at most ten entries, and one link with the
+// hub's total to the page of the list, which takes the chosen filters along (`filters`).
 import '../../core/i18n/lazy/calm';
 import type { ComponentType, ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { type AddressChanges, addressWith } from '../../core/calm/query';
 import { formatNumber } from '../../core/i18n';
 import { useI18n } from '../i18n';
 import type { RowAttributes, RowProps } from '../lists/WindowedList';
@@ -41,12 +44,20 @@ export interface OverviewProps {
   readonly figures?: readonly Figure[];
   /** The first rows of the list, rendered by the caller. */
   readonly children?: ReactNode;
-  /** The size of the whole list and the sub-page that shows it: the link appears when the list has more than `limit`. */
-  readonly total?: number;
-  /** The list has more than the rows shown, but its size is not known: the link then stands without a number (C3). */
+  /** The size of the whole list as the hub names it, never a number the page counted itself: the link to the sub-page
+   *  (`allTo`) names it and appears when it is above `limit`, or while the hub has more than the rows shown (`more`): a
+   *  page of the hub may end before the rows asked for. Null or absent: the hub's answer has no total; the link then
+   *  stands without a number (C3). */
+  readonly total?: number | null;
+  /** The most entries the hub counts exactly. A total above it is no number of the list: the link says "more than" this
+   *  bound (C3). Absent: the hub counts every entry. */
+  readonly bound?: number;
   readonly more?: boolean;
+  /** The entries the list shows here, at most `OVERVIEW_LIMIT`. */
   readonly limit?: number;
   readonly allTo?: string;
+  /** The filters chosen on this page, taken along to the sub-page (by the keys of its address; null or '': none). */
+  readonly filters?: AddressChanges;
   /** What the link to the sub-page carries in the history entry (`location.state`), for example where it was shown. */
   readonly allState?: unknown;
   readonly remainder?: Remainder;
@@ -55,17 +66,20 @@ export interface OverviewProps {
   readonly inline?: boolean;
   /** Prefix of the test ids: `<testId>.figures`, `.figure.<id>`, `.show-all`, `.remainder`. */
   readonly testId?: string;
+  /** The element around it carries the test id `testId` itself: only the parts have one here, so no id stands twice. */
+  readonly inner?: boolean;
 }
 
 const LINK = 'inline-flex min-h-11 items-center self-start text-sm text-blue-800 underline';
 
 export function Overview(props: OverviewProps) {
-  const { figures = [], total = 0, limit = OVERVIEW_LIMIT, allTo, remainder, testId = 'calm.overview' } = props;
+  const { figures = [], total = null, limit = OVERVIEW_LIMIT, allTo, remainder, testId = 'calm.overview' } = props;
   const { t, locale } = useI18n();
-  const counted = total > limit;
-  const all = counted || props.more === true ? allTo : undefined;
+  const { bound } = props;
+  const over = total !== null && bound !== undefined && total > bound;
+  const whole = allTo !== undefined && (props.more === true || (total !== null && total > limit));
   return (
-    <section className="flex min-w-0 flex-col gap-4" data-testid={testId}>
+    <section className="flex min-w-0 flex-col gap-4" data-testid={props.inner === true ? undefined : testId}>
       {/* the summary as the design's tiles: as many as fit in a row (at least 180 px each, 140 px below `md`), equal
           heights, the label above and the number at the foot; on a phone the label and the number share one line. An
           inline summary keeps its figures side by side, each as wide as it is. */}
@@ -116,19 +130,21 @@ export function Overview(props: OverviewProps) {
       {props.children}
       {/* the ways on to the whole list and to a remainder group stand side by side where there is room: two lines of
           links below a list of ten are longer than what they say */}
-      {(all !== undefined || (remainder !== undefined && 'to' in remainder)) && (
+      {(whole || (remainder !== undefined && 'to' in remainder)) && (
         <div className="flex min-w-0 flex-wrap gap-x-6" data-testid={`${testId}.more`}>
-          {all !== undefined && (
+          {whole && (
             <Link
               className={LINK}
-              to={all}
+              to={addressWith(allTo, props.filters ?? {})}
               state={props.allState}
               data-testid={`${testId}.show-all`}
-              {...(counted && { 'data-total': total })}
+              {...(over ? { 'data-over': bound } : total !== null && { 'data-total': total })}
             >
-              {counted
-                ? t('calm.overview.show-all', { count: formatNumber(total, locale) })
-                : t('calm.overview.show-all.more')}
+              {total === null
+                ? t('calm.overview.show-all.more')
+                : over
+                  ? t('calm.overview.show-all.over', { count: formatNumber(bound, locale) })
+                  : t('calm.overview.show-all', { count: formatNumber(total, locale) })}
             </Link>
           )}
           {remainder !== undefined && 'to' in remainder && (
@@ -159,6 +175,8 @@ export interface OverviewListProps<T> {
   readonly Row: ComponentType<RowProps<T>>;
   /** The accessible name of the list. */
   readonly label: string;
+  /** Default and at most `OVERVIEW_LIMIT`, which `tests/scripts/ten-entries.test.ts` holds; the list never leaves an
+   *  entry out that its caller asked for. */
   readonly limit?: number;
   readonly rowAttributes?: (item: T) => RowAttributes;
   /** False: no frame of its own, for rows inside a card (the design's card table with a head of columns). */
@@ -167,8 +185,7 @@ export interface OverviewListProps<T> {
   readonly testId?: string;
 }
 
-/** The first rows of a list on a landing page: at most `limit` (10), never a window or "Load more" – the rest is the
- *  sub-page's. */
+/** The first rows of a list on a landing page: at most `limit` (10), never a window – the rest is the sub-page's. */
 export function OverviewList<T>(props: OverviewListProps<T>) {
   const { items, getKey, Row, label, limit = OVERVIEW_LIMIT, rowAttributes, testId = 'calm.overview.list' } = props;
   return (

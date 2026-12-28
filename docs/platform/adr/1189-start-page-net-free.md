@@ -5,11 +5,12 @@ Behind the feature switch `start_net_free` (ADR-906 §11; its switches are in `s
 While the switch is on it amends [ADR-796](796-calm-pages.md) (the start page of WP-1), [ADR-076](076-situation-view-and-attention-categories.md) (the situation view as the start page) and [ADR-095](095-main-agents-with-names.md) §5 ("By person" on the start page).
 It also amends [ADR-097](097-process-analysis.md) §6 ("Optimize processes" on the start page) and [ADR-642](642-every-view-in-one-place.md) §6 (a second place of the figure and the chart).
 Amended 2026-12-15 by [ADR-1291](1291-device-capacity-on-the-start-page.md) (§1 and §7): while the feature `start_device_capacity` is on, the page also shows the device capacity between the chart and the overview of the tasks, and the parts stand under headings.
-Amended 2026-12-26 (section 11; §1, §2, §7 and §10): the start page also shows the chart "Token use per hour", directly below the chart "Net free over time" in the full width.
+Amended 2026-12-26 (section 11; §1, §2, §3, §7 and §10): the start page also shows the chart "Token use per hour", directly below the chart "Net free over time" in the full width.
+Amended 2026-12-26 by [ADR-796](796-calm-pages.md) §13 (§2, §3, §5 and §11): the single subscriptions stand on `/subscriptions/all`, so "My subscriptions" (`/subscriptions`) reads no list and shares only the charts with the start page.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no
-- Summary: While the switch `start_net_free` is on, the start page `/o/:org` shows the figure "Net free (DFX Workspace)" beside the controls of the chart "Net free over time" and that chart, from the same reads and the same components as "My subscriptions".
+- Summary: While the switch `start_net_free` is on, the start page `/o/:org` shows the figure "Net free (DFX Workspace)" beside the controls of the chart "Net free over time" and that chart, from the hub's same figures and with the same chart components as "My subscriptions".
   It also shows the overview of the tasks as the hub's numbers per situation, without a single task.
   Everything else the situation view offered on the start page stays reachable from its natural place: the lists by situation through the numbers of the start page, the badge of the decisions and the list by person on "Tasks", "New task" on the workgroup page, the subscription requests on "My subscriptions", the milestones on their navigation entry.
   While the switch is off the start page is the situation view as before.
@@ -62,14 +63,16 @@ While the switch is off, `/o/:org` is the situation view of 06-web.md §4.0 as b
 
 ### 2. One source of the figure
 
-The figure and the course are the hub's (rule E-58, CONTRIBUTING.md "The frontend shows what the database holds"): for them the page reads exactly what "My subscriptions" reads, `GET /v1/me/subscriptions` and `GET /v1/me/subscriptions/summary` with the window of the chosen range, and computes nothing.
+The figure and the course are the hub's (rule E-58, CONTRIBUTING.md "The frontend shows what the database holds"): for them the page reads `GET /v1/me/subscriptions` and `GET /v1/me/subscriptions/summary`, the latter with the window of the chosen range, and computes nothing.
+The list `/subscriptions/all` makes the same two reads through the same `useSubscriptionsRead` of `web/src/ui/subscriptions/NetFree.tsx` (the reads, the load state, the sign-in of a locked session), without a course.
+The overview `/subscriptions` reads the summary with the course and no list (`useOverviewRead`; ADR-796 §13 point 5, with its exception for the role `operator`).
 The numbers of the situations come from the counters of the situation view (section 9).
-Both pages use the same components of `web/src/ui/subscriptions/NetFree.tsx`: `useSubscriptionsRead` (the reads, the load state, the sign-in of a locked session) and `NetFreeChart` (the two charts below their controls, section 11).
-So the two places show the same number from the same answer, and a change of the figure or the chart changes both.
+The start page and the overview share the chart components of that module: `NetFreeChart` (the two charts below their controls, section 11) and `TokenUseSection` (the token use per hour alone).
+So the two places show the same number from the same answer of the hub, and a change of the figure or the chart changes both.
 
 ### 3. Rights and states
 
-The page discloses nothing new: it shows to a user what "My subscriptions" shows to the same user, the user's own subscriptions and the shared ones the hub lists for them, with the same rights.
+The page discloses nothing new: it shows to a user what "My subscriptions" shows to the same user, with the same rights: the figure and the course over the user's own subscriptions and the shared ones the hub counts for them, and the user's token use per hour (section 11).
 It shows nothing about the organization of the route; the figure is the user's, the same in every organization.
 The numbers of the situations are those the situation view shows to the same user, counted by the hub over every organization of the user (section 9).
 Only for the address `?new=1` it uses the organization's state the app already holds (its verified log, no further request) to choose the workgroup of "New task" (section 5).
@@ -77,7 +80,7 @@ The states are those of "My subscriptions":
 
 - until the list and its figures are there: "Loading the subscriptions…";
 - a failed read: its reason and "Reload";
-- a user without any subscription (a member without subscriptions): the empty text of "My subscriptions" (`home.netfree.empty`), no figure and no chart;
+- a user without any subscription (a member without subscriptions): the empty text of "My subscriptions" (`home.netfree.empty`), no figure and no course; of the charts only the token use per hour, with a range switch of its own (section 11);
 - a locked session: the sign-in, back to the page afterwards.
 
 The overview of the tasks stands in each of these states except the sign-in; it says "–" for each number while the hub's counters are not there (section 9).
@@ -85,7 +88,7 @@ The overview of the tasks stands in each of these states except the sign-in; it 
 ### 4. The switch
 
 The switch is `start_net_free` in `src/agent_hub/features.json` (one line per environment, ADR-906 §11), published in `features` of `GET /v1/config` (contracts/changes/START-NET-FREE.md).
-No route, request field or answer field of the hub is behind it: the page reads the routes of "My subscriptions", which answer whatever the switch.
+No route, request field or answer field of the hub is behind it: the page reads the routes of the subscriptions (section 2), which answer whatever the switch.
 The page also reads the counters of the situation view (`GET /v1/me/attention/summary`), which answer whatever the switch as well.
 A hub that sends no `start_net_free` is read as off.
 The web client loads only the code of the page the switch names.
@@ -112,15 +115,21 @@ Nothing is removed (ADR-796 section 1): while the switch is on, every part of th
   - Place: the sub-page `/o/:org/situation?show=<situation>`, unchanged, with every task of the situation
 - Part: "In other organizations"
   - Place: the sub-page `/o/:org/situation?show=<situation>`, above its list: the other organizations with tasks of that situation and the hub's number of each, each a link to the same sub-page there
-- Part: the split line below the heading of the shown list (`attention.overview.list.scope`: "{here} here, {other} in other organizations – {total} together, as in the tile"), where other organizations have tasks of the situation
+  - Amended 2026-12-27: above the list stands one link with their number, "In other organizations ({n})"; the organizations stand on its page `/o/:org/situation/organizations?show=<situation>` (06-web.md §12.3c C3: beside a whole list no second one).
+- Part: the split line below the heading of the shown list ("{here} here, {other} in other organizations – {total} together, as in the tile"), where other organizations have tasks of the situation
   - Place: the sub-page `/o/:org/situation?show=<situation>`, below what the situation means (`home.situation.scope`), with the same hub counters and the same cases through the same helper (`tileScope` of `web/src/ui/screens/home/Overview.tsx`)
-  - Wording: without the tile, which the sub-page has not: "{here} here, {other} in other organizations – {total} together" (`attention.overview.list.split`); the start page keeps "…, as in the tile" (`attention.overview.list.scope`); one code path (`tileScope`)
-- Part: the subscriptions that need their owner, counted in the number of "Needs a decision" and listed at the head of its list ("Show all {n} subscriptions that need you", `attention.subscriptions.all`, to `/subscriptions`)
-  - Place: the sub-page `/o/:org/situation?show=decision`, below its numbers (`home.situation.subscriptions`, `data-total`), with the hub's `subscription_requests`, while there is one; so the number "Needs a decision" of the start page is its tasks and these subscriptions
+  - Wording: without the tile, which the sub-page has not: "{here} here, {other} in other organizations – {total} together" (`attention.overview.list.split`); one code path (`tileScope`)
+- Part: the subscriptions that need their owner, counted in the number of "Needs a decision" and listed at the head of its list ("Show all {n} subscriptions that need you", `attention.subscriptions.all`, to `/subscriptions/all?waiting=1`)
+  - Place: the sub-page `/o/:org/situation?show=decision`, below its numbers (`home.situation.subscriptions`, `data-total`), with the hub's `count` of `owner_requests` of `GET /v1/me/subscriptions/summary`, the user's own ones, while there is one
+  - While that number is not known and the tile counts a subscription: "Go to the list of subscriptions" to `/subscriptions/all`, without a number
+  - For an active admin beside it: the link to the organizations' ones, `/subscriptions/orgs` (`home.situation.subscriptions.orgs`), while the hub's `org_subscription_requests` names one, and without a word that one waits while that number is not known and the tile counts a subscription
+  - The number "Needs a decision" of the start page is its tasks and all these subscriptions (the hub's `subscription_requests`)
+  - Amended 2026-12-27: they no longer stand at the head of the list, which holds tasks only; the link leads to all of them.
 - Part: the hub's number of the situation's tasks in this organization, named in "Show all {n}"
   - Place: the sub-page of the situation: in the split line where other organizations have tasks of it, else as "{n} in this organization" (`mainagent.situation.here`, `home.situation.scope`, `data-count`); nothing while the hub's counters are unknown
 - Part: "In other organizations" of the view "By person" (the hub's `open_total` of each other organization)
   - Place: the sub-page `/o/:org/people`, above its list (`overview.elsewhere`), each organization a link to its sub-page `/o/<other>/people`
+  - Amended 2026-12-27: above the list stands one link with their number; the organizations stand on its page `/o/:org/situation/organizations?by=person`.
 - Part: the view "By person" (`?by=person`)
   - Place: the link "By person" (`tasks.people`) on "Tasks" to the sub-page `/o/:org/people`, unchanged
 - Part: "New task" (`home.new`, `?new=1`) with the composer, the workgroup selector and the suggestions
@@ -136,7 +145,7 @@ Nothing is removed (ADR-796 section 1): while the switch is on, every part of th
 - Part: the link to "My subscriptions"
   - Place: the navigation entry "My subscriptions" of the category "AI subscriptions" (`shell.page.subscriptions`)
 - Part: the subscriptions that wait for their owner's login or check under "Needs a decision" ("Log in now")
-  - Place: "My subscriptions" (the figure "Action needed" and the rows below the charts, ADR-796 section 8 point 3); the notification of each stays
+  - Place: "My subscriptions", whose red link "Action needed: {n}" below the heading leads to exactly them on the list (`/subscriptions/all?waiting=1`, ADR-796 section 13 point 2); the notification of each stays
 - Part: the link to the tasks of the default workgroup under "Finished today"
   - Place: no link replaces it; the task list of every workgroup the user may read and that is not archived is a link in the sidebar's list of workgroups (`shell.sidebar.workgroup`, from `lg`), and on the page "Workgroups" (`/o/:org/workgroups`, on every width) the name of every workgroup the user has an access to is a link to its task list (`workgroups.item.name`)
 - Part: the milestone line
@@ -211,7 +220,7 @@ The charts "Net free over time" and "Token use per hour" never stand side by sid
   On "My subscriptions" and on the start page the charts "Net free over time" and "Token use per hour" stand one below the other at every width, each over the full width of its section (this restores [ADR-796](796-calm-pages.md) section 8 point 6 where the page had set them side by side from `lg`).
 - **The card "Model availability" shows both charts**, in both forms of the start page (`NetFreeScreen`, `HomeScreen`), below its head and its summary row.
   They take the place of the small line of the last 24 hours of that card, which had no range and no axis a second chart could share.
-  They are `NetFreeChart` in its compact form (section 10) from the reads of "My subscriptions" (`useSubscriptionsRead`, `useTokenUse`): no second implementation and no second computation.
+  They are `NetFreeChart` in its compact form (section 10) from the reads of section 2 (`useSubscriptionsRead`) and the hours (`useTokenUse`): no second implementation and no second computation.
   `NetFreeChart` renders both charts itself, so no page can order them otherwise.
 - **One range switch and one switch "Preview" for both**, first the last 24 hours.
 - **One time axis.**
@@ -219,7 +228,7 @@ The charts "Net free over time" and "Token use per hour" never stand side by sid
   Both charts share the axis with the switch "Preview" on and off, in the drawings below 861 px too: without the preview it ends where the last step of the course ends, one step after its last point.
 - **The full width below 861 px too.**
   On a phone and a tablet the drawing of each of the two charts spans the content width of its card, 128 px high, with the names and values of its lines below it, and the bars stand on the axis of the course with its line "now" at the same x (`fullSpark` of `ChartProps`).
-  Only these two charts set it: every other sparkline of the app stays the small drawing beside its label.
+  Only these two charts and the chart "GitHub quota" below them set it: every other sparkline of the app stays the small drawing beside its label.
 - **States as on "My subscriptions".**
   Without use in the range the chart says "No data"; a person without a subscription sees the token use per hour alone with a range switch of its own (`TokenUseSection`); a failed read of the hours is one line with "Reload" in place of that chart.
 - **Nothing waits for it.**
@@ -229,6 +238,10 @@ The charts "Net free over time" and "Token use per hour" never stand side by sid
   It is also the exception from C2, as [ADR-796](796-calm-pages.md) section 8 point 6 is for `/subscriptions`: two charts one below the other in the full width do not fit into the limit of 1 385 px at 1470 × 923.
   `C2_ACCEPTED` of `web/e2e/volume/calm.ts` therefore names `route:/o/:org` next to `route:/o/:org (start_net_free)`; every other criterion applies.
   Measured on 2026-12-26 at 1470 × 923 with both task cards filled (12 open tasks) and without the card of the devices: 1 774 px before and 2 493 px after the change, with `start_net_free` on and off alike.
+- **A third chart, "GitHub quota"** (the owner's order of 2026-12-27).
+  Below the two charts a platform admin also sees the share of the hourly GitHub quota left (`GitHubQuotaChart.tsx`), open, in the full width, on the same range switch and time axis and with `fullSpark`; nobody else sees it or asks for it.
+  Everything this section says about both charts of the card holds for it, the exceptions from C2 and C6 included.
+  It stands on the start page alone, so it needs no exception from E-61.
 
 ## Consequences
 

@@ -5,7 +5,7 @@
 // devices carry the `platform_seq` of their certification), its assigned workgroups and – for platform devices – whether
 // the verified platform log still certifies it. The hub's device list (`GET /v1/orgs/{org}/devices`) only adds what the
 // hub may know in plaintext: presence, last seen, agent version, capacity with the hub's figures of it (`capacity_low`
-// and its reasons, the memory use, the load score, the session limit per VM; 03-api.md sections 4.5 and 4.6.2 – the client
+// and its reasons, the memory use, the load score; 03-api.md sections 4.5 and 4.6.2 – the client
 // judges none of them itself) and the hardware name the device's runner proposed (`name_hint`, `name-hint.ts`); a device the hub lists but
 // the log does not know is not shown. The hub's list is read page by page
 // (`pages.ts`); while older pages are not read the rows end with the last device they name (`listedRows`). Labels come from the newest verified
@@ -101,8 +101,6 @@ export const DETAIL_FIELDS = [
   'disk_free_mib',
   'vms_running',
   'sessions_active',
-  'sessions_per_vm',
-  'vms_max',
   // the stock of dedicated Macs of the device (ADR-325 section 9), only when it has one
   'macs_total',
   'macs_free',
@@ -311,9 +309,9 @@ export interface DeviceRow {
 
 /**
  * The rows a device list shows while the hub's list is read only in part (`more`: older pages exist): the devices the
- * loaded pages name. Both orders are newest first, so the rows end where the loaded pages end and "Load more" (at the
- * window's end) reads the presence of the next ones. Once the hub's list is complete every row of the log is shown –
- * a device the hub does not name with presence unknown.
+ * loaded pages name. Both orders are newest first, so the rows end where the loaded pages end and reading on (at
+ * the window's end) brings the presence of the next ones. Once the hub's list is complete every row of the log is shown
+ * – a device the hub does not name with presence unknown.
  */
 export function listedRows(rows: readonly DeviceRow[], more: boolean): readonly DeviceRow[] {
   return more ? rows.filter((row) => row.hub !== null) : rows;

@@ -49,6 +49,9 @@ SPEC_ERRORS: dict[int, str] = {
     " identity_forbidden"
     # ADR-098 (contracts/changes/KOR-75.md): a session's agent cannot switch a mode on without an instruction
     " mode_needs_instruction"
+    # ADR-1417 (contracts/changes/COORDINATOR-STAYS-ON.md): a session never switches the coordinator off while its task
+    # has an open pull request
+    " mode_stays_on"
     # ADR-1750 section 5 (contracts/changes/STEP-CONFIRMATION.md): a step of the person without its confirmation
     " confirmation_required",
     404: "not_found invite_unknown pairing_unknown identity_unproven",
@@ -661,6 +664,9 @@ ADR1516_AUDIT = "org.pull_overview"
 overview."""
 ADR2813_AUDIT = "org.unique_name"
 """ADR-2813 (contracts/changes/ADR-2813.md): an admin set, changed or removed the organization's unique name."""
+MERGE_RULES_AUDIT = "org.merge_rule"
+"""ADR-1153, amendment of 2026-12-26 (contracts/changes/ADR-1153-merge-rules.md): an admin changed when the hub merges
+the pull requests of a repository into a base."""
 PR_AGE_RESPONSIBLE_AUDIT = "pr.assignee"
 """contracts/changes/PR-AGE-RESPONSIBLE.md: a member set the responsible person of a pull-request link."""
 PR_LINK_PULLS_AUDIT = "pr.named"
@@ -668,6 +674,9 @@ PR_LINK_PULLS_AUDIT = "pr.named"
 PR_LINK_SAME_AUDIT = "pr.same"
 """contracts/changes/PR-LINK-SAME.md: a device or a member named the tags of one pull request under several epochs, and
 the hub marked a link with the oldest link of that pull request."""
+PULL_RECORDS_MERGE_HELD_AUDIT = "pr.merge_held"
+"""contracts/changes/PULL-RECORDS-MERGE-HELD.md: the hub keeps why it does not merge a pull request outside the core
+repositories, and who can."""
 ADR1106_AUDIT = "mac_booking.end mac_booking.book mac_booking.assign"
 """A member books a dedicated Mac for an agent, gives it to another agent or ends it after its minimum period
 (ADR-1106)."""
@@ -735,6 +744,9 @@ TOPIC_MOVE_AUDIT = "topic.move_retry"
 ML03_LAUNCHER_AUDIT = "device.launcher_order"
 """An order of the hub's queue for the minimal VM launcher was queued, ended by the device's result or expired
 (ADR-2020 section 4, contracts/changes/ML-03.md)."""
+ADR1661_PARITY_AUDIT = "pr.parity"
+"""The hub compared the recorded pull request intents of a core repository with what happened on a day (ADR-1661
+section 6 step 3, contracts/changes/ADR-1661.md)."""
 ADR2925_AUDIT = "pr.note"
 """A device reported the notes about a pull request delivered to its responsible task (ADR-2925,
 contracts/changes/ADR-2925.md)."""

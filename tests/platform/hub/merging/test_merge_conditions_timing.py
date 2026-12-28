@@ -5,7 +5,8 @@ Volume: 20,000 pull requests of the repository, each linked to a task, with fact
 runs, among them 20,000 successful runs of each of the measured head's running checks; 60 checks of the measured head,
 ten of them running; 20,000 merge requests of the repository, 200 of them of the measured pull request; both review
 records of the head with 50 merge blockers each, and 20,000 links of the workgroup with extra conditions, 20 of them of
-the measured pull request. The coordinator leads the measured pull request as the last of 20 kept ones of its task.
+the measured pull request; and another pull request with 2,000 links of closed tasks without conditions, the worst case
+of `COORDINATOR_HOLD`. The coordinator leads the measured pull request as the last of 20 kept ones of its task.
 
 The calls are measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
 stack, the statements one by one on a connection of the hub's pool; the printed 99th percentile and median are an aid
@@ -21,7 +22,7 @@ import psycopg
 import pytest
 
 from agent_hub.http import limits
-from agent_hub.merging import conditions
+from agent_hub.merging import conditions, requests
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Bench, Timer, figures
 from tests.platform.hub.automerge.test_opt_out_timing import TAG
 from tests.platform.hub.conftest import HubDatabase
@@ -78,8 +79,25 @@ INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)
 SELECT %(wg)s, 1, {TAG.format(i="n")}, %(task)s, {V7}, %(now)s FROM generate_series(1, 20000) n;
 INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at, repo_id, number)
 SELECT %(wg)s, 1, {TAG.format(i="n")}, 'on', '{{"github_approvals": 1, "quiet_minutes": 10}}'::jsonb, %(user)s, %(now)s,
-  %(repo)s, CASE WHEN n <= 20 THEN %(number)s ELSE 1000 + n END FROM generate_series(1, 20000) n
+  %(repo)s, CASE WHEN n <= 20 THEN %(number)s ELSE 1000 + n END FROM generate_series(1, 20000) n;
+INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, status, closed_at, created_at, state_at, last_activity_at)
+SELECT md5('closed-' || n)::uuid, %(org)s, %(wg)s, %(user)s, 'closed', 'completed', %(now)s, %(now)s, %(now)s, %(now)s
+  FROM generate_series(1, 2000) n;
+INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)
+SELECT %(wg)s, 1, {TAG.format(i="(30000 + n)")}, md5('closed-' || n)::uuid, {V7}, %(now)s
+  FROM generate_series(1, 2000) n;
+INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at, repo_id, number)
+SELECT %(wg)s, 1, {TAG.format(i="(30000 + n)")}, 'inherit', '{{}}'::jsonb, %(user)s, %(now)s, %(repo)s, %(held)s
+  FROM generate_series(1, 2000) n;
+INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)
+SELECT md5('involved-' || n)::uuid, %(wg)s, 1, {TAG.format(i="(30000 + n)")}, md5('closed-' || n)::uuid, {V7},
+  'created', repeat('A', 379), %(now)s, %(now)s FROM generate_series(1, 2000) n;
+INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)
+SELECT md5('involved-' || n)::uuid, %(org)s, %(repo)s, %(held)s, md5('closed-' || n)::uuid, {V7}, 'created',
+  'operation', %(now)s FROM generate_series(1, 2000) n
 """
+HELD = 999
+"""A pull request with 2,000 links, each of a closed task and without conditions of its own."""
 SEEDED = (
     "hub.core_pull",
     "hub.core_pull_task",
@@ -89,6 +107,8 @@ SEEDED = (
     "hub.merge_request",
     "hub.pr_link",
     "hub.pr_link_auto_merge",
+    "hub.pr_involvement",
+    "hub.task",
     "hub.task_mode",
 )
 STATEMENT_CALLS = 200
@@ -110,7 +130,7 @@ def test_the_tree_and_each_of_its_statements_stay_below_100_ms(
     leads(checkpoints, task, older=20)
     repo, now = repo_id(checkpoints), hub.clock()
     values = {"org": desk.org, "wg": desk.wg, "repo": repo, "task": task, "head": HEAD, "number": NUMBER, "now": now}
-    values["user"] = checkpoints.scene.writer.id
+    values |= {"user": checkpoints.scene.writer.id, "held": HELD}
     for statement in VOLUME.split(";"):
         owner.execute(statement, values)
     quiet(migrated_db, *SEEDED)
@@ -136,8 +156,14 @@ def test_the_tree_and_each_of_its_statements_stay_below_100_ms(
         "REVIEWS": (conditions.REVIEWS, (repo, NUMBER, HEAD)),
         "WORKGROUP": (conditions.WORKGROUP, {**keys, "created": now}),
         "REQUESTS": (conditions.REQUESTS, keys),
+        "COORDINATOR_HOLD": (requests.COORDINATOR_HOLD, keys),
+        "COORDINATOR_HOLD, no link counts": (requests.COORDINATOR_HOLD, {**keys, "number": HELD}),
     }
     with hub.pool.connection() as connection:
+        # nothing answers early: every closed task and every link without conditions is read
+        held = connection.execute(requests.COORDINATOR_HOLD, {**keys, "number": HELD}).fetchone()
+        assert held is not None
+        assert (held[0], held[2]) == (False, False)
         for name, (statement, params) in statements.items():
             durations = []
             for _ in range(STATEMENT_CALLS):

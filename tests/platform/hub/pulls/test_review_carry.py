@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import re
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -24,11 +26,12 @@ from agent_hub.errors import HubError
 from agent_hub.mergepolicy import engine
 from agent_hub.pulls import derive, own_change, review_carry, signals
 from agent_hub.pulls import store as pulls
-from agent_hub.pulls.github_app import GitHubAppError, GraphQLAnswer, RestAnswer
+from agent_hub.pulls.github_app import MAX_BODY_BYTES, GitHubAppError, GraphQLAnswer, GraphQLIssue, RestAnswer
 from agent_hub.pulls.review_carry import Due, Judged, Pace
 from agent_hub.records import lists, store
 from agent_hub.records.store import Finding
 from tests.platform.hub.conftest import uuid7
+from tests.platform.hub.pulls.github_double import blob_id
 from tests.platform.hub.records.test_decide import columns, decide, reviews
 from tests.platform.hub.records.test_store import HEAD, NOW, NUMBER, OTHER, Scene, make_scene, review
 
@@ -37,7 +40,7 @@ OFF = features.Switches("local", frozenset())
 NAME = "dfxswiss/agent"
 MAIN, OLD_BASE, LATER = "d" * 40, "1" * 40, "f" * 40
 """The commit of develop `HEAD` took in (and so its merge base), the merge base of `OTHER`, a head after `HEAD`."""
-LIST = sorted(own_change.LISTS)[0]
+LIST = "docs/response-times.csv"
 PATCH = "@@ -1,2 +1,2 @@\n a\n-b\n+c"
 LATER_ON = timedelta(minutes=5)
 
@@ -66,6 +69,8 @@ class App:
         self.answers: dict[str, Any] = {}
         self.entries: dict[tuple[str, str], tuple[int, str] | None] = {}
         self.asked: list[str] = []
+        self.missing = "NOT_FOUND"
+        """The type of the error GitHub names for an entry that is not there."""
         self.retargets: Any = []
         """The changes of the base branch GitHub names (`RETARGETS`)."""
 
@@ -91,7 +96,14 @@ class App:
                 f"f{index}": self._entry(found[name], found[f"c{at}"]) for index, name in asked
             }
         assert all(f"${name}: " in query.split(")", 1)[0] for name in found)
-        return GraphQLAnswer({"repository": repository}, ())
+        # GitHub answers null for a path a commit does not have, and names it as an error
+        issues = tuple(
+            GraphQLIssue(self.missing, ("repository", commit, name))
+            for commit, files in repository.items()
+            for name, entry in files.items()
+            if entry is None
+        )
+        return GraphQLAnswer({"repository": repository}, issues)
 
     def _entry(self, path: str, ref: str) -> dict[str, Any] | None:
         entry = self.entries.get((path, ref), (0o100644, "9" * 40))
@@ -108,10 +120,15 @@ class App:
         found = self.answers.get(key, GitHubAppError("not_found", 404))
         if isinstance(found, Exception):
             raise found
+        if key.startswith("contents/") and isinstance(found, dict):  # it names the blob of the file's entry
+            entry = self._entry(path.split("/contents/", 1)[1], (params or {})["ref"]) or {}
+            found = {"sha": entry.get("oid")} | found
         return found if isinstance(found, RestAnswer) else RestAnswer(found)
 
-    def commit(self, sha: str, *parents: str) -> None:
+    def commit(self, sha: str, *parents: str, files: tuple[dict[str, Any], ...] = ()) -> None:
+        """A commit with its parents and, for one of the branch's own, the files it changed."""
         self.answers[f"git/commits/{sha}"] = {"parents": [{"sha": parent} for parent in parents]}
+        self.answers[f"commits/{sha}"] = {"files": list(files)}
 
     def compared(self, sha: str, merge_base: str, *files: dict[str, Any], status: str = "diverged") -> None:
         self.answers[f"compare/develop...{sha}"] = {
@@ -122,14 +139,16 @@ class App:
 
     def content(self, path: str, ref: str, text: str) -> None:
         self.answers[f"contents/{path}@{ref}"] = {
-            "sha": f"{abs(hash(text)):040x}"[:40],
             "encoding": "base64",
             "content": base64.encodebytes(text.encode()).decode(),
+            "size": len(text.encode()),
         }
 
 
 def file(name: str = "src/a.py", patch: str | None = PATCH, status: str = "modified", **more: Any) -> dict[str, Any]:
-    return {"filename": name, "status": status, "changes": 2, **more} | ({} if patch is None else {"patch": patch})
+    signs = [line[:1] for line in (patch or "").split("\n")]
+    counts = {"additions": signs.count("+"), "deletions": signs.count("-"), "changes": 2}
+    return {"filename": name, "status": status, **counts, **more} | ({} if patch is None else {"patch": patch})
 
 
 @pytest.fixture
@@ -168,7 +187,7 @@ def test_two_merges_of_develop_keep_it_and_an_own_commit_does_not(app: App) -> N
     app.commit(HEAD, LATER, MAIN)
     app.commit(LATER, OTHER, MAIN)
     assert judge(app).proof == "patch"
-    app.commit(LATER, OTHER)
+    app.commit(LATER, OTHER, files=(file(),))
     assert judge(app) == Judged(reason="own_commit")
     app.commit(LATER, OTHER, MAIN, OLD_BASE)  # three parents
     assert judge(app) == Judged(reason="own_commit")
@@ -189,6 +208,23 @@ def test_a_review_read_against_a_side_branch_lapses_once_the_pull_request_goes_i
     assert app.asked[-1] == "retargets"  # read last, so a change of the base during the comparison is seen
 
 
+def test_the_comparison_keeps_the_tip_of_the_base_it_read_before_the_history(app: App) -> None:
+    """ADR-3099: two heads can have several merge bases and GitHub names one, so the kept commit is the tip of the
+    base itself. A changed base keeps none, nor does an answer without the tip."""
+    compared = app.answers[f"compare/develop...{HEAD}"]
+    compared["base_commit"] = {"sha": LATER}
+    assert judge(app) == Judged("patch", None, OLD_BASE, MAIN, LATER)
+    compared["files"] = []
+    assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN, LATER)
+    app.retargets = [{"__typename": "BaseRefForcePushedEvent"}]
+    assert judge(app) == Judged(None, "retargeted", OLD_BASE, MAIN)
+    app.retargets = []
+    unusable: tuple[Any, ...] = (None, [], {}, {"sha": None}, {"sha": "develop"})
+    for named in unusable:
+        compared["base_commit"] = named
+        assert judge(app).kept_base is None
+
+
 def test_a_merge_of_another_branch_or_too_many_merges_lapse(app: App) -> None:
     app.compared(MAIN, OLD_BASE, status="ahead")
     assert judge(app) == Judged(reason="other_branch")
@@ -200,60 +236,222 @@ def test_a_merge_of_another_branch_or_too_many_merges_lapse(app: App) -> None:
 @pytest.mark.parametrize(
     "files",
     [
-        (file(patch=PATCH.replace("+c", "+conflict resolved")),),
+        (file(patch=PATCH.replace("+c", "+conflict resolved")),),  # nor do its texts prove it
         (file(), file("src/new.py", status="added")),
         (),
     ],
 )
 def test_another_own_change_lapses(app: App, files: tuple[dict[str, Any], ...]) -> None:
     app.compared(HEAD, MAIN, *files)
+    for ref, text in ((OLD_BASE, "a\nb\n"), (OTHER, "a\nc\n"), (MAIN, "a\nb\n"), (HEAD, "a\nconflict resolved\n")):
+        app.content("src/a.py", ref, text)
     assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN)
+    assert app.asked[-1] == "retargets"  # `own_change` says as well that the base never changed (ADR-3099)
+    app.retargets = [{"__typename": "BaseRefForcePushedEvent"}]
+    assert judge(app) == Judged(None, "retargeted", OLD_BASE, MAIN)
 
 
 def listed(app: App, head: str) -> None:
     """A list the pull request (row `a`) and develop (row `b`) changed; `head` is what the merge made of it."""
-
-    def text(a: int, b: int) -> str:
-        return "endpoint,duration_ms,measured_at,ignored_until\n" + "".join(
-            f"{name},1.0,2026-12-{day:02d}T10:00:00.000Z,\n" for name, day in (("a", a), ("b", b))
-        )
-
-    both = {"both": (10, 12), "reverted": (10, 1), "lost": (1, 12)}[head]
-    for ref, values in ((OLD_BASE, (1, 1)), (OTHER, (10, 1)), (MAIN, (1, 12)), (HEAD, both)):
-        app.content(LIST, ref, text(*values))
+    app.blobs((LIST, OLD_BASE, "1"), (LIST, OTHER, "2"), (LIST, MAIN, "3"), (LIST, HEAD, head))
     app.compared(OTHER, OLD_BASE, file(), file(LIST, "@@ -1 +1 @@\n-a\n+a10"))
     app.compared(HEAD, MAIN, file(), file(LIST, "@@ -1 +1 @@\n-a\n+a10\n b12"))
 
 
-@pytest.mark.parametrize(("head", "proof"), [("both", "lists"), ("reverted", None), ("lost", None)])
-def test_a_list_counts_by_its_rows(app: App, head: str, proof: str | None) -> None:
+@pytest.mark.parametrize("head", ["4", "3", "2", "1"], ids=["resolved", "develop's", "own", "old"])
+def test_a_list_is_no_change_whatever_the_merge_made_of_it(app: App, head: str) -> None:
     listed(app, head)
-    found = judge(app)
-    assert (found.proof, found.reason) == (proof, None if proof else "own_change")
+    assert judge(app) == Judged("lists", None, OLD_BASE, MAIN)
+    assert not any(key.startswith("contents/") for key in app.asked)  # no row is read
+
+
+ENTRY = "docs/platform/measurements/response-times/20261227T222448Z-cc247cd9.csv"
+
+
+def rows_pushed(app: App, *files: dict[str, Any], reviewed: str = OTHER, head: str = HEAD) -> None:
+    """The head of DFXswiss/agent#3406: one commit of the branch's own after the reviewed head, which adds an entry of
+    a list or changes `files`; develop is not taken in."""
+    pushed = files or (file(ENTRY, "@@ -0,0 +1 @@\n+a", "added"),)
+    app.commit(head, reviewed, files=pushed)
+    app.compared(reviewed, OLD_BASE, file())
+    app.compared(head, OLD_BASE, file(), *pushed)
+    for ref in (OLD_BASE, reviewed):
+        app.entries[ENTRY, ref] = None
+
+
+def test_a_commit_that_adds_the_rows_of_a_measurement_keeps_the_review(app: App) -> None:
+    rows_pushed(app)
+    assert judge(app) == Judged("lists", None, OLD_BASE, OLD_BASE)
+
+
+@pytest.mark.parametrize("status", ["modified", "removed", "renamed"])
+def test_a_commit_that_edits_removes_or_renames_a_csv_file_keeps_it_too(app: App, status: str) -> None:
+    more = {"previous_filename": LIST} if status == "renamed" else {}
+    name = "docs/new.csv" if status == "renamed" else LIST
+    rows_pushed(app, file(name, None, status, **more))
+    app.entries |= {("docs/new.csv", ref): None for ref in (OLD_BASE, OTHER)}
+    if status != "modified":
+        app.entries[LIST, HEAD] = None
+    assert judge(app).proof == "lists"
+
+
+def test_a_csv_commit_before_or_after_a_merge_of_develop_keeps_it(app: App) -> None:
+    listed(app, "4")
+    changed = file(LIST, "@@ -1 +1 @@\n-a\n+b")
+    app.commit(HEAD, LATER, files=(changed,))
+    app.commit(LATER, OTHER, MAIN)
+    assert judge(app) == Judged("lists", None, OLD_BASE, MAIN)
+    app.commit(LATER, OTHER, files=(changed,))
+    app.commit(HEAD, LATER, MAIN)
+    assert judge(app) == Judged("lists", None, OLD_BASE, MAIN)
+    app.compared(HEAD, MAIN, file(), file(LIST, "@@ -1 +1 @@\n-a\n+a10"), file("src/new.py", status="added"))
+    app.answers[f"compare/develop...{HEAD}"]["base_commit"] = {"sha": MAIN}
+    assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN)  # no reduced review: it reads merges alone
+
+
+@pytest.mark.parametrize(
+    "beside",
+    [
+        file(),
+        file("docs/a.md"),
+        file("x.csv", None, "renamed", previous_filename="x.py"),
+        file("x.py", None, "renamed", previous_filename="x.csv"),
+        file("docs/list.csv.py", status="added"),
+    ],
+    ids=["code", "markdown", "to csv", "from csv", "only looks like it"],
+)
+def test_a_commit_that_changes_anything_beside_a_csv_file_lapses(app: App, beside: dict[str, Any]) -> None:
+    rows_pushed(app, file(ENTRY, status="added"), beside)
+    assert judge(app) == Judged(reason="own_commit")
+    rows_pushed(app, beside)
+    assert judge(app) == Judged(reason="own_commit")
+
+
+@pytest.mark.parametrize("mode", [0o100755, 0o120000, 0o160000], ids=["program", "link", "submodule"])
+def test_a_csv_file_that_is_no_plain_file_lapses(app: App, mode: int) -> None:
+    rows_pushed(app)
+    app.blobs((ENTRY, HEAD, "8"), mode=mode)
+    assert judge(app) == Judged(None, "own_change", OLD_BASE, OLD_BASE)
+    rows_pushed(app, file(LIST, None))  # one that was there changed its mode
+    app.blobs((LIST, HEAD, "9"), mode=mode)
+    assert judge(app).reason == "own_change"
+
+
+def test_an_entry_github_did_not_answer_is_not_taken_for_an_absent_one(app: App) -> None:
+    rows_pushed(app)
+    app.missing = "INTERNAL"
+    assert judge(app) == Judged(reason="unreadable")
+
+
+def test_a_commit_github_may_have_cut_or_does_not_answer_proves_nothing(app: App) -> None:
+    rows_pushed(app)
+    whole = app.answers[f"commits/{HEAD}"]
+    app.answers[f"commits/{HEAD}"] = RestAnswer(whole, link='<x>; rel="next"')
+    assert judge(app) == Judged(reason="too_large")
+    app.answers[f"commits/{HEAD}"] = {"files": [file(f"{n}.csv") for n in range(review_carry.MAX_FILES)]}
+    assert judge(app) == Judged(reason="too_large")
+    app.answers[f"commits/{HEAD}"] = {}
+    assert judge(app) == Judged(reason="unreadable")
+
+
+CODE = "one\ntwo\nthree\nfour\nfive\n"
+OWN = CODE.replace("two", "two own")
+MERGED = OWN.replace("four", "four base")
+
+
+def take_in(app: App, reviewed: str, head: str, *, code: str = MERGED) -> None:
+    """`head` merges develop into `reviewed`: the merge conflicts in the list and in `docs/a.md`, and merges `src/a.py`
+    by itself, where both changed lines near each other. `code` is what stands at `head`."""
+    app.commit(head, reviewed, MAIN)
+    app.compared(MAIN, MAIN, status="behind")
+    listed_file, text = file(LIST, "@@ -1 +1 @@\n-a\n+a10"), file("docs/a.md", PATCH)
+    app.compared(reviewed, OLD_BASE, file(), listed_file, text)
+    after = PATCH.replace(" a", " base")
+    app.compared(head, MAIN, file(patch=after), listed_file | {"patch": "@@ -1 +1 @@"}, text | {"patch": after})
+    texts = (CODE, OWN, CODE.replace("four", "four base"), code)
+    words = (CODE, OWN, CODE.replace("two", "two base"), OWN.replace("two own", "two of both"))
+    for at, ref in enumerate((OLD_BASE, reviewed, MAIN, head)):
+        app.content("src/a.py", ref, texts[at])
+        app.content("docs/a.md", ref, words[at])
+        app.blobs((LIST, ref, str(at)), ("docs/a.md", ref, str(at)))
+
+
+CONFLICTS: dict[str, dict[str, Any]] = {
+    "edited": {"code": MERGED + "by hand\n"},
+    "resolved": {"code": OWN.replace("four", "four resolved")},
+}
+"""What a merge that needs a new review leaves at the new head: a file edited or resolved by hand beside the list and
+the Markdown file."""
+
+
+def test_a_conflict_only_in_csv_and_markdown_keeps_the_review_and_one_in_any_other_file_does_not(app: App) -> None:
+    take_in(app, OTHER, HEAD)
+    assert judge(app) == Judged("lists", None, OLD_BASE, MAIN)
+    for changes in CONFLICTS.values():
+        take_in(app, OTHER, HEAD, **changes)
+        assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN)
+
+
+COORDINATED = [
+    entry["repo"]
+    for entry in json.loads(Path(review_carry.__file__).with_name("core_repos.json").read_text("utf-8"))["repositories"]
+    if "repo" in entry
+]
+
+
+@pytest.mark.parametrize("name", COORDINATED)
+def test_the_rule_holds_in_every_repository_the_hub_coordinates(
+    writer: psycopg.Connection[Any], scene: Scene, app: App, name: str
+) -> None:
+    """No repository has a rule, a list entry or a switch of its own: the same two heads are due and judged alike."""
+    writer.execute("UPDATE hub.core_repo SET full_name = %s WHERE id = %s", (name.lower(), scene.repo))
+    reviewed(writer, scene)
+    app.repo = name.lower()
+    [found] = review_carry.due(writer, [scene.repo])
+    take_in(app, OTHER, HEAD)
+    assert asyncio.run(review_carry.judge(app, replace(found, repo=app.repo))).proof == "lists"  # type: ignore[arg-type]
+    for module in (own_change, review_carry):
+        assert name.lower() not in Path(str(module.__file__)).read_text(encoding="utf-8").lower()
+
+
+def held(app: App, *found: str) -> None:
+    """`src/a.py` at the old merge base, the reviewed head, the new merge base and the new head, by its true blobs."""
+    for ref, text in zip((OLD_BASE, OTHER, MAIN, HEAD), found, strict=True):
+        app.content("src/a.py", ref, text)
+        app.entries["src/a.py", ref] = (0o100644, blob_id(text))
 
 
 def test_a_file_the_base_changed_too_needs_one_place_for_the_change(app: App) -> None:
-    app.blobs(("src/a.py", OLD_BASE, "1"), ("src/a.py", OTHER, "2"), ("src/a.py", MAIN, "3"), ("src/a.py", HEAD, "4"))
-    app.content("src/a.py", OLD_BASE, "top\na\nb\nend\n")
-    app.content("src/a.py", MAIN, "new\ntop\na\nb\nend\n")
+    held(app, "top\na\nb\nend\n", "top\na\nc\nend\n", "new\ntop\na\nb\nend\n", "new\ntop\na\nc\nend\n")
     assert judge(app).proof == "patch"
-    app.content("src/a.py", MAIN, "a\nb\nnew\na\nb\n")
+    assert not [key for key in app.asked if key.startswith("contents/") and key.endswith((OTHER, HEAD))]
+    held(app, "top\na\nb\nend\n", "top\na\nc\nend\n", "a\nb\nnew\na\nb\n", "a\nb\nnew\na\nc\n")
     assert judge(app).reason == "own_change"
     # the base changed one of two equal places: the one left over may not be the reviewed one
-    app.content("src/a.py", OLD_BASE, "a\nb\nmiddle\na\nb\nend\n")
-    app.content("src/a.py", MAIN, "a\nother\nmiddle\na\nb\nend\n")
+    theirs, head = "a\nother\nmiddle\na\nb\nend\n", "a\nother\nmiddle\na\nc\nend\n"
+    held(app, "a\nb\nmiddle\na\nb\nend\n", "a\nc\nmiddle\na\nb\nend\n", theirs, head)
     assert judge(app).reason == "own_change"
     # the base changed the reviewed place, and the same lines came new at another one
-    app.content("src/a.py", OLD_BASE, "a\nb\nmiddle\nend\n")
+    held(app, "a\nb\nmiddle\nend\n", "a\nc\nmiddle\nend\n", theirs, head)
     assert judge(app).reason == "own_change"
+
+
+def test_a_patch_cut_inside_its_last_line_proves_nothing(app: App) -> None:
+    """Both patches end in the middle of the last added line, so they are the same and hold every line GitHub counts;
+    the rest of that line is another one at the new head."""
+    old, reviewed_text, new = "top\na\nb\n", "top\na\nc reviewed\n", "new\ntop\na\nb\n"
+    held(app, old, reviewed_text, new, "new\ntop\na\nc by hand\n")
+    assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN)
+    held(app, old, reviewed_text, new, "new\ntop\na\nc\n")  # cut at the reviewed head alone
+    assert judge(app).reason == "own_change"
+    held(app, old, "top\na\nc\n", new, "new\ntop\na\nc by hand\n")  # cut at the new head alone
+    assert judge(app).reason == "own_change"
+    held(app, old, reviewed_text, new, "new\ntop\na\nc reviewed\n")  # the whole texts prove the same change
+    assert judge(app) == Judged("patch", None, OLD_BASE, MAIN)
 
 
 def test_a_list_only_the_new_head_changes_keeps_its_mode(app: App) -> None:
-    listed(app, "both")
-    app.compared(OTHER, OLD_BASE, file())
     app.compared(HEAD, MAIN, file(), file(LIST, None))
-    for ref in (OLD_BASE, OTHER, MAIN, HEAD):
-        app.answers[f"contents/{LIST}@{ref}"] = app.answers[f"contents/{LIST}@{OLD_BASE}"]
     assert judge(app).proof == "lists"
     app.blobs((LIST, HEAD, "9"), mode=0o100755)
     assert judge(app).reason == "own_change"
@@ -262,10 +460,65 @@ def test_a_list_only_the_new_head_changes_keeps_its_mode(app: App) -> None:
     assert judge(app).reason == "own_change"
 
 
-def test_a_markdown_conflict_that_keeps_both_sides_lapses(app: App) -> None:
-    app.compared(OTHER, OLD_BASE, file("docs/a.md", "@@ -1,2 +1,3 @@\n - one\n+- own\n - end"))
-    app.compared(HEAD, MAIN, file("docs/a.md", "@@ -1,3 +1,4 @@\n - one\n - theirs\n+- own\n - end"))
+TEXT = "docs/a.md"
+
+
+def texts(app: App, *found: str | None) -> None:
+    """The Markdown file at the old merge base, the reviewed head, the new merge base and the new head."""
+    for at, (ref, text) in enumerate(zip((OLD_BASE, OTHER, MAIN, HEAD), found, strict=True)):
+        app.answers.pop(f"contents/{TEXT}@{ref}", None)
+        app.entries[TEXT, ref] = None
+        if text is not None:
+            app.content(TEXT, ref, text)
+            app.blobs((TEXT, ref, str(at)))
+
+
+def test_a_markdown_file_in_conflict_keeps_the_review_and_an_edited_one_does_not(app: App) -> None:
+    app.compared(OTHER, OLD_BASE, file(TEXT))
+    app.compared(HEAD, MAIN, file(TEXT, "@@ -1 +1 @@\n-x\n+y"))
+    theirs = CODE.replace("two", "two base")
+    texts(app, CODE, OWN, theirs, "resolved in any way\n")
+    assert judge(app) == Judged("lists", None, OLD_BASE, MAIN)
+    apart = CODE.replace("four", "four base")  # it merges by itself
+    texts(app, CODE, OWN, apart, MERGED)
+    assert judge(app) == Judged("patch", None, OLD_BASE, MAIN)
+    texts(app, CODE, OWN, apart, MERGED + "by hand\n")
+    assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN)
+    app.compared(HEAD, MAIN)  # resolved for develop's side: the pull request changes the file no more
+    texts(app, CODE, OWN, theirs, theirs)
+    assert judge(app).proof == "lists"
+    texts(app, CODE, OWN, apart, apart)  # its change was dropped without a conflict
     assert judge(app).reason == "own_change"
+    app.compared(OTHER, OLD_BASE)  # a file only the merge edited
+    app.compared(HEAD, MAIN, file(TEXT))
+    texts(app, CODE, CODE, theirs, OWN)
+    assert judge(app).reason == "own_change"
+
+
+def test_a_markdown_file_the_base_removed_was_in_conflict_unless_it_was_renamed(app: App) -> None:
+    app.compared(OTHER, OLD_BASE, file(TEXT))
+    app.compared(HEAD, MAIN, file(TEXT, status="added"))
+    texts(app, CODE, OWN, None, OWN)
+    between = f"compare/{OLD_BASE}...{MAIN}"
+    app.answers[between] = {"files": [file("docs/b.md", None, "renamed", previous_filename=TEXT)]}
+    assert judge(app).reason == "own_change"
+    app.answers[between] = {"files": []}
+    assert judge(app).reason == "own_change"
+    app.answers[between] = {"files": [file(TEXT, status="removed")]}
+    assert judge(app).proof == "lists"
+    app.answers[between] = {}
+    assert judge(app).reason == "unreadable"
+
+
+def test_a_markdown_file_the_pull_request_removed_or_both_added_is_in_conflict(app: App) -> None:
+    app.compared(OTHER, OLD_BASE, file(TEXT, status="removed"))
+    app.compared(HEAD, MAIN, file(TEXT, status="removed"))
+    texts(app, CODE, None, OWN, None)
+    assert judge(app).proof == "lists"
+    app.compared(OTHER, OLD_BASE, file(TEXT, status="added"))
+    app.compared(HEAD, MAIN, file(TEXT))
+    texts(app, None, CODE, OWN, MERGED)
+    assert judge(app).proof == "lists"
 
 
 def test_a_file_without_a_patch_is_judged_by_its_blobs(app: App) -> None:
@@ -275,6 +528,18 @@ def test_a_file_without_a_patch_is_judged_by_its_blobs(app: App) -> None:
     assert judge(app).proof == "patch"
     app.blobs(("logo.png", MAIN, "3"))  # develop changed it as well
     assert judge(app).reason == "own_change"
+
+
+@pytest.mark.parametrize("cut", [OTHER, HEAD], ids=["reviewed", "new"])
+@pytest.mark.parametrize("count", ["additions", "deletions"])
+def test_a_cut_patch_counts_as_none(app: App, cut: str, count: str) -> None:
+    """GitHub counts one more line than the patch of one head holds: it is read as none, whatever the rest proves."""
+    held(app, "a\nb\nend\n", "a\nc\nend\n", "new\na\nb\nend\n", "new\na\nc\nend\n")
+    assert judge(app).proof == "patch"
+    app.compared(cut, {OTHER: OLD_BASE, HEAD: MAIN}[cut], file() | {count: 2})
+    assert judge(app).reason == "own_change"
+    held(app, "a\nb\nend\n", "a\nc\nend\n", "a\nb\nend\n", "a\nc\nend\n")  # the same blobs need no patch
+    assert judge(app).proof == "patch"
 
 
 def test_a_renamed_file_is_the_same_only_with_the_same_content(app: App) -> None:
@@ -323,9 +588,86 @@ def test_a_comparison_github_may_have_cut_proves_nothing(app: App) -> None:
     whole = app.answers[f"compare/develop...{HEAD}"]
     app.answers[f"compare/develop...{HEAD}"] = RestAnswer(whole, link='<x>; rel="next"')
     assert judge(app) == Judged(reason="too_large")
-    listed(app, "both")
-    app.answers[f"contents/{LIST}@{HEAD}"] = {"sha": "2" * 40, "encoding": "none", "content": ""}
+
+
+def test_a_file_over_1_mb_is_read_by_its_blob(app: App) -> None:
+    """GitHub's contents answer of such a file names its blob and holds no text (`encoding` `none`)."""
+    most = review_carry.MAX_TEXT_BYTES
+    assert 4 * most / 3 * 62 / 60 < MAX_BODY_BYTES  # base64 with an escaped line feed after every 60 characters
+    app.compared(OTHER, OLD_BASE, file(TEXT))
+    app.compared(HEAD, MAIN, file(TEXT, "@@ -1 +1 @@\n-x\n+y"))
+    for head, proof in ((MERGED, "patch"), (MERGED + "by hand\n", None)):
+        texts(app, CODE, OWN, CODE.replace("four", "four base"), head)
+        whole = app.answers[f"contents/{TEXT}@{HEAD}"] | {"sha": "3" * 40}  # the blob `texts` gives it there
+        data = base64.b64decode(whole["content"])
+        large = {"sha": whole["sha"], "encoding": "none", "content": "", "size": len(data)}
+        app.answers[f"contents/{TEXT}@{HEAD}"] = large
+        app.answers[f"git/blobs/{whole['sha']}"] = whole
+        assert judge(app).proof == proof
+        assert f"git/blobs/{whole['sha']}" in app.asked
+    # another blob, a cut one, an empty one, one with a character of no base64, one without its text
+    cut = base64.b64encode(data[:-3]).decode()
+    for change in ({"sha": "2" * 40}, {"content": cut}, {"content": ""}, {"content": "*" + cut}, {"encoding": "none"}):
+        app.answers[f"git/blobs/{whole['sha']}"] = whole | change
+        assert judge(app) == Judged(reason="unreadable")
+    refused: dict[str, tuple[str, Any]] = {"too_large": ("size", most + 1), "unreadable": ("size", None)}
+    for reason, (key, value) in refused.items():
+        app.answers[f"contents/{TEXT}@{HEAD}"] = large | {key: value}
+        app.asked.clear()
+        assert judge(app) == Judged(reason=reason)
+        assert not [address for address in app.asked if address.startswith("git/blobs/")]
+    app.answers[f"contents/{TEXT}@{HEAD}"] = {"type": "submodule"}
     assert judge(app) == Judged(reason="too_large")
+
+
+@pytest.mark.parametrize("ref", [OLD_BASE, OTHER, MAIN, HEAD])
+def test_a_text_counts_only_as_the_blob_the_commit_names(app: App, ref: str) -> None:
+    """GitHub answers the entries and the text apart: a text of another blob, whole in itself, proves nothing."""
+    app.compared(OTHER, OLD_BASE, file(TEXT))
+    app.compared(HEAD, MAIN, file(TEXT, "@@ -1 +1 @@\n-x\n+y"))
+    texts(app, CODE, OWN, CODE.replace("four", "four base"), MERGED)
+    assert judge(app).proof == "patch"
+    right = app.answers[f"contents/{TEXT}@{ref}"]
+    other = {"sha": "8" * 40, "size": len(base64.b64decode(right["content"]))}
+    app.answers[f"git/blobs/{'8' * 40}"] = right | other
+    large = right | other | {"encoding": "none", "content": ""}
+    wrongs: tuple[Any, ...] = (right | other, large, right | {"sha": None}, [], None)
+    for wrong in wrongs:
+        app.answers[f"contents/{TEXT}@{ref}"] = wrong
+        app.asked.clear()
+        assert judge(app) == Judged(reason="unreadable")
+        assert f"git/blobs/{'8' * 40}" not in app.asked
+
+
+@pytest.mark.parametrize("large", [False, True], ids=["in the answer", "in its blob"])
+def test_a_text_counts_only_whole_and_as_utf_8(app: App, large: bool) -> None:
+    """The new head holds the automatic merge and a line by hand after it: a text cut before that line would prove the
+    review, though every blob is the one the commit names."""
+    app.compared(OTHER, OLD_BASE, file(TEXT))
+    app.compared(HEAD, MAIN, file(TEXT, "@@ -1 +1 @@\n-x\n+y"))
+    texts(app, CODE, OWN, CODE.replace("four", "four base"), MERGED + "by hand\n")
+    address = f"contents/{TEXT}@{HEAD}"
+    whole = app.answers[address] | {"sha": "3" * 40}  # the blob `texts` gives it there
+    if large:
+        app.answers[address] = whole | {"encoding": "none", "content": ""}
+        address = f"git/blobs/{whole['sha']}"
+        app.answers[address] = whole
+    assert judge(app).reason == "own_change"
+    data = base64.b64decode(whole["content"])
+    for wrong in (MERGED.encode(), b"", b"\xff" + data[1:]):  # cut, empty, no UTF-8 of the right size
+        app.answers[address] = whole | {"content": base64.b64encode(wrong).decode()}
+        assert judge(app) == Judged(reason="unreadable")
+    # no base64, and an answer without its text or its size
+    for change in ({"content": "*" + whole["content"]}, {"content": None} if large else {"size": None}):
+        app.answers[address] = whole | change
+        assert judge(app) == Judged(reason="unreadable")
+
+
+def test_a_place_counts_only_as_the_blob_the_merge_base_names(app: App) -> None:
+    held(app, "top\na\nb\nend\n", "top\na\nc\nend\n", "new\ntop\na\nb\nend\n", "new\ntop\na\nc\nend\n")
+    assert judge(app).proof == "patch"
+    app.answers[f"contents/src/a.py@{MAIN}"]["sha"] = "8" * 40
+    assert judge(app) == Judged(reason="unreadable")
 
 
 @pytest.mark.parametrize(
@@ -364,15 +706,25 @@ def keep(writer: psycopg.Connection[Any], found: Due, judged: Judged) -> bool:
 PROVEN = Judged("lists", None, OLD_BASE, MAIN)
 
 
+def kept_bases(writer: psycopg.Connection[Any]) -> list[str | None]:
+    """The tip of the unchanged base each stored comparison kept (ADR-3099), by run."""
+    return [row[0] for row in writer.execute("SELECT kept_base FROM hub.pull_record_comparison ORDER BY run")]
+
+
 def test_a_clean_review_of_an_earlier_head_is_due_once_per_run(writer: psycopg.Connection[Any], scene: Scene) -> None:
     assert due(writer, scene) == []
     first, second = reviewed(writer, scene), reviewed(writer, scene, Finding("task_todo"), run=2)
     assert due(writer, scene) == [(1, first, OTHER), (2, second, OTHER)]
     assert review_carry.pending(writer, scene.repo, NUMBER, HEAD) == {1, 2}
-    assert not keep(writer, item(scene, record=first), Judged(None, "own_change", OLD_BASE, MAIN))
+    assert not keep(writer, item(scene, record=first), Judged(None, "own_change", OLD_BASE, MAIN, LATER))
+    assert kept_bases(writer) == [LATER]
     assert due(writer, scene) == [(2, second, OTHER)]
     assert review_carry.pending(writer, scene.repo, NUMBER, HEAD) == {2}
     assert review_carry.due(writer, []) == []
+    # the other run's comparison, read later, saw a change of the base: each run keeps its own answer
+    lapsed = Judged(None, "retargeted", OLD_BASE, MAIN)
+    assert not keep(writer, item(scene, run=2, record=second), lapsed)
+    assert kept_bases(writer) == [LATER, None]
 
 
 @pytest.mark.parametrize(
@@ -498,6 +850,7 @@ def test_a_lapsed_review_names_why_and_decides_nothing(writer: psycopg.Connectio
     assert not keep(writer, item(scene, record=record), Judged(reason="own_commit"))
     assert store.head_records(writer, scene.org, scene.repo, NUMBER, HEAD) == []
     assert columns(writer, scene)[3] is False
+    assert kept_bases(writer) == [None]
     [carry] = store.review_carries(writer, scene.repo, NUMBER, HEAD)
     assert (carry["proof"], carry["reason"], carry["reviewed_head"]) == (None, "own_commit", OTHER)
 
@@ -593,6 +946,21 @@ def test_a_pass_compares_both_runs_at_once_and_carries_them(
     assert [found.run for found in store.head_records(writer, scene.org, scene.repo, NUMBER, HEAD)] == [1, 2]
     assert hub.judge(app, scene, pace, review_carry.PASS_SECONDS) == set()
     assert len(app.asked) == 6
+
+
+def test_a_pass_carries_both_reviews_to_a_head_that_only_adds_rows(
+    writer: psycopg.Connection[Any], scene: Scene, app: App, told: list[Any]
+) -> None:
+    """DFXswiss/agent#3406: Review 1 and Review 2 without a defect, then one commit with one measured row."""
+    for run in (1, 2):
+        reviewed(writer, scene, run=run)
+    rows_pushed(app)
+    assert columns(writer, scene)[3] is False
+    assert Hub(writer).judge(app, scene, Pace()) == {scene.org}
+    found = store.head_records(writer, scene.org, scene.repo, NUMBER, HEAD)
+    assert [(record.run, record.carried and record.carried.head) for record in found] == [(1, OTHER), (2, OTHER)]
+    assert columns(writer, scene)[1:4] == ("no_defect", HEAD, True)
+    assert told == [(signals.RECORDED, NUMBER)] * 2
 
 
 def test_while_the_comments_decide_nothing_is_compared(

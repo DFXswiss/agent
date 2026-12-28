@@ -42,7 +42,8 @@ def test_writes_every_metric_like_the_runner(tmp_path: Path) -> None:
     # + the seven series of the hub client's lanes (c92f3ca0) + the failed wipes of closed tasks (ADR-776)
     # + the requests by whether their owner's webhooks are live (ADR-2032 S0)
     # - the moved-target counter, which left the runner (ADR-1316 P9b)
-    assert len(names) == 115
+    # - the total and the free VM slots of the device (contracts/changes/VM-SLOTS.md)
+    assert len(names) == 113
     assert 'agent_runner_store_connections_retired_total{pool="agent-runner"} 3' in text
     assert 'agent_runner_hub_requests_in_flight{lane="control"} 2' in text
     assert 'agent_runner_hub_connections_max{lane="bulk"} 8' in text
@@ -69,7 +70,7 @@ def test_writes_every_metric_like_the_runner(tmp_path: Path) -> None:
 def test_capacity_low_variant(tmp_path: Path) -> None:
     text = sample.write(tmp_path, 1.0, capacity_low=True).read_text(encoding="utf-8")
     assert values(text, "agent_runner_device_capacity_low") == [1]
-    assert values(text, "agent_runner_device_vm_slots_free") == [0]
+    assert "agent_runner_device_vm_slots" not in text  # no number of VM places (contracts/changes/VM-SLOTS.md)
     assert values(text, "agent_runner_vm_memory_alarm") == [1]  # the running VM below its memory reserve
     assert values(text, "agent_runner_vm_disk_low") == [1]  # ... and below its free disk minimum (ADR-539)
 

@@ -23,6 +23,7 @@ import { isRecord } from '../registry';
 import {
   attentionGroup,
   type AttentionRow,
+  failAcross,
   groupFailed,
   type GroupFilter,
   groupLoading,
@@ -202,16 +203,29 @@ export function throttled(context: TasksContext, key: string, load: () => Promis
 export const refreshSummary = (context: TasksContext, org: string): void =>
   throttled(context, org, () => loadSummary(context, org));
 
-/** Loads the counters over every org of the user now; failures leave the old ones. */
+/** The reads of the counters over every org per store: how many began, and the newest one that answered or failed. */
+const acrossReads = new WeakMap<object, { begun: number; ended: number }>();
+
+/** Loads the counters over every org of the user now; failures leave the old ones, marked (`acrossFailed`). A read that
+ *  ends after a later one says nothing any more, neither its answer nor its failure. */
 export async function loadAcross(context: TasksContext): Promise<void> {
-  const generation = context.store.generation;
+  const { store } = context;
+  const generation = store.generation;
+  const reads = acrossReads.get(store) ?? { begun: 0, ended: 0 };
+  acrossReads.set(store, reads);
+  reads.begun += 1;
+  const read = reads.begun;
   const params = new URLSearchParams({ since: formatTime(localMidnight(context.now())) });
+  let body: unknown = null;
   try {
-    const body = await context.client.request('GET', `/v1/me/attention/summary?${params.toString()}`);
-    if (isAcross(body) && context.store.generation === generation) putAcross(context.store, body);
+    body = await context.client.request('GET', `/v1/me/attention/summary?${params.toString()}`);
   } catch {
     // the counters stay as they were; the next change, reconnect or round asks again
   }
+  if (store.generation !== generation || read < reads.ended) return;
+  reads.ended = read;
+  if (isAcross(body)) putAcross(store, body);
+  else failAcross(store);
 }
 
 /** The throttle key of the counters over every org (no org ID is empty). */

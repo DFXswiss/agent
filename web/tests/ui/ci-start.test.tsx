@@ -15,6 +15,7 @@ import { CiStartSections } from '../../src/ui/screens/github-pull/PullDeepLinkSc
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { explained } from './explained';
+import { readOn } from './reach';
 
 const HEAD = 'a'.repeat(40);
 const NEW_HEAD = 'b'.repeat(40);
@@ -90,6 +91,8 @@ describe('the section "Heavy checks"', () => {
     // a name the comment command would not read is refused before anything is sent
     fireEvent.change(screen.getByTestId('ci.start.names'), { target: { value: 'Bad Name' } });
     expect(screen.getByTestId('ci.start.ask')).toBeDisabled();
+    fireEvent.submit(form);
+    expect(t.client.of(`POST ${startsPath(t.wg)}`)).toHaveLength(0);
     // a light check and a heavy one, as the comment `/agent-ci run <head> lint e2e` names them
     fireEvent.change(screen.getByTestId('ci.start.names'), { target: { value: 'lint  e2e' } });
     fireEvent.click(screen.getByTestId('ci.start.ask'));
@@ -197,6 +200,20 @@ describe('the section "Heavy checks"', () => {
     expect(screen.queryByTestId('ci.start.list.failed')).toBeNull();
   });
 
+  it('shows a new start alone while the earlier ones could not be read', async () => {
+    const t = await taskWorld();
+    const made = start({ state: 'open', ended_at: null, device_id: null });
+    t.client.on(`POST ${startsPath(t.wg)}`, () => made);
+    section(t, () => {
+      throw new HubError('unavailable', 503);
+    });
+    expect(await screen.findByTestId('ci.start.list.failed')).toBeVisible();
+    fireEvent.click(await screen.findByTestId('ci.start.ask'));
+    expect(await screen.findByTestId('ci.start.row')).toHaveAttribute('data-start', made.id);
+    expect(screen.queryByTestId('ci.start.list.failed')).toBeNull();
+    expect(screen.queryByTestId('ci.start.overview.remainder')).toBeNull();
+  });
+
   it('offers no control in a workgroup the person cannot write', async () => {
     const t = await taskWorld();
     section(t, () => ({ starts: [], cut: false }), OTHER_WG);
@@ -246,15 +263,15 @@ describe('the sub-page of every start', () => {
     open(t, `${PULL}/ci-starts/${t.wg}`);
     await waitFor(() => expect(screen.getAllByTestId('ci.start.row')).toHaveLength(20));
     expect(screen.getByTestId('ci.starts.all.title')).toHaveTextContent('DFXswiss/agent#42');
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    readOn('ci.starts.all.rows');
     await waitFor(() => expect(screen.getAllByTestId('ci.start.row')).toHaveLength(22));
     const targets = t.client.of(`GET ${startsPath(t.wg)}`).map((call) => call.target);
     expect(targets).toEqual([
       `${startsPath(t.wg)}?repo=dfxswiss%2Fagent&number=42`,
       `${startsPath(t.wg)}?repo=dfxswiss%2Fagent&number=42&before=${first[19]!.id}`,
     ]);
-    // the hub said that nothing older follows: no further page is offered
-    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+    // the hub said that nothing older follows: no further page is read
+    expect(screen.queryByTestId('ci.starts.all.rows.older')).toBeNull();
     fireEvent.click(screen.getByTestId('ci.starts.all.back'));
     expect(await screen.findByTestId('pull-page')).toBeVisible();
     expect(onlyHub(t)).toBe(true);
@@ -272,19 +289,77 @@ describe('the sub-page of every start', () => {
     expect(screen.queryByTestId('ci.starts.all.empty')).toBeNull();
   });
 
-  it('says that the next page could not be read', async () => {
+  it('keeps the starts when the next page could not be read, and reads it again on request', async () => {
     const t = await taskWorld();
     switchOn(t, true);
     const first = Array.from({ length: 20 }, () => start());
+    let fail = true;
     t.client.on(`GET ${startsPath(t.wg)}`, (_body, target) => {
-      if (target.includes('before=')) throw new HubError('unavailable', 503);
-      return { starts: first, cut: true };
+      if (!target.includes('before=')) return { starts: first, cut: true };
+      if (fail) throw new HubError('unavailable', 503);
+      return { starts: [start()], cut: false };
     });
     open(t, `${PULL}/ci-starts/${t.wg}`);
     await waitFor(() => expect(screen.getAllByTestId('ci.start.row')).toHaveLength(20));
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
-    expect(await screen.findByTestId('ci.starts.all.failed')).toBeVisible();
+    readOn('ci.starts.all.rows');
+    const retry = await screen.findByTestId('ci.starts.all.rows.retry');
+    expect(screen.queryByTestId('ci.starts.all.failed')).toBeNull();
+    expect(screen.getAllByTestId('ci.start.row')).toHaveLength(20);
     expect(t.client.of(`GET ${startsPath(t.wg)}`)).toHaveLength(2);
+    fail = false;
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.getAllByTestId('ci.start.row')).toHaveLength(21));
+    expect(screen.queryByTestId('ci.starts.all.rows.retry')).toBeNull();
+  });
+
+  it('shows the oldest start first on request', async () => {
+    const t = await taskWorld();
+    switchOn(t, true);
+    const old = start({ created_at: '2026-12-22T18:00:00.000Z' });
+    const young = start();
+    t.client.on(`GET ${startsPath(t.wg)}`, () => ({ starts: [young, old], cut: false }));
+    open(t, `${PULL}/ci-starts/${t.wg}`);
+    await waitFor(() => expect(screen.getAllByTestId('ci.start.row')).toHaveLength(2));
+    const order = () => screen.getAllByTestId('ci.start.row').map((item) => item.dataset.start);
+    expect(order()).toEqual([young.id, old.id]);
+    fireEvent.change(screen.getByTestId('ci.starts.all.sort'), { target: { value: 'oldest' } });
+    expect(order()).toEqual([old.id, young.id]);
+  });
+
+  it('asks for no further page when the hub names more starts but answered none', async () => {
+    const t = await taskWorld();
+    switchOn(t, true);
+    t.client.on(`GET ${startsPath(t.wg)}`, () => ({ starts: [], cut: true }));
+    open(t, `${PULL}/ci-starts/${t.wg}`);
+    // the hub names more starts: the page neither loads nor says that there is none
+    await waitFor(() => expect(screen.queryByTestId('ci.starts.all.empty')).toBeNull());
+    readOn('ci.starts.all.rows');
+    expect(t.client.of(`GET ${startsPath(t.wg)}`)).toHaveLength(1);
+    expect(screen.queryByTestId('ci.starts.all.failed')).toBeNull();
+  });
+
+  it.each(['answers', 'fails'])('takes no list of a workgroup the page left before its read %s', async (end) => {
+    const t = await taskWorld();
+    switchOn(t, true);
+    const late = start();
+    let settle!: () => void;
+    t.client.on(
+      `GET ${startsPath(t.wg)}`,
+      () =>
+        new Promise((resolve, reject) => {
+          settle = () =>
+            end === 'answers' ? resolve({ starts: [late], cut: false }) : reject(new HubError('unavailable', 503));
+        }),
+    );
+    const shown = start();
+    t.client.on(`GET ${startsPath(OTHER_WG)}`, () => ({ starts: [shown], cut: false }));
+    const { router } = open(t, `${PULL}/ci-starts/${t.wg}`);
+    await waitFor(() => expect(t.client.of(`GET ${startsPath(t.wg)}`)).toHaveLength(1));
+    await act(() => router.navigate(`${PULL}/ci-starts/${OTHER_WG}`));
+    await waitFor(() => expect(screen.getByTestId('ci.start.row')).toHaveAttribute('data-start', shown.id));
+    await act(async () => settle());
+    expect(screen.getAllByTestId('ci.start.row').map((item) => item.dataset.start)).toEqual([shown.id]);
+    expect(screen.queryByTestId('ci.starts.all.failed')).toBeNull();
   });
 
   it('says that the action is off and reads nothing while the switch is off', async () => {

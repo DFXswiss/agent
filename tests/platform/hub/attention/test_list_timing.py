@@ -8,9 +8,12 @@ the plans of the hub's own statement hold that for a list in each order and one 
 planner's custom plan and its generic plan, which a statement prepared by the pool may run.
 
 Measured (`QUERIES`): every category, overview and situation, and five lists with `mine`, `since` or both; each with 10
-and with 100 rows, the first page and the second. Beside these full pages the ones that end early: the last page of
-every category, with `LAST` records left, and the lists `mine` of a member of as many workgroups who owns `FEW_OWN` of
-the tasks, all closed (`FEW`): the page is never full, so the statement reads every record of the category.
+and with 100 rows, the first page, which counts the list up to its bound (`read.TOTAL_MAX`), and the second. Beside
+these full pages the ones that end early: the last page of every category, with `LAST` records left, and the lists
+`mine` of a member of as many workgroups who owns `FEW_OWN` of the tasks, all closed (`FEW`): the page is never full,
+so the statement reads every record of the category. So does the reader's own list of one situation in `SINCE`
+(`SHORT`). Every request the test sends stays below the bound, also the first of each list and the `WARM` ones the
+printed figures leave out (`Timer.over`).
 
 Volume (synthetic): `TASKS` tasks in the scene's organization over `WORKGROUPS` workgroups, half of them in the first
 one, of which the reader reads `READABLE`, and as many tasks in another organization; each with a main session and an
@@ -104,6 +107,8 @@ FEW: dict[str, tuple[dict[str, str], int]] = {
     "no_agent": ({"overview": "no_agent"}, 0),
 }
 """The lists `mine` of the member with few tasks and how many tasks each holds."""
+SHORT = {"situation": "pull", "mine": "1", "since": "SINCE"}
+"""A list with three filters whose first page holds all of it, more than `ROWS` and less than 100 records."""
 PLANNED: tuple[dict[str, str | None], ...] = (
     {"category": "needs_decision"},
     {"category": "done"},
@@ -242,8 +247,10 @@ def test_every_list_answers_within_100_ms_from_the_tasks_of_its_page(
             asked = {**params, "limit": limit, **({"since": since} if "since" in params else {})}
             first = page(asked)
             assert len(first["items"]) == int(limit), name
+            assert int(limit) < first["total"] <= read.TOTAL_MAX + 1, name
             assert first["next_before"] is not None, name  # without a cursor the second page would be the first again
-            if name.startswith("category"):  # the task with the many links is on the measured page
+            if name.startswith("category"):  # counted to the bound; the task with the many links is on the page
+                assert first["total"] == read.TOTAL_MAX + 1, name
                 assert max(item["task"]["pr_links"] for item in first["items"]) == LINKS, name
             timed.routes[f"{name}, {limit} rows"] = partial(page, asked)
             timed.routes[f"{name}, {limit} rows, the second page"] = partial(
@@ -252,16 +259,22 @@ def test_every_list_answers_within_100_ms_from_the_tasks_of_its_page(
     for category in CATEGORIES:
         asked = {"category": category, "limit": "10", "before": _near_the_end(volume, category)}
         ended = page(asked)
-        assert (len(ended["items"]), ended["next_before"]) == (LAST, None), category
+        assert (len(ended["items"]), ended["next_before"], "total" in ended) == (LAST, None, False), category
         timed.routes[f"category {category}, the last page"] = partial(page, asked)
     for name, (params, own) in FEW.items():
         asked = {**params, "mine": "1", "limit": "100"}
         found = page(asked, few)
-        assert (len(found["items"]), found["next_before"]) == (own, None), name
+        assert (len(found["items"]), found["next_before"], found["total"]) == (own, None, own), name
         timed.routes[f"{name} mine, of a member with few tasks"] = partial(page, asked, few)
+    for limit in ("10", "100"):
+        asked = {**SHORT, "since": since, "limit": limit}
+        timed.routes[f"pull mine since, {limit} rows"] = partial(page, asked)
+    short = page({**SHORT, "since": since, "limit": "100"})
+    assert ROWS < len(short["items"]) == short["total"] < 100
     measured = {name: timed.measure(name, calls=CALLS, warm=WARM) for name in timed.routes}
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
     over = {name: max(times) for name, times in measured.items() if max(times) >= BOUND_SECONDS}
     assert not over, over
+    assert not timer.over()
     _reads_the_page_alone(volume)

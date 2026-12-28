@@ -26,7 +26,6 @@ from agent_runner.metrics.device import DeviceValues
 from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.snapshot import DeviceEntry, Snapshot, VmEntry
 from agent_runner.metrics.workvm import WorkvmEntry
-from agent_runner.model.operator import Summary
 from agent_runner.orgs import audit
 from agent_runner.selfcheck.check import ATTRIBUTE as SELF_CHECK
 from agent_runner.selfcheck.check import COUNTED_REASONS
@@ -79,8 +78,6 @@ def snapshot(**overrides: Any) -> Snapshot:
         capacity=Capacity(
             budget_mib=65536,
             used_mib=16384,
-            slots_total=8,
-            slots_free=6,
             pool_ready=1,
             room_mib=49152,
             room_now_mib=49152,
@@ -202,9 +199,9 @@ def test_every_metric_has_help_and_type_and_labels_are_ids() -> None:
     assert 'agent_runner_device_model_spend_usd{window="day"} 1.25' in text
     expected = {
         "agent_runner_textfile_timestamp_seconds", "agent_runner_device_up", "agent_runner_device_hub_connected",
-        "agent_runner_device_sync_fatal", "agent_runner_device_outbox_backlog", "agent_runner_device_vm_slots",
+        "agent_runner_device_sync_fatal", "agent_runner_device_outbox_backlog",
         "agent_runner_device_outbox_held", "agent_runner_device_outbox_held_scopes",
-        "agent_runner_device_vm_slots_free", "agent_runner_device_vm_memory_budget_bytes",
+        "agent_runner_device_vm_memory_budget_bytes",
         "agent_runner_device_vm_memory_used_bytes", "agent_runner_device_pool_ready",
         "agent_runner_device_capacity_low", "agent_runner_device_vms_broken",
         "agent_runner_device_verify_failures_total",
@@ -334,7 +331,8 @@ def test_samples_match_the_outbox_contract() -> None:
     device, running, pool, stopped, working, ended = samples
     assert device["entity_kind"] == "device"
     assert device["ts"] == "2026-11-21T12:00:00.250Z"
-    assert (device["free_vm_slots"], device["free_mem_bytes"]) == (6, (65536 - 16384) * 1024 * 1024)
+    assert device["free_mem_bytes"] == (65536 - 16384) * 1024 * 1024
+    assert "free_vm_slots" not in device  # no number of VM places (contracts/changes/VM-SLOTS.md)
     assert (device["state"], device["reachable"]) == ("active", True)
     assert (running["reachable"], running["state"], running["cpu_ratio"]) == (True, "running", 0.75)
     assert (pool["reachable"], stopped["reachable"]) == (False, False)
@@ -421,7 +419,6 @@ def test_vm_samples_carry_vcpus_and_the_broken_state() -> None:
         "uptime_seconds": None,
         "reachable": True,
         "state": "stopped",
-        "free_vm_slots": None,
         "free_mem_bytes": None,
         "cpus": 4,
         **outbox.NO_CPU,  # a stopped work VM is not probed: its CPU health fields are null (CPU-HEALTH)
@@ -592,7 +589,7 @@ def placement_values(placed: dict[str, int], checks: dict[str, int]) -> dict[str
 
 
 PLACEMENTS = ("preferred", "room", "restart", "replaced", "new_vm", "refused")
-ROOM_RESULTS = ("room", "full", "disk", "unmeasured", "size", "golden", "cordoned", "withheld")
+ROOM_RESULTS = ("room", "full", "disk", "unmeasured", "size", "golden", "cordoned", "withheld", "program")
 
 
 def test_device_counters_read_their_sources() -> None:
@@ -670,45 +667,6 @@ def test_device_counters_read_their_sources() -> None:
     assert (
         Counter(counter.name for counter in counters.SESSION_COUNTERS)["agent_runner_session_model_tokens_total"] == 2
     )
-
-
-def test_the_operator_subscriptions_are_listed_by_state_and_file_without_tokens() -> None:
-    """KOR-23 (ADR-052): only while the operator's pool is configured; the label `file` is the file name."""
-    summary = Summary(
-        problem=None,
-        # a file is usable (this device reads a token from it) or ignored: the hub keeps blocks, deferrals and
-        # exhaustion (ADR-818 section 10), so the states `blocked`, `exhausted` and `deferred` have no series any more
-        states={"usable": 2, "ignored": 1},
-        sessions={"b": 2, "a": 0},
-        newest_age_s=12.34567,
-    )
-    text = textfile.render(textfile.metrics_of(snapshot(), operator=summary))
-    assert text.startswith(textfile.render(textfile.metrics_of(snapshot())))
-    tail = text[len(textfile.render(textfile.metrics_of(snapshot()))) :]
-    assert tail.splitlines() == [
-        "# HELP agent_runner_operator_subscription_files Token files of the operator's subscriptions by state.",
-        "# TYPE agent_runner_operator_subscription_files gauge",
-        'agent_runner_operator_subscription_files{state="usable"} 2',
-        'agent_runner_operator_subscription_files{state="ignored"} 1',
-        "# HELP agent_runner_operator_subscription_sessions Sessions bound to a token file of the operator's "
-        "subscriptions.",
-        "# TYPE agent_runner_operator_subscription_sessions gauge",
-        'agent_runner_operator_subscription_sessions{file="a"} 0',
-        'agent_runner_operator_subscription_sessions{file="b"} 2',
-        "# HELP agent_runner_operator_subscription_newest_change_age_seconds Seconds since the newest change of a "
-        "token file of the operator's subscriptions.",
-        "# TYPE agent_runner_operator_subscription_newest_change_age_seconds gauge",
-        "agent_runner_operator_subscription_newest_change_age_seconds 12.346",
-    ]
-    assert 'state="blocked"' not in text
-    assert 'state="exhausted"' not in text
-    assert 'state="deferred"' not in text
-    states = dict.fromkeys(("usable", "ignored"), 0)
-    empty = Summary(problem="mode", states=states, sessions={}, newest_age_s=None)
-    text = textfile.render(textfile.metrics_of(snapshot(), operator=empty))
-    assert "agent_runner_operator_subscription_files" in text
-    assert "agent_runner_operator_subscription_sessions{" not in text
-    assert "agent_runner_operator_subscription_newest_change_age_seconds " not in text
 
 
 def test_the_guest_services_of_a_vm_are_gauges_for_the_alerts() -> None:

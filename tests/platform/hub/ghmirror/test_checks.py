@@ -118,6 +118,7 @@ def workflow_run(
     path: str = ".github/workflows/ci.yml",
     suite: int | None = None,
     branch: str | None = None,
+    pulls: tuple[int, ...] = (12,),
 ) -> dict[str, Any]:
     return {
         "action": action,
@@ -135,7 +136,7 @@ def workflow_run(
             "created_at": at(0),
             "updated_at": at(minute),
             "actor": {"login": "dev-one", "id": 5},
-            "pull_requests": [] if fork else [{"number": 12, "id": 1212}],
+            "pull_requests": [] if fork else [{"number": number, "id": 1200 + number} for number in pulls],
         },
         **REPOSITORY,
     }

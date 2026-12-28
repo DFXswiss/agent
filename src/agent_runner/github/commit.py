@@ -320,10 +320,12 @@ def finish(
     counted: frozenset[str] | None = None,
     *,
     fmt: str = gitobj.SHA1,
+    empty: frozenset[str] | None = None,
 ) -> Plan:
     """The entries of `new` against `base` and the checks of step 4 (paths, limits). `counted` (a merge commit) names
     the changed paths with new content, the only ones the limits count; `sizes` holds their sizes; `fmt` is the
-    repository's object format (`gitobj`), the format of the new tree's SHA."""
+    repository's object format (`gitobj`), the format of the new tree's SHA.
+    `empty` names the empty directories of the new tree (None: those of `base`), which no workspace shows."""
     deleted = sorted(path for path in base if path not in new)
     changed = sorted(path for path, entry in new.items() if base.get(path) != entry)
     if any(not path_valid(path) for path in changed):
@@ -342,7 +344,9 @@ def finish(
     entries += [
         {"path": path, "mode": new[path][0], "type": _kind(new[path][0]), "sha": new[path][1]} for path in changed
     ]
-    return Plan(gitobj.build_tree(new, fmt), entries, len(deleted) + len(changed))
+    empty = gitobj.bare(base) if empty is None else empty
+    entries += gitobj.bare_entries(base, new, empty, fmt)
+    return Plan(gitobj.build_tree(new, fmt, empty), entries, len(deleted) + len(changed))
 
 
 def plan(
@@ -447,6 +451,17 @@ async def _parent_files(
     return await merge_base.listing_tree(named, items, parent, fmt), files
 
 
+async def _merged_bare(
+    github: GitHubClient, repo: str, prep: Any, ours: gitobj.Files, theirs: gitobj.Files, *, fmt: str
+) -> frozenset[str]:
+    """The empty directories of a merge commit (`gitobj.merged_bare`), which its preparation does not name; the files of
+    the merge base are read only when the two sides differ in them."""
+    if gitobj.bare(ours) == gitobj.bare(theirs):
+        return gitobj.bare(ours)
+    origin = (await _parent_files(github, repo, prep.merge_base_sha, fmt))[1]
+    return gitobj.merged_bare(origin, ours, theirs)
+
+
 def _git_place(item: Mapping[str, Any]) -> tuple[bytes, ...]:
     """The place of an entry in a recursive listing: every tree before its entries, siblings in git's order, where a
     tree sorts as `<name>/` (`gitobj`)."""
@@ -455,7 +470,7 @@ def _git_place(item: Mapping[str, Any]) -> tuple[bytes, ...]:
     return tuple(part.encode("utf-8") for part in [*(part + "/" for part in parts[:-1]), last])
 
 
-def _applied(items: list[Any], entries: Sequence[Mapping[str, Any]], fmt: str) -> dict[str, tuple[str, str]] | None:
+def _applied(items: list[Any], entries: Sequence[Mapping[str, Any]], fmt: str) -> gitobj.Leaves | None:
     """The leaf entries of a listing with a commit's entries applied (a deletion has no `sha`); None when the listing
     is not in git's form (`gitobj.flatten`)."""
     try:
@@ -464,7 +479,9 @@ def _applied(items: list[Any], entries: Sequence[Mapping[str, Any]], fmt: str) -
         return None
     for entry in entries:
         path, sha = str(entry["path"]), entry["sha"]
-        if sha is None:
+        if entry.get("type") == "tree":  # an empty directory (`gitobj.bare_entries`)
+            files.bare = files.bare - {path} if sha is None else files.bare | {path}
+        elif sha is None:
             files.pop(path, None)
         else:
             files[path] = (str(entry["mode"]), str(sha))
@@ -489,7 +506,7 @@ def own_listing(
         return None
     files = _applied(items, entries, fmt)
     try:
-        subtrees = {} if files is None else gitobj.trees(files, fmt)
+        subtrees = {} if files is None else gitobj.trees(files, fmt, files.bare)
     except ValueError:
         return None
     if files is None or subtrees[""] != tree_sha or len(files) + len(subtrees) - 1 > LISTING_ENTRIES:
@@ -943,8 +960,9 @@ async def _check(request: PrecheckRequest, progress: merge_base.Progress) -> Pre
                 upload = [entry["sha"] for entry in found.entries if entry["sha"] is not None]
             else:
                 decisions = {item["path"]: item["choice"] for item in request.params.get("decisions", [])}
+                empty = await _merged_bare(github, source, prep, base, theirs, fmt=fmt)
                 merged = await bulkio.run(
-                    lambda: merge_commit.plan(base, theirs, snap, prep, decisions, kept=kept, fmt=fmt)
+                    lambda: merge_commit.plan(base, theirs, snap, prep, decisions, kept=kept, fmt=fmt, empty=empty)
                 )
                 await _marked(github, repo, scratch, merged, prep=prep, sides=(base, theirs))
                 found = merged.plan
@@ -1090,7 +1108,8 @@ def _new(data: Mapping[str, Any]) -> set[str]:
     """The blobs of a commit GitHub does not hold yet: of every added and modified file, of a merge the ones `upload`
     names."""
     upload = data.get("upload")
-    named = {entry["sha"] for entry in data.get("entries", []) if entry["sha"] is not None}
+    leaves = [entry for entry in data.get("entries", []) if entry.get("type") != "tree"]
+    named = {entry["sha"] for entry in leaves if entry["sha"] is not None}
     return named if upload is None else named & set(upload)
 
 
@@ -1114,7 +1133,7 @@ def _new_trees(items: list[Any], entries: Sequence[Mapping[str, Any]], tree_sha:
     fmt = gitobj.object_format(tree_sha)
     files = _applied(items, entries, fmt)
     try:
-        made = {} if files is None else gitobj.tree_objects(files, fmt)
+        made = {} if files is None else gitobj.tree_objects(files, fmt, files.bare)
     except ValueError:
         return None
     if made.get("", ("", b""))[0] != tree_sha:
@@ -1127,7 +1146,8 @@ async def _content(
     github: GitHubClient, repo: str, data: Mapping[str, Any], read: Callable[[str], Awaitable[bytes]]
 ) -> list[tuple[str, bytes]] | None:
     """The objects of a commit GitHub does not hold yet (module docstring, "Executor"): its new blobs and the trees that
-    change against the parent's listing; None when that listing cannot be had whole."""
+    change against the parent's listing; None when that listing cannot be had whole or they are more than one push takes
+    (`gitsend.CONTENT_LIMIT`)."""
     parent, tree_sha = str(data["parent_sha"]), str(data["tree_sha"])
     try:
         _named, listing = await merge_base.commit_listing(github, repo, parent, gitobj.object_format(parent))
@@ -1138,7 +1158,12 @@ async def _content(
     trees = None if items is None else await bulkio.run(_new_trees, items, entries, tree_sha)
     if trees is None:
         return None
-    blobs = [("blob", await read(sha)) for sha in sorted(_new(data))]
+    blobs, size = [], 0
+    for sha in sorted(_new(data)):
+        blobs.append(("blob", await read(sha)))
+        size += len(blobs[-1][1])
+        if size > gitsend.CONTENT_LIMIT:  # the way over REST holds one file at a time
+            return None
     return [*blobs, *(("tree", content) for content in trees)]
 
 

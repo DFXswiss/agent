@@ -18,14 +18,14 @@ test('the sign-in page fits phone and desktop, and offers recovery only after a 
     await expect(page.getByTestId('login.recover')).toHaveCount(0);
     await expect(page.getByTestId('shell.signin')).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    // heading, instruction and button, in that order, with nothing (no empty box) after the button
+    // heading and button, in that order, with nothing (no empty box) after the button
     expect(
       await page
         .getByTestId('login.page')
         .evaluate((main) =>
           [...main.children].map((child) => child.tagName + (child.getAttribute('data-testid') ?? '')),
         ),
-    ).toEqual(['H1', 'P', 'BUTTONlogin.submit']);
+    ).toEqual(['H1', 'BUTTONlogin.submit']);
   }
   await page.setViewportSize({ width: 360, height: 800 });
   // a dismissed passkey dialog: the error and "Recover your account", reachable by keyboard

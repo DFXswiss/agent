@@ -23,6 +23,8 @@ from agent_hub import features
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import inputs
 from agent_hub.prflow import dispatch, jobs, start, store
+from agent_hub.prflow.live import Write, WriteRefused
+from agent_hub.prflow.plan import LIMITED_TRIES, TRIES
 from agent_hub.records.store import Finding
 from tests.platform.hub.prflow.test_dispatch import Dispatching
 from tests.platform.hub.prflow.test_shadow import Pool
@@ -96,6 +98,15 @@ def _facts(owner: psycopg.Connection[Any], scene: Scene, state: str = "current",
             " reader_reset_at = now() + interval '1 hour' WHERE id = %s",
             (scene.repo,),
         )
+
+
+def lead(owner: psycopg.Connection[Any], scene: Scene) -> None:
+    """The scene's task created the pull request, so it leads it: its reviews are ordered (`prflow.unled`)."""
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
+        " at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'created', 'operation', now())",
+        (uuid7(), scene.org, scene.repo, NUMBER, scene.task, scene.session, uuid7()),
+    )
 
 
 def _passes(
@@ -553,3 +564,224 @@ def test_a_run_its_time_limit_ended_is_started_exactly_once_more(
         red(state)
         _passes(hub_pool, now, monkeypatch, dispatcher, first=1530, last=2400)
     assert sent() == [("ci_dispatch", None), ("ci_recover", "time_limit")]
+
+
+class Refusing(Dispatching):
+    """A dispatcher whose first writes end with `answers`, in their order; every later one is sent."""
+
+    def __init__(self, *answers: WriteRefused) -> None:
+        super().__init__(listed=LISTED)
+        self.answers = list(answers)
+
+    def write(self, write: Write) -> None:
+        if self.answers:
+            raise self.answers.pop(0)
+        super().write(write)
+
+
+def _unsent(code: str = "throttled") -> WriteRefused:
+    return WriteRefused(code, unsent=True, limited=code == "throttled")
+
+
+@pytest.mark.parametrize("repo", [AGENT, WALLET])
+def test_a_start_the_rate_limit_held_is_sent_once_the_limit_ended(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    hub_pool: Pool,
+    monkeypatch: pytest.MonkeyPatch,
+    repo: str,
+) -> None:
+    """#3218 of DFXswiss/agent on 2026-12-27: the clean record came while the hub waited out GitHub's rate limit, and
+    the head stayed without light checks until a person started them. Red before: the start was spent, and in that
+    repository, whose retries are a person's (`light.manual_retry`), nothing recovered it."""
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, repo)
+    _facts(owner, scene)
+    decide(writer, review(scene, at=now), FLOW, now=now)
+    dispatcher = Refusing(_unsent(), _unsent("timeout"))
+    begun = _passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=600)
+    assert list(begun) == [scene.org]
+    assert begun[scene.org] >= 180  # one minute after the first refusal, two after the second (`plan.unsent_wait`)
+    assert [(write.kind, write.head_sha) for write in dispatcher.writes] == [("ci_dispatch", HEAD)]
+    assert _dispatches(owner) == 3
+    outcomes = owner.execute("SELECT outcome FROM hub.core_pull_intent_run WHERE outcome LIKE 'refused%'").fetchall()
+    assert sorted(row[0] for row in outcomes) == ["refused:unsent_throttled", "refused:unsent_timeout"]
+
+
+def _quota() -> WriteRefused:
+    """GitHub itself answered the start with its rate limit."""
+    return WriteRefused("github_403", limited=True, declined=True)
+
+
+def _kinds(owner: psycopg.Connection[Any]) -> dict[str, int]:
+    """How many starts of the light checks were recorded, by their kind."""
+    rows = owner.execute(
+        "SELECT kind, count(*) FROM hub.core_pull_intent WHERE kind IN ('ci_dispatch', 'ci_recover') GROUP BY kind"
+    ).fetchall()
+    return {str(row[0]): int(row[1]) for row in rows}
+
+
+@pytest.mark.parametrize("repo", [AGENT, APP, WALLET])
+def test_a_start_github_refused_for_its_rate_limit_is_sent_once_the_quota_is_back(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    hub_pool: Pool,
+    monkeypatch: pytest.MonkeyPatch,
+    repo: str,
+) -> None:
+    """41 of 52 refused starts of 2026-12-27 never brought checks. Red before: the start was spent."""
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, repo)
+    _facts(owner, scene)
+    decide(writer, review(scene, at=now), FLOW, now=now)
+    dispatcher = Refusing(_quota())
+    begun = _passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=600)
+    assert list(begun) == [scene.org]
+    assert begun[scene.org] >= 60  # `plan.unsent_wait`; the provider holds it longer where it knows the reset
+    assert [(write.kind, write.head_sha) for write in dispatcher.writes] == [("ci_dispatch", HEAD)]
+    assert _kinds(owner) == {"ci_dispatch": 2}
+    kept = owner.execute("SELECT outcome FROM hub.core_pull_intent_run WHERE outcome LIKE 'refused%'").fetchall()
+    assert [row[0] for row in kept] == ["refused:limited_github_403"]
+
+
+@pytest.mark.parametrize(("repo", "recovered"), [(AGENT, 0), (APP, 1)])
+def test_starts_the_rate_limit_keeps_refusing_end_after_a_bounded_number(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    hub_pool: Pool,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    repo: str,
+    recovered: int,
+) -> None:
+    """The first start and `plan.LIMITED_TRIES` more, over more than the hour of GitHub's quota; then what follows a
+    start that did not help: the one recovery where there is one, and the question to a person."""
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, repo)
+    decide(writer, review(scene, at=now), FLOW, now=now)
+    _facts(owner, scene)
+    dispatcher = Refusing(*(_quota() for _ in range(30)))
+    assert _passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=3600) == {}
+    assert _kinds(owner) == {"ci_dispatch": LIMITED_TRIES}
+    assert _passes(hub_pool, now, monkeypatch, dispatcher, first=3630, last=7200) == {}
+    assert _kinds(owner) == {"ci_dispatch": LIMITED_TRIES + 1, **({"ci_recover": 1} if recovered else {})}
+    assert len(dispatcher.answers) == 30 - LIMITED_TRIES - 1 - recovered
+    assert "ci_lost" in _asked(owner, scene)
+
+
+@pytest.mark.parametrize("repo", [AGENT, APP])
+def test_a_refusal_by_the_rate_limit_after_starts_that_expired_is_sent_once_the_quota_is_back(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    hub_pool: Pool,
+    monkeypatch: pytest.MonkeyPatch,
+    repo: str,
+) -> None:
+    """The hub sent nothing for a day, and the quota was used up at the last of `plan.TRIES`. Red before: the refusal
+    took that one, and neither a start nor a recovery nor the question followed."""
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, repo)
+    decide(writer, review(scene, at=now), FLOW, now=now)
+    _facts(owner, scene)
+    last = _expired(hub_pool, now, TRIES)
+    assert _dispatches(owner) == TRIES
+    begun = _passes(hub_pool, last, monkeypatch, Refusing(_quota()), first=30, last=240)
+    assert set(begun) == {scene.org}
+    assert _kinds(owner) == {"ci_dispatch": TRIES + 1}
+    assert "ci_lost" not in _asked(owner, scene)
+
+
+def _expired(pool: Pool, begin: datetime, times: int) -> datetime:
+    """`times` passes from `begin` on without the job that sends the starts, each after the start of the one before
+    expired; when the last one ran."""
+    step = store.LIVE_WINDOW + timedelta(minutes=1)
+    for number in range(times):
+        at = begin + number * step
+        jobs.sweep(SimpleNamespace(pool=pool, clock=lambda at=at: at, config=SimpleNamespace(features=FLOW)))
+    return begin + (times - 1) * step
+
+
+@pytest.mark.parametrize("led", [True, False])
+@pytest.mark.parametrize("state", ["current", "aged"])
+def test_the_question_follows_once_every_start_expired(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], hub_pool: Pool, *, led: bool, state: str
+) -> None:
+    """Also for a pull request no task leads and without a review (`prflow.unled`), and on facts that are never built
+    again. Red before: silence."""
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, APP)
+    if led:
+        lead(owner, scene)
+        decide(writer, review(scene, at=now), FLOW, now=now)
+    _facts(owner, scene, state)
+    last = _expired(hub_pool, now, TRIES)
+    assert "ci_lost" not in _asked(owner, scene)
+    _expired(hub_pool, last, 3)
+    assert _kinds(owner) == {"ci_dispatch": TRIES}
+    assert _asked(owner, scene).count("ci_lost") == 1
+
+
+def test_two_hub_processes_send_a_repeated_start_once(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], hub_pool: Pool
+) -> None:
+    """One process was refused and holds its starts until the reset, the other one never learned of the limit."""
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, AGENT)
+    _facts(owner, scene)
+    decide(writer, review(scene, at=now), FLOW, now=now)
+    limited, other = Refusing(_quota()), Dispatching(listed=LISTED)
+    for second in range(0, 1801, 30):
+        at = now + timedelta(seconds=second)
+        for process in (limited, other):
+            dispatch.RESUME[0] = None
+            dispatch.run_pass(hub_pool, at, process)
+            jobs.sweep(SimpleNamespace(pool=hub_pool, clock=lambda at=at: at, config=SimpleNamespace(features=FLOW)))
+        limited.holding = "throttled" if second < 900 else None
+    assert [write.head_sha for write in (*limited.writes, *other.writes)] == [HEAD]
+    assert _kinds(owner) == {"ci_dispatch": 2}
+
+
+@pytest.mark.parametrize("change", ["head_sha = %(other)s", "state = 'closed', closed_at = now()"])
+def test_a_head_left_or_closed_meanwhile_gets_no_repeated_start(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    hub_pool: Pool,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    """Both when the next start is not planned yet and when it is planned and waits for its pass. A task leads the pull
+    request, so the light checks of the new head wait for its Review 1 (`prflow.unled`)."""
+    now = datetime.now(UTC)
+    for planned in (False, True):
+        scene = _scene(writer, owner, AGENT)
+        lead(owner, scene)
+        _facts(owner, scene)
+        decide(writer, review(scene, at=now), FLOW, now=now)
+        dispatcher = Refusing(_quota())
+        _passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=30)
+        before = _dispatches(owner)
+        if planned:
+            at = now + timedelta(seconds=90)
+            jobs.sweep(SimpleNamespace(pool=hub_pool, clock=lambda at=at: at, config=SimpleNamespace(features=FLOW)))
+            assert _dispatches(owner) == before + 1
+        statement = f"UPDATE hub.core_pull SET {change} WHERE repo_id = %(repo)s"
+        owner.execute(statement.encode(), {"other": OTHER, "repo": scene.repo})
+        assert _passes(hub_pool, now, monkeypatch, dispatcher, first=120, last=900) == {}
+        assert _dispatches(owner) == before + planned
+
+
+@pytest.mark.parametrize("code", ["github_422", "github_403", "timeout"])
+def test_a_start_that_may_have_reached_github_is_never_sent_again(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    hub_pool: Pool,
+    monkeypatch: pytest.MonkeyPatch,
+    code: str,
+) -> None:
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, AGENT)
+    _facts(owner, scene)
+    decide(writer, review(scene, at=now), FLOW, now=now)
+    dispatcher = Refusing(WriteRefused(code))
+    assert _passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=1500) == {}
+    assert _dispatches(owner) == 1

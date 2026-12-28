@@ -11,13 +11,18 @@ machine (`--cores`), the result and until when the row is ignored (`ignored_unti
 without a conflict; a file without these lines is read as well and stays without them, and a row without the last
 column is read as one that is not ignored.
 
-    python3 scripts/last_test_results.py --ignore "<run>" 2027-01-10T00:00:00Z
+    python3 scripts/last_test_results.py --ignore "<run>" <time> <task>
+    python3 scripts/last_test_results.py --ignore "<run>" <time> "106.2 ms: <statement or call>"
     python3 scripts/last_test_results.py --unignore "<run>"
 
-set and take back `ignored_until`. Until that time the row holds nothing back, whatever it says; it lies at most 30
-days ahead at every moment a check reads it (`ignored` of `scripts/response_times.py`). When it may be used says
-`images/harness/topics/tests.md`. A pass that is entered takes the time back by
-itself, a failure leaves it. Nothing here changes a result.
+set and take back `ignored_until`. Until that time (`2027-01-10T00:00:00Z`) the row holds nothing back, whatever it
+says. The entry of a time that is set says why (`refused`, ADR-3374), so a list without a folder of entries takes none:
+it names the agent.dfx.swiss task that repairs the row, at most `IGNORE_DAYS` days ahead, or, for a run that is red only
+because something took over 100 ms, the measured value with its statement or call, at most 30 days ahead. A time from
+before that rule stays until it comes, at most 30 days ahead at every moment a check reads it (`ignored` of
+`scripts/response_times.py`). When it may be used says `images/harness/topics/tests.md`. A pass that is entered takes
+the time back by itself. A failure leaves it, but takes back one with an overrun: nobody has said yet that the new run
+is red for that alone (`renewed`). Nothing here changes a result.
 
 A file whose header has no `ignored_until` yet keeps that form: only a row that is ignored gets the column, so a change
 of one row changes no other line. `--column` gives the header and every row the column.
@@ -28,6 +33,20 @@ resolves the conflict markers a merge left in the file: each run gets the row of
 newer run when both sides did (`ours_stays`), and `ignored_until` as `kept_until` of `scripts/response_times.py` says.
 Markers that do not show the common ancestor do not tell who changed a row: then the newer run stays. A row outside of
 the markers was merged by git and stays as it is, also with a time in the future.
+
+While the file has a folder of its name beside it (`test-results/`), nobody changes the file: every call that enters
+something adds one entry to that folder, and the list is the file with its entries (`scripts/list_entries.py`,
+ADR-3245). Only a file without a row is still written as a whole, with this call's runs alone, as the workflow
+`heavy-results` does.
+
+    python3 scripts/last_test_results.py --show
+    python3 scripts/last_test_results.py --fold <before>
+    python3 scripts/last_test_results.py --new
+
+print the list as it stands, write each row into the file that is another one than in `<before>`, an earlier output of
+`--show`, and give the file a row without a run for each one only its entries have. The hub's measuring run of develop
+alone changes the file, with the last two (`.agent/measuring.json`): it takes over the rows it entered itself, never one
+that only another entry renewed.
 
 A `<report>` is what a runner wrote about its tests; the format is read from the content:
 
@@ -97,6 +116,10 @@ TIME = "%Y-%m-%dT%H:%M:%SZ"
 TIME_FORM = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", re.ASCII)
 CLOCKS = timedelta(minutes=5)
 """How far the clocks of two machines may lie apart before a run counts as one of the future."""
+IGNORE_DAYS = 3
+"""How far ahead a time with a repair task may lie for a row of this list (ADR-3374). The hub has the same number
+(`agent_hub.automerge.ignores.AHEAD`); an overrun and the list of response times have the one of
+`scripts/response_times.py`."""
 CALLER = "heavy-results"
 """The workflow that calls the heavy suites, so the `workflow_name` of their jobs."""
 BRANCH = "develop"
@@ -118,6 +141,7 @@ def beside(name: str) -> ModuleType:
 
 heavy_tests = beside("heavy_tests")
 times = beside("response_times")
+entries = times.entries
 
 
 class Run(NamedTuple):
@@ -364,12 +388,28 @@ def completed(text: str) -> str:
     return "\n".join(lines)
 
 
-def held(file: Path) -> Rows:
-    """The rows of the result file; a refusal names the file."""
+def file_rows(file: Path) -> Rows:
+    """The rows of the result file alone; a refusal names the file."""
     try:
         return table(file.read_text(encoding="utf-8"))
     except (ValueError, csv.Error) as error:
         raise ReportError(f"{file}: {error}") from error
+
+
+def with_entries(base: Rows, texts: Mapping[str, str]) -> Rows:
+    """The rows of the list whose file has the rows `base` and whose entries have these `texts`."""
+    if not texts:
+        return base
+    return {name: Run(*values) for name, values in entries.merged(entries.TESTS, base, texts).rows.items()}
+
+
+def held(file: Path) -> Rows:
+    """The rows of the list, the entries beside its file included."""
+    base = file_rows(file)
+    try:
+        return with_entries(base, entries.held(file))
+    except ValueError as error:
+        raise ReportError(f"{entries.folder(file)}: {error}") from error
 
 
 def parsed(text: str) -> Any:
@@ -640,24 +680,87 @@ def store(file: Path, rows: Rows, every: bool = False) -> None:
     file.write_text(text_of(rows, apart(text), every or times.full(text, HEADER)), encoding="utf-8")
 
 
+def save(file: Path, rows: Rows, now: datetime, tasks: Mapping[str, str] | None = None) -> None:
+    """Make `rows` the list: with an entry where it has a folder for them, else in the file. `tasks` says why a row
+    whose `ignored_until` is set now is ignored, which only an entry can hold."""
+    if entries.folder(file).is_dir():
+        entries.write(entries.TESTS, file, file_rows(file), rows, now, tasks=tasks)
+    else:
+        store(file, rows)
+
+
+def renewed(file: Path, old: Rows, rows: Rows) -> Rows:
+    """`rows` in which a new run that failed takes the time back its row in `old` has for an overrun: the reason was
+    given for the run before, and another failure would hide behind it. `old` are the rows as the list holds them, not
+    those `refillable` gives: without the time of its run an overrun is not found."""
+    named = entries.reasons(entries.TESTS, entries.held(file), old)
+    return {
+        name: run._replace(ignored_until="")
+        if run.result == "fail"
+        and times.bare(run) != times.bare(old.get(name, EMPTY))
+        and entries.overrun(named.get(name, ""))
+        else run
+        for name, run in rows.items()
+    }
+
+
 def enter(file: Path, found: Rows, definition: Any, now: datetime) -> None:
-    """Write the file with these runs in it, one row per run of the definition, in the form it has (`apart`). The lock
-    is held from reading to writing, so of two calls at the same time neither loses the row of the other."""
+    """Enter these runs, one row per run of the definition (`save`). A file without a row takes these runs alone, in the
+    form it has (`apart`). The lock is held from reading to writing, so of two calls at the same time neither loses the
+    row of the other."""
     in_time({(name, ""): run for name, run in found.items()}, now)
     with times.alone(file):
-        old = refillable(held(file), now) if file.exists() else {}
-        new = merged(old, found, [run.name for run in definition.runs], now)
-        store(file, new)
+        names = [run.name for run in definition.runs]
+        if file.exists() and file_rows(file):
+            old = held(file)
+            save(file, renewed(file, old, merged(refillable(old, now), found, names, now)), now)
+        else:
+            store(file, merged({}, found, names, now))
 
 
-def ignore(file: Path, name: str, until: str) -> None:
-    """Give the row of the run `name` this `ignored_until`, empty to take it back; a refusal without such a row."""
+def refused(until: str, why: str, result: str, now: datetime) -> str:
+    """Why no row with this result may be ignored until this time in the future from `now` on for the reason `why`, a
+    task that repairs it or an overrun; empty when it may (ADR-3374). Whether the task exists and is open only the hub
+    knows (`agent_hub.automerge.ignores`), and whether a run is red for an overrun alone only who read its output."""
+    over = entries.overrun(why)
+    days = times.IGNORE_DAYS if over else IGNORE_DAYS
+    if times.ignored(until, now)[0] is None or until > f"{now + timedelta(days=days):{TIME}}":
+        return f"{until or 'no time'} is not a time in the future, at most {days} days ahead"
+    if over and result != "fail":
+        return f"ignored until {until} for an overrun, but its last run is not red"
+    if not over and not entries.TASK.fullmatch(why):
+        return f"ignored until {until} without the ID of the task that repairs it or an overrun of 100 ms"
+    return ""
+
+
+def ignore(file: Path, name: str, until: str, now: datetime, task: str = "") -> None:
+    """Give the row of the run `name` this `ignored_until` with the task that repairs it or its overrun, empty to take
+    it back; a refusal without such a row. The caller judges the time and the reason (`refused`)."""
     with times.alone(file):
         rows = held(file)
         if name not in rows:
             raise ReportError(f"{file}: no row {name}")
+        if task and rows[name].ignored_until == until:
+            named = entries.reasons(entries.TESTS, entries.held(file), {name: rows[name]})[name]
+            if named != task:  # the row itself stays, so only a time taken back first gets a line with the new reason
+                save(file, rows | {name: rows[name]._replace(ignored_until="")}, now)
         rows[name] = rows[name]._replace(ignored_until=until)
-        store(file, rows)
+        save(file, rows, now, {name: task})
+
+
+def as_file(args: argparse.Namespace) -> None:
+    """Do what the options about the file as a whole say (module docstring)."""
+    with times.alone(args.file):
+        rows = file_rows(args.file) if args.column else held(args.file)
+        if args.new:
+            rows = dict.fromkeys(rows, EMPTY) | file_rows(args.file)
+        if args.fold:
+            before = file_rows(args.fold)
+            rows = file_rows(args.file) | {name: run for name, run in rows.items() if run != before.get(name)}
+        if args.show:
+            print(text_of(rows), end="")
+        else:
+            store(args.file, rows, every=args.column)
 
 
 def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | None = None) -> int:
@@ -668,26 +771,35 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
     parser.add_argument("--leave-out", action="store_true", help="name a refused report and go on without it")
     parser.add_argument("--file", type=Path, default=RESULTS, help="the file to update")
     parts = parser.add_mutually_exclusive_group()
-    parts.add_argument("--ignore", nargs=2, metavar=("RUN", "TIME"), help="ignore this row until TIME (UTC)")
+    named = ("RUN", "TIME", "WHY")
+    why_help = "ignore this row until TIME (UTC); WHY is the task that repairs it, or `106.2 ms: <statement>`"
+    parts.add_argument("--ignore", nargs=3, metavar=named, help=why_help)
     parts.add_argument("--unignore", metavar="RUN", help="count the row of this run again")
     parts.add_argument("--resolve", action="store_true", help="resolve the conflict markers of a merge in the file")
     parts.add_argument("--column", action="store_true", help="give every row the column ignored_until")
+    parts.add_argument("--show", action="store_true", help="print the list with its entries")
+    parts.add_argument("--fold", type=Path, metavar="BEFORE", help="write the rows changed since into the file")
+    parts.add_argument("--new", action="store_true", help="give the file a row for each one only its entries have")
     parser.add_argument("reports", nargs="*", type=Path, help="reports and lists of tests")
     args = parser.parse_args(argv)
-    if args.reports and (args.ignore or args.unignore or args.resolve or args.column):
+    options = (args.ignore, args.unignore, args.resolve, args.column, args.show, args.fold, args.new)
+    if args.reports and any(options):
         parser.error("a report is entered by a call of its own")
     now = now or datetime.now(UTC)
     try:
         if args.ignore or args.unignore:
-            name, until = args.ignore or (args.unignore, "")
-            if args.ignore:
-                times.settable(until, now)
-            ignore(args.file, name, until)
-            print(f"{name}: ignored until {until}" if until else f"{name}: counts again")
+            name, until, why = args.ignore or (args.unignore, "", "")
+            result = held(args.file).get(name, EMPTY).result
+            if args.ignore and (wrong := refused(until, why, result, now)):
+                raise ReportError(f"{name}: {wrong}")
+            if args.ignore and not entries.folder(args.file).is_dir():
+                raise ReportError(f"{args.file}: has no folder of entries, so nothing can say why")
+            ignore(args.file, name, until, now, why)
+            by = why if entries.overrun(why) else f"repaired by {why}"
+            print(f"{name}: ignored until {until}, {by}" if until else f"{name}: counts again")
             return 0
-        if args.column:
-            with times.alone(args.file):
-                store(args.file, held(args.file), every=True)
+        if args.column or args.show or args.fold or args.new:
+            as_file(args)
             return 0
         definition = heavy_tests.load(root)
         if args.resolve:

@@ -1,4 +1,4 @@
-"""Claude subscriptions logged in centrally against the hub double (ADR-090, rules E-30, E-31): `subscriptions list`
+"""Subscriptions logged in centrally against the hub double (ADR-090, rules E-30, E-31): `subscriptions list`
 (status, use and the last reading, never a token), `add` and `login` (a `claude.login` with the subscription's ID to a
 device that announced `subscriptions`), `rename`, `note`, `logout` (sealed again by the user) and `remove`."""
 
@@ -8,12 +8,13 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+from urllib.parse import urlencode
 
 import pytest
 
-from agent_platform import devicereq, subaddresses, subscriptions
+from agent_platform import cli, devicereq, subaddresses, subscriptions, subsummary
 from agent_platform.account import Account
-from agent_platform.errors import PlatformError
+from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_platform.resign import Resigner
 from agent_platform.state import Home
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
@@ -23,8 +24,9 @@ from agent_runner.crypto.log.state import ORG as LOG_ORG
 from agent_runner.crypto.subaddress import seal_address
 
 from .conftest import Tool, wait_for
+from .fakes import onelist
 from .fakes.relay import opened, relay
-from .fakes.subscriptions import KIND, add, state_of
+from .fakes.subscriptions import KIND, add, second, state_of
 from .hubfake import HubFake, Json, Request, User, now_ms_text
 from .seeding import assign_device
 from .test_admit import paired, team
@@ -212,7 +214,7 @@ def test_list_names_a_subscription_the_provider_refuses_as_login_needed(
     state_of(hub).needs.clear()
     answer = json.loads(json.dumps(ANSWER))
     state_of(hub).summary = answer
-    beside(hub, account, answer, grant=False)
+    beside(hub, account, answer)
     assert_hub_order(answer, hub, account)
     code, listed = tool.run("subscriptions", "list")
     assert code == 0, listed
@@ -240,6 +242,7 @@ def test_list_shows_status_use_and_reading_never_a_token(tool: Tool, hub: HubFak
     assert [item["id"] for item in listed["subscriptions"]][:2] == [full, primary["header"]["id"]]
     assert entries[full] | {"measured_at": None, "device_id": None} == {
         "id": full,
+        "provider": "claude",
         "primary": False,
         "week_percent": 10.0,
         "week_resets_at": None,
@@ -319,7 +322,7 @@ def test_the_address_write_names_the_version_of_the_opened_header_never_the_newe
             puts.append((path.split("/")[3], sent))
             return {"written": len(sent["addresses"])}
         answer = hub_call(method, path, sent)
-        return {**answer, "own_addresses": own} if path == "/v1/me/subscriptions" else answer
+        return {**answer, "own_addresses": own} if onelist.asked(path)[0] == "/v1/me/subscriptions" else answer
 
     monkeypatch.setattr(opened_account, "call", call)
     # the organization's member key is no part of this test: each due organization gets the address as it is
@@ -329,10 +332,15 @@ def test_the_address_write_names_the_version_of_the_opened_header_never_the_newe
         lambda _account, _opener, _record, email, orgs: ([_written(org, email) for org in orgs], {}),
     )
     found = subaddresses.store(opened_account, type("Args", (), {"org": None})(), None)
-    assert found["written"] == [{"id": newer, "orgs": [ORG]}, {"id": first, "orgs": [ORG]}]
+    assert found["written"] == [{"id": rid, "provider": "claude", "orgs": [ORG]} for rid in (newer, first)]
     # the record that does not verify is never written
     assert found["skipped"] == [
-        {"id": stranger, "reason": "unreadable", "next": subaddresses.STEPS["unreadable"]},
+        {
+            "id": stranger,
+            "provider": "claude",
+            "reason": "unreadable",
+            "next": subaddresses.STEPS["unreadable"],
+        },
     ]
     assert puts == [
         (newer, {"version": 3, "sig": newer_record["sig"], "addresses": [_written(ORG, "team@example.com")]}),
@@ -451,9 +459,11 @@ def test_the_address_writers_admit_only_a_record_its_contract_allows(
         owner, key = (account.id, account.cred_keys[1]) if path == "own" else (ORG, org_key)
         record = _sealed_as(owner, kind, content, key, account)
         record_id = record["header"]["id"]
+        if path == "own":
+            hub.credentials[(account.id, kind)] = {"record": record, "version": 1}
     entry = {"id": record_id, "kind": kind, "version": 1, "sealed": [_written(ORG, "stored")], "due": []}
     answer = {
-        "subscriptions": [],
+        "subscriptions": [{"id": record_id}] if kind == KIND else [],
         "records": [{"id": record_id, "record": record}] if kind == KIND else [],
         "program_records": [{"kind": kind, "record": record}] if kind == PROGRAM_KIND else [],
         "addresses": [entry],
@@ -466,12 +476,11 @@ def test_the_address_writers_admit_only_a_record_its_contract_allows(
         if method == "PUT" and target.endswith("/addresses"):
             puts.append((target.split("/")[3], sent))
             return {"written": len(sent["addresses"])}
-        if target == f"/v1/me/credentials/{PROGRAM_KIND}":
-            return {"record": record}
-        if target == f"/v1/orgs/{ORG}/subscriptions?records=sealed":
-            return answer
+        plain = onelist.asked(target)[0]
+        if plain == f"/v1/orgs/{ORG}/subscriptions?records=sealed":
+            return onelist.of_org(answer, ORG, sealed=True)
         found = hub_call(method, target, sent)
-        return {**found, "own_addresses": [entry]} if target == "/v1/me/subscriptions" else found
+        return {**found, "own_addresses": [entry]} if plain == "/v1/me/subscriptions" else found
 
     # the verified log of the organization: the user its admin and a reader of its credential key, epoch 1
     member = SimpleNamespace(sig=b64u_encode(account.identity.sig_public()))
@@ -538,6 +547,7 @@ def _shared_row(
     org: str = ORG,
     owner: str | None = None,
     address: Json | None = None,
+    provider: str | None = None,
 ) -> Json:
     measured = None if reading is None else {"used_percent": 40.0, "resets_at": "2026-12-03T11:00:00.000Z",
                                              "fetched_at": "2026-12-03T09:00:00.000Z"}  # fmt: skip
@@ -546,6 +556,8 @@ def _shared_row(
         "id": record,
         "via": {"pool": pool, "orgs": [] if pool else [org]},
         **({} if owner is None else {"owner_id": owner}),
+        # an older hub names no provider
+        **({} if provider is None else {"provider": provider}),
         "reading": reading,
         "state": None if reading is None else {"usable": True, "binding": "seven_day", "release": None},
         "fable_state": None if reading is None else {"usable": True, "binding": "seven_day", "release": None},
@@ -620,7 +632,7 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
     )
     assert first["title"] == (
         f"Address not stored yet (subscription {org_share}) - the person who owns the subscription runs"
-        " `agent-platform subscriptions addresses` or opens “My subscriptions”, which stores it for the members."
+        " `agent-platform subscriptions addresses` or opens “All subscriptions”, which stores it for the members."
     )
     assert (middle["title"], "address_missing" in middle) == ("both@example.com", False)
     assert middle["use"] == {"pool": True, "orgs": [beta, acme]}
@@ -666,6 +678,7 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
         {"subscriptions": [], "shared": {}},
         {"subscriptions": [], "shared": [{"id": pooled}]},
         {"subscriptions": [], "shared": [{**row, "tasks_truncated": "no"}]},
+        {"subscriptions": [], "shared": [{**row, "provider": 7}]},
         {"subscriptions": [], "shared": [{**row, "via": {"pool": "yes", "orgs": []}}]},
         {"subscriptions": [], "shared": [{**row, "via": {"pool": True, "orgs": "all"}}]},
         {"subscriptions": [], "shared": [{**row, "via": {"pool": True, "orgs": [7]}}]},
@@ -675,6 +688,311 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
     ):
         state_of(hub).raw_list = broken
         assert tool.run("subscriptions", "list")[1]["reason"] == "response_invalid"
+
+
+def test_list_names_the_provider_of_every_subscription_and_counts_them(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-1882 as amended on 2026-12-27: `provider` of every entry as the hub names it, own and shared, and
+    `providers` counts exactly the entries beside it, so "how many ChatGPT subscriptions" needs one command."""
+    hub.anchor_user(account)
+    acme, beta = team(tool, "Acme"), team(tool, "Beta")
+    owner = uuid7()  # another person, whose records the user cannot open
+    add(hub, account.id, sealed(hub, account, body(name="Team")), reading(10.0))
+    second = uuid7()
+    pooled = _shared_row(uuid7(), None, pool=True, provider="claude")
+    state_of(hub).shared = [
+        _shared_row(second, None, pool=False, org=acme, owner=acme, provider="openai"),
+        _shared_row(uuid7(), None, pool=False, org=acme, owner=acme, provider="claude"),
+        _shared_row(uuid7(), None, pool=False, org=acme, owner=owner, provider="claude"),
+        _shared_row(uuid7(), None, pool=False, org=beta, owner=owner, provider="claude"),
+        pooled,
+    ]
+    code, listed = tool.run("subscriptions", "list")
+    assert code == 0, listed
+    assert ([item["provider"] for item in listed["subscriptions"]], listed["providers"]) == (["claude"], {"claude": 1})
+    assert [(group["org_id"], group["providers"]) for group in listed["shared"]] == [
+        (acme, {"claude": 2, "openai": 1}),
+        (beta, {"claude": 1}),
+        (None, {"claude": 1}),
+    ]
+    assert [item["id"] for item in _entries(listed) if item["provider"] == "openai"] == [second]
+    for group in listed["shared"]:
+        assert sum(group["providers"].values()) == len(group["subscriptions"])
+    # the counts of `summary` are another set, which the answer says
+    assert "`providers` counts exactly the entries listed beside it" in listed["summary_counts"]
+    # an older hub names none: an own record is the first program's, a shared one of either is not known
+    state_of(hub).shared = [_shared_row(uuid7(), None, pool=False, org=acme, owner=acme)]
+    older = tool.run("subscriptions", "list")[1]
+    assert ([item["provider"] for item in _entries(older)], older["shared"][0]["providers"]) == ([None], {"unknown": 1})
+    assert older["providers"] == {"claude": 1}
+
+
+GPT = {"token": "pasted-token", "refresh_token": "r", "kind": "oauth_login", "email": "gpt@example.com"}
+"""The user's own login of the second provider."""
+
+
+def _held(hub: HubFake, user: User) -> Json:
+    """The user's own login of the second provider as the hub holds it, opened."""
+    record = hub.credentials[(user.id, PROGRAM_KIND)]["record"]
+    author = record["header"]["author"]
+    key = user.identity.sig_public() if author == user.id else hub.agents[author].sig
+    return cast(Json, parse_json(open_credential(user.cred_keys[1], record, key)))
+
+
+@pytest.mark.parametrize("form", onelist.FORMS)
+def test_list_holds_the_own_subscriptions_of_both_providers_with_the_same_fields(
+    tool: Tool, hub: HubFake, account: User, form: str
+) -> None:
+    """PR-3381: the own login of the second provider stands in the one list, opened and titled like every other one,
+    also at a hub that lists it apart; such a hub names no reading of it there."""
+    state_of(hub).older = form == "older-hub"
+    first = add(hub, account.id, sealed(hub, account, body(name="Team")), reading(10.0))
+    other = second(hub, account, {**GPT, "name": "Seat", "note": "n"}, reading=reading(5.0))
+    code, listed = tool.run("subscriptions", "list")
+    assert code == 0, listed
+    assert listed["providers"] == {"claude": 1, "openai": 1}
+    rows = {item["id"]: item for item in listed["subscriptions"]}
+    assert set(rows) == {first, other}
+    if form == "one-list":
+        # a primary one adds its own name, a stored address its reason; every other field is every row's
+        assert rows[other]["week_percent"] == 5.0
+        assert set(rows[other]) == {*rows[first], "record_name", "address_fallback"}
+    shown = {name: rows[other][name] for name in ("provider", "primary", "status", "note", "email", "title", "mailbox")}
+    assert shown == {
+        "provider": "openai",
+        "primary": True,
+        "status": "logged_in",
+        "note": "n",
+        "email": "gpt@example.com",
+        "title": "gpt@example.com",
+        "mailbox": None,
+    }
+    assert (rows[other]["record_name"], rows[other]["address_fallback"]) == ("Seat", "token_unreadable")
+    assert "pasted-token" not in json.dumps(listed)
+    # a refused login names the command that logs it in, and the hub's need where it names one
+    need = {"cause": "provider_refused", "blocker": "manual", "since": now_ms_text()}
+    second(hub, account, {"relogin": "renewal_refused", "email": "gpt@example.com"}, record_id=other)
+    state_of(hub).needs[other] = need
+    [row] = [item for item in tool.run("subscriptions", "list")[1]["subscriptions"] if item["id"] == other]
+    assert (row["status"], row["next"]) == (
+        "login_needed" if form == "one-list" else "relogin",
+        f"agent-platform subscriptions login --id {other}",
+    )
+    # one that does not open says so
+    hub.credentials[(account.id, PROGRAM_KIND)]["record"]["ct"] = "AAAA"
+    [row] = [item for item in tool.run("subscriptions", "list")[1]["subscriptions"] if item["id"] == other]
+    assert (row["status"], row["address_missing"]) == ("unverifiable", "unverifiable")
+
+
+def _figures(record_id: str, need: Json | None) -> Json:
+    """An older hub's figures with what the own login of the second provider needs."""
+    row = {"key": record_id, "source": "program", "provider": "openai", "program": {"need": need}}
+    return {"at": now_ms_text(), "general": {"subscriptions": [row]}, "fable": None}
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+@pytest.mark.parametrize("form", onelist.FORMS)
+def test_a_refused_login_of_either_provider_asks_for_a_login(
+    tool: Tool, hub: HubFake, account: User, *, form: str, kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub's need shows whatever the provider; an older hub names the second one's in its figures alone, which it
+    may first order."""
+    monkeypatch.setattr(subsummary, "SLEEP", lambda _seconds: None)
+    found = state_of(hub)
+    found.older = form == "older-hub"
+    first = kind == KIND
+    rid = add(hub, account.id, sealed(hub, account, body(name="Team"))) if first else second(hub, account, GPT)
+    need = {"cause": "provider_refused", "blocker": "manual", "since": now_ms_text()}
+    found.needs[rid] = need
+    apart = found.older and kind == PROGRAM_KIND
+    if apart:
+        found.summary = _figures(rid, need)
+        found.summary_orders = [{"id": "o1"}]
+    reader = Account.open(Home.from_env(tool.env))
+    [entry] = subscriptions.overview(reader, needs=True)["subscriptions"]
+    assert (entry["status"], entry["since"]) == ("login_needed", need["since"])
+    assert entry["need"] == {"cause": "provider_refused", "blocker": "manual"}
+    assert entry["next"] == f"agent-platform subscriptions login --id {rid}"
+    assert found.summary_queries == ([{}, {"order": "o1"}] if apart else [])
+
+
+def test_a_need_that_cannot_be_read_is_no_verdict(tool: Tool, hub: HubFake, account: User) -> None:
+    """At an older hub whose figures do not come the login is never shown as logged in; a logged-out one needs no
+    word."""
+    state_of(hub).older = True
+    rid = second(hub, account, GPT)
+    state_of(hub).summary = {"general": None, "fable": None}
+    reader = Account.open(Home.from_env(tool.env))
+    [entry] = subscriptions.overview(reader, needs=True)["subscriptions"]
+    assert (entry["status"], entry["code"], entry["email"]) == ("unchecked", "response_invalid", "gpt@example.com")
+    assert "next" not in entry
+    second(hub, account, {"relogin": "logged_out", "email": "gpt@example.com"}, record_id=rid)
+    [entry] = subscriptions.overview(reader, needs=True)["subscriptions"]
+    assert (entry["status"], "code" in entry) == ("not_logged_in", False)
+
+
+@pytest.mark.parametrize("failure", ["malformed", "refused", "never-made"])
+@pytest.mark.parametrize("token", [True, False], ids=["with-token", "logged-out"])
+def test_the_list_comes_back_whole_while_an_older_hubs_figures_fail(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, *, failure: str, token: bool
+) -> None:
+    """`subscriptions list` to its end, with figures that fail on every request: both logins are listed, the second
+    provider's without a verdict, and the figures are waited for once."""
+    clock = [0.0]
+    monkeypatch.setattr(subsummary, "SLEEP", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    monkeypatch.setattr(subsummary, "ELAPSED", lambda: clock[0])
+    found = state_of(hub)
+    found.older = True
+    first = add(hub, account.id, sealed(hub, account, body(name="Team")))
+    other = second(hub, account, GPT if token else {"relogin": "logged_out", "email": "gpt@example.com"})
+    asked: list[Json] = []
+
+    def fails(_body: Any, request: Any) -> tuple[int, Any]:
+        if request.query.get("list") == "one":
+            return 400, {"error": "request_invalid"}
+        asked.append(dict(request.query))
+        if failure == "refused":
+            return 403, {"error": "forbidden"}
+        figures: Json = {"at": now_ms_text(), "general": None, "fable": None}
+        return 200, {**figures, "order": {"id": "o1"}} if failure == "never-made" else figures
+
+    hub.hooks[("GET", subsummary.ROUTE)] = fails
+    code, listed = tool.run("subscriptions", "list")
+    assert code == 0, listed
+    why = {"malformed": "response_invalid", "refused": "forbidden", "never-made": "summary_waiting"}[failure]
+    assert (listed["summary"], listed["summary_code"]) == (None, why)
+    assert listed["summary_counts"] == subscriptions.SUMMARY_COUNTS
+    assert listed["providers"] == {"claude": 1, "openai": 1}
+    rows = {item["id"]: (item["status"], item.get("code")) for item in listed["subscriptions"]}
+    assert rows == {first: ("logged_in", None), other: ("unchecked", why) if token else ("not_logged_in", None)}
+    # the figures were ordered once, not a second time for the lines of the summary
+    assert asked.count({}) == 1
+    assert clock[0] < subsummary.ORDER_SECONDS + 1
+
+
+def test_only_a_command_that_shows_the_need_waits_for_the_figures(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An older hub makes its figures slowly: `list` waits for them, whoever takes only names, addresses or mailboxes
+    from the list does not ask for them."""
+    pauses: list[float] = []
+    monkeypatch.setattr(subsummary, "SLEEP", pauses.append)
+    found = state_of(hub)
+    found.older = True
+    rid = second(hub, account, GPT)
+    found.summary = _figures(rid, None)
+    found.summary_orders = [{"id": "o1"}, {"id": "o1"}]
+    reader = Account.open(Home.from_env(tool.env))
+    versions: dict[str, tuple[int, str]] = {}
+    [entry] = subscriptions.overview(reader, named=False, versions=versions)["subscriptions"]
+    assert (entry["email"], set(versions)) == ("gpt@example.com", {rid})
+    assert subscriptions.OwnNames(reader).get(rid)["email"] == "gpt@example.com"
+    assert (found.summary_queries, pauses) == ([], [])
+    [entry] = subscriptions.overview(reader, needs=True)["subscriptions"]
+    assert entry["status"] == "logged_in"
+    assert found.summary_queries == [{}, {"order": "o1"}, {"order": "o1"}]
+    assert len(pauses) == 2
+
+
+@pytest.mark.parametrize("form", onelist.FORMS)
+def test_the_own_login_of_the_second_provider_is_managed_by_its_id(
+    tool: Tool, hub: HubFake, account: User, form: str
+) -> None:
+    """PR-3381: `rename`, `note`, `logout` and `remove` take the own login of either provider by its ID, also where the
+    hub serves it by its kind alone; a login keeps its owner's words."""
+    state_of(hub).older = form == "older-hub"
+    rid = second(hub, account, GPT)
+    named = tool.run("subscriptions", "rename", "--id", rid, "--name", "Seat")[1]
+    assert (named["subscription_id"], named["version"]) == (rid, 2)
+    tool.run("subscriptions", "note", "--id", rid, "--note", "reviews")
+    assert _held(hub, account) == {**GPT, "name": "Seat", "note": "reviews"}
+    tool.run("subscriptions", "note", "--id", rid, "--clear")
+    out = tool.run("subscriptions", "logout", "--id", rid)[1]
+    assert (out["status"], out["revoke_at"]) == ("not_logged_in", subscriptions.PROGRAM_REVOKE_AT)
+    assert _held(hub, account) == {"name": "Seat", "relogin": "logged_out", "email": "gpt@example.com"}
+    assert state_of(hub).puts == []  # the hub takes the user's primary record by its kind alone
+    # the owner's words are no new login, the logout is none of them; an older hub does not know the field
+    changed = [True, False] if form == "older-hub" else [True]
+    said = [put.get("same_login", False) for put in state_of(hub).kind_puts]
+    assert said == [*changed, *changed, *changed, False]
+    # a use and a mailbox are the first provider's
+    assert tool.run("subscriptions", "use", "--id", rid, "--measure")[1]["reason"] == "first_program_only"
+    removed = tool.run("subscriptions", "remove", "--id", rid)[1]
+    if form == "older-hub":
+        # it would remove whatever login is there: refused with the way until its update, and nothing is removed
+        assert (removed["error"], removed["reason"]) == ("hub_refused", "removal_hub_outdated")
+        assert "updated first" in removed["next"]
+        assert _held(hub, account)["name"] == "Seat"
+        del hub.credentials[(account.id, PROGRAM_KIND)]
+    else:
+        assert (removed["status"], removed["revoke_at"]) == ("removed", subscriptions.PROGRAM_REVOKE_AT)
+    assert (account.id, PROGRAM_KIND) not in hub.credentials
+    again = tool.run("subscriptions", "remove", "--id", rid)[1]
+    assert (again["status"], "revoke_at" in again) == ("removed", False)
+
+
+@pytest.mark.parametrize("form", onelist.FORMS)
+def test_the_own_login_of_the_second_provider_is_logged_in_again_by_its_id(
+    tool: Tool, hub: HubFake, account: User, form: str
+) -> None:
+    """The user's primary login of the second provider by its ID: the plain login of that record, which every device
+    takes."""
+    state_of(hub).older = form == "older-hub"
+    hub.features = {"multi_agent": True}
+    _org, _wg, device = assign_device(tool, hub, account)
+    state_of(hub).programs.add(device)
+    relay(hub).script["program.login"] = [[({**AUTHORIZE, "user_code": "ABCD-1234"}, False)]]
+    rid = second(hub, account, GPT)
+    code, started = tool.run("subscriptions", "login", "--id", rid, "--wait", "5")
+    assert code == 0, started
+    assert (started["subscription_id"], started["step"]) == (rid, "authorize")
+    assert opened(hub, started["request_id"]) == {"kind": PROGRAM_KIND}
+    assert tool.run("subscriptions", "login", "--id", rid, "--automatic")[1]["reason"] == "program_options"
+
+
+def test_the_re_seal_after_a_rotation_takes_a_further_login_of_either_provider(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`resign_replaced` seals a further record of a replaced agent again by its own kind (PR-3381)."""
+    records = [
+        sealed(hub, account, body(name="Own")),
+        _sealed_as(account.id, PROGRAM_KIND, GPT, account.cred_keys[1], account),
+    ]
+    ids = [add(hub, account.id, record) for record in records]
+    opened = Account.open(Home.from_env(tool.env))
+    changed: list[str] = []
+    real = subscriptions.open_own
+
+    def replaced(found: Account, record_id: str, *args: Any, **options: Any) -> Any:
+        real(found, record_id, *args, **options)  # opens as its own kind
+        raise subscriptions.Unverifiable("author_not_writer")
+
+    def change(_account: Account, record_id: str, edit: Any, _resigner: Any, *, program_edit: Any) -> Json:
+        assert edit is program_edit
+        edit({})
+        changed.append(record_id)
+        return {}
+
+    monkeypatch.setattr(subscriptions, "open_own", replaced)
+    monkeypatch.setattr(subscriptions, "change", change)
+    try:
+        assert subscriptions.resign_replaced(opened, Resigner(opened)) == 2
+    finally:
+        opened.close()
+    assert sorted(changed) == sorted(ids)
+
+
+def test_the_help_of_a_list_of_both_programs_names_both() -> None:
+    """The group and `list` hold subscriptions of both agent programs, so neither says "Claude" alone."""
+
+    def commands(parser: Any) -> Any:
+        return next(found for found in parser._actions if isinstance(getattr(found, "choices", None), dict))
+
+    top = commands(cli.build_parser())
+    listed = commands(top.choices["subscriptions"])
+    texts = {found.dest: found.help for group in (top, listed) for found in group._choices_actions}
+    for text in (texts["subscriptions"], texts["list"]):
+        assert "Claude" in text, text
+        assert "ChatGPT" in text, text
 
 
 def test_the_names_of_shared_subscriptions_are_read_only_for_list_and_never_break_it(
@@ -969,7 +1287,7 @@ def test_usage_shows_who_used_how_much(tool: Tool, hub: HubFake, account: User) 
     state_of(hub).usage = {"period": "range", **span, "subscriptions": [foreign]}
     ranged = tool.run("subscriptions", "usage", "--period", "range", "--since", span["since"], "--until", span["until"])
     assert (ranged[1]["since"], ranged[1]["until"]) == (span["since"], span["until"])
-    assert state_of(hub).usage_queries[-1] == {"period": "range", **span}
+    assert state_of(hub).usage_queries[-1] == {"period": "range", **span, "order": "new"}
     for argv in (
         ("--period", "month"),
         ("--period", "week", "--since", span["since"]),
@@ -981,6 +1299,114 @@ def test_usage_shows_who_used_how_much(tool: Tool, hub: HubFake, account: User) 
     for broken in ({"period": "week"}, {"period": "week", "subscriptions": [{"subscription_id": own}]}):
         state_of(hub).usage = broken
         assert tool.run("subscriptions", "usage", "--period", "week")[1]["reason"] == "response_invalid"
+
+
+def test_usage_names_the_provider_the_hub_names_and_null_for_an_older_hub(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """ADR-1882: every entry and every subscription of a person has `provider`; null when the hub names none."""
+    span = {"since": "2026-11-26T10:00:00.000Z", "until": "2026-11-26T13:00:00.000Z"}
+    named, silent = uuid7(), uuid7()
+    row: Json = {"owner_id": uuid7(), "primary": False, "own": False, **span, "measured": None, "total": None}
+    row["people"] = []
+    uses = [{"subscription_id": named, "provider": "openai"}, {"subscription_id": silent}]
+    state_of(hub).usage = {
+        "period": "week",
+        "subscriptions": [
+            {**row, "subscription_id": named, "provider": "openai"},
+            {**row, "subscription_id": silent},
+        ],
+        "people": [{"user_id": account.id, "subscriptions": uses}, {"user_id": uuid7()}],
+    }
+    code, found = tool.run("subscriptions", "usage", "--period", "week")
+    assert code == 0, found
+    assert {item["subscription_id"]: item["provider"] for item in found["subscriptions"]} == {
+        named: "openai",
+        silent: None,
+    }
+    assert [use["provider"] for use in found["people"][0]["subscriptions"]] == ["openai", None]
+    assert "subscriptions" not in found["people"][1]  # an answer without them gets none
+
+
+RANGE = ("subscriptions", "usage", "--period", "range", "--since", "2026-11-01T00:00:00.000Z")
+
+
+def _order_named(name: str) -> Json:
+    return {"id": name * 22, "state": "waiting"}
+
+
+def test_a_chosen_span_is_ordered_and_its_figures_fetched(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SUB-USAGE-ORDER: `order=new` leaves the order, the tool asks again with the one of the newest answer and the same
+    query until the figures are there; the other periods are asked as before."""
+    pauses: list[float] = []
+    monkeypatch.setattr(subsummary, "SLEEP", pauses.append)
+    state = state_of(hub)
+    state.usage = {"period": "range", "subscriptions": [], "people": [], "people_total": {"people": 0}}
+    state.usage_orders = [_order_named("a"), _order_named("a"), _order_named("b")]
+    code, found = tool.run(*RANGE)
+    assert (code, found["people_total"]) == (0, {"people": 0}), found
+    asked = {"period": "range", "since": RANGE[-1]}
+    assert state.usage_queries == [{**asked, "order": name} for name in ("new", "a" * 22, "a" * 22, "b" * 22)]
+    assert pauses == list(subsummary.ORDER_PAUSES[:3])
+    assert tool.run("subscriptions", "usage", "--period", "week")[0] == 0
+    assert state.usage_queries[-1] == {"period": "week"}
+
+
+def test_a_tool_that_names_no_order_waits_and_gets_its_figures(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A released tool from before SUB-USAGE-ORDER asks for its span as it did: the hub answers `429` while it makes
+    the figures, and the client waits and repeats the request, so the command goes on working."""
+    pauses: list[float] = []
+    monkeypatch.setattr("agent_platform.hub.time", SimpleNamespace(sleep=pauses.append))
+
+    def before(asking: Any, query: dict[str, str]) -> Any:
+        return asking.call("GET", subscriptions.USAGE_ROUTE + "?" + urlencode(query))
+
+    monkeypatch.setattr(subscriptions, "_usage_answer", before)
+    figures: Json = {"period": "range", "subscriptions": [], "people": [], "people_total": {"people": 0}}
+    waits = (429, {"error": "rate_limited"}, {"Retry-After": "1"})
+    answers: list[Any] = [waits, waits, (200, figures)]
+    asked: list[dict[str, str]] = []
+
+    def usage(_body: Any, request: Any) -> Any:
+        asked.append(dict(request.query))
+        return answers.pop(0)
+
+    hub.hooks[("GET", subscriptions.USAGE_ROUTE)] = usage
+    code, found = tool.run(*RANGE)
+    assert (code, found["people_total"]) == (0, {"people": 0}), found
+    assert asked == [{"period": "range", "since": RANGE[-1]}] * 3
+    assert pauses == [1.0, 1.0]
+
+
+def test_a_span_the_hub_does_not_make_in_time_is_reported(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(subsummary, "SLEEP", lambda _seconds: None)
+    monkeypatch.setattr(subsummary, "ORDER_ASKS", 3)
+    state_of(hub).usage_orders = [_order_named("a")] * 4
+    code, found = tool.run(*RANGE)
+    assert (code != 0, found["error"], found["reason"]) == (True, "hub_refused", "usage_waiting")
+    assert found["next"] == NEXT_FOR_REASON[("hub_refused", "usage_waiting")]
+
+
+@pytest.mark.parametrize("knows_subscription", [True, False])
+def test_an_older_hub_is_asked_for_a_span_without_the_order(
+    tool: Tool, hub: HubFake, account: User, knows_subscription: bool
+) -> None:
+    """A hub before SUB-USAGE-ORDER refuses the parameter it does not know; the tool asks as before, also a hub that
+    does not know `subscription` either."""
+    state, wanted = state_of(hub), uuid7()
+    state.usage_knows_order, state.usage_knows_subscription = False, knows_subscription
+    state.usage = {"period": "range", "subscriptions": []}
+    code, found = tool.run(*RANGE, "--subscription", wanted)
+    assert (code, found["subscriptions"]) == (0, []), found
+    asked = {"period": "range", "since": RANGE[-1]}
+    before = [{**asked, "subscription": wanted, "order": "new"}, {**asked, "subscription": wanted}]
+    assert state.usage_queries == (before if knows_subscription else [*before, asked])
 
 
 def test_usage_names_the_people_of_the_workspace(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:

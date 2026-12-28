@@ -73,15 +73,20 @@
     ["subagent_setting_model", "text"],
     ["retry_of", "uuid"],
     ["active_at", "timestamp with time zone"],
-    ["parent_device_id", "uuid"]
+    ["parent_device_id", "uuid"],
+    ["join_vm_id", "text"]
   ],
   "unique": [
     "task_id, agent_path",
     "moved_from) WHERE (moved_from IS NOT NULL"
   ],
   "indexes": [
+    "(vm_id) WHERE ((state = 'suspended'::text) AND (vm_id IS NOT NULL))",
+    "(wg_id, device_id) WHERE ((vm_id IS NULL) AND (device_id IS NOT NULL) AND (state = ANY (ARRAY['requested'::text, 'vm_assigning'::text])))",
+    "(join_vm_id, ended_at) WHERE ((state = 'failed'::text) AND (join_vm_id IS NOT NULL))",
     "(wg_id, created_at DESC, id DESC)",
     "(wg_id, active_at DESC, id DESC) WHERE (ended_at IS NULL)",
+    "(wg_id, COALESCE(vm_id, ''::text), active_at DESC, id DESC) WHERE (ended_at IS NULL)",
     "(wg_id, ended_at) WHERE (ended_at IS NOT NULL)",
     "(release_target) WHERE ((release_requested_at IS NOT NULL) AND (release_closed_at IS NULL))",
     "(id) WHERE (state <> ALL (ARRAY['stopped'::text, 'failed'::text]))",
@@ -171,7 +176,7 @@
       "ADR-1191, #2046, migration 20261224093000_session_task_live: the sessions of a task that have not ended",
       "ADR-1191, #2046, migration 20261224093001_session_release_open_task: the open release marks of a task",
       "ADR-1191, #2046, migration 20261224093004_session_waiting_parent_device: the waiting first children by device",
-      "ADR-2928, migration 20261226183519_session_device_awaited: a device's sessions whose VM is not known yet, by placement"
+      "ADR-2928, ADR-3028, migration 20261226193305_session_vm_indexes: a device's sessions whose VM is not known yet, by placement"
     ],
     "closed": [
       "ADR-631, migration 0103_task_move_marks",

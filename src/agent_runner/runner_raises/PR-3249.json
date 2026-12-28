@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "An older runner measures one subscription of the second program per owner and waits for its next round after a login; this one measures every record by its ID and at once after the login."}

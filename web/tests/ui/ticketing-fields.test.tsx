@@ -26,6 +26,8 @@ import { loadTasks } from '../../src/core/tasks/list';
 import type { Label } from '../../src/core/tasks/labels';
 import { I18nProvider } from '../../src/ui/i18n';
 import { TaskCustomFields } from '../../src/ui/screens/task/TaskCustomFields';
+import { CustomFieldsScreen } from '../../src/ui/screens/task/CustomFieldsScreen';
+import { LabelsScreen } from '../../src/ui/screens/task/LabelsScreen';
 import { TaskLabels } from '../../src/ui/screens/task/TaskLabels';
 import { FieldsDialog } from '../../src/ui/screens/tasks/FieldsDialog';
 import {
@@ -53,6 +55,7 @@ import {
   fieldSet,
   label,
   mount,
+  mountPath,
   OTHER,
   STRANGER,
   TASK,
@@ -290,7 +293,7 @@ describe('the field kit', () => {
     expect(screen.getAllByTestId('in.option')).toHaveLength(2);
     held.unmount();
 
-    // up to 100 options: the searchable picker, 20 at a time; a chosen option stays chosen while searched away
+    // up to 100 options: the searchable picker, ten at a time; a chosen option stays chosen while searched away
     const many: FieldDef = {
       id: '0190f000-0000-7000-8000-000000000501',
       name: 'Many',
@@ -301,12 +304,16 @@ describe('the field kit', () => {
       })),
     };
     const searched = show(<Input def={many} initial={[]} />);
-    expect(screen.getAllByTestId('in.option')).toHaveLength(20);
+    expect(screen.getAllByTestId('in.option')).toHaveLength(10);
     expect(screen.getByTestId('in.picker.search')).toHaveAccessibleName('Search the options');
     fireEvent.change(screen.getByTestId('in.picker.search'), { target: { value: 'option 24' } });
     expect(screen.getAllByTestId('in.option')).toHaveLength(1);
     fireEvent.click(screen.getAllByTestId('in.option')[0]!);
     expect(screen.getByTestId('out')).toHaveTextContent('["0190f000-0000-7000-8000-000000000624"]');
+    // the chosen option stays named while the search hides it
+    fireEvent.change(screen.getByTestId('in.picker.search'), { target: { value: 'no such option' } });
+    expect(screen.queryAllByTestId('in.option')).toHaveLength(0);
+    expect(screen.getByTestId('in.picker.chosen')).toHaveTextContent('Chosen (1): Option 24');
     fireEvent.change(screen.getByTestId('in.picker.search'), { target: { value: '' } });
     expect(screen.getByTestId('out')).toHaveTextContent('["0190f000-0000-7000-8000-000000000624"]');
     searched.unmount();
@@ -619,6 +626,29 @@ describe('fields of this topic', () => {
     fireEvent.click(screen.getByTestId('fields.save'));
     await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
     expect(t.client.of('POST /v1/events')).toHaveLength(2);
+  });
+
+  it('shows ten of more fields and options, a new one first, and keeps an entry while it is renamed', async () => {
+    const { t } = await ticketWorld();
+    const many = Array.from({ length: 11 }, (_, n) => String(n + 1).padStart(12, '0'));
+    const options = many.map((n) => ({ id: `0190f000-0000-7000-8001-${n}`, label: `Option ${Number(n)}` }));
+    defs(t, 20, TOPIC, [
+      { id: '0190f000-0000-7000-8002-000000000099', name: 'Choice', type: 'single', options },
+      ...many.map((n): FieldDef => ({ id: `0190f000-0000-7000-8002-${n}`, name: `Field ${Number(n)}`, type: 'text' })),
+    ]);
+    mount(t, <FieldsDialog org={t.org} topic={TOPIC} topicName="Billing" onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.queryByTestId('fields.loading')).toBeNull());
+    expect(screen.getAllByTestId('fields.field')).toHaveLength(10);
+    expect(screen.getAllByTestId('fields.option')).toHaveLength(10);
+    fireEvent.change(screen.getByTestId('fields.option.new'), { target: { value: 'Newest' } });
+    fireEvent.click(screen.getByTestId('fields.option.add'));
+    expect(screen.getAllByTestId('fields.option.label')[0]).toHaveValue('Newest');
+    fireEvent.change(screen.getByTestId('fields.new.name'), { target: { value: 'Added' } });
+    fireEvent.click(screen.getByTestId('fields.new.add'));
+    expect(screen.getAllByTestId('fields.field.name')[0]).toHaveValue('Added');
+    fireEvent.change(screen.getByTestId('fields.picker.search'), { target: { value: 'field 11' } });
+    fireEvent.change(screen.getByTestId('fields.field.name'), { target: { value: 'Renamed' } });
+    expect(screen.getByTestId('fields.field.name')).toHaveValue('Renamed');
   });
 
   it('says when a topic has no fields and closes', async () => {
@@ -949,6 +979,78 @@ describe('the custom fields and labels of a task', () => {
     expect(screen.queryByTestId('task.labels.empty')).toBeNull();
   });
 
+  it('shows ten lines in all, those of the topic first, and leads to the list page', async () => {
+    const values = Object.fromEntries(
+      Array.from({ length: 5 }, (_, n) => [`0190f000-0000-7000-8003-00000000000${n}`, `Value ${n}`]),
+    );
+    const { t, row } = await world(values);
+    await panel(t, row);
+    // six fields of the topic (its archived ones hold no value) and four of the five others
+    expect(screen.getAllByTestId('task.custom.field')).toHaveLength(6);
+    expect(screen.getAllByTestId('task.custom.other')).toHaveLength(4);
+    const all = screen.getByRole('link', { name: 'Show all custom fields' });
+    expect(all).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/fields`);
+  });
+
+  it('lists every line on the list page, searched by name and value and edited by a writer', async () => {
+    const values = Object.fromEntries(
+      Array.from({ length: 5 }, (_, n) => [`0190f000-0000-7000-8003-00000000000${n}`, `Value ${n}`]),
+    );
+    const { t, row } = await world({ ...values, [POINTS.id]: 7 });
+    act(() => putTasks(t.store, [row]));
+    mountPath(t, '/o/:org/t/:task/fields', <CustomFieldsScreen />, `/o/${t.org}/t/${TASK}/fields`);
+    await waitFor(() => expect(screen.getByTestId('task.fields.page.rows')).toHaveAttribute('data-total', '11'));
+    expect(within(line(POINTS.id)).getByTestId('task.custom.edit')).toBeEnabled();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'value 3' } });
+    await waitFor(() => expect(screen.getByTestId('task.custom.other')).toHaveTextContent('Value 3'));
+    expect(screen.queryByTestId('task.custom.field')).toBeNull();
+  });
+
+  it('shows ten labels of a task and lists every one on the list page', async () => {
+    const ids = Array.from({ length: 12 }, (_, n) => `0190f000-0000-7000-8004-0000000000${String(n).padStart(2, '0')}`);
+    const { t, row } = await world({}, ids);
+    ids.forEach((id, n) => label(t, 40 + n, id, { name: `Area ${n}` }));
+    const shown = await panel(t, row);
+    expect(screen.getAllByTestId('task.labels.chips.chip').map((node) => node.textContent)).toEqual(
+      Array.from({ length: 10 }, (_, n) => `Area ${n}`),
+    );
+    // the labels are sealed: the link names no number
+    const all = screen.getByTestId('task.labels.overview.show-all');
+    expect(all).toHaveTextContent(/^Show all$/);
+    expect(all).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/labels`);
+    shown.view.unmount();
+    mountPath(t, '/o/:org/t/:task/labels', <LabelsScreen />, `/o/${t.org}/t/${TASK}/labels`);
+    await waitFor(() => expect(screen.getByTestId('task.labels.page.rows')).toHaveAttribute('data-total', '12'));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'area 11' } });
+    const names = () => screen.getAllByTestId('task.label').map((node) => node.textContent);
+    await waitFor(() => expect(names()).toEqual(['Area 11']));
+  });
+
+  it('says on the list page of the labels why there are none', async () => {
+    const { t, row } = await world({}, []);
+    act(() => putTasks(t.store, [row]));
+    const path = `/o/${t.org}/t/${TASK}/labels`;
+    const first = mountPath(t, '/o/:org/t/:task/labels', <LabelsScreen />, path);
+    await waitFor(() => expect(screen.getByTestId('task.labels.page.empty')).toHaveTextContent('No labels yet.'));
+    first.view.unmount();
+    let fail = true;
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { events: [], next_before: null };
+    });
+    mountPath(t, '/o/:org/t/:task/labels', <LabelsScreen />, path);
+    const failed = await screen.findByTestId('task.labels.page.failed');
+    fail = false;
+    fireEvent.click(within(failed).getByRole('button'));
+    await waitFor(() => expect(screen.getByTestId('task.labels.page.empty')).toHaveTextContent('No labels yet.'));
+    act(() =>
+      putEvents(t.store, t.wg, [
+        { ...entry(t, t.wg, 60, { kind: 'task.fields', task: TASK }, null), status: 'locked', code: 'key_missing' },
+      ]),
+    );
+    await waitFor(() => expect(screen.getByTestId('task.labels.page.empty')).toHaveTextContent('are locked'));
+  });
+
   it('shows "not unique" from the tasks of the topic the browser holds, and says when a check finds none', async () => {
     const { t, row } = await world({ '41dd274d-5b62-7d04-877d-e1fe953f54b9': 'C-1' });
     fieldSet(t, 31, OTHER, { '41dd274d-5b62-7d04-877d-e1fe953f54b9': 'c-1' });
@@ -1271,6 +1373,40 @@ describe('the custom fields and labels of a task', () => {
     expect(screen.queryByTestId('task.labels.dialog')).toBeNull();
     fireEvent.click(screen.getByTestId('labels.close'));
     expect(screen.queryByTestId('labels.dialog')).toBeNull();
+  });
+
+  it('says how many labels a task with more than ten has, and finds the others by a search to remove them', async () => {
+    const id = (index: number) => `0190f000-0000-7000-8000-0000000004${String(index).padStart(2, '0')}`;
+    const unknown = id(12);
+    const archived = '10dacdcc-fe87-77dc-8064-d57442e6fa7a';
+    const { t, row } = await world({}, [...Array.from({ length: 11 }, (_, index) => id(index)), archived, unknown]);
+    for (let index = 0; index < 11; index += 1) label(t, 40 + index, id(index), { name: `Team ${index}` });
+    t.client.on('POST /v1/events', accept(t.wg));
+    await panel(t, row);
+    fireEvent.click(screen.getByTestId('task.labels.edit'));
+    const current = () => screen.queryAllByTestId('task.labels.current').map((node) => node.dataset.label);
+    const search = (value: string) =>
+      fireEvent.change(screen.getByTestId('task.labels.picker.current.search'), { target: { value } });
+    const remove = () => fireEvent.click(screen.getByTestId('task.labels.remove'));
+    expect(current()).toHaveLength(10);
+    expect(screen.getByTestId('task.labels.picker.current.more')).toHaveTextContent('Showing 10 of 13');
+    search('team 10');
+    expect(current()).toEqual([id(10)]);
+    remove();
+    // the words the rows show, also for an archived label and for one the organization's list does not name
+    search('(archived)');
+    expect(current()).toEqual([archived]);
+    search('label');
+    expect(current()).toEqual([unknown]);
+    remove();
+    search('');
+    expect(screen.getByTestId('task.labels.picker.current.more')).toHaveTextContent('Showing 10 of 11');
+    fireEvent.click(screen.getByTestId('task.labels.save'));
+    await waitFor(() => expect(screen.queryByTestId('task.labels.dialog')).toBeNull());
+    expect(await lastWritten(t)).toEqual({
+      values: {},
+      labels: [...Array.from({ length: 10 }, (_, index) => id(index)), archived],
+    });
   });
 
   it('treats a set outside the contract (a text of several lines, 21 labels) as locked: shown, never written over', async () => {

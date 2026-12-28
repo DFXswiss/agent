@@ -68,3 +68,68 @@ def test_capacity_with_an_identity_prints_its_breakdown(tool: Tool, hub: HubFake
     assert len(seen) == 1
     hub.hooks[("GET", BREAKDOWN)] = lambda body, request: (200, {"by_hour": {}, "total": {}})
     assert tool.run("github", "capacity", "--identity", "app:9")[1]["reason"] == "response_invalid"
+
+
+QUOTA = "/v1/platform/github-quota"
+
+
+def test_quota_prints_what_is_left_over_the_period(tool: Tool, hub: HubFake, account: User) -> None:
+    """The figures of the chart "GitHub quota" (the owner's order of 2026-12-27), for a local agent as well."""
+    seen: list[dict[str, str]] = []
+
+    def answered(body: Any, request: Any) -> tuple[int, dict[str, Any]]:
+        seen.append(dict(request.query))
+        return 200, {"range": request.query.get("range", "24h"), "times": [60], "lines": [{"values": [0]}], "held": 3}
+
+    hub.hooks[("GET", QUOTA)] = answered
+    code, shown = tool.run("github", "quota")
+    assert code == 0, shown
+    assert (shown["range"], shown["lines"], shown["held"]) == ("24h", [{"values": [0]}], 3)
+    assert tool.run("github", "quota", "--range", "90d")[1]["range"] == "90d"
+    assert seen == [{}, {"range": "90d"}]
+    # a period the hub would refuse never reaches it
+    assert tool.run("github", "quota", "--range", "2h")[1]["error"] == "invalid_argument"
+    assert len(seen) == 2
+    hub.hooks[("GET", QUOTA)] = lambda body, request: (200, {"times": [], "lines": {}})
+    assert tool.run("github", "quota")[1]["reason"] == "response_invalid"
+    hub.hooks[("GET", QUOTA)] = lambda body, request: (403, {"error": "forbidden"})
+    assert tool.run("github", "quota")[1]["hub_error"] == "forbidden"
+
+
+def test_quota_puts_the_pages_of_the_hub_together(tool: Tool, hub: HubFake, account: User) -> None:
+    """Every page is of the window of the first, the lines are in the hub's order and its figures stay its own."""
+
+    def page(identity: str, after: str | None, **other: Any) -> dict[str, Any]:
+        line = {
+            "identity": identity,
+            "kind": identity.partition(":")[0],
+            "app": None,
+            "account": None,
+            "values": [1, 2],
+        }
+        whole = {"to": "2026-12-27T11:00:00.000Z", "times": [60, 120], "held": 7, "scarcest": "key:b"}
+        return {**whole, "lines": [line], "next_after": after, **other}
+
+    pages = {None: page("account:7", "account:7"), "account:7": page("installation:31", "installation:31")}
+    pages["installation:31"] = page("key:b", None)
+    seen: list[dict[str, str]] = []
+
+    def answer(body: Any, request: Any) -> tuple[int, dict[str, Any]]:
+        seen.append(dict(request.query))
+        return 200, pages[request.query.get("after")]
+
+    hub.hooks[("GET", QUOTA)] = answer
+    code, shown = tool.run("github", "quota", "--range", "1h")
+    assert code == 0, shown
+    assert [found["identity"] for found in shown["lines"]] == ["installation:31", "account:7", "key:b"]
+    assert (shown["held"], shown["scarcest"], "next_after" in shown) == (7, "key:b", False)
+    assert [query.get("to") for query in seen] == [None, shown["to"], shown["to"]]
+    # a page of another window, and one that names itself and so never ends
+    for wrong in (page("key:b", None, times=[120, 180]), page("key:b", "account:7")):
+        pages["account:7"] = wrong
+        assert tool.run("github", "quota")[1]["reason"] == "response_invalid"
+    # and one that leads back to a page before the last
+    pages |= {"account:7": page("key:a", "key:a"), "key:a": page("key:b", "account:7")}
+    seen.clear()
+    assert tool.run("github", "quota")[1]["reason"] == "response_invalid"
+    assert [query.get("after") for query in seen] == [None, "account:7", "key:a"]

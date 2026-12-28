@@ -230,6 +230,15 @@ def test_a_protection_rule_the_hub_does_not_know_opens_the_last_attempt() -> Non
     assert found["found"] == {"code": "attempt_failed", "values": {"reason": "rule_required_signatures"}}
 
 
+@pytest.mark.parametrize(("reason", "state"), [("task_closed", tree.OPEN), ("link_conditions", tree.MET)])
+def test_a_refused_handoff_opens_its_last_attempt_only_when_auto_merge_takes_the_pull_request_no_more(
+    reason: str, state: str
+) -> None:
+    """A link with conditions of its own stays with auto-merge, whose own entries say what is missing."""
+    refused = tree.Attempt(HEAD, "coordinator", "refused", reason, NOW)
+    assert path_of(answer(source(attempt=refused)), "last_attempt")[-1]["state"] == state
+
+
 def test_a_release_that_waits_for_its_github_approval_shows_the_wait_and_not_every_point_met() -> None:
     waits = tree.Attempt(HEAD, "release", "queued", REVIEW_PENDING, NOW)
     found = answer(source(tree.MAIN, attempt=waits))
@@ -278,6 +287,8 @@ def test_the_tree_knows_every_job_and_every_wait_of_the_coordinator() -> None:
         (tree.Driver("ask"), tree.OPEN, "driver_job_ask"),
         (tree.Driver("ask", "person_asked"), tree.OPEN, "driver_waits_person_asked"),
         (tree.Driver(None, "person_wait"), tree.OPEN, "driver_waits_person_wait"),
+        (tree.Driver(None, "person_merge"), tree.OPEN, "driver_waits_person_merge"),
+        (tree.Driver(None, "earlier_open"), tree.RUNNING, "driver_waits_earlier_open"),
         (tree.Driver(None, "a_reason_of_a_newer_hub"), tree.RUNNING, "driver_waits"),
         (tree.Driver(), tree.NOT_NEEDED, "driver_idle"),
         (tree.Driver(None, "merge_unknown", "merge_unknown"), tree.OPEN, "driver_late_merge_unknown"),
@@ -521,6 +532,27 @@ def test_a_check_that_never_started_is_open_and_says_why(
     assert checks["lint"]["state"] == tree.MET, "it started after the facts were built"
     overall = path_of(found, "all_checks")[-1]
     assert (overall["state"], overall["found"]["code"]) == (tree.OPEN, "checks_not_started"), "nothing runs"
+
+
+def test_a_test_run_the_change_ignores_and_may_not_is_an_open_check_with_its_reason() -> None:
+    """ADR-3374: no check on GitHub is behind it, so the entry is all that says why the head is held."""
+    rows = (("hub/pulls", "ignore_task_closed"), ("hub/tasks", "ignore_unnamed"), ("hub/new", "a later reason"))
+    found = answer(
+        source(
+            rules=rules_of(tree.FEATURE, checks=("fail", "failure")),
+            checks=(check("lint"),),
+            details=tree.Details(ignores=rows),
+        )
+    )
+    assert_shape(found)
+    checks = named(found)
+    assert {name: (checks[name]["state"], checks[name]["found"]["code"]) for name, _reason in rows} == {
+        "hub/pulls": (tree.OPEN, "ignore_task_closed"),
+        "hub/tasks": (tree.OPEN, "ignore_unnamed"),
+        "hub/new": (tree.OPEN, "check_failed"),
+    }
+    assert checks["hub/pulls"]["link"] == {"kind": "files"}
+    assert checks["lint"]["state"] == tree.MET
 
 
 def test_a_matrix_job_that_never_started_is_named_without_the_placeholder_of_its_value() -> None:

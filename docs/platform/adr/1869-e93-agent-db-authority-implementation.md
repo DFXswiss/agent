@@ -25,6 +25,8 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    Hub migration `20261222132748_e93_pull_decision` adds `hub.core_pull_decision`, one row per pull request by `(repo_id, number)`.
    It holds the head it is for, the head the kept facts named (`assessed_sha`, null when no fresh facts of the head were kept), the verdict in the words of `agent_hub.mergepolicy.contract.VERDICTS` or `ended`, every failing rule in the order of its stage (`blockers`), the policy version the executor pins (`rule_version`, `engine.VERSION`) and the times it read.
    A `merge` must name an assessed head equal to the head and no blocker (a CHECK).
+   Since migration `20261227045200_pull_decision_ready` it also names the head it last found ready (`ready_sha`): set by a decision that leaves nothing open but a person's or the hub's merge, kept while the next decisions of the same head only wait for GitHub's state, and cleared by every other one and at the end.
+   Only the status of a resting task reads it ([ADR-076](076-situation-view-and-attention-categories.md), rule 6a); no merge depends on it.
    The hub does not delete (E-66): the writer holds no DELETE, `hub.keep_row()` keeps every overwritten row, and a pass that changes only the times keeps no version.
 2. **The job `evaluation.decide`** (`agent_hub.evaluation.decide`), every 60 s while the switch is on:
    at most 100 open pull requests of the listed, coordinated core repositories per pass, after the cycle's position on the partial index `core_pull_open_number`, so every open pull request is re-assessed in every cycle, without a selection;

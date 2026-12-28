@@ -43,6 +43,8 @@ from agent_runner.sessions import records
 from agent_runner.store.pool import open_pool
 from tests.platform.hub.automerge.rules import device_original as original
 
+from .run10_kit import NoGit
+
 REPO = "DFXswiss/app"
 HEAD = "a" * 40
 OTHER = "b" * 40
@@ -83,7 +85,7 @@ class Answer:
         self.headers: dict[str, str] = {}
 
 
-class FakeClient:
+class FakeClient(NoGit):
     """GitHub as the reader sees it: `routes` maps `(method, path)` (and `("ITEMS", path)` for lists) to an answer or
     an exception; every call is recorded in `calls`."""
 
@@ -95,6 +97,7 @@ class FakeClient:
         self.permits: list[frozenset[str]] = []  # the Ready permit each GraphQL call went out under (ADR-1298)
         self.bot_id: int | None = None
         self.company_app: str | None = None
+        self.cache_key, self.cache = "automerge", quota.ResponseCache()  # what the device keeps of missing files
 
     def _found(self, key: tuple[str, str]) -> Any:
         found = self.routes.get(key)
@@ -1453,6 +1456,10 @@ def test_a_start_that_fails_otherwise_is_told_to_the_task_with_its_code(monkeypa
     other: list[dict[str, Any]] = []
     assert asyncio.run(automerge.dispatch(env, TARGET, ORDER, START, other)) is False
     assert other == [{**expected, "code": "GitHub unreachable"}]
+    unreachable = automerge.tell_text(other[0], REPO, 5)
+    assert unreachable is not None
+    assert "failed (GitHub unreachable)" in unreachable
+    assert "one possible cause, not a known one" in unreachable  # the hub knows only the code
     missing = dispatcher(monkeypatch)
     missing.client.routes[("GET", f"/repos/{REPO}/pulls/5")] = GitHubError("not_found", status=404)
     gone: list[dict[str, Any]] = []
@@ -1487,7 +1494,7 @@ def test_the_device_carries_out_no_ready() -> None:
     found = automerge.tell_text(writer, "o/r", 5)
     assert found is not None
     assert "cannot mark the draft ready" in found
-    assert "person.request and the reason missing_access" in found
+    assert "say so in your answer; ask nobody" in found
 
 
 def _lanes(merger: Merger) -> list[tuple[tuple[str, str | None], str]]:

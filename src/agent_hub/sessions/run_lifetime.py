@@ -24,7 +24,9 @@ TEARDOWN_SECONDS = 60
 TIMEOUT_MAX_SECONDS = LIMIT_SECONDS - FINALIZE_SECONDS - TEARDOWN_SECONDS
 """5280 s: the most a test run, a CI check or a central build may ask for (`timeout_seconds`, addendum of 2026-12-24) -
 the work time of its VM, so no request promises a time the VM does not live; a larger one is refused with a text that
-names the limit, never cut. Held as the same literal by the guest and runner (`agent_guest.run_timeout.MAX_SECONDS`,
+names the limit, never cut. The one exception is `.agent/ci.json`, where a value up to the former maximum of 21600 is
+read as 5280 (`agent_runner.ci.definition.TIMEOUT_FORMER_MAX`, addendum of 2026-12-27).
+Held as the same literal by the guest and runner (`agent_guest.run_timeout.MAX_SECONDS`,
 `agent_runner.ci.definition.TIMEOUT_MAX`), the merge gate's copy (`agent_hub.automerge.rules.gate.TIMEOUT_MAX`), the
 build rule format (`agent_hub.central.buildrule.TIMEOUT_RANGE`) and the contracts; the test of this module keeps them
 equal. It holds whether the switch is on or off: a request never asks for more than a VM may live."""

@@ -139,7 +139,8 @@ export function SessionOverview({
           testId="cost"
         />
         {/* the prototype's "Work VM time": the measured time of this session's work VMs, the task's quiet below it;
-            without a measured work VM of the task the session's runtime */}
+            without a measured work VM of the task the session's runtime. When the hub's list left work VMs out, the
+            session's figure is the least it was, a dash when the list names none of the session */}
         {workvms.vms === 0 ? (
           <Tile
             label={t('session.overview.runtime')}
@@ -151,12 +152,18 @@ export function SessionOverview({
             label={t('session.overview.workvm')}
             value={
               <span className="font-mono" data-testid="session.workvm-runtime">
-                {formatRuntime(workvms.sessionMs)}
+                {!workvms.partial
+                  ? formatRuntime(workvms.sessionMs)
+                  : workvms.rows.length === 0
+                    ? '–'
+                    : t('session.overview.workvm.partial', { runtime: formatRuntime(workvms.sessionMs) })}
               </span>
             }
             quiet={
               <span className="font-mono" data-testid="session.workvm-runtime.task">
                 {t('session.overview.workvm.task', { task: formatRuntime(workvms.taskMs) })}
+                {workvms.partial &&
+                  ` · ${t('session.overview.workvm.listed', { count: formatNumber(workvms.listed, locale) })}`}
               </span>
             }
             testId="workvm"

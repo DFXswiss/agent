@@ -1,5 +1,6 @@
 """U-HUB-analysis (kept figures per session, V54, migrations `20261226123000_session_figures` and
-`20261226190500_session_figure_identity`, `20261227042814_session_figure_waiting`): the figures of
+`20261226190500_session_figure_identity`, `20261227042814_session_figure_waiting`,
+`20261227073010_session_figure_locked`): the figures of
 `GET /v1/device/workgroups/{wg}/usage` come from `hub.session_figure` and `hub.session_figure_delta` and never drift
 from the sessions, usage counters, charges and operations: after every kind of write, before and after the fold of the
 job `analysis.session_figures`."""
@@ -233,6 +234,74 @@ def test_the_job_gives_way_to_a_session_that_goes_and_comes_back_at_once(
         assert _own(reads, session) == (6, *before[1:])
         _assert_equal(reads)
         assert _fold(reads) == folded
+
+
+@pytest.mark.parametrize("last", ["delete", "id"])
+def test_the_job_never_waits_for_a_session_another_writer_moves(
+    reads: Reads, owner: psycopg.Connection[Any], *, last: str
+) -> None:
+    """A transaction holds the row of a session it moved and then needs the lock of the fold, to delete the session or
+    to give it another ID: the fold leaves that session's changes and takes the others, so none of the two waits for
+    the other."""
+    held, start = _full(reads), reads.ago(hours=3)
+    free = reads.session(reads.task(start), start, state="stopped", ended=reads.ago(hours=2))
+    reads.usage(free, 5, 8000, 300)
+    _fold(reads)
+    for session in (held, free):
+        reads.execute("UPDATE hub.usage_counter SET requests = requests + 1 WHERE session_id = %s", session)
+    expected = _own(reads, free)
+    waited = "SELECT session_id::text FROM hub.session_figure_delta"
+    with owner.transaction():
+        owner.execute("SET LOCAL lock_timeout = '5s'")
+        owner.execute("UPDATE hub.session SET created_at = created_at - interval '1 hour' WHERE id = %s", (held,))
+        with reads.hub.pool.connection() as connection, connection.transaction():
+            connection.execute("SET LOCAL lock_timeout = '1s'")
+            assert figures.fold(connection) == 1
+        assert {row[0] for row in _rows(reads, waited)} == {held}
+        assert _own(reads, free) == expected
+        if last == "delete":
+            owner.execute("DELETE FROM hub.session WHERE id = %s", (held,))
+        else:
+            owner.execute("UPDATE hub.session SET id = %s WHERE id = %s", (new_id(), held))
+    _assert_equal(reads)
+    _fold(reads)
+    _assert_equal(reads)
+
+
+def test_a_step_full_of_the_changes_of_a_held_session_takes_those_of_the_others(
+    reads: Reads, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The oldest changes are those of a held session, more than a step takes: the step takes the ones behind them."""
+    held, start = _full(reads), reads.ago(hours=3)
+    free = [reads.session(reads.task(start), start, state="stopped", ended=reads.ago(hours=2)) for _ in range(2)]
+    for session in free:
+        reads.usage(session, 5, 8000, 300)
+    _fold(reads)
+    for session in (held, held, held, *free, free[0]):
+        reads.execute("UPDATE hub.usage_counter SET requests = requests + 1 WHERE session_id = %s", session)
+    waiting = "SELECT session_id::text FROM hub.session_figure_delta ORDER BY id"
+    assert [row[0] for row in _rows(reads, waiting)] == [held, held, held, *free, free[0]]
+    monkeypatch.setattr(figures, "FOLD_ROWS", 2)
+    with owner.transaction():
+        owner.execute("UPDATE hub.session SET created_at = created_at - interval '1 hour' WHERE id = %s", (held,))
+        with reads.hub.pool.connection() as connection:
+            assert [figures.fold(connection) for _ in range(3)] == [2, 1, 0]
+        assert [row[0] for row in _rows(reads, waiting)] == [held, held, held]
+        _assert_equal(reads)
+    assert _fold(reads) == 4  # the counter's three changes and the runtime's
+    _assert_equal(reads)
+
+
+def test_the_changes_of_a_held_session_go_with_the_next_pass(reads: Reads, owner: psycopg.Connection[Any]) -> None:
+    session = _full(reads)
+    _fold(reads)
+    reads.execute("UPDATE hub.usage_counter SET requests = requests + 1 WHERE session_id = %s", session)
+    with owner.transaction():
+        owner.execute("UPDATE hub.session SET created_at = created_at - interval '1 hour' WHERE id = %s", (session,))
+        assert figures.run_fold(reads.hub.app.state.hub) == 0
+    _assert_equal(reads)
+    assert _fold(reads) == 2  # the counter's change and the runtime's
+    _assert_equal(reads)
 
 
 @pytest.mark.parametrize("folded", [False, True], ids=["changes waiting", "folded"])

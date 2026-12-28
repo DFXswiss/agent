@@ -10,12 +10,16 @@ like the attempt of a main session:
 - `planned` decides whether there is one: the refused child never worked (`first_working_at` NULL: a child refused on
   a resume after it worked keeps its end, its context lives on its VM), the task is open, its parent has not begun to
   end, and the parent's device announced `subagent.retry` (`agent_hub.device.features`): such a runner follows the
-  chain of attempts (`agent_runner.subagents.retries`); for an older runner nothing changes; and another active device
-  assigned to the workgroup announced it too (`other_device`): with none an attempt could never run, so the child ends
-  `failed` with its reason and its parent's device learns that no attempt follows (`refused`);
+  chain of attempts (`agent_runner.subagents.retries`); for an older runner nothing changes; and a device could ever
+  take the attempt (`other_device`): another active device assigned to the workgroup that announced it too, or the
+  parent's device once it announced `subagent.beside`. With none an attempt could never run, so the child ends `failed`
+  with its reason and its parent's device learns that no attempt follows (`refused`);
+- the same holds for a child whose start the hub ended because it did not come up (`stalled`,
+  `agent_hub.failover.watchdog`, ADR-2928): `planned` takes the reason, which the attempt's first transition names;
 - the attempt is a new child session of the same parent, operation, depth, owner, profile, identity and models, whose
   `retry_of` names the **first** child of the chain - the session ID the parent holds - and whose first transition
-  `requested` carries the reason `capacity_exhausted` (audit `session.requested` by the hub with that reason);
+  `requested` carries the reason of the end before it, `capacity_exhausted` or `stalled` (audit `session.requested`
+  by the hub with that reason);
 - a review child of the second program (ADR-1882, `agent_hub.agents.review_child`) keeps what makes it one: its
   attempt takes over its own combination (`hub.session_combination`) in the same transaction, so its access, device
   state and relay read it as they read the refused child (its operations are bounded by its `review` profile alone,
@@ -38,17 +42,17 @@ like the attempt of a main session:
   model and program, and for the subagent setting as `agent_hub.operations.placement.device_for` judges a child): the
   first eligible device, the least strained first (`agent_hub.scheduler.core.room_key`, ADR-1284), with room for a
   child (`agent_hub.operations.placement.room`) that announced `subagent.retry` (`following`: an older runner refuses
-  the attempt's fields) other than the parent's device.
+  the attempt's fields).
   The order is the one of a child's first placement (`agent_hub.operations.placement.order`, rule E-92), so a child
   and its attempt are ordered alike whether the parent shares a device with them or not.
   The refusing device is no candidate until its next heartbeat (`Candidate.refused`, `agent_hub.scheduler.load`), as
-  for a main session's attempt. The parent's device is left out because its runner never starts a child it did not
-  request itself (`subagent_not_requested`): that is a limit of the runner's protocol, not a rule of the order, and it
-  stays open as the rest of gap V5 of ADR-1774 until a runner feature lets the parent's device take a hub-placed
-  attempt; the attempt runs as a child on another device (ADR-631 section 7: the
-  request is its first instruction, `hub.child_prompt`, moved from the refused child, which never accepted it). With
+  for a main session's attempt. The parent's device is a candidate like every other one (ADR-2928, gap V5 (a) of
+  ADR-1774) as soon as its runner announced `subagent.beside`, with which it starts a child the hub placed there
+  (`taking`); an older one refuses such a child (`subagent_not_requested`) and is left out. The
+  request is the attempt's first instruction (ADR-631 section 7, `hub.child_prompt`, moved from the child before it,
+  which never worked). With
   no such device the attempt waits without a device; `agent_hub.scheduler.reschedule` places it later by the same
-  filter (`fitting`), never on its parent's device. The parent's device completed the `subagent.request` when the
+  filter (`fitting`). The parent's device completed the `subagent.request` when the
   refused child's start ran there, so the moved request is listed to the attempt's device whatever the operation's
   state (`agent_hub.operations.remote.MOVED_REQUEST_SQL`);
 - **limit**: the attempts of one chain count like the refusals in a row of a main session
@@ -64,8 +68,9 @@ eligible device had room, and no full or ineligible device is named instead) is 
 child), not `subagent.retry`. It is placed only while its `subagent.request` lives (`accepted` or `executing`): the
 parent's device waits for it in that operation (`agent_runner.subagents.remote.Remote.start`); once the operation ended
 nothing starts it, and the sweep ends it `stopped` (`orphaned`); one that waited longer than `OVERDUE` it ends
-`stopped` with `REASON`, before the parent's runner drops the request's parameters. It too never goes to its parent's
-device (above).
+`stopped` with `REASON`, before the parent's runner drops the request's parameters. It too goes to its parent's
+device only when that one announced `subagent.beside` (above).
+
 Such a child is created only while the hub switch `child_anywhere` is on (`src/agent_hub/features.json`), and only then
 does the sweep read every waiting child through `waiting` and `waiting_candidates`; while it is off, the sweep takes a
 waiting attempt through `candidates` and `parent_device` with the lookups of before the switch (`fitting` reads the
@@ -75,12 +80,18 @@ batch of them per pass from where its last pass stopped, oldest first (`leftover
 also sends while the switch is on for the children older than `OVERDUE`,
 `agent_hub.scheduler.reschedule.end_leftovers`), and ends each `stopped`, as `orphaned` once its request ended, else
 with the reason `REASON` (`capacity_exhausted` of the closed list of session failure reasons: no device with room
-took it, the same code as for an overdue child). Whether a request lives is read only after the global audit lock,
-which every writer of an operation's state takes first (`agent_hub.scheduler.reschedule`), so no state change falls
-between that read and the decision; the sweep only tries that lock and leaves a child for a later pass while another
-transaction holds it. It only tries a leftover's task and session rows as well
+took it, the same code as for an overdue child). Whether a request lives is read only while the
+request's row is held, or under the global audit lock (`agent_hub.scheduler.reschedule`, "Locks"), so no state change
+falls between that read and the decision; the sweep waits for neither and leaves a child for a later pass while another
+transaction holds what it needs. It only tries a leftover's task and session rows as well
 (`agent_hub.sessions.taskstate.try_lock_task`, `agent_hub.sessions.transitions.try_lock_session`) and passes over one
 whose row another transaction holds.
+
+**Why a child waits** is kept in its own `state_reason` while it is `requested` without a device (ADR-2928): the
+scheduler's typed reason of the last judgment (`waits_for`), set at its creation (`start`,
+`agent_hub.operations.children.create_child`) and by every pass that judged it, and none while no pass has judged it
+(`agent_hub.scheduler.reschedule`). Its parent's device names it (`agent_hub.operations.remote.listing`), so a child
+whose turn was only put off is never shown as one no device had room for.
 """
 
 from __future__ import annotations
@@ -99,6 +110,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import (
     CAPACITY_MOVE,
     MODEL_ACCESS_ORDER,
+    SUBAGENT_BESIDE,
     SUBAGENT_RETRY,
     announced,
     other_announced,
@@ -107,12 +119,12 @@ from agent_hub.device.features import (
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES
 from agent_hub.models import access
 from agent_hub.operations import placement
-from agent_hub.scheduler import load, settings
+from agent_hub.scheduler import load, sessionvms, settings
 from agent_hub.scheduler.core import Candidate
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import START_HINT
-from agent_hub.sessions.taskstate import HUB, TaskRow, audit, refresh_task
+from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task, refresh_task
 from agent_hub.usage import binding
 
 Connection = psycopg.Connection[Any]
@@ -135,15 +147,17 @@ class Reviewer:
     model: str
     org: UUID
     owner: UUID
+    task: UUID
+    """Its task, whose consent is one of the crossing rules of its access (`review_child._access`)."""
 
 
-def _reviewer(own: tuple[Any, Any, Any], org: Any, owner: Any) -> Reviewer | None:
-    """The `Reviewer` of a child of the organization `org` and the owner `owner` with its own combination `own`
-    (`agent_program`, `access_kind`, `model_id` of `hub.session_combination`); None for a child without one."""
+def _reviewer(own: tuple[Any, Any, Any], org: Any, owner: Any, task: Any) -> Reviewer | None:
+    """The `Reviewer` of a child of `task` of the organization `org` and the owner `owner` with its own combination
+    `own` (`agent_program`, `access_kind`, `model_id` of `hub.session_combination`); None for a child without one."""
     program, kind, model = own
     if program is None:
         return None
-    return Reviewer(str(program), str(kind), str(model), UUID(str(org)), UUID(str(owner)))
+    return Reviewer(str(program), str(kind), str(model), UUID(str(org)), UUID(str(owner)), UUID(str(task)))
 
 
 def usable(connection: Connection, reviewer: Reviewer | None, now: datetime) -> tuple[Combination | None, str | None]:
@@ -155,6 +169,7 @@ def usable(connection: Connection, reviewer: Reviewer | None, now: datetime) -> 
     return review_child.usable(
         connection,
         reviewer.program,
+        task=reviewer.task,
         owner=reviewer.owner,
         org=reviewer.org,
         model=reviewer.model,
@@ -203,11 +218,16 @@ class Plan:
     another one while one has room (ADR-2928)."""
     unusable: str | None = None
     """Why no combination is usable now (`quota`, `credential`): the attempt falls back with this reason (`start`)."""
+    reason: str = REASON
+    """Why the child before it ended, the reason of the attempt's first transition: the refusal, or `stalled`."""
 
 
-def planned(connection: Connection, task: TaskRow, session_id: UUID, now: datetime) -> Plan | None:
-    """The next attempt after the device refused the child `session_id` of the locked task, None when the refusal ends
-    it (module docstring). Runs before the refusal is stored."""
+def planned(
+    connection: Connection, task: TaskRow, session_id: UUID, now: datetime, *, reason: str = REASON
+) -> Plan | None:
+    """The next attempt after the start of the child `session_id` of the locked task ended with `reason` - its device
+    refused it, or the hub ended a start that did not come up -, None when that ends the child (module docstring). Runs
+    before the end is stored."""
     if task.state == "closed":
         return None
     # a main session has no parent: no row (the parent of a child requested it, so it runs on a device)
@@ -233,7 +253,7 @@ def planned(connection: Connection, task: TaskRow, session_id: UUID, now: dateti
             "SELECT count(*) FROM hub.session WHERE id = %s OR retry_of = %s", (first, first)
         ).fetchone(),
     )[0]
-    reviewer = _reviewer((program, kind, model), task.org_id, owner)
+    reviewer = _reviewer((program, kind, model), task.org_id, owner, task.id)
     found, unusable = usable(connection, reviewer, now)
     return Plan(
         refused=session_id,
@@ -247,15 +267,19 @@ def planned(connection: Connection, task: TaskRow, session_id: UUID, now: dateti
         access=found,
         unusable=unusable,
         avoid=device,
+        reason=reason,
     )
 
 
 def other_device(connection: Connection, wg_id: UUID, parent_device: UUID) -> bool:
     """Whether an attempt could ever be placed (module docstring): another active device assigned to the workgroup
-    that announced `subagent.retry` (`agent_hub.device.features.other_announced`) - online or not, with room or not:
-    the sweep places the attempt once it can. With none the attempt would wait for good while its parent is told a
-    retry follows, so no attempt is made."""
-    return other_announced(connection, wg_id, parent_device, SUBAGENT_RETRY)
+    that announced `subagent.retry` (`agent_hub.device.features.other_announced`), or the parent's own device when it
+    starts a child the hub placed there (`subagent.beside`) - online or not, with room or not: the sweep places the
+    attempt once it can. With none the attempt would wait for good while its parent is told a retry follows, so no
+    attempt is made."""
+    return other_announced(connection, wg_id, parent_device, SUBAGENT_RETRY) or announced(
+        connection, parent_device, SUBAGENT_BESIDE
+    )
 
 
 def of_task(connection: Connection, task: TaskRow, now: datetime) -> list[Candidate]:
@@ -289,24 +313,95 @@ def device_for(
     avoid: str | None = None,
     read: list[Candidate] | None = None,
 ) -> UUID | None:
-    """The device of a child's attempt (module docstring): the first eligible candidate with room for a child that is
-    not the parent's device - for a child that took the subagent setting (`setting`) only one that announced
+    """The device of a child's attempt (module docstring): the first eligible candidate with room for a child that
+    takes one placed later (`taking`) - for a child that took the subagent setting (`setting`) only one that announced
     `model.access_order`, as `agent_hub.operations.placement.device_for`, and for a child of its own program
     (`runtime`, a review child of ADR-1882) only one that announced that program's runtime and what its access needs
     (`needs`), as the child's own placement; `avoid` (`Plan.avoid`) only when no other one has room. `read`: the
     candidates the caller read already in this transaction for the same `now` (`of_task`); absent: read here. Their
     occupancy and disk reservations are read here in either case, after the placement lock (`load.refreshed`). None:
     none now, the attempt waits."""
-    found = of_task(connection, task, now) if read is None else read
+    found = _decided(
+        connection,
+        task,
+        parent_device,
+        now,
+        setting=setting,
+        runtime=runtime,
+        needs=needs,
+        avoid=avoid,
+        read=of_task(connection, task, now) if read is None else read,
+    )
+    return found if isinstance(found, UUID) else None
+
+
+def _running(
+    connection: Connection, found: list[Candidate], *, runtime: str | None, needs: str | None
+) -> list[Candidate]:
+    """Those of `found` that run the child's own program and what its access needs (`device_for`): a child of its own
+    program goes only to the devices that run it (ADR-1882)."""
+    return load.with_runtime(connection, load.with_runtime(connection, found, runtime), needs)
+
+
+def _decided(
+    connection: Connection,
+    task: TaskRow,
+    parent_device: UUID,
+    now: datetime,
+    *,
+    setting: bool,
+    runtime: str | None,
+    needs: str | None,
+    avoid: str | None,
+    read: list[Candidate],
+) -> UUID | str:
+    """`device_for` among the candidates `read` (`of_task`), or the scheduler's reason why the attempt waits
+    (`waits_for`)."""
     # the one order of a child's candidates (`placement.order`, rule E-92): the least strained first (`room_key`,
     # ADR-1284), the scheduler's order among equals - the smallest occupancy of now once it takes the child, the lowest
-    # load score, the turn of the round (ADR-1452; the caller holds the task row); a child of its own program only on
-    # the devices that run it (ADR-1882)
-    running = load.with_runtime(connection, load.with_runtime(connection, found, runtime), needs)
-    current = load.refreshed(connection, running)
-    usable = fitting(connection, placement.order(current, now), str(parent_device), now, setting=setting)
-    chosen = next((item for item in usable if item.device_id != avoid), usable[0] if usable else None)
-    return None if chosen is None else UUID(chosen.device_id)
+    # load score, the turn of the round (ADR-1452; the caller holds the task row)
+    current = load.refreshed(connection, _running(connection, read, runtime=runtime, needs=needs))
+    own = str(parent_device)
+    usable = fitting(connection, placement.order(current, now), own, now, setting=setting)
+    if not usable:
+        return waits_for(connection, task.wg_id, current, own, now, setting=setting)
+    return UUID(next((item for item in usable if item.device_id != avoid), usable[0]).device_id)
+
+
+def elsewhere(connection: Connection, task: TaskRow, plan: Plan, now: datetime) -> bool:
+    """Whether a device other than the one the child is on (`Plan.avoid`) has room for its attempt now: the filter of
+    `device_for` over candidates read without the placement lock, so it only says whether ending the child's start is
+    worth it (`agent_hub.failover.watchdog`); the attempt is then placed by `device_for`. A held attempt starts nowhere
+    now."""
+    if plan.held:
+        return False
+    needs = None if plan.access is None else plan.access.needs
+    running = _running(connection, of_task(connection, task, now), runtime=plan.runtime, needs=needs)
+    # their occupancy and disk reservations, which `of_task` leaves out, without the placement lock
+    found = placement.order(load.refreshed(connection, running, locked=False), now)
+    usable = fitting(connection, found, str(plan.parent_device), now, setting=plan.setting)
+    return any(item.device_id != plan.avoid for item in usable)
+
+
+def waits_for(
+    connection: Connection,
+    wg_id: UUID,
+    found: list[Candidate],
+    parent_device: str,
+    now: datetime,
+    *,
+    setting: bool,
+    attempt: bool = True,
+) -> str:
+    """Why a child without a device waits, in the scheduler's typed reasons (03-api.md section 4.6.2), for its
+    candidates `found` of which none fits (`fitting`): as its registration names it
+    (`agent_hub.operations.placement.waiting_reason`), and without any candidate the reason of the workgroup
+    (`load.without_device`)."""
+    if not found:
+        return load.without_device(connection, wg_id).reason
+    eligible = placement.order(found, now)
+    able = taking(connection, eligible, parent_device, setting=setting, attempt=attempt)
+    return placement.waiting_reason(found, eligible, able, now)
 
 
 def fitting(
@@ -321,24 +416,35 @@ def fitting(
     """The one filter of the devices of a child placed after its registration, at an attempt's creation (`device_for`)
     and in the sweep (`candidates`), in the candidates' order: for an attempt announced `subagent.retry` (`following`),
     for a first child that waits since its registration (`attempt` False, `agent_hub.operations.placement.Waits`)
-    announced `capacity.move` (it takes a remote child; the field `retry_of` is not sent for it); not the parent's
-    device (protocol: the parent's runner starts only a child it requested itself, ADR-1774 gap V5 (a)); room for a
+    announced `capacity.move` (it takes a remote child; the field `retry_of` is not sent for it); the parent's device
+    like every other one once it announced `subagent.beside` (`taking`); room for a
     child (`agent_hub.operations.placement.with_room`) and - for a child that took the subagent setting (`setting`) -
     announced `model.access_order` (`agent_hub.operations.placement.outdated_for_setting`). Each condition is read for
     all candidates at once (`following`, `placement.with_room`), so its statements do not grow with the number of
     candidates (ADR-1191)."""
-    taking = following(connection, candidates, SUBAGENT_RETRY if attempt else CAPACITY_MOVE)
-    others = [item for item in taking if item.device_id != parent_device]
-    if setting:
-        others = following(connection, others, MODEL_ACCESS_ORDER)
-    return placement.with_room(connection, others, now)
+    able = taking(connection, candidates, parent_device, setting=setting, attempt=attempt)
+    return placement.with_room(connection, able, now)
+
+
+def taking(
+    connection: Connection, candidates: list[Candidate], parent_device: str, *, setting: bool, attempt: bool = True
+) -> list[Candidate]:
+    """The candidates whose runner takes a child placed after its registration (`fitting` without the room), in their
+    order. Protocol only: where the parent runs orders nothing and leaves nothing out (ADR-2928); its runner starts a
+    child it did not request in that moment only since `subagent.beside`, read only while its device is a candidate."""
+    able = following(connection, candidates, SUBAGENT_RETRY if attempt else CAPACITY_MOVE)
+    own = [item for item in able if item.device_id == parent_device]
+    if own and not following(connection, own, SUBAGENT_BESIDE):
+        able = [item for item in able if item.device_id != parent_device]
+    return following(connection, able, MODEL_ACCESS_ORDER) if setting else able
 
 
 def following(connection: Connection, candidates: list[Candidate], feature: str) -> list[Candidate]:
     """The candidates that announced `feature`, in their order, in one statement: `subagent.retry` for an attempt (an
     older runner would refuse the field `retry_of` of the attempt in its device state and the parent's instructions
     that name the first child), `capacity.move` for a first child that waits since its registration (it takes a remote
-    child, ADR-1284 decision 6), `model.access_order` for a child that took the subagent setting (`fitting`)."""
+    child, ADR-1284 decision 6), `subagent.beside` for the parent's own device, `model.access_order` for a child that
+    took the subagent setting (`taking`)."""
     outdated = set(outdated_devices(connection, [item.device_id for item in candidates], feature))
     return [item for item in candidates if item.device_id not in outdated]
 
@@ -388,12 +494,13 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
     # it keeps its own combination and waits as any attempt
     fallback = None if plan.unusable is None else _fallback(connection, plan, plan.unusable)
     needs = None if plan.access is None else plan.access.needs
-    device: UUID | None = None
     # read once for the attempt and its fallback, which chooses again from the same candidates (a held attempt chooses
     # no device)
-    found = [] if plan.held else of_task(connection, task, now)
+    read = [] if plan.held else of_task(connection, task, now)
+    # a held attempt waits for its hold, which only a chain of refusals calls want of capacity
+    found: UUID | str | None = REASON if plan.held and plan.reason == REASON else None
     if fallback is None and not plan.held:
-        device = device_for(
+        found = _decided(
             connection,
             task,
             plan.parent_device,
@@ -402,22 +509,40 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
             runtime=plan.runtime,
             needs=needs,
             avoid=plan.avoid,
-            read=found,
+            read=read,
         )
-    if fallback is None and plan.combined and device is None and not startable(connection, task, plan, needs):
+    waiting_on = not isinstance(found, UUID)
+    if fallback is None and plan.combined and waiting_on and not startable(connection, task, plan, needs):
         fallback = _fallback(connection, plan)
     if fallback is not None and not plan.held:
-        device = device_for(
-            connection, task, plan.parent_device, now, setting=plan.setting, avoid=plan.avoid, read=found
+        found = _decided(
+            connection,
+            task,
+            plan.parent_device,
+            now,
+            setting=plan.setting,
+            runtime=None,
+            needs=None,
+            avoid=plan.avoid,
+            read=read,
         )
+    device = found if isinstance(found, UUID) else None
+    waits = None if isinstance(found, UUID) else found
     hold = now + timedelta(seconds=settings.refusal_hold_seconds()) if plan.held else None
+    joins = None
+    if device is not None:
+        # the running session VM of its workgroup and program the attempt joins there (ADR-3028): the refused child's
+        # program, or its task's for a fallback
+        program = sessionvms.program_of(connection, task.id, plan.refused if fallback is None else None)
+        joins = sessionvms.join(connection, task.wg_id, device, program, now)
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id,"
         " origin_operation_id, depth, state, agent_kind, created_at, triggered_by, github_identity, agent_profile,"
-        " requested_model, requested_by_role, subagent_setting_model, retry_of, not_before, placed_at)"
+        " requested_model, requested_by_role, subagent_setting_model, retry_of, not_before, placed_at, join_vm_id,"
+        " state_reason)"
         " SELECT %s, task_id, org_id, wg_id, owner_id, %s, NULL, parent_session_id, origin_operation_id, depth,"
         " 'requested', agent_kind, %s, triggered_by, github_identity, agent_profile, COALESCE(%s, requested_model),"
-        " requested_by_role, subagent_setting_model, %s, %s, %s FROM hub.session WHERE id = %s",
+        " requested_by_role, subagent_setting_model, %s, %s, %s, %s, %s FROM hub.session WHERE id = %s",
         (
             child,
             device,
@@ -426,6 +551,8 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
             plan.first,
             hold,
             None if device is None else now,
+            joins,
+            waits,
             plan.refused,
         ),
     )
@@ -446,7 +573,7 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
     connection.execute(
         "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at, reported_by)"
         " VALUES (%s, 1, 'requested', %s, %s, %s, NULL)",
-        (child, REASON, now, now),
+        (child, plan.reason, now, now),
     )
     audit(
         connection,
@@ -454,18 +581,20 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
         "session.requested",
         task,
         now,
-        detail={"reason": REASON, "model_access": None, "model_id": None},
+        detail={"reason": plan.reason, "model_access": None, "model_id": None},
         session_id=child,
         device_id=plan.parent_device,
         target=("session", child),
     )
     # the request is the attempt's first instruction (ADR-631 section 7; every child has the `subagent.request` it was
-    # created for); a refused child never accepted it, so its row moves to the attempt (no row is deleted, E-66)
+    # created for); the child before it never worked (`planned`), so nothing of the request was carried out: its row
+    # moves to the attempt open again, also when its device had taken it before the start stalled (no row is deleted,
+    # E-66)
     connection.execute(
         "INSERT INTO hub.child_prompt (operation_id, session_id, routed_at)"
         " SELECT origin_operation_id, id, %s FROM hub.session WHERE id = %s"
-        " ON CONFLICT (operation_id) DO UPDATE SET session_id = EXCLUDED.session_id, routed_at = EXCLUDED.routed_at"
-        " WHERE hub.child_prompt.accepted_at IS NULL AND hub.child_prompt.refusal IS NULL",
+        " ON CONFLICT (operation_id) DO UPDATE SET session_id = EXCLUDED.session_id, routed_at = EXCLUDED.routed_at,"
+        " accepted_at = NULL WHERE hub.child_prompt.refusal IS NULL",
         (now, child),
     )
     if plan.held:
@@ -482,8 +611,9 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
 
 
 def parent_device(connection: Connection, session_id: UUID | str) -> str | None:
-    """The device a waiting child attempt is never placed on (`agent_hub.scheduler.reschedule`): its parent's device
-    (the parent requested it, so it has one); None for a session that is no child attempt. The statement of `develop`,
+    """The device of a waiting child attempt's parent (`agent_hub.scheduler.reschedule`; the parent requested it, so it
+    has one): the candidate that needs `subagent.beside` (`taking`) and the device told of its placement; None for a
+    session that is no child attempt. The statement of `develop`,
     read only while the hub switch `child_anywhere` is off (`candidates`, `place`): on, the sweep reads the parent's
     device of every waiting child with `waiting` and hands it to `place`."""
     row = connection.execute(
@@ -498,31 +628,32 @@ def candidates(
     connection: Connection, session_id: UUID | str, found: list[Candidate], now: datetime
 ) -> list[Candidate] | None:
     """The candidates of a waiting child attempt (`agent_hub.scheduler.reschedule`) while the hub switch
-    `child_anywhere` is off, by the same filter as at its creation (`fitting`: announced `subagent.retry`, never its
-    parent's device, room for a child, the subagent setting; and for a review child of its own program the devices
+    `child_anywhere` is off, by the same filter as at its creation (`fitting`: announced `subagent.retry`, its parent's
+    device with `subagent.beside`, room for a child, the subagent setting; and for a review child of its own program
+    the devices
     that announced that program's runtime and what its access needs, as `device_for`); None for a session that is no
     child attempt. While the switch is on, the sweep reads `waiting` and takes `waiting_candidates` instead."""
     parent = parent_device(connection, session_id)
     if parent is None:
         return None
-    setting, org, owner, program, kind, model = cast(
+    setting, org, owner, program, kind, model, task = cast(
         tuple[Any, ...],
         connection.execute(
             "SELECT s.subagent_setting_model IS NOT NULL, s.org_id, s.owner_id, sc.agent_program, sc.access_kind,"
-            " sc.model_id FROM hub.session s"
+            " sc.model_id, s.task_id FROM hub.session s"
             " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id WHERE s.id = %s",
             (session_id,),
         ).fetchone(),
     )
     running = load.with_runtime(connection, found, None if program is None else RUNTIME_FEATURES.get(program))
-    needs = needed(connection, _reviewer((program, kind, model), org, owner), now)
+    needs = needed(connection, _reviewer((program, kind, model), org, owner, task), now)
     return fitting(connection, load.with_runtime(connection, running, needs), parent, now, setting=bool(setting))
 
 
 WAITING_SQL = (
     "SELECT p.device_id::text, c.retry_of IS NOT NULL, c.subagent_setting_model IS NOT NULL,"
     " o.state IN ('accepted', 'executing'), sc.agent_program, c.created_at, sc.access_kind, sc.model_id, c.org_id,"
-    " c.owner_id FROM hub.session c"
+    " c.owner_id, c.task_id FROM hub.session c"
     " JOIN hub.session p ON p.id = c.parent_session_id JOIN hub.operation o ON o.id = c.origin_operation_id"
     " LEFT JOIN hub.session_combination sc ON sc.session_id = c.id WHERE c.id = %s"
 )
@@ -530,9 +661,9 @@ WAITING_SQL = (
 `subagent.request` still lives, its own program (a review child of ADR-1882) and its creation (`Waiting.overdue`) - one
 statement by primary keys (`waiting`), run for every waiting session while the hub switch `child_anywhere` is on,
 and while it is off only for a first child left from a time it was on (`LEFTOVER_SQL`), which the sweep ends. The
-sweep runs it after the global audit lock, taken without waiting (`agent_hub.scheduler.reschedule`), which the
-writers of an operation's state take before they change it (`agent_hub.outbox.handlers_operation.handle`,
-`agent_hub.operations.jobs`), so the liveness it reads holds until the sweep's commit."""
+sweep runs it while it holds the request's row in share mode (`agent_hub.scheduler.reschedule._request_held`), which the
+writers of an operation's state lock for their change (`agent_hub.outbox.handlers_operation.handle`,
+`agent_hub.operations.jobs`), or under the global audit lock, so the liveness it reads holds until its commit."""
 
 LEFTOVER_SQL = (
     "SELECT s.id, s.task_id, s.created_at FROM hub.session s"
@@ -607,13 +738,13 @@ class Waiting:
 def waiting(connection: Connection, session_id: UUID | str) -> Waiting | None:
     """The waiting child `session_id` (`Waiting`, one statement, `WAITING_SQL`); None for a session that is no child.
     Called while the hub switch `child_anywhere` is on (`agent_hub.scheduler.reschedule`, which hands its
-    `parent_device` to `place`), and while it is off only for a leftover (`leftovers`); the sweep calls it under the
-    global audit lock (`WAITING_SQL`)."""
+    `parent_device` to `place`), and while it is off only for a leftover (`leftovers`); the sweep holds the
+    child's request meanwhile (`WAITING_SQL`)."""
     row = connection.execute(WAITING_SQL, (session_id,)).fetchone()
     if row is None:
         return None
     runtime = None if row[4] is None else RUNTIME_FEATURES.get(row[4])
-    reviewer = _reviewer((row[4], row[6], row[7]), row[8], row[9])
+    reviewer = _reviewer((row[4], row[6], row[7]), row[8], row[9], row[10])
     return Waiting(str(row[0]), bool(row[1]), bool(row[2]), bool(row[3]), runtime, row[5], reviewer)
 
 
@@ -625,9 +756,62 @@ def waiting_candidates(
     (`agent_hub.operations.placement.Waits`) - by the same filter as at its creation (`fitting`), and for a review
     child of its own program only the devices that announced that program's runtime and what its access needs, as
     `device_for` (ADR-1882)."""
-    own = load.with_runtime(connection, found, child.runtime)
-    own = load.with_runtime(connection, own, needed(connection, child.reviewer, now))
+    own = _own(connection, child, found, now)
     return fitting(connection, own, child.parent_device, now, setting=child.setting, attempt=child.attempt)
+
+
+def _own(connection: Connection, child: Waiting, found: list[Candidate], now: datetime) -> list[Candidate]:
+    own = load.with_runtime(connection, found, child.runtime)
+    return load.with_runtime(connection, own, needed(connection, child.reviewer, now))
+
+
+def unplaced(connection: Connection, wg_id: UUID, child: Waiting, found: list[Candidate], now: datetime) -> str:
+    """Why the waiting child stays without a device while no candidate of `found` fits it (`waits_for`)."""
+    own = _own(connection, child, found, now)
+    return waits_for(connection, wg_id, own, child.parent_device, now, setting=child.setting, attempt=child.attempt)
+
+
+KEEP_REASON_SQL = (
+    "UPDATE hub.session SET state_reason = %s WHERE id = %s AND state = 'requested' AND device_id IS NULL"
+    " AND state_reason IS DISTINCT FROM %s"
+)
+"""The waiting reason of one child (`keep_reason`), by the primary key of `hub.session`."""
+UNJUDGED_SQL = (
+    "SELECT org_id FROM hub.session WHERE id = %s AND parent_session_id IS NOT NULL AND state = 'requested'"
+    " AND device_id IS NULL AND state_reason IS NOT NULL FOR NO KEY UPDATE SKIP LOCKED"
+)
+"""The waiting child whose reason a pass that could not judge it takes back (`unjudged`), by the primary key of
+`hub.session`; none while another transaction holds its row."""
+
+
+def keep_reason(
+    connection: Connection,
+    session_id: UUID,
+    reason: str | None,
+    *,
+    org_id: UUID,
+    parent: str | None,
+    effects: Effects,
+) -> bool:
+    """Keep why the waiting child whose row the caller holds waits (module docstring); whether that changed. Only a
+    change is written and told: the browsers with the session's row, the parent's device (`parent`, None where the
+    caller did not read it) with `reconcile`."""
+    changed = connection.execute(KEEP_REASON_SQL, (reason, session_id, reason)).rowcount > 0
+    if changed:
+        effects.org_frame(org_id, "session", rows.session_frame(connection, session_id))
+        if parent is not None:
+            effects.hint(UUID(parent), RECONCILE_HINT, {})
+    return changed
+
+
+def unjudged(connection: Connection, session_id: UUID, effects: Effects) -> bool:
+    """A pass left the waiting child unjudged (another transaction held a lock): the reason of an earlier judgment is
+    no longer known to be true, so it names none until the next judgment. No lock is waited for and the audit lock is
+    not needed; a session that is no waiting child is left as it is."""
+    row = connection.execute(UNJUDGED_SQL, (session_id,)).fetchone()
+    if row is None:
+        return False
+    return keep_reason(connection, session_id, None, org_id=UUID(str(row[0])), parent=None, effects=effects)
 
 
 def place(
@@ -643,13 +827,54 @@ def place(
     """Place a waiting child - an attempt or a first child that waited since its registration - on `device`
     (`agent_hub.scheduler.reschedule`), as `start` places one: the hub decides its model access as for a child, the
     device gets `session.start` and the parent's device `reconcile`. `parent`: the parent's device as `waiting` read it
-    under the global audit lock (the switch `child_anywhere` on); None while it is off, and the parent's device of the
+    (the switch `child_anywhere` on); None while it is off, and the parent's device of the
     attempt is read here as `develop` reads it (`parent_device`)."""
-    connection.execute("UPDATE hub.session SET device_id = %s, placed_at = %s WHERE id = %s", (device, now, session_id))
+    program = sessionvms.program_of(connection, task.id, session_id)
+    joins = sessionvms.join(connection, task.wg_id, device, program, now)  # ADR-3028: the running VM it joins there
+    # why it waited (`state_reason`) ends with the wait
+    connection.execute(
+        "UPDATE hub.session SET device_id = %s, placed_at = %s, join_vm_id = %s, state_reason = NULL WHERE id = %s",
+        (device, now, joins, session_id),
+    )
     access.decide_placed(connection, session_id, now, trigger=access.CHILD, effects=effects)
-    effects.hint(device, START_HINT, {"session_id": str(session_id)})
     found = parent if parent is not None else cast(str, parent_device(connection, session_id))  # an attempt has one
     effects.hint(UUID(found), RECONCILE_HINT, {})
     LOG.info("child_retry.placed session=%s device=%s", session_id, device)
+    _announce(connection, task, session_id, device, now=now, effects=effects)
+
+
+def _announce(
+    connection: Connection, task: TaskRow, session_id: UUID, device: UUID, *, now: datetime, effects: Effects
+) -> None:
+    """What follows once the access of a child placed on another device than its parent's is decided: the hint
+    `session.start` for its device, the `session` frame and the derivation of its task."""
+    effects.hint(device, START_HINT, {"session_id": str(session_id)})
     effects.org_frame(task.org_id, "session", rows.session_frame(connection, session_id))
     refresh_task(connection, task, now, HUB, effects)
+
+
+BEGIN_SQL = (
+    "SELECT s.state, s.device_id, EXISTS (SELECT 1 FROM hub.session_access a WHERE a.session_id = s.id)"
+    " FROM hub.session s WHERE s.id = %s"
+)
+"""The state and device of a child whose start was left for after its registration's answer, and whether the hub has
+decided its access meanwhile (`begin`)."""
+
+
+def begin(connection: Connection, session_id: UUID, now: datetime, effects: Effects) -> None:
+    """What the registration of a `subagent.request` left for right after its answer (ADR-1191 section 4,
+    `agent_hub.operations.children.create_child`) for a first child placed on another device than its parent's: the hub
+    decides its model access and announces it (`_announce`). Called by the notification worker and its job
+    (`agent_hub.models.pending.decide`), whose open row keeps the child out of its device's state until this
+    transaction commits (`agent_hub.device.state.LIVE_SQL`), so no device starts a child without its order. The task
+    row is locked first, after the global audit lock (`lock_task`), as every writer of the task's sessions does, so the
+    state read here holds until the commit. A child that is stopped or ended meanwhile gets no decision: nothing starts
+    it. An order another decision recorded meanwhile (its device connected anew, `access.adopt`) stays."""
+    [(task_id,)] = connection.execute("SELECT task_id FROM hub.session WHERE id = %s", (session_id,)).fetchall()
+    task = cast(TaskRow, lock_task(connection, task_id))
+    [(state, device, decided)] = connection.execute(BEGIN_SQL, (session_id,)).fetchall()
+    if state != "requested" or device is None:
+        return
+    if not decided:
+        access.decide_placed(connection, session_id, now, trigger=access.CHILD, effects=effects)
+    _announce(connection, task, session_id, UUID(str(device)), now=now, effects=effects)

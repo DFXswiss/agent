@@ -1,11 +1,11 @@
 // One list of attention records (06-web.md sections 4.0 and 5.1a: the list of a tile of the start page's overview, the
 // situation filter of the task overview), paged by the hub. The group loads its first page when shown and again after
 // a reconnect (KOR-11). It is the shared windowed list (`WindowedList`, list `attention.list`: at most `WINDOW`
-// entries in the DOM, HOT-05, moved by `STEP`), whose "Load more" reads the hub's next page on request. An empty
+// entries in the DOM, HOT-05, moved by `STEP`), which reads the hub's next page when the reader comes near its end. An empty
 // group shows one short line. The titles of the entries are pulled once the list rests for `TITLES_MS` (during a live
-// burst the streamed `task.meta` events bring them; a pull per new entry would cost a request each). Entries that are
-// no task come first (`lead`: the subscriptions that need their owner in the list of the tile "Needs a decision").
-import { type ReactNode, useEffect, useMemo } from 'react';
+// burst the streamed `task.meta` events bring them; a pull per new entry would cost a request each). It holds tasks only
+// and is the one list of its page: what else waits stands there as links to its own page.
+import { useEffect, useMemo } from 'react';
 import { loadGroup, loadGroupMore } from '../../../core/attention/load';
 import { selectTaskRows, STEP, WINDOW } from '../../../core/attention/view';
 import { type OrgState, WG } from '../../../core/log/state';
@@ -46,10 +46,6 @@ export interface AttentionGroupProps {
   readonly title: string;
   /** What the empty list says. */
   readonly empty: string;
-  /** Entries before the tasks (the subscriptions that need their owner in "Needs a decision"). */
-  readonly lead?: ReactNode;
-  /** How many entries `lead` stands for: the list is not empty while there is any. */
-  readonly leading?: number;
   /** The sub-page (C4): a search over the titles of the loaded entries ('' or absent: none) … */
   readonly query?: string;
   /** … and the loaded entries by title instead of in the hub's order. */
@@ -90,8 +86,6 @@ export function AttentionGroup({
   filter: given,
   title,
   empty,
-  lead,
-  leading = 0,
   query = '',
   byTitle = false,
 }: AttentionGroupProps) {
@@ -157,13 +151,12 @@ export function AttentionGroup({
           </button>
         </div>
       )}
-      {lead}
       {(group.status === 'idle' || (group.status === 'loading' && group.ids.length === 0)) && (
         <p className="text-sm text-gray-600" data-testid="attention.loading">
           {t('attention.loading')}
         </p>
       )}
-      {group.status === 'ready' && group.ids.length === 0 && leading === 0 && (
+      {group.status === 'ready' && group.ids.length === 0 && (
         <p className="text-sm text-gray-600" data-testid="attention.empty">
           {empty}
         </p>
@@ -173,7 +166,8 @@ export function AttentionGroup({
           {t('attention.search.none')}
         </p>
       )}
-      {/* the shared windowed list, newest first as the hub orders it; "Load more" reads the hub's next page on request */}
+      {/* the shared windowed list, newest first as the hub orders it; it reads the hub's next page when the reader comes
+          near its end */}
       <WindowedList<AttentionItemProps>
         listId="attention.list"
         items={entries}
@@ -188,6 +182,7 @@ export function AttentionGroup({
         rowClassName="min-w-0"
         hasMore={group.nextBefore !== null}
         loading={group.status === 'loading'}
+        failed={group.code !== null}
         onLoadMore={() => void loadGroupMore(app.tasks, org, category, filter)}
       />
     </section>

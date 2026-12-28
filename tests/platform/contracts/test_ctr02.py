@@ -82,9 +82,10 @@ SPEC_GUEST = {
     ),
     ("PUT", "/v1/sessions/{id}/credential"): (
         # access, models_allowed, budget: contracts/changes/GST-04.md; relay and the answer of the relay form:
-        # contracts/changes/ADR-538-P3-relay.md; wire: contracts/changes/second-program-direct-access.md
+        # contracts/changes/ADR-538-P3-relay.md; wire: contracts/changes/second-program-direct-access.md;
+        # subscription_id: contracts/changes/USAGE-SERVED-BY.md
         "upstream_base_url auth_header auth_value extra_headers provider_allowlist access models_allowed budget relay"
-        " wire",
+        " wire subscription_id",
         "grant boot_key",
     ),
     # speaker: ADR-083; first: ADR-1088 (src/agent_guest/contract_changes/ADR-1088-first.json); turn, again and
@@ -256,8 +257,8 @@ JOURNAL_ADDITIONS = {
     # contracts/changes/CONTENT-FREE-EVENTS.md (a count instead of the result text, the kernel's refusal as a fact)
     "session.tool": "result_lines refused_by_kernel",
     "session.hook": "rule counts tools from to",  # contracts/changes/KOR-35.md (summary of routine calls)
-    # contracts/changes/GST-04.md, HOT-26.md, CONTEXT-OVERFLOW.md, FIX-02-retry, OWN-REFUSAL
-    "usage": "provider_outside_allowlist refusal context_answered retry_after gateway_refusal",
+    # contracts/changes/GST-04.md, HOT-26.md, CONTEXT-OVERFLOW.md, FIX-02-retry, OWN-REFUSAL, USAGE-SERVED-BY
+    "usage": "provider_outside_allowlist refusal context_answered retry_after gateway_refusal subscription_id",
     # contracts/changes/GST-07.md (05-runner.md section 12 step 1); origin: a monitor's door (ADR-940 section 3)
     "operation.request": "local_check local_error origin",
     "session.file": "files deleted bytes paths reason",  # contracts/changes/HOT-06.md (summary of many files)
@@ -1273,7 +1274,7 @@ def test_integer_params_reject_booleans(contracts: Contracts) -> None:
 
 
 # ---------------------------------------------------------------------------------------------- audit (02 2.9)
-GENERIC_DETAIL = ("api/org-audit.response.json", "/properties/rows/items/properties/detail")
+GENERIC_DETAIL = ("api/org-audit.response.json", "/$defs/audit_row/properties/detail")
 
 
 def test_every_audit_action_has_a_detail_schema() -> None:
@@ -1395,6 +1396,7 @@ def test_data_files_are_not_schemas() -> None:
         "ops/dedupe-fields.json",
         "ops/rules.json",
         "model-catalog.example.json",
+        "subscriptions/kinds.json",
         "vm/packages.json",
     ):
         document = json.loads(Path(CONTRACTS / name).read_text(encoding="utf-8"))

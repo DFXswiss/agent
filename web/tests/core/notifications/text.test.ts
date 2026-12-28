@@ -159,7 +159,7 @@ describe('notificationTarget', () => {
     expect(to({ kind: 'workgroups', org: ORG })).toBe(`/o/${ORG}/workgroups`);
     expect(to({ kind: 'workgroup_settings', org: ORG, wg: WG })).toBe(`/o/${ORG}/w/${WG}/settings`);
     expect(to({ kind: 'settings' })).toBe('/settings');
-    expect(to({ kind: 'subscriptions', subscription: SUB })).toBe(`/subscriptions?login=${SUB}`);
+    expect(to({ kind: 'subscriptions', subscription: SUB })).toBe(`/subscriptions/all?login=${SUB}`);
     expect(to({ kind: 'subscriptions' })).toBe('/subscriptions');
   });
 

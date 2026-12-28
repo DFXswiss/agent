@@ -1,0 +1,24 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["org_id", "uuid"],
+    ["hour", "timestamp with time zone"],
+    ["session_id", "uuid"],
+    ["task_id", "uuid"],
+    ["source", "text"],
+    ["model_id", "text"],
+    ["spread", "boolean"],
+    ["quantity", "bigint"],
+    ["amount", "bigint"],
+    ["unpriced", "bigint"]
+  ],
+  "indexes": [
+    "(org_id, hour)"
+  ],
+  "writer": ["SELECT", "INSERT", "DELETE"],
+  "notes": {
+    "columns": [
+      "the differences the statements on hub.cost_hour made, inserted only by its triggers and folded by the job costs.days (ADR-1010 section 4a, migration 20261226115850_cost_day)"
+    ]
+  }
+}

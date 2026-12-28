@@ -17,7 +17,7 @@ import pytest
 from agent_guest.schema import SchemaSet
 from agent_runner.config import PROGRAM_API_UPSTREAM, PROGRAM_SUBSCRIPTION_UPSTREAM
 from agent_runner.credentials import cache
-from agent_runner.model import access, ordered, orders, provision, selection
+from agent_runner.model import access, ordered, orders, provision, selection, served
 from agent_runner.model.selection import load_catalog
 from agent_runner.sessions import records as session_records
 from agent_runner.sessions.desired import Desired, Program
@@ -517,7 +517,7 @@ def test_a_renewal_under_the_organizations_order_keeps_the_label_its_start_store
     # the guest confirmed the delivery: the proposed stamp is installed (`sessions.start.Starter._provision`)
     kept = access.provisions(env.context)
     kept.stamps[desired().session_id] = kept.proposed.pop(desired().session_id)
-    session = SimpleNamespace(id=desired().session_id, model_access="subscription")
+    session = SimpleNamespace(id=desired().session_id, model_access="subscription", owner_id=desired().owner_id)
     asyncio.run(gateways.taken(env, session, stamp, (desired(), given), None))  # type: ignore[arg-type]
     assert [args[1] for args in remembered] == ["subscription", "subscription"]
     assert ordered.label_of(desired(), given) == "subscription"
@@ -570,6 +570,15 @@ def test_a_provisioning_keeps_the_program_of_the_session(
 
 
 # --- `model.gateways`: renewal and withdrawal of a running session of the program ----------------------------------
+
+
+async def noted(_env: Any, _session_id: str, *_held: str) -> None:
+    """The records a session held (`served.note`, `runner.session.held_records`) of a world without a store."""
+
+
+async def older_guest(_db: Any, _vm_id: str | None, _change: Any) -> bool:
+    """A guest without any contract change (`guest_features.current_guest`) of a world without a store."""
+    return False
 
 
 async def unguessed(_env: Any, _session_id: str) -> bool:
@@ -697,7 +706,8 @@ def test_a_renewal_under_the_organizations_order_opens_its_record_in_place(
 def _switch_env(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
     """A direct-path environment of a running second-program session (no relay) for the switches below. The session
     was never on the first program's pool: the store keeps no binding and no origin for it
-    (`gateways._pool_evidence`, which a holder that is not known asks)."""
+    (`gateways._pool_evidence`, which a holder that is not known asks), so an order for another access has no binding
+    to drop (`operator.unbind`, which asks the store without a pool as well)."""
     from agent_runner.model import gateways, operator  # noqa: PLC0415
 
     async def family(_env: Any, _session: Any) -> str:
@@ -712,8 +722,12 @@ def _switch_env(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
     async def no_origin(_context: Any, _session_id: str) -> bool:
         return False
 
+    async def unbind(_context: Any, _session_id: str) -> None:
+        return None
+
     monkeypatch.setattr(operator, "stored_binding", no_binding)
     monkeypatch.setattr(operator, "used_pool", no_origin)
+    monkeypatch.setattr(operator, "unbind", unbind)
     monkeypatch.setattr(ordered, "_relayed", relayed)
     monkeypatch.setattr(gateways, "family_of_session", family)
     env = SimpleNamespace(
@@ -804,11 +818,12 @@ def test_without_an_order_the_renewal_never_switches_from_the_organizations_reco
 
 @dataclass(frozen=True)
 class _Live:
-    """The fields of a live session `on_purge` reads (a stand-in for `sessions.records.LocalSession`)."""
+    """The fields of a live session `on_purge` and a delivery read (a stand-in for `sessions.records.LocalSession`)."""
 
     id: str
     owner_id: str
     model_access: str | None = "subscription"
+    vm_id: str | None = None
 
 
 @pytest.mark.parametrize("own_version", [5, 6])  # equal versions, and a newer own record
@@ -1013,6 +1028,7 @@ def _guest(monkeypatch: pytest.MonkeyPatch, env: Any, outcomes: list[str]) -> li
     """The session's running guest as `gateways.put` reaches it: each `PUT .../credential` takes the next of
     `outcomes` - `ok`, `refused` (the guest's refusal) or `unreachable` (no confirmation); the bodies it was given."""
     from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable  # noqa: PLC0415
+    from agent_runner.subagents import guest_features  # noqa: PLC0415
 
     delivered: list[dict[str, Any]] = []
 
@@ -1038,7 +1054,11 @@ def _guest(monkeypatch: pytest.MonkeyPatch, env: Any, outcomes: list[str]) -> li
     async def vm(_db: Any, _vm_id: str) -> Any:
         return SimpleNamespace(state="running")
 
+    async def knows(_db: Any, _vm_id: str | None, _change: Any) -> bool:
+        return True  # a guest that names the record of its credential (`model.served.marked`)
+
     monkeypatch.setattr(vm_records, "get", vm)  # the module `gateways` reads `vm_records.get` from at each call
+    monkeypatch.setattr(guest_features, "current_guest", knows)
     env.client = client
     return delivered
 
@@ -1075,6 +1095,7 @@ def _renewal_env(monkeypatch: pytest.MonkeyPatch, given: orders.Order | None) ->
     monkeypatch.setattr(access, "held", held)
     monkeypatch.setattr(access, "held_access", held_access)
     monkeypatch.setattr(access, "backfilled", unguessed)
+    monkeypatch.setattr(served, "note", noted)
     monkeypatch.setattr(gateways, "_ended_misbound", misbound)
     monkeypatch.setattr(gateways, "read_order", lambda _env, _session: (desired(), given))
     monkeypatch.setattr(gateways, "taken", taken)
@@ -1100,6 +1121,7 @@ def test_another_record_of_the_organization_at_the_same_version_reaches_the_gate
     access.provisions(env.context).stamps[session.id] = held
     asyncio.run(gateways.refresh(env, session))
     assert [body["auth_value"] for body in delivered] == ["Bearer test-not-a-real-token-b"]
+    assert delivered[0]["subscription_id"] == OTHER_RECORD  # the usage of its requests counts for the new record
     assert access.provisions(env.context).stamps[session.id] == replace(held, record=OTHER_RECORD)
     assert orders.memory(env.context).held[session.id] == given.seq
 
@@ -1249,6 +1271,7 @@ def _purge_world(
     from contextlib import asynccontextmanager  # noqa: PLC0415
 
     from agent_runner.model import gateways, operator  # noqa: PLC0415
+    from agent_runner.subagents import guest_features  # noqa: PLC0415
 
     context = SimpleNamespace(withdrawn_access={})
     found = sessions or [_Live("s1", OWNER)]
@@ -1260,7 +1283,7 @@ def _purge_world(
     async def transaction() -> Any:
         yield None
 
-    env = SimpleNamespace(context=context, wall=lambda: None, clock=lambda: 0.0, transaction=transaction)
+    env = SimpleNamespace(context=context, db=None, wall=lambda: None, clock=lambda: 0.0, transaction=transaction)
 
     async def live(_env: Any, _busy: set[str]) -> list[Any]:
         return list(found)
@@ -1299,6 +1322,8 @@ def _purge_world(
     monkeypatch.setattr(access, "held", held)
     monkeypatch.setattr(access, "held_access", held_access)
     monkeypatch.setattr(access, "backfilled", unguessed)
+    monkeypatch.setattr(served, "note", noted)
+    monkeypatch.setattr(guest_features, "current_guest", older_guest)
     monkeypatch.setattr(gateways, "running_service", lambda _context: SimpleNamespace(env=env, tasks={}))
     monkeypatch.setattr(gateways, "live_sessions", live)
     monkeypatch.setattr(session_records, "get", row)

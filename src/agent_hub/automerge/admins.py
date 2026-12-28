@@ -11,9 +11,14 @@ only that of an admin of the organization.
 - **In doubt** it is no admin's: without a creation the hub knows - a person or a bot opened the pull request on GitHub
   - and with several creations of which one is not an admin's. The author GitHub shows says nothing to the hub: it is
   the shared account or the App, and the hub never sees which login belongs to a person (`agent_hub.github.identities`).
+- **Outside the core repositories** the creation is known by the link's tag, and the tag's pull request by the name a
+  device or a member gave it (`hub.pr_link_pull.source`). A member may name any pull request by hand
+  (`agent_hub.pulls.linked`), so such a name alone proves no creation: at least one must be named by a device. A
+  member's name still counts against an admin, never for one.
 
 Such a pull request is not merged and not taken out of draft by the hub itself (`conditions.NOT_ADMIN`); an admin's
-merge order (`agent_hub.automerge.orders`) or a person's own request still merges it.
+merge order (`agent_hub.automerge.orders`) or a person's own request still merges it. A merge rule whose `pulls` is
+`admins` (`agent_hub.automerge.mergerules`, ADR-1153, amendment of 2026-12-26) asks the same of a pull request.
 """
 
 from __future__ import annotations
@@ -34,9 +39,11 @@ CORE: LiteralString = (
 """Whether a core pull request comes from an admin (`p` its row of `hub.core_pull`): one probe of the partial index
 `core_pull_task_created`, then the task and the membership by their keys."""
 OUTSIDE: LiteralString = (
-    "(SELECT COALESCE(bool_and(" + _ADMIN + "), false) FROM hub.pr_link_pull ln JOIN hub.pr_involvement by"
+    "(SELECT COALESCE(bool_and(" + _ADMIN + ") AND bool_or(ln.source = 'device'), false)"
+    " FROM hub.pr_link_pull ln JOIN hub.pr_involvement by"
     " ON by.wg_id = ln.wg_id AND by.epoch = ln.epoch AND by.tag = ln.tag"
     " WHERE ln.repo = p.repo AND ln.number = p.number AND ln.org_id = p.org_id AND by.role = 'created')"
 )
 """The same of a pull request outside the core repositories (`p` its row of `hub.pull_record_pull`), through the names
-of its links (`pr_link_pull_number`) and their involvement rows (`pr_involvement_pull`)."""
+of its links (`pr_link_pull_number`) and their involvement rows (`pr_involvement_pull`); at least one of these names
+must be a device's (module docstring)."""

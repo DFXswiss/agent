@@ -1,4 +1,4 @@
-// Pull-request addresses and the fixed instruction text (KOR-48, ADR-084 sections 1 and 3, v2 of ADR-1088 section 9).
+// Pull-request addresses and the fixed instruction text (KOR-48, ADR-084 sections 1 and 3, v3 of ADR-1088 section 9).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -54,17 +54,17 @@ describe('parsePullAddress', () => {
   });
 });
 
-const V2 = [
-  'Platform instruction "fix merge conflicts" (v2, priority 1) for pull request Example-Org/Repo#17:',
+const V3 = [
+  'Platform instruction "fix merge conflicts" (v3, priority 1) for pull request Example-Org/Repo#17:',
   '0. Priority 1: finish the step you are in, then do this before any other work; the work you were doing waits until step 9.',
-  '1. Call github.merge_base with {"repo": "Example-Org/Repo", "number": 17}.',
+  '1. Call github.merge_base with {"repo": "Example-Org/Repo", "number": 17} yourself, at once; never leave the merge to a subagent whose turn still runs, because an instruction reaches it only when that turn ends.',
   '2. If the result says up_to_date, say so and go on with step 9.',
-  "3. If it is refused with merge_unsupported, branch_protected or repo_not_allowed, say so with the refusal's message and go on with step 9.",
+  "3. If it is refused with workspace_dirty, neither wait nor discard anything: commit and push files that are finished work of this pull request and call it again; for any other files start a new subagent (subagent.request) at once, whose empty workspace takes steps 1 to 5 under the rules of step 8 and which then ends its turn with the pushed SHA as its answer. If it is refused with merge_unsupported, branch_protected or repo_not_allowed, say so with the refusal's message and go on with step 9.",
   '4. Resolve every listed conflict in the workspace directory of the repository, keeping the intent of both sides; remove every conflict marker; record a decision for every conflict without markers.',
-  "5. Run the targeted tests of the files the merge changed, as far as the repository's rules allow them before a review, and fix what the merge broke before you commit.",
-  "6. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the same branch.",
-  "7. The merge commit is a new head: repeat the reviews the repository's rules require for it (a new Review 1 comment for the new head before any CI of it), as for every new head.",
-  '8. Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both sides and the repository, record it in the pull request and go on; only what would change the core the person decided is an open step of that person (person.request, reason order_conflict).',
+  "5. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the same branch, both at once and before any test: the base moves while a test run waits. Then tell a subagent that works on this branch that the branch moved (subagent.instruct); for the new subagent of step 3 the session that started it does this.",
+  "6. After the push run the targeted tests of the files the merge changed, as far as the repository's rules allow them before a review, and repair what the merge broke in a further commit; the subagent of step 3 does this only as the next instruction of the session that started it.",
+  "7. The merge commit is a new head. When nothing conflicted, or only CSV files did, and nothing else was changed by hand, order no new review and post none: agent.dfx.swiss compares the two heads itself and keeps the reviews, and only the checks of the new head have to be green. Repeat the reviews the repository's rules require for a new head only when anything else changed, or when agent.dfx.swiss asks for one.",
+  '8. Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both sides and the repository, record it in the pull request and go on; where the sides exclude each other, keep what the newest order of a person decided. Ask nothing and leave no conflict to a person.',
   '9. Then go back to the work you were doing before this instruction.',
 ].join('\n');
 
@@ -76,9 +76,9 @@ const REASON = {
 };
 
 describe('fixConflictsInstruction', () => {
-  it('is exactly the text v2 of ADR-1088 section 9, without the reason line for a person', () => {
-    expect(INSTRUCTION_VERSION).toBe(2);
-    expect(fixConflictsInstruction({ repo: 'Example-Org/Repo', number: 17 })).toBe(V2);
+  it('is exactly the text v3 of ADR-1088 section 9, without the reason line for a person', () => {
+    expect(INSTRUCTION_VERSION).toBe(3);
+    expect(fixConflictsInstruction({ repo: 'Example-Org/Repo', number: 17 })).toBe(V3);
     expect(fixConflictsInstruction({ repo: 'a/b', number: 1 }).endsWith('\n')).toBe(false);
   });
 
@@ -87,10 +87,10 @@ describe('fixConflictsInstruction', () => {
       'Sent by agent.dfx.swiss because the pull request no longer merges into develop at def456000000 on head ' +
       'abc123000000 (order 0190f000-0000-7000-8000-0000000000f1).';
     expect(reasonLine(REASON)).toBe(line);
-    expect(fixConflictsInstruction({ repo: 'Example-Org/Repo', number: 17 }, REASON)).toBe(`${V2}\n${line}`);
+    expect(fixConflictsInstruction({ repo: 'Example-Org/Repo', number: 17 }, REASON)).toBe(`${V3}\n${line}`);
   });
 
-  it('equals the text block of the ADR, placeholders filled', () => {
+  it('equals the newest text block of the ADR, placeholders filled', () => {
     const adr = readFileSync(
       join(
         import.meta.dirname,
@@ -98,7 +98,7 @@ describe('fixConflictsInstruction', () => {
       ),
       'utf8',
     );
-    const block = adr.split('```text\n', 2)[1]!.split('\n```', 1)[0]!;
+    const block = adr.split('```text\n').at(-1)!.split('\n```', 1)[0]!;
     const filled = block
       .replaceAll('{repo}', 'Example-Org/Repo')
       .replaceAll('{number}', '17')

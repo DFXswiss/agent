@@ -1,6 +1,7 @@
 # Notes on the response times
 
 [response-times.csv](response-times.csv) holds one row per endpoint with the duration of the slowest request of its last fed log, the time of the newest request of that log, and until when the row is ignored.
+A row renewed since the last measuring run stands in an entry of the folder [response-times](response-times/README.md), and `python3 scripts/response_times.py --show` prints the list with them.
 A measurement in a test VM is a log of one request.
 This page says what a row means where the row alone does not tell it; a note holds until the endpoint's next measurement replaces the row.
 

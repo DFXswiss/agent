@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-26), on the owner's order of that day.
 It amends [ADR-084](084-fix-conflicts-by-merge-commit.md) section 4 and [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md) point 7.
+Since [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (2026-12-27) a renewed row of this repository is a file of its own, so no such conflict arises here between newer branches.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no

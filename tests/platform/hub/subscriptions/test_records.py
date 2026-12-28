@@ -18,6 +18,8 @@ from agent_hub.models import candidate_rows
 from tests.platform.hub.conftest import SignedClient
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.seeding import storing
+from tests.platform.hub.walking import refused, walk
 
 KIND = "claude_subscription"
 
@@ -72,6 +74,8 @@ def test_further_subscriptions_are_never_primary_and_the_legacy_record_stays(des
         (legacy["header"]["id"], True, None),
     ]
     assert (listed[0]["owner_id"], listed[0]["version"], listed[0]["epoch"]) == (writer.id, 1, 1)
+    # every entry names its provider, the primary one too (ADR-1882 as amended on 2026-12-27)
+    assert [item["provider"] for item in listed] == ["claude"] * 3
     # the endpoints from before still address the primary record only
     assert writer.browser.get(f"/v1/me/credentials/{KIND}").json() == {"record": legacy}
     assert [item["kind"] for item in writer.browser.get("/v1/me/credentials").json()["credentials"]] == [KIND]
@@ -123,7 +127,7 @@ def test_other_peoples_and_other_kinds_records_are_not_found(desk: Desk) -> None
 
 def test_the_number_of_subscriptions_is_bounded(desk: Desk) -> None:
     writer = desk.scene.writer
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         for _ in range(records.MAX_SUBSCRIPTIONS):
             connection.execute(
                 "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
@@ -152,7 +156,7 @@ def _bulk(desk: Desk, owner: Actor, count: int) -> None:
     """`count` further records of `owner` stored directly, an hour before the hub's time (the write path is the one of
     the record after them)."""
     earlier = desk.hub.clock() - timedelta(hours=1)
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         for _ in range(count):
             connection.execute(
                 "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
@@ -178,7 +182,7 @@ def test_a_user_holds_two_hundred_subscriptions_and_the_next_one_is_refused(desk
     assert len(devices.json()["subscriptions"]) == LIMIT
     # every one measured: its reading and the hub's state in the list, each one in the usage overview
     at = desk.hub.clock()
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         connection.execute(
             "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)"
             " SELECT id, owner_id, %s, false, %s, %s FROM hub.credential WHERE owner_id = %s AND kind = %s",
@@ -225,7 +229,7 @@ def test_an_eligible_device_lists_and_reads_and_clears_its_notice(desk: Desk) ->
     assert got.json() == {"owner_id": writer.id, "primary": False, "record": record}
     assert _changed(client) == [writer.id]  # one record read leaves the notice
     listed = client.get("/v1/device/subscriptions", params={"owner_id": writer.id}).json()["subscriptions"]
-    assert [item["id"] for item in listed] == [record["header"]["id"]]
+    assert [(item["id"], item["provider"]) for item in listed] == [(record["header"]["id"], "claude")]
     assert _changed(client) == []
     stranger = desk.client(desk.stranger_device())
     assert stranger.get(f"/v1/device/subscriptions/{record['header']['id']}").status_code == 404
@@ -370,3 +374,69 @@ def test_a_committed_record_write_announces_its_candidate_lists_and_a_refused_on
     assert moved == [{"record": record_id}] * 2
     assert writer.browser.delete(f"/v1/subscriptions/{record_id}").status_code == 200
     assert moved == [{"record": record_id}] * 3
+
+
+def test_the_own_subscriptions_are_read_by_pages(desk: Desk) -> None:
+    writer, path = desk.scene.writer, "/v1/me/subscriptions"
+    assert desk.put(writer, desk.record(writer, KIND), 0).status_code == 200
+    for _ in range(3):
+        _created(desk, writer)
+    whole = writer.browser.get(path).json()
+    listed = whole["subscriptions"]
+    assert (len(listed), "subscriptions_total" in whole) == (4, False)
+    cut = writer.browser.get(path, params={"limit": "2"}).json()
+    assert cut == {**whole, "subscriptions": listed[:2], "subscriptions_total": 4, "shared_total": 0, "groups": []}
+    for limit in (1, 3, 4):
+        assert walk(writer.browser, path, "subscriptions", limit=limit, part="subscriptions") == (listed, {4})
+    assert refused(writer.browser, path, part="usage") == ["/part"]
+    assert refused(writer.browser, path, before="x") == ["/before"]
+
+
+def test_the_own_subscriptions_are_chosen_and_ordered(desk: Desk) -> None:
+    """`need`, `state` and `sort` over every own record; the page names the addresses of its rows alone."""
+    writer, path = desk.scene.writer, "/v1/me/subscriptions"
+    for _ in range(4):
+        _created(desk, writer)
+    made = [str(row["id"]) for row in writer.browser.get(path).json()["subscriptions"]]  # newest change first
+    newest, idle, renewing, waiting = made
+    now = desk.hub.clock()
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        for record, blocker in ((waiting, "manual"), (renewing, None)):
+            connection.execute(
+                "INSERT INTO hub.subscription_need"
+                " (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
+                " VALUES (%s, %s, 'token_expired', %s, %s, %s, %s)",
+                (record, writer.id, blocker, now, now, desk.scene.device.id),
+            )
+    part = {"part": "subscriptions"}
+
+    def listed(limit: int, **asked: str) -> list[str]:
+        rows, totals = walk(writer.browser, path, "subscriptions", limit=limit, **part, **asked)
+        assert totals == {len(rows)}
+        return [str(row["id"]) for row in rows]
+
+    for limit in (1, 3, 4):
+        assert listed(limit, sort="attention") == [waiting, renewing, newest, idle]
+        assert listed(limit, sort="created") == made
+        assert listed(limit, need="1") == [renewing, waiting]
+        assert listed(limit, state="unknown") == made
+        assert listed(limit, state="usable") == listed(limit, provider="openai") == []
+    page = writer.browser.get(path, params={**part, "limit": "1", "sort": "attention"}).json()
+    assert [row["id"] for row in page["own_addresses"]] == [waiting]
+    cut = writer.browser.get(path, params={"limit": "1", "need": "1"}).json()
+    assert ([row["id"] for row in cut["subscriptions"]], cut["subscriptions_total"]) == ([renewing], 2)
+    assert len(cut["own_addresses"]) == 4
+
+
+def test_a_choice_of_own_subscriptions_names_its_wrong_parameter(desk: Desk) -> None:
+    browser, path = desk.scene.writer.browser, "/v1/me/subscriptions"
+    assert refused(browser, path, need="1") == ["/need"]
+    assert refused(browser, path, sort="created") == ["/sort"]
+    assert refused(browser, path, provider="claude") == ["/provider"]
+    assert refused(browser, path, via="pool") == ["/via"]
+    assert refused(browser, path, limit="1", need="0") == ["/need"]
+    assert refused(browser, path, limit="1", state="blocked") == ["/state"]
+    assert refused(browser, path, limit="1", sort="waiting") == ["/sort"]
+    assert refused(browser, path, limit="1", via="everybody") == ["/via"]
+    assert refused(browser, path, part="shared", need="1") == ["/part"]
+    assert refused(browser, path, part="subscriptions", via="pool") == ["/via"]

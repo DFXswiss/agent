@@ -1,43 +1,56 @@
 // The history drawer of an entry (06-web.md section 6.1): the versions (`GET /v1/whiteboards/{entry}/history`, read by
 // the event reader) newest first, each with what happened, the author and the time (`HH:MM:SS.mmm`); the line diff to
-// the previous version is collapsed and built only when the reader expands it. A dialog (focus trapped, Escape
-// closes) shown as a full-screen sheet on phones.
+// the previous version is collapsed and built only when the reader expands it. A dialog (focus trapped, Escape closes)
+// shown as a full-screen sheet on phones.
 //
-// Volume (ADR-086 section 1): the versions are a `WindowedList` (newest first, `WINDOW` rows at first, `PAGE` more per
-// move, at most `MAX_ROWS`) memoized on their content; the hub's history is read page by page, newest first, older
-// pages on demand ("Load more" when the window reaches the loaded end, `historyPaging`).
+// The dialog reads and shows the ten newest versions; with more, "Show all" with the hub's number leads to the page of
+// the history (`VersionsPage.tsx`), which reads every version while it is scrolled. A diff needs the version right
+// before: where that one is not read yet, the row says so instead of comparing with an older one.
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
-import { historyPaging, loadHistory } from '../../core/whiteboards/actions';
-import type { BoardLocation } from '../../core/whiteboards/location';
-import type { BoardEntry, Version } from '../../core/whiteboards/project';
+import { COUNTED_MAX } from '../../core/org/pages';
+import type { Load } from '../../core/store/slices/whiteboards';
+import { BOARD_FIRST, loadHistory } from '../../core/whiteboards/actions';
+import { type BoardLocation, versionsPath } from '../../core/whiteboards/location';
+import { type BoardEntry, ENTRY, type Version } from '../../core/whiteboards/project';
+import { Overview, OverviewList } from '../calm/Overview';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
-import { WindowedList } from '../lists/WindowedList';
 import { Dialog } from '../screens/members/Dialog';
 import { useAppEnv } from '../shell/context';
 import { LineDiff } from './LineDiff';
 import { Time } from './Time';
 
-/** Versions rendered at first, added per move, and at most. */
-export const WINDOW = 40;
-export const PAGE = 20;
-export const MAX_ROWS = 60;
-
-const ACTION: Readonly<Record<string, string>> = {
+export const ACTION: Readonly<Record<string, string>> = {
   'whiteboard.entry': 'whiteboard.history.created',
   'whiteboard.edit': 'whiteboard.history.edited',
   'whiteboard.delete': 'whiteboard.history.deleted',
 };
 
-/** A version with the text before it (the previous version's, empty for the first). */
+/** A version with the text before it (the previous version's, empty for the first); null while the version right before
+ *  it is not read. */
 export interface VersionItem {
   readonly version: Version;
-  readonly before: string;
+  readonly before: string | null;
 }
 
-/** The versions newest first, each with the text of the version before it. */
-export function versionItems(versions: readonly Version[]): VersionItem[] {
-  return versions.map((version, index) => ({ version, before: versions[index - 1]?.text ?? '' })).reverse();
+/** From which `scope_seq` on every version is read: 0 all of them, `Infinity` none for certain. */
+export function readFrom(load: Load | null): number {
+  if (load === null) return Infinity;
+  return load.next ?? (load.status === 'ready' ? 0 : Infinity);
+}
+
+/** The versions newest first, each with the text of the version before it; `from` as `readFrom` names it. Once a page
+ *  is read, an older version known from elsewhere waits for its own page. */
+export function versionItems(versions: readonly Version[], from = 0): VersionItem[] {
+  const shown = from === Infinity ? versions : versions.filter((version) => version.seq >= from);
+  return shown
+    .map((version, index): VersionItem => {
+      const last = shown[index - 1];
+      if (version.kind === ENTRY || (last === undefined && from === 0)) return { version, before: '' };
+      const next = last !== undefined && (from !== Infinity || last.eventId === version.base);
+      return { version, before: next ? (last.text ?? '') : null };
+    })
+    .reverse();
 }
 
 export const versionKey = (item: VersionItem): string => item.version.eventId;
@@ -56,12 +69,15 @@ export function sameVersion(a: VersionItem, b: VersionItem): boolean {
   );
 }
 
-const versionAttributes = () => ({ className: 'flex flex-col gap-1', 'data-testid': 'whiteboard.history.version' });
+export const versionAttributes = () => ({
+  className: 'flex flex-col gap-1',
+  'data-testid': 'whiteboard.history.version',
+});
 
-/** How the rows name an author (provided by the drawer). */
-const NameContext = createContext<((principal: string) => string) | null>(null);
+/** How the rows name an author (provided by the dialog and the page). */
+export const NameContext = createContext<((principal: string) => string) | null>(null);
 
-function VersionRow({ item }: { readonly item: VersionItem }) {
+export function VersionRow({ item }: { readonly item: VersionItem }) {
   const { t } = useI18n();
   const name = useContext(NameContext)!;
   const [open, setOpen] = useState(false);
@@ -75,16 +91,22 @@ function VersionRow({ item }: { readonly item: VersionItem }) {
         <span data-testid="whiteboard.history.author">{name(version.author)}</span>
         <Time at={version.at} testId="whiteboard.history.time" />
       </div>
-      <button
-        type="button"
-        className="min-h-11 min-w-11 self-start text-sm text-blue-800 underline"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        data-testid="whiteboard.history.diff.toggle"
-      >
-        {t(open ? 'whiteboard.history.diff.hide' : 'whiteboard.history.diff.show')}
-      </button>
-      {open && <LineDiff before={item.before} after={version.text ?? ''} />}
+      {item.before === null ? (
+        <p className="text-sm text-gray-600" data-testid="whiteboard.history.diff.unread">
+          {t('whiteboard.history.diff.unread')}
+        </p>
+      ) : (
+        <button
+          type="button"
+          className="min-h-11 min-w-11 self-start text-sm text-blue-800 underline"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          data-testid="whiteboard.history.diff.toggle"
+        >
+          {t(open ? 'whiteboard.history.diff.hide' : 'whiteboard.history.diff.show')}
+        </button>
+      )}
+      {open && item.before !== null && <LineDiff before={item.before} after={version.text ?? ''} />}
     </>
   );
 }
@@ -101,10 +123,10 @@ export function History({ location, entry, name, onClose }: HistoryProps) {
   const { t, error } = useI18n();
   const load = useStore((state) => state.whiteboards.histories[entry.id] ?? null, app.store);
   useEffect(() => {
-    void loadHistory(app.tasks, location, entry.id);
+    void loadHistory(app.tasks, location, entry.id, BOARD_FIRST);
   }, [app, location, entry.id]);
-  const items = useMemo(() => versionItems(entry.versions), [entry.versions]);
-  const paging = useMemo(() => historyPaging(app.tasks, location, entry.id, load), [app, location, entry.id, load]);
+  const from = readFrom(load);
+  const items = useMemo(() => versionItems(entry.versions, from), [entry.versions, from]);
   return (
     // a read-only dialog: the one dialog pattern with its single closing button
     <Dialog
@@ -120,29 +142,23 @@ export function History({ location, entry, name, onClose }: HistoryProps) {
         </p>
       )}
       <NameContext.Provider value={name}>
-        <WindowedList
-          listId="whiteboard.history"
-          items={items}
-          getKey={versionKey}
-          Row={VersionRow}
-          same={sameVersion}
-          newest="start"
-          size={WINDOW}
-          page={PAGE}
-          maxRows={MAX_ROWS}
-          as="ol"
-          className="flex flex-col gap-4"
-          rowAttributes={versionAttributes}
-          testId="whiteboard.history.list"
-          labels={{
-            older: 'whiteboard.history.older',
-            newer: 'whiteboard.history.newer',
-            newest: 'whiteboard.history.newest',
-          }}
-          hasMore={paging.hasMore}
-          loading={paging.loading}
-          onLoadMore={paging.loadMore}
-        />
+        <Overview
+          total={load?.total ?? null}
+          bound={COUNTED_MAX}
+          more={items.length > BOARD_FIRST || (load !== null && load.next !== null)}
+          allTo={versionsPath(location, entry.id)}
+          testId="whiteboard.history.overview"
+        >
+          <OverviewList
+            items={items}
+            getKey={versionKey}
+            Row={VersionRow}
+            rowAttributes={versionAttributes}
+            label={t('whiteboard.history.title')}
+            framed={false}
+            testId="whiteboard.history.list"
+          />
+        </Overview>
       </NameContext.Provider>
     </Dialog>
   );

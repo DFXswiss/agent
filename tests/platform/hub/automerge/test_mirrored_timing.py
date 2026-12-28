@@ -1,0 +1,157 @@
+"""ADR-2939, ADR-1191: every database statement with which a build takes its pull request from the mirror
+(`agent_hub.automerge.mirrored`) stays within 100 ms on each single execution, on a real PostgreSQL with the stored
+deliveries, pull requests, comments and reviews of a large organization.
+
+The largest pull request read has 200 comments and 200 reviews, each with a text of the size of a review record; the
+ledger has open gaps, refused deliveries and a long past, and the kept facts of a renewal lie among those of many. The
+statements are timed by the hub's own figures (`agent_hub.http.timing`), which name the slowest single execution. A
+module of its own: its seeding is heavy. Marked `timing`: CI runs it without coverage tracing."""
+
+from __future__ import annotations
+
+import gc
+from datetime import timedelta
+from typing import Any
+
+import pytest
+
+from agent_hub.automerge import buildhours, mirrored, standing, unchanged
+from agent_hub.deliveryledger import ledger
+from agent_hub.http import timing
+from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS
+from tests.platform.hub.automerge.test_hubfacts_requests import HEAD, NUMBER, STORED, stored
+from tests.platform.hub.automerge.test_mirrored import HOOK, HUMAN, MERGE, PERSON, Scene, State, listed
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contexts.test_mirror_session_read_timing import OWN, RAW, TABLES, TEXT, VOLUME
+from tests.platform.hub.quiet import quiet
+
+__all__ = ["stored"]
+OWNER = STORED.partition("/")[0]
+CALLS, WARM = 40, 5
+LAST = 1_000_000 + RAW
+MERGED, BRANCHES = 20_000, 300
+MERGES = f"""
+WITH b AS (INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, head_sha, pushed_sha, read_at, ci,
+  ci_counts) SELECT gen_random_uuid(), r.org_id, r.id, 'branch-' || n, now(), repeat('b', 40), repeat('b', 40), now(),
+  'none', '{{}}' FROM hub.core_repo r, generate_series(1, {BRANCHES}) n WHERE r.id = %(repo)s)
+INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin, idempotency_key,
+  state, merge_sha, created_at, updated_at, ended_at) SELECT gen_random_uuid(), r.org_id, gen_random_uuid(),
+  r.full_name, 1000 + n, 'develop', repeat('a', 40), 'hub', 'auto_merge', 'key-' || lpad(n::text, 8, '0'), 'merged',
+  repeat('c', 40), r.reconciled_at - '1 day'::interval, r.reconciled_at, r.reconciled_at - '1 hour'::interval
+  FROM hub.core_repo r, generate_series(1, %(many)s) n WHERE r.id = %(repo)s
+"""
+"""The requests of a repository that ended, and its listed branches (`standing.tips`)."""
+CLOSED, REFUSED, CHECKS, FACTS = 100_000, 50_000, 300, 20_000
+UNNAMED = 20_000
+"""Refusals for the owner without a repository: production holds 3 505 from before the ledger kept it (2026-12-27);
+those of the seed are older than the pull request, as they are for every later one."""
+LARGE = 5_000
+"""Pushes too large to store that the reader made good, which every build passes over."""
+CHECKED = "d" * 40
+LEDGER = f"""
+INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at, repository_id,
+  closed_at, closed_by) SELECT '{HOOK}', 'stored-' || n, 'pull_request_review', 500, 'failed', now(), now(),
+  %(github)s, now(), 'stored' FROM generate_series(1, {CLOSED}) n;
+INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at, repository_id,
+  closed_at, closed_by) SELECT '{HOOK}', 'refused-' || k || '-' || n, CASE k WHEN 1 THEN 'pull_request_review'
+  ELSE 'deployment' END, 403, 'owner', now(), now(), CASE k WHEN 1 THEN 4711 WHEN 2 THEN %(github)s END, now(),
+  'settled' FROM generate_series(1, 3) k, generate_series(1, {REFUSED}) n;
+INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at, closed_at,
+  closed_by) SELECT '{HOOK}', 'unnamed-' || n, (ARRAY['check_run', 'workflow_run', 'push', 'status'])[1 + n %% 4], 403,
+  'owner', now() - '20 years'::interval, now(), now(), 'settled' FROM generate_series(1, {UNNAMED}) n;
+INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at, repository_id,
+  closed_at, closed_by) SELECT '{HOOK}', 'large-' || n, 'push', 413, 'size', r.reconciled_at - '2 minutes'::interval,
+  now(), CASE WHEN n %% 2 = 0 THEN r.github_id END, now(), 'settled'
+  FROM hub.core_repo r, generate_series(1, {LARGE}) n WHERE r.id = %(repo)s;
+INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at)
+  SELECT '{HOOK}', 'open-' || n, 'deployment', 500, 'failed', now(), now()
+  FROM generate_series(1, {ledger.MAX_MISSING}) n;
+UPDATE hub.gh_hook_health SET open_failed = {ledger.MAX_MISSING};
+INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion, github_id, read_at)
+  SELECT gen_random_uuid(), r.org_id, r.id,
+  CASE WHEN n <= {CHECKS} THEN '{CHECKED}' ELSE md5(n::text) || '00000000' END,
+  'check_run', '', 'check-' || n, 'completed', 'success', n, now()
+  FROM hub.core_repo r, generate_series(1, {CLOSED}) n WHERE r.id = %(repo)s;
+INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
+  source_read_at) SELECT r.id, 1000 + n, r.org_id, repeat('a', 40), 'develop', jsonb_build_object('text',
+  repeat('x', 2000)), true, r.reconciled_at, r.reconciled_at FROM hub.core_repo r, generate_series(1, {FACTS}) n
+  WHERE r.id = %(repo)s
+"""
+"""The ledger's gaps: stored ones, refused ones of another repository, of events of no fact in this one and without a
+repository, those without a repository from before the pull request, large pushes the reader made good, and as many
+open ones as are looked through (`mirrored.gapless`); the checks of a commit among many, and the kept facts of many
+pull requests (`unchanged.renew`)."""
+
+
+@pytest.mark.timing
+def test_each_statement_of_a_build_from_the_mirror_stays_below_100_ms(
+    stored: object, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    comments = [{**HUMAN, "id": number + 1, "body": TEXT} for number in range(OWN)]
+    reviews = [{**item, "body": TEXT} for item in listed([(1, PERSON, "COMMENTED", HEAD)]) for _ in range(OWN)]
+    for number, review in enumerate(reviews):
+        review["id"] = number + 1
+    drafts = [("ready_for_review" if n % 2 else "converted_to_draft", PERSON, n) for n in range(mirrored.DRAFTS_MAX)]
+    scene = Scene(stored, monkeypatch, State(comments=comments, reviews=reviews, drafts=drafts))  # type: ignore[arg-type]
+    volume = VOLUME.replace("invented-org/mirror", STORED).replace("invented-org", OWNER)
+    with migrated_db.admin() as admin:
+        # before the pull request's own deliveries in number, so the projector's position stays beyond them
+        for statement in volume.split(";"):
+            admin.execute(statement.encode())
+        admin.execute(
+            b"UPDATE hub.gh_position SET seq = %s, checks_through = %s WHERE name = 'projector'", (LAST, LAST)
+        )
+        admin.execute(MERGES.encode(), {"repo": str(scene.stored.repo), "many": MERGED})
+        [[github]] = admin.execute(
+            b"SELECT github_id FROM hub.core_repo WHERE id = %s", (scene.stored.repo,)
+        ).fetchall()
+        for statement in LEDGER.split(";\n"):
+            admin.execute(statement.encode(), {"repo": str(scene.stored.repo), "github": github})
+    more = ("merge_request", "core_branch", "gh_delivery_gap", "gh_hook_health", "core_check", "core_pull_facts")
+    quiet(migrated_db, *(f"hub.{table}" for table in (*TABLES, *more)))
+    figures_now = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures_now)
+    base = f"/repos/{STORED}"
+    now = scene.clock()
+    stood: Any = ()
+    seen = unchanged.Seen("", "", "a" * 40, None, None, True, (), "develop", stood, now, now, False)
+
+    def read() -> None:
+        with scene.stored.desk.hub.pool.connection() as connection:
+            assert len(standing.tips(connection, scene.stored.repo, scene.clock())) == BRANCHES
+        held = scene.held()
+        assert len(held.answer(f"{base}/issues/{NUMBER}/comments", ())) == OWN
+        assert len(held.answer(f"{base}/pulls/{NUMBER}/reviews", ())) == OWN
+        assert len(held.answer(f"{base}/issues/{NUMBER}/timeline", ())) == mirrored.DRAFTS_MAX
+        assert held.answer(f"{base}/commits/{MERGE}/check-runs", (), MERGE) == []
+        assert held.merge_of(CHECKED) is None  # the hub knows checks the mirror does not
+        assert held.still()
+        # why the reader's row was not read, for the count of the builds (`buildhours`)
+        late, proof = scene.clock() + timedelta(seconds=mirrored.RECONCILED_S + 60), buildhours.Proof()
+        with scene.stored.desk.hub.pool.connection() as connection:
+            assert (
+                mirrored.load(
+                    scene.stored.desk.hub.pool, connection, scene.stored.repo, NUMBER, late, hooks={HOOK}, proof=proof
+                )
+                is None
+            )
+        assert proof.reason == buildhours.NOT_RECONCILED
+        with scene.stored.desk.hub.pool.connection() as connection:
+            key = (scene.stored.repo, 1000 + FACTS)
+            assert unchanged.renew(connection, key, seen, now, now, proven_at=now, aged_s=1) == now
+
+    for _ in range(WARM):
+        read()
+    figures_now = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures_now)
+    gc.collect()
+    for _ in range(CALLS):
+        read()
+    statements = figures_now.snapshot().statements
+    for item in statements:
+        print("statement ms largest", round(item.largest * 1000, 1), item.count, item.shape.text[:80])
+    timed = {item.shape.digest for item in statements}
+    for statement in (*mirrored.STATEMENTS, unchanged._RENEW):
+        assert timing.shape_of(statement).digest in timed, statement
+    assert len(timed) >= len(mirrored.STATEMENTS) + 3
+    assert [(item.shape.text[:80], item.largest) for item in statements if item.largest >= BOUND_SECONDS] == []

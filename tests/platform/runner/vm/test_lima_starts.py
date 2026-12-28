@@ -9,7 +9,7 @@ import os
 import subprocess
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 
 import pytest
 
@@ -227,6 +227,24 @@ def test_every_start_asked_for_is_ended_at_once() -> None:
     with pytest.raises(LimaError, match="lima_cut_off"):
         home.start("wp-test-a", asked=ended)
     assert answers.ops() == []
+
+
+def test_a_start_that_goes_while_the_starts_are_walked_hides_no_other(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its last holder in another thread drops it, and Python ends the walk with a `RuntimeError`."""
+    waiting = lima.ask("wp-test-a")
+
+    class Shrinking(list[lima.Asked]):
+        walks = 0
+
+        def __iter__(self) -> Iterator[lima.Asked]:
+            Shrinking.walks += 1
+            if Shrinking.walks == 1:
+                raise RuntimeError("Set changed size during iteration")
+            return super().__iter__()
+
+    monkeypatch.setattr(lima, "_asked", Shrinking([waiting]))
+    lima.end_starts("wp-test-a".__eq__)
+    assert waiting.over()
 
 
 def test_the_end_of_an_ended_instance_is_tried_again() -> None:

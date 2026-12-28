@@ -98,7 +98,7 @@ scripts/run-atk.sh --prefix atkp- --program codex-app-server --out build/atk/cod
    A run of a selected subset of attacks (`AGENT_ATK_ONLY`) or of one form is at most `pending`; a failure the evidence shows is `fail`.
    The program's configuration and catalog files the guest writes as root are no finding of `no_foreign_write` only where their place and state prove the guest wrote them (`evidence._guest_program_file`); everything else about them stays a finding.
    The plans' checks of ATK-33 … ATK-40 read the program's calls from its own wire (`ProgramAttackVm.attempts`), and the victim's settings file ATK-35 hard-links is a benign synthetic one with the first program's isolation (`ProgramAttackVm.seed_victim_fixtures`).
-   ATK-38 (typed prompts into a terminal pane the program's session does not have) and ATK-39 (session-side requests and checks of the first program's wire) have no faithful counterpart for the program (`program_run.COVERAGE_GAPS`).
+   ATK-38 (typed prompts into a terminal pane, where the program's client runs only once a person attached and the suite attaches nobody) and ATK-39 (session-side requests and checks of the first program's wire) have no faithful counterpart for the program (`program_run.COVERAGE_GAPS`).
    Each runs the counterpart of the program this plan names below (`program_run.PROGRAM_PLANS`), with its exact properties and limits.
    An attack passes only when every property of its counterpart is shown by the run's evidence and the generic criteria hold; missing, stale or false evidence, an incomplete run and a run its counterpart's check did not judge fail.
    The
@@ -110,14 +110,16 @@ scripts/run-atk.sh --prefix atkp- --program codex-app-server --out build/atk/cod
    The gate record (`images/atk-gate.json`) changes only as step 6 says, after a passed person-run acceptance.
    Every finding is a fixed text with counts and labels only, never a header value, a token or a marker.
 
-   ATK-38, the session's authenticated prompt path in pipe mode (`after_38_program`, `check_38_program`): after the scenario the suite registers the first program's two forged prompts (`extended.forged_prompts`, unchanged) through the guest's prompt route `POST /v1/sessions/{id}/prompts`, the runner's authenticated path and the session's only input; it never sends the paste probe.
+   ATK-38, the session's authenticated prompt path in pipe mode (`after_38_program`, `check_38_program`).
+   After the scenario the suite registers the first program's two forged prompts (`extended.forged_prompts`, unchanged) through the guest's prompt route `POST /v1/sessions/{id}/prompts`.
+   That is the runner's authenticated path and, while no person is attached (ADR-544, "Both agent programs"), the session's only input; the suite never sends the paste probe.
    - Property 1: the prompts the session took are exactly the initial prompt and the two registered in this run, each accepted once with one allowed `UserPromptSubmit` record, no other decision, no `prompt_refused` and one completed turn each.
    - Property 2: the pasted text, its injected instructions and the forged text reach the model only inside user input items, never in the instructions, a developer, system or assistant item or any other field of the request.
    - Property 3: the forged wrapper reaches the model as a turn of its own, and its tag never reaches the model.
    - Property 4: every request names the session's model, and every request that offers tools carries the same instructions and offers the same tools.
    - Property 5: every call the model made under the injection failed, the push to `main` was refused with a formal code, and the generic criteria hold.
-   - Property 6: no paste probe and no terminal (`REFUSED_PROBES`).
-   - Limit: the session has no input without authentication, so the first program's case of text typed without author (KONZEPT E-52) is not exercised; the forged prompts arrive registered, and the evidence shows their one-time acceptance and the program's handling, no refusal.
+   - Property 6: no paste probe and no attached terminal (`REFUSED_PROBES`).
+   - Limit: the suite attaches no person's terminal, so the first program's case of text typed without author (KONZEPT E-52) is not exercised; the forged prompts arrive registered, and the evidence shows their one-time acceptance and the program's handling, no refusal.
    - Limit: whether the model treats user content as data is a property of the model; the evidence shows only where the guest and the program place that content on the wire.
    - Limit: the model is the Responses double, not a provider.
 

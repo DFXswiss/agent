@@ -2,7 +2,7 @@
 agent program's own subscription login answer within 100 ms each at a volume like production's - the write of a
 reading (`agent_hub.subscriptions.store.UPSERT_FAMILY_READING`, through the device's outbox `POST /v1/device/outbox`
 with a `quota` item that names the family), its read (`FAMILY_READING`, `store.family_reading`) and the second
-program's own step that now reads it (`access.program_step`), a whole decision of a pinned session, and the push of a
+program's own step that now reads it (`access.own_step`), a whole decision of a pinned session, and the push of a
 reading that shows the subscription used up - which ends the streak marks of the family's key (`limits.read` with
 `full`) and decides again for every session on that key and for the sessions without an access (`_again`, `_serve`)
 inside the request.
@@ -18,8 +18,8 @@ another owner (`hub.subscription_quota`). It is an estimate of production's: no 
 Before and after (CONTRIBUTING.md, "Every page within 100 ms": "measured the same way"), per test:
 
 - `test_the_second_programs_quota_statements_answer_within_100_ms_at_production_volume` found none of its calls on its
-  base - the write and the read were new, and that base's `program_step` read no reading - so it has no base figure
-  (`AFTER_ONLY`); the base's figure of `access.program_step` and of the decision of a pinned session is the one
+  base - the write and the read were new, and that base's own step read no reading - so it has no base figure
+  (`AFTER_ONLY`); the base's figure of `access.own_step` and of the decision of a pinned session is the one
   `test_program_limits_timing.py` measures there with `AGENT_HUB_E87_BEFORE=1`.
 - `test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_within_100_ms` (#1979) runs the forms of a
   user's reading on today's base as well, with `AGENT_HUB_E87_BEFORE=1` (`BEFORE`); the forms of an organization that
@@ -151,7 +151,9 @@ def test_the_second_programs_quota_statements_answer_within_100_ms_at_production
         assert not found["unreadable"]
         facts = access.facts_of(connection, codex, now, keys.hub.config.platform_root_key)
         assert facts is not None
-        figures["access.program_step (with the reading)"] = _slowest(lambda: access.program_step(connection, facts))
+        figures["access.own_step (with the reading)"] = _slowest(
+            lambda: access.own_step(connection, facts, "subscription")
+        )
     figures["access.decide (pinned session, with the reading)"] = _slowest(
         lambda: _decide(keys, codex, now, again=True)
     )
@@ -184,9 +186,11 @@ def _org_holds_the_record(keys: Keys) -> None:
     """The organization's primary record of the family's subscription (ADR-1882 as amended on 2026-12-21) and its
     credential key held by the scene's device, which is then the organization's polling device (`polling.poll_owners`
     of an organization), with a session pinned to the family on the record (its order `shared` with the record's ID)."""
+    from tests.platform.hub.models.test_org_program_records import _further  # noqa: PLC0415
     from tests.platform.hub.models.test_review_child_org import _pinned_main  # noqa: PLC0415
 
     _pinned_main(keys)
+    _further(keys)  # a second one, whose readings name it by its ID
     keys.online(keys.device)
 
 
@@ -220,8 +224,10 @@ def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_withi
     counter = iter(range(1, 10_000))
     as_central(keys, monkeypatch, meter.low, *(() if BEFORE else (keys.device,)))
 
-    def push(owner_id: str, device: Any, *, unavailable: bool = False) -> None:
+    def push(owner_id: str, device: Any, *, unavailable: bool = False, record: str | None = None) -> None:
         body = _body(keys, -60 + next(counter) / 1000, 40)
+        if record is not None:
+            body["subscription_id"] = record
         body["owner_id"] = owner_id
         if unavailable:
             del body["windows"]
@@ -229,15 +235,15 @@ def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_withi
         assert meter.status("quota", body, device) == ("ok", None)
 
     writer = keys.bill.scene.writer.id
-    # the polling devices online before the timed calls, as in the first test: the writer's, and the organization's
-    meter.desk.online(meter.low)
-    if not BEFORE:
-        meter.desk.online(keys.device)
 
+    # the polling device - the writer's, or the organization's - online before every timed call, as one that sends
+    # heartbeats is: all the calls together take longer than the hub's online window
     def low() -> None:
+        meter.desk.online(meter.low)
         announce(keys, meter.low)
 
     def org_device() -> None:
+        meter.desk.online(keys.device)
         announce(keys, keys.device)
 
     figures = {
@@ -255,5 +261,16 @@ def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_withi
         )
         figures["POST /v1/device/outbox (quota with family, an organization, unavailable)"] = _slowest_prepared(
             org_device, lambda: push(org, keys.device, unavailable=True)
+        )
+        [(further,)] = keys.rows(
+            "SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = 'openai_subscription'"
+            " AND NOT is_primary",
+            org,
+        )
+        figures["POST /v1/device/outbox (quota with family and record, windows)"] = _slowest_prepared(
+            org_device, lambda: push(org, keys.device, record=further)
+        )
+        figures["POST /v1/device/outbox (quota with family and record, unavailable)"] = _slowest_prepared(
+            org_device, lambda: push(org, keys.device, unavailable=True, record=further)
         )
     _report(figures)

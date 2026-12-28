@@ -12,11 +12,13 @@
 //   responsible person, the review verdict, auto-merge and the actions the user's rights allow): the first
 //   `OVERVIEW_LIMIT` in the calm overview (`Overview`, `OverviewList`), then "Show all {n}" to the sub-page
 //   (`PullDeepLinkAllScreen`, the shared `FullListPage` with the orders newest and oldest first).
-// - For the release pull request `staging` -> `main` of DFXswiss/agent, the one release action of each workgroup that
-//   links it (`release/ReleaseSection.tsx`, ADR-1821), to a person with a live release grant there only.
+// - For the release pull request `staging` -> `main` of DFXswiss/agent, the one release action of each workgroup where
+//   the person holds a live release grant (`release/ReleaseSection.tsx`, ADR-1821), also when no task links it: the
+//   first `OVERVIEW_LIMIT`, then "Show all" to the sub-page with `?list=release` (`AllReleases`).
 // - For an open release pull request `staging` -> `main` the states of its release review and security review with their
 //   start (`release/ReleaseReviews.tsx`), also when no task links it. One read per organization of the user asks for
-//   them; on every other pull request the hub answers `404`, and nothing of it is shown.
+//   them, and its answer names the workgroups of the person's grants for the release action; on every other pull request
+//   the hub answers `404`, and nothing of it is shown.
 // - Per organization that links it, what the platform's records say of it - the stored decision once served, the
 //   reviews of its head, its tasks with their to-dos, the other records and the earlier heads (`records/
 //   PullRecords.tsx`, docs/platform/pull-request-records.md "The page") - only while the hub has `pull_records` or
@@ -34,7 +36,7 @@
 //   has it); nothing is read.
 //
 // In the DFX Work design: the page head with "Open on GitHub" as its tool, the links as the card table of the pull
-// request lists (`PullRow` with `table` under `PullHead`: state and checks as rings, every action in the row's menu,
+// request lists (`PullRow` under `PullHead`: state and checks as rings, every action in the row's menu,
 // the details in the row's dialog), each with its organization and workgroup above it, and one card per organization
 // that names who is responsible.
 //
@@ -59,13 +61,22 @@ import { CARD, CARD_SECTION, CARD_TITLE } from '../../calm/Card';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { Overview, OverviewList } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
+import { useQueryParam } from '../../calm/useQuery';
 import { ciStartOn, mergeRequestsOn } from '../../../core/work/features';
 import { CiStartSection } from '../../cistart/CiStartSection';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { MergeRequestSection } from '../../merges/MergeRequestSection';
-import { ReleaseReviews } from '../../release/ReleaseReviews';
-import { ReleaseSections } from '../../release/ReleaseSection';
+import { type GrantPlace, ReleaseReviews, useGrantPlaces } from '../../release/ReleaseReviews';
+import {
+  LIST_KEY,
+  RELEASE_LIST,
+  type ReleasePlace,
+  releasePlaceKey,
+  ReleasePlaceRow,
+  ReleaseSections,
+  useReleasePlaces,
+} from '../../release/ReleaseSection';
 import { PullNotes } from '../../records/PullNotes';
 import { PullRecords } from '../../records/PullRecords';
 import type { RowProps } from '../../lists/WindowedList';
@@ -101,11 +112,14 @@ export function PullDeepLinkScreen() {
   );
 }
 
-/** The sub-page of every link (module comment). */
+/** The sub-page of every link, or with `?list=release` of every workgroup of the release action (module comment). */
 export function PullDeepLinkAllScreen() {
   const ref = useRoutePull();
+  const [list] = useQueryParam(LIST_KEY);
   if (ref === null) return <Invalid />;
-  return <Lookup key={pullKey(ref)} pull={ref} page={(pull, status) => <AllLinks pull={pull} status={status} />} />;
+  const page = (pull: PullRef, status: Status) =>
+    list === RELEASE_LIST ? <AllReleases pull={pull} status={status} /> : <AllLinks pull={pull} status={status} />;
+  return <Lookup key={pullKey(ref)} pull={ref} page={page} />;
 }
 
 /** A malformed address, in the frame of the error pages (module comment). */
@@ -172,7 +186,7 @@ function Hit({ item }: RowProps<DeepLinkHit>) {
       data-task={link.taskId}
     >
       <Place org={item.org} wg={link.wg} />
-      <PullRow org={item.org} link={link} writer={item.writer} showTask table />
+      <PullRow org={item.org} link={link} writer={item.writer} showTask />
     </div>
   );
 }
@@ -317,6 +331,7 @@ function Found({
   const { t, locale } = useI18n();
   const { hits, tasks } = found;
   const [branches, setBranches] = useState<PullBranches | null>(null);
+  const [granted, setGranted] = useState<readonly GrantPlace[] | null>(null);
   return (
     <>
       {hits.length === 0 && tasks.length === 0 && (
@@ -353,8 +368,12 @@ function Found({
         {/* what tasks noted about the pull request (ADR-2925); no card without a note */}
         <PullNotes pull={pull} found={found} />
         <CiStartSections pull={pull} hits={hits} />
-        <ReleaseSections pull={pull} hits={hits} />
-        <ReleaseReviews pull={pull} release={branches?.base === 'main' && branches.head === 'staging'} />
+        <ReleaseSections pull={pull} hits={hits} granted={granted} />
+        <ReleaseReviews
+          pull={pull}
+          release={branches?.base === 'main' && branches.head === 'staging'}
+          onPlaces={setGranted}
+        />
         {tasks.map(({ org, responsible }) => (
           <section key={org} className={CARD_SECTION} data-testid="deeplink.tasks" data-org={org}>
             <OrgName org={org} />
@@ -487,6 +506,97 @@ function AllLinks({ pull, status }: { readonly pull: PullRef; readonly status: S
         <p className="text-sm text-gray-700" data-testid="deeplink.all.empty" data-status={status.kind}>
           {t(found === null ? 'pulls.deeplink.loading' : 'pulls.deeplink.all.empty')}
         </p>
+      }
+    />
+  );
+}
+
+/** One workgroup of the release action: its organization and name, then the action where the person holds a grant. */
+function Release({ item }: RowProps<ReleasePlace>) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1" data-testid="release.all.place" data-wg={item.wg}>
+      <Place org={item.org} wg={item.wg} />
+      <ReleasePlaceRow item={item} />
+    </div>
+  );
+}
+
+/** What the search of the release sub-page matches per workgroup (by `releasePlaceKey`): the names its row shows, as
+ *  `useHitTexts` reads them. */
+function usePlaceTexts(places: readonly ReleasePlace[]): ReadonlyMap<string, string> {
+  const { app } = useAppEnv();
+  const select = useCallback(
+    (state: StoreState): string =>
+      JSON.stringify(
+        places.map(({ org, wg }) => {
+          const directory = selectDirectory(org)(state);
+          return [directory.orgName ?? '', directory.workgroups.get(wg) ?? ''].join(' ');
+        }),
+      ),
+    [places],
+  );
+  const encoded = useStore(select, app.store);
+  return useMemo(() => {
+    const texts = JSON.parse(encoded) as string[];
+    return new Map(places.map((place, index) => [releasePlaceKey(place), texts[index]!]));
+  }, [places, encoded]);
+}
+
+/** The sub-page of every workgroup of the release action in the shared sub-page shell: those of a grant first, or by
+ *  name. Only the rows in the window ask for their grant. It lists nothing until the links and the grants are read, and
+ *  says that there is none only when no read of the grants failed. */
+function AllReleases({ pull, status }: { readonly pull: PullRef; readonly status: Status }) {
+  const { t } = useI18n();
+  const line = useCountLine();
+  const { places: granted, failed } = useGrantPlaces(pull);
+  const found = status.kind === 'ready' && granted !== null ? status.found : null;
+  const places = useReleasePlaces(pull, found?.hits ?? NO_HITS, granted);
+  const texts = usePlaceTexts(places);
+  const text = useCallback((place: ReleasePlace) => texts.get(releasePlaceKey(place))!, [texts]);
+  const sorts = useMemo<readonly SortDef<ReleasePlace>[]>(
+    () => [
+      { id: 'grant', label: t('pulls.deeplink.release.sort.grant'), compare: () => 0 },
+      { id: 'name', label: t('pulls.deeplink.release.sort.name'), compare: (a, b) => text(a).localeCompare(text(b)) },
+    ],
+    [t, text],
+  );
+  const name = pullLabel(pull);
+  return (
+    <FullListPage<ReleasePlace>
+      title={t('pulls.deeplink.release.title', { name })}
+      back={{ to: deepLinkPath(pull), label: t('pulls.deeplink.all.back', { name }) }}
+      listId="pulls.deeplink"
+      items={places}
+      getKey={releasePlaceKey}
+      Row={Release}
+      text={text}
+      searchLabel={t('pulls.deeplink.release.search')}
+      searchPlaceholder={t('pulls.deeplink.release.search')}
+      sorts={sorts}
+      ready={found !== null && (places.length > 0 || failed === 0)}
+      testId="release.all"
+      intro={
+        found !== null && (
+          <>
+            <Notes found={found} />
+            {failed > 0 && (
+              <p role="alert" className="text-sm text-red-800" data-testid="release.all.failed">
+                {line('pulls.deeplink.unchecked', failed)}
+              </p>
+            )}
+          </>
+        )
+      }
+      empty={
+        (found === null || failed === 0) && (
+          <p
+            className="text-sm text-gray-700"
+            data-testid="release.all.empty"
+            data-status={found === null ? 'loading' : 'ready'}
+          >
+            {t(found === null ? 'pulls.deeplink.loading' : 'pulls.deeplink.release.empty')}
+          </p>
+        )
       }
     />
   );

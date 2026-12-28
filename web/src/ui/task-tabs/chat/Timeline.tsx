@@ -4,8 +4,8 @@
 // indented and labelled with their place in the session tree ("Subagent 1.2").
 //
 // Long chats (HOT-05, ADR-086 section 1): runs of file changes are one `file-group` row (`core/chat/files.ts`); the
-// rows are a `WindowedList` in follow mode at the end (`WINDOW` rows at first, "Show earlier items" adds `PAGE`, at
-// most `MAX_ROWS`), memoized on their content (`sameItem`) so a new event renders only the new row. "Jump to the
+// rows are a `WindowedList` in follow mode at the end (`WINDOW` rows at first, `PAGE` more when the reader comes to an
+// end, at most `MAX_ROWS`), memoized on their content (`sameItem`) so a new event renders only the new row. "Jump to the
 // latest item" scrolls to and focuses the last row. The chat of the DFX Work design (`newestFirst`, the tab "Chat" and
 // the session page) shows the same rows newest first, below its composer: the list's newest end is then its start.
 //
@@ -26,6 +26,7 @@ import { createContext, useContext, useMemo } from 'react';
 import { useI18n } from '../../i18n';
 import { WindowedList, type RowAttributes } from '../../lists/WindowedList';
 import { chatItems, claudeItems, type ChatItem } from '../../registries/chat-items';
+import { TaskPages } from '../../task-pages';
 import { ClaudeLine } from '../terminal/look';
 import { EventTime } from './EventTime';
 
@@ -38,7 +39,7 @@ const LookContext = createContext<Look>('chat');
 
 const renderers = (look: Look): ReadonlyMap<string, ChatItem> => (look === 'claude' ? CLAUDE_RENDERERS : RENDERERS);
 
-/** Rows rendered at first and after "Jump to the latest item", rows added by "Show earlier items", the cap. */
+/** Rows rendered at first and after "Jump to the latest item", rows added near an end, the cap. */
 export const WINDOW = 100;
 export const PAGE = 50;
 export const MAX_ROWS = 150;
@@ -120,15 +121,19 @@ export function Timeline({
   items,
   empty,
   listId,
+  pages,
   paging,
   look = 'chat',
   working = false,
   withdrawn = NONE,
   newestFirst = false,
+  headAbove = false,
 }: {
   readonly items: readonly TimelineItem[];
   readonly empty: string;
   readonly listId: 'task.chat' | 'session.chat';
+  /** The address of the task whose list pages this reader can read (`task-pages.ts`): "Show all" leads below it. */
+  readonly pages: string;
   /** Server paging of earlier items, when the loader offers it. */
   readonly paging?: ListPaging;
   /** The chat's cards or Claude Code's look (the tab "Claude Code"). */
@@ -140,6 +145,8 @@ export function Timeline({
   /** The newest item first, below a composer that stands above the list (the DFX Work design's conversation card);
    *  absent: the newest last, as a protocol reads (Claude Code's look). */
   readonly newestFirst?: boolean;
+  /** The list stands below the head of a page that opens at that head (the support's view of a task): `WindowedList`. */
+  readonly headAbove?: boolean;
 }) {
   const claude = look === 'claude';
   const first = newestFirst && !claude;
@@ -158,40 +165,44 @@ export function Timeline({
     return turns(groupTools(files), working, withdrawn);
   }, [items, look, claude, working, withdrawn, first]);
   return (
-    <LookContext.Provider value={look}>
-      <WindowedList
-        listId={listId}
-        items={rows}
-        getKey={key}
-        Row={Row}
-        same={sameItem}
-        newest={first ? 'start' : 'end'}
-        size={WINDOW}
-        page={PAGE}
-        maxRows={MAX_ROWS}
-        as="ol"
-        className={claude ? 'flex flex-col gap-5' : 'flex flex-col gap-4'}
-        rowAttributes={claude ? claudeAttributes : attributes}
-        testId="chat.timeline"
-        testIds={{ older: 'chat.earlier', newest: 'chat.latest', newer: 'chat.later', loadMore: 'chat.load-more' }}
-        labels={{ older: 'chat-list.earlier', newest: 'chat-list.latest' }}
-        {...(paging !== undefined && {
-          hasMore: paging.hasMore,
-          loading: paging.loading,
-          onLoadMore: paging.loadMore,
-        })}
-        empty={
-          claude ? (
-            <ClaudeLine dim testId="chat.empty">
-              {empty}
-            </ClaudeLine>
-          ) : (
-            <p className="text-sm text-gray-600" data-testid="chat.empty">
-              {empty}
-            </p>
-          )
-        }
-      />
-    </LookContext.Provider>
+    <TaskPages.Provider value={pages}>
+      <LookContext.Provider value={look}>
+        <WindowedList
+          listId={listId}
+          items={rows}
+          getKey={key}
+          Row={Row}
+          same={sameItem}
+          newest={first ? 'start' : 'end'}
+          headAbove={headAbove}
+          size={WINDOW}
+          page={PAGE}
+          maxRows={MAX_ROWS}
+          as="ol"
+          className={claude ? 'flex flex-col gap-5' : 'flex flex-col gap-4'}
+          rowAttributes={claude ? claudeAttributes : attributes}
+          testId="chat.timeline"
+          testIds={{ newest: 'chat.latest' }}
+          newestLabel="chat-list.latest"
+          {...(paging !== undefined && {
+            hasMore: paging.hasMore,
+            loading: paging.loading,
+            failed: paging.failed,
+            onLoadMore: paging.loadMore,
+          })}
+          empty={
+            claude ? (
+              <ClaudeLine dim testId="chat.empty">
+                {empty}
+              </ClaudeLine>
+            ) : (
+              <p className="text-sm text-gray-600" data-testid="chat.empty">
+                {empty}
+              </p>
+            )
+          }
+        />
+      </LookContext.Provider>
+    </TaskPages.Provider>
   );
 }

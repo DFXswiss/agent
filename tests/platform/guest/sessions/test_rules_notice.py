@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from agent_guest import codex_stdio, harness, hooks, relay, rules_notice, sessions
+from agent_guest import harness, hooks, relay, rules_notice, sessions
 from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import turns
@@ -135,7 +135,8 @@ def test_the_operation_types_and_the_index_of_the_topics_are_part_of_the_rules(
     assert told(manager) == []
     entry.write_text("<!-- when: to run tests -->\nRun them.\n", encoding="utf-8")
     resume(manager)
-    types = "\n".join([harness.OPERATIONS_HEADING, "", *harness.OPERATIONS_LINES, "", "`test`: run"])
+    explained = harness.OPERATIONS_LINE.format(area="test", name="run")
+    types = "\n".join([harness.OPERATIONS_HEADING, "", explained, *harness.OPERATIONS_LINES, "", "`test`: run"])
     assert told(manager) == [f"{WHOLE}{RULES}\n{types}\n\n{index}"]
 
 
@@ -496,7 +497,9 @@ def test_the_second_program_gets_all_rules_in_front_of_a_prompt_they_fit(
     launcher = ThreadLauncher()
     enable(manager, launcher)
     body = codex_request(resume_claude_session_id=THREAD)
-    long_prompt = "p" * (codex_stdio.MAX_PROMPT - 10_000)
+    # room for the rules in front of a short prompt, counted at six bytes each, and not in front of a long one
+    monkeypatch.setattr(sessions, "MAX_PROMPT", 6 * rules_notice.CORE_BYTES + 12_000)
+    long_prompt = "p" * 40_000
     body["initial_prompt"]["text"] = long_prompt
     manager.create(body)
     had_a_turn(launcher.home, THREAD)

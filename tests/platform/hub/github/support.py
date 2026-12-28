@@ -28,6 +28,7 @@ from tests.platform.hub.conftest import HubHarness
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.seeding import storing
 
 NO_CONTRACT = {"contract": False}
 
@@ -60,7 +61,7 @@ class Studio:
         return self.desk.world.rows(query, *params)
 
     def execute(self, query: str, *params: object) -> None:
-        with self.hub.pool.connection() as connection, connection.transaction():
+        with storing(self.hub.pool) as connection:
             connection.execute(query, params)
 
     def promote(self, user: Actor) -> Actor:

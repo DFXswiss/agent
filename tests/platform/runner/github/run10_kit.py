@@ -374,7 +374,7 @@ async def no_fetch(*args: Any) -> int:
 def no_pushes(monkeypatch: pytest.MonkeyPatch) -> None:
     """GitHub takes no Git push: what a push would carry goes over REST (`gitsend`)."""
 
-    async def refused_push(*_args: Any) -> int:
+    async def refused_push(*_args: Any, **_kw: Any) -> int:
         raise GitHubError("forbidden", status=403)
 
     monkeypatch.setattr(GitHubClient, "receive_pack_refs", refused_push)
@@ -383,7 +383,7 @@ def no_pushes(monkeypatch: pytest.MonkeyPatch) -> None:
 def no_git(monkeypatch: pytest.MonkeyPatch) -> None:
     """GitHub answers nothing over the Git protocol: what the runner reads and writes then is the REST way."""
 
-    async def refused_fetch(*_args: Any) -> int:
+    async def refused_fetch(*_args: Any, **_kw: Any) -> int:
         raise GitHubError("forbidden", status=403)
 
     no_pushes(monkeypatch)
@@ -408,7 +408,7 @@ class NoGit:
     async def kept(self, *_args: Any) -> bytes | None:
         return None
 
-    async def upload_pack(self, *_args: Any) -> int:
+    async def upload_pack(self, *_args: Any, **_kw: Any) -> int:
         raise GitHubError("forbidden", status=403)
 
 

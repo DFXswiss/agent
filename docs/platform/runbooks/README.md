@@ -18,7 +18,7 @@ The cutover to production is a separate plan: [CUTOVER.md](../CUTOVER.md).
 - Runbook: [runner-installation.md](runner-installation.md)
   - Covers: Runner installation as LaunchDaemon, configuration, `doctor`, operator markers, failing inbox consumers, uninstall, stripping an existing runner device (rule E-62, ADR-538)
 - Runbook: [operator-subscriptions.md](operator-subscriptions.md)
-  - Covers: The operator's Claude subscriptions for approved organizations: the central procedure (ADR-538), and on a platform device token files, approval, `doctor`, log and metrics as legacy path until the strip (ADR-052)
+  - Covers: The operator's subscriptions for approved organizations: logged in centrally as further subscriptions with the use `pool`, approval, check, and moving a device away from its token files (ADR-538)
 - Runbook: [subscription-relogin.md](subscription-relogin.md)
   - Covers: Logging a Claude subscription in again after "Check needed", "Login needed" or "no data": automatic only with an own mailbox, the manual browser path step by step, keeping a measure-only subscription measure-only, pitfalls
 - Runbook: [model-access.md](model-access.md)
@@ -30,6 +30,8 @@ The cutover to production is a separate plan: [CUTOVER.md](../CUTOVER.md).
     the device's side (`runner_update.py`, the switch-over the first release does by itself, drain, way back), the hub's restore point, faults (ADR-758, ADR-618)
 - Runbook: [production-release-without-ssh.md](production-release-without-ssh.md)
   - Covers: The production release of the hub without SSH (ADR-849): from the merged release pull request through the device's proposal, the approval page and one allowlisted key to the running commit; what an approver needs in order, reading what the device did, known limits, the device side
+- Runbook: [one-step-release.md](one-step-release.md)
+  - Covers: The one approval on the release pull request `staging` -> `main` of DFXswiss/agent (ADR-1821): what nobody has to do, the regular way before it (light checks, fresh results, the two reviews with their record comments, the re-run of the gate), the administrator's exception, and who removes each reason the page names
 - Runbook: [release-gate-trust.md](release-gate-trust.md)
   - Covers: The trusted configuration of the release gate of DFXswiss/agent (ADR-1821): the setting, the files of the device's allowlist, device key and target, their owner and mode, what counts and how an operator changes it
 - Runbook: [hub-operation.md](hub-operation.md)

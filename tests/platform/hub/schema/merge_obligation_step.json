@@ -26,7 +26,14 @@
     "tag": null,
     "number": null
   },
+  "triggers": [
+    ["merge_obligation_step_open", "A", ["insert"], "merge_obligation_open"]
+  ],
   "notes": {
+    "triggers": [
+      "the links of the open obligations in merge_obligation_open, for every writer (migration",
+      "20261226171500_merge_obligation_open; 4 = insert, after, once per statement)"
+    ],
     "primary_key": [
       "ADR-1153, migration 20261214132141_merge_obligation"
     ],

@@ -1885,6 +1885,7 @@ def test_a_failing_boundary_deletes_the_vms_that_hold_nothing_of_a_session(world
         run = await vms.obtain(session(), scope="run", cpus=4)
         fresh = (await request(vms))["workvm_id"]
         await records.update(vms.deps.db, fresh, state="starting")
+        vms.came_up.discard(fresh)  # as one whose start is not over
         world.boundary = False
         first = await vms.guard_pass()
         world.boundary = True
@@ -2989,7 +2990,7 @@ def test_the_guard_counts_only_the_vms_it_deleted(world: World) -> None:
     async def closed() -> bool:
         return False
 
-    async def broken(_vm: Any, *, reason: str) -> None:
+    async def broken(_vm: Any, *, reason: str, ask: bool) -> None:
         raise RuntimeError("delete")
 
     async def body(vms: WorkVms) -> list[str]:

@@ -28,6 +28,7 @@ from agent_runner.github import (
     ready_rule,
     ready_shapes,
     ready_target,
+    rebase,
     text_gate,
 )
 from agent_runner.github.client import (
@@ -46,7 +47,7 @@ from agent_runner.vaultuse import web
 
 from ..credentials.kit import Env
 from .conftest import PUBLIC, REPO, TOKEN, GitHub
-from .run10_kit import R10, no_pushes, refused, run10
+from .run10_kit import R10, no_pushes, refused, run10, writes
 from .run10_kit import world as run10_world
 from .test_app_pipeline import mock_client
 from .test_executors import fails, precheck_request, with_env
@@ -241,7 +242,7 @@ def test_a_new_pull_request_that_is_no_draft_is_refused(store_dsn: str, start_gi
         assert ready_code(op) == "new_pull_not_draft"
         op = await r.run(sid, "github.create_pull_request", params, key="explicit")
         assert ready_code(op) == "new_pull_not_draft"
-        assert not any(line.startswith("POST") for line in github.paths())
+        assert writes(github.paths()) == []
         done = await r.run(sid, "github.create_pull_request", {**params, "draft": True}, key="draft")
         assert done.state == "succeeded", done.answer
         assert done.result is not None
@@ -1003,7 +1004,8 @@ def test_the_allowlist_names_every_mutation_the_runner_sends() -> None:
 def test_a_web_request_to_github_graphql_names_no_mutation_off_the_allowlist() -> None:
     """On a GitHub GraphQL endpoint (`api.github.com/graphql`, `/api/graphql` on any host, or a path still escaped
     after decoding) the word `mutation` outside the body's query texts, a body whose queries do not read, or a mutation
-    off the allowlist is refused; queries and `convertPullRequestToDraft` pass there. Another service's GraphQL
+    off the web's own list is refused, also `updateRefs`, which only `github.rebase` sends; queries and
+    `convertPullRequestToDraft` pass there. Another service's GraphQL
     mutations (Linear's `commentCreate`) and a REST write that names the word - an issue comment about mutation
     testing - go out; the names that open or ready a pull request are refused on every host."""
     star = 'mutation { addStar(input: {starrableId: "R"}) { clientMutationId } }'
@@ -1011,6 +1013,7 @@ def test_a_web_request_to_github_graphql_names_no_mutation_off_the_allowlist() -
     create = 'mutation { createPullRequest(input: {repositoryId: "R"}) { clientMutationId } }'
     draft, ready, endpoint = pull_update.TO_DRAFT, TO_READY, f"{GH}/graphql"
     for params in (
+        web_params("POST", endpoint, json.dumps({"query": rebase.MOVE, "variables": {"name": "refs/heads/main"}})),
         web_params("POST", endpoint, json.dumps({"query": draft, "variables": {"m": "mutation"}})),
         web_params("POST", endpoint, "query=" + quote(star, safe="")),
         web_params("POST", endpoint, json.dumps([{"query": draft}, 1])),

@@ -9,15 +9,15 @@ apart from the exceptions below. Equality is the default: a browser route added 
 change here.
 
 The only exceptions are the WebAuthn ceremonies themselves, which cannot be performed without an authenticator, and the
-pass to a sandbox's screen (ADR-106 section 3a), because only the person takes a screen over; each entry of
+pass to a sandbox's screen (ADR-106 section 3a), which belongs to the button of the person's web page; each entry of
 `EXCEPTIONS` names its reason. The confirmation of a main orchestrator (`POST /v1/me/agents`) is admitted
 too, and its handler decides: for an account with a passkey its essence is the person's passkey approval (concept
 idea 34), so an agent gets `403 forbidden` there; the agent of an account without a passkey (an account of an agent
 alone, rule E-27, KOR-62) confirms a further orchestrator itself (ADR-432: next to the user's other agents, none is
 replaced). The client end of a VNC tunnel
-(`GET /v1/vnc/{request}`) is admitted as well, and its handler (`agent_hub.vnc.routes`) closes it for an agent with
-its own identity unless it presents the person's one-time pass to that one screen (ADR-106 section 3a): only the user's
-own identity takes over a screen (ADR-106 section 1, E-39). Where the web client
+(`GET /v1/vnc/{request}`) is admitted as well, and its handler (`agent_hub.vnc.routes`) takes the one who signed the
+request, the user or the user's agent, and closes it for every other key unless it presents the person's one-time pass
+to that one screen (ADR-106 sections 3a and 3b). Where the web client
 needs a passkey gesture (adding a passkey), the agent tool opens the page in the user's browser. A `confirmed` agent
 (paired, not yet claimed) may only claim and fetch the handover of a remote pairing (`CONFIRMED_ROUTES`, ADR-067);
 agents also have their own routes (authentication class `agent`). `tests/platform/hub/agents/test_scope.py` checks
@@ -71,8 +71,9 @@ EXCEPTIONS: Mapping[tuple[str, str], str] = {
         "/v1/workgroups/{wg}/release-approvals",
     ): "gives a release approval of DFXswiss/agent (ADR-1821): a WebAuthn "
     "get() of the person's own passkey in the browser; no agent, local or hosted, signs or approves",
-    ("POST", "/v1/vnc/{request}/passes"): "gives a pass to the screen of a sandbox (ADR-106 section 3a): only the "
-    "person takes a screen over, from the signed-in browser; no agent, local or hosted, gets a pass",
+    ("POST", "/v1/vnc/{request}/passes"): "gives a pass to the screen of a sandbox to the helper of the web's "
+    "button (ADR-106 section 3a): only the signed-in browser asks for it; an agent asks for the screen itself "
+    "(section 3b)",
 }
 
 

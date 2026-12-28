@@ -1,8 +1,8 @@
 // U-WEB-ui-tasks (ADR-455 section 5): the table view of the dashboard in jsdom against the core test world – the
 // cells of every built-in column and of every custom field type with their names, the column chooser (show, hide,
 // move, narrower, wider), the drag handle, the order (client and hub), the filters per column (hub, text, options,
-// range, yes/no), inline edit of every editable kind of cell with its refusals, "Load more", "Load all", the empty
-// list and a failed list.
+// range, yes/no), inline edit of every editable kind of cell with its refusals, the window that moves as the
+// reader scrolls, the pages the table reads by itself, the empty list and a failed list.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
@@ -27,6 +27,7 @@ import { hubKey, NO_FILTERS, type TicketFilterValues } from '../../src/ui/screen
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+import { readBack, readOn } from './reach';
 
 const A = '0190f000-0000-7000-8000-00000000000a';
 const B = '0190f000-0000-7000-8000-00000000000b';
@@ -403,12 +404,14 @@ describe('the table view', () => {
     });
     await waitFor(() => expect(rows()).toHaveLength(2));
     fireEvent.click(screen.getByTestId('table.columns'));
-    const item = (name: string) =>
-      screen.getAllByTestId('table.columns.item').find((entry) => entry.textContent?.startsWith(name))!;
+    // ten at a time, the others by the search (which keeps a renamed column: its own name counts as well)
+    expect(screen.getAllByTestId('table.columns.item')).toHaveLength(10);
+    const item = (name: string) => {
+      fireEvent.change(screen.getByTestId('table.columns.picker.search'), { target: { value: name } });
+      return screen.queryAllByTestId('table.columns.item').find((entry) => entry.textContent?.startsWith(name))!;
+    };
     // an archived field is offered no more
-    expect(screen.getAllByTestId('table.columns.item').some((entry) => entry.textContent?.includes('Gone'))).toBe(
-      false,
-    );
+    expect(item('Gone')).toBeUndefined();
     fireEvent.click(within(item('ID')).getByTestId('table.columns.toggle'));
     expect(seen.config.columns.at(-1)).toBe(fieldColumn(F.id));
     fireEvent.click(within(item('ID')).getByTestId('table.columns.left'));
@@ -478,7 +481,7 @@ describe('the table view', () => {
     await waitFor(() => expect(order()).toEqual([A, B]));
     sortBy('Due');
     await waitFor(() => expect(order()).toEqual([A, B]));
-    expect(screen.queryByTestId('table.load-all')).toBeNull();
+    expect(screen.queryByTestId('table.rows.older')).toBeNull();
   });
 
   it('sorts by each of the 18 columns, ascending and descending in opposite orders', async () => {
@@ -1184,7 +1187,7 @@ describe('inline edit', () => {
     expect(value(A, 'labels')).toContain('Backend');
   });
 
-  it('offers the labels of a filter 20 at a time, narrowed by a search', async () => {
+  it('offers the labels of a filter ten at a time, narrowed by a search', async () => {
     const { t } = await world();
     const many: Label[] = Array.from({ length: 25 }, (_, index) => ({
       id: `0190f000-0000-7000-8000-0000000004${String(index).padStart(2, '0')}`,
@@ -1195,7 +1198,7 @@ describe('inline edit', () => {
     const seen = mount(t, { labels: new Map([[t.org, many]]) });
     await waitFor(() => expect(rows()).toHaveLength(2));
     fireEvent.click(screen.getByTestId('table.filter.labels'));
-    expect(screen.getAllByTestId('table.filter.labels.picker.option')).toHaveLength(20);
+    expect(screen.getAllByTestId('table.filter.labels.picker.option')).toHaveLength(10);
     expect(screen.getByTestId('table.filter.labels.picker.picker.more')).toBeInTheDocument();
     fireEvent.change(screen.getByTestId('table.filter.labels.picker.picker.search'), { target: { value: 'label 24' } });
     const [only] = screen.getAllByTestId('table.filter.labels.picker.option');
@@ -1204,7 +1207,7 @@ describe('inline edit', () => {
     expect(seen.labels).toEqual([many[24]!.id]);
   });
 
-  it('offers the options of a choice field filter 20 at a time, narrowed by a search', async () => {
+  it('offers the options of a choice field filter ten at a time, narrowed by a search', async () => {
     const { t } = await world();
     const options = Array.from({ length: 25 }, (_, index) => ({
       id: `0190f000-0000-7000-8000-0000000007${String(index).padStart(2, '0')}`,
@@ -1214,11 +1217,19 @@ describe('inline edit', () => {
     await waitFor(() => expect(rows()).toHaveLength(2));
     const column = fieldColumn(F.tags);
     fireEvent.click(screen.getByTestId(`table.filter.${column}`));
-    expect(screen.getAllByTestId(`table.filter.${column}.option`)).toHaveLength(20);
+    expect(screen.getAllByTestId(`table.filter.${column}.option`)).toHaveLength(10);
     fireEvent.change(screen.getByTestId(`table.filter.${column}.picker.search`), { target: { value: 'tag 24' } });
     expect(
       screen.getAllByTestId(`table.filter.${column}.option`).map((node) => node.getAttribute('data-option')),
     ).toEqual([options[24]!.id]);
+    expect(screen.queryByTestId(`table.filter.${column}.picker.chosen`)).toBeNull();
+    fireEvent.click(screen.getByTestId(`table.filter.${column}.option`));
+    // the chosen option stays named while the search hides it, and stays chosen
+    fireEvent.change(screen.getByTestId(`table.filter.${column}.picker.search`), { target: { value: 'no such tag' } });
+    expect(screen.queryAllByTestId(`table.filter.${column}.option`)).toHaveLength(0);
+    expect(screen.getByTestId(`table.filter.${column}.picker.chosen`)).toHaveTextContent('Chosen (1): Tag 24');
+    fireEvent.change(screen.getByTestId(`table.filter.${column}.picker.search`), { target: { value: 'tag 24' } });
+    expect(screen.getByTestId(`table.filter.${column}.option`)).toBeChecked();
   });
 
   it('edits a task without any task.fields once its workgroup was read to the start, and an empty field', async () => {
@@ -1268,7 +1279,7 @@ describe('inline edit', () => {
     expect(t.client.of('POST /v1/events')).toHaveLength(3);
   });
 
-  it('renders a window of 200 of 250 loaded rows at a time, never more, each row with its own key', async () => {
+  it('renders at most 200 of 250 loaded rows at a time as the reader scrolls, each row with its own key', async () => {
     const { t } = await world();
     // the ~220-row list of the owner and more: 250 tasks in one page, every one with its key "SEC-NNN"
     const many = Array.from(
@@ -1299,25 +1310,28 @@ describe('inline edit', () => {
       ),
     );
     mount(t, { config: { ...ALL, columns: ['number', 'status', fieldColumn(F.id)] } });
-    await waitFor(() => expect(rows()).toHaveLength(TABLE_ROWS));
+    await waitFor(() => expect(rows()).toHaveLength(100));
     expect(screen.getByTestId('table.count')).toHaveTextContent('Tasks loaded: 250');
-    expect(screen.getByTestId('table.window')).toHaveTextContent('Rows 1–200 of 250');
-    expect(screen.queryByTestId('table.previous')).toBeNull();
-    expect(screen.getByTestId('table.next')).toHaveTextContent('Next 50');
+    // above the rows: nothing stands below a table that reads on by itself
+    expect(screen.getByTestId('table.count').compareDocumentPosition(screen.getByTestId('table.grid'))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
     const first = rows().map((item) => item.dataset.task!);
-    // the next window: the 50 rows after them – the 200 before are no longer rendered
-    fireEvent.click(screen.getByTestId('table.next'));
-    await waitFor(() => expect(rows()).toHaveLength(50));
-    expect(screen.getByTestId('table.window')).toHaveTextContent('Rows 201–250 of 250');
-    expect(screen.queryByTestId('table.next')).toBeNull();
-    expect(screen.getByTestId('table.previous')).toHaveTextContent('Previous 200');
-    const second = rows().map((item) => item.dataset.task!);
-    // every row once over both windows, the last one with its own key
-    expect(new Set([...first, ...second]).size).toBe(250);
+    readOn('table.rows');
+    readOn('table.rows');
+    expect(rows()).toHaveLength(TABLE_ROWS);
+    const seen = new Set(rows().map((item) => item.dataset.task!));
+    // past 200 rows the newest ones leave the document
+    readOn('table.rows');
+    expect(rows()).toHaveLength(TABLE_ROWS);
+    expect(rows().some((item) => item.dataset.task === first[0])).toBe(false);
+    expect(screen.queryByTestId('table.rows.older')).toBeNull();
+    for (const item of rows()) seen.add(item.dataset.task!);
+    expect(seen.size).toBe(250);
     expect(value(many[249]!.task_id, fieldColumn(F.id))).toBe('SEC-249');
-    fireEvent.click(screen.getByTestId('table.previous'));
-    await waitFor(() => expect(rows()).toHaveLength(TABLE_ROWS));
-    expect(rows().map((item) => item.dataset.task)).toEqual(first);
+    readBack('table.rows');
+    expect(rows()).toHaveLength(TABLE_ROWS);
+    expect(rows()[0]!.dataset.task).toBe(first[0]);
   });
 
   it('groups 250 rows: the counts of all of them, a window of 200 rendered at a time, none of a collapsed group', async () => {
@@ -1336,14 +1350,14 @@ describe('inline edit', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: many, next_before: null }));
     const group: GroupProps = { by: 'status', collapsed: [], name: (key) => key, onToggle: () => undefined };
     mount(t, { config: { ...ALL, columns: ['number', 'status'] }, group });
-    await waitFor(() => expect(rows()).toHaveLength(TABLE_ROWS));
+    await waitFor(() => expect(rows()).toHaveLength(100));
     const headers = () => screen.getAllByTestId('tasks.group.header').map((item) => item.textContent);
+    // the headers of the rows in the document, each with the count of its whole group
+    expect(headers()).toEqual(['▾todo (220)']);
+    for (let step = 0; step < 3; step += 1) readOn('table.rows');
+    expect(rows()).toHaveLength(TABLE_ROWS);
     expect(headers()).toEqual(['▾todo (220)', '▾completed (30)']);
-    // the next window: the last 20 of "todo" and the 30 of "completed"; the headers and counts stay
-    fireEvent.click(screen.getByTestId('table.next'));
-    await waitFor(() => expect(rows()).toHaveLength(50));
-    expect(headers()).toEqual(['▾todo (220)', '▾completed (30)']);
-    expect(screen.getByTestId('table.window')).toHaveTextContent('Rows 201–250 of 250');
+    expect(screen.queryByTestId('table.rows.older')).toBeNull();
     cleanup();
     // "completed" collapsed: still counted, none of its 30 rows rendered in any window
     const completed = new Set(many.slice(220).map((item) => item.task_id));
@@ -1351,13 +1365,12 @@ describe('inline edit', () => {
       config: { ...ALL, columns: ['number', 'status'] },
       group: { ...group, collapsed: ['completed'] },
     });
-    await waitFor(() => expect(rows()).toHaveLength(TABLE_ROWS));
+    await waitFor(() => expect(rows()).toHaveLength(100));
+    for (let step = 0; step < 3; step += 1) readOn('table.rows');
     expect(headers()).toEqual(['▾todo (220)', '▸completed (30)']);
-    fireEvent.click(screen.getByTestId('table.next'));
-    await waitFor(() => expect(rows()).toHaveLength(20));
-    expect(screen.getByTestId('table.window')).toHaveTextContent('Rows 201–220 of 220');
+    expect(rows()).toHaveLength(TABLE_ROWS);
     expect(rows().some((item) => completed.has(item.dataset.task!))).toBe(false);
-    expect(screen.queryByTestId('table.next')).toBeNull();
+    expect(screen.queryByTestId('table.rows.older')).toBeNull();
   });
 
   it('keeps the window inside the rows when they become fewer', async () => {
@@ -1374,14 +1387,20 @@ describe('inline edit', () => {
     );
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: many, next_before: null }));
     mount(t, { config: { ...ALL, columns: ['number', 'status'] } });
-    await waitFor(() => expect(rows()).toHaveLength(TABLE_ROWS));
-    fireEvent.click(screen.getByTestId('table.next'));
-    fireEvent.click(screen.getByTestId('table.next'));
-    await waitFor(() => expect(screen.getByTestId('table.window')).toHaveTextContent('Rows 401–450 of 450'));
-    // a filter leaves 230 rows: the window moves back to the last whole window of them
+    await waitFor(() => expect(rows()).toHaveLength(100));
+    while (screen.queryByTestId('table.rows.older') !== null) {
+      readOn('table.rows');
+      expect(rows().length).toBeLessThanOrEqual(TABLE_ROWS);
+    }
+    // all of them were active at the same time: the hub's order puts the smallest task ID last
+    expect(rows().at(-1)!.dataset.task).toBe(many[0]!.task_id);
+    // a filter leaves 230 rows: the window moves back into them
     fireEvent.change(screen.getByTestId('table.filter.number.max'), { target: { value: '230' } });
-    await waitFor(() => expect(screen.getByTestId('table.window')).toHaveTextContent('Rows 201–230 of 230'));
-    expect(rows()).toHaveLength(30);
+    await waitFor(() => expect(screen.getByTestId('table.rows')).toHaveAttribute('data-total', '230'));
+    const left = new Set(many.slice(0, 230).map((item) => item.task_id));
+    expect(rows().length).toBeGreaterThan(0);
+    expect(rows().length).toBeLessThanOrEqual(TABLE_ROWS);
+    expect(rows().every((item) => left.has(item.dataset.task!))).toBe(true);
   });
 
   it('renders none of the rows of a collapsed group while counting them', async () => {
@@ -1487,31 +1506,30 @@ describe('inline edit', () => {
 });
 
 describe('paging', () => {
-  it('loads the next page with "Load more" and offers no more after the last one', async () => {
+  it('reads the next page once the reader comes to the end, and no more after the last one', async () => {
     const { t } = await world({ more: true });
     mount(t);
-    await waitFor(() => expect(screen.getByTestId('table.more')).toBeInTheDocument());
+    await waitFor(() => expect(rows()).toHaveLength(1));
     expect(screen.getByTestId('table.count')).toHaveTextContent('Tasks loaded: 1');
-    // no browser order: "Load all" is not offered
-    expect(screen.queryByTestId('table.load-all')).toBeNull();
-    fireEvent.click(screen.getByTestId('table.more'));
+    const lists = () => t.client.of(`GET /v1/workgroups/${t.wg}/tasks`);
+    // in a hub order nothing is read before the reader is there
+    expect(lists().some((call) => call.target.includes('before='))).toBe(false);
+    await waitFor(() => readOn('table.rows'));
     await waitFor(() => expect(rows()).toHaveLength(2));
     // the next page was asked for where the first one ended
-    expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).at(-1)!.target).toContain('before=c1');
+    expect(lists().at(-1)!.target).toContain('before=c1');
     expect(screen.getByTestId('table.count')).toHaveTextContent('Tasks loaded: 2');
-    expect(screen.queryByTestId('table.more')).toBeNull();
+    expect(screen.queryByTestId('table.rows.older')).toBeNull();
   });
 
-  it('loads every page to sort in the browser', async () => {
+  it('reads every page by itself to sort in the browser', async () => {
     const { t } = await world({ more: true });
     mount(t, { config: { ...ALL, sort: { column: 'title', direction: 'asc' } } });
-    await waitFor(() => expect(screen.getByTestId('table.load-all')).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId('table.load-all'));
     await waitFor(() => expect(rows()).toHaveLength(2));
     expect(rows().map((row) => row.dataset.task)).toEqual([B, A]);
   });
 
-  it('stops "Load all" when the table leaves the page', async () => {
+  it('reads no further page once the table has left the page', async () => {
     const { t, rowA, rowB } = await world();
     let answer: (value: unknown) => void = () => undefined;
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
@@ -1520,8 +1538,6 @@ describe('paging', () => {
       return { tasks: [], next_before: null };
     });
     mount(t, { config: { ...ALL, sort: { column: 'title', direction: 'asc' } } });
-    await waitFor(() => expect(screen.getByTestId('table.load-all')).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId('table.load-all'));
     const lists = () => t.client.of(`GET /v1/workgroups/${t.wg}/tasks`);
     await waitFor(() => expect(lists().at(-1)!.target).toContain('before=c1'));
     cleanup();
@@ -1531,11 +1547,9 @@ describe('paging', () => {
     expect(lists().some((call) => call.target.includes('before=c2'))).toBe(false);
   });
 
-  it('loads every page to count the groups while grouped, also in a hub order', async () => {
+  it('reads every page by itself to count the groups while grouped, also in a hub order', async () => {
     const { t } = await world({ more: true });
     mount(t, { group: { by: 'status', collapsed: [], name: (key) => key, onToggle: () => undefined } });
-    await waitFor(() => expect(screen.getByTestId('table.load-all')).toHaveTextContent('Load all to count the groups'));
-    fireEvent.click(screen.getByTestId('table.load-all'));
     await waitFor(() => expect(rows()).toHaveLength(2));
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).at(-1)!.target).toContain('before=c1');
   });

@@ -21,6 +21,7 @@ from agent_runner.github.op_prechecks import PRECHECKS
 from ..credentials.kit import Env
 from ..operations.kit import OKit
 from .conftest import REPO, GitHub
+from .run10_kit import rest
 from .test_executors import execute, fails, own, precheck_request, refused, with_env
 from .test_issues import mocked_env
 from .test_pipeline import pipeline_run
@@ -173,7 +174,7 @@ def test_prechecks_check_the_connection_and_the_repository(store_dsn: str, githu
         found = await PRECHECKS[op_type](precheck_request(env, op_type, {"repo": REPO}))
         # the facts of the label `ci` for the hub (ADR-983): no labels, so nothing read
         no_ci = {
-            "label_ci": {"requested": False, "present": None, "review1": None},
+            "label_ci": {"requested": False, "present": None, "review1": None, "person": False},
             # the reason of a refusal, kept on this device (`label_ci.Facts.detail`, with `unwritable`)
             "label_ci_detail": {"head": None, "reviewed": None, "unwritable": False},
         }
@@ -296,13 +297,11 @@ def test_through_the_pipeline_a_task_changes_title_and_text(store_dsn: str, gith
         assert op.result is not None
         assert (op.result["title"], op.result["draft"]) == ("Fix the login", False)
         # the comment gate reads the base branch and the repository's rule of the text first (ADR-382)
-        # the listing of `.github` names no `CONTRIBUTING.md`, so that path is not asked (`pull_text._named`)
-        rule = (".github", *text_gate.CONTRIBUTING[1:])
-        gate = [f"GET {PULL}", *(f"GET /repos/{REPO}/contents/{path}" for path in rule)]
-        assert github.paths() == [
+        # the rule comes over the Git protocol (`absent.contents`), which costs no counted request
+        assert rest(github.paths()) == [
             "GET /user",
             f"GET /repos/{REPO}",
-            *gate,
+            f"GET {PULL}",
             f"GET {PULL}",
             f"PATCH {PULL}",
         ]

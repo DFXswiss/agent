@@ -48,10 +48,10 @@ nothing and is answered `503 unavailable` with `Retry-After` (`agent_hub.errors.
 (part 2 of ML-05 carries that out). A retirement is never dated before the image's publication.
 
 **The job** (`images.loop`, `agent_hub.images.jobs`), one pass at a time (`LOCK`, taken only when free), in a first
-transaction and one more per waiting build it tries; each reads its builds without a lock, by its own bounded selection,
-decides in memory and claims at its end only the builds it changes, each only while it is free and still the row it
-read (`_claim`, `FOR UPDATE SKIP LOCKED` with the state and placements read; a build a report holds or changed meanwhile
-is left to the next pass):
+transaction, one of the launcher's deletes and one more per waiting build it tries; each reads its builds without a
+lock, by its own bounded selection, decides in memory and claims at its end only the builds it changes, each only while
+it is free and still the row it read (`_check_live` all live builds at once, `_claim` one waiting build, `FOR UPDATE
+SKIP LOCKED` with the state and placements read; a build a report holds or changed meanwhile is left to the next pass):
 
 1. `run_pass`: first the verification of the executors (**Executors**), then the `LIVE_LIMIT` live builds checked
    longest ago (`checked_at`, so every live build is reached in turn):
@@ -59,24 +59,26 @@ is left to the next pass):
    longer takes builds (its runner below the minimum version or `DEVICE_FEATURE` gone; a started one runs on), one
    whose task is gone ends, every other is marked checked;
    before those claims the retirement of each kind whose lock is free - every published image of the kind but the
-   `KEPT` newest - and, while the switch `vm_launcher` is on, the launcher's order to delete a retired image a device's
-   launcher still reports (`_deletes`, `agent_hub.launcher.orders.enqueue`, which never waits for the audit lock), on a
-   bounded page of the reports after a cursor and once per report: another delete of the same image only after a
+   `KEPT` newest.
+2. `delete_pass`, in a transaction of its own and only while the switch `vm_launcher` is on: the launcher's order to
+   delete a retired image a device's launcher still reports (`_deletes`, `agent_hub.launcher.orders.enqueue`, which
+   never waits for the audit lock), on a bounded page of the reports after a cursor and once per report: another delete
+   of the same image only after a
    report evidenced - measured and received - once the earlier delete ended; never of an image a queued start of the
    device names, a start of it ended since the report (both checked again under the device's queue lock), or a live
    build on the device has the digest of; within a device the images never tried first.
-2. `place_pass`, last: the `PLACE_LIMIT` waiting builds tried longest ago (`checked_at`, so a build that cannot be
+3. `place_pass`, last: the `PLACE_LIMIT` waiting builds tried longest ago (`checked_at`, so a build that cannot be
    placed now never holds back the others), each in a transaction of its own that does nothing else, so a call that
    waits for the audit lock waits for one build at most and gets the lock before the next. Before the
    placement's lock it reads, under the pass lock, the live builds of every device and executor (`_DEVICE_LOAD`,
    `_EXECUTOR_LOAD`: only a placement pass makes a build live, and a report or an order only lowers what they hold)
    and the plan of the build, its workgroup's candidates (`load.candidates`); then it takes the placement's lock
-   (`agent_hub.scheduler.occupancy.LOCK`, the audit lock) only when free and holds it only through the ranking of the
-   plan on what holds now (the plan's devices still online candidates of the workgroup, `load.current`, and the
-   occupancy, the disk reservations, the classes, the bookings and the announced feature, read again after the lock),
-   the claim and the write of its one build to its commit, so a call that appends an audit row waits for no read of
-   the candidates. Its admission is atomic: a build is placed only on a device that has room for the build's size in its
-   own class, however many builds it holds - judged as a placed test run's target is (ADR-1776),
+   (`agent_hub.scheduler.occupancy.try_lock`, after the audit lock) only when free and holds it only through the
+   ranking of the plan on what holds now (the plan's devices still online candidates of the workgroup, `load.current`,
+   and the occupancy, the disk reservations, the classes, the bookings and the announced feature, read again after the
+   lock), the claim and the write of its one build to its commit, so a call that appends an audit row waits for no read
+   of the candidates. Its admission is atomic: a build is placed only on a device that has room for the build's size in
+   its own class, however many builds it holds - judged as a placed test run's target is (ADR-1776),
    never by the workgroup's session VM: the class offers the size, the disk of its clone fits the measured figures less
    every promise of disk not yet measured (the hub's reservations, the live image builds not started yet or started
    since the measurement among them, those placed before it in the same pass included, judged against the same disk
@@ -110,10 +112,11 @@ unavailable` with `Retry-After`, so the insert of an image never waits for anoth
 same digest.
 
 **Executors**: which central executors keep images - a valid central certificate by the verified platform log and the
-feature `EXECUTOR_FEATURE` announced - only the job verifies, at the start of each pass (`verify_executors`, through
-`agent_hub.central.store.executors`, which reads every stored certificate and, on a cold cache, the whole platform log);
-it records at most `EXECUTORS_MAX` of them with the time of the verification in `hub.vm_image_executor` and drops the
-others. Every request reads that record (`serving`, `serves`): the executors verified within `FRESH_S`, newest first and
+feature `EXECUTOR_FEATURE` announced - only the job verifies, at the start of each pass (`verify_executors`: the newest
+certificate of each device that announced the feature, whatever the history of the certificates, and, on a cold cache,
+the whole platform log); it records at most `EXECUTORS_MAX` of them with the time of the verification in
+`hub.vm_image_executor` and drops the others.
+Every request reads that record (`serving`, `serves`): the executors verified within `FRESH_S`, newest first and
 at most `EXECUTORS_MAX`, then online now and with a usable channel (`_carries`, `usable_channel`), each statement
 bounded whatever the history; it never verifies a certificate or the platform log itself (ADR-1191). An executor the
 job no longer verifies serves nothing after the next pass, and none serves longer than `FRESH_S` after the last
@@ -140,10 +143,11 @@ build on it has the digest of), the builds placed on it
 (each with its executor's channel while that executor serves images; one that has not started only while the device
 takes builds now) and, while
 the calling device serves images itself, the builds whose image it keeps; `listing` (`GET /v1/platform/images`) - the
-newest builds and images for the operator. Each is a handful of index probes with a fixed bound; the images and their
-states come from one statement. An image has an address, and `start_image` names it, only while its executor is one of
-`serving`: the image of an executor that ended is served nowhere and named in no start order; moving an image to
-another executor is part 2 of ML-05.
+newest builds and images for the operator. Each is a handful of index probes with a fixed bound; `device_view` reads
+all of them in one statement (`_VIEW`, `view_read`), and the images and their states of `listing` come from one. An
+image has an address, and `start_image` names it, only while its executor is one of `serving`: the image of an
+executor that ended is served nowhere and named in no start order; moving an image to another executor is part 2 of
+ML-05.
 
 **Switched off** (`central_images`): no route exists, the job runs nothing, and the occupancy counts no image build;
 the rows stay as they are. Switched on again, the job's loss check reaches every live build in turn and sends back or
@@ -176,10 +180,13 @@ from agent_hub.centralbuilds.loop import MAX_PLACEMENTS  # placements of one bui
 from agent_hub.centralbuilds.store import TRY_BUILD_LOCK, ranked_device, refusal_hold
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db import kept as db_kept
+from agent_hub.device import runner_version
 from agent_hub.errors import HubError, busy
 from agent_hub.images.states import BUILT, LIVE, LIVE_SQL, PLACED, STARTED
 from agent_hub.launcher import orders
 from agent_hub.launcher.models import ADDRESS_MAX, ADDRESS_PATTERN
+from agent_hub.platformjoin.store import certified_seqs
 from agent_hub.scheduler import diskroom, occupancy
 from agent_hub.scheduler import load as scheduler_load
 from agent_hub.stream import presence
@@ -327,6 +334,14 @@ _CHECKED = "UPDATE hub.vm_image_build SET checked_at = %s WHERE id = %s"
 _CLAIM = "SELECT 1 FROM hub.vm_image_build WHERE id = %s AND state = %s AND placements = %s FOR UPDATE SKIP LOCKED"
 """A pass's claim of one build it changes, at its end: the row only while no report holds it and it is still the row
 the pass read (state and placements; every change of a build changes one of them or ends it)."""
+_CHECK_LIVE = (
+    "WITH free AS (SELECT b.id FROM unnest(%s::uuid[], %s::text[], %s::int[]) r(id, state, placements)"
+    " JOIN hub.vm_image_build b ON b.id = r.id AND b.state = r.state AND b.placements = r.placements"
+    " FOR UPDATE OF b SKIP LOCKED)"
+    " UPDATE hub.vm_image_build b SET checked_at = %s FROM free WHERE b.id = free.id RETURNING b.id"
+)
+"""`_CLAIM` and `_CHECKED` of all live builds a pass judged (at most `LIVE_LIMIT`) in one statement (`run_pass`): it
+claims those that are free and still the row the pass read, never waiting, marks them checked and returns their IDs."""
 _TASK = "SELECT id, org_id, wg_id FROM hub.task WHERE id = %s"
 _TASKS = "SELECT id, org_id, wg_id FROM hub.task WHERE id = ANY(%s::uuid[])"
 _CHANNELS = (
@@ -359,13 +374,16 @@ _PUBLISH = (
     " published_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (sha256) DO NOTHING RETURNING sha256"
 )
 _ON_DEVICE = (
-    f"SELECT {COLUMNS} FROM hub.vm_image_build WHERE device_id = %s AND state IN ({LIVE_SQL})"
-    " ORDER BY created_at, id LIMIT %s"
+    f"SELECT {COLUMNS} FROM hub.vm_image_build WHERE device_id = %(device)s AND state IN ({LIVE_SQL})"
+    " ORDER BY created_at, id LIMIT %(listed)s"
 )
+"""The live builds placed on a device, at most `LISTED_BUILDS` (the index `vm_image_build_device`; part of `_VIEW`)."""
 _ON_EXECUTOR = (
-    f"SELECT {COLUMNS} FROM hub.vm_image_build WHERE executor_id = %s AND state IN ({LIVE_SQL})"
-    " ORDER BY created_at, id LIMIT %s"
+    f"SELECT {COLUMNS} FROM hub.vm_image_build WHERE executor_id = %(device)s AND state IN ({LIVE_SQL})"
+    " ORDER BY created_at, id LIMIT %(listed)s"
 )
+"""The live builds whose image a device keeps, at most `LISTED_BUILDS` (the index `vm_image_build_executor`; part of
+`_VIEW`)."""
 _SERVING = (
     "SELECT executor_id FROM hub.vm_image_executor WHERE verified_at > %s"
     " ORDER BY verified_at DESC, executor_id LIMIT %s"
@@ -375,6 +393,15 @@ _SERVING = (
 docstring, **Executors**)."""
 _SERVES = "SELECT 1 FROM hub.vm_image_executor WHERE executor_id = %s AND verified_at > %s"
 """One executor's verification within `FRESH_S`, a probe of the primary key (`serves`)."""
+_CANDIDATES = (
+    "SELECT d.id, c.seq, d.certified_seq FROM hub.device d CROSS JOIN LATERAL (SELECT seq FROM hub.central_certificate"
+    " WHERE device_id = d.id ORDER BY seq DESC LIMIT 1) c WHERE d.kind = 'platform' AND d.state = 'active'"
+    " AND d.certified_seq IS NOT NULL AND %s = ANY(d.features) ORDER BY d.id"
+)
+"""The active platform devices that announced a feature, each with the `seq` of its newest central certificate and that
+of its certification (`verify_executors`). It starts from the devices and probes the primary key of
+`hub.central_certificate` once for each, so its cost never grows with the certificates the hub keeps (E-66), unlike
+`agent_hub.central.store.EXECUTORS`, which reads all of them."""
 _VERIFIED = (
     "INSERT INTO hub.vm_image_executor (executor_id, verified_at) SELECT e, %s FROM unnest(%s::uuid[]) e"
     " ON CONFLICT (executor_id) DO UPDATE SET verified_at = excluded.verified_at"
@@ -420,6 +447,59 @@ so the read never tells a device to delete an image it still needs: after a star
 only once a later report evidences that the device still holds it. An image the read leaves out is not replaced by an
 older one: an older retired image the device still holds gets its delete from the job by the launcher's report
 (`_deletes`), as one beyond the `RETIRED_LISTED` newest does."""
+_BUILD_TYPES = (
+    "uuid", "text", "text", "uuid", "integer", "integer", "bigint", "text", "text", "uuid", "uuid", "integer", "text",
+    "bigint", "timestamptz", "timestamptz", "timestamptz", "bigint", "bigint", "timestamptz", "bigint", "uuid[]",
+    "timestamptz[]",
+)  # fmt: skip
+"""The types of `COLUMNS` (migration `20261223114500_vm_images`), for the typed empty columns of `_VIEW`."""
+_IMAGE_TYPES = ("text", "text", "bigint", "uuid", "text", "uuid", "bigint", "timestamptz", "timestamptz")
+"""The types of `IMAGE_COLUMNS`, likewise."""
+_NO_BUILD = ", ".join(f"NULL::{kind}" for kind in _BUILD_TYPES)
+_NO_IMAGE = ", ".join(f"NULL::{kind}" for kind in _IMAGE_TYPES)
+_NO_OWNER = "NULL::uuid, NULL::uuid"
+_ONLY_EXECUTOR = ", ".join(
+    "s.executor_id" if name.strip() == "executor_id" else f"NULL::{kind}"
+    for name, kind in zip(COLUMNS.split(","), _BUILD_TYPES, strict=True)
+)
+"""The columns of a build that name only an executor of `_SERVING_NOW` (part 1 of `_VIEW`)."""
+_SERVING_NOW = (
+    "SELECT e.executor_id, (SELECT c.url FROM hub.central_channel c WHERE c.executor_id = e.executor_id"
+    " ORDER BY c.id DESC LIMIT 1) AS channel FROM (SELECT executor_id FROM hub.vm_image_executor"
+    " WHERE verified_at > %(fresh)s ORDER BY verified_at DESC, executor_id LIMIT %(executors)s) e"
+    f" JOIN hub.device d ON d.id = e.executor_id AND {runner_version.meets_sql('d')}"
+    " WHERE EXISTS (SELECT 1 FROM hub.device_presence p WHERE p.device_id = e.executor_id"
+    " AND p.disconnected_at IS NULL AND p.last_heartbeat_at > %(online)s)"
+)
+"""The executors `serving` reads in three statements, in one: verified within `FRESH_S` (`_SERVING`), their runner at
+the minimum version and online now (`agent_hub.central.store.online`), each with its newest channel (`_CHANNELS`)."""
+_B_COLUMNS = ", ".join(f"b.{name.strip()}" for name in COLUMNS.split(","))
+_VIEW = (
+    f"WITH s AS ({_SERVING_NOW})"
+    f" (SELECT 0 AS part, 0::bigint AS n, {_NO_BUILD}, {_NO_OWNER}, {_NO_IMAGE}, NULL::text AS channel"
+    " FROM hub.device d WHERE d.id = %(device)s AND %(feature)s = ANY(d.features)"
+    f" AND {runner_version.meets_sql('d')})"
+    f" UNION ALL (SELECT 1, 0, {_ONLY_EXECUTOR}, {_NO_OWNER}, {_NO_IMAGE}, s.channel FROM s)"
+    f" UNION ALL (SELECT 2, row_number() OVER (ORDER BY b.created_at, b.id), {_B_COLUMNS}, t.org_id, t.wg_id,"
+    f" {_NO_IMAGE}, NULL FROM ({_ON_DEVICE}) b LEFT JOIN hub.task t ON t.id = b.task_id)"
+    f" UNION ALL (SELECT 3, row_number() OVER (ORDER BY b.created_at, b.id), {_B_COLUMNS}, t.org_id, t.wg_id,"
+    f" {_NO_IMAGE}, NULL FROM ({_ON_EXECUTOR}) b LEFT JOIN hub.task t ON t.id = b.task_id"
+    " WHERE EXISTS (SELECT 1 FROM s WHERE s.executor_id = %(device)s))"
+    f" UNION ALL (SELECT 4 + v.part, v.n, {_NO_BUILD}, {_NO_OWNER}, {IMAGE_COLUMNS}, NULL FROM ({_VIEW_IMAGES}) v)"
+    " ORDER BY part, n"
+)
+"""`device_view` in one statement, so a device's read waits once and one snapshot names every value (ADR-1191, V1 of
+the hub call inventory: the device state reads it ahead with the other areas' reads, `agent_hub.images.device_state`).
+Each row is one part: 0, one row while the device may still be given builds (`_eligible`: `DEVICE_FEATURE` announced,
+the runner at the minimum version); 1, each executor of `_SERVING_NOW` with its channel; 2, the builds placed on the
+device (`_ON_DEVICE`) and 3, while the device is one of those executors, the builds whose image it keeps
+(`_ON_EXECUTOR`), each with the organization and workgroup of its task while the hub holds the task (`_TASKS`); 4 to 6,
+the parts of `_VIEW_IMAGES`. Every part keeps the bound of its own statement."""
+_VIEW_BUILD = slice(2, 2 + len(_BUILD_TYPES))
+_VIEW_OWNER = slice(_VIEW_BUILD.stop, _VIEW_BUILD.stop + 2)
+_VIEW_IMAGE = slice(_VIEW_OWNER.stop, _VIEW_OWNER.stop + len(_IMAGE_TYPES))
+_VIEW_EXECUTOR = _VIEW_BUILD.start + [name.strip() for name in COLUMNS.split(",")].index("executor_id")
+"""Where a row of `_VIEW` names an executor of part 1 (`_ONLY_EXECUTOR`)."""
 _NEWEST_IMAGES = (
     f"SELECT {IMAGE_COLUMNS}, CASE WHEN i.retired_at IS NOT NULL THEN 'retired' WHEN NOT EXISTS (SELECT 1 FROM"
     " hub.vm_image n WHERE n.kind = i.kind AND n.retired_at IS NULL AND n.ordinal > i.ordinal) THEN 'current'"
@@ -741,12 +821,18 @@ class Serving:
 
 def verify_executors(connection: Connection, *, root_key: bytes, now: datetime) -> list[UUID]:
     """The job's verification of the executors that keep images (module docstring, **Executors**), in the caller's
-    transaction: the devices named in a valid central certificate by the verified platform log that announced
-    `EXECUTOR_FEATURE` (`agent_hub.central.store.executors`, the one verification of the central area), recorded with
+    transaction: the devices that announced `EXECUTOR_FEATURE` and whose newest central certificate is valid by the
+    verified platform log (`_CANDIDATES` and `agent_hub.platformjoin.store.certified_seqs`, the rule of
+    `agent_hub.central.store.executors`: the certificate is no older than the device's certification), recorded with
     `now` at most `EXECUTORS_MAX` of them (the first by ID; a cut is logged), every other row dropped, and the reported
     unusable channel of every other executor forgotten (`_unusable`); the executors recorded. Only the job calls it: a
     request reads the record (`serving`, `serves`) and verifies nothing itself."""
-    found = central._announced(connection, central.executors(connection, root_key), EXECUTOR_FEATURE)
+    rows = [
+        (cast(UUID, row[0]), int(row[1]), int(row[2]))
+        for row in connection.execute(_CANDIDATES, (EXECUTOR_FEATURE,)).fetchall()
+    ]
+    since = certified_seqs(connection, [(device, certified) for device, _seq, certified in rows], root_key)
+    found = [device for device, seq, _certified in rows if device in since and since[device] <= seq]
     if len(found) > EXECUTORS_MAX:
         LOG.warning("images.executors cut found=%d bound=%d", len(found), EXECUTORS_MAX)
     kept = found[:EXECUTORS_MAX]
@@ -763,6 +849,13 @@ def _fresh(now: datetime) -> datetime:
     return now - timedelta(seconds=FRESH_S)
 
 
+def _serving_of(found: Iterable[UUID], channels: dict[UUID, str]) -> Serving:
+    """The executors of `found` (verified, online) whose channel of `channels` is usable (`_carries`), by ID; the one
+    construction of `serving` and of `device_view`."""
+    ordered = sorted(set(found))
+    return Serving(tuple(executor for executor in ordered if _carries(executor, channels.get(executor))), channels)
+
+
 def serving(connection: Connection, now: datetime, online_seconds: int) -> Serving:
     """The executors that keep images now: verified by the job within `FRESH_S` (`_SERVING`, at most `EXECUTORS_MAX`:
     a valid central certificate, the feature `EXECUTOR_FEATURE` announced), online now
@@ -771,8 +864,7 @@ def serving(connection: Connection, now: datetime, online_seconds: int) -> Servi
     statement is bounded by `EXECUTORS_MAX`, whatever the history of the certificates or of the platform log."""
     rows = connection.execute(_SERVING, (_fresh(now), EXECUTORS_MAX)).fetchall()
     found = central.online(connection, [cast(UUID, row[0]) for row in rows], now=now, online_seconds=online_seconds)
-    channels = _channels(connection, found)
-    return Serving(tuple(executor for executor in found if _carries(executor, channels.get(executor))), channels)
+    return _serving_of(found, _channels(connection, found))
 
 
 def serves(connection: Connection, executor: UUID, now: datetime, online_seconds: int) -> bool:
@@ -1103,18 +1195,21 @@ def _judged(
     return EXECUTOR_LOST if build.executor_id not in executors else None
 
 
-def run_pass(
-    connection: Connection,
-    *,
-    root_key: bytes,
-    now: datetime,
-    online_seconds: int,
-    launcher: bool,
-) -> Pass | None:
+def _check_live(connection: Connection, builds: list[Build], now: datetime) -> set[UUID]:
+    """Claim the live builds a pass judged and mark them checked in one statement (`_CHECK_LIVE`); the IDs of those
+    claimed: the others are held by a report or are no longer the row the pass read."""
+    if not builds:
+        return set()
+    ids, found = [build.id for build in builds], [build.state for build in builds]
+    values = (ids, found, [build.placements for build in builds], now)
+    return {cast(UUID, row[0]) for row in connection.execute(_CHECK_LIVE, values).fetchall()}
+
+
+def run_pass(connection: Connection, *, root_key: bytes, now: datetime, online_seconds: int) -> Pass | None:
     """The first transaction of a pass of the job (module docstring, **The job**, point 1) in the caller's
     transaction; None while another pass runs. It first verifies the executors that keep images (`verify_executors`),
-    then judges the live builds by them. `launcher`: the switch `vm_launcher` is on, so retired images are deleted by
-    the launcher's orders too. The placement is `place_pass`, one transaction per build after this one."""
+    then judges the live builds by them. The launcher's deletes are `delete_pass` and the placement is `place_pass`,
+    each in transactions of its own after this one."""
     if not lock(connection):
         return None
     done = Pass()
@@ -1142,19 +1237,24 @@ def run_pass(
         for build in live
     ]
     done.retired = sum(_retire(connection, kind, now) for kind in KINDS if _kind_lock(connection, PUBLISH_LOCK, kind))
-    if launcher:
-        done.deletes = _deletes(connection, now)
-    for build, reason in judged:  # the claims and writes last (module docstring, **The job**)
-        if not _claim(connection, build):
-            continue  # a report holds the build or changed it: the next pass judges it again
-        connection.execute(_CHECKED, (now, build.id))
+    claimed = _check_live(connection, live, now)  # the claims and writes last (module docstring, **The job**)
+    for build, reason in judged:
+        if reason is None or build.id not in claimed:
+            continue  # nothing to change, or a report holds the build or changed it: the next pass judges it again
         if reason == NO_TASK:
             _write(connection, build, state=FAILED, reason=NO_TASK, ended_at=now)
-            done.lost += 1
-        elif reason is not None:
+        else:
             _again(connection, build, reason, now)
-            done.lost += 1
+        done.lost += 1
     return done
+
+
+def delete_pass(connection: Connection, *, now: datetime) -> int | None:
+    """The second transaction of a pass of the job while the switch `vm_launcher` is on (module docstring, **The job**,
+    point 2): the launcher's deletes of retired images (`_deletes`); the number queued, None while another pass runs. A
+    transaction of its own, so neither the live builds' claims nor the kinds' locks of `run_pass` are held through the
+    orders it queues, nor the audit lock those orders take through the work of `run_pass`."""
+    return _deletes(connection, now) if lock(connection) else None
 
 
 @dataclass
@@ -1295,7 +1395,7 @@ def _place(
 
 
 def place_pass(connection: Connection, *, now: datetime, online_seconds: int, tried: set[UUID]) -> int | None:
-    """One step of the placement of a pass (module docstring, **The job**, point 2), in a transaction of its own: the
+    """One step of the placement of a pass (module docstring, **The job**, point 3), in a transaction of its own: the
     waiting build tried longest ago that is not in `tried` to a device with room and an executor while fewer than
     `LISTED_BUILDS` builds live; the number placed (0 or 1), None while another pass runs. The build it read
     joins `tried`, so the caller's next step takes the one behind it (`agent_hub.images.jobs.place`, at most
@@ -1307,8 +1407,8 @@ def place_pass(connection: Connection, *, now: datetime, online_seconds: int, tr
     `LOCK` is held for the whole transaction; a report or an order only lowers it) and its workgroup's candidates of
     `now`, the plan (`load.candidates` as the placement of a test run reads them, `run`, without their reservations,
     which the ranking under the lock reads; none while `LISTED_BUILDS` builds live). Phase B: the
-    placement's lock (`agent_hub.scheduler.occupancy.LOCK`, the audit lock) is only tried, never waited for, and held
-    from there through the ranking of the plan on what is promised now (`ranked_device` with `found`), the claim and
+    placement's lock (`occupancy.try_lock`, after the audit lock) is only tried, never waited for, and held from
+    there through the ranking of the plan on what is promised now (`ranked_device` with `found`), the claim and
     the write to the commit (`_place`); a plan without a candidate takes no lock. The step takes no task or session
     row, so it holds none while it tries the audit lock and never waits for a row under it (the claims are `SKIP
     LOCKED`), the lock order of every request of the hub.
@@ -1335,7 +1435,7 @@ def place_pass(connection: Connection, *, now: datetime, online_seconds: int, tr
     found: list[Any] = []
     if load is not None and load.executor() is not None:
         found = scheduler_load.candidates(connection, task[1], now, online_seconds, run=True, reserved_now=False)
-    if load is None or (found and not _try_lock(connection, occupancy.LOCK)):
+    if load is None or (found and not occupancy.try_lock(connection)):
         if _claim(connection, build):  # tried: the scan moves on to the builds behind it in the next pass
             connection.execute(_CHECKED, (now, build.id))
         return 0
@@ -1397,17 +1497,105 @@ def _deletes(connection: Connection, now: datetime) -> int:
 # -- the reads ------------------------------------------------------------------------------------------------------
 
 
-def _images(connection: Connection, now_serving: Serving, device: UUID) -> list[dict[str, Any]]:
+def view_read(device: UUID, *, now: datetime, online_seconds: int) -> db_kept.Read:
+    """The one statement of `device_view` (`_VIEW`) for `device` at `now`. The device state sends it ahead with the
+    other areas' reads (`agent_hub.images.device_state`, `ahead` of `agent_hub.device.state.Section`), and
+    `device_view` then takes its rows without a statement of its own (`agent_hub.db.kept.rows`); anywhere else
+    `device_view` sends it itself."""
+    return db_kept.Read(
+        _VIEW,
+        {
+            "device": device,
+            "feature": DEVICE_FEATURE,
+            "fresh": _fresh(now),
+            "executors": EXECUTORS_MAX,
+            "online": now - timedelta(seconds=online_seconds),
+            "listed": LISTED_BUILDS,
+        },
+    )
+
+
+@dataclass(frozen=True)
+class _View:
+    """The rows of `_VIEW` by part."""
+
+    eligible: bool
+    serving: Serving
+    placed: list[tuple[Build, tuple[UUID, UUID] | None]]
+    kept: list[tuple[Build, tuple[UUID, UUID] | None]]
+    images: list[tuple[Image, int, int]]
+
+
+def _owner(row: Any) -> tuple[UUID, UUID] | None:
+    """The organization and workgroup of a build's task in a row of `_VIEW`, None while the hub holds no such task."""
+    org, wg = row[_VIEW_OWNER]
+    return None if org is None else (cast(UUID, org), cast(UUID, wg))
+
+
+def _view(rows: Iterable[Any]) -> _View:
+    """The parts of `_VIEW` (its docstring); the serving executors judged as `serving` judges them (`_serving_of`)."""
+    parts: dict[int, list[Any]] = {}
+    for row in rows:
+        parts.setdefault(int(row[0]), []).append(row)
+    executors = [(cast(UUID, row[_VIEW_EXECUTOR]), row[-1]) for row in parts.get(1, [])]
+    channels = {executor: str(channel) for executor, channel in executors if channel is not None}
+    return _View(
+        eligible=bool(parts.get(0)),
+        serving=_serving_of([executor for executor, _ in executors], channels),
+        placed=[(_build(row[_VIEW_BUILD]), _owner(row)) for row in parts.get(2, [])],
+        kept=[(_build(row[_VIEW_BUILD]), _owner(row)) for row in parts.get(3, [])],
+        images=[
+            (_image(row[_VIEW_IMAGE]), int(row[0]) - 4, int(row[1]))
+            for part in range(4, 5 + len(KINDS))
+            for row in parts.get(part, [])
+        ],
+    )
+
+
+def _images(view: _View) -> list[dict[str, Any]]:
     """The current and previous image of each kind with their address while their executor serves, then the newest
-    retired ones `device` may delete, without an address, from one statement (`_VIEW_IMAGES`)."""
+    retired ones the device may delete, without an address (`_VIEW_IMAGES`)."""
     found: list[dict[str, Any]] = []
-    for row in connection.execute(_VIEW_IMAGES, {"device": device}).fetchall():
-        image, part, rank = _image(row[:9]), int(row[9]), int(row[10])
+    for image, part, rank in view.images:
         if part == len(KINDS):
             found.append(image_json(image, "retired", None))
         else:
-            found.append(image_json(image, "current" if rank == 1 else "previous", now_serving.address(image)))
+            found.append(image_json(image, "current" if rank == 1 else "previous", view.serving.address(image)))
     return found
+
+
+def _placed_json(build: Build, owner: tuple[UUID, UUID], now_serving: Serving) -> dict[str, Any]:
+    """A build placed on the device, as `device_view` names it."""
+    assert build.executor_id is not None
+    return {
+        "id": str(build.id),
+        "kind": build.kind,
+        "source_commit": build.source_commit,
+        "task_id": str(build.task_id),
+        "org_id": str(owner[0]),
+        "wg_id": str(owner[1]),
+        "cpus": build.cpus,
+        "timeout_seconds": build.timeout_seconds,
+        "max_bytes": build.max_bytes,
+        "state": build.state,
+        "executor_id": str(build.executor_id),
+        "channel": now_serving.channel(build.executor_id),
+        "placements": build.placements,
+    }
+
+
+def _kept_json(build: Build) -> dict[str, Any]:
+    """A build whose image the device keeps, as `device_view` names it."""
+    return {
+        "id": str(build.id),
+        "kind": build.kind,
+        "device_id": str(build.device_id),
+        "max_bytes": build.max_bytes,
+        "state": build.state,
+        "sha256": build.sha256,
+        "size_bytes": build.size_bytes,
+        "placements": build.placements,
+    }
 
 
 def start_image(connection: Connection, kind: str, *, now: datetime, online_seconds: int) -> dict[str, Any] | None:
@@ -1434,55 +1622,18 @@ def device_view(connection: Connection, device: UUID, *, now: datetime, online_s
     the next report ends it); a build that has not started only while the device may still be given builds
     (`_eligible`: its feature and the minimum runner version), so a device that no longer may gets no new work and the
     job places the build anew, while a started build stays named and runs on; a build's channel only while its executor
-    serves images; the builds the device keeps only while it serves images itself."""
-    now_serving = serving(connection, now, online_seconds)
-    placed = [_build(row) for row in connection.execute(_ON_DEVICE, (device, LISTED_BUILDS)).fetchall()]
-    if any(build.state == PLACED for build in placed) and not _eligible(connection, [device]):
-        placed = [build for build in placed if build.state != PLACED]
-    kept = (
-        [_build(row) for row in connection.execute(_ON_EXECUTOR, (device, LISTED_BUILDS)).fetchall()]
-        if device in now_serving.executors
-        else []
-    )
-    owners = _tasks(connection, placed + kept)
-    builds = []
-    for build in placed:
-        assert build.executor_id is not None
-        owner = owners.get(build.task_id)
-        if owner is None:
-            continue  # its task is gone: no VM is billed to nobody, and the job ends the build (`NO_TASK`)
-        builds.append(
-            {
-                "id": str(build.id),
-                "kind": build.kind,
-                "source_commit": build.source_commit,
-                "task_id": str(build.task_id),
-                "org_id": str(owner[0]),
-                "wg_id": str(owner[1]),
-                "cpus": build.cpus,
-                "timeout_seconds": build.timeout_seconds,
-                "max_bytes": build.max_bytes,
-                "state": build.state,
-                "executor_id": str(build.executor_id),
-                "channel": now_serving.channel(build.executor_id),
-                "placements": build.placements,
-            }
-        )
-    stores = [
-        {
-            "id": str(build.id),
-            "kind": build.kind,
-            "device_id": str(build.device_id),
-            "max_bytes": build.max_bytes,
-            "state": build.state,
-            "sha256": build.sha256,
-            "size_bytes": build.size_bytes,
-            "placements": build.placements,
-        }
-        for build in kept
-        if build.task_id in owners
+    serves images; the builds the device keeps only while it serves images itself. One statement (`_VIEW`,
+    `view_read`), which the device state sends ahead (`agent_hub.images.device_state`)."""
+    view = _view(db_kept.rows(connection, view_read(device, now=now, online_seconds=online_seconds)))
+    # a build whose task is gone names no VM billed to nobody, and the job ends it (`NO_TASK`)
+    builds = [
+        _placed_json(build, owner, view.serving)
+        for build, owner in view.placed
+        if owner is not None and (view.eligible or build.state != PLACED)
     ]
-    return {"images": _images(connection, now_serving, device), "builds": builds, "stores": stores}
+    kept = view.kept if device in view.serving.executors else []
+    stores = [_kept_json(build) for build, owner in kept if owner is not None]
+    return {"images": _images(view), "builds": builds, "stores": stores}
 
 
 def listing(connection: Connection, *, now: datetime, online_seconds: int) -> dict[str, Any]:

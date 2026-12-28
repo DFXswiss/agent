@@ -2,8 +2,8 @@
 
 | Route | Right |
 |---|---|
-| `GET /v1/vnc/{request}` (WebSocket) | `owner`: the user of an active `vnc.open` root of the user's own identity |
-| `POST /v1/vnc/{request}/passes` | `owner`: the same, and never an agent (`agent_hub.agents.scope.EXCEPTIONS`) |
+| `GET /v1/vnc/{request}` (WebSocket) | `owner`: who signed the active `vnc.open` root: the user or the user's agent |
+| `POST /v1/vnc/{request}/passes` | `owner`: the user of its own root, no agent (`agent_hub.agents.scope.EXCEPTIONS`) |
 | `GET /v1/device/vnc/{request}` (WebSocket) | `device_addressed`: the serving device of an active `vnc.open` root |
 
 The pass is how the person's web page hands exactly one screen to the helper on the same computer
@@ -15,12 +15,13 @@ The device end is admitted by the rule every device request is kept by (`agent_h
 eligible for the user's `CK`, or for an admin's `vnc.open` of an organization's login (ADR-1892) a device that holds
 the organization's credential key while the sender is an active admin.
 
-The upgrade passes the signature gate like `GET /v1/device/ws`; a request that is unknown, of another user or device,
-of another kind, a follow-up, closed, or (for the client) sent by the user's agent instead of the user, and a client
-end whose key does not act with the user's own identity (an agent with its own identity, also the hosted
-orchestrator's, `agent_hub.agents.identity.actor`) and presents no unused pass of the person are closed with a policy
-violation before anything is relayed: only the person takes over a screen, never an agent (E-39). The work happens in
-`agent_hub.vnc.relay`.
+The upgrade passes the signature gate like `GET /v1/device/ws`. Closed with a policy violation before anything is
+relayed are a request that is unknown, of another user or device, of another kind, a follow-up or closed, and a client
+end whose key does not act as the one who signed the request and presents no unused pass of the person: the agent of a
+person holds the screens it asked for itself for its user (ADR-106 section 3b), never those of the user's web session or
+of another agent. The client end ends with its key: a revoked agent or an ended session keeps no open screen
+(`relay.Tunnels.close_keys`). An agent paired to a platform session gets no screen (`require_computer`). The work
+happens in `agent_hub.vnc.relay`.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ from uuid import UUID
 from starlette.websockets import WebSocket
 
 from agent_hub.agents.identity import actor
+from agent_hub.agents.scope import session_paired
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.auth.fields import Empty
 from agent_hub.auth.keys import Principal
@@ -48,6 +50,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests import store
+from agent_hub.stream.service import ended_keys
 from agent_hub.vnc import relay
 from agent_hub.vnc.passes import PASS_BYTES, PASS_SECONDS, PASSES
 
@@ -69,12 +72,27 @@ def open_root(connection: Any, request_id: UUID | None, now: datetime, kind: str
     return row
 
 
-def client_row(connection: Any, user: UUID, request_id: UUID | None, now: datetime, *, own: bool) -> store.RequestRow:
-    """The request of the client end (module docstring); `own`: the connecting key acts with the user's own identity."""
+def holder(principal: Principal) -> str | None:
+    """Who the connecting key acts as (`actor`): the user or the user's agent with its own identity; None for an agent
+    paired to a platform session, which holds no screen."""
+    return None if session_paired(principal) else actor(principal).id
+
+
+def require_computer(principal: Principal, row: store.RequestRow) -> None:
+    """A `vnc.open` opens the viewer on the person's computer, so an agent paired to a platform session sends none
+    (`403 forbidden` `human_only`)."""
+    if row.kind == KIND and session_paired(principal):
+        raise HubError("forbidden", detail={"reason": "human_only"})
+
+
+def client_row(
+    connection: Any, user: UUID, request_id: UUID | None, now: datetime, *, sender: str | None
+) -> store.RequestRow:
+    """The request of the client end (module docstring); `sender`: who the connecting key acts as (`holder`)."""
     row = open_root(connection, request_id, now)
     if row.user_id != user:
         raise HubError("not_found")
-    if not own or json.loads(row.envelope)["header"]["user"] != str(row.user_id):
+    if sender is None or json.loads(row.envelope)["header"]["user"] != sender:
         raise HubError("forbidden")
     return row
 
@@ -124,7 +142,11 @@ def auditor(context: HubContext, row: store.RequestRow) -> relay.Audit:
 
 
 async def _tunnel(
-    websocket: WebSocket, side: str, request: str, find: Callable[[Any, UUID | None, datetime], store.RequestRow]
+    websocket: WebSocket,
+    side: str,
+    request: str,
+    find: Callable[[Any, UUID | None, datetime], store.RequestRow],
+    key: str | None = None,
 ) -> None:
     context = hub_context(websocket)
     now = context.clock()
@@ -139,28 +161,40 @@ async def _tunnel(
         await websocket.close(relay.POLICY_VIOLATION)
         return
     seconds = (row.expires_at - now).total_seconds()
-    await relay.TUNNELS.run(side, websocket, row.id, seconds=seconds, audit=auditor(context, row))
+
+    async def valid() -> bool:
+        return not await asyncio.to_thread(ended_keys, context, [] if key is None else [key])
+
+    await relay.TUNNELS.run(
+        side,
+        websocket,
+        row.id,
+        seconds=seconds,
+        audit=auditor(context, row),
+        key=key,
+        valid=None if key is None else valid,
+    )
 
 
 @router.hub_websocket("/v1/vnc/{request}", auth="browser", right="owner")
 async def client_tunnel(websocket: WebSocket, principal: CurrentPrincipal, request: str) -> None:
-    """The owner's end of a VNC tunnel: a key that acts with the user's own identity, or the helper on the person's
-    computer with the pass the person's web page gave it."""
-    user, own = user_id(principal), actor(principal).kind == "user"
+    """The owner's end of a VNC tunnel: a key that acts as the one who signed the request, or the helper on the
+    person's computer with the pass the person's web page gave it."""
+    user, sender = user_id(principal), holder(principal)
     token = websocket.headers.get(PASS_HEADER)
 
     def find(connection: Any, request_id: UUID | None, now: datetime) -> store.RequestRow:
         if token is None:
-            return client_row(connection, user, request_id, now, own=own)
+            return client_row(connection, user, request_id, now, sender=sender)
         return passed_row(connection, user, request_id, token, now)
 
-    await _tunnel(websocket, relay.CLIENT, request, find)
+    await _tunnel(websocket, relay.CLIENT, request, find, principal.key_id)
 
 
 def _issue(context: HubContext, principal: Principal, request: str) -> dict[str, Any]:
-    user, own, now = user_id(principal), actor(principal).kind == "user", context.clock()
+    user, now = user_id(principal), context.clock()
     with transaction(context.pool) as connection:
-        row = client_row(connection, user, parse_id(request), now, own=own)
+        row = client_row(connection, user, parse_id(request), now, sender=str(user))
     return {"pass": b64u_encode(PASSES.issue(row.id, now)), "expires_in": PASS_SECONDS}
 
 

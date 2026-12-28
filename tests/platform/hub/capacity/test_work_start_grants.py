@@ -23,7 +23,7 @@ from agent_hub.capacity import disk, starts
 from agent_hub.scheduler import diskroom, occupancy
 from agent_hub.scheduler.core import Capacity
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
-from tests.platform.hub.capacity.test_work_start import PATH, waits
+from tests.platform.hub.capacity.test_work_start import PATH, judged, waits
 from tests.platform.hub.capacity.test_work_start_disk import GIB, ROOMY, _settled, m6, sized, ticket
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World, new_id
@@ -85,7 +85,7 @@ def _at_once(scene: Moves, sessions: list[str]) -> list[str]:
     def start(index: int) -> str:
         client = scene.fleet.client(scene.short)
         barrier.wait(timeout=5)
-        return str(client.post(PATH, json=sized(sessions[index], index + 1, 1)).json()["state"])
+        return str(judged(lambda: client.post(PATH, json=sized(sessions[index], index + 1, 1)).json())["state"])
 
     with ThreadPoolExecutor(max_workers=len(sessions)) as workers:
         return list(workers.map(start, range(len(sessions))))

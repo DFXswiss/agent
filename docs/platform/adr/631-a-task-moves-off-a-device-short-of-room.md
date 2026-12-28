@@ -10,6 +10,7 @@ Until then this decision holds as written.
 The open point of the addendum of 2026-12-12 is decided by rule [E-92](../KONZEPT.md#e-92) (2026-12-19, [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md)): the binding of a test run to its session's device is not accepted, a test run moves to a device with room without a copy at the hub, and moving a task is no way to place one of its VMs; the withdrawal of section 8 stays.
 Corrected by the owner's sharpening of [E-78](../KONZEPT.md#e-78) point 6 of 2026-12-22 (ADR-2020 D-2020-14): where this text puts a work VM, a test run or a CI check on the device of its session or controller, it describes today's state, an open deviation, never a rule.
 That holds for "A work VM runs on the device of the session that uses it", for a child that "always stays on the parent's device" and for the addendum of 2026-12-12; packages ML-17 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md) end it.
+Amended by [ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md) (2026-12-26): sections 1 and 7, a child that joins a running session VM of its workgroup and program needs no room of the device and books nothing there; the others book the new VMs they need together.
 Amended by [ADR-1284](1284-the-least-strained-device-first.md) decision 6 (2026-12-15, the owner's rule that a bug fix never sits behind a switch): the hub switch `AGENT_HUB_CAPACITY_MOVE` is removed, and everything this decision puts behind it is always on.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the idle time of a session (`SESSION_IDLE_SECONDS`), the queue time of a work VM (`WORKVM_QUEUE_SECONDS`) and the time a stopped work VM is kept (`WORKVM_KEEP_STOPPED_SECONDS`) are the hub's `idle.session_s`, `queue.workvm_s` and `idle.workvm_keep_stopped_s`, sent in the device state's `decisions`.
 
@@ -921,8 +922,10 @@ open, it is recorded here; the sections above stay as accepted.
       may come 5 minutes later; the simple rule is kept, since what caused the answer seldom goes sooner.
       The time is its own and not `MOVE_COOLDOWN` (30 minutes), which the balancing step uses after the same answer:
       balancing only evens out the load and can wait, while a short device needs its room back soon.
+      Those 30 minutes count from the answer as well, also for one that came while the job listed its sessions.
       A subagent that worked on the device and has not ended keeps its task there, idle or not (`subagent_files`): its
       files exist only in its own workspace (ADR-1452, 05-runner.md section 6.7).
+      The same holds for one on another device than its parent: the hub counts it itself (`remote_child_busy`).
     - A person's stop ends the hold (section 3 step 1): while the session is `stopping` with `device_short`, the hub
       holds back its prompts (whatever the switch says) and, behind the switch, refuses its task's operations only as
       long as no person asked to stop it

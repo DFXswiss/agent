@@ -9,12 +9,17 @@ from typing import Any
 
 import pytest
 
+from agent_hub.crypto.encoding import b64u_encode
+from agent_hub.crypto.ids import is_uuid7
+from agent_hub.monitor import routes as monitor_routes
 from agent_hub.orgs import rights
-from agent_hub.support import notify, projections, store
+from agent_hub.support import jobs, notify, projections, store
 from agent_hub.support import routes as support_routes
+from tests.platform.hub.milestones.support import Board
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.support.conftest import Roots
 from tests.platform.hub.tasks.support import Desk
+from tests.platform.hub.walking import refused, walk
 
 Json = dict[str, Any]
 
@@ -48,6 +53,13 @@ def kinds(desk: Desk, recipient: Actor, kind: str) -> list[tuple[Any, ...]]:
         recipient.id,
         kind,
     )
+
+
+def told(desk: Desk, recipient: Actor) -> list[tuple[Any, ...]]:
+    """The first accesses the recipient was told of, after a pass of the job that tells them."""
+    jobs.tell_access(desk.hub.app.state.hub)
+    assert desk.rows("SELECT count(*) FROM hub.support_access_due") == [(0,)]
+    return kinds(desk, recipient, "support.access")
 
 
 def test_a_person_gets_the_role_and_a_name(desk: Desk, roots: Roots, world: Any) -> None:
@@ -100,7 +112,8 @@ def test_a_read_release_lets_a_person_read_and_is_noticed(desk: Desk, roots: Roo
     assert [(item["org_id"], item["wg_id"], item["access"]) for item in mine] == [(desk.org, desk.wg, "read")]
     for path in (f"/v1/workgroups/{desk.wg}/tasks", f"/v1/orgs/{desk.org}/log", f"/v1/scopes/{desk.wg}/events"):
         assert person.browser.get(path).status_code == 200, path
-    assert [(ref,) for ref, _wg in kinds(desk, scene.admin, "support.access")] == [(person.id,)]
+    assert kinds(desk, scene.admin, "support.access") == []  # no request writes it
+    assert told(desk, scene.admin) == told(desk, scene.admin) == [(person.id, uuid.UUID(desk.wg))]
     wraps = person.browser.get("/v1/wraps").json()["wraps"]
     assert {(item["scope_id"], item["epoch"]) for item in wraps} == {(desk.wg, 1)}
     assert person.browser.get(f"/v1/workgroups/{scene.draft.default_wg}/tasks").status_code == 404
@@ -243,18 +256,286 @@ def test_the_rights_of_many_workgroups_keep_the_support_release(desk: Desk, root
         }
     assert found == again == expected == {uuid.UUID(desk.wg): uuid.UUID(desk.org)}
     assert desk.rows("SELECT wg_id FROM hub.support_access WHERE user_id = %s", person.id) == [(uuid.UUID(desk.wg),)]
-    assert [(ref,) for ref, _wg in kinds(desk, scene.admin, "support.access")] == [(person.id,)]
+    assert [(ref,) for ref, _wg in told(desk, scene.admin)] == [(person.id,)]
     read = person.browser.get("/v1/me/pr-involvement", params=[("at", f"{wg}.1.{'A' * 43}") for wg in wgs])
     assert read.status_code == 200, read.text
     assert read.json()["unread"] == sorted(str(wg) for wg in wgs[1:])
 
 
+class Counted:
+    """A connection that counts its statements."""
+
+    def __init__(self, connection: Any) -> None:
+        self.connection, self.statements = connection, 0
+
+    def execute(self, *args: Any, **options: Any) -> Any:
+        self.statements += 1
+        return self.connection.execute(*args, **options)
+
+
+def _also_released(desk: Desk, count: int) -> list[uuid.UUID]:
+    """`count` more workgroups of the org released to support, written as the projection of the log writes them."""
+    wgs = sorted(uuid.UUID(new_id()) for _ in range(count))
+    for wg in wgs:
+        desk.execute("INSERT INTO hub.wg SELECT %s, %s, false, 1, NULL, 1", wg, desk.org)
+        desk.execute("INSERT INTO hub.support_release VALUES (%s, %s, 'read', 1, %s)", wg, desk.org, desk.hub.clock())
+    return wgs
+
+
+def test_the_workgroups_of_a_list_are_read_together(desk: Desk, roots: Roots, world: Any) -> None:
+    """`rights.readable_holding` (`GET /v1/monitors`) answers like `can(wg:read)` per workgroup: the user's own
+    workgroups, the released ones the condition names and no other; the first accesses are recorded and noticed once
+    per workgroup, by a fixed number of statements."""
+    person, scene = world.user(), desk.scene
+    roots.support(person, "Sam")
+    assert release(desk, scene.admin, "read", [person]).status_code == 200
+    *held, left_out = [uuid.UUID(desk.wg), *_also_released(desk, 4)]
+    holds = f"r.wg_id <> '{left_out}'"
+
+    def read(user: str) -> tuple[list[uuid.UUID], int]:
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            counted: Any = Counted(connection)
+            text = rights.readable_holding(counted, user, holds)
+            row = connection.execute("SELECT %s::uuid[]", (text,)).fetchone()
+        return sorted((row or ([],))[0]), counted.statements
+
+    # the first call records the accesses together: the read and the record
+    assert read(person.id) == (sorted(held), 2)
+    assert read(person.id) == (sorted(held), 1)
+    noted = desk.rows("SELECT wg_id FROM hub.support_access WHERE user_id = %s ORDER BY wg_id", person.id)
+    assert noted == [(wg,) for wg in sorted(held)]
+    assert sorted(told(desk, scene.admin)) == [(person.id, wg) for wg in sorted(held)]
+    # a workgroup released anew is a first access again, the others are not
+    desk.execute("UPDATE hub.support_release SET granted_seq = granted_seq + 1 WHERE wg_id = %s", held[1])
+    assert read(person.id) == (sorted(held), 2)
+    assert len(told(desk, scene.admin)) == len(held) + 1
+    for user in (person, scene.reader, scene.writer, world.user()):
+        everything = [wg for (wg,) in desk.rows("SELECT id FROM hub.wg")]
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            expected = [wg for wg in everything if rights.can(connection, user.id, rights.WG_READ, wg_id=wg)]
+        assert read(user.id)[0] == sorted(wg for wg in expected if wg != left_out)
+    # an own access of a removed member opens nothing, and who left support reads no release
+    desk.execute("UPDATE hub.org_member SET removed_seq = 99 WHERE principal_id = %s", scene.reader.id)
+    assert read(scene.reader.id) == ([], 1)
+    roots.leave(person)
+    assert read(person.id) == ([], 1)
+
+
+SNAPSHOT_READS = (
+    "/v1/scopes/{wg}/events",
+    "/v1/tasks/{task}/operations",
+    "/v1/tasks/{task}/sessions",
+    "/v1/tasks/{task}/glance",
+    "/v1/tasks/{task}/history",
+    "/v1/tasks/{task}/people",
+    "/v1/tasks/{task}/charges",
+    "/v1/tasks/{task}/charges/people",
+    "/v1/tasks/{task}/consumption",
+    "/v1/tasks/{task}/consumption/sessions",
+    "/v1/tasks/{task}/consumption/workvms",
+    "/v1/tasks/{task}/ci-runs",
+    "/v1/whiteboards?level=workgroup&wg={wg}&limit=10",
+    "/v1/workgroups/{wg}/deploy-targets?total=true",
+)
+"""The routes that check a right a support release gives inside one snapshot (`agent_hub.db.snapshot.read`)."""
+
+
+@pytest.mark.parametrize("route", SNAPSHOT_READS)
+def test_two_first_accesses_at_once_are_both_answered(
+    desk: Desk, roots: Roots, world: Any, monkeypatch: pytest.MonkeyPatch, route: str
+) -> None:
+    """Another request of the same support person commits the first access after this request's snapshot and before its
+    own record: the snapshot cannot see that row, so the record is refused as not serializable and the request reads
+    once more (`agent_hub.db.snapshot`). It answers, and the first access is recorded and noticed once."""
+    person, scene = world.user(), desk.scene
+    roots.support(person, "Sam")
+    assert release(desk, scene.admin, "read", [person]).status_code == 200
+    task, _session = scene.start_session()
+    original, calls = store.note_access, []
+
+    def overtaken(connection: Any, wgs: Any, user: Any) -> None:
+        calls.append(connection.execute("SHOW transaction_isolation").fetchall()[0][0])
+        if len(calls) == 1:
+            with desk.hub.pool.connection() as other, other.transaction():
+                original(other, wgs, user)
+        original(connection, wgs, user)
+
+    monkeypatch.setattr(store, "note_access", overtaken)
+    answer = person.browser.get(route.format(wg=desk.wg, task=task))
+    assert answer.status_code == 200, answer.text
+    assert calls[0] == "repeatable read"
+    noted = desk.rows("SELECT wg_id FROM hub.support_access WHERE user_id = %s", person.id)
+    assert noted == [(uuid.UUID(desk.wg),)]
+    assert told(desk, scene.admin) == [(person.id, uuid.UUID(desk.wg))]
+
+
+def test_an_own_access_under_a_release_is_no_first_access(desk: Desk, roots: Roots) -> None:
+    writer = desk.scene.writer
+    roots.support(writer, "Sam")
+    assert release(desk, desk.scene.admin, "read", [writer]).status_code == 200
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        text = rights.readable_holding(connection, writer.id, "true")
+    assert text.count(desk.wg) == 1
+    assert desk.rows("SELECT count(*) FROM hub.support_access") == [(0,)]
+
+
+def test_a_support_person_lists_the_monitors_of_released_workgroups(desk: Desk, roots: Roots, world: Any) -> None:
+    """Items and figures of `GET /v1/monitors` hold the released workgroups; one without a monitor counts as not
+    read, so no first access of it is recorded (ADR-096 section 5)."""
+    person = world.user()
+    roots.support(person, "Sam")
+    assert release(desk, desk.scene.admin, "read", [person]).status_code == 200
+    _also_released(desk, 1)  # holds no monitor
+    task = desk.scene.new_task(desk.wg)
+    assert person.browser.get("/v1/monitors").json()["total"] == 0
+    assert desk.rows("SELECT count(*) FROM hub.support_access WHERE user_id = %s", person.id) == [(0,)]
+    now = desk.hub.clock()
+    desk.execute(
+        "INSERT INTO hub.monitor (task_id, org_id, wg_id, state, interval_s, wakes_per_hour, daily_cost_cap_micro_usd,"
+        " state_at, created_at, updated_at) SELECT id, org_id, wg_id, 'running', 180, 6, 10000000, %s, %s, %s"
+        " FROM hub.task WHERE id = %s",
+        now,
+        now,
+        now,
+        task,
+    )
+    for _ in range(2):
+        body = person.browser.get("/v1/monitors").json()
+        assert ([item["task_id"] for item in body["monitors"]], body["total"]) == ([task], 1)
+    noted = desk.rows("SELECT wg_id FROM hub.support_access WHERE user_id = %s", person.id)
+    assert noted == [(uuid.UUID(desk.wg),)]
+    assert told(desk, desk.scene.admin) == [(person.id, uuid.UUID(desk.wg))]
+
+
+def test_a_support_person_reads_the_milestones_of_a_released_workgroup(desk: Desk, roots: Roots, world: Any) -> None:
+    """The milestone, the list and the parts, for a member of the organization without an access of the workgroup: by
+    the release alone, and only while the person is active."""
+    person, scene = world.user(), desk.scene
+    world.join(scene.draft, person)
+    board = Board(scene)
+    milestone, ended = (board.created(scene.writer, wg=desk.wg) for _ in range(2))
+    assert board.cancel(scene.writer, ended).status_code == 200
+    link = board.link()
+    assert board.add_pr(scene.writer, milestone, link).status_code == 200
+    assert board.add_task(scene.writer, milestone, link.task).status_code == 200
+    board.item(scene.writer, milestone, desk.wg)
+    parts = ("prs", "tasks", "items")
+
+    def reads(opened: bool) -> None:
+        assert board.show(person, milestone).status_code == (200 if opened else 404)
+        for part in parts:
+            page = board.part(person, milestone, part)
+            assert (page.status_code, page.json().get("total")) == ((200, 1) if opened else (404, None)), part
+        for state, listed in (("open", milestone), ("ended", ended)):
+            found = board.listed(person, state=state).json()
+            assert [item["id"] for item in found["items"]] == ([listed] if opened else [])
+            assert (found["counts"]["live"], found["counts"]["ended"]) == ((1, 1) if opened else (0, 0))
+
+    roots.support(person)
+    reads(False)
+    assert release(desk, scene.admin, "read", [person]).status_code == 200
+    reads(True)
+    shown = board.shown(person, milestone)
+    assert ([len(shown[part]) for part in parts], shown["hidden"]) == ([1, 1, 1], {"prs": 0, "tasks": 0})
+    assert told(desk, scene.admin) == [(person.id, uuid.UUID(desk.wg))]
+    roots.leave(person)
+    reads(False)
+
+
+def test_a_first_access_recorded_by_another_call_meanwhile_is_read_anew(
+    desk: Desk, roots: Roots, world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two first calls of one support person at once: the later one's snapshot does not see the access the other
+    recorded, so PostgreSQL refuses its record; the call answers from a new snapshot instead of failing."""
+    person = world.user()
+    roots.support(person, "Sam")
+    assert release(desk, desk.scene.admin, "read", [person]).status_code == 200
+    monkeypatch.setattr(monitor_routes, "HOLDS_SQL", "true")
+    real = store.note_access
+    calls: list[Any] = []
+
+    def raced(connection: Any, wgs: Any, user: Any) -> None:
+        calls.append(wgs)
+        with desk.hub.pool.connection() as other, other.transaction():
+            real(other, wgs, user)
+        real(connection, wgs, user)
+
+    monkeypatch.setattr(store, "note_access", raced)
+    assert person.browser.get("/v1/monitors").status_code == 200
+    assert len(calls) == 1
+    assert len(told(desk, desk.scene.admin)) == 1
+
+
+def test_the_first_accesses_are_told_in_steps_each_once(
+    desk: Desk, roots: Roots, world: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The job `support.tell_access`: one row of many workgroups is told step by step, a pass that breaks in the middle
+    is made up by the next one without telling a workgroup twice, a row that fails holds up no other row, and the
+    member that released is told also when the release ended before the job came (ADR-096 section 5)."""
+    (job,) = jobs.JOBS
+    assert (job.name, job.interval_seconds, job.run) == ("support.tell_access", 5.0, jobs.tell_access)
+    first, second, scene = world.user(), world.user(), desk.scene
+    roots.support(first)
+    roots.support(second)
+    assert release(desk, scene.writer, "read", [first, second]).status_code == 200
+    wgs = sorted([uuid.UUID(desk.wg), *_also_released(desk, 4)])
+    for person in (first, second):
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            store.note_access(connection, wgs, person.id)
+    due = desk.rows("SELECT user_id, wg_ids FROM hub.support_access_due ORDER BY at, id")
+    assert due == [(uuid.UUID(first.id), wgs), (uuid.UUID(second.id), wgs)]
+    desk.execute("DELETE FROM hub.support_release WHERE wg_id = %s", desk.wg)
+    monkeypatch.setattr(notify, "STEP_WORKGROUPS", 2)
+    real = notify.first_access
+    steps: list[Any] = []
+
+    def broken(connection: Any, org: Any, some: Any, person: Any, at: Any) -> int:
+        steps.append(person)
+        written = real(connection, org, some, person, at)
+        if steps == [uuid.UUID(first.id)] * 2:
+            raise RuntimeError("the process ended after its write")
+        return written
+
+    monkeypatch.setattr(notify, "first_access", broken)
+    jobs.tell_access(desk.hub.app.state.hub)
+    assert "support.tell_access row" in caplog.text
+    left = desk.rows("SELECT user_id, wg_ids FROM hub.support_access_due")
+    assert left == [(uuid.UUID(first.id), wgs[2:])]
+    everything = sorted((person.id, wg) for person in (first, second) for wg in wgs)
+    assert sorted(told(desk, scene.admin)) == everything
+    assert told(desk, scene.writer) == [(first.id, uuid.UUID(desk.wg)), (second.id, uuid.UUID(desk.wg))]
+    assert jobs.tell_access(desk.hub.app.state.hub) == 0
+
+
+def test_a_row_another_process_tells_is_left_to_it(desk: Desk, roots: Roots, world: Any) -> None:
+    person = world.user()
+    roots.support(person)
+    assert release(desk, desk.scene.admin, "read", [person]).status_code == 200
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        store.note_access(connection, [desk.wg], person.id)
+    with desk.hub.pool.connection() as other, other.transaction():
+        (due,) = notify.access_due(other)
+        assert notify.tell_due(other, due) == 1
+        assert jobs.tell_access(desk.hub.app.state.hub) == 0
+    assert told(desk, desk.scene.admin) == [(person.id, uuid.UUID(desk.wg))]
+
+
 def test_first_access_without_a_member_releaser_and_pending_of_an_unknown_org(desk: Desk) -> None:
     with desk.hub.pool.connection() as connection, connection.transaction():
-        written = notify.first_access(
-            connection, uuid.UUID(desk.org), uuid.UUID(desk.wg), uuid.UUID(new_id()), desk.hub.clock()
-        )
-        assert [item.recipient_id for item in written] == [uuid.UUID(desk.scene.admin.id)]
+        person, at = uuid.UUID(new_id()), desk.hub.clock()
+        connection.execute("INSERT INTO hub.support_access VALUES (%s, %s, 1000000, %s)", (desk.wg, person, at))
+        org, wg = uuid.UUID(desk.org), uuid.UUID(desk.wg)
+        assert notify.first_access(connection, org, [wg, uuid.UUID(new_id())], person, at) == 1
+        written = connection.execute(
+            "SELECT id, recipient_id, org_id, wg_id, task_id, created_at FROM hub.notification WHERE ref = %s",
+            (str(person),),
+        ).fetchall()
+        assert [row[1:] for row in written] == [
+            (uuid.UUID(desk.scene.admin.id), uuid.UUID(desk.org), uuid.UUID(desk.wg), None, at)
+        ]
+        # the ID is a UUIDv7 of that time, as `notifications.rules.new_id` makes it
+        assert is_uuid7(str(written[0][0]))
+        assert written[0][0].int >> 80 == int(at.timestamp() * 1000)
         store.merge_pending(connection, uuid.UUID(new_id()), [("wg", desk.wg)])
         assert notify.people_notices(connection, [], [], desk.hub.clock()) == []
 
@@ -309,6 +590,43 @@ def test_the_release_list_is_capped(desk: Desk, roots: Roots, world: Any, monkey
     assert person.browser.get("/v1/support/releases").json() == {"releases": [], "truncated": True}
 
 
+def test_the_releases_are_read_by_pages(desk: Desk, roots: Roots, world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    person = world.user()
+    roots.support(person)
+    releases = "/v1/support/releases"
+    empty = person.browser.get(releases, params={"limit": "2"}).json()
+    assert empty == {"releases": [], "truncated": False, "total": 0, "next_before": None}
+    for age in (0, 0, 0, 1, 2):  # three of one time: the order of their workgroups decides
+        desk.execute(
+            "INSERT INTO hub.support_release (wg_id, org_id, access, granted_seq, granted_at)"
+            " VALUES (%s, %s, 'read', 1, %s::timestamptz - make_interval(days => %s))",
+            new_id(),
+            desk.org,
+            desk.hub.clock(),
+            age,
+        )
+    whole = person.browser.get(releases).json()
+    assert (len(whole["releases"]), sorted(whole)) == (5, ["releases", "truncated"])
+    pages = [person.browser.get(releases, params={"limit": "2"}).json()]
+    while pages[-1]["next_before"] is not None:
+        params = {"limit": "2", "before": pages[-1]["next_before"]}
+        pages.append(person.browser.get(releases, params=params).json())
+    assert [item for page in pages for item in page["releases"]] == whole["releases"]
+    assert [(len(page["releases"]), page["total"], page["truncated"]) for page in pages] == [
+        (2, 5, True),
+        (2, 5, True),
+        (1, 5, False),
+    ]
+    monkeypatch.setattr(support_routes, "RELEASES_TOTAL_MAX", 3)
+    assert person.browser.get(releases, params={"limit": "1"}).json()["total"] == 4  # more than 3
+    # malformed, empty, and more digits or brackets than Python converts or nests
+    huge = ({"limit": "9" * 4_400}, {"before": b64u_encode(b"[" * 48_000)})
+    for params in ({"before": "x"}, {"limit": ""}, {"before": ""}, *huge):
+        refused = person.browser.get(releases, params=params, extensions={"contract": False})
+        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+    assert desk.scene.writer.browser.get(releases, params={"limit": "2"}).status_code == 404
+
+
 def test_a_reader_member_that_is_support_writes_under_the_release(desk: Desk, roots: Roots) -> None:
     """ADR-096 §4: a member with read access that is also support prompts under a write release (either right
     suffices); the write is audited as support's."""
@@ -355,3 +673,50 @@ def test_the_todos_of_a_task_are_for_members_only(desk: Desk, roots: Roots, worl
     assert desk.rows("SELECT open_todos FROM hub.task WHERE id = %s", task) == [(1,)]
     # the release itself still lets the person read the task's workgroup
     assert person.browser.get(f"/v1/workgroups/{desk.wg}/tasks").status_code == 200
+
+
+def test_the_support_of_an_organization_is_read_by_pages(
+    desk: Desk, roots: Roots, world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reader, path = desk.scene.writer.browser, f"/v1/orgs/{desk.org}/support"
+    empty = {"releases": [], "releases_total": 0, "people": [], "people_total": 0}
+    assert reader.get(path, params={"limit": "2"}).json() == empty
+    for name in ("cy", "Ann", "Bo", "Ann", "nameless"):
+        roots.support(world.user(), name)
+    desk.execute("UPDATE hub.support_person SET name = NULL WHERE name = 'nameless'")
+    for age in (3, 0, 2, 0, 1):  # two of one time: the order of their workgroups decides
+        desk.execute(
+            "INSERT INTO hub.support_release (wg_id, org_id, access, granted_seq, granted_at)"
+            " VALUES (%s, %s, 'read', 1, %s::timestamptz - make_interval(days => %s))",
+            new_id(),
+            desk.org,
+            desk.hub.clock(),
+            age,
+        )
+    whole = reader.get(path).json()
+    assert (len(whole["releases"]), len(whole["people"]), sorted(whole)) == (5, 5, ["people", "releases"])
+    # the whole lists stay in the order of their IDs; a page has the latest grant first and the people by name
+    releases = sorted(whole["releases"], key=lambda row: str(row["granted_at"]), reverse=True)
+    people = sorted(whole["people"], key=lambda row: (row["name"] is None, str(row["name"]).lower()))
+    assert [row["name"] for row in people] == ["Ann", "Ann", "Bo", "cy", None]
+    assert reader.get(path, params={"limit": "2"}).json() == {
+        "releases": releases[:2],
+        "releases_total": 5,
+        "people": people[:2],
+        "people_total": 5,
+    }
+    for limit in (1, 2, 5):
+        assert walk(reader, path, "releases", limit=limit, part="releases") == (releases, {5})
+        assert walk(reader, path, "people", limit=limit, part="people") == (people, {5})
+    one = reader.get(path, params={"part": "releases", "wg": releases[3]["wg_id"]}).json()
+    assert (one["releases"], one["total"], one["next_before"]) == ([releases[3]], 1, None)
+    assert reader.get(path, params={"part": "releases", "wg": new_id()}).json()["total"] == 0
+    monkeypatch.setattr(support_routes, "RELEASES_TOTAL_MAX", 3)
+    assert reader.get(path, params={"limit": "1"}).json()["releases_total"] == 4  # more than 3
+    assert refused(reader, path, part="nobody") == ["/part"]
+    assert refused(reader, path, before="x") == ["/before"]
+    assert refused(reader, path, part="people", before="x") == ["/before"]
+    assert refused(reader, path, part="releases", wg="x") == ["/wg"]
+    for params in ({"wg": new_id()}, {"wg": new_id(), "part": "people"}, {"wg": new_id(), "limit": "2"}):
+        assert refused(reader, path, **params) == ["/wg"]
+    assert desk.scene.stranger.browser.get(path, params={"limit": "2"}).status_code == 404

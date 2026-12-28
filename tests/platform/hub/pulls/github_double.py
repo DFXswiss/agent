@@ -34,6 +34,11 @@ def blob_id(text: str) -> str:
     return hashlib.sha1(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
 
 
+def tree_id(folder: dict[str, str]) -> str:
+    """An ID of a folder of text files by their names, another one whenever a name or a text is."""
+    return hashlib.sha1(repr(sorted(folder.items())).encode(), usedforsecurity=False).hexdigest()
+
+
 def check_run(
     name: str,
     database_id: int,
@@ -173,6 +178,11 @@ class FakeRepo:
     lost: set[str] = field(default_factory=set)
     """The blob IDs GitHub answers null for."""
 
+    def folder(self, branch: str, path: str) -> dict[str, str]:
+        """The files directly in a folder of a branch by their names."""
+        found = {file.rpartition("/"): text for (of, file), text in self.files.items() if of == branch}
+        return {name: text for (place, _, name), text in found.items() if place == path}
+
 
 @dataclass
 class GitHub:
@@ -184,6 +194,8 @@ class GitHub:
     queries: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     part_errors: list[dict[str, Any]] = field(default_factory=list)
     """Errors of parts of the reconciliation, which GitHub answers beside its data."""
+    list_errors: list[dict[str, Any]] = field(default_factory=list)
+    """The same of the query for the contents of lists."""
     remaining: int = 4990
     reset_at: str = "2026-11-21T13:00:00Z"
     page: int = 100
@@ -239,7 +251,8 @@ class GitHub:
                     ],
                 },
             )
-        errors = {"errors": self.part_errors} if self.part_errors and operation == "reconcile" else {}
+        failed = {"reconcile": self.part_errors, "lists": self.list_errors}.get(operation)
+        errors = {"errors": failed} if failed else {}
         return httpx.Response(200, json={"data": {"rateLimit": rate, "repository": data}, **errors})
 
     def _reconcile(self, repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any]:
@@ -259,6 +272,14 @@ class GitHub:
                 data[f"branch{index}"] = self._ref(repo.branches.get(name))
                 index += 1
             index = 0
+            while f"entries{index}" in variables:
+                branch, _, path = variables[f"entries{index}"].removeprefix("refs/heads/").partition(":")
+                held = repo.folder(branch, path)
+                file = repo.files.get((branch, path))
+                oid = tree_id(held) if held else None if file is None else blob_id(file)
+                data[f"entries{index}"] = None if oid is None else {"oid": oid}
+                index += 1
+            index = 0
             while f"list{index}" in variables:
                 branch, _, path = variables[f"list{index}"].removeprefix("refs/heads/").partition(":")
                 text = repo.files.get((branch, path))
@@ -272,7 +293,27 @@ class GitHub:
     @staticmethod
     def _lists(repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any]:
         held = {blob_id(text): text for text in repo.files.values()}
-        return {
+        folders = [repo.folder(branch, path.rpartition("/")[0]) for branch, path in repo.files]
+        trees = {
+            tree_id(folder): {
+                "entries": [
+                    {
+                        "name": name,
+                        "object": None
+                        if blob_id(text) in repo.lost
+                        else {"isTruncated": blob_id(text) in repo.truncated, "text": text},
+                    }
+                    for name, text in folder.items()
+                ]
+            }
+            for folder in folders
+        }
+        found = {
+            name: trees.get(sha, {} if sha in held else None)
+            for name, sha in variables.items()
+            if name.startswith("entries")
+        }
+        return found | {
             name: {"isTruncated": sha in repo.truncated, "text": None if sha in repo.binary else held[sha]}
             if sha in held and sha not in repo.lost
             else None

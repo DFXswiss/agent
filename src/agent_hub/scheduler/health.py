@@ -18,9 +18,10 @@ The hub counts what failed to *start* on a device - not what a session or a job 
   is excluded only when three sessions met it within the window. `workvm_unavailable` does not count: the
   runner answers it when it started nothing (work VMs not switched on, image or boundary not ready, the volume
   away), and also to a resume whose start failed while the volume of the slot homes was away or its instance could
-  not be confirmed gone - then it keeps the VM stopped with its disk (`_start_stopped`, `_resume_held`). Both are a
+  not be confirmed gone - then it keeps the VM stopped with its disk (`_start_stopped`, `_resume_held`) - and to a
+  new VM whose start failed because the network boundary did not hold (`_boot`, #3224). All of them are a
   state of the device's setup the hub does not count; the runner's own alert `agent-runner-vm-start-failed` still
-  fires on the latter;
+  fires on the starts that failed;
 - **starts without a model access because of the device** (`ACCESS_CAUSES`, task 01a29cae, the incident of
   2026-12-22): sessions that ended `failed` with `model_access_unavailable` or `combination_unavailable` before they
   ever worked, whose newest access decision on that device named no access, held no eligible subscription and excluded
@@ -117,12 +118,13 @@ DEVICE_ACCESS = (
 """SQL over a session row `{session}`: the session's newest access decision was made on its device, named no access,
 held no eligible subscription and excluded one because the device's runner refused it for a reason of the device
 (`DEVICE_REFUSALS`): a `runner_refused` limit of that access on that device, with such a reason, that held when the
-decision was made. Only the organization's further subscriptions are candidates of that kind: the owner's own record
-the runner refuses is never a logged candidate (`agent_hub.models.access`, its own step ends `unusable`), and point 2a
-of the placement keeps such a session off the device (`agent_hub.scheduler.reach._OWN_REFUSED`). Read by the unique
-index `(session_id, seq)` of `hub.access_decision` and `access_limit_key` between the decision and
-`agent_hub.models.limits.RUNNER_REFUSED_TIME` before it - every refusal holds that long (`limits.refuse`), so the read
-stays within the refusals of that time, however long the key's history is."""
+decision was made. Only the organization's subscriptions, of either agent program, are candidates of that kind: the
+owner's own record the runner refuses is never a logged candidate (`agent_hub.models.access`, its own step ends
+`unusable`), and point 2a of the placement keeps such a session off the device
+(`agent_hub.scheduler.reach._OWN_REFUSED`). Read by the unique index `(session_id, seq)` of `hub.access_decision` and
+`access_limit_key` between the decision and `agent_hub.models.limits.RUNNER_REFUSED_TIME` before it - every refusal
+holds that long (`limits.refuse`), so the read stays within the refusals of that time, however long the key's history
+is."""
 
 FAILURES_SQL = (
     "SELECT device_id::text, count(*) FROM ("
@@ -241,8 +243,9 @@ def avoided_child(connection: Connection, session_id: UUID | str) -> str | None:
 
 def device_access(connection: Connection, session_id: UUID | str) -> bool:
     """The session's start got no model access because of its device (`DEVICE_ACCESS`): its newest access decision on
-    its device named none and excluded a subscription for a reason of the device. The platform's attempt after such a
-    failure (`agent_hub.sessions.recovery`) is placed on another device (`avoided`)."""
+    its device named none, held no eligible subscription and excluded one as `runner_refused` for a reason of the
+    device - not one that is blocked or used up as well, which is logged as that. The platform's attempt after such a
+    failure (`agent_hub.sessions.recovery`) avoids the device while another one is eligible (`avoided`)."""
     row = connection.execute(
         "SELECT 1 FROM hub.session s WHERE s.id = %(session)s AND s.device_id IS NOT NULL AND "
         + DEVICE_ACCESS.format(session="s"),

@@ -36,6 +36,7 @@ from agent_hub.pulls.github_app import (
     GraphQLAnswer,
     GraphQLIssue,
     RateGuard,
+    Reading,
     app_jwt,
     credentials,
     github_message,
@@ -538,7 +539,7 @@ def test_an_absurd_reset_of_a_reading_counts_as_one_day(
     github.token()
     github.queue("/graphql", httpx.Response(200, headers=headers, json=body))
     query(app)
-    assert app.guard.reset_at == NOW + 86400
+    assert app.guard.reading("graphql", NOW).reset_at == NOW + 86400
     assert app.status() == {"reader": "throttled", "reset_at": iso(NOW + 86400)}
     error = failure(app)
     assert (error.code, error.reset_at) == ("throttled", NOW + 86400)
@@ -568,7 +569,7 @@ def test_the_rate_limit_is_read_from_the_answer(app: GitHubApp, github: GitHub) 
         ),
     )
     query(app)
-    assert (app.guard.remaining, app.guard.reset_at, app.guard.limit) == (950, NOW + 1200, 5000)
+    assert app.guard.reading("graphql", NOW) == Reading(950, NOW + 1200, 5000)
     assert app.status() == {"reader": "ok", "reconcile_seconds": 300}
 
 
@@ -587,14 +588,14 @@ def test_without_a_usable_rate_limit_in_the_body_the_headers_count(app: GitHubAp
         ),
     )
     query(app)
-    assert (app.guard.remaining, app.guard.reset_at) == (150, NOW + 100)
+    assert app.guard.reading("graphql", NOW) == Reading(150, NOW + 100)
 
 
 def test_headers_out_of_form_change_nothing(app: GitHubApp, github: GitHub) -> None:
     github.token()
     github.queue("/graphql", httpx.Response(200, headers={"x-ratelimit-remaining": "many"}, json={"data": {}}))
     assert query(app) == GraphQLAnswer({})
-    assert (app.guard.remaining, app.guard.reset_at) == (None, None)
+    assert app.guard.reading("graphql", NOW) == Reading(None, None)
 
 
 def test_a_partial_answer_keeps_its_data_and_names_the_failed_parts(app: GitHubApp, github: GitHub) -> None:
@@ -799,7 +800,7 @@ def test_the_guard_s_refusal_of_an_exchange_counts_in_the_app_s_bucket(
 def test_graphql_rate_limited_without_a_known_reset_holds_a_minute(
     app: GitHubApp, github: GitHub, clock: Clock
 ) -> None:
-    app.guard.observe(10, NOW - 5)  # an old reading: its reset has passed
+    app.guard.observe(10, NOW - 5, "graphql", now=NOW)  # an old reading: its reset has passed
     github.token()
     github.queue("/graphql", ok(None, errors=[{"type": "RATE_LIMITED"}]))
     error = failure(app)
@@ -975,9 +976,9 @@ def test_the_guard_without_a_reading_lets_everything_read() -> None:
 
 def test_below_one_thousand_points_the_reconciliation_slows() -> None:
     guard = RateGuard()
-    guard.observe(1000, NOW + 600)
+    guard.observe(1000, NOW + 600, now=NOW)
     assert guard.state(NOW) == "ok"
-    guard.observe(999, NOW + 600)
+    guard.observe(999, NOW + 600, now=NOW)
     assert (guard.state(NOW), guard.reconcile_seconds(NOW)) == ("slow", 300)
     assert guard.admits(NOW)
     # once GitHub's window has reset, the old reading no longer counts
@@ -986,42 +987,220 @@ def test_below_one_thousand_points_the_reconciliation_slows() -> None:
 
 def test_readings_within_one_window_keep_the_lowest_remaining() -> None:
     guard = RateGuard()
-    guard.observe(199, NOW + 600)
-    guard.observe(250, NOW + 600)  # an older answer of the same window, arriving late
-    assert (guard.remaining, guard.reset_at) == (199, NOW + 600)
+    guard.observe(199, NOW + 600, now=NOW)
+    guard.observe(250, NOW + 600, now=NOW)  # an older answer of the same window, arriving late
+    assert guard.reading("core", NOW) == Reading(199, NOW + 600)
     assert not guard.admits(NOW)
-    guard.observe(150, NOW + 600)
-    assert guard.remaining == 150
+    guard.observe(150, NOW + 600, now=NOW)
+    assert guard.reading("core", NOW).remaining == 150
     # the slow threshold follows the same rule: a late 1,200 does not lift a 999 of the same window
     slow = RateGuard()
-    slow.observe(999, NOW + 600)
-    slow.observe(1200, NOW + 600)
+    slow.observe(999, NOW + 600, now=NOW)
+    slow.observe(1200, NOW + 600, now=NOW)
     assert (slow.state(NOW), slow.reconcile_seconds(NOW)) == ("slow", 300)
 
 
-def test_a_later_window_replaces_the_reading() -> None:
-    guard = RateGuard()
-    guard.observe(150, NOW + 600)
-    guard.observe(4999, NOW + 4200)
-    assert (guard.remaining, guard.reset_at) == (4999, NOW + 4200)
-    assert guard.admits(NOW)
+def test_a_fresh_core_budget_lifts_nothing_the_spent_one_holds() -> None:
+    """The defect of 2026-12-27: GitHub keeps two `core` budgets by endpoint family, and the reading with the later
+    reset replaced that of the one nearly spent. The tightest live window decides, whatever the order."""
+    spent, fresh = (NOW + 600, 0), (NOW + 1900, 7800)
+    for left, state in ((3000, "ok"), (999, "slow"), (199, "throttled")):
+        for order in ((spent, fresh, fresh), (fresh, spent, fresh), (fresh, fresh, spent)):
+            guard = RateGuard()
+            for reset_at, points in order:
+                guard.observe(points or left, reset_at, now=NOW, limit=7850)
+            assert (guard.state(NOW), guard.left_below(0.5, NOW)) == (state, True)
+            assert guard.paused_until(NOW) == (NOW + 600 if state == "throttled" else None)
+            assert guard.reading("core", NOW) == guard.tightest(NOW) == Reading(left, NOW + 600, 7850)
+            # not longer than the reset of the spent window: from then on the fresh one decides
+            assert guard.state(NOW + 599) == state
+            assert (guard.state(NOW + 600), guard.left_below(0.5, NOW + 600)) == ("ok", False)
+            assert guard.admits(NOW + 600)
+            assert guard.reading("core", NOW + 600) == Reading(7800, NOW + 1900, 7850)
 
 
-def test_an_earlier_window_is_ignored() -> None:
+def test_two_windows_below_the_pause_hold_until_the_later_reset() -> None:
     guard = RateGuard()
-    guard.observe(150, NOW + 4200)
-    guard.observe(4999, NOW + 600)  # an answer of the window before, arriving late
-    assert (guard.remaining, guard.reset_at) == (150, NOW + 4200)
-    assert not guard.admits(NOW)
-    guard.observe(10, NOW + 600)
-    assert (guard.remaining, guard.reset_at) == (150, NOW + 4200)
+    guard.observe(100, NOW + 600, now=NOW)
+    guard.observe(150, NOW + 1900, now=NOW)
+    assert guard.paused_until(NOW) == NOW + 1900
+
+
+def test_each_window_is_monotonic_against_answers_out_of_order() -> None:
+    guard = RateGuard()
+    for remaining, reset_at in ((300, 600), (7000, 1900), (450, 600), (7100, 1900), (250, 600), (6900, 1900)):
+        guard.observe(remaining, NOW + reset_at, now=NOW, limit=7850)
+    assert list(guard.windows["core"]) == [Reading(250, NOW + 600, 7850), Reading(6900, NOW + 1900, 7850)]
+
+
+def test_resets_a_few_seconds_apart_are_one_window() -> None:
+    """Measured on 2026-12-27: answers name the reset of one window as 1798365811 and as 1798365812."""
+    for order in (
+        ((150, 600), (180, 601)),
+        ((180, 601), (150, 600)),
+        ((180, 600), (150, 601)),
+        ((150, 601), (180, 600)),
+    ):
+        guard = RateGuard()
+        for remaining, reset_at in order:
+            guard.observe(remaining, NOW + reset_at, now=NOW, limit=7850)
+        # the lowest remaining and the later reset
+        assert list(guard.windows["core"]) == [Reading(150, NOW + 601, 7850)]
+        assert guard.paused_until(NOW) == NOW + 601
+    # the names alternate for a whole hour: never more than the one window, beside the other budget's
+    guard = RateGuard()
+    guard.observe(7000, NOW + 1900, now=NOW, limit=7850)
+    for number in range(100):
+        guard.observe(3000 - number, NOW + 600 + number % 2, now=NOW, limit=7850)
+    assert list(guard.windows["core"]) == [Reading(2901, NOW + 601, 7850), Reading(7000, NOW + 1900, 7850)]
+
+
+def test_a_reading_between_two_kept_ones_makes_them_one_window() -> None:
+    guard = RateGuard()
+    guard.observe(300, NOW + 600, now=NOW)
+    guard.observe(250, NOW + 606, now=NOW)  # more than 5 seconds apart: two windows
+    assert len(guard.windows["core"]) == 2
+    guard.observe(400, NOW + 603, now=NOW, limit=7850)
+    assert list(guard.windows["core"]) == [Reading(250, NOW + 606, 7850)]
+
+
+def test_the_kept_windows_are_bounded_and_the_ended_ones_dropped() -> None:
+    guard = RateGuard()
+    guard.observe(10, NOW + 100, now=NOW)
+    for number in range(20):  # however many windows answers name, the one that binds stays
+        guard.observe(5000 + number, NOW + 200 + 10 * number, now=NOW)
+    assert len(guard.windows["core"]) == 4
+    assert guard.paused_until(NOW) == NOW + 100
+    guard.observe(4000, NOW + 3600, now=NOW + 300)
+    assert list(guard.windows["core"]) == [Reading(4000, NOW + 3600)]
+    # a late answer of a window that is over changes nothing while another one is live
+    guard.observe(1, NOW + 100, now=NOW + 300)
+    assert list(guard.windows["core"]) == [Reading(4000, NOW + 3600)]
+    # without a live one the window that ended last is shown, and holds nothing
+    guard.observe(1, NOW + 3500, now=NOW + 3700)
+    assert guard.tightest(NOW + 3700) == Reading(4000, NOW + 3600)
+    assert guard.state(NOW + 3700) == "ok"
+
+
+def test_of_more_spent_windows_than_kept_the_one_that_pauses_longest_stays() -> None:
+    """Review of #3241: with more than `WINDOWS_KEPT` live windows below `PAUSE_BELOW` the one with the most left went,
+    also when it was the last to reset, and the pause ended early. Every order of the answers keeps it."""
+    spent = [(10, 100), (20, 200), (30, 300), (40, 400), (50, 500), (190, 900)]
+    for turn in range(len(spent)):
+        guard = RateGuard()
+        for remaining, reset_at in (*spent[turn:], *spent[:turn], (7000, 1900)):
+            guard.observe(remaining, NOW + reset_at, now=NOW, limit=7850)
+        assert len(guard.windows["core"]) == 4
+        assert guard.reading("core", NOW).remaining == 10
+        assert guard.paused_until(NOW) == NOW + 900
+        assert guard.state(NOW + 899) == "throttled"  # the shorter ones are over, it still pauses
+        assert guard.admits(NOW + 900)
+
+
+def test_a_graphql_reading_with_a_later_reset_hides_no_threshold_of_core() -> None:
+    """The defect of 2026-12-27: `core` fell to 1,541 of 7,850 while the one reading was that of `graphql`, whose window
+    ended later. Each quota keeps its own reading, in either order of the answers."""
+    for first, second in (("core", "graphql"), ("graphql", "core")):
+        for left, state, period in ((3000, "ok", 60), (999, "slow", 300), (199, "throttled", None)):
+            guard = RateGuard()
+            readings = {"core": (left, NOW + 600, 7850), "graphql": (7800, NOW + 3000, 7850)}
+            for resource in (first, second):
+                remaining, reset_at, limit = readings[resource]
+                guard.observe(remaining, reset_at, resource, now=NOW, limit=limit)
+            assert guard.left_below(0.5, NOW)
+            assert (guard.state(NOW), guard.reconcile_seconds(NOW)) == (state, period)
+            assert guard.paused_until(NOW) == (NOW + 600 if state == "throttled" else None)
+            assert guard.tightest(NOW) == Reading(left, NOW + 600, 7850)
+            # the window of `core` is over: only what `graphql` has left counts
+            assert (guard.state(NOW + 600), guard.left_below(0.5, NOW + 600)) == ("ok", False)
+            assert guard.tightest(NOW + 600) == Reading(7800, NOW + 3000, 7850)
+            assert guard.tightest(NOW + 3000) == Reading(7800, NOW + 3000, 7850)  # both over: the one that ended last
+
+
+def test_a_core_reading_hides_no_spent_graphql_quota() -> None:
+    guard = RateGuard()
+    guard.observe(150, NOW + 600, "graphql", now=NOW, limit=5000)
+    guard.observe(7800, NOW + 3000, now=NOW, limit=7850)
+    assert (guard.state(NOW), guard.paused_until(NOW)) == ("throttled", NOW + 600)
+    assert guard.left_below(0.5, NOW)
+    # both below the pause: the latest reset counts
+    guard.observe(10, NOW + 3000, now=NOW)
+    assert guard.paused_until(NOW) == NOW + 3000
+
+
+def test_each_quota_is_monotonic_in_its_own_window_and_has_its_own_limit() -> None:
+    guard = RateGuard()
+    guard.observe(3000, NOW + 600, now=NOW, limit=7850)
+    guard.observe(2400, NOW + 1200, "graphql", now=NOW, limit=5000)
+    guard.observe(3100, NOW + 600, now=NOW)  # late, of the same window
+    guard.observe(None, None, "graphql", now=NOW)  # an answer that names nothing
+    assert guard.reading("core", NOW) == Reading(3000, NOW + 600, 7850)
+    assert guard.reading("graphql", NOW) == Reading(2400, NOW + 1200, 5000)
+    # the share is one of the quota's own limit: 2,600 of 5,000 are more than half, though less than half of 7,850
+    own = RateGuard()
+    own.observe(2600, NOW + 600, "graphql", now=NOW, limit=5000)
+    own.observe(4000, NOW + 600, now=NOW, limit=7850)
+    assert not own.left_below(0.5, NOW)
+
+
+def test_a_resource_the_guard_does_not_keep_changes_nothing() -> None:
+    guard = RateGuard()
+    guard.observe(29, NOW + 60, "search", now=NOW, limit=30)  # its whole quota is below every threshold
+    assert guard == RateGuard()
+    assert guard.state(NOW) == "ok"
+
+
+def test_the_app_s_own_bucket_pauses_but_is_no_part_of_the_reserve() -> None:
+    guard = RateGuard()
+    guard.observe(1200, NOW + 600, "app", now=NOW, limit=5000)
+    assert (guard.state(NOW), guard.left_below(0.5, NOW), guard.tightest(NOW)) == ("ok", False, Reading())
+    guard.observe(199, NOW + 600, "app", now=NOW)
+    assert guard.paused_until(NOW) == NOW + 600
+
+
+def test_the_answers_feed_the_quota_they_name(app: GitHubApp, github: GitHub) -> None:
+    def rated(remaining: int, reset: float, **named: str) -> dict[str, str]:
+        found = {"x-ratelimit-remaining": str(remaining), "x-ratelimit-reset": str(int(reset))}
+        return {**found, "x-ratelimit-limit": "7850", **named}
+
+    github.token()
+    github.queue("/repos/o/r/pulls", httpx.Response(200, headers=rated(3000, NOW + 600), json=[]))
+    github.queue(
+        "/graphql", httpx.Response(200, headers=rated(7001, NOW + 3000), json={"data": rate(7000, iso(NOW + 3000))})
+    )
+    asyncio.run(app.rest("/repos/o/r/pulls"))
+    query(app)
+    assert app.guard.reading("core", NOW) == Reading(3000, NOW + 600, 7850)
+    assert app.guard.reading("graphql", NOW) == Reading(7000, NOW + 3000, 7850)
+    assert app.guard.left_below(0.5, NOW)
+    # the name in the header goes before the call's
+    named = {"x-ratelimit-resource": "graphql"}
+    github.queue("/repos/o/r/pulls", httpx.Response(200, headers=rated(6000, NOW + 3000, **named), json=[]))
+    asyncio.run(app.rest("/repos/o/r/pulls"))
+    assert app.guard.reading("core", NOW).remaining == 3000
+    assert app.guard.reading("graphql", NOW).remaining == 6000
+    # a GraphQL rate limit holds until the reset of the GraphQL window, not of the other one
+    github.queue("/graphql", ok(None, errors=[{"type": "RATE_LIMITED"}]))
+    assert failure(app).reset_at == NOW + 3000
+
+
+def test_the_headers_of_a_401_are_no_reading(app: GitHubApp, github: GitHub) -> None:
+    """GitHub did not accept the credential, so its headers may name the bucket of the address (60 an hour): its later
+    window would pause the reader for up to an hour."""
+    github.token()
+    headers = {"x-ratelimit-remaining": "59", "x-ratelimit-reset": str(int(NOW) + 3600), "x-ratelimit-limit": "60"}
+    github.queue("/repos/o/r/pulls", httpx.Response(401, headers=headers, json={"message": "Bad credentials"}))
+    with pytest.raises(GitHubAppError) as error:
+        asyncio.run(app.rest("/repos/o/r/pulls"))
+    assert error.value.code == "unauthorized"
+    assert app.guard == RateGuard()
 
 
 def test_a_late_older_answer_of_concurrent_queries_does_not_lift_the_pause(app: GitHubApp, github: GitHub) -> None:
     # two queries at once: the one sent first answers 250 but arrives after the newer 199; the reader stays paused
     async def older(_: httpx.Request) -> httpx.Response:
         for _step in range(1000):  # answer only after the newer answer was read
-            if app.guard.remaining == 199:
+            if app.guard.reading("graphql", NOW).remaining == 199:
                 break
             await asyncio.sleep(0)
         return ok(rate(250, iso(NOW + 600)))
@@ -1037,7 +1216,7 @@ def test_a_late_older_answer_of_concurrent_queries_does_not_lift_the_pause(app: 
 
     found = asyncio.run(both())
     assert [answer.data["rateLimit"]["remaining"] for answer in found] == [250, 199]
-    assert (app.guard.remaining, app.guard.reset_at) == (199, NOW + 600)
+    assert app.guard.reading("graphql", NOW) == Reading(199, NOW + 600)
     assert not app.guard.admits(NOW)
     assert failure(app).code == "throttled"
     assert github.paths() == [TOKEN_PATH, "/graphql", "/graphql"]
@@ -1047,7 +1226,7 @@ def test_below_two_hundred_points_no_query_is_sent_until_the_reset(
     app: GitHubApp, github: GitHub, clock: Clock
 ) -> None:
     # ADR-1137 section 3: every read is queued (by the caller) and no query is sent until reset_at
-    app.guard.observe(199, NOW + 600)
+    app.guard.observe(199, NOW + 600, now=NOW)
     assert app.guard.state(NOW) == "throttled"
     assert app.guard.reconcile_seconds(NOW) is None
     assert app.status() == {"reader": "throttled", "reset_at": iso(NOW + 600)}
@@ -1072,7 +1251,7 @@ def test_a_hold_holds_every_query_until_the_latest_time() -> None:
     assert not guard.admits(NOW)
     assert guard.paused_until(NOW) == NOW + 100
     # a low reading that resets later than the hold: the later time counts, and nothing is sent before it
-    guard.observe(10, NOW + 300)
+    guard.observe(10, NOW + 300, now=NOW)
     assert guard.paused_until(NOW) == NOW + 300
     assert guard.paused_until(NOW + 100) == NOW + 300
     assert not guard.admits(NOW + 100)

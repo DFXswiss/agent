@@ -44,7 +44,8 @@
     ["due_date", "date"],
     ["spent_seconds", "integer"],
     ["count_xid", "bigint"],
-    ["open_todos", "integer"]
+    ["open_todos", "integer"],
+    ["opener_id", "uuid"]
   ],
   "unique": [
     "org_id, number"
@@ -63,8 +64,10 @@
     "(org_id, topic_id, status_id, status, rank) INCLUDE (wg_id) WHERE (topic_id IS NOT NULL)",
     "(org_id, topic_id, rank) WHERE (topic_id IS NOT NULL)",
     "(owner_id, state_at, id) WHERE ((state = 'failed'::text) AND (state_reason = 'model_access_unavailable'::text))",
+    "(owner_id, state_at, id) WHERE ((state = 'failed'::text) AND (state_reason = ANY (ARRAY['model_access_unavailable'::text, 'combination_unavailable'::text])))",
     "(wg_id, closed_at) WHERE (closed_at IS NOT NULL)",
-    "(wg_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)"
+    "(wg_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)",
+    "(org_id, last_activity_at DESC, id DESC) INCLUDE (wg_id)"
   ],
   "checks": [
     ["task_rank_form", "CHECK ((rank ~ '^[0-9a-z]{0,39}[1-9a-z]$'::text))"]
@@ -120,7 +123,8 @@
       "the start and the due date (ADR-906 section 5, migration 20261216091853_work_dates)",
       "the time spent, the sum of the live work logs kept by the trigger `work_log_spent` (ADR-1191, migration",
       "20261222131500_task_spent_seconds)",
-      "the transaction that last changed state, status or urgency (ADR-108 section 1b, migration 20261223094944_task_counts_kept)"
+      "the transaction that last changed state, status or urgency (ADR-108 section 1b, migration 20261223094944_task_counts_kept)",
+      "the person or agent who opened the task, written with it (ADR-1010 section 3, migration 20261226141110_task_opener)"
     ],
     "unique": [
       "KOR-52"
@@ -139,9 +143,11 @@
       "(ADR-906 section 1, 20261224022723_topic_per_org_indexes)",
       "(owner_id, state_at, id): an owner's tasks that failed for want of model access, oldest failure first (ADR-2431,",
       "20261224160513_task_model_access_failed)",
+      "the same order for a failure of either agent program's access (20261227164633_task_access_failed)",
       "ADR-1191, #2892, migration 20261226121500_task_wg_closed: a workgroup's closed tasks by their close, for the start tree",
       "ADR-1191, #2892, migration 20261226231800_task_wg_open: a workgroup's open tasks, newest activity first, for the same list",
-      "#2996, migration 20261227035048_task_working: the tasks that work or are about to, for the interval of the hosted orchestrator's passes"
+      "#2996, migration 20261227035048_task_working: the tasks that work or are about to, for the interval of the hosted orchestrator's passes",
+      "ADR-1191, #2831, migration 20261227014220_task_org_activity: an organization's tasks, newest activity first, for its list"
     ],
     "checks": [
       "ADR-906 section 3, migration 20261214072649_boards: the form of a rank, and the offset of an organization's",

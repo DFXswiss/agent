@@ -89,15 +89,23 @@
     },
     "sections": [
       {
+        "asking": 0,
         "category": "workspace",
         "counted": 2,
         "groups": [
           {
+            "asking": 0,
             "counted": 1,
             "headline": {
               "accounts": 1,
               "free_percent": 63.0,
               "measured_at": "2026-11-21T11:59:59.123Z"
+            },
+            "left_out": {
+              "no-figure": 0,
+              "unmeasured": 0,
+              "unreadable": 0,
+              "unverifiable": 0
             },
             "next_release": null,
             "provider": "claude",
@@ -105,20 +113,29 @@
               {
                 "free_percent": 63.0,
                 "key": "0193002d-0000-7000-8000-0000000000a1",
-                "left": null
+                "left": null,
+                "provider": "claude"
               }
             ],
+            "total": 1,
             "unreadable": 0,
             "unverifiable": 0,
             "usable": 1,
             "view_only": 0
           },
           {
+            "asking": 0,
             "counted": 1,
             "headline": {
               "accounts": 1,
               "free_percent": 48.0,
               "measured_at": "2026-11-21T11:59:00.423Z"
+            },
+            "left_out": {
+              "no-figure": 0,
+              "unmeasured": 0,
+              "unreadable": 0,
+              "unverifiable": 0
             },
             "next_release": null,
             "provider": "openai",
@@ -126,9 +143,11 @@
               {
                 "free_percent": 48.0,
                 "key": "0193002d-0000-7000-8000-0000000000b1",
-                "left": null
+                "left": null,
+                "provider": "openai"
               }
             ],
+            "total": 1,
             "unreadable": 0,
             "unverifiable": 0,
             "usable": 1,
@@ -140,19 +159,28 @@
           "free_percent": 55.5,
           "measured_at": "2026-11-21T11:59:00.423Z"
         },
+        "left_out": {
+          "no-figure": 0,
+          "unmeasured": 0,
+          "unreadable": 0,
+          "unverifiable": 0
+        },
         "next_release": null,
         "subscriptions": [
           {
             "free_percent": 63.0,
             "key": "0193002d-0000-7000-8000-0000000000a1",
-            "left": null
+            "left": null,
+            "provider": "claude"
           },
           {
             "free_percent": 48.0,
             "key": "0193002d-0000-7000-8000-0000000000b1",
-            "left": null
+            "left": null,
+            "provider": "openai"
           }
         ],
+        "total": 2,
         "unreadable": 0,
         "unverifiable": 0,
         "usable": 2,
@@ -235,7 +263,8 @@
         "unreadable": false,
         "verdict": "verified"
       }
-    ]
+    ],
+    "total": 2
   },
   "general": {
     "ahead": null,
@@ -326,15 +355,23 @@
     },
     "sections": [
       {
+        "asking": 0,
         "category": "workspace",
         "counted": 2,
         "groups": [
           {
+            "asking": 0,
             "counted": 1,
             "headline": {
               "accounts": 1,
               "free_percent": 63.0,
               "measured_at": "2026-11-21T11:59:59.123Z"
+            },
+            "left_out": {
+              "no-figure": 0,
+              "unmeasured": 0,
+              "unreadable": 0,
+              "unverifiable": 0
             },
             "next_release": null,
             "provider": "claude",
@@ -342,20 +379,29 @@
               {
                 "free_percent": 63.0,
                 "key": "0193002d-0000-7000-8000-0000000000a1",
-                "left": null
+                "left": null,
+                "provider": "claude"
               }
             ],
+            "total": 1,
             "unreadable": 0,
             "unverifiable": 0,
             "usable": 1,
             "view_only": 0
           },
           {
+            "asking": 0,
             "counted": 1,
             "headline": {
               "accounts": 1,
               "free_percent": 48.0,
               "measured_at": "2026-11-21T11:59:00.423Z"
+            },
+            "left_out": {
+              "no-figure": 0,
+              "unmeasured": 0,
+              "unreadable": 0,
+              "unverifiable": 0
             },
             "next_release": null,
             "provider": "openai",
@@ -363,9 +409,11 @@
               {
                 "free_percent": 48.0,
                 "key": "0193002d-0000-7000-8000-0000000000b1",
-                "left": null
+                "left": null,
+                "provider": "openai"
               }
             ],
+            "total": 1,
             "unreadable": 0,
             "unverifiable": 0,
             "usable": 1,
@@ -377,19 +425,28 @@
           "free_percent": 55.5,
           "measured_at": "2026-11-21T11:59:00.423Z"
         },
+        "left_out": {
+          "no-figure": 0,
+          "unmeasured": 0,
+          "unreadable": 0,
+          "unverifiable": 0
+        },
         "next_release": null,
         "subscriptions": [
           {
             "free_percent": 63.0,
             "key": "0193002d-0000-7000-8000-0000000000a1",
-            "left": null
+            "left": null,
+            "provider": "claude"
           },
           {
             "free_percent": 48.0,
             "key": "0193002d-0000-7000-8000-0000000000b1",
-            "left": null
+            "left": null,
+            "provider": "openai"
           }
         ],
+        "total": 2,
         "unreadable": 0,
         "unverifiable": 0,
         "usable": 2,
@@ -472,7 +529,8 @@
         "unreadable": false,
         "verdict": "verified"
       }
-    ]
+    ],
+    "total": 2
   },
   "owner_requests": {
     "count": 0,

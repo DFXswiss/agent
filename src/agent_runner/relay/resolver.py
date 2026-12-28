@@ -2,8 +2,8 @@
 "Access kinds and credentials"; ADR-818 section 5: the check of the order, executed at the relay).
 
 - `own` (`subscription`, `api_key`): the owner's record of the injection's kind through the executor's credential
-  cache (`credentials.cache.opened`, the platform key of ADR-470 section 3); a body of a further subscription is no
-  own access (`missing`). The same for the second agent program's family `openai` (owner decision of 2026-12-14,
+  cache (`credentials.cache.opened_header`, the platform key of ADR-470 section 3); a body of a further subscription is
+  no own access (`missing`). The same for the second agent program's family `openai` (owner decision of 2026-12-14,
   ADR-538 section 3 as amended): its own records `openai_api_key` and `openai_subscription` are the owner's under `CK`
   and open on this path exactly as the first program's, the subscription with the login's account
   (`provision.owner_account`, which its injection sends as `chatgpt-account-id`; a login without it does not open);
@@ -27,9 +27,9 @@
   admin's private organization while the hub's switch `admin_private_accesses` is on, an organization its owner is an
   active admin of by this executor's verified logs counts as well (`served`, `model.hosted.private_served`, ADR-1907);
   the sealed use must still allow it.
-- `file` (`subscription`): no token file is read at the relay (ADR-538 section 2: the operator's token files are
-  replaced by further subscriptions with `use: pool`, which the central executor writes from the operator's central
-  secrets, `relay.secrets`, and the hub orders as `shared`): refused `missing`, and the hub decides again.
+- `file` (`subscription`): no token file is read at the relay (ADR-538 section 2: a token file is no subscription
+  any more; further subscriptions with `use: pool` replaced them, which the central executor writes from the operator's
+  central secrets, `relay.secrets`, and the hub orders as `shared`): refused `missing`, and the hub decides again.
 - `platform`: the platform key from the operator's central secret (`platform_key`, `relay.secrets`), never a file.
 - ADR-1027 (`program_families.KINDS`): `own` `api_key` of the family `google` - the owner's record sealed only to the
   central executors (`central_models.records`), its provider's base as the upstream.
@@ -136,16 +136,19 @@ class ExecutorResolver:
         """The owner's own record of `kind` under `CK` - the first program's and the second program's (module
         docstring): the same opening, the same refusals."""
         try:
-            async with cache.opened(self.context, owner, kind) as body:
+            # the header of the very record the body was opened from: the relay names it with the answers it serves
+            async with cache.opened_header(self.context, owner, kind) as (header, body):
                 if provision.further(kind, body):
                     return orders.ABSENT
                 secret = provision.owner_secret(kind, body)
                 account = provision.owner_account(kind, body)
+                fields = {"owner_id": owner, "record_id": str(header["id"])}
         except cache.CredentialUnavailable as exc:
             return orders.ABSENT if exc.reason == "missing" else orders.UNREADABLE
         if secret is None:
             return orders.UNREADABLE
-        fields = {"owner_id": owner} if account is None else {"owner_id": owner, provision.ACCOUNT_FIELD: account}
+        if account is not None:
+            fields[provision.ACCOUNT_FIELD] = account
         return families.Secret(secret, fields)
 
     async def _ordered_shared(self, listed: books.Listed, kind: str) -> families.Secret | str:

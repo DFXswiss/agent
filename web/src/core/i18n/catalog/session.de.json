@@ -31,9 +31,7 @@
   "orchestrator.this": "Diese Session",
   "orchestrator.label": "Eine Session auf DFX-Hardware",
   "graph.title": "Sessions",
-  "graph.show": "Alle zeigen",
   "graph.path": "Pfad zu dieser Session",
-  "graph.hide": "Ausblenden",
   "overview.title": "Übersicht",
   "overview.session": "Session",
   "overview.runs-on": "Läuft auf",
@@ -53,5 +51,7 @@
   "overview.reachable": "erreichbar",
   "overview.unreachable": "nicht erreichbar",
   "overview.workvm": "Work-VM-Zeit",
-  "overview.workvm.task": "{task} im Task"
+  "overview.workvm.task": "{task} im Task",
+  "overview.workvm.partial": "mindestens {runtime}",
+  "overview.workvm.listed": "gezählt aus den {count} zuletzt gemessenen"
 }

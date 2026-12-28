@@ -1,5 +1,5 @@
 // The to-do list of one task as a page holds it (docs/platform/pull-request-records.md, "The to-do list of a task"):
-// the compact list of a task or pull request page (`TodoList`, the first page only) and the full list of the sub-page
+// the compact list of a task or pull request page (`TodoList`, the first ten only) and the full list of the sub-page
 // `/o/:org/t/:task/todos` (`TodosScreen`, page after page on request). Every read and write goes through the Agent API
 // (`core/records/api.ts`).
 //
@@ -28,6 +28,8 @@ export type TodoLoad =
       readonly next: number | null;
       /** The task's count of open to-dos as the hub's newest answer named it. */
       readonly open: number;
+      /** The to-dos of the task over all pages as the hub names them, null when it names none. */
+      readonly total: number | null;
     };
 
 /** A further page being read, or the code of its failed read. */
@@ -54,6 +56,7 @@ interface Loaded {
   readonly rows: readonly TodoRow[];
   readonly next: number | null;
   readonly open: number;
+  readonly total: number | null;
 }
 
 /** The phase of the first page's read; the list itself is kept in `Loaded`. */
@@ -66,11 +69,12 @@ function joined(rows: readonly TodoRow[], page: readonly TodoRow[]): TodoRow[] {
   return [...rows, ...page.filter((row) => !known.has(row.todo.id))];
 }
 
-export function useTodoPages(org: string, wg: string, task: string): TodoPages {
+/** The to-dos of `task`, `limit` a page (the hub's page when not given). */
+export function useTodoPages(org: string, wg: string, task: string, limit?: number): TodoPages {
   const { app } = useAppEnv();
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
   // the list exists from the first answer on; writes and further pages, offered only on a loaded list, change it alone
-  const [list, setList] = useState<Loaded>({ rows: [], next: null, open: 0 });
+  const [list, setList] = useState<Loaded>({ rows: [], next: null, open: 0, total: null });
   const [attempt, setAttempt] = useState(0);
   const [more, setMore] = useState<TodoMore>({ busy: false, code: null });
   // the writes applied so far (module comment) and whether the page is still mounted
@@ -85,10 +89,10 @@ export function useTodoPages(org: string, wg: string, task: string): TodoPages {
 
   useEffect(() => {
     let current = true;
-    readTaskTodos(app.tasks, org, wg, task, null).then(
+    readTaskTodos(app.tasks, org, wg, task, null, limit).then(
       (page) => {
         if (current) {
-          setList({ rows: page.rows, next: page.nextAfter, open: page.openTodos });
+          setList({ rows: page.rows, next: page.nextAfter, open: page.openTodos, total: page.total });
           setPhase({ kind: 'ready' });
         }
       },
@@ -97,10 +101,10 @@ export function useTodoPages(org: string, wg: string, task: string): TodoPages {
     return () => {
       current = false;
     };
-  }, [app, org, wg, task, attempt]);
+  }, [app, org, wg, task, limit, attempt]);
 
-  // "Load more" and its "Read again" are offered only while a further page is left and none is read (the button is
-  // disabled while `more.busy`, the failure with its retry is shown only after the read ended)
+  // a further page is asked for only while one is left and none is read (the list asks for nothing while
+  // `more.busy`, the failure with its retry is shown only after the read ended)
   const next = list.next;
   const loadMore = useCallback(() => {
     setMore({ busy: true, code: null });
@@ -111,7 +115,7 @@ export function useTodoPages(org: string, wg: string, task: string): TodoPages {
         // a write that ended during the read makes its answer older than the write's: read the same page again
         do {
           seen = writes.current;
-          page = await readTaskTodos(app.tasks, org, wg, task, next);
+          page = await readTaskTodos(app.tasks, org, wg, task, next, limit);
         } while (seen !== writes.current && live.current);
         const read = page;
         if (live.current) {
@@ -119,6 +123,7 @@ export function useTodoPages(org: string, wg: string, task: string): TodoPages {
             rows: joined(current.rows, read.rows),
             next: read.nextAfter,
             open: read.openTodos,
+            total: read.total,
           }));
           setMore({ busy: false, code: null });
         }
@@ -126,7 +131,7 @@ export function useTodoPages(org: string, wg: string, task: string): TodoPages {
         if (live.current) setMore({ busy: false, code: requestErrorCode(caught) });
       }
     })();
-  }, [app, org, wg, task, next]);
+  }, [app, org, wg, task, limit, next]);
 
   const retry = useCallback(() => {
     setPhase({ kind: 'loading' });
@@ -151,7 +156,9 @@ export function useTodoPages(org: string, wg: string, task: string): TodoPages {
         : current.next !== null
           ? current.rows
           : [...current.rows, { todo, text }];
-      return { ...current, rows, open: openTodos };
+      // positions follow without a gap and no to-do is ever deleted: the highest position is the hub's number of them
+      const total = current.total === null ? null : Math.max(current.total, todo.position);
+      return { rows, next: current.next, open: openTodos, total };
     });
   }, []);
 

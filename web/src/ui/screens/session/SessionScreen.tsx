@@ -9,9 +9,9 @@
 // section 6). The page of the task's main session has the task's composer on top of its chat for writers, as the
 // design's session page (a prompt goes to the task and so to its main session); a subagent's page has none. The session row comes from
 // `GET /v1/sessions/{id}`, the task (title, sibling and child rows) from `GET /v1/tasks/{task}`; the chat events of the
-// session are read newest page first, older pages on "Load more" (`useChatPaging`). In the DFX Work design the page is
-// a stack of cards below its head: "Sessions" (`SessionGraph`), "Overview" (the session's facts as tiles,
-// `SessionOverview`), then side by side "Subscriptions" - the Claude subscriptions that served the session with their
+// session are read newest page first, older pages as the chat is scrolled (`useChatPaging`). In the DFX Work design the
+// page is a stack of cards below its head: "Sessions" (`SessionGraph`), "Overview" (the session's facts as tiles,
+// `SessionOverview`), then side by side "Subscriptions" - the subscriptions that served the session with their
 // figures (`SessionServed`, ADR-103 section 5) and why it runs on its model access (`SessionAccess`, ADR-818 section 8)
 // - and "Work VM" with the runtimes (`WorkvmPanel`), and last the card of the tabs.
 import { lazy, Suspense, useEffect, useId, useMemo } from 'react';
@@ -36,6 +36,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { ChunkBoundary } from '../../lazy/ChunkBoundary';
 import { useAppEnv } from '../../shell/context';
+import { taskPages } from '../../task-pages';
 import { LoadError } from '../errors/pages';
 import { SessionState } from '../../task-tabs/sessions/SessionsTab';
 import { ChildrenTab } from './children/ChildrenTab';
@@ -140,14 +141,21 @@ function SessionChat({ entry }: { readonly entry: SessionEntry }) {
   return (
     <>
       {writer && row !== null && row.main_session_id === session && <ChatComposer task={row} main={entry} />}
-      <Timeline listId="session.chat" items={items} paging={paging} newestFirst empty={t('session.chat.empty')} />
+      <Timeline
+        listId="session.chat"
+        pages={taskPages(org, task)}
+        items={items}
+        paging={paging}
+        newestFirst
+        empty={t('session.chat.empty')}
+      />
     </>
   );
 }
 
 const NO_BLOCKS: readonly (SessionSubscriptions | null)[] = [];
 
-/** The Claude subscriptions that served the session (ADR-103 section 5), from the session's detail answer. */
+/** The subscriptions that served the session (ADR-103 section 5), from the session's detail answer. */
 function SessionServed({ session }: { readonly session: string }) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
@@ -157,13 +165,17 @@ function SessionServed({ session }: { readonly session: string }) {
   // the times of the uses read relative to now ("12:10"), refreshed each minute
   const now = useNow(true, 60_000);
   return (
-    <p className="text-sm text-gray-600" data-testid="session.subscriptions" data-current={found?.current ?? ''}>
+    <p
+      className="text-sm text-gray-600"
+      data-testid="session.subscriptions"
+      data-current={found?.current?.subscriptionId ?? ''}
+    >
       {servedText(t, locale, found, name, now)}
     </p>
   );
 }
 
-/** The card "Subscriptions": which Claude subscriptions served the session and why it runs on its access. */
+/** The card "Subscriptions": which subscriptions served the session and why it runs on its access. */
 function SubscriptionsCard({ session }: { readonly session: string }) {
   const { t } = useI18n();
   const id = useId();

@@ -12,14 +12,16 @@
   `expires_at` when that comes first; a 401 drops it, so the next call takes a new one. `graphql` sends one query
   (`POST /graphql`) that must ask `rateLimit { remaining resetAt }` and must not name `markPullRequestReadyForReview`
   (`READY`, ADR-1298).
-- `RateGuard`: below `SLOW_BELOW` (1,000) remaining points the reconciliation stretches to 300 seconds, below
-  `PAUSE_BELOW` (200) no query is sent until `resetAt`; a primary limit spent or a secondary rate limit
-  (`retry-after`, `x-ratelimit-remaining: 0`, 429, a GraphQL `RATE_LIMITED` error) holds every query until the time
-  GitHub names (60 seconds when it names none, one day when it names a later time). While paused or held every query
-  and every token exchange is refused `throttled` before any request, also a call that waited for another one's
-  exchange (the caller queues its reads; only writes from a payload go on), and the reader is `throttled` with
-  `reset_at`. Readings of concurrent answers are monotonic (`RateGuard.observe`): within one window the lowest
-  `remaining` counts, a later window replaces it and an earlier one is ignored.
+- `RateGuard`: GitHub counts REST (`core`) and GraphQL (`graphql`) apart, and `core` itself as two separate budgets
+  split by endpoint family, so the guard keeps every live window of both resources, and the tightest one decides. Below
+  `SLOW_BELOW` (1,000) remaining points the reconciliation stretches to 300 seconds, below `PAUSE_BELOW` (200) no query
+  is sent until `resetAt`; a primary limit spent or a secondary rate limit (`retry-after`, `x-ratelimit-remaining: 0`,
+  429, a GraphQL `RATE_LIMITED` error) holds every query until the time GitHub names (60 seconds when it names none, one
+  day when it names a later time). While paused or held every query and every token exchange is refused `throttled`
+  before any request, also a call that waited for another one's exchange (the caller queues its reads; only writes from
+  a payload go on), and the reader is `throttled` with `reset_at`. Readings of concurrent answers are monotonic
+  (`RateGuard.observe`): each window keeps its lowest `remaining`, no answer about one window changes another, and a
+  window that is over holds nothing.
 - The hub's meter (`agent_hub.github_budgets.hub_meter`, ADR-1914 section 2a): every request names its credential, so
   ADR-2032 S0's counter counts it under it (`github_calls.identified`, the one count of the hub's requests); every
   answer's rate headers and every held request - refused `throttled` by the guard or `rate_limited` by GitHub - are
@@ -64,6 +66,7 @@ from agent_hub.config import GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_A
 from agent_hub.github_access import NOT_FOUND, _minted, repo_of_path, repo_of_variables
 from agent_hub.github_budgets import hub_meter
 from agent_hub.http import timing
+from agent_hub.pulls import etag_figures
 
 API_URL = "https://api.github.com"
 API_VERSION = "2022-11-28"
@@ -279,25 +282,125 @@ def _json(body: bytes) -> Any:
         return None
 
 
-@dataclass
-class RateGuard:
-    """The rate budget of ADR-1137 section 3 for the one installation (module docstring)."""
+@dataclass(frozen=True)
+class Reading:
+    """GitHub's word on one window of one budget; every figure None before an answer named it."""
 
     remaining: int | None = None
     reset_at: float | None = None
-    hold_until: float | None = None
     limit: int | None = None
-    """The account's quota per window as GitHub's last answer named it (`x-ratelimit-limit`), shown only."""
+    """The quota per window as the answers named it (`x-ratelimit-limit`)."""
 
-    def observe(self, remaining: int, reset_at: float) -> None:
-        """Take a reading of an answer, monotonic against answers that arrive out of order: a later window
-        (`reset_at`) replaces the reading, the same window keeps its lowest `remaining` (an older answer that arrives
-        late never raises it), and an earlier window is ignored. Every threshold (`PAUSE_BELOW`, `SLOW_BELOW`) reads
-        only this reading."""
-        if self.reset_at is None or reset_at > self.reset_at:
-            self.remaining, self.reset_at = remaining, reset_at
-        elif reset_at == self.reset_at:
-            self.remaining = remaining if self.remaining is None else min(self.remaining, remaining)
+    def live(self, now: float) -> bool:
+        """Whether the window is not over: one that has ended never holds anything."""
+        return self.reset_at is not None and now < self.reset_at
+
+    def below(self, bound: int, now: float) -> bool:
+        return self.live(now) and self.remaining is not None and self.remaining < bound
+
+
+INSTALLATION_QUOTAS = (hub_meter.CORE, hub_meter.GRAPHQL)
+"""The two resources GitHub counts for an installation, each with the windows of its own budgets (`RateGuard`)."""
+SAME_WINDOW_SECONDS = 5.0
+"""Readings whose resets lie at most this far apart are of one window: GitHub's answers name the reset of one and the
+same window a second apart (measured on 2026-12-27: 10:00:56 and 10:00:57)."""
+WINDOWS_KEPT = 4
+"""The windows of one resource the guard keeps at most; `core` has two budgets, each with one live window (ADR-1914).
+Beyond it the loosest goes, but never the one that pauses longest (`_kept`), so no number of windows the answers name
+ends a pause early."""
+
+
+def _left(reading: Reading) -> float:
+    return float("inf") if reading.remaining is None else reading.remaining
+
+
+def _kept(live: list[Reading], now: float) -> tuple[Reading, ...]:
+    """At most `WINDOWS_KEPT` of the live windows of one resource, the tightest first. Of more than that the one below
+    `PAUSE_BELOW` with the latest reset stays whatever others have left: it alone decides until when the guard pauses
+    (`RateGuard.paused_until`), and every other one it holds over ends before it."""
+    ordered = sorted(live, key=_left)
+    kept = ordered[:WINDOWS_KEPT]
+    pausing = [reading for reading in ordered if reading.below(PAUSE_BELOW, now)]
+    longest = max(pausing, key=lambda reading: reading.reset_at or 0.0, default=None)
+    if longest is not None and longest not in kept:
+        kept[-1] = longest
+    return tuple(kept)
+
+
+@dataclass
+class RateGuard:
+    """The rate budget of ADR-1137 section 3 for the one installation (module docstring). GitHub counts `core` and
+    `graphql` apart, and `core` as two separate budgets split by endpoint family: a request lowers only its own, both
+    answers name `core`, and nothing but the reset tells them apart (measured, ADR-1914). So the guard keeps every live
+    window of each resource, and a threshold holds when it holds for any of them: no fresh budget lifts what a nearly
+    spent one holds."""
+
+    hold_until: float | None = None
+    windows: dict[str, tuple[Reading, ...]] = field(
+        default_factory=lambda: dict.fromkeys((*INSTALLATION_QUOTAS, github_calls.APP), ())
+    )
+    """The windows by resource: `core` and `graphql` of the installation, and `app`, the App's own bucket, which the
+    provider's requests with the App's JWT spend (GitHub names it `core` as well). The keys never change and each value
+    is replaced whole, so a thread may read while another one observes."""
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
+    """Held while the windows are replaced: the provider's answers arrive on several threads."""
+
+    def observe(
+        self,
+        remaining: int | None,
+        reset_at: float | None,
+        resource: str = hub_meter.CORE,
+        *,
+        now: float,
+        limit: int | None = None,
+    ) -> None:
+        """Take a reading of an answer about `resource`, monotonic within the window it names against answers that
+        arrive out of order: the window keeps its lowest `remaining`, and no other window changes. Resets at most
+        `SAME_WINDOW_SECONDS` apart name one window, which keeps the later reset; should the windows of two budgets ever
+        end that close, they count as one with the least left of both. A window that is over at `now` is dropped, the
+        one that ended last only once another is live (`reading` shows it until then); an answer without both figures
+        changes nothing. One that names no `limit` (GraphQL's `rateLimit`) takes the quota's known one. A resource the
+        guard does not keep (such as `search`, whose few points a minute no threshold here is made for) changes nothing;
+        one that is spent holds by its answer (`hold`)."""
+        if resource not in self.windows or remaining is None or reset_at is None:
+            return
+        with self._lock:
+            found = self.windows[resource]
+            same = [item for item in found if abs((item.reset_at or 0.0) - reset_at) <= SAME_WINDOW_SECONDS]
+            limits = (limit, *(item.limit for item in same), *(item.limit for item in found))
+            merged = Reading(
+                int(min(remaining, *map(_left, same))) if same else remaining,
+                max((reset_at, *(item.reset_at or 0.0 for item in same))),
+                next((value for value in limits if value), None),
+            )
+            kept = [merged, *(item for item in found if item not in same)]
+            live = [reading for reading in kept if reading.live(now)]
+            last = max(kept, key=lambda reading: reading.reset_at or 0.0)
+            self.windows[resource] = _kept(live, now) or (last,)
+
+    def reading(self, resource: str, now: float) -> Reading:
+        """The tightest live window of one resource, the one with the least left; without a live one the one that ended
+        last, and an empty reading before any answer named one."""
+        return self._tightest(self.windows[resource], now)
+
+    def tightest(self, now: float) -> Reading:
+        """The one reading to show where a single figure is asked (the record of a failed read): the tightest live
+        window of the installation's two resources, else the one that ended last (as `reading`)."""
+        return self._tightest(self._installation(), now)
+
+    def _installation(self) -> tuple[Reading, ...]:
+        return tuple(reading for name in INSTALLATION_QUOTAS for reading in self.windows[name])
+
+    @staticmethod
+    def _tightest(found: tuple[Reading, ...], now: float) -> Reading:
+        live = [reading for reading in found if reading.live(now)]
+        if live:
+            return min(live, key=_left)
+        return max(found, key=lambda reading: reading.reset_at or 0.0, default=Reading())
+
+    def _below(self, bound: int, now: float) -> list[Reading]:
+        """The live windows of every resource with fewer than `bound` points left."""
+        return [reading for kept in self.windows.values() for reading in kept if reading.below(bound, now)]
 
     def hold(self, until: float) -> None:
         self.hold_until = until if self.hold_until is None else max(self.hold_until, until)
@@ -305,35 +408,44 @@ class RateGuard:
     def _held(self, now: float) -> bool:
         return self.hold_until is not None and now < self.hold_until
 
-    def _below(self, bound: int, now: float) -> bool:
-        return (
-            self.remaining is not None and self.reset_at is not None and now < self.reset_at and self.remaining < bound
-        )
-
     def paused_until(self, now: float) -> float | None:
-        """Until when every query waits; None while the reader may read."""
-        held = self.hold_until if self._held(now) else None
-        low = self.reset_at if self._below(PAUSE_BELOW, now) else None
-        found = [value for value in (held, low) if value is not None]
-        return max(found) if found else None
+        """Until when every query waits: the latest of the hold and the resets of the windows below `PAUSE_BELOW`; None
+        while the reader may read."""
+        found = [self.hold_until] if self._held(now) else []
+        found += [reading.reset_at for reading in self._below(PAUSE_BELOW, now)]
+        return max((value for value in found if value is not None), default=None)
 
     def state(self, now: float) -> ReaderState:
+        """`throttled` while paused, `slow` while any live window is below `SLOW_BELOW`, else `ok`."""
         if self.paused_until(now) is not None:
             return "throttled"
         return "slow" if self._below(SLOW_BELOW, now) else "ok"
 
     def left_below(self, share: float, now: float) -> bool:
-        """Whether less than `share` of the window's quota (`limit`) is left in the reading; False while no answer
-        named the quota or the reading's window is over."""
-        return self.limit is not None and self._below(int(self.limit * share), now)
+        """Whether a live window of one of the installation's quotas has less than `share` of its own `limit` left; a
+        quota no answer named and a window that is over do not count. The App's own bucket does not count either: the
+        reserve is a share of the installation's quota, and the delivery ledger spends most of the App's by design
+        (`deliveryledger.ledger.BUDGET_FLOOR`)."""
+        return any(
+            reading.limit is not None and reading.below(int(reading.limit * share), now)
+            for reading in self._installation()
+        )
 
     def reconcile_seconds(self, now: float) -> int | None:
-        """The period of the reconciliation: 60 seconds, 300 below 1,000 remaining points, None while paused."""
+        """The period of the reconciliation: 60 seconds, 300 while a quota is below 1,000 remaining points, None while
+        paused."""
         return {"ok": RECONCILE_SECONDS, "slow": SLOW_RECONCILE_SECONDS, "throttled": None}[self.state(now)]
 
     def admits(self, now: float) -> bool:
-        """No query is sent while held or below 200 remaining points, whatever it is for (ADR-1137 section 3)."""
+        """No query is sent while held or while a quota is below 200 remaining points, whatever it is for (ADR-1137
+        section 3)."""
         return self.paused_until(now) is None
+
+    def spent_until(self, now: float) -> float:
+        """Until when a GraphQL `RATE_LIMITED` error holds: the reset of the tightest live window of the GraphQL quota,
+        `HOLD_SECONDS` when no answer named a live one."""
+        reading = self.reading(hub_meter.GRAPHQL, now)
+        return reading.reset_at if reading.reset_at is not None and reading.live(now) else now + HOLD_SECONDS
 
 
 def _bounded(at: float, now: float) -> float:
@@ -444,9 +556,12 @@ class KeptAnswers(Mapping[EtagKey, tuple[str, Any, str]]):
     """The ETag cache of one client (`GitHubApp.rest`, `agent_hub.dfx_app.reader_app.ReaderApp.rest`): the ETag, JSON
     and `Link` header of each REST address kept, the least recently used first, bounded by the number of addresses and
     by the bytes of their answers (`keep`, its only way in); `bytes` is the sum the bound counts. Every cache of the
-    process is listed for the line `hub.memory` (`kept_totals`)."""
+    process is listed for the line `hub.memory` (`kept_totals`). The cache of a client also counts what its limits drop
+    and which reads that costs under the name `client` (`agent_hub.pulls.etag_figures`); None counts nothing."""
 
-    def __init__(self) -> None:
+    def __init__(self, client: str | None = None) -> None:
+        self.client = client
+        self._dropped = etag_figures.Dropped()
         self._entries: OrderedDict[EtagKey, tuple[str, Any, str]] = OrderedDict()
         self._sizes: dict[EtagKey, int] = {}
         self.bytes = 0
@@ -476,12 +591,32 @@ class KeptAnswers(Mapping[EtagKey, tuple[str, Any, str]]):
         `ETAGS_MAX_ANSWER_BYTES` is not kept, and replaces nothing but the older answer of its own address."""
         self._forget(key)
         if size > ETAGS_MAX_ANSWER_BYTES:
+            self._count_drop(key, etag_figures.ANSWER)
             return
+        self._dropped.discard(key)
         self._entries[key] = value
         self._sizes[key] = size
         self.bytes += size
         while self._entries and (len(self._entries) > max_count or self.bytes > max_bytes):
-            self._forget(next(iter(self._entries)))
+            reason = etag_figures.COUNT if len(self._entries) > max_count else etag_figures.BYTES
+            oldest = next(iter(self._entries))
+            self._forget(oldest)
+            self._count_drop(oldest, reason)
+
+    def _count_drop(self, key: EtagKey, reason: str) -> None:
+        if self.client is not None:
+            self._dropped.add(key, reason)
+            etag_figures.COUNTS[self.client].drop(reason)
+
+    def dropped(self, key: EtagKey) -> str | None:
+        """Why a limit dropped the answer of `key`, None while it is kept or was never dropped."""
+        return self._dropped.reason(key)
+
+    def missed(self, reason: str | None) -> None:
+        """Count an answered request that carried no ETag because of a drop for `reason` (`dropped`, asked before the
+        request, since a read beside it may keep the address meanwhile); nothing for None."""
+        if self.client is not None and reason is not None:
+            etag_figures.COUNTS[self.client].miss(reason)
 
     def _forget(self, key: EtagKey) -> None:
         if self._entries.pop(key, None) is not None:
@@ -504,6 +639,29 @@ def kept_totals() -> tuple[int, int]:
     with _KEPT_LOCK:
         caches = list(_KEPT.values())
     return sum(len(cache) for cache in caches), sum(cache.bytes for cache in caches)
+
+
+def kept_by_client() -> dict[str, tuple[int, int]]:
+    """The addresses and bytes the ETag caches of each named client keep now (`etag_figures.lines`), read like
+    `kept_totals`."""
+    with _KEPT_LOCK:
+        caches = list(_KEPT.values())
+    found: dict[str, tuple[int, int]] = {}
+    for cache in caches:
+        if cache.client is not None:
+            answers, held = found.get(cache.client, (0, 0))
+            found[cache.client] = (answers + len(cache), held + cache.bytes)
+    return found
+
+
+def named[AppT](app: AppT, client: str) -> AppT:
+    """`app` with its ETag cache counted under `client` (`etag_figures.CLIENTS`), said by the job that makes the client;
+    None and a stand-in without a cache pass as they are."""
+    if client not in etag_figures.CLIENTS:
+        raise ValueError(f"unknown client {client!r}")
+    if isinstance(app, GitHubApp):
+        app.etags.client = client
+    return app
 
 
 class GitHubApp:
@@ -543,7 +701,7 @@ class GitHubApp:
         self.meter_identity = hub_meter.identity_of(app.installation_id)
         """The installation as the hub's meter names it (`agent_hub.github_budgets.hub_meter`, ADR-1914 section 2a):
         every answer and every hold of this client is measured there, in the lane `read`."""
-        self.etags = KeptAnswers()
+        self.etags = KeptAnswers(etag_figures.OTHER)
         """The ETag, JSON and `Link` header of the REST addresses read (`rest`), the least recently used first."""
 
     def __repr__(self) -> str:
@@ -693,13 +851,21 @@ class GitHubApp:
                 self._token = None
 
     def _observe(self, headers: httpx.Headers, *, resource: str = hub_meter.CORE, status: int | None = None) -> None:
-        """Take the rate headers of an answer into the guard and GitHub's word into the hub's meter (`hub_meter`, none
-        of a `401`; the request itself ADR-2032 S0 counts, `_send`)."""
+        """Take the rate headers of an answer into the guard, under the resource they name (`resource` when they name
+        none), and GitHub's word into the hub's meter (`hub_meter`; the request itself ADR-2032 S0 counts, `_send`).
+        Neither takes those of a `401`: they may be another bucket's (`hub_meter.Meter.headers`), whose window would
+        stand in the guard for the installation's."""
         hub_meter.METER.headers(getattr(self, "meter_identity", None), headers, default=resource, status=status)
-        remaining, reset = _int(headers.get("x-ratelimit-remaining")), _int(headers.get("x-ratelimit-reset"))
-        self.guard.limit = _int(headers.get("x-ratelimit-limit")) or self.guard.limit
-        if remaining is not None and reset is not None:
-            self.guard.observe(remaining, _bounded(float(reset), self._clock()))
+        if status == 401:
+            return
+        now, reset = self._clock(), _int(headers.get("x-ratelimit-reset"))
+        self.guard.observe(
+            _int(headers.get("x-ratelimit-remaining")),
+            None if reset is None else _bounded(float(reset), now),
+            hub_meter.resource_of(headers.get("x-ratelimit-resource"), resource),
+            now=now,
+            limit=_int(headers.get("x-ratelimit-limit")),
+        )
 
     def _answer(self, status: int, body: bytes) -> GraphQLAnswer:
         found = _json(body)
@@ -710,11 +876,10 @@ class GitHubApp:
         if isinstance(data, dict):
             rate = _rate(data)
             if rate is not None:
-                self.guard.observe(rate[0], _bounded(rate[1], now))
+                self.guard.observe(rate[0], _bounded(rate[1], now), hub_meter.GRAPHQL, now=now)
         types = tuple(issue.type for issue in issues)
         if "RATE_LIMITED" in types:
-            reset_at = self.guard.reset_at
-            until = reset_at if reset_at is not None and reset_at > now else now + HOLD_SECONDS
+            until = self.guard.spent_until(now)
             self.guard.hold(until)
             self._held(hub_meter.GRAPHQL, until, now)
             raise GitHubAppError("rate_limited", status, reset_at=until, types=types, message=_first_message(issues))
@@ -765,6 +930,7 @@ class GitHubApp:
         self._admitted()
         key = (path, tuple(sorted((name, str(value)) for name, value in (params or {}).items())))
         kept = self.etags.get(key) if keep else None
+        dropped = self.etags.dropped(key) if keep else None
         status, headers, body = await self._send(
             path,
             f"Bearer {token}",
@@ -775,6 +941,7 @@ class GitHubApp:
             identity=getattr(self, "meter_identity", None),
         )
         self._observe(headers, status=status)
+        self.etags.missed(dropped)
         if status == 304 and kept is not None:
             self.etags.move_to_end(key)
             return RestAnswer(kept[1], kept[2], cached=True)

@@ -1,0 +1,207 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-github-quota.response.json",
+  "title": "GET /v1/platform/github-quota response",
+  "description": "The share of the hourly GitHub quota (`core`) left over time, one line per GitHub identity the platform uses (03-api.md section 4.17, ADR-1914). 0 always means that nothing was left: a smaller share than 0.1 percent reads as 0.1.",
+  "type": "object",
+  "properties": {
+    "range": {
+      "type": "string",
+      "enum": [
+        "1h",
+        "5h",
+        "24h",
+        "7d",
+        "30d",
+        "90d"
+      ]
+    },
+    "from": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "to": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "step": {
+      "description": "The length of a step in seconds.",
+      "type": "integer",
+      "minimum": 60
+    },
+    "resource": {
+      "const": "core"
+    },
+    "held": {
+      "description": "The requests held for the quota in the window by all identities, those of the other pages included.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "scarcest": {
+      "description": "The identity with the smallest current share of all, also when it is on another page, as of the last ten seconds; null while none has a live window.",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "pattern": "^((account|installation|app):[0-9]{1,20}|key:[0-9a-f]{32})$"
+        }
+      ]
+    },
+    "times": {
+      "description": "The start of every step in Unix seconds, oldest first.",
+      "type": "array",
+      "maxItems": 360,
+      "items": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "lines": {
+      "description": "A page of at most 16 identities: installations, Apps, accounts, tokens, each by name.",
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "$ref": "#/$defs/line"
+      }
+    },
+    "next_after": {
+      "description": "The `after` of the next page; null on the last one.",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "pattern": "^((account|installation|app):[0-9]{1,20}|key:[0-9a-f]{32})$"
+        }
+      ]
+    }
+  },
+  "required": [
+    "range",
+    "from",
+    "to",
+    "step",
+    "resource",
+    "held",
+    "scarcest",
+    "times",
+    "lines",
+    "next_after"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "percent": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "now": {
+      "type": "object",
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "remaining": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "percent": {
+          "$ref": "#/$defs/percent"
+        },
+        "reset_at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "limit",
+        "remaining",
+        "percent",
+        "reset_at"
+      ],
+      "additionalProperties": false
+    },
+    "line": {
+      "type": "object",
+      "properties": {
+        "identity": {
+          "type": "string",
+          "pattern": "^((account|installation|app):[0-9]{1,20}|key:[0-9a-f]{32})$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "installation",
+            "app",
+            "account",
+            "key"
+          ]
+        },
+        "app": {
+          "description": "The slug of the GitHub App; null for an account, a token or an App the hub does not know.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "account": {
+          "description": "The login of the GitHub account: the one the App is installed on, or the account itself; null when the hub does not know it.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "now": {
+          "description": "GitHub's word on the live window; null while neither an executor nor the hub's own clients have one.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/now"
+            }
+          ]
+        },
+        "held": {
+          "description": "The requests held for the quota in the window, all lanes.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "values": {
+          "description": "The lowest share left in each step of `times`, in percent; null in a step without a word of GitHub.",
+          "type": "array",
+          "maxItems": 360,
+          "items": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/$defs/percent"
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "identity",
+        "kind",
+        "app",
+        "account",
+        "now",
+        "held",
+        "values"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

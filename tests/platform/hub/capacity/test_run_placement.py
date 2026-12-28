@@ -22,7 +22,8 @@ from agent_hub.errors import HubError
 from agent_hub.runplace import store
 from agent_hub.scheduler import diskroom
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
-from tests.platform.hub.capacity.test_work_start import PATH
+from tests.platform.hub.capacity.test_work_start import PATH, judged
+from tests.platform.hub.capacity.test_work_start_disk import rollout
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.tasks.support import Desk
@@ -954,6 +955,24 @@ def test_the_backstop_counts_a_wait_from_the_end_of_the_last_attempt(scene: Move
     assert poll(scene, session, op).json()["state"] == "impossible"
 
 
+def test_a_run_no_device_takes_during_a_rollout_is_not_ended_and_says_so(scene: Moves) -> None:
+    """PR 3021: the wait for a target counts from the end of the rollout that holds the source's device closed."""
+    _, session = scene.task(state="working")
+    op = operation(scene, session)
+    scene.desk.execute("UPDATE hub.device SET features = array_remove(features, 'run.placed')")
+    rollout(scene, scene.short)
+    waiting = {"state": "unplaced", "reason": starts.INELIGIBLE}
+    for _ in range(3):
+        assert poll(scene, session, op).json() == {**waiting, "rollout": True}
+        scene.desk.hub.clock.advance(int(starts.BACKSTOP.total_seconds()) + 1)
+    rollout(scene, scene.short, closed=False)
+    scene.desk.hub.clock.advance(-2)  # just below the backstop since the last judgement of the rollout
+    assert poll(scene, session, op).json() == waiting
+    scene.desk.hub.clock.advance(4)
+    ended = poll(scene, session, op).json()
+    assert (ended["state"], ended["reason"]) == ("impossible", "wait")
+
+
 @pytest.mark.parametrize("asking", [True, False])
 def test_a_source_that_stops_asking_before_the_start_loses_the_attempt_on_the_targets_report(
     scene: Moves, asking: bool
@@ -1171,7 +1190,7 @@ def test_two_runs_judged_at_once_on_a_disk_for_one_place_one(scene: Moves, monke
 
     def start(index: int) -> dict[str, Any]:
         barrier.wait(timeout=5)
-        return dict(poll(scene, sessions[index], ops[index], index + 1).json())
+        return judged(lambda: dict(poll(scene, sessions[index], ops[index], index + 1).json()))
 
     with ThreadPoolExecutor(max_workers=2) as workers:
         answers = list(workers.map(start, range(2)))

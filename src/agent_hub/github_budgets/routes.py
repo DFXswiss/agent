@@ -6,6 +6,7 @@
 | `GET /v1/platform/github-budgets` | `platform:admin`: the view of every budget with its rates, holds and alarms |
 | `GET /v1/platform/github-capacity` | `platform:admin`: each budget's use per hour against its limit (ADR-1914) |
 | `GET /v1/platform/github-capacity/breakdown` | `platform:admin`: one budget by endpoint, caller and task per hour |
+| `GET /v1/platform/github-quota` | `platform:admin`: the share of the `core` quota left over time per identity |
 
 **A report** (`POST /v1/device/github-budgets`, `contracts/api/device-github-budgets.request.json`): a central
 executor's budgets - per identity and resource GitHub's last word to it and what it counted and held per lane since
@@ -37,6 +38,11 @@ defaults `core`, 24 and 10; ADR-1914 addendum): one credential's requests per ho
 share of background work (`breakdown` module docstring). A report's `calls` and `session_calls` fill it (folded by
 the job `github_budgets.fold`, `store.fold`); the answer to a report names `breakdown: true`, which tells the executor
 to send them. The agent tool's `github capacity --identity <id>` prints it.
+
+**The quota over time** (`GET /v1/platform/github-quota?range=<1h|5h|24h|7d|30d|90d>`, default `24h`): per identity with
+its name the lowest share of the hourly `core` quota left in each step, the current figure and the held requests
+(`quota` module docstring). The chart "GitHub quota" of the organization's page and the agent tool's `github quota`
+show it.
 """
 
 from __future__ import annotations
@@ -50,11 +56,12 @@ from uuid import UUID
 from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
-from agent_hub.github_budgets import breakdown, capacity, store, view
+from agent_hub.github_budgets import breakdown, capacity, quota, store, view
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.models.dfx import PLATFORM
@@ -400,6 +407,64 @@ async def get_capacity(
             "hours": count,
             "target_share": capacity.TARGET_SHARE,
             "budgets": [capacity_shown(found) for found in capacity.budgets(connection, now, count)],
+        }
+
+    return await _in_transaction(context, work)
+
+
+def line_shown(found: quota.Line) -> dict[str, Any]:
+    """One identity of the quota over time (`contracts/api/platform-github-quota.response.json`)."""
+    current = found.now
+    return {
+        "identity": found.identity,
+        "kind": found.name.kind,
+        "app": found.name.app,
+        "account": found.name.account,
+        "now": None
+        if current is None
+        else {
+            "limit": current.limit,
+            "remaining": current.remaining,
+            "percent": current.percent,
+            "reset_at": format_time(current.reset),
+        },
+        "held": found.held,
+        "values": found.values,
+    }
+
+
+@router.get("/v1/platform/github-quota", auth="browser", right="platform:admin", read_resource="platform.github_quota")
+async def get_quota(
+    context: Context,
+    principal: CurrentPrincipal,
+    range_id: Annotated[Literal["1h", "5h", "24h", "7d", "30d", "90d"], Query(alias="range")] = "24h",
+    after: Annotated[str | None, Query(pattern=IDENTITY_PATTERN)] = None,
+    to: Annotated[str | None, Query(max_length=24)] = None,
+) -> dict[str, Any]:
+    """The share of the hourly `core` quota left over time, one line per GitHub identity, a page of them after `after`
+    in the window that ends at `to` (`quota` module docstring)."""
+    user, now = cast(UUID, principal.principal_id), context.clock()
+    try:
+        window = quota.window(range_id, now, None if to is None else parse_time(to))
+    except CryptoError:
+        window = None
+    if window is None:
+        raise HubError("request_invalid", detail={"pointers": ["/to"]})
+
+    def work(connection: Any) -> dict[str, Any]:
+        require_admin(connection, user)
+        found = quota.read(connection, window, now, after or "")
+        return {
+            "range": range_id,
+            "from": format_time(found.start),
+            "to": format_time(found.end),
+            "step": found.step,
+            "resource": quota.RESOURCE,
+            "held": found.held,
+            "scarcest": found.scarcest,
+            "times": found.times,
+            "lines": [line_shown(line) for line in found.lines],
+            "next_after": found.next_after,
         }
 
     return await _in_transaction(context, work)

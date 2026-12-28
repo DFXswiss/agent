@@ -19,6 +19,7 @@ the default branch with a token that holds `workflows: write` (`push.app_widens_
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from agent_runner.github import fork, gitdata, gitsend, ops, push
@@ -49,13 +50,19 @@ async def _head(client: GitHubClient, repo: str, branch: str) -> str | None:
         return None
 
 
-async def _create(client: GitHubClient, repo: str, branch: str, sha: str) -> None:
+async def _create(client: GitHubClient, repo: str, branch: str, sha: str, *, log: Callable[[str], None]) -> None:
     """Create `branch` at `sha`: over the Git protocol (`gitsend.move`), else `POST /repos/{r}/git/refs`, whose refusal
-    names the reason. A push whose answer was lost has created the branch when it is at `sha` now."""
-    moved = await gitsend.move(client, repo, branch, None, sha)
+    names the reason. A push whose answer was lost has created the branch when it is at `sha` now, or is once GitHub
+    refused the request because it exists."""
+    moved = await gitsend.move(client, repo, branch, None, sha, log=log)
     if moved or (moved is None and await _head(client, repo, branch) == sha):
         return
-    await client.request("POST", f"/repos/{repo}/git/refs", body={"ref": f"{gitsend.HEADS}{branch}", "sha": sha})
+    try:
+        await client.request("POST", f"/repos/{repo}/git/refs", body={"ref": f"{gitsend.HEADS}{branch}", "sha": sha})
+    except GitHubError:
+        if moved is None and await _head(client, repo, branch) == sha:
+            return
+        raise
 
 
 async def create_branch(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:
@@ -70,9 +77,9 @@ async def create_branch(ctx: OperationContext, client: GitHubClient) -> dict[str
     try:
         if await push.app_widens_new_ref(client, target, sha):  # a company account's App: `workflows` (ADR-681)
             async with ops.widened_client(ctx.context, ctx.operation, ctx.data, "workflows") as wide:
-                await _create(wide, target, branch, sha)
+                await _create(wide, target, branch, sha, log=ctx.env.log)
         else:
-            await _create(client, target, branch, sha)
+            await _create(client, target, branch, sha, log=ctx.env.log)
     except GitHubError as error:
         exists = error.kind == "conflict" or (error.kind == "unprocessable" and EXISTS_TEXT in error.message.lower())
         if refused_here(error) or not exists:

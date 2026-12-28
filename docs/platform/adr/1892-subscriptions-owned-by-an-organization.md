@@ -3,6 +3,7 @@
 Status: Proposed (2026-12-21); amended 2026-12-23 (section 6b: every subscription is titled with its address, sealed for the organization's members).
 Amended again 2026-12-23 (section 6c): the address travels sealed in the record's addresses instead of an event, which replaces the event, the writers, the checks and the reads of section 6b.
 Amended 2026-12-24 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section 1: the store admits several subscriptions of the second program per organization).
+Amended 2026-12-27 by ADR-1882 (section "Built: one list and one shape"): an organization's list holds the subscriptions of both providers in one array and one shape, and the KAS login in a field of its own; where this record says `program_records`, that is the form for older clients.
 Section 6b amends [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md) for the name of a row.
 The decision amends [ADR-078](078-github-identities.md) and rule KM-35 of the [key model](../key-model.md) for the `cred` scope of an organization, and [ADR-090](090-every-subscription-logged-in-centrally.md) section 1 (the owner of a subscription).
 
@@ -93,7 +94,7 @@ Their only readers are the organization's devices; an admin wraps each epoch but
 - **Admin removed or demoted, member left**: the organization's `cred` scope is never in R of the membership batch (like a user's `CK`, KM-20).
   The hub marks it due: `GET /v1/orgs/{org}/subscriptions` answers `rotation_due` while a holder of the current epoch is no reader any more.
   An admin then runs `agent-platform subscriptions org-rotate --org <org>`: the tool draws `OCK_{e+1}`, wraps it for every remaining reader and seals every record of the organization again under it in one request (`POST /v1/orgs/{org}/credentials/rotate`, all or nothing).
-  *Amended 2026-12-27:* with more than 222 records or 900 KiB of ciphertext the tool uploads them in parts first and the last request switches the key and every record at once, still all or nothing ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), "Built: a limit per program" point 5).
+  *Amended 2026-12-27:* with more than 100 records or 900 KiB of ciphertext the tool uploads them in parts first and the last request switches the key and every record at once, still all or nothing ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), "Built: a limit per program" point 5).
   The rotation is a step of an admin, not automatic: no client runs it by itself yet, which is the gap this decision leaves; until then the hub refuses every route of a removed admin at once (section 3), and what the former admin read before stays with it, as for every rotation.
 
 ### 3. Rights
@@ -103,7 +104,7 @@ Their only readers are the organization's devices; an admin wraps each epoch but
 - A non-admin member, a former admin and anybody else get `404 not_found` for the record (its existence does not leak), as for another user's record today.
 - A device request (`claude.login`) for an organization's subscription is signed by the admin and accepted by a device only while its verified log names the signer an active admin of the owning organization.
   The hub admits, lists, delivers and keeps such a request by one rule (`_serves` of `agent_hub.requests.store`): the device holds the organization's key while the sender is an active admin - never the sender's own `CK`, so an admin without own access to the device's workgroup is served like any other.
-  The device choice follows the same rule (amendment of 2026-12-22): `GET /v1/me/devices` with a subscription purpose and `org` names for an active admin of `org` the devices that hold its key now (`eligibility.org_key_holders`), with `can`, presence and the runner-version rule as for every row.
+  The device choice follows the same rule (amendment of 2026-12-22): `GET /v1/me/devices` with a subscription purpose and `org` names for an active admin of `org` the devices that hold its key now (`eligibility.HOLDERS`), with `can`, presence and the runner-version rule as for every row.
   So an admin the organization admitted without its consent (ADR-060, no own `CK` there) or without own workgroup access finds the device the hub prefers; the tool keeps its own check of the device against the verified log (`devicereq.org_device_keys`).
   The admin's own `CK` eligibility and every other purpose stay as they were.
 - The routes of this ADR declare the right `org:admin` and check it with `rights.ORG_ADMIN` (`rights.can`, `rights.require`), the existing check, `404 not_found` otherwise.
@@ -160,10 +161,13 @@ This replaces the election above and the sentence of section 2 that the organiza
 
 After the device choice (section 3) an admitted admin still could not take a waiting subscription to measured; the path is fixed end to end, for every active admin alike, with or without own consent or workgroup access.
 
-- The web lists it: "My subscriptions" shows an active admin, per organization, exactly the subscriptions `owner_requests` of `GET /v1/orgs/{org}/subscriptions` names (the rule of the tile "Needs a decision", `summary.org_owner_keys`), with name and address opened with the organization's key (`web/src/core/subscriptions/orgs.ts`).
+- The web lists it: `/subscriptions/orgs` ([ADR-796](796-calm-pages.md) section 13) shows an active admin exactly the subscriptions `owner_requests` of `GET /v1/orgs/{org}/subscriptions` names (the rule of the tile "Needs a decision", `summary.org_owner_keys`).
+  Each has its name and address opened with the organization's key (`web/src/core/subscriptions/orgs.ts`).
 - The web logs it in: "Log in now" sends `claude.login` naming the organization (`owner`, `org_id`) to a device the hub names for the organization's key and its verified log confirms, and every follow-up - the code, the click into the check for humans, the relay - names it as well (`web/src/core/requests/client.ts`).
-- The device takes the admin's click: a login of an organization's subscription acts for the organization, so its requester is never its owner; the device now takes the click, the consents and the screen of an active admin's own identity (`Incoming.person`, runner version 9), never those of an agent.
-- The screen: an admin's `vnc.open` of such a login names the organization, the hub admits, keeps and tunnels it by the device rule of the organization's key (`store.ORG_SCREEN_KINDS`, `store.serves`), and the tool sends it so (`vnc --login`); the web has no VNC client.
+- The device takes the admin's click: a login of an organization's subscription acts for the organization, so its requester is never its owner; the device now takes the click, the consents and the screen of an active admin's own identity (`Incoming.person`, runner version 9), never those of an agent;
+  since 2026-12-27 the admin's agent gets the screen too ([ADR-106](106-vnc-when-a-human-is-needed.md) section 3b).
+- The screen: an admin's `vnc.open` of such a login names the organization, the hub admits, keeps and tunnels it by the device rule of the organization's key (`store.ORG_SCREEN_KINDS`, `store.serves`), and the tool sends it so (`vnc --login`);
+  since 2026-12-27 the button on agent.dfx.swiss sends it so too and opens the admin's own viewer ([ADR-106](106-vnc-when-a-human-is-needed.md) section 3a).
 - The relay and every later step of the tool: `GET /v1/device-requests/{id}` names the request's organization (`org_id`), so `claude login --request --code`, `subscriptions check` and `vnc --login` reach the device of its key without `--org`.
 - Write-back, measurement and the counts worked already: the device writes the new login under the organization's key while answering the admin's request, the measuring central executor's next reading clears the need, and the list, the tile and `GET /v1/health/subscriptions` go down (`test_an_admitted_admin_takes_an_organizations_subscription_from_waiting_to_measured`).
 - The own mailbox: the tool set it already (`subscriptions mailbox --id`), and the web now sets, removes and checks it under the organization's key as well.
@@ -196,7 +200,7 @@ Section 6c replaces the event `subscription.address` of this section and everyth
   A row of the reason `outside` says "Address not stored (pool subscription {id}) – the operator is no member of this organization, so its address cannot be stored here."
   The second program's login says "Address not stored (subscription {id}, {label} login)."
   The steps this section names for these reasons hold again only once addresses are stored again.
-  The reasons `none`, `unverifiable`, `unloaded` and `file` keep their step.
+  The reasons `none`, `unverifiable` and `unloaded` keep their step (the reason `file` ended with the token files on 2026-12-27, ADR-538 section 5a).
 - The hub checks the writer when it receives the event (Review 1 of the pull request, decision of 2026-12-23; `agent_hub.events.addresses`, check 6b of `agent_hub.events.store`, for every way into `hub.event`).
   The kind matrix says `org_member`, so a person who shares a record needs no admin; the hub narrows that to an author who may open the record its `ref` names in `hub.credential`:
   an active admin of the event's organization for a record that organization owns;
@@ -278,11 +282,15 @@ The design of this amendment (the task's decision of 2026-12-23 for #2312, settl
 - Existing records get their addresses once: an admin runs `agent-platform subscriptions addresses --org <org_id>` for the organization's records (or opens "My subscriptions"); a person's own records are filled by the person's client on the next visit or by `agent-platform subscriptions addresses`.
   The central executor is no writer in this change: renewals keep the addresses, and an organization's records are written by its admins' clients.
 - The reasons a row names, each with the subscription's ID and a repair that works, in German, English and the agent tool (`subscriptions.address.missing.*`, `agent_platform/subaddresses.MISSING`): the hub's `admins`, `owner`, `admins_login`, `owner_login`, `outside`.
-  The reader adds `unopened` (a sealed address that does not open with the key), `unloaded` (an answer without the address, or a key of the organization the reader does not hold), `none`, `unverifiable`, `program`, `file` (a token file) and `gone` (no longer in the reader's list).
+  The reader adds `unopened` (a sealed address that does not open with the key), `unloaded` (an answer without the address, or a key of the organization the reader does not hold), `none`, `unverifiable`, `program` and `gone` (no longer in the reader's list); until 2026-12-27 also `file` (a token file).
   The agent tool names its own command where the page names a visit or a reload.
   The hub also names `absent`: the record's verified login names no address, for example a setup token, and the owner's next login with the account's login stores one.
   The hub decides the reason over the organizations the record's owner may write for: an address stored while a pool's owner was a member of an organization the owner left is never shown there, and the row says `outside`, also while another operator is a member.
   Such a row's step is a support request naming the ID, so that the owning operator becomes a member, because only that operator opens the record.
+  A served subscription of a session keeps the owner at the use after a transfer, but its reason goes by the present holder, who is the one to store an address (decision of 2026-12-28, Review 1 of #3606): `admins` when the session's organization holds it now, `owner` when an active member of it does, each with its form after a login.
+  Any other holder - another organization, a person outside - gives `outside`, whose sentence says only that the subscription belongs to nobody in this organization; the answer never names the present holder, and no new reason is added, because an older client reads an unknown one as `unloaded`.
+  An address stored for the session's organization before the transfer stays readable there until a login with a new account clears it: its readers saw it before.
+  The agent tool names an organization in an admin's step only when it holds the subscription: the session's organization for `admins` and `admins_login`, and for `unopened` the owner only when the address is sealed for that very organization; else the placeholder `<org_id>` stands there, never a person's ID.
   A row never names both an address and a reason: `subscription_address` holds exactly one of `sealed` and `missing`.
   The summary rows of the agent tool and of its history carry the reason as `address_missing` beside `title`.
   Where the token of a second-program login cannot be decoded and the agent tool takes the `email` the record keeps, its answers name that as `address_fallback` with the reason `token_unreadable` (`subaddresses.address_fallback`); a logged-out login has no token and names none.

@@ -106,16 +106,18 @@ from agent_runner.workvm.manager import (
     ASK_AGAIN_S,
     NO_ANSWER,
     PLACED,
+    POLL_AFTER,
     VOLUME_POLL,
     Deps,
     GuestGrant,
     GuestState,
+    HubImpossible,
     Identity,
     Settings,
     WorkVms,
 )
 from agent_runner.workvm.manager import port_free as manager_port_free
-from agent_runner.workvm.placed_source import Party, PlacedShell, PlacedSource
+from agent_runner.workvm.placed_source import FEATURE, Party, PlacedShell, PlacedSource
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.shell import SlotCommand, VmShell
 from agent_runner.workvm.testrun import Store, TestRuns
@@ -169,6 +171,7 @@ def runs_of(context: Any, workvms: WorkVms) -> TestRuns:
         placed=_placed_source,
         served=_placed_served,
         cancel_placement=_placement_cancel(context),
+        close_ticket=_ticket_close(context),
         files=resultfiles.Kept(
             directory=resultfiles.directory(context.config.tmp_dir),
             db=deps.db,
@@ -203,6 +206,15 @@ def _placed_party(context: Any) -> Party | None:
     return party_for(context)
 
 
+def _work_placed_announced(context: Any) -> bool:
+    """Whether the device's current connection announced `work.placed` (`placed_source.FEATURE`): only then it reports
+    the placements it holds (`PlacedSource.announced`) and asks for another device (`manager.Deps.asks_elsewhere`)."""
+    from agent_runner.sync.runtime import runtime  # noqa: PLC0415 - the sync runtime imports every area's hooks
+
+    found = runtime(context)
+    return found is not None and FEATURE in found.ws.announced
+
+
 def _placement_cancel(context: Any) -> Any:
     """Tell the hub to end the attempt of a placed run that ended in a restart (`TestRuns.reconcile`)."""
 
@@ -212,6 +224,17 @@ def _placement_cancel(context: Any) -> Any:
         )
 
     return cancel
+
+
+def _ticket_close(context: Any) -> Any:
+    """Tell the hub to close the ticket of a placed run nobody follows any more (`TestRuns.close_ticket`)."""
+
+    async def close(start: Mapping[str, Any]) -> None:
+        from agent_runner.runplace.source import WORK_START  # noqa: PLC0415 - the placed runs import the work VMs
+
+        await HubLink(context).post(WORK_START, {**start, "action": "close"})
+
+    return close
 
 
 def browsers_for(context: Any) -> Browsers | None:
@@ -407,11 +430,13 @@ class HubLink:
         the start, retryable (an older hub without the route answers 404). The hub's final answer `impossible`
         (contracts/changes/WORK-DISK.md) ends the start at once with the hub's message: for good with the reason `disk`
         (no device the session may use can ever hold the VM's disk), retryable with `wait` (the hub's backstop ended
-        this ticket's wait). The state `grant_yield` (`manager.GRANT_YIELD`) is a grant with the hub's order to give the
-        ready agent pool's disk to the start. An answer that names why the start waits (`held_back`, ML-16) is handed
-        on as it is, state and `held_back` alone (`manager._hub_held` keeps them), and so are one that says a rollout
-        holds the device closed (`rollout`, `WorkVms._central_start`) and the answer `placed` with its placement
-        (ML-18, `placed_source`); every other answer as its state."""
+        this ticket's wait); it is raised as `manager.HubImpossible`, so a start that waits for another device alone
+        tells it from every other refusal (`WorkVms._ask_hub`, ML-18). The state `grant_yield` (`manager.GRANT_YIELD`)
+        is a grant with the hub's order to give the ready agent pool's disk to the start. An answer that names why the
+        start waits (`held_back`, ML-16), how soon to ask again (`poll_after_ms`, ML-19) or that a rollout holds the
+        device closed (`rollout`, PR 3021) is handed on with its state and these fields alone (`manager._hub_held`,
+        `manager.poll_after`, `WorkVms._central_start`), and the answer `placed` with its placement (ML-18,
+        `placed_source`); every other answer as its state."""
         try:
             result = await self.post("/v1/device/work-start", body)
         except HubTransportError:
@@ -430,7 +455,7 @@ class HubLink:
             # `disk`: no device of the session can ever hold the size, asking again does not help; `wait`: the hub's
             # backstop ended this ticket's wait, a later request may find the disk free
             waited = result.get("reason") == "wait"
-            raise OperationFailed(
+            raise HubImpossible(
                 "workvm_unavailable",
                 retryable=waited,
                 retry_after=ASK_AGAIN_S if waited else None,
@@ -440,6 +465,8 @@ class HubLink:
             return {name: result.get(name) for name in ("state", *PLACEMENT_FIELDS)}
         held = result.get("held_back")
         named: dict[str, Any] = {"held_back": held} if isinstance(held, Mapping) else {}
+        if POLL_AFTER in result:
+            named[POLL_AFTER] = result[POLL_AFTER]
         if result.get("rollout") is True:
             named["rollout"] = True
         return {"state": state, **named} if named else state
@@ -664,7 +691,8 @@ class Boundary:
     (HOT-57: the reload of `workvm install` must not tear down the work VMs of a device being updated; the anchor stays
     loaded without the watcher). While only the watcher is missing the check is repeated after `WATCHER_RECHECK`.
     When it stops holding the alarm goes up once: log line `runner.alert workvm_boundary problems=<codes>` and `alert`
-    (`BoundaryAlarm`: audit row); `runner.workvm boundary_restored` when it is `ok` again. `problems` keeps the codes of
+    (`BoundaryAlarm`: audit row, in a task of its own, since the store may hang and no end of a VM waits for it);
+    `runner.workvm boundary_restored` when it is `ok` again. `problems` keeps the codes of
     the last check (`unreadable`: no status could be read). With `anchor_mismatch` the line also names what deviates,
     `missing=<count>*<kind>,…` and `additional=…` (`-`: none; `firewall.Status`), without addresses, accounts or
     interface numbers. A listing of the rules cut off by a load of the filter is no failure: `firewall.check` reads it
@@ -693,6 +721,8 @@ class Boundary:
         self.deviation = ""
         """What deviates with `anchor_mismatch`, as the alarm's log line names it."""
         self.alerted = False
+        self.raising: asyncio.Task[None] | None = None
+        """The alarm on its way (`_raise`); kept here so it is not collected before it ended."""
         self.held = False
         self.down_since: float | None = None
         self.uids: dict[str, int] = {}
@@ -734,19 +764,22 @@ class Boundary:
         else:
             self.down_since = None
         self.held = self.ok or (self.down_since is not None and now - self.down_since < WATCHER_GRACE)
-        await self._alarm()
+        self._alarm()
 
-    async def _alarm(self) -> None:
+    def _alarm(self) -> None:
         if not self.held and not self.alerted:
             self.alerted = True
             self.log(f"runner.alert {BOUNDARY_ALERT} problems={','.join(self.problems)}{self.deviation}")
-            try:
-                await self.alert(self.problems)
-            except Exception as error:  # the alarm is best effort; the log line above keeps it
-                self.log(f"runner.workvm boundary_alert_failed error={type(error).__name__}")
+            self.raising = asyncio.create_task(self._raise(self.problems), name="workvm boundary alarm")
         elif self.ok and self.alerted:
             self.alerted = False
             self.log("runner.workvm boundary_restored")
+
+    async def _raise(self, problems: Sequence[str]) -> None:
+        try:
+            await self.alert(problems)
+        except Exception as error:  # the alarm is best effort; the log line of `_alarm` keeps it
+            self.log(f"runner.workvm boundary_alert_failed error={type(error).__name__}")
 
 
 def image_disk(image: str, images: Path | None = None) -> Path:
@@ -1305,7 +1338,7 @@ def footprints_of(
     async def footprints(slots: Sequence[int]) -> dict[int, int]:
         from agent_runner.metrics.vm import top_argv  # noqa: PLC0415 - the monitoring imports the VM area
 
-        uids = accounts.wrapper_accounts(wrapper_text()) or {}
+        uids = accounts.wrapper_accounts(await host.blocking(wrapper_text)) or {}  # a file: never on the event loop
         pids: dict[int, int] = {}
         for slot in slots:
             uid = uids.get(slot_accounts[slot]) if slot < len(slot_accounts) else None
@@ -1446,6 +1479,8 @@ def workvms_for(context: Any) -> WorkVms | None:
         post=HubLink(context).post,
         party=functools.partial(_placed_party, context),
         log=shell_log,
+        announced=functools.partial(_work_placed_announced, context),
+        ask=HubLink(context).start_request,
     )
 
     def shell_for(vm: WorkVm) -> VmShell | PlacedShell:
@@ -1523,6 +1558,7 @@ def workvms_for(context: Any) -> WorkVms | None:
     deps = Deps(
         start_request=HubLink(context).start_request,
         placed=placed,
+        asks_elsewhere=functools.partial(_work_placed_announced, context),
         guest_links=lambda: guest_links_named(service.env.desired),
         guest_links_unreadable=lambda: guest_links_unreadable(service.env.desired),
         guest_link=HubLink(context).guest_link,

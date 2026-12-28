@@ -3,12 +3,14 @@ pull request is the same at two of its heads. Every difference it does not know 
 
 from __future__ import annotations
 
+import hashlib
+
 import pytest
 
 from agent_hub.pulls import lists, own_change
 from agent_hub.pulls.own_change import Difference, Entries, Entry, File
+from tests.platform.hub.pulls.github_double import blob_id
 
-HEADER = "test,last_run,duration_seconds,cpu_cores,result,ignored_until"
 CODE = "@@ -1,3 +1,3 @@ def one():\n a\n-b\n+c\n d"
 
 
@@ -28,14 +30,6 @@ def difference(before: list[File], after: list[File], found: Entries = SAME) -> 
     return own_change.difference(before, after, {file.name: found for file in own_change.common(before, after)})
 
 
-def rows(*lines: str) -> str:
-    return "\n\n".join((HEADER, *lines)) + "\n"
-
-
-def run(name: str, day: int, result: str = "pass") -> str:
-    return f"{name},2026-12-{day:02d}T10:00:00Z,1.000,1,{result},"
-
-
 def code(
     patch: str | None = CODE, name: str = "src/a.py", status: str = "modified", previous: str | None = None
 ) -> File:
@@ -46,9 +40,6 @@ def code(
     ("before", "after", "changed"),
     [
         (code(), code(CODE.replace("@@ -1,3 +1,3 @@ def one():", "@@ -9,3 +12,3 @@ def two():")), ()),  # it moved
-        (code(), code(CODE.replace("+c", "+e")), ("src/a.py",)),
-        (code(), code(CODE.replace("+c", "+ c")), ("src/a.py",)),  # whitespace counts
-        (code(), code(CODE.replace(" d", " other")), ("src/a.py",)),  # the context changed
         (code(), code(status="added"), ("src/a.py",)),
         (code(None, status="renamed", previous="x"), code(None, status="renamed", previous="y"), ("src/a.py",)),
         (code(None, status="renamed", previous="x"), code(None, status="renamed", previous="x"), ()),
@@ -56,6 +47,15 @@ def code(
 )
 def test_a_file_is_the_same_by_its_patch(before: File, after: File, changed: tuple[str, ...]) -> None:
     assert difference([before], [after]) == Difference(changed, (), ())
+
+
+@pytest.mark.parametrize(("old", "new"), [("+c", "+e"), ("+c", "+ c"), (" d", " other")])
+def test_a_file_with_another_patch_is_left_to_its_automatic_merge(old: str, new: str) -> None:
+    """Another line, an indentation or another context: whether both sides alone made it, only the texts say."""
+    before, after = code(), code(CODE.replace(old, new))
+    assert difference([before], [after]) == Difference((), (), (), (after,))
+    added = [code(file.patch, status="added") for file in (before, after)]
+    assert difference([added[0]], [added[1]]).changed == ("src/a.py",)  # the base has no text to merge
 
 
 def test_a_file_more_or_less_is_another_change() -> None:
@@ -99,7 +99,10 @@ def test_where_the_base_changed_the_file_too_the_place_of_the_patch_is_left_to_j
     for name in ("src/a.py", "docs/a.md"):
         before = code("@@ -1,2 +1,3 @@\n - one\n+- own\n - end", name)
         after = code("@@ -1,3 +1,4 @@\n - one\n - theirs\n+- own\n - end", name)
-        assert difference([before], [after], NEW).changed == (name,)
+        assert difference([before], [after], NEW).merged == (after,)
+        assert not own_change.automatic(
+            "- one\n- end\n", "- one\n- own\n- end\n", "- one\n- theirs\n- end\n", "- one\n- theirs\n- own\n- end\n"
+        )
 
 
 @pytest.mark.parametrize(
@@ -204,7 +207,71 @@ def test_every_hunk_of_a_patch_needs_its_place() -> None:
     assert not own_change.placed(code(None), once, once)
 
 
-@pytest.mark.parametrize("name", ["src/a.py", sorted(own_change.LISTS)[0]])
+TWO = CODE + "\n@@ -9,2 +9,3 @@\n x\n+new\n y"
+LAST = "@@ -1,2 +1,2 @@\n a\n-b"
+NONE = "\\ No newline at end of file"
+ACCENT = "\N{LATIN SMALL LETTER E WITH ACUTE}"
+
+
+@pytest.mark.parametrize(
+    ("patch", "base", "head"),
+    [
+        (CODE, "a\nb\nd\n", "a\nc\nd\n"),
+        (TWO, "a\nb\nd\nx\ny\n", "a\nc\nd\nx\nnew\ny\n"),
+        (TWO + "\n" + NONE, "a\nb\nd\nx\ny", "a\nc\nd\nx\nnew\ny"),
+        (f"{LAST}\n+c", "a\nb\n", "a\nc\n"),
+        (f"{LAST}\n{NONE}\n+c\n{NONE}", "a\nb", "a\nc"),
+        (f"{LAST}\n{NONE}\n+b", "a\nb", "a\nb\n"),
+        (f"{LAST}\n+b\n{NONE}", "a\nb\n", "a\nb"),
+        (f"{LAST}\r\n+c {ACCENT}\r", "a\nb\r\n", f"a\nc {ACCENT}\r\n"),
+        (LAST, "a\nb\n", "a\n"),
+    ],
+    ids=["one", "two", "context end", "last line", "no end", "end added", "end removed", "carriage return", "removed"],
+)
+def test_a_patch_is_certain_only_while_it_makes_the_blob_of_both_heads(patch: str, base: str, head: str) -> None:
+    def certain(patch: str, old: str | None, new: str | None) -> bool:
+        """The base branch added a line at the top."""
+        before, after = f"one\n{base}", f"top\none\n{base}"
+        found = places(blob_id(before), old and blob_id(old), blob_id(after), new and blob_id(new))
+        return own_change.certain(code(patch), before, after, found)
+
+    old, new = f"one\n{head}", f"top\none\n{head}"
+    assert certain(patch, old, new)
+    assert certain(patch + "\n", old, new)  # as Git prints it
+    for wrong in ((old + "more", new), (old, new + "more"), (None, new), (old, None)):
+        assert not certain(patch, *wrong)
+
+
+FIRST, SECOND = "@@ -2,2 +2,3 @@\n a\n+x\n b", "@@ -9,2 +10,3 @@\n d\n+y\n e"
+
+
+@pytest.mark.parametrize(
+    ("whole", "wrong", "base", "head"),
+    [
+        (f"{FIRST}\n{NONE}", FIRST, "a\nb", "a\nx\nb"),
+        (f"{FIRST}\n{SECOND}", f"{SECOND}\n{FIRST}", "a\nb\nd\ne\n", "a\nx\nb\nd\ny\ne\n"),
+    ],
+    ids=["cut before the mark of the missing line feed", "hunks in another order"],
+)
+def test_a_patch_that_cannot_be_applied_is_not_certain(whole: str, wrong: str, base: str, head: str) -> None:
+    """Each hunk has its one place (`placed`), but not as a whole line or not after the hunk before it."""
+    before, after = f"one\n{base}", f"top\none\n{base}"
+    found = places(blob_id(before), blob_id(f"one\n{head}"), blob_id(after), blob_id(f"top\none\n{head}"))
+    assert own_change.certain(code(whole), before, after, found)
+    assert own_change.placed(code(wrong), before, after)
+    assert not own_change.certain(code(wrong), before, after, found)
+
+
+def test_a_patch_is_certain_in_a_repository_of_longer_blob_ids() -> None:
+    def longer(text: str) -> str:
+        return hashlib.sha256(b"blob %d\0" % len(text) + text.encode()).hexdigest()
+
+    base, head = "a\nb\nd\n", "a\nc\nd\n"
+    assert own_change.certain(code(), base, base, places(None, longer(head), None, longer(head)))
+    assert not own_change.certain(code(), base, base, places(None, longer(head), None, longer(base)))
+
+
+@pytest.mark.parametrize("name", ["src/a.py", "docs/any/list.csv"])
 def test_a_link_is_the_same_only_by_its_content(name: str) -> None:
     """GitHub answers the text of the file a link names, so the rows and lines of a link prove nothing."""
     link = "120000"
@@ -216,51 +283,174 @@ def test_a_link_is_the_same_only_by_its_content(name: str) -> None:
     assert difference([], [file], other) == Difference((name,), (), ())
 
 
-def test_a_list_is_left_to_its_rows_in_every_repository() -> None:
-    assert {path for paths in (*lists.PATHS.values(), lists.DEFAULT) for path in paths.values()} == own_change.LISTS
-    for name in own_change.LISTS:
+def test_every_csv_file_is_no_change_whatever_its_rows_say() -> None:
+    """Whatever its path is called: the lists of every repository, their entries, and any other CSV file."""
+    named = {path for paths in (*lists.PATHS.values(), lists.DEFAULT) for path in paths.values()}
+    entry = "docs/platform/test-results/20261227T080000Z-0011aabb.csv"
+    for name in (*sorted(named), entry, "docs/platform/measurements/production-values.csv", "Any.CSV"):
         before, after = code(name=name), code(CODE.replace("+c", "+e"), name)
-        assert difference([before], [after]) == Difference((), (name,), ())
-        assert difference([before], []) == Difference((), (name,), ())  # the base brought every row
-        assert difference([], [after]) == Difference((), (name,), ())
-        run: Entries = (("100644", "1"), ("100644", "1"), ("100644", "1"), ("100755", "1"))
-        assert difference([], [code(None, name)], run) == Difference((name,), (), ())  # its mode is no row
-        assert difference([before], [], run) == Difference((name,), (), ())
-        assert difference([], [code(name=name, status="added")]).changed == (name,)
+        kept = Difference((), (name,), ())
+        assert difference([before], [after], places("1", "2", "3", "4")) == kept
         assert difference([before], [before]) == Difference((), (), ())
+        for status, found in (
+            ("added", places(None, None, None, "1")),
+            ("removed", places("1", "1", "1", None)),
+            ("modified", places("1", "1", "1", "2")),
+        ):
+            assert difference([], [code(None, name, status)], found) == kept  # only the new head changes it
+        for status, found in (
+            ("added", places(None, "1", None, None)),
+            ("removed", places("1", None, "1", "1")),
+            ("modified", places("1", "2", "3", "3")),
+        ):
+            assert difference([code(None, name, status)], [], found) == kept  # only the reviewed head changed it
+        assert difference([], [code(name=name), code()], places("1", "1", "1", "2")).changed == ("src/a.py",)
+    for name in ("src/csv.py", "a.csv.py", "csv"):
+        assert not own_change.is_list(code(name=name))
 
 
-BASE, OWN = rows(run("a", 1), run("b", 1)), rows(run("a", 10), run("b", 1))
-"""The reviewed head renewed the row `a`."""
+FILE, PROGRAM, LINK, MODULE = "100644", "100755", "120000", "160000"
 
 
 @pytest.mark.parametrize(
-    ("new", "head", "kept"),
+    ("modes", "kept"),
     [
-        (rows(run("a", 1), run("b", 12)), rows(run("a", 10), run("b", 12)), True),  # both sides
-        (rows(run("a", 1), run("b", 12)), rows(run("a", 10), run("b", 1)), False),  # develop's row reverted
-        (rows(run("a", 1), run("b", 12)), rows(run("a", 1), run("b", 12)), False),  # the own row lost
-        (rows(run("a", 20), run("b", 1)), rows(run("a", 20), run("b", 1)), True),  # both ran it: the newer one stays
-        (rows(run("a", 20), run("b", 1)), OWN, False),  # the older one stays
-        (rows(run("a", 5), run("b", 1)), OWN, True),
-        (rows(run("a", 1), run("b", 1), run("c", 3)), rows(run("a", 10), run("b", 1), run("c", 3)), True),
-        (rows(run("a", 1), run("b", 1), run("c", 3)), OWN, False),  # develop's new row lost
-        (rows(run("b", 1)), OWN, False),  # develop removed the row the pull request renewed
-        (BASE, rows(run("a", 10, "fail"), run("b", 1)), False),  # a row of neither side
-        (BASE, rows(run("a", 10), run("a", 10), run("b", 1)), False),  # a row twice
-        (BASE.replace("cpu_cores", "cores"), OWN, False),  # another header
-        ("", OWN, False),
-        (BASE, 'a,"', False),
+        ((FILE, FILE, FILE, PROGRAM), False),
+        ((FILE, FILE, PROGRAM, PROGRAM), True),  # the base branch changed it
+        ((FILE, FILE, PROGRAM, FILE), False),
+        ((FILE, PROGRAM, FILE, PROGRAM), True),  # the reviewed head did
+        ((FILE, PROGRAM, FILE, FILE), False),
+        ((None, None, None, FILE), True),
+        ((None, None, None, PROGRAM), False),
+        ((None, None, PROGRAM, PROGRAM), True),
+        ((None, PROGRAM, None, FILE), False),
+        ((FILE, FILE, FILE, None), True),
+        ((None, None, None, LINK), False),
+        ((FILE, FILE, FILE, MODULE), False),
+        ((LINK, LINK, LINK, FILE), False),
+        ((LINK, LINK, LINK, None), False),
     ],
 )
-def test_a_list_is_the_same_when_it_holds_both_sides(new: str, head: str, kept: bool) -> None:
-    assert own_change.rows_kept(BASE, OWN, new, head) is kept
+def test_a_csv_file_keeps_its_mode_and_stays_a_regular_file(modes: tuple[str | None, ...], kept: bool) -> None:
+    one, two, three, four = (None if mode is None else (mode, str(at)) for at, mode in enumerate(modes))
+    name = "docs/a.csv"
+    found = difference([], [code(None, name)], (one, two, three, four))
+    assert found == (Difference((), (name,), ()) if kept else Difference((name,), (), ()))
 
 
-def test_a_list_without_a_readable_time_proves_nothing() -> None:
-    bad = rows("a,soon,1.000,1,pass,", run("b", 1))
-    assert not own_change.rows_kept(BASE, bad, rows(run("a", 5), run("b", 1)), bad)
-    plain = "test,result\na,pass\n"
-    assert not own_change.rows_kept(plain, plain, plain, plain)
-    never = rows("a,0,0,0,,", run("b", 1))
-    assert own_change.rows_kept(never, OWN, never, OWN)
+def test_a_rename_from_or_to_a_csv_file_is_one_file_removed_and_one_added() -> None:
+    def renamed(previous: str, name: str, status: str = "renamed") -> tuple[File, ...]:
+        return own_change.plain([File(name, status, previous, CODE)])
+
+    assert renamed("x.py", "x.csv") == (File("x.py", "removed"), File("x.csv", "added"))
+    assert difference([], [*renamed("x.py", "x.csv")], places(None, None, None, "1")).changed == ("x.py",)
+    assert difference([], [*renamed("x.csv", "x.py")], places("1", "1", "1", None)).changed == ("x.py",)
+    assert difference([], [*renamed("a.csv", "b.csv")], places(None, None, None, "1")).lists == ("a.csv", "b.csv")
+    assert renamed("x.py", "x.csv", "copied") == (File("x.csv", "added"),)
+    whole = File("b.py", "renamed", "a.py", CODE)
+    assert own_change.plain([whole]) == (whole,)
+
+
+def test_a_markdown_file_is_left_to_its_conflict() -> None:
+    name = "docs/a.md"
+    one, two = code(name=name), code(CODE.replace("+c", "+e"), name)
+    asked = File(name, own_change.OPEN)
+    assert difference([one], [two], NEW) == Difference((), (), (), (two,))
+    assert difference([one], [], places("1", "2", "3", "3")).markdown == (asked,)
+    assert difference([one], [code(None, name, "added")], places("1", "2", None, "2")).markdown == (asked,)
+    added = code(name=name, status="added")
+    assert difference([added], [code(None, name, "added")], places(None, "1", None, "2")).markdown[0].name == name
+    link: Entries = ((LINK, "1"), (LINK, "2"), (LINK, "3"), (LINK, "4"))
+    assert difference([one], [], link).changed == (name,)
+    program: Entries = ((FILE, "1"), (FILE, "2"), (FILE, "3"), (PROGRAM, "4"))
+    assert difference([one], [], program).changed == (name,)
+    for other in ("docs/a.txt", "docs/a.mdx", "docs/a.MD"):  # Markdown is what the other rules of reviews call so
+        assert difference([code(name=other)], [], NEW).changed == (other,)
+    assert not own_change.is_markdown(File("a.md", "renamed", "a.txt"))
+
+
+# ---------------------------------------------------------------------------------- the automatic merge of a file
+
+BEFORE = "one\ntwo\nthree\nfour\nfive\n"
+MINE = BEFORE.replace("two", "two own")
+
+
+@pytest.mark.parametrize(
+    ("theirs", "head", "kept"),
+    [
+        (BEFORE.replace("four", "four base"), "one\ntwo own\nthree\nfour base\nfive\n", True),
+        ("top\n" + BEFORE + "end\n", "top\n" + MINE + "end\n", True),
+        (MINE, MINE, True),  # both sides made the same change
+        (BEFORE.replace("four", "four base"), "one\ntwo own\nthree\nfour base\nfive\nby hand\n", False),
+        (BEFORE.replace("four", "four base"), MINE, False),  # the change of the base is lost
+        (BEFORE.replace("four", "four base"), BEFORE.replace("four", "four base"), False),  # the own one is
+        (BEFORE.replace("two", "two base"), MINE, False),  # a conflict, resolved for one side
+        (BEFORE.replace("two", "two base"), "one\ntwo own\ntwo base\nthree\nfour\nfive\n", False),  # for both
+        (BEFORE.replace("three", "three base"), "one\ntwo own\nthree base\nfour\nfive\n", False),  # line by line
+        (BEFORE.replace("four", "four base"), "one\ntwo own\nthree\nfour base\nfive", False),  # the last line feed
+        ("", MINE, False),
+    ],
+)
+def test_a_file_both_sides_changed_is_the_automatic_merge_or_another_change(theirs: str, head: str, kept: bool) -> None:
+    assert own_change.automatic(BEFORE, MINE, theirs, head) is kept
+
+
+def test_lines_that_repeat_prove_no_merge() -> None:
+    """Between the two changes stand only blank lines and lines that stand twice, so a merge may match either."""
+    for between in ("\n", "}\n"):
+        old = f"one\n{between}two\nend\n{between}"
+        merged = old.replace("one", "one own").replace("two", "two base")
+        assert not own_change.automatic(old, old.replace("one", "one own"), old.replace("two", "two base"), merged)
+    sure = "one\nbetween\ntwo\n"
+    merged = "one own\nbetween\ntwo base\n"
+    assert own_change.automatic(sure, sure.replace("one", "one own"), sure.replace("two", "two base"), merged)
+
+
+def test_a_side_with_too_many_changed_lines_proves_no_merge() -> None:
+    for more, kept in ((own_change.MAX_EDITS, True), (own_change.MAX_EDITS + 1, False)):
+        assert own_change.automatic(BEFORE, MINE, BEFORE + "new\n" * more, MINE + "new\n" * more) is kept
+
+
+# ------------------------------------------------------------------------------------- the conflict of a Markdown file
+
+
+@pytest.mark.parametrize(
+    ("old", "own", "new", "conflict"),
+    [
+        (BEFORE, MINE, BEFORE.replace("two", "two base"), True),
+        (BEFORE, MINE, BEFORE.replace("three", "three base"), True),  # side by side, as in Git
+        (BEFORE, MINE, BEFORE.replace("four", "four base"), False),
+        (BEFORE, BEFORE + "own\n", BEFORE + "base\n", True),  # both added at the end
+        (BEFORE, MINE, MINE, False),  # the same change
+        (BEFORE, MINE, BEFORE, False),
+        (BEFORE, BEFORE, MINE, False),
+        (None, MINE, BEFORE, True),  # both added it
+        (None, MINE, None, False),
+        (None, MINE, MINE, False),
+        (BEFORE, None, MINE, True),  # one side removed it, the other changed it
+        (BEFORE, MINE, None, True),
+        (BEFORE, None, BEFORE, False),
+        (BEFORE, BEFORE, None, False),
+        (BEFORE, None, None, False),
+        ("", "own\n", "base\n", True),
+        (BEFORE, MINE, BEFORE.replace("two", "two base") + "new\n" * own_change.MAX_EDITS, False),  # nobody can tell
+        # a blank line stands between the two changes: no proof of the merge, but Git merges it, so no conflict either
+        ("one\n\ntwo\n\n", "one own\n\ntwo\n\n", "one\n\ntwo base\n\n", False),
+    ],
+)
+def test_a_file_is_in_conflict_only_where_both_sides_changed_the_same_place(
+    old: str | None, own: str | None, new: str | None, conflict: bool
+) -> None:
+    assert own_change.conflicted(old, own, new) is conflict
+
+
+def test_a_conflict_resolves_a_markdown_file_alone() -> None:
+    texts = (BEFORE, MINE, BEFORE.replace("two", "two base"), "resolved in any way\n")
+    assert own_change.resolved(code(name="a.md"), texts) == own_change.CONFLICT
+    assert own_change.resolved(code(None, "b.md", "renamed", "a.md"), texts) == own_change.CONFLICT
+    assert own_change.resolved(code(), texts) is None
+    clean = (BEFORE, MINE, BEFORE.replace("four", "four base"), MINE.replace("four", "four base"))
+    for name in ("a.md", "a.py"):
+        assert own_change.resolved(code(name=name), clean) == own_change.AUTOMATIC
+        assert own_change.resolved(code(name=name), (*clean[:3], clean[3] + "by hand\n")) is None
+    assert own_change.resolved(code(None, "b.py", "renamed", "a.py"), clean) is None

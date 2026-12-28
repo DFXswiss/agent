@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -16,8 +17,8 @@ import httpx
 import psycopg
 import pytest
 
-from agent_hub.pulls import graphql, lists
-from agent_hub.pulls.github_app import GraphQLAnswer
+from agent_hub.pulls import graphql, list_entries, lists
+from agent_hub.pulls.github_app import GraphQLAnswer, GraphQLIssue
 from agent_hub.pulls.graphql import AnswerInvalid
 from agent_hub.pulls.lists import NEVER, RUN, TESTS, TIMES, UNREADABLE, ListUnreadable, Row, Spec, Wanted
 from agent_hub.pulls.reader import Reader
@@ -40,6 +41,7 @@ TEST_HEADER = "test,last_run,duration_seconds,cpu_cores,result,ignored_until\n"
 TIME_HEADER = "endpoint,duration_ms,measured_at,ignored_until\n"
 TEST_PATH, TIME_PATH = "docs/test-results.csv", "docs/response-times.csv"
 SHA = "a" * 40
+ENTRY = "20261120T120000Z-0011aabb.csv"
 
 
 # --- the files -----------------------------------------------------------------------------------------------------
@@ -61,7 +63,9 @@ def test_the_files_of_a_repository_follow_its_listed_branches() -> None:
 def test_the_two_lists_of_this_repository_are_read_whole() -> None:
     """The paths of `PATHS` and the forms of the parser are those of the files this repository keeps."""
     for spec in lists.specs("DFXswiss/agent", ("develop",)):
-        rows = lists.parse(spec.list, (ROOT / spec.path).read_text(encoding="utf-8"))
+        folder = list_entries.held(ROOT / spec.path)
+        text = lists.texts(spec.list, (ROOT / spec.path).read_text(encoding="utf-8"), folder)
+        rows = lists.parse(spec.list, text)
         assert len(rows) > 100
         assert not [row.entry for row in rows if row.state == UNREADABLE or row.ignored_unreadable]
 
@@ -177,13 +181,19 @@ def test_a_file_with_too_many_rows_is_refused(monkeypatch: pytest.MonkeyPatch) -
 
 def test_the_queries_ask_the_blob_ids_and_the_contents() -> None:
     query = graphql.reconcile_query(1, 2)
-    assert "$branch0: String!, $list0: String!, $list1: String!" in query
+    assert "$branch0: String!, $list0: String!, $list1: String!, $entries0: String!, $entries1: String!" in query
+    assert "entries1: object(expression: $entries1) @include(if: $first) { oid }" in query
     assert "list1: object(expression: $list1) @include(if: $first) { oid }" in query
     assert "list0" not in graphql.reconcile_query(1)
     content = graphql.lists_query(2)
     assert "rateLimit { remaining resetAt }" in content
     assert "$list0: GitObjectID!, $list1: GitObjectID!" in content
     assert "list1: object(oid: $list1) { ... on Blob { isTruncated text } }" in content
+    assert "entries" not in content
+    content = graphql.lists_query(2, [1])
+    assert "$list1: GitObjectID!, $entries1: GitObjectID!" in content
+    tree = "{ ... on Tree { entries { name object { ... on Blob { isTruncated text } } } } }"
+    assert f"entries1: object(oid: $entries1) {tree}" in content
 
 
 def test_the_contents_of_an_answer() -> None:
@@ -198,6 +208,64 @@ def test_the_contents_of_an_answer() -> None:
     for wrong in ({"text": "x"}, {"isTruncated": False, "text": 5}):
         with pytest.raises(AnswerInvalid):
             graphql.parse_lists(answer(wrong), 1)
+
+
+def test_the_entries_of_an_answer() -> None:
+    def answer(*files: Any, tree: bool = True) -> GraphQLAnswer:
+        found = {"entries": list(files)} if tree else None
+        return GraphQLAnswer({"repository": {"list0": {"isTruncated": False, "text": "x"}, "entries0": found}})
+
+    note = {"name": "README.md", "object": {"isTruncated": True, "text": "about"}}
+    file = {"name": "a.csv", "object": {"isTruncated": False, "text": "1"}}
+    cut = {"name": "b.csv", "object": {"isTruncated": True, "text": "2"}}
+    assert graphql.parse_lists(answer(note, file), 1, [0]) == (graphql.ListText("x", entries={"a.csv": "1"}),)
+    assert graphql.parse_lists(answer(file, cut), 1, [0]) == (
+        graphql.ListText("x", True, {"a.csv": "1", "b.csv": "2"}),
+    )
+    assert graphql.parse_lists(answer(tree=False), 1, [0]) == (None,)
+    file_there = GraphQLAnswer({"repository": {"list0": {"isTruncated": False, "text": "x"}, "entries0": {}}})
+    assert graphql.parse_lists(file_there, 1, [0]) == (graphql.ListText("x"),)
+    for none in ({}, None, {"isTruncated": False, "text": None}):  # a folder, a file that is no text
+        assert graphql.parse_lists(answer(file, {"name": "b.csv", "object": none}), 1, [0]) == (graphql.ListText(None),)
+    with pytest.raises(AnswerInvalid):
+        graphql.parse_lists(answer({"name": "a.csv", "object": {"isTruncated": False, "text": 5}}), 1, [0])
+
+
+@pytest.mark.parametrize("none", [None, {"isTruncated": False, "text": None}], ids=["no object", "no text"])
+def test_a_part_of_a_list_github_failed_to_read_is_no_unreadable_one(none: Any) -> None:
+    whole = {"isTruncated": False, "text": "x"}
+    tree = {"entries": [{"name": "a.csv", "object": none}]}
+    data = {"repository": {"list0": whole, "entries0": tree, "list1": whole, "list2": {**whole, "text": None}}}
+    healthy = graphql.ListText("x")
+    for path, found in (
+        (("repository", "entries0", "entries", 0, "object"), (None, healthy, graphql.ListText(None))),
+        (("repository", "list2", "text"), (graphql.ListText(None), healthy, None)),
+        ((), (None, healthy, None)),  # GitHub does not say which part
+    ):
+        answer = GraphQLAnswer(data, (GraphQLIssue("INTERNAL", path),))
+        assert graphql.parse_lists(answer, 3, [0]) == found
+    broken = GraphQLAnswer(
+        {"repository": {"list0": whole, "entries0": {"entries": None}, "list1": whole}},
+        (GraphQLIssue("INTERNAL", ("repository", "entries0", "entries")),),
+    )
+    assert graphql.parse_lists(broken, 2, [0]) == (None, healthy)
+
+
+def test_a_file_and_its_folder_have_one_id() -> None:
+    assert (lists.identity(None, SHA), lists.identity(SHA, None)) == (None, SHA)
+    both = lists.identity(SHA, "b" * 40)
+    assert both is not None
+    assert re.fullmatch(r"[0-9a-f]{40}", both)
+    assert both not in (SHA, lists.identity(SHA, "c" * 40), lists.identity("c" * 40, "b" * 40))
+
+
+def test_entries_out_of_form_refuse_the_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    for folder in ({"other.csv": ""}, {ENTRY: "a,b\n"}, {ENTRY: '"'}):
+        with pytest.raises(ListUnreadable, match="unreadable"):
+            lists.texts(TIMES, TIME_HEADER, folder)
+    monkeypatch.setattr(lists, "MAX_FILES", 0)
+    with pytest.raises(ListUnreadable, match="too_large"):
+        lists.texts(TIMES, TIME_HEADER, {ENTRY: ""})
 
 
 # --- the reader ----------------------------------------------------------------------------------------------------
@@ -294,6 +362,63 @@ def test_the_wait_between_two_reads_holds_across_a_restart(held: Scene) -> None:
     held.run(60)
     assert held.operations().count("lists") == 2
     assert [row[-1] is None for row in _rows(held, "develop", TESTS)] == [False, True]
+
+
+def test_the_entries_of_a_list_count_and_are_read_when_they_change(held: Scene) -> None:
+    """The rows are those of the file with its entries, and a new entry alone is read like a changed file."""
+    files = held.github.repos[NAME].files
+    folder = TEST_PATH.removesuffix(".csv")
+    files["develop", f"{folder}/{ENTRY}"] = "0011aabb,2026-11-20T12:00:00Z,3.000,1,fail,,a\n"
+    files["develop", f"{folder}/README.md"] = "What these files are.\n"
+    held.run()
+    failed = ("a", "run", AT + timedelta(hours=2), 3.0, 1, "fail", None)
+    never = ("b", "never", None, None, None, None, None)
+    assert _rows(held, "develop", TESTS) == [failed, never]
+    seen, _, written, *_ = _files(held)["develop", TESTS]
+    assert seen == written != blob_id(files["develop", TEST_PATH])
+    held.run(600)
+    assert held.operations().count("lists") == 1
+    files["develop", f"{folder}/{ENTRY.replace('T12', 'T13')}"] = "0011aabb,2026-11-20T13:00:00Z,4.000,1,pass,,b\n"
+    held.run(600)
+    assert held.operations().count("lists") == 2
+    assert _rows(held, "develop", TESTS) == [failed, ("b", "run", AT + timedelta(hours=3), 4.0, 1, "pass", None)]
+    assert _files(held)["develop", TESTS][0] != seen
+
+
+@pytest.mark.parametrize("text", ["no folder\n", ""], ids=["a text", "empty"])
+def test_a_file_in_place_of_the_folder_holds_no_list_back(held: Scene, text: str) -> None:
+    """It has no entries, as for the scripts, and both lists of the query are taken over."""
+    folder = TEST_PATH.removesuffix(".csv")
+    held.github.repos[NAME].files["develop", folder] = text
+    named = {"cursor": None, "first": True, "guard": False, "entries0": f"refs/heads/develop:{folder}"}
+    named["entries1"] = f"{named['entries0']}-none"
+    answer = held.github._reconcile(held.github.repos[NAME], named)
+    assert (answer["entries0"], answer["entries1"]) == ({"oid": blob_id(text)}, None)
+    held.run()
+    assert [row[0] for row in _rows(held, "develop", TESTS)] == ["a", "b"]
+    for kind in (TESTS, TIMES):
+        seen, _, written, *_, refused, _ = _files(held)["develop", kind]
+        assert (written, refused) == (seen, None)
+
+
+def test_an_entry_github_failed_to_read_is_asked_for_again(held: Scene) -> None:
+    """The list waits under the same ID and is not refused; the other list of the query is taken over."""
+    github = held.github.repos[NAME]
+    line = "0011aabb,2026-11-20T12:00:00Z,3.000,1,fail,,a\n"
+    github.files["develop", f"{TEST_PATH.removesuffix('.csv')}/{ENTRY}"] = line
+    github.lost.add(blob_id(line))
+    path = ["repository", "entries0", "entries", 0, "object"]
+    held.github.list_errors = [{"type": "INTERNAL", "message": "Something went wrong.", "path": path}]
+    held.run()
+    seen, _, written, *_, refused, _ = _files(held)["develop", TESTS]
+    assert seen is not None
+    assert (written, refused) == (None, None)
+    assert _files(held)["develop", TIMES][2] is not None
+    github.lost.clear()
+    held.github.list_errors = []
+    held.run(300)
+    assert _files(held)["develop", TESTS][0] == _files(held)["develop", TESTS][2] == seen
+    assert _rows(held, "develop", TESTS)[0][:2] == ("a", "run")
 
 
 def test_a_list_that_vanishes_keeps_its_rows_and_says_so(held: Scene) -> None:
@@ -541,13 +666,22 @@ def test_the_names_that_vanished_are_marked_by_their_keys_alone(held: Scene, mon
 def test_every_statement_of_a_list_stays_below_100_ms(held: Scene, migrated_db: HubDatabase, size: int) -> None:
     """ADR-1191: each statement of `see`, `write` and `refuse` at the largest list the hub takes, over the rows of 40
     lists (ten repositories): a first write, one that changes every row, one that changes none, three that replace every
-    name and one that removes all but one; with names of today's length and with the longest ones the hub takes."""
+    name and one that removes all but one; with names of today's length and with the longest ones the hub takes. Each
+    list is one the hub reads from a file (`lists.parse`).
+
+    Each of the seven is one read of a repository as `Reader.read_lists` writes it: its four lists back to back, each in
+    a transaction of its own, so a list meets what the ones before it left the database to do. The database is quiet
+    before each read alone: `reserve` keeps `reader.LISTS_SECONDS` between two reads of one repository. The reads of
+    several repositories in one pass, which follow each other without that wait, are not measured here."""
     repo = held.repo()
-    others = Spec("develop", TIMES, TIME_PATH)
-    spec = Spec("develop", TESTS, TEST_PATH)
+    files = lists.specs(NAME, lists.BRANCHES)
+    assert len(files) == 4
+    spec = files[0]
+    columns = ",2026-11-20T10:00:00Z,1,1,pass,\n"
     # names no compression of the database shortens
     names = [hashlib.shake_128(str(index).encode()).hexdigest(size // 2) for index in range(lists.MAX_ROWS)]
-    many = [Row(name, RUN, AT, 1.0, 1, "pass") for name in names]
+    many = lists.parse(TESTS, TEST_HEADER + "".join(name + columns for name in names))
+    assert (len(many), many[0]) == (lists.MAX_ROWS, Row(names[0], RUN, AT, 1.0, 1, "pass"))
     later = [Row(row.entry, RUN, AT + timedelta(hours=1), 2.0, 1, "pass") for row in many]
     taken: list[float] = []
 
@@ -582,16 +716,20 @@ def test_every_statement_of_a_list_stays_below_100_ms(held: Scene, migrated_db: 
                 " generate_series(1, 700) n WHERE repo_id = %s",
                 (row[0],),
             )
-    quiet(migrated_db, "hub.core_list", "hub.core_list_row")
     timed = Timed(held.writer)
     others_of = [[replace(row, entry=f"{turn}{row.entry[1:]}") for row in many] for turn in "xyz"]
     for rows in (many, later, later, *others_of, later[:1]):
+        quiet(migrated_db, "hub.core_list", "hub.core_list_row")
         with held.writer.transaction():
-            lists.see(timed, repo, (spec, others), {spec: SHA}, FIXED_NOW)
-            lists.see(timed, repo, (spec, others), {spec: SHA, others: SHA}, FIXED_NOW)
+            lists.see(timed, repo, files, {spec: SHA}, FIXED_NOW)
+            lists.see(timed, repo, files, dict.fromkeys(files, SHA), FIXED_NOW)
             assert lists.reserve(timed, repo, FIXED_NOW, timedelta(0))
-            lists.write(timed, repo, Wanted(spec, SHA), rows, FIXED_NOW)
-            lists.refuse(timed, repo, Wanted(others, SHA), "unreadable")
+        for file in files:
+            with held.writer.transaction():
+                lists.write(timed, repo, Wanted(file, SHA), rows, FIXED_NOW)
+        with held.writer.transaction():
+            lists.refuse(timed, repo, Wanted(files[-1], SHA), "unreadable")
     print("the slowest statement in ms:", round(max(taken) * 1000, 1), "of", len(taken))
-    assert held.one("SELECT count(*) FROM hub.core_list_row WHERE gone_at IS NOT NULL") == (4 * lists.MAX_ROWS - 1,)
+    gone = len(files) * (4 * lists.MAX_ROWS - 1)
+    assert held.one("SELECT count(*) FROM hub.core_list_row WHERE gone_at IS NOT NULL") == (gone,)
     assert max(taken) < 0.100

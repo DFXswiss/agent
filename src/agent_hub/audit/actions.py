@@ -101,11 +101,14 @@ AUDIT_ACTIONS = frozenset(
         "read.org.pull_record_findings",  # pull request records (`agent_hub.records.routes`)
         "org.pull_overview",  # ADR-1516
         "org.unique_name",  # ADR-2813
+        "read.org.merge_rules",  # when the hub merges, per repository and base (`agent_hub.automerge.mergerules`)
+        "org.merge_rule",  # ADR-1153, amendment of 2026-12-26
         "read.platform.github_hooks",
         "read.platform.github_budgets",
         "read.platform.github_mirror",  # ADR-2032 S1
         "read.platform.github_capacity",  # ADR-1914
         "read.platform.github_capacity_breakdown",  # ADR-1914 addendum
+        "read.platform.github_quota",  # ADR-1914: the quota over time
         "github.quota_wait",  # ADR-1914: every wait for a GitHub quota is a defect
         "github_hook.create",
         "github_hook.retire",
@@ -166,6 +169,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.auto_merge_setting",
         "pr.auto_merge",
         "pr.merge_request",  # ADR-1660
+        "pr.parity",  # ADR-1661 section 6 step 3
         "pr.ci_start",  # pull-request-records.md "The comments end"
         "pr.workflow_run",  # contracts/changes/WORKFLOW-RUNS.md
         "pr.release_approval",  # ADR-1821
@@ -450,6 +454,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.unattended",
         "pr.note",  # ADR-2925
         "pr.linked",
+        "pr.merge_held",  # `agent_hub.records.outside_merge`
         "pr.outcome",
         "pr.involved",
         "pr.named",
@@ -512,6 +517,9 @@ AUDIT_ACTIONS = frozenset(
         "read.me.devices",
         "read.me.invitees",
         "read.me.open_steps",
+        "read.me.passkeys",
+        "read.org.members_count",
+        "read.org.access_entries",
         "read.me.pr_involvement",
         "read.me.quotas",
         "read.me.tasks.counts",
@@ -529,6 +537,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.main_agents",
         "read.org.session_starts",
         "read.org.people.agents",
+        "read.org.tasks",
         "read.org.tasks.counts",
         "read.org.tasks.counts.status",
         "read.org.audit",
@@ -560,6 +569,8 @@ AUDIT_ACTIONS = frozenset(
         "read.platform.waiting",
         "read.platform.ui_health",
         "read.platform.fleet",
+        "read.platform.fleet_series",
+        "read.platform.fleet_device_series",
         "read.scope.events",
         "read.scope.removed_events",
         "read.session",
@@ -590,10 +601,16 @@ AUDIT_ACTIONS = frozenset(
         "read.stream.terminal",
         "read.task",
         "read.task.charges",
+        "read.task.charges.people",
         "read.task.consumption",
+        "read.task.consumption.sessions",
+        "read.task.consumption.workvms",
+        "read.task.ci_runs",
         "read.task.contexts",
+        "read.task.history",
         "read.task.log",
         "read.task.log.chunk",
+        "read.task.people",
         "read.task.queue",
         "read.task.operations",
         "read.user.identity",

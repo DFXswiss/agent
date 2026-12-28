@@ -53,6 +53,7 @@ from agent_hub.orgs.genesis import create_org
 from agent_hub.orgs.projections import rebuild_orgs
 from tests.platform.hub.conftest import FixedClock, HubDatabase, HubHarness, hub_environ, start_hub
 from tests.platform.hub.orgs.support import insert_device, insert_identity, insert_platform_entries
+from tests.platform.hub.seeding import storing
 
 VECTORS_DIR = Path(__file__).parents[4] / "contracts" / "vectors"
 VECTORS = json.loads((VECTORS_DIR / "log.json").read_text(encoding="utf-8"))
@@ -103,7 +104,7 @@ def vector_hub(migrated_db: HubDatabase, hub_pool: Pool, clock: FixedClock) -> I
     insert_identity(hub_pool, vectors.uid("erin"), vectors.identity("erin"), clock())
     for label in DEVICES:
         insert_device(hub_pool, vectors.pid(label), vectors.identity(label), clock(), "platform")
-    with hub_pool.connection() as connection, connection.transaction():
+    with storing(hub_pool) as connection:
         connection.execute("UPDATE hub.device SET features = '{log.admit,log.org_assign,log.platform_join}'")
     yield from start_hub(config, hub_pool, clock)
 
@@ -139,7 +140,7 @@ def _seed(hub: HubHarness, count: int, *, private: bool, log: str | list[Json] =
     state = verify_platform_log(VECTORS["logs"]["platform"], vectors.sig_pk("root")).state
     verified = verify_log(entries, vectors.sig_pk("alice"), platform=state)
     now = hub.clock()
-    with hub.pool.connection() as connection, connection.transaction():
+    with storing(hub.pool) as connection:
         connection.execute(
             "INSERT INTO hub.org (id, private, platform_access, default_wg, created_by, created_at, log_head_seq,"
             " log_head_hash) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
@@ -171,7 +172,7 @@ def _appender(by: str) -> Appender:
 
 
 def _append(hub: HubHarness, entries: list[Json], wraps: list[Json], now: datetime) -> None:
-    with hub.pool.connection() as connection, connection.transaction():
+    with storing(hub.pool) as connection:
         head = connection.execute("SELECT log_head_seq FROM hub.org").fetchone()
         append_batch(
             connection,
@@ -187,7 +188,7 @@ def _append(hub: HubHarness, entries: list[Json], wraps: list[Json], now: dateti
 
 
 def _create(hub: HubHarness, genesis: Json) -> None:
-    with hub.pool.connection() as connection, connection.transaction():
+    with storing(hub.pool) as connection:
         create_org(
             connection,
             appender=_appender(genesis["body"]["by"]),
@@ -299,7 +300,7 @@ def test_valid_vector_log_is_accepted_and_rebuilds_identically(vector_hub: HubHa
     }
     devices = {(row[0], row[1]) for row in incremental["wg_device"] if row[3] == "None"}
     assert devices == {(wg["wg_id"], device) for wg in expected["workgroups"] for device in wg["devices"]}
-    with vector_hub.pool.connection() as connection, connection.transaction():
+    with storing(vector_hub.pool) as connection:
         assert rebuild_orgs(connection, vector_hub.config) == 1
     assert _tables(vector_hub) == incremental
 

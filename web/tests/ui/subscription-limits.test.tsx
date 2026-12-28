@@ -10,13 +10,14 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase } from '../../src/core/store/slices/session';
-import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { KIND } from '../../src/core/credentials/subscriptions';
 import { routes } from '../../src/ui/screens/subscriptions/routes';
 import { LIMITS_MAX_ROWS, SubscriptionLimitsScreen } from '../../src/ui/screens/subscriptions/SubscriptionLimitsScreen';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
 import { mount } from './chat-world';
 import { infoTexts } from './explained';
+import { readOn } from './reach';
 
 const NOW = T0 + 10 * 60_000;
 const iso = (at: number) => new Date(at).toISOString();
@@ -228,14 +229,14 @@ describe('refusals and limits of a subscription', () => {
     await waitFor(() => expect(rows()).toHaveLength(2));
     // while the hub has a further page, the page states no number of the limits
     expect(screen.queryByTestId('sublimits.page.count')).toBeNull();
-    fireEvent.click(screen.getByTestId('sublimits.page.rows.load-more'));
+    readOn('sublimits.page.rows');
     await waitFor(() => expect(rows()).toHaveLength(3));
     expect(t.client.of(LIMITS).map((request) => request.target)).toEqual([
       `/v1/subscriptions/${SUB}/limits`,
       `/v1/subscriptions/${SUB}/limits?cursor=older`,
     ]);
     expect(kinds()).toEqual(['blocked', 'blocked', 'deferred']);
-    expect(screen.queryByTestId('sublimits.page.rows.load-more')).toBeNull();
+    expect(screen.queryByTestId('sublimits.page.rows.older')).toBeNull();
     expect(screen.getByTestId('sublimits.page.count')).toHaveTextContent('3');
   });
 
@@ -250,7 +251,7 @@ describe('refusals and limits of a subscription', () => {
     // a limit is a heavy row of four lines (KOR-35): four pages of 25, not the 200 of a table
     expect(LIMITS_MAX_ROWS).toBe(100);
     for (let move = 0; move < 8 && screen.queryByTestId('sublimits.page.rows.older') !== null; move += 1) {
-      fireEvent.click(screen.getByTestId('sublimits.page.rows.older'));
+      readOn('sublimits.page.rows');
       expect(rows().length).toBeLessThanOrEqual(LIMITS_MAX_ROWS);
     }
     expect(rows()).toHaveLength(LIMITS_MAX_ROWS);
@@ -264,7 +265,7 @@ describe('refusals and limits of a subscription', () => {
     );
     open(t);
     await waitFor(() => expect(rows()).toHaveLength(2));
-    fireEvent.click(screen.getByTestId('sublimits.page.rows.load-more'));
+    readOn('sublimits.page.rows');
     await waitFor(() =>
       expect(screen.getByTestId('sublimits.load-failed')).toHaveAttribute('data-code', 'unavailable'),
     );
@@ -280,7 +281,7 @@ describe('refusals and limits of a subscription', () => {
     const further = { answer: unavailable as () => unknown };
     const t = await failedFurtherPage(further);
     further.answer = () => page([limit(3)]);
-    fireEvent.click(screen.getByTestId('sublimits.page.rows.load-more'));
+    readOn('sublimits.page.rows');
     await waitFor(() => expect(rows()).toHaveLength(3));
     // the page arrived: the failure of the first try is gone
     expect(screen.queryByTestId('sublimits.load-failed')).toBeNull();
@@ -304,14 +305,14 @@ describe('refusals and limits of a subscription', () => {
     const t = await failedFurtherPage(further);
     let answer: (value: unknown) => void = () => {};
     further.answer = () => new Promise((resolve) => (answer = resolve));
-    fireEvent.click(screen.getByTestId('sublimits.page.rows.load-more'));
+    readOn('sublimits.page.rows');
     await waitFor(() => expect(t.client.of(LIMITS)).toHaveLength(3));
     fireEvent.click(screen.getByTestId('sublimits.reload'));
     await waitFor(() => expect(t.client.of(LIMITS)).toHaveLength(4));
     await waitFor(() => expect(screen.queryByTestId('sublimits.load-failed')).toBeNull());
     expect(rows()).toHaveLength(2);
-    // the older read's "Load more" still waits: the new read's own "Load more" is not held by it
-    expect(screen.getByTestId('sublimits.page.rows.load-more')).not.toBeDisabled();
+    // the older read's further page still waits: the new read is not held by it
+    expect(screen.getByTestId('sublimits.page.rows.older')).toBeEmptyDOMElement();
     // the older read's page arrives late: the new first page stays as it is
     await act(async () => answer(page([limit(3, { kind: 'deferred', status: '429' })])));
     expect(kinds()).toEqual(['blocked', 'blocked']);
@@ -325,14 +326,14 @@ describe('refusals and limits of a subscription', () => {
     open(t);
     await waitFor(() => expect(rows()).toHaveLength(2));
     // a further page fails
-    fireEvent.click(screen.getByTestId('sublimits.page.rows.load-more'));
+    readOn('sublimits.page.rows');
     await waitFor(() =>
       expect(screen.getByTestId('sublimits.load-failed')).toHaveAttribute('data-code', 'unavailable'),
     );
     // a second "Load more" waits
     let fail: (reason: unknown) => void = () => {};
     further = () => new Promise((_resolve, reject) => (fail = reject));
-    fireEvent.click(screen.getByTestId('sublimits.page.rows.load-more'));
+    readOn('sublimits.page.rows');
     await waitFor(() => expect(t.client.of(LIMITS)).toHaveLength(3));
     // "Reload", and the reload's first page fails
     first = () => {
@@ -358,7 +359,7 @@ describe('refusals and limits of a subscription', () => {
     t.client.on(`GET /v1/subscriptions/${OTHER}/limits`, () => page([limit(4, { kind: 'deferred', status: '429' })]));
     const { router } = open(t);
     await waitFor(() => expect(rows()).toHaveLength(2));
-    fireEvent.click(screen.getByTestId('sublimits.page.rows.load-more'));
+    readOn('sublimits.page.rows');
     await waitFor(() => expect(t.client.of(LIMITS)).toHaveLength(2));
     act(() => void router.navigate(`/subscriptions/limits/${OTHER}`));
     await waitFor(() => expect(kinds()).toEqual(['deferred']));
@@ -379,7 +380,7 @@ describe('refusals and limits of a subscription', () => {
     t.client.on(OTHER_LIMITS, () => page([limit(4, { kind: 'deferred', status: '429' })]));
     const { router } = open(t);
     await waitFor(() => expect(rows()).toHaveLength(2));
-    fireEvent.click(screen.getByTestId('sublimits.page.rows.load-more'));
+    readOn('sublimits.page.rows');
     await waitFor(() => expect(screen.getByTestId('sublimits.load-failed')).toBeInTheDocument());
     act(() => void router.navigate(at(OTHER)));
     await waitFor(() => expect(kinds()).toEqual(['deferred']));
@@ -402,7 +403,7 @@ describe('refusals and limits of a subscription', () => {
     const { router } = open(t);
     await waitFor(() => expect(rows()).toHaveLength(2));
     // a "Load more" of A waits while B opens and loads, and A opens again
-    fireEvent.click(screen.getByTestId('sublimits.page.rows.load-more'));
+    readOn('sublimits.page.rows');
     await waitFor(() => expect(t.client.of(LIMITS)).toHaveLength(2));
     act(() => void router.navigate(at(OTHER)));
     await waitFor(() => expect(kinds()).toEqual(['deferred']));
@@ -423,11 +424,11 @@ describe('refusals and limits of a subscription', () => {
     t.client.on(LIMITS, (_body, target) => (target.endsWith('cursor=older') ? further() : first()));
     open(t);
     await waitFor(() => expect(rows()).toHaveLength(2));
-    fireEvent.click(screen.getByTestId('sublimits.page.rows.load-more'));
+    readOn('sublimits.page.rows');
     await waitFor(() => expect(screen.getByTestId('sublimits.load-failed')).toBeInTheDocument());
     let answer: (value: unknown) => void = () => {};
     further = () => new Promise((resolve) => (answer = resolve));
-    fireEvent.click(screen.getByTestId('sublimits.page.rows.load-more'));
+    readOn('sublimits.page.rows');
     await waitFor(() => expect(t.client.of(LIMITS)).toHaveLength(3));
     first = () => {
       throw new HubError('forbidden', 403);
@@ -446,7 +447,7 @@ describe('refusals and limits of a subscription', () => {
     const t = await failedFurtherPage(further);
     let fail: (reason: unknown) => void = () => {};
     further.answer = () => new Promise((_resolve, reject) => (fail = reject));
-    fireEvent.click(screen.getByTestId('sublimits.page.rows.load-more'));
+    readOn('sublimits.page.rows');
     await waitFor(() => expect(t.client.of(LIMITS)).toHaveLength(3));
     cleanup();
     await act(async () => fail(new HubError('unavailable', 503)));

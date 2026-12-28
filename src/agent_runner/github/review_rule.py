@@ -117,10 +117,14 @@ RECORD_CODES: Mapping[str, str] = {
     "review1_missing": (
         "Review 1 of this head has no clean review record: give Review 1 for exactly this head with review.verdict and"
         " its record; a review comment without a record counts for nothing while the review records decide."
+        " The hub keeps the review of an earlier head by itself when this one only takes the base in, also after a"
+        " conflict in nothing but CSV files: right after such a push ask again in a minute and give no new review."
     ),
     "review2_missing": (
         "Review 2 of this head has no review record: give Review 2 for exactly this head with review.verdict and its"
         " record (one_review_authors of .github/pr-guard.json does not waive Review 2 for a merge)."
+        " The hub keeps the review of an earlier head by itself when this one only takes the base in, also after a"
+        " conflict in nothing but CSV files: right after such a push ask again in a minute and give no new review."
     ),
     "review2_defects": (
         "The Review 2 record of this head names merge blockers: fix every one, then give Review 2 again for the new"

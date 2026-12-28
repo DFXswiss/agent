@@ -59,8 +59,8 @@ its object closes it, and where its object ID cannot be read its closed record (
 What is not covered: a failed delivery whose body is no JSON object, or whose payload names no readable commit or no
 readable repository ID, keeps its reason or record without a commit, counted as every failed delivery; it makes no
 head `unknown`, so the one object it carried is missing from the head it belongs to until a newer fact of it arrives
-or a read settles it (S6). The first consumer that gates a merge or Ready on `head_checks` lists this gap in KONZEPT
-part D (E-93 point 9).
+or a read settles it (S6). KONZEPT part D lists this gap since the facts of a merge are built from `head_checks`
+(E-93 point 9; `agent_hub.automerge.mirrored`).
 """
 
 from __future__ import annotations
@@ -210,6 +210,8 @@ class HeadChecks:
     state: str
     """`success`, `failure`, `pending` or `unknown`."""
     as_of: datetime | None = None
+    since: datetime | None = None
+    """GitHub's oldest time among the runs, the counted statuses and the workflow runs."""
     counts: dict[str, int] = field(default_factory=dict)
     """The counted runs and statuses per result, as `hub.core_pull.ci_counts` names them; empty while `unknown`."""
     reasons: tuple[str, ...] = ()
@@ -291,7 +293,7 @@ def head_checks(
     ]
     as_of = max(times) if times else None
     if reasons:  # decided before the rollup, which a commit read whole and current only needs
-        return HeadChecks(UNKNOWN, as_of, {}, tuple(reasons))
+        return HeadChecks(UNKNOWN, as_of, reasons=tuple(reasons))
     # The pull reader's rule supersedes only a check run by a check run (`derive._superseded`), so only the runs go
     # through it (`counted_runs`, the same results in linear time); a status counts once per context at its newest, as
     # read above. A commit with a run or a counted status (no `not_held`) has a result: `success`, `failure` or
@@ -309,11 +311,24 @@ def head_checks(
     return HeadChecks(
         state,
         as_of,
+        min([*times, *(row[7] for row in flows if row[7] is not None)]),
         counts,
         (),
         tuple(Run(*row[:7]) for row in runs),
         tuple(Status(*row[:4]) for row in statuses),
         tuple(_workflow_run(row) for row in flows),
+    )
+
+
+def rerunning(found: HeadChecks) -> bool:
+    """Whether a workflow run of the commit is under way whose check runs the rows may not show yet, so an old green
+    result may stand for a check that runs again: a repeated attempt that has not completed - its later jobs get their
+    check runs one by one, and until then the ones of the attempt before are the newest - or a run not completed of
+    whose suite no unfinished check run is held. Both witnesses follow the same deliveries, so neither shows it."""
+    unfinished = {run.suite_id for run in found.runs if run.status != "completed"}
+    return any(
+        flow.status != "completed" and (flow.attempt > 1 or flow.check_suite_id not in unfinished)
+        for flow in found.workflow_runs
     )
 
 

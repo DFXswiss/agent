@@ -67,10 +67,12 @@ to the first part of the push (rule 2); the route calls it again for the next pa
 5. **What the items wrote together.** What the `runtime` items read is read once per push with rule 1
    (`agent_hub.outbox.runtime`), and what the `runtime` and `usage` items add to counters
    (`ItemContext.together`) is written last, the rows of one key summed and in the order of their keys, the writers in
-   one fixed order (ADR-1191). When the database refuses such a row as data, the push is rolled back and run once
-   more with each item writing its own rows in its savepoint (`RowsRefused`), so rule 3 rejects the item at fault
-   alone. The receipts, the audit rows and these rows go out in one pipeline (`_book`): almost none of their answers is
-   read, so they cost one wait, not one each (two with a rejected item, whose audit row needs the chain's head).
+   one fixed order (ADR-1191). When the database refuses such a row as data, the part is rolled back and run again
+   with half of its new items (`RowsRefused`, `limit`) until it stores or holds one new item alone: that one is at
+   fault, and the part runs once more and rejects it without its handlers (`refused`). The items behind it follow in
+   the next part. So these rows stay the last writes of every run, behind the audit lock. The receipts, the audit
+   rows and these rows go out in one pipeline (`_book`): almost none of their answers is read, so they cost one wait,
+   not one each (two with a rejected item, whose audit row needs the chain's head).
 
 `acked_through` is the stream position after the part, at most the part's last item (rule 2); only a push that is one
 part names a position beyond its items (a late copy). The returned `Outcome` holds the response, the effects to
@@ -198,6 +200,12 @@ class Outcome:
     answered, an event asks for a reseal or a work VM is held by another push."""
     reads: set[tuple[Any, ...]] = field(default_factory=set)
     """The read keys whose first row the push appended so far (`PushContext.reads`), for its next part."""
+
+    @property
+    def stores(self) -> bool:
+        """An item was stored, with its receipt (rule 4). A part may commit without one: another push holds the work VM
+        of its first new item, its first event asks for a reseal, or it holds nothing but resends."""
+        return any(result.status in ("ok", "rejected") for result in self.results)
 
     def join(self, part: Outcome) -> None:
         """Add the next part of the push, whose transaction committed."""
@@ -758,8 +766,13 @@ def _check_first(push: PushContext, new: Sequence[Planned], parsed: dict[int, ob
 
 class RowsRefused(Exception):
     """The database refused, as data, a row the items of the push left to be written together (`_book`), for example
-    a counter that would overflow. The caller rolls the push back and processes it again with `together` False:
-    each item then writes its own rows in its savepoint, so exactly the item at fault is rejected."""
+    a counter that would overflow. `origin_seqs` are the new items of the part. The caller rolls the part back and
+    runs it again: with at most half as many new items (`limit`), or, when it held one alone, with that one `refused`.
+    Exactly the item at fault is rejected, and every run writes the common rows last (rule 5)."""
+
+    def __init__(self, origin_seqs: Sequence[int]) -> None:
+        super().__init__()
+        self.origin_seqs = tuple(origin_seqs)
 
 
 def _write_together(push: PushContext) -> None:
@@ -799,7 +812,10 @@ def _book(
             raise EventsFirst from error
         if not push.batches:
             raise
-        raise RowsRefused from error
+        _device, seqs, kinds, *_rest = receipts
+        if len(seqs) == 1:  # the item at fault, rejected by the next run
+            _poison(push.device, seqs[0], kinds[0], error)
+        raise RowsRefused(seqs) from error
     except psycopg.errors.UniqueViolation as error:
         if ready is None or error.diag.table_name != "event":
             raise
@@ -861,6 +877,17 @@ def _run_items(
     return handled
 
 
+def _shortened(planned: Sequence[Planned], limit: int) -> int:
+    """How many of `planned` a part of at most `limit` new items takes: up to the first new item over it."""
+    taken = 0
+    for at, entry in enumerate(planned):
+        if not entry.resend:
+            if taken == limit:
+                return at
+            taken += 1
+    return len(planned)
+
+
 def _reached(items: Sequence[RawItem]) -> int:
     """The last `origin_seq` of the items a push compared or took so far: the most it may acknowledge (rule 2)."""
     return max(item.origin_seq for item in items)
@@ -876,17 +903,19 @@ def process(
     online_seconds: int = 30,
     read_log: ReadLog | None = None,
     admin: bool = False,
-    together: bool = True,
     apart: bool = False,
+    limit: int | None = None,
+    refused: Collection[int] = (),
     before: Outcome | None = None,
 ) -> Outcome:
     """Apply the next part of a push (rule 2) in the caller's transaction (module docstring): the first, or the one
     behind `before`, what the parts so far left; `Outcome.following` says where the next one begins. `online_seconds`
     reaches the handlers through the push context (ADR-631), and so does the hub's `read_log` (the windows of read rows,
     `agent_hub.outbox.handlers_audit`), and `admin`, the switch `admin_private_accesses` (ADR-1907), to the `usage`
-    items. With `together` (rule 5) it may raise `RowsRefused`, without `apart` `EventsFirst`: the caller rolls the part
-    back and runs it again without the one or with the other. With `apart` no event shares its part with another item.
-    """
+    items. It may raise `RowsRefused` (rule 5) and, without `apart`, `EventsFirst`: the caller rolls the part back and
+    runs it again shorter. With `apart` no event shares its part with another item. `limit` is the most new items the
+    part takes (a resend does not count), and an item of `refused` is rejected without its handlers: the database
+    refused the rows it left when it was the only new item of the part."""
     begun = 0 if before is None or before.following is None else before.following
     rest = items[begun:]
     found = seen(connection, device, rest)
@@ -905,10 +934,9 @@ def process(
         online_seconds=online_seconds,
         read_log=read_log,
         admin=admin,
-        together=together,
         reads=set() if before is None else set(before.reads),
     )
-    mixes = together and not apart and NO_STATEMENTS.issuperset(chains()["event"])
+    mixes = not apart and NO_STATEMENTS.issuperset(chains()["event"])
     size = part_of(
         rest,
         found.last or 0,
@@ -928,12 +956,14 @@ def process(
         lambda item: mixes and _free(push, item, parsed[item.origin_seq]),
         lambda item: _unlogged(parsed[item.origin_seq]),
     )
+    if limit is not None:
+        size = _shortened(planned[:size], limit)
     planned = claim_workvms(connection, now, planned[:size])
     fresh = [entry for entry in planned if not entry.resend]
     unlogged = {entry.origin_seq for entry in fresh if _unlogged(parsed[entry.origin_seq])}  # rule 3a
     new = [entry for entry in fresh if entry.origin_seq not in unlogged]
     events = [entry for entry in new if entry.item.item_kind == "event"]
-    phase = EventPhase()
+    phase = EventPhase(rejected=dict.fromkeys(refused, REFUSED_CODE))  # never an event: an event leaves no rows
     checked: tuple[list[int], Ready] | None = None
     if events:
         bodies = [parsed[entry.origin_seq] for entry in events]

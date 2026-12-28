@@ -188,6 +188,40 @@ def test_a_task_that_cannot_move_now_is_named_held(moves: Moves) -> None:
     assert [detail["outcome"] for detail in waits(moves, task)] == ["held", "moving"]
 
 
+@pytest.mark.parametrize("before", ["received", "executing"])
+def test_a_mac_granted_between_the_reads_of_busy_and_bound_keeps_its_task(
+    moves: Moves, monkeypatch: pytest.MonkeyPatch, before: str
+) -> None:
+    """The judgement of a work start asks for a move without the audit lock, so the result of a `mac.request` may
+    commit between the read of the busy and the read of the bound task. The session with the dedicated Mac is not
+    asked for its release, whether the first read counted the request as in progress (`executing`) or not yet."""
+    task, session = moves.task(state="working")
+    operation, _answer = moves.ops.decide(session, "mac.request")
+    moves.desk.execute("UPDATE hub.operation SET state = %s WHERE id = %s", before, operation)
+    moves.desk.transition(session, "idle")
+    reads: list[str] = []
+
+    def ends_after(name: str) -> None:
+        read = getattr(marks, name)
+
+        def wrapped(*args: Any) -> Any:
+            found = read(*args)
+            reads.append(name)
+            if len(reads) == 1:  # another transaction commits the result right after the first read
+                moves.desk.execute("UPDATE hub.operation SET state = 'succeeded' WHERE id = %s", operation)
+            return found
+
+        monkeypatch.setattr(marks, name, wrapped)
+
+    ends_after("busy")
+    ends_after("bound_to_device")
+    moves.queue(moves.short, task, waited=STUCK)
+    assert moves.run() == 0
+    assert reads[0] == "busy"
+    assert moves.mark(session).requested_at is None
+    assert [detail["outcome"] for detail in waits(moves, task)] == ["held"]
+
+
 def flag(moves: Moves, task: str) -> bool:
     return bool(moves.desk.rows("SELECT move_after_turn IS NOT NULL FROM hub.task WHERE id = %s", task)[0][0])
 
@@ -544,8 +578,6 @@ def test_stuck_starts_reads_only_waiting_work_starts() -> None:
 FULL_MINI = {
     "vm_memory_budget_mib": 28672,
     "vm_memory_used_mib": 27000,
-    "vm_slots_total": 3,
-    "vm_slots_free": 0,
     "pool_ready": 0,
     "memory_free_mib": 1024,
     "memory_measured_free_mib": 1024,
@@ -642,7 +674,7 @@ def test_the_candidates_of_an_early_move() -> None:
     roomy = Candidate(device_id="b", online=True, capacity=Capacity.of(ROOM))
     no_ram = Capacity.of({**ROOM, "memory_free_mib": 0})
     assert stuck.full(no_ram)
-    assert not stuck.full(Capacity.of({**ROOM, "vm_slots_free": 0, "pool_ready": 0}))
+    assert not stuck.full(Capacity.of({**ROOM, "pool_ready": 0}))
     other_full = Candidate(device_id="c", online=True, capacity=no_ram)
     queued = Candidate(device_id="d", online=True, capacity=Capacity.of({**ROOM, "memory_queued_mib": 1024}))
     plan = room.Plan(
@@ -874,7 +906,7 @@ def test_the_wait_of_a_flag_without_its_held_row(moves: Moves) -> None:
 def test_first_report_of_work_waiting_with_free_agent_slots_moves_the_turn(moves: Moves) -> None:
     """dfx02: a work start waits for RAM despite three free agent slots and ample measured RAM."""
     task, session = moves.task(state="working")
-    moves.desk.online(moves.short, {**ROOM, "vm_slots_free": 3, "memory_queued_mib": 2048})
+    moves.desk.online(moves.short, {**ROOM, "memory_queued_mib": 2048})
     moves.queue(moves.short, task, waited=0)
     assert moves.run() == 1
     mark = moves.mark(session)

@@ -818,7 +818,11 @@ class HeadApp:
 
     def __init__(self) -> None:
         self.paths: list[str] = []
-        self.guard = RateGuard(remaining=4999, reset_at=1797440400.0, limit=5000)
+        self.guard = RateGuard()
+        self.guard.observe(4999, 1797440400.0, now=1797440000.0, limit=5000)
+
+    def guard_on(self, _repo: str) -> RateGuard:
+        return self.guard
 
     async def rest(self, path: str) -> RestAnswer:
         self.paths.append(path)

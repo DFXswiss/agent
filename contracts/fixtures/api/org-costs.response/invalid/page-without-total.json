@@ -1,0 +1,36 @@
+{
+  "org_id": "0193000a-0000-7000-8000-00000000000a",
+  "currency": "USD",
+  "at": "2026-12-12T01:30:00.000Z",
+  "period": "today",
+  "from": "2026-12-12T00:00:00.000Z",
+  "to": "2026-12-12T01:30:00.000Z",
+  "bucket": "hour",
+  "time_zone": "UTC",
+  "recorded_since": "2026-12-12T00:00:00.000Z",
+  "egress_through": null,
+  "part": "people",
+  "by_person": [
+    {
+      "user_id": "0193000b-0000-7000-8000-00000000000b",
+      "real_micro_usd": 1400,
+      "computed_micro_usd": 2500,
+      "real_share": 0.9333,
+      "computed_share": 1,
+      "tasks": 1,
+      "computed": {
+        "tokens": 2000,
+        "vcpu": 300,
+        "memory": 200,
+        "disk": 0,
+        "mac": 0,
+        "egress": 0
+      },
+      "real": {
+        "tokens": 900,
+        "runtime": 500
+      }
+    }
+  ],
+  "next_before": "300_300_20_0193000b-0000-7000-8000-00000000000b"
+}

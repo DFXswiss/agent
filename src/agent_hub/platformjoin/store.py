@@ -38,6 +38,8 @@ import psycopg
 
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.db import kept
+from agent_hub.db.kept import Read
 from agent_hub.device import row as device_row
 from agent_hub.device.features import LOG_ORG_ASSIGN, LOG_PLATFORM_JOIN, announced
 from agent_hub.errors import HubError
@@ -102,14 +104,13 @@ def certified_seqs(connection: Connection, rows: Iterable[tuple[UUID, int | None
     return valid
 
 
-def joinable(connection: Connection, device: UUID, root_key: bytes) -> list[dict[str, Any]]:
-    """The organizations the device may still join (module docstring), oldest first."""
+def joinable_read(connection: Connection, device: UUID, root_key: bytes) -> tuple[int, Read] | None:
+    """The `platform_seq` of the device's certification and the read of `joinable`; None for a device that may join
+    nothing by itself."""
     seq = certified_seq(connection, device, root_key)
-    if seq is None:
-        return []
-    if not announced(connection, device, LOG_PLATFORM_JOIN):
-        return []
-    rows = connection.execute(
+    if seq is None or not announced(connection, device, LOG_PLATFORM_JOIN):
+        return None
+    return seq, Read(
         "SELECT o.id, o.log_head_seq, o.log_head_hash FROM hub.org o"
         f" WHERE o.platform_access AND {MAY_JOIN}"
         " AND NOT EXISTS (SELECT 1 FROM hub.org_member m JOIN hub.device d ON d.id = m.principal_id"
@@ -117,10 +118,18 @@ def joinable(connection: Connection, device: UUID, root_key: bytes) -> list[dict
         "   AND NOT COALESCE(%(join)s = ANY(d.features) AND %(assign)s = ANY(d.features), false))"
         " ORDER BY o.created_at, o.id LIMIT %(page)s",
         {"device": device, "seq": seq, "join": LOG_PLATFORM_JOIN, "assign": LOG_ORG_ASSIGN, "page": PAGE},
-    ).fetchall()
+    )
+
+
+def joinable(connection: Connection, device: UUID, root_key: bytes) -> list[dict[str, Any]]:
+    """The organizations the device may still join (module docstring), oldest first."""
+    found = joinable_read(connection, device, root_key)
+    if found is None:
+        return []
+    seq, read = found
     return [
         {"org_id": str(row[0]), "platform_seq": seq, "log_head": {"seq": int(row[1]), "hash": str(row[2])}}
-        for row in rows
+        for row in kept.rows(connection, read)
     ]
 
 

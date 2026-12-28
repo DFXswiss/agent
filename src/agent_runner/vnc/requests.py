@@ -10,12 +10,13 @@ The owner asks for a VNC connection to the screen of a sandbox that waits for a 
 - `{kind: "mac", id}` - the dedicated Mac the session `id` works on, whose task owner is the requester (ADR-325
   section 4, `agent_runner.mac.screen.mac_offer`, while it is assigned).
 
-Only the owner's **own identity** opens a screen: a request of the owner's agent is answered `failed` `forbidden`
-(`runner.vnc refused reason=agent`), so an agent never takes over a check that is meant for a person (E-39); the hub
-refuses the agent's end of the tunnel as well. No sandbox of the owner with a screen under that target is `no_screen`.
+The owner or an active agent of the owner opens a screen (ADR-106 section 3b, the owner's decision of 2026-12-27), and
+only one of the owner's own: which principal signed is verified against the logs before the handler runs
+(`agent_runner.requests.service`), and no sandbox of the owner with a screen under that target is `no_screen`. The log
+line of an offer names who asked (`by=person` or `by=agent`).
 The login of an organization's subscription (ADR-1892) offers its screen under the organization; an active admin's
 `vnc.open` names the organization as `owner` (`agent_runner.requests.service.ORG_KINDS`), so the request acts for it and
-finds that offer, and only the admin's own identity counts as the person (`Incoming.person`).
+finds that offer.
 
 Otherwise the device starts the sandbox's VNC server with a one-time password, draws a fresh tunnel key and answers
 `{step: "vnc", key, password, idle_seconds}` (sealed to the requester like every response, never logged). It joins the
@@ -230,13 +231,6 @@ async def vnc_open(flow: Flow) -> None:
     if found is None:
         await _fail(flow, "upstream_error")
         return
-    if not flow.person:
-        # a screen that waits for a human is taken over by the person only: the owner, or for the login of an
-        # organization's subscription an active admin of it with its own identity (ADR-1892), whose `owner` names the
-        # organization the login's screen is offered under
-        _line(flow, "refused reason=agent")
-        await _fail(flow, "forbidden")
-        return
     kind, target_id, browser_id = found
     opts = options(flow.context)
     watch: Watch | None = None
@@ -256,7 +250,7 @@ async def vnc_open(flow: Flow) -> None:
 
 
 async def _offered(flow: Flow, offer: Offer, watch: Watch | None, opts: VncOptions) -> None:
-    """Start the screen's VNC server, answer the person and serve the connection until it ends."""
+    """Start the screen's VNC server, answer the requester and serve the connection until it ends."""
     password, key = one_time_password(), new_key()
     try:
         await offer.screen.start(password)
@@ -266,7 +260,7 @@ async def _offered(flow: Flow, offer: Offer, watch: Watch | None, opts: VncOptio
         return
     watcher = asyncio.ensure_future(watch()) if watch is not None else None
     try:
-        _line(flow, f"offered kind={offer.kind}")
+        _line(flow, f"offered kind={offer.kind} by={'person' if flow.person else 'agent'}")
         idle = max(1, round(opts.idle))
         body = {"step": "vnc", "key": b64u_encode(key), "password": password, "idle_seconds": idle}
         await flow.respond(body)

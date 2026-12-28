@@ -9,6 +9,7 @@ stores them), task creation and prompts through the browser API, and session tra
 
 from __future__ import annotations
 
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -25,17 +26,18 @@ from agent_hub.tasks import kept
 from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.events.support import Json, Scene
 from tests.platform.hub.orgs.support import Actor, World, new_id
+from tests.platform.hub.seeding import storing
 
 CAPACITY = {
     "vm_memory_budget_mib": 65536,
     "vm_memory_used_mib": 8192,
-    "vm_slots_total": 8,
-    "vm_slots_free": 7,
     "pool_ready": 2,
 }
 LOAD = (25, 13)
 """The load measurement a device of these suites reports unless a test says otherwise: CPU use and RAM use in percent
 (its score is 25; devices with the same occupancy and score take turns, no device ID is preferred, ADR-1452)."""
+CODEX = {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "api_key"}
+"""The combination of a task of the second program: its sessions share no VM with the ones of the first (ADR-3028)."""
 HINT_SCHEMAS = {
     "session.start": "ws/device/session.start.json",
     "session.control": "ws/device/session.control.json",
@@ -72,7 +74,7 @@ class Desk:
         return self.scene.world.rows(query, *params)
 
     def execute(self, query: str, *params: object) -> None:
-        with self.hub.pool.connection() as connection, connection.transaction():
+        with storing(self.hub.pool) as connection:
             connection.execute(query, params)
 
     def online(
@@ -149,6 +151,13 @@ class Desk:
         )
         return vm_id
 
+    def full_vm(self, device: Actor) -> str:
+        """A running VM of the workgroup that takes no further session: it runs for longer than its first minute and
+        no sample says what it has free (ADR-3028)."""
+        vm_id = self.vm(device, "running")
+        self.execute("UPDATE hub.vm SET created_at = created_at - interval '1 hour' WHERE id = %s", vm_id)
+        return vm_id
+
     # --- browser API ---
 
     def task_events(self, actor: Actor, task: str, wg: str | None = None) -> list[Json]:
@@ -164,15 +173,18 @@ class Desk:
         *,
         wg: str | None = None,
         events: list[Json] | None = None,
+        program: Json | None = None,
         **options: Any,
     ) -> httpx.Response:
+        """`POST /v1/tasks`; `program`: the combination the task is pinned to (`CODEX`)."""
         task_id = task or new_id()
         body = {"task_id": task_id, "wg_id": wg or self.wg, "events": events or self.task_events(actor, task_id, wg)}
+        body |= program or {}
         return actor.browser.post("/v1/tasks", json=body, **options)
 
-    def started(self, actor: Actor | None = None) -> tuple[str, str]:
+    def started(self, actor: Actor | None = None, *, program: Json | None = None) -> tuple[str, str]:
         """A created task and its main session (the caller made a device available)."""
-        response = self.create(actor or self.scene.writer)
+        response = self.create(actor or self.scene.writer, program=program)
         assert response.status_code == 200, response.text
         body = response.json()
         return body["task"]["task_id"], body["session"]["session_id"]
@@ -267,15 +279,54 @@ def settle_counts(desk: Desk, passes: int = 200) -> None:
     and nothing is marked since its watermark, as the hub's job does after a deploy. A test whose workgroups hold more
     than `kept.PRESENT_MAX` tasks needs it before it reads figures of the counters without a query or a grouping: until
     then they answer `counting` (contracts/changes/KEPT-COUNTS.md)."""
+    run_until_settled(desk, kept, passes=passes)
+
+
+SETTLE_SECONDS = 60.0
+"""How long `run_until_settled` waits for older transactions at most: a `DROP DATABASE` of another test process took up
+to 18.8 s on the disk of a test VM."""
+_RUNNING = (
+    "SELECT string_agg('transaction ' || l.transactionid || ' of process ' || l.pid || ' in database '"
+    " || coalesce(a.datname, '(none)'), '; ' ORDER BY age(l.transactionid) DESC) FROM pg_catalog.pg_locks l"
+    " LEFT JOIN pg_catalog.pg_stat_activity a ON a.pid = l.pid WHERE l.locktype = 'transactionid' AND l.granted"
+    " AND l.mode = 'ExclusiveLock' AND l.pid <> pg_catalog.pg_backend_pid()"
+)
+"""The transactions that run now on the whole server, the oldest first."""
+
+
+def run_until_settled(desk: Desk, job: Any, *, passes: int = 200, seconds: float = SETTLE_SECONDS) -> None:
+    """Run the job of the kept counts (`job`, the module `kept` or its previous release) until every workgroup is
+    `ready` and nothing is marked since its watermark.
+
+    The job moves its watermark only up to the oldest transaction that runs on the whole server, also in the database
+    of another test process. So the passes count only once every transaction older than this call has ended, which is
+    waited for up to `seconds`; a job that does not settle in `passes` passes after that fails."""
     context = desk.hub.app.state.hub
-    for _ in range(passes):
-        kept.run(context)
+    with context.pool.connection() as connection:
+        before = connection.execute(f"SELECT {kept.XMAX_SQL}").fetchone()[0]
+    end = time.monotonic() + seconds
+    made = 0
+    while made < passes:
+        job.run(context)
         with context.pool.connection() as connection:
-            state = kept.status(connection, [UUID(desk.wg)])
-            building = connection.execute("SELECT count(*) FROM hub.task_count_wg WHERE state <> 'ready'").fetchone()
-        if state["job"]["marked"] == 0 and building == (0,):
+            marked = job.status(connection, [UUID(desk.wg)])["job"]["marked"]
+            building = connection.execute("SELECT count(*) FROM hub.task_count_wg WHERE state <> 'ready'").fetchone()[0]
+            oldest = connection.execute(kept.XMIN_SQL).fetchone()[0]
+            running = connection.execute(_RUNNING).fetchone()[0] if oldest < before else None
+        if marked == 0 and building == 0:
             return
-    raise AssertionError("the job did not settle")
+        if oldest >= before:
+            made += 1
+            continue
+        if time.monotonic() > end:
+            raise AssertionError(
+                f"the job is held back: a transaction older than {before} did not end within {seconds} s: {running}"
+            )
+        time.sleep(0.05)
+    raise AssertionError(
+        f"the job did not settle in {passes} passes after every older transaction had ended:"
+        f" {marked} tasks marked, {building} workgroups building"
+    )
 
 
 def audit_rows(desk: Desk, action: str) -> list[tuple[Any, ...]]:

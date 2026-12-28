@@ -4,8 +4,9 @@ target takes. The executors' side - their list, the grants they store and the us
 
 - **The ask** (`refusal`, `bind`): the hub cannot read a `test.run`'s sealed parameters, so the models and the token
   limit travel in clear with its run ticket. The first ticket that names them is judged against the access of the
-  session as it stands and binds them to the operation (`hub.run_relay_ask`); every later poll must name the same
-  (`agent_hub.capacity.starts._dispatch_run`). A run with an ask goes to platform devices only
+  session as it stands and binds them to the operation (`hub.run_relay_ask`), whether its request is judged at once or
+  left to the hub's worker (`agent_hub.capacity.starts.first_access`); every later poll must name the same
+  (`agent_hub.capacity.starts.same`). A run with an ask goes to platform devices only
   (`agent_hub.runplace.store.eligible_targets`), as the relay serves no device of an organization (D-538-1).
 - **The key** (`keyed`): the target of the live attempt names the public key its VM made, with a report `alive`. One key
   per attempt for good (`hub.run_relay_key`); the online executors that serve the relay are told to read their list.
@@ -42,6 +43,7 @@ ACCESS = (
     " LEFT JOIN hub.task_combination c ON c.task_id = s.task_id"
     " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id WHERE s.id = %s"
 )
+BOUND = "SELECT 1 FROM hub.run_relay_ask WHERE operation_id = %s"
 BIND = (
     "INSERT INTO hub.run_relay_ask (operation_id, session_id, models, max_tokens, created_at)"
     " VALUES (%s, %s, %s, %s, %s)"
@@ -62,7 +64,7 @@ def refusal(
     """Why the session's run gets no model access, as a sentence for the person who reads the run's result; None when
     it does. `allowed`: the models of the catalog by the kind of the access (`ModelCatalog.allowed`). One statement."""
     row = connection.execute(ACCESS, (session,)).fetchone()
-    assert row is not None  # the caller locked the session's row
+    assert row is not None  # the caller read the session's row, and no session is ever deleted
     device_kind, kind, bound, model_access, pinned = row
     if device_kind != "platform":
         return (
@@ -82,11 +84,16 @@ def refusal(
     return None
 
 
+def bound(connection: Connection, operation: UUID) -> bool:
+    """Whether an earlier ticket bound a model access to the operation. One statement over the primary key."""
+    return connection.execute(BOUND, (operation,)).fetchone() is not None
+
+
 def bind(
     connection: Connection, operation: UUID, session: UUID, models: Sequence[str], max_tokens: int, *, now: datetime
 ) -> None:
-    """Bind the models and the limit to the operation (module docstring); the caller holds the placement lock and read
-    that the operation has none (`agent_hub.runplace.store.check_operation`)."""
+    """Bind the models and the limit to the operation (module docstring); the caller holds the operation's
+    opening lock (`agent_hub.capacity.starts.opened`) and read under it that the operation has none (`bound`)."""
     connection.execute(BIND, (operation, session, list(models), max_tokens, now))
 
 

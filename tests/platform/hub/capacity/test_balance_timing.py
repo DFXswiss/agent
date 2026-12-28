@@ -5,7 +5,8 @@ production's, each single call.
 
 The estate is that of the scheduler's timing test (100,000 tasks, 520,000 main sessions on 300 devices); `CROWD` resting
 sessions of it stand on one device, several times what the largest device holds, each with `STEPS` transitions, and the
-device answered `busy` to every second one a minute ago."""
+device answered `busy` to every second one a minute ago. What the balancing step reads again of one session under its
+locks (`balance._movable`) stays within the bound as well."""
 
 from __future__ import annotations
 
@@ -58,11 +59,14 @@ def test_the_sessions_a_round_may_ask_are_listed_within_100_ms_at_production_vol
         {"old": now - timedelta(hours=3), "ids": crowd, "steps": STEPS},
     )
     quiet(migrated_db, *SEEDED, "hub.session_transition")
+    [(task,)] = owner.execute("SELECT task_id FROM hub.session WHERE id = %s", (crowd[1],)).fetchall()
     with desk.hub.pool.connection() as connection:
+        assert balance._movable(connection, task, crowd[1], now)
         assert len(balance.idle(connection, str(device), now)) == balance.TRIES_PER_DEVICE
         assert len(rebalance.candidates(connection, str(device), now)) >= CROWD // 2
         figures = {
             "balance.idle": _slowest(lambda: balance.idle(connection, str(device), now)),
+            "balance._movable": _slowest(lambda: balance._movable(connection, task, crowd[1], now)),
             "rebalance.candidates": _slowest(lambda: rebalance.candidates(connection, str(device), now)),
         }
     for name, found in figures.items():

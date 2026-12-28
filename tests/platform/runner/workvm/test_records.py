@@ -15,7 +15,7 @@ from agent_runner.store.pool import open_pool
 from agent_runner.workvm import records
 from agent_runner.workvm.records import WorkVm
 
-from .kit import ORG, START, TASK, TASK_B, WG
+from .kit import ORG, SESSION, START, TASK, TASK_B, WG
 
 ROW = WorkVm(
     id="wvm-0000000a",
@@ -97,6 +97,7 @@ PLACED = dataclasses.replace(
     remote_placement="0193002d-0000-7000-8000-0000000000d1",
     remote_target="0193002d-0000-7000-8000-0000000000b1",
     remote_ticket="a" * 16,
+    remote_resumed_at="2026-12-27T12:00:00.123Z",
 )
 """A work VM the hub placed on another device (ML-18)."""
 
@@ -137,6 +138,35 @@ def test_only_a_placed_vm_that_never_started_is_forgotten(dsn: str) -> None:
         await records.forget_placed(db, "wvm-0000000b")
         assert await records.get(db, "wvm-0000000b") is None
         assert await records.get(db, ROW.id) is not None
+        # one whose start ended there first, its caller asks for this device under the same ID
+        await records.forget_placed(db, ROW.id, "deleted")
+        assert await records.get(db, ROW.id) is not None
+        await records.insert(db, dataclasses.replace(PLACED, id="wvm-0000000c", lima_name="c", state="deleted"))
+        await records.forget_placed(db, "wvm-0000000c")
+        assert await records.get(db, "wvm-0000000c") is not None
+        await records.forget_placed(db, "wvm-0000000c", "deleted")
+        assert await records.get(db, "wvm-0000000c") is None
+
+    run(dsn, body)
+
+
+def test_the_vm_of_a_placement_made_here_is_found_by_it_until_it_is_deleted(dsn: str) -> None:
+    """Scope `placed` alone names one (`WorkVm.placement`), the newest first."""
+    placement = "0193002d-0000-7000-8000-0000000000d3"
+
+    async def body(db: Any) -> None:
+        await records.insert(db, ROW)
+        with pytest.raises(psycopg.errors.CheckViolation):
+            await records.update(db, ROW.id, placement=placement)
+        here = dataclasses.replace(ROW, id="wvm-0000000d", lima_name="d", slot=1, scope="placed", session_id=SESSION)
+        await records.insert(db, here)
+        assert await records.at_placement(db, placement) is None
+        await records.update(db, here.id, placement=placement)
+        found = await records.at_placement(db, placement)
+        assert found is not None
+        assert (found.id, found.placement) == (here.id, placement)
+        await records.update(db, here.id, state="deleted")
+        assert await records.at_placement(db, placement) is None
 
     run(dsn, body)
 
@@ -152,6 +182,15 @@ def test_the_store_refuses_a_half_placed_vm(dsn: str, change: str) -> None:
             with pytest.raises(psycopg.errors.CheckViolation):
                 await conn.execute(f"UPDATE runner.workvm SET {change}")
             await conn.rollback()
+
+    run(dsn, body)
+
+
+def test_only_a_vm_on_another_device_names_a_resume(dsn: str) -> None:
+    async def body(db: Any) -> None:
+        await records.insert(db, ROW)
+        with pytest.raises(psycopg.errors.CheckViolation):
+            await records.update(db, ROW.id, remote_resumed_at=PLACED.remote_resumed_at)
 
     run(dsn, body)
 

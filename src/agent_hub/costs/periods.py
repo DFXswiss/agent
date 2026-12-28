@@ -7,7 +7,9 @@
   `range` alone: with another period either is `400 request_invalid` with its pointer.
 - A range at most `SPAN_MAX` (92 days) long, `to` not before `from` (`/to` otherwise).
 - `bucket`: `hour` (the default for `today`) or `day` (the default else); `hour` only for a span of at most
-  `HOUR_SPAN_MAX` (7 days, `/bucket` otherwise). Both limits measure the span as asked, before the widening below.
+  `HOUR_SPAN_MAX` (7 days, `/bucket` otherwise). Both limits measure the span as asked, before the widening below. A
+  widened span, which the answer names in `from` and `to`, is accepted when it is asked again (`_longer`): the next page
+  of a list asks for it.
 - `tz`: `UTC` (default) or a zone name (`agent_hub.tasks.days.zone_of`, `/tz`).
 
 The hub widens `from` down to the start of its UTC hour, the unit of `hub.cost_hour`, and sums the hours that start in
@@ -68,6 +70,13 @@ def _instant(text: str, pointer: str) -> datetime:
     return found
 
 
+def _longer(first: datetime, last: datetime, most: timedelta) -> bool:
+    """Whether `[first, last)` is longer than `most` and is not what the hub made of a span of exactly `most`: that one
+    starts at the start of the hour that holds `last - most`. So nothing is summed that a span within the limit does not
+    sum as well."""
+    return last - first > most and first != hour_of(last - most)
+
+
 def _bounds(period: str, start: str | None, end: str | None, now: datetime, zone: tzinfo) -> tuple[datetime, datetime]:
     if period != "range":
         for pointer, value in (("/from", start), ("/to", end)):
@@ -80,7 +89,7 @@ def _bounds(period: str, start: str | None, end: str | None, now: datetime, zone
         raise invalid("/from")
     first = _instant(start, "/from")
     last = now if end is None else _instant(end, "/to")
-    if last < first or last - first > SPAN_MAX:
+    if last < first or _longer(first, last, SPAN_MAX):
         raise invalid("/to")
     return first, last
 
@@ -114,7 +123,7 @@ def span(
     zone = days.zone_of(tz)
     first, last = _bounds(chosen, start, end, now, zone)
     kind = bucket or ("hour" if chosen == "today" else "day")
-    if kind == "hour" and last - first > HOUR_SPAN_MAX:
+    if kind == "hour" and _longer(first, last, HOUR_SPAN_MAX):
         raise invalid("/bucket")
     widened = hour_of(first)
     if chosen == "today" and widened < first:

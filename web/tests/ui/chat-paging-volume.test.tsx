@@ -1,9 +1,9 @@
 // U-WEB-ui-chat-volume (KOR-35, ADR-086 section 1): the task chat of a big task stays shown while the window controls
-// are used many times. The data set has the shape of the volume gate's seed: prompts written first (low scope seqs)
+// moves many times. The data set has the shape of the volume gate's seed: prompts written first (low scope seqs)
 // and the device's events after them (high scope seqs), each with the time of its round – so a page read by scope seq
-// ("Load more") inserts rows all over the timeline (ordered by time), not only at its oldest end, and runs of file
+// inserts rows all over the timeline (ordered by time), not only at its oldest end, and runs of file
 // changes grow at their oldest file (the group's key changes).
-import { act, fireEvent, screen } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { StoredEvent } from '../../src/core/net/sse';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
@@ -12,6 +12,7 @@ import { MAX_ROWS } from '../../src/ui/task-tabs/chat/Timeline';
 import { ChatTab } from '../../src/ui/task-tabs/chat/ChatTab';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK, verified } from './chat-world';
+import { readOn } from './reach';
 
 const time = (round: number, step: number) =>
   new Date(Date.UTC(2026, 10, 21, 0) + round * 1000 + step * 10).toISOString();
@@ -71,24 +72,24 @@ function serve(t: TaskWorld, entries: Map<number, EventEntry>) {
 /** Lets the client's requests and the reader's chunks finish (the doubles answer in microtasks). */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-/** Uses the chat's window controls `moves` times ("Show earlier items", else "Load more"). */
-async function useControls(moves: number, trace: string[]): Promise<string[]> {
+/** The reader comes near the oldest line `moves` times: the window moves, or a page is read from the hub. */
+async function scrollUp(t: TaskWorld, moves: number, trace: string[]): Promise<string[]> {
+  const reads = () => t.client.of(`GET /v1/scopes/${t.wg}/events`).length;
   const used: string[] = [];
   for (let step = 0; step < moves; step += 1) {
-    const control = screen.queryByTestId('chat.earlier') ?? screen.queryByTestId('chat.load-more');
-    if (control === null) break;
-    used.push(control.dataset.testid!);
+    if (screen.queryByTestId('chat.timeline.older') === null) break;
+    const before = reads();
     const list = () => screen.getByTestId('chat.timeline').dataset;
     const first = screen.getAllByTestId('chat.item')[0]!.dataset.key;
-    const active = (document.activeElement as HTMLElement | null)?.dataset.key;
-    trace.push(`${control.textContent} at ${list().total}/${list().shown}/${list().mode} ${first} ${active}`);
+    trace.push(`${list().total}/${list().shown}/${list().mode} ${first}`);
     await act(async () => {
-      fireEvent.click(control);
+      readOn('chat.timeline');
       await settle();
     });
-    // the page arrived ("Load more" is enabled again or gone)
-    expect(screen.queryByTestId('chat.load-more')?.hasAttribute('disabled') ?? false).toBe(false);
-    // the view is still there and renders a bounded window that holds focus where the move put it
+    used.push(reads() > before ? 'read' : 'move');
+    // the page arrived
+    expect(screen.queryByTestId('chat.timeline.older')?.textContent ?? '').toBe('');
+    // the view is still there and renders a bounded window
     expect(screen.getByTestId('chat.timeline')).toBeInTheDocument();
     const rows = screen.getAllByTestId('chat.item');
     expect(rows.length).toBeGreaterThan(0);
@@ -97,8 +98,8 @@ async function useControls(moves: number, trace: string[]): Promise<string[]> {
   return used;
 }
 
-describe('a big task chat under the window controls', () => {
-  it('stays shown through many earlier and load-more moves', { timeout: 120_000 }, async () => {
+describe('a big task chat while the reader scrolls up', () => {
+  it('stays shown through many moves and pages', { timeout: 120_000 }, async () => {
     const t = await taskWorld();
     const entries = dataSet(t, 1500);
     serve(t, entries);
@@ -107,11 +108,11 @@ describe('a big task chat under the window controls', () => {
       mount(t, [{ path: '/t', element: <ChatTab taskId={TASK} orgId={t.org} /> }], '/t');
       await settle();
     });
-    // the newest page is read and shown: the window offers earlier items
-    expect(screen.getByTestId('chat.earlier')).toBeInTheDocument();
+    // the newest page is read and shown: earlier items wait
+    expect(screen.getByTestId('chat.timeline.older')).toBeInTheDocument();
     const trace: string[] = [];
-    const used = await useControls(60, trace);
-    expect(used.filter((name) => name === 'chat.load-more').length, trace.join('\n')).toBeGreaterThan(5);
-    expect(used.filter((name) => name === 'chat.earlier').length).toBeGreaterThan(5);
+    const used = await scrollUp(t, 60, trace);
+    expect(used.filter((name) => name === 'read').length, trace.join('\n')).toBeGreaterThan(5);
+    expect(used.filter((name) => name === 'move').length).toBeGreaterThan(5);
   });
 });

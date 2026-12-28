@@ -22,7 +22,23 @@
           "muted_at"
         ],
         "additionalProperties": false
-      }
+      },
+      "maxItems": 1000
+    },
+    "total": {
+      "description": "only in the answer to before or limit: the mutes that bind, the same on every page; counted up to 1001: 1001 means more than 1000",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1001
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before",
+      "description": "only in the answer to before or limit: the cursor of the next page, null at the end"
+    },
+    "truncated": {
+      "type": "boolean",
+      "const": true,
+      "description": "only in the answer without before and limit, when more than 1000 mutes bind: the newest 1000 are listed"
     }
   },
   "required": [

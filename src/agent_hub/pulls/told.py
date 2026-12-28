@@ -15,6 +15,9 @@ The job itself then builds such a pull request once more (`again`), after the wa
 event names it.
 No refusal, approval or execution asks for a build (KONZEPT E-93 points 3 and 4): only this synchronization does.
 
+A delivery that took a pull request out of draft and changed nothing else leaves a note here as well (`Told.readied`,
+ADR-3487), so the job may keep the facts of the draft instead of building them anew.
+
 Every function takes one lock and is called on any thread.
 """
 
@@ -24,6 +27,7 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Iterable
+from datetime import datetime
 from uuid import UUID
 
 from agent_hub.jobs import wake
@@ -58,7 +62,20 @@ class Told:
         self._asked: OrderedDict[Key, tuple[float, int]] = OrderedDict()
         """The pull requests to build once more: from when on, and the number of the asking."""
         self._agains: OrderedDict[Key, int] = OrderedDict()
+        self._readied: OrderedDict[Key, tuple[datetime, datetime]] = OrderedDict()
+        """The pull requests a delivery took out of draft and changed nothing else of (`readied`)."""
         self._last = 0
+
+    def readied(self, key: Key, before: datetime, after: datetime) -> None:
+        """A delivery took `key` out of draft and changed nothing else: `before` and `after` are the row's `changed_at`
+        around that write. Kept facts that knew the state `before` miss the draft alone while the row still says
+        `after` (`agent_hub.automerge.readied`)."""
+        with self._lock:
+            _put(self._readied, key, (before, after))
+
+    def readied_of(self, key: Key) -> tuple[datetime, datetime] | None:
+        with self._lock:
+            return self._readied.get(key)
 
     @property
     def last(self) -> int:
@@ -84,6 +101,12 @@ class Told:
             _put(self._asked, key, (_monotonic() + AGAIN_S[used], self._last))
             return True
 
+    def due_in(self, key: Key) -> float:
+        """The seconds until the asked build of `key` is due, 0 when it is or none was asked."""
+        with self._lock:
+            found = self._asked.get(key)
+        return 0.0 if found is None else max(0.0, found[0] - _monotonic())
+
     def asked(self) -> dict[Key, int]:
         """Every pull request whose asked build is due now, with the number of its asking."""
         now = _monotonic()
@@ -106,7 +129,7 @@ class Told:
 
     def clear(self) -> None:
         with self._lock:
-            for kept in (self._keys, self._asked, self._agains):
+            for kept in (self._keys, self._asked, self._agains, self._readied):
                 kept.clear()
 
 
@@ -122,6 +145,7 @@ def announce(keys: Iterable[Key]) -> None:
 
 
 def again(key: Key) -> None:
-    """The facts of `key` are still missing after a build: build them once more (`Told.again`)."""
+    """The facts of `key` are still missing after a build: build them once more (`Told.again`), in a pass that begins
+    when that build is due, not before."""
     if TOLD.again(key):
-        wake(JOB)
+        wake(JOB, after=TOLD.due_in(key))

@@ -173,13 +173,14 @@ def stored_of(connection: Any, delivery_ids: Sequence[str]) -> frozenset[str]:
 
 OPEN_GAPS = (
     "WITH i AS (INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, action, http_status, reason,"
-    " delivered_at, listed_at, closed_at, closed_by, attempt_id, ask_at)"
+    " delivered_at, listed_at, closed_at, closed_by, attempt_id, ask_at, repository_id)"
     " SELECT %(hook)s, d, e, ac, s, re, da, %(now)s,"
     " CASE WHEN re IN ('request', 'owner', 'size') THEN %(now)s::timestamptz END,"
     " CASE WHEN re IN ('request', 'owner', 'size') THEN 'settled' END, at,"
-    " CASE WHEN re IN ('failed', 'unstored') THEN %(now)s::timestamptz END"
+    " CASE WHEN re IN ('failed', 'unstored') THEN %(now)s::timestamptz END, rp"
     " FROM unnest(%(ids)s::text[], %(events)s::text[], %(actions)s::text[], %(codes)s::integer[],"
-    " %(reasons)s::text[], %(ats)s::timestamptz[], %(attempts)s::bigint[]) AS t(d, e, ac, s, re, da, at)"
+    " %(reasons)s::text[], %(ats)s::timestamptz[], %(attempts)s::bigint[], %(repositories)s::bigint[])"
+    " AS t(d, e, ac, s, re, da, at, rp)"
     " ON CONFLICT (hook, delivery_id) DO NOTHING RETURNING reason),"
     " a AS (UPDATE hub.gh_hook_health SET armed_through = NULL"
     " WHERE hook = %(hook)s AND armed_through IS NOT NULL"
@@ -205,6 +206,7 @@ def open_gaps(connection: Any, hook: str, gaps: Iterable[tuple[Attempt, str]], n
             "reasons": [reason for _, reason in found],
             "ats": [a.delivered_at for a, _ in found],
             "attempts": [a.id for a, _ in found],
+            "repositories": [a.repository_id for a, _ in found],
         },
     ).fetchall()
     return [str(row[0]) for row in rows]
@@ -360,6 +362,7 @@ END_WALK = (
     " import_since = CASE WHEN %(since)s::timestamptz IS NOT NULL THEN %(since)s ELSE import_since END,"
     " import_until = CASE WHEN %(since)s::timestamptz IS NOT NULL THEN %(now)s ELSE import_until END,"
     " import_before = COALESCE(%(before)s, import_before),"
+    " unlisted_until = CASE WHEN %(reason)s::text = 'window' THEN %(now)s ELSE unlisted_until END,"
     " accepted_at = GREATEST(accepted_at, %(accepted)s::timestamptz), updated_at = %(now)s"
     " WHERE hook = %(hook)s"
 )
@@ -384,8 +387,9 @@ def end_walk(
     an import it asks for is recorded with the gaps it closes (`import_since` to `now`: the `failed` and `unstored`
     gaps it listed; `import_before`: the `signature` gaps sent before its accepted delivery), which stay recorded until
     closed (`import_done`), and an import recorded before `consumed` is no longer shown (`ledger.IMPORT_SECONDS`); the
-    floor of the hook's first walk is kept once (`first_floor`), and the newest delivery the hub stored and GitHub
-    listed accepted (`accepted_at`, S1c) only ever moves forward."""
+    floor of the hook's first walk is kept once (`first_floor`), the end of a walk after more than GitHub's three days
+    without one stays recorded (`unlisted_until`, reason `window`: GitHub no longer lists what was lost before), and
+    the newest delivery the hub stored and GitHub listed accepted (`accepted_at`, S1c) only ever moves forward."""
     connection.execute(
         END_WALK,
         {
@@ -451,12 +455,17 @@ class Health:
     open_unstored: int
     ask_hold_until: datetime | None = None
     address_state: str | None = None
+    first_floor: datetime | None = None
+    """Nothing GitHub lists below it was ever compared (`ledger`, step 1)."""
+    unlisted_until: datetime | None = None
+    """A delivery sent before it can be missing without a gap: the list was not compared for more than GitHub's three
+    days (`end_walk`)."""
 
 
 HEALTH = (
     "SELECT hook, kind, compared_through, compared_at, walk_started_at IS NOT NULL, listed_at, error, error_at,"
     " import_reason, import_at, open_failed, open_signature, open_unstored, ask_hold_until,"
-    " address_state FROM hub.gh_hook_health ORDER BY hook LIMIT %s"
+    " address_state, first_floor, unlisted_until FROM hub.gh_hook_health ORDER BY hook LIMIT %s"
 )
 
 
@@ -480,6 +489,8 @@ def health(connection: Any) -> list[Health]:
             int(r[12]),
             r[13],
             r[14],
+            r[15],
+            r[16],
         )
         for r in rows
     ]

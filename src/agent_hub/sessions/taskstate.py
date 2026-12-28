@@ -15,13 +15,15 @@ orchestrator, before its events) at the same place, before events and the audit 
 holds a scope head), then, for a writer without events, the audit lock, then the task rows in the order
 of their IDs (`lock_task`, `lock_tasks`, which take the audit lock themselves right before the rows), then their
 session rows, then audit rows. The audit lock comes before the task rows - the order of every writer of `hub.task`
-that the migration `20261214231556_core_pull_claimed` names, of a registration (`agent_hub.operations.register`) and
-of a work start (`agent_hub.capacity.starts`) -, so no transaction ever waits for the audit lock while it holds a task
-row: until 2026-12-24 a session's transition held the row and waited for the audit lock while a registration held
-the audit lock and waited for the row (`DeadlockDetected`, `503` on `POST /v1/device/pr-watch` and
-`POST /v1/device/work-start`, `tests/platform/hub/contexts/test_row_locks.py`). The one exception is a job that only
-tries the audit lock (`agent_hub.audit.chain.try_audit_lock`, `lock_task(..., audit_tried=True)`): a try never waits,
-so its row closes no cycle.
+that the migration `20261214231556_core_pull_claimed` names and of a registration (`agent_hub.operations.register`) -,
+so no transaction ever waits for the audit lock while it holds a task row: until 2026-12-24 a session's transition held
+the row and waited for the audit lock while a registration held the audit lock and waited for the row
+(`DeadlockDetected`, `503` on `POST /v1/device/pr-watch` and `POST /v1/device/work-start`,
+`tests/platform/hub/contexts/test_row_locks.py`). Two exceptions hold a row without that order, and neither closes a
+cycle: a job that only tries the audit lock (`agent_hub.audit.chain.try_audit_lock`, `lock_task(...,
+audit_tried=True)`), since a try never waits; and a work start (`agent_hub.capacity.starts`), which never takes the
+audit lock: its judgement takes the placement lock alone (`agent_hub.scheduler.occupancy`, "Lock order"), and it only
+tries the rows of the task and the session (`SKIP LOCKED`).
 Every row lock of a task or a session is `FOR NO KEY UPDATE` (`ROW_LOCK`), never `FOR UPDATE`: no writer changes a
 key of these rows but a write of a task's `rank` - a board move (`agent_hub.boards.ranks`) and
 `PUT /v1/tasks/{task}/fields` with `rank`, which take `KEY_LOCK` (`FOR UPDATE`) without waiting, as their update does
@@ -48,7 +50,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.attention import store as attention
-from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, append_audit, try_audit_lock
+from agent_hub.audit.chain import AuditRow, append_audit, try_audit_lock, wait_audit_lock
 from agent_hub.sessions import rows
 from agent_hub.sessions.derive import (
     CLOSED,
@@ -192,7 +194,7 @@ def lock_tasks_sent(
     if not task_ids:
         return lambda: {}
     if not audit_tried:
-        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+        wait_audit_lock(connection)
     sent = connection.execute(
         f"SELECT {_COLUMNS} FROM hub.task WHERE id = ANY(%b::uuid[]) ORDER BY id {KEY_ROWS if key else ROW_LOCK}",
         (list(task_ids),),

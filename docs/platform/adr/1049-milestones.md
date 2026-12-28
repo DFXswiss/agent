@@ -261,9 +261,11 @@ The list and the job decide by the same rule from counts (`state.decide`, which 
 The list reads the state of each pull request from `hub.milestone_pr.state`, which triggers keep in the transaction of every write of a link row or its watch.
 A writer of a link row never waits for a row of `hub.milestone_pr`, which would close a circle of locks: the trigger leaves a row another transaction holds as it is.
 Such a row, and one just linked, which a writer that began before does not see, can differ from its link row; the triggers mark both in `hub.milestone_pr_check`.
-The job corrects it in its next pass, so the list of the open milestones is behind for 60 seconds and the length of a pass at most, unless the row is held again at that moment.
+One write of a link corrects at most 100 rows of `hub.milestone_pr`, so it stays within 100 ms however many milestones hold the pull request.
+When more rows name the link, the trigger marks the link as a whole, and the job corrects its rows page by page and removes the mark (migration `20261227075200_milestone_link_bound`).
+The job corrects such a row in its next pass, so the list of the open milestones is behind for 60 seconds and the length of a pass at most, unless the row is held again at that moment.
 The job corrects the marked rows of every milestone in each pass and removes a mark after 10 minutes, longer than any transaction of the hub lives.
-For a reached or cancelled milestone the list reads the state of a marked pull request from its link rows, in the statement that counts, so these are never behind; the milestone's own page and its parts always read the link rows.
+For a reached or cancelled milestone the list reads the state of a marked pull request, or of one whose link is marked, from its link rows, in the statement that counts, so these are never behind; the milestone's own page and its parts always read the link rows.
 
 **Inputs.**
 
@@ -596,11 +598,11 @@ while the feature is off), the hub calls in `web/src/core/milestones/`, catalogs
 Navigation: category `work` (ADR-642), after "Pull requests".
 
 - Route: `/o/:org/milestones`
-  - Page: The overview, the one place of the milestone list: the summary of the hub's `counts` (open, at risk, overdue; at most six figures, C14), then the open milestones by target, at most 10 with "Show all {n}", `{n}` the hub's `counts.live` (C3);
+  - Page: The overview, the one place of the milestone list: the summary of the hub's `counts` (open, at risk, overdue; at most six figures, C14), then the open milestones by target, at most 10 with "Show all {n}", `{n}` the hub's `counts.live`, or its count of the state a figure chose, which the link keeps (C3);
     each row: sealed title, `StateLabel` of the state, `TimeLabel` of the target (relative and exact, C7), "3 of 7 pull requests merged, 1 of 2 checklist items done" from `figures`, the responsible person.
     "Create" for whoever may (section 5); controls a user may not use are not rendered.
 - Route: `/o/:org/milestones/all`
-  - Page: The full list (`FullListPage`, `WindowedList`, search over the opened titles, sort, filter `state=open|ended` and workgroup as chips with "Reset", C4/C5); the number of each state chip is the hub's `counts.live` or `counts.ended`.
+  - Page: The full list (`FullListPage`, `WindowedList`, search over the opened titles, sort, filter `state=open|at_risk|overdue|ended` and workgroup as chips with "Reset", C4/C5); the number of each state chip is the hub's `counts.live`, `counts.at_risk`, `counts.overdue` or `counts.ended`.
 - Route: `/o/:org/milestones/:milestone`
   - Page: The detail: summary (state with its reasons in words, target, responsible, pull requests merged of total, items done of total, tasks), then "What is missing" (the hub's `missing`, at most 10, "Show all"), then the three sections pull requests, tasks and checklist, each at most 10 with "Show all" and closed by default (what is missing of them stands once, in "What is missing", C6;
     `Disclosure`).

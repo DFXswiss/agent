@@ -501,7 +501,12 @@
               "type": "null"
             }
           ],
-          "description": "the Claude subscription record that served the requests (ADR-103 section 1): the primary record of the session's owner or the record of a shared pool entry sub-<id>; null for any other access; sent only to a hub whose device state has subscriptions.api >= 2"
+          "description": "the subscription record that served the requests (ADR-103 section 1): the primary record of the session's owner or the record of a shared pool entry sub-<id>; null for any other access and when the record is not known (subscription_unknown); sent only to a hub whose device state has subscriptions.api >= 2"
+        },
+        "subscription_unknown": {
+          "type": "boolean",
+          "const": true,
+          "description": "contract change USAGE-SERVED-BY, ADR-103 section 1: beside subscription_id null, a subscription the runner cannot name may have served the requests; the hub then keeps the access kind unknown (hub.token_usage) instead of deriving it from access_origin; sent only to a hub whose device state has subscriptions.usage_unknown"
         }
       },
       "required": [
@@ -515,7 +520,7 @@
       "additionalProperties": false
     },
     "body_quota": {
-      "description": "The windows the device fetched for the owner, or `unavailable: true` when the usage endpoint refused the owner's subscription token (401/403; 05-runner.md section 10.6): the hub then drops the owner's older windows. Optional `limited` (KOR-50, ADR-081 section 6): the latest observed limit of the owner's subscription; sent only to a hub whose device state carries model_fallback.api >= 1. Optional `subscription_id` (KOR-69, ADR-090 section 4): the reading belongs to that non-primary subscription record of the owner (without it: the owner's primary record); sent only to a hub whose device state carries subscriptions.api >= 1. Optional `family` (the owner's own subscription login of the second agent program, owner decision of 2026-12-14): the reading belongs to the owner's own record of that provider family, kept under the family's own key; with it the item names no subscription_id, account_ref, limited or need; sent only to a hub whose device state carries subscriptions.api >= 8.",
+      "description": "The windows the device fetched for the owner, or `unavailable: true` when the usage endpoint refused the owner's subscription token (401/403; 05-runner.md section 10.6): the hub then drops the owner's older windows. Optional `limited` (KOR-50, ADR-081 section 6): the latest observed limit of the owner's subscription; sent only to a hub whose device state carries model_fallback.api >= 1. Optional `subscription_id` (KOR-69, ADR-090 section 4): the reading belongs to that non-primary subscription record of the owner (without it: the owner's primary record); sent only to a hub whose device state carries subscriptions.api >= 1. Optional `family` (the owner's own subscription login of the second agent program, owner decision of 2026-12-14): the reading belongs to a record of the owner of that provider family; with it the item names no account_ref, limited or need; sent only to a hub whose device state carries subscriptions.api >= 8. `family` together with `subscription_id` (ADR-1882, amendment of 2026-12-27): the reading belongs to exactly that record of the owner; sent only to a hub whose device state carries subscriptions.api >= 10. `family` alone, from a runner before that: the record of /v1/device/credentials/{owner}/openai_subscription.",
       "anyOf": [
         {
           "type": "object",
@@ -779,7 +784,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "tolerated only (VM-SLOTS.md, the old form of roll-out step 1): the number of VMs an older runner still computes; the hub accepts and drops it"
         },
         "free_mem_bytes": {
           "anyOf": [
@@ -1138,7 +1144,6 @@
         "uptime_seconds",
         "reachable",
         "state",
-        "free_vm_slots",
         "free_mem_bytes"
       ],
       "additionalProperties": false
@@ -5857,7 +5862,7 @@
     },
     "body_operator_quota": {
       "type": "object",
-      "description": "the complete snapshot of the operator subscriptions of a platform device (ADR-081 section 6); the hub keeps the newest per device and refuses the item from an org device (403 forbidden)",
+      "description": "the token files of a platform device, sent only by a runner before 2026-12-27 (ADR-081 section 6): no subscription any more; the hub accepts the item, so the runner's outbox goes on, stores nothing of it and refuses the item from an org device (403 forbidden)",
       "properties": {
         "at": {
           "$ref": "../common.json#/$defs/time"
@@ -6226,7 +6231,7 @@
       ]
     },
     "body_access_refused": {
-      "description": "the runner's own check refused the access order seq of a session (ADR-818 section 5), so it provisioned nothing for it and takes no other access in its place: not_released (the list subscriptions.shared of the device state does not release the subscription for the session's organization, or the organization may not use the operator's token files), sealed_use (the sealed use of the record does not allow the organization), record_invalid (the record does not verify), token_expired, unreadable (the record does not open on the device, or the token file is not the runner's own or not readable), missing (no such record, file or key on the device), order_invalid (the order names nothing the runner can provision), model_not_served (the ordered access does not serve the session's model), logs_read (an order outside the permitted provider families - DFX access, or from a runner older than the amendment of ADR-775 section 3 of 2026-12-23 an own access of the second program's family - for a task that has read production logs, or whose claim the hub refused, ADR-775 section 3). The hub keeps the refusal and decides again without that access",
+      "description": "the runner's own check refused the access order seq of a session (ADR-818 section 5), so it provisioned nothing for it and takes no other access in its place: not_released (the list subscriptions.shared of the device state does not release the subscription for the session's organization), sealed_use (the sealed use of the record does not allow the organization), record_invalid (the record does not verify), token_expired, unreadable (the record does not open on the device, or the token file is not the runner's own or not readable), missing (no such record or key on the device, or a token file, which is no access), order_invalid (the order names nothing the runner can provision), model_not_served (the ordered access does not serve the session's model), logs_read (an order outside the permitted provider families - DFX access, or from a runner older than the amendment of ADR-775 section 3 of 2026-12-23 an own access of the second program's family - for a task that has read production logs, or whose claim the hub refused, ADR-775 section 3). The hub keeps the refusal and decides again without that access",
       "type": "object",
       "properties": {
         "session_id": {

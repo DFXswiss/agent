@@ -66,7 +66,9 @@ DEFINITIONS: list[bytes | None] = [
     definition(check("lint", timeout_seconds=True)),
     definition(check("lint", timeout_seconds=600)),
     definition(check("lint", timeout_seconds=5280)),  # the work time of a CI VM (ADR-1849)
-    definition(check("lint", timeout_seconds=5281)),
+    definition(check("lint", timeout_seconds=5281)),  # valid before that limit, still read
+    definition(check("lint", timeout_seconds=21600)),
+    definition(check("lint", timeout_seconds=21601)),
     definition(check("lint", cwd="/abs")),
     definition(check("lint", cwd="a/../b")),
     definition(check("lint", cwd="sub dir")),
@@ -223,6 +225,14 @@ def test_the_definition_reads_alike(raw: bytes | None) -> None:
     assert gate.version_of(raw) == device_definition.version_of(raw)
 
 
+@pytest.mark.parametrize(("timeout", "defined"), [(5281, True), (5400, True), (21600, True), (21601, False)])
+def test_a_former_time_limit_on_the_base_still_defines_its_checks(timeout: int, defined: bool) -> None:
+    """ADR-1849, addendum of 2026-12-27: a base branch from before the limit of 5280 defines its checks as before, so
+    the gate can pass the pull request that corrects it."""
+    contexts, heavy, _version = gate.required_checks_of(definition(check("coverage", timeout_seconds=timeout)))
+    assert contexts == heavy == (frozenset({"agent/coverage"}) if defined else frozenset())
+
+
 def test_the_statuses_of_a_head_agree() -> None:
     rng = random.Random(11)
     for raw in DEFINITIONS[:9]:
@@ -255,9 +265,9 @@ def test_odd_run_ids_and_stamps_agree() -> None:
 
 
 def test_the_refusal_without_the_app_names_its_reason_alike() -> None:
-    """ADR-2911: the refusal names an open step with the reason `missing_access` and no question, in the same words on
-    the hub and on the device."""
+    """ADR-2911: the refusal asks nobody and hands nothing over, in the same words on the hub and on the device."""
     assert gate.GATE_NO_APP == device_merge.GATE_NO_APP
-    assert "person.request and the reason missing_access" in gate.GATE_NO_APP
+    assert "say in your answer that you did not merge it, and why" in gate.GATE_NO_APP
+    assert "person.request" not in gate.GATE_NO_APP
     assert "human." not in gate.GATE_NO_APP
     assert "ask the operator" not in gate.GATE_NO_APP

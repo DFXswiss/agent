@@ -125,7 +125,8 @@ export class CommunityHub {
       return failure.error();
     }
     if (this.absent) throw new HubError('not_found', 404);
-    const result = await this.#route(user, method, path, new URLSearchParams(target.split('?')[1] ?? ''), body);
+    const query = new URLSearchParams(target.split('?')[1] ?? '');
+    const result = await this.#route(user, method, path, query, body);
     const replace = this.answer.get(route);
     return replace === undefined ? result : replace(result);
   }
@@ -336,7 +337,13 @@ export class CommunityHub {
       this.#moderator(this.#owner(user));
       // as `store.mutes`: the stored mutes that bind, so not the one of a moderator's person
       const mutes = [...this.members].filter(([id, m]) => m.muted !== null && !this.moderators.has(this.#owner(id)));
-      return { mutes: mutes.map(([id, m]) => ({ user: id, muted_at: m.muted })) };
+      const start = Number(query.get('before') ?? 0);
+      const end = start + Number(query.get('limit') ?? 1000);
+      return {
+        mutes: mutes.slice(start, end).map(([id, m]) => ({ user: id, muted_at: m.muted })),
+        total: mutes.length,
+        next_before: end < mutes.length ? String(end) : null,
+      };
     }
     if (path.startsWith('/v1/community/mutes/')) {
       // as `store.set_mute`: a mute binds the person the target acts for, a moderator (or its agent) is not muted,

@@ -101,6 +101,8 @@ export interface CalmRecord {
   readonly kind: CalmKind;
   readonly desktop: CalmFigures;
   readonly phone: CalmFigures;
+  /** The most entries the view asked each endpoint of the hub for, where that is more than ten. */
+  readonly asked?: Readonly<Record<string, number>>;
   /** The work package of its allow-list entry, null for a route that must pass. */
   readonly allowed: string | null;
 }

@@ -354,3 +354,24 @@ def test_the_default_client_never_follows_redirects() -> None:
             assert client.timeout == httpx.Timeout(8.0)
 
     asyncio.run(main())
+
+
+@pytest.mark.parametrize("limited", [False, True])
+def test_a_new_login_is_read_at_once_unless_the_provider_asked_to_wait(store_dsn: str, limited: bool) -> None:
+    """A new version of the record after a good reading waited up to 900 s for the next one before."""
+
+    async def body(env: Env, double: UsageDouble) -> None:
+        polls = poller(env, double)
+        if limited:
+            double.queue(USAGE_PATH, 429, {}, {"retry-after": "1200"})
+        await polls.tick(DESIRED, NOW)
+        store_record(env, "claude_subscription", subscription_body(), version=2)
+        await cache.refresh_owner(env.context, ALICE)
+        await polls.tick(DESIRED, NOW + 10)
+        assert len(double.requests) == (1 if limited else 2)
+        await polls.tick(DESIRED, NOW + 20)  # the same version again: the usual rhythm
+        assert len(double.requests) == (1 if limited else 2)
+        await polls.tick(DESIRED, NOW + 1300)
+        assert len(double.requests) == (2 if limited else 3)
+
+    run(store_dsn, body)

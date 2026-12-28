@@ -418,6 +418,10 @@
       "group": "read"
     },
     {
+      "action": "read.platform.github_quota",
+      "group": "read"
+    },
+    {
       "action": "github.quota_wait",
       "group": "platform"
     },
@@ -575,6 +579,10 @@
     },
     {
       "action": "pr.same",
+      "group": "pr"
+    },
+    {
+      "action": "pr.merge_held",
       "group": "pr"
     },
     {
@@ -886,6 +894,18 @@
       "group": "read"
     },
     {
+      "action": "read.me.passkeys",
+      "group": "read"
+    },
+    {
+      "action": "read.org.members_count",
+      "group": "read"
+    },
+    {
+      "action": "read.org.access_entries",
+      "group": "read"
+    },
+    {
       "action": "read.me.pr_involvement",
       "group": "read"
     },
@@ -983,6 +1003,10 @@
     },
     {
       "action": "read.org.people.agents",
+      "group": "read"
+    },
+    {
+      "action": "read.org.tasks",
       "group": "read"
     },
     {
@@ -1102,6 +1126,14 @@
       "group": "read"
     },
     {
+      "action": "read.platform.fleet_series",
+      "group": "read"
+    },
+    {
+      "action": "read.platform.fleet_device_series",
+      "group": "read"
+    },
+    {
       "action": "read.scope.events",
       "group": "read"
     },
@@ -1122,7 +1154,19 @@
       "group": "read"
     },
     {
+      "action": "read.task.charges.people",
+      "group": "read"
+    },
+    {
       "action": "read.task.consumption",
+      "group": "read"
+    },
+    {
+      "action": "read.task.consumption.sessions",
+      "group": "read"
+    },
+    {
+      "action": "read.task.consumption.workvms",
       "group": "read"
     },
     {
@@ -1259,6 +1303,18 @@
     },
     {
       "action": "read.workgroup.attachment.chunk",
+      "group": "read"
+    },
+    {
+      "action": "read.task.ci_runs",
+      "group": "read"
+    },
+    {
+      "action": "read.task.history",
+      "group": "read"
+    },
+    {
+      "action": "read.task.people",
       "group": "read"
     },
     {
@@ -1503,6 +1559,10 @@
     },
     {
       "action": "pr.merge_request",
+      "group": "pr"
+    },
+    {
+      "action": "pr.parity",
       "group": "pr"
     },
     {
@@ -2194,6 +2254,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.merge_rules",
+      "group": "read"
+    },
+    {
       "action": "read.org.pull_records",
       "group": "read"
     },
@@ -2207,6 +2271,10 @@
     },
     {
       "action": "org.unique_name",
+      "group": "org"
+    },
+    {
+      "action": "org.merge_rule",
       "group": "org"
     },
     {

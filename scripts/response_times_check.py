@@ -2,12 +2,12 @@
 
     python3 -I scripts/response_times_check.py [--root <checkout> | --commit <sha>] [--json <file>]
 
-It reads a checkout and measures nothing: `docs/platform/measurements/response-times.csv` with the counts beside it and
-the routes of the hub (the route files of the hub call inventory, `scripts/response_times.py`). `--root` names another
-checkout to judge than the one this script lies in, `--commit` a commit of the repository `--url`, whose files it
-fetches; the
-files are read as data and none of their code runs. The release gate (`platform-release-gate.yml`) runs it on the head
-of `staging` -> `main`.
+It reads a checkout and measures nothing: `docs/platform/measurements/response-times.csv` with its entries
+(`scripts/list_entries.py`) and the counts beside it, and the routes of the hub (the route files of the hub call
+inventory, `scripts/response_times.py`). `--root` names another checkout to judge than the one this script lies in,
+`--commit` a commit of the repository `--url`, whose files it fetches; the files are read as data and none of their code
+runs. The release gate (`platform-release-gate.yml`) runs it on the head of `staging` -> `main`; the light check of a
+pull request into `develop` and of `develop` itself judges the same rows earlier (`platform-pr-check`).
 
 It passes only when every route has a row whose measurement has a time that is not in the future and at most
 `MAX_AGE_HOURS` old. `0,0` is no measurement and never a fast one. Anything it cannot read does not pass (`REASONS`).
@@ -238,8 +238,8 @@ def document(verdict: Verdict) -> dict[str, Any]:
 
 
 def fetched(commit: str, url: str, into: Path) -> Path:
-    """The file, the counts beside it and the routes of the commit `commit` of the repository `url`, in the empty
-    directory `into`."""
+    """The file, its entries, the counts beside it and the routes of the commit `commit` of the repository `url`, in the
+    empty directory `into`."""
     if not COMMIT.fullmatch(commit):
         raise ValueError("the commit is no full lower-case SHA")
 
@@ -252,6 +252,7 @@ def fetched(commit: str, url: str, into: Path) -> Path:
 
     file = times.FILE.relative_to(times.ROOT)
     files = [f"/{path.as_posix()}" for path in (file, file.with_name(times.COUNTS))]
+    files.append(f"/{times.entries.folder(file).as_posix()}/")
     try:
         git("init", "--quiet")
         git("config", "core.symlinks", "false")
@@ -285,7 +286,7 @@ def run(args: argparse.Namespace, empty: Path, now: datetime | None) -> int:
     try:
         root = args.root if args.commit is None else fetched(args.commit, args.url, empty)
         file = root / times.FILE.relative_to(times.ROOT)
-        rows, counts = rows_of(file.read_text(encoding="utf-8")), times.counts_beside(file)
+        rows, counts = rows_of(times.list_text(file)), times.counts_beside(file)
         verdict = judge(rows, times.endpoints(root), now or datetime.now(UTC), counts)
         if args.json:
             write(args.json, document(verdict))

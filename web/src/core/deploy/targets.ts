@@ -12,9 +12,9 @@
 // - `prepareTarget` makes the reader key pair in the browser and the three fingerprints a person compares with the
 //   gate's installer at the device (section 3.1), before anything is stored. `sealTarget` seals the request once;
 //   `storeTarget` sends it, and a retry after a lost reply sends the same request again (the hub answers a repeat with
-//   the same ID). `listTargets` opens every target of the workgroup page by page (a target that does not open is listed
-//   with its reason); `retireTarget` retires one (E-66: kept, never deleted); `changeAsk` changes the people to ask at
-//   the version the page read.
+//   the same ID). `targetsPage` opens one page of the workgroup's targets (a target that does not open is listed with
+//   its reason), `findTarget` the newest one that fits; `retireTarget` retires one (E-66: kept, never deleted);
+//   `changeAsk` changes the people to ask at the version the page read.
 import { fail } from '../crypto/errors';
 import * as F from '../crypto/fields';
 import { hkdfAesKey, SALT_BYTES } from '../crypto/kdf';
@@ -58,9 +58,8 @@ export const BRANCH = 'main';
 /** The one target of the one-step release (`agent_hub.deploy.record.RELEASE_*`). */
 export const RELEASE_REPOSITORY = 'DFXswiss/agent';
 export const RELEASE_TARGET = 'agent-core/agent-hub';
-/** The pages of one read of the list, at most (50 targets each). */
-export const MAX_PAGES = 10;
-const PAGE = 50;
+/** The pages of one search for a target, at most (as many targets each as the hub gives by itself). */
+export const MAX_PAGES = 25;
 const DEVICE_LINE = /^ssh-ed25519 [A-Za-z0-9+/]{68}$/;
 
 /** The record format (04-crypto.md section 4.4b). */
@@ -419,20 +418,65 @@ export async function loadTarget(context: RequestsContext, org: string, wg: stri
   return opened;
 }
 
-/** Every target of the workgroup, newest first, opened, page by page along `before` while `more`, at most
- *  `MAX_PAGES` pages (`GET /v1/workgroups/{wg}/deploy-targets?before=&limit=` -> `{targets, more}`). */
-export async function listTargets(context: RequestsContext, org: string, wg: string): Promise<DeployTarget[]> {
+/** One page of the workgroup's targets, opened. */
+export interface TargetPage {
+  readonly targets: readonly DeployTarget[];
+  /** The place of the next page, null after the last one. */
+  readonly next: string | null;
+  /** How many targets the workgroup has, retired ones included, null when it was not asked for (`total`); above
+   *  `TARGETS_COUNTED` it says "more than" that bound. */
+  readonly total: number | null;
+}
+
+/** How many targets one page asks for unless it names another number: the hub's own default. */
+const TARGETS_PAGE = 20;
+
+/** The most targets the hub counts exactly (`agent_hub.deploy.targets.TOTAL_MAX`): one more says that there are more. */
+export const TARGETS_COUNTED = 200;
+
+/** One page of the workgroup's targets, newest first, from the place `before`
+ *  (`GET /v1/workgroups/{wg}/deploy-targets?before=&limit=&total=` -> `{targets, more, total?}`). */
+export async function targetsPage(
+  context: RequestsContext,
+  org: string,
+  wg: string,
+  page: { readonly before?: string | null; readonly limit?: number; readonly total?: boolean },
+): Promise<TargetPage> {
+  // the limit is always named, so the address never ends with a bare `?`: the signature covers the address, and the hub
+  // sees one without a query without that mark
+  const { before = null, limit = TARGETS_PAGE, total = false } = page;
+  const query = new URLSearchParams({
+    limit: String(limit),
+    ...(before !== null && { before }),
+    ...(total && { total: 'true' }),
+  });
+  const answer = await context.client.request('GET', `/v1/workgroups/${enc(wg)}/deploy-targets?${query}`);
+  if (!isPlainObject(answer) || !Array.isArray(answer.targets) || typeof answer.more !== 'boolean') return invalid();
+  const count = total ? answer.total : null;
+  if (count !== null && !(Number.isSafeInteger(count) && (count as number) >= answer.targets.length)) return invalid();
   const targets: DeployTarget[] = [];
+  for (const row of answer.targets) targets.push(await openTarget(context, org, wg, row));
+  const next = answer.more ? (targets.at(-1)?.id ?? null) : null;
+  return { targets, next, total: count as number | null };
+}
+
+/** The newest target of the workgroup that `fits`, null for none: the hub's pages up to the first one, at most
+ *  `MAX_PAGES`. A search that ends at this bound fails: "none" would say more than it knows. */
+export async function findTarget(
+  context: RequestsContext,
+  org: string,
+  wg: string,
+  fits: (target: DeployTarget) => boolean,
+): Promise<DeployTarget | null> {
   let before: string | null = null;
   for (let page = 0; page < MAX_PAGES; page += 1) {
-    const query = new URLSearchParams({ limit: String(PAGE), ...(before !== null && { before }) });
-    const answer = await context.client.request('GET', `/v1/workgroups/${enc(wg)}/deploy-targets?${query}`);
-    if (!isPlainObject(answer) || !Array.isArray(answer.targets) || typeof answer.more !== 'boolean') return invalid();
-    for (const row of answer.targets) targets.push(await openTarget(context, org, wg, row));
-    if (!answer.more || answer.targets.length === 0) break;
-    before = targets.at(-1)!.id;
+    const { targets, next } = await targetsPage(context, org, wg, { before });
+    const found = targets.find(fits);
+    if (found !== undefined) return found;
+    if (next === null) return null;
+    before = next;
   }
-  return targets;
+  return invalid();
 }
 
 /** Retires a target (`POST /v1/deploy-targets/{id}/retire` -> `{}`) and reads it again; it stays readable. */

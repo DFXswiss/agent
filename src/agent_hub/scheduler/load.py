@@ -9,7 +9,8 @@ neither a platform operator nor a production release closed it for new sessions 
 here on every placement; ADR-075 addenda 11 and 12: a closed device counts exactly as an offline one, also as a chosen
 device). The workgroup's VMs on a
 device come from `hub.vm` (rows reported by the runner; every state but `deleted`: `running`, `stopped`, any other
-counts as `other`), each with its occupying sessions (`hub.session` with that `vm_id` in a state of `OCCUPYING`);
+counts as `other`), each with its occupying sessions (`hub.session` with that `vm_id` in a state of `OCCUPYING`), the
+programs of its sessions and whether it has room for one more (`agent_hub.scheduler.sessionvms`, ADR-3028);
 the sessions of the workgroup placed on the
 device without a VM yet are its *pending* sessions. A device assigned only through the organization (`org_device`, no
 explicit assignment batch delivered its keys) needs the wraps of the workgroup's and the org's current keys for itself
@@ -80,8 +81,9 @@ refusal attempt, the successor after a device failure, a move, a subagent elsewh
 session (`inputs`, `decide`, `elsewhere` with `task`, and `agent_hub.scheduler.reschedule`). When the workgroup has
 candidates but none announces the runtime, the session waits with `combination_unavailable` (`no_runtime`, detail
 `device_runtime` in the placement log) until a device that runs the program is there: it never runs on another
-program. A task without a pin, and one pinned to the first program, places as before; so does every task while the
-switch `multi_agent` is off (`runtime_of`).
+program. A window of the agent tool and the hosted orchestrator on the second program need besides the feature
+`program.sessions` (`with_type`, `agent_hub.agents.session_types`). A task without a pin, and one pinned to the first
+program, places as before; so does every task while the switch `multi_agent` is off (`runtime_of`).
 
 The task's model (KONZEPT E-65, ADR-641 section 2 as amended 2026-12-12): for a task whose model is chosen
 (`hub.task.model_id`, `task_model`) a device that has not announced `task.model` (`agent_hub.device.features`) counts
@@ -114,12 +116,14 @@ from uuid import UUID
 import psycopg
 
 from agent_hub import vm_size
+from agent_hub.agents import session_types
 from agent_hub.agents.combinations import DEVICE_RUNTIME, RUNTIME_FEATURES, UNAVAILABLE
 from agent_hub.billing import credit
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db import kept as kept_reads
 from agent_hub.db.arrays import uuid_array
 from agent_hub.device import runner_version
-from agent_hub.device.features import TASK_MODEL, outdated_devices
+from agent_hub.device.features import AGENT_CODEX, PROGRAM_SESSIONS, TASK_MODEL, outdated_devices
 from agent_hub.features import (
     ADMIN_PRIVATE_ACCESSES,
     CHILD_ANYWHERE,
@@ -132,7 +136,7 @@ from agent_hub.features import (
 from agent_hub.macbooking import store as mac_store
 from agent_hub.monitor import keys as monitor_keys
 from agent_hub.platformjoin.sql import self_joined
-from agent_hub.scheduler import delivery, diskroom, health, occupancy, reach, settings
+from agent_hub.scheduler import delivery, diskroom, health, occupancy, reach, sessionvms, settings
 from agent_hub.scheduler.canary import with_canary
 from agent_hub.scheduler.core import (
     FREE_CPU,
@@ -140,10 +144,7 @@ from agent_hub.scheduler.core import (
     FREE_FULL_MILLI,
     FREE_MEMORY,
     NO_DEVICE,
-    OTHER,
     PLATFORM_ACCESS_REQUIRED,
-    RUNNING,
-    STOPPED,
     Candidate,
     Capacity,
     Decision,
@@ -151,7 +152,6 @@ from agent_hub.scheduler.core import (
     Load,
     NoPlacement,
     Placement,
-    Vm,
     choose,
 )
 
@@ -309,6 +309,35 @@ def load_json(found: Load | None, now: datetime) -> dict[str, Any] | None:
     }
 
 
+PCT_MILLI = FREE_FULL_MILLI // 100
+"""Thousandths per percent."""
+
+
+def use_pct(free_milli: int) -> int:
+    """The use of a device as a whole percent from its free figure in thousandths (ADR-3035): 100 less the free figure,
+    rounded up, so no rounding calls a device less loaded than its figure says (the free figure itself is rounded down,
+    `agent_hub.scheduler.core.free_share`)."""
+    return -(-(FREE_FULL_MILLI - free_milli) // PCT_MILLI)
+
+
+def load_use_json(found: Load | None, now: datetime) -> dict[str, Any] | None:
+    """`load_use` of a device row of `GET /v1/platform/fleet` (contracts/changes/FLEET-STATE.md, ADR-3035): the one
+    load figure of the device, `pct` = 100 less the free figure of its newest stored measurement (`use_pct`), so the use
+    of the resource that binds the free figure - CPU, memory or the room of a new VM on the disk (`binding`) -, with the
+    time of that measurement and whether it is fresh at `now`, as `load_json` gives them. The same stored figure as
+    `load.free` of every device list: `pct` is `100 * (1 - free)` rounded up. None (null) for a device that never
+    reported a measurement and for a measurement without a free figure - a device that reports no disk figures or no
+    container size has none, and the hub never falls back to the CPU and memory alone (ADR-2020 D-2020-15)."""
+    if found is None or found.free is None or found.free.milli is None or found.free.binding is None:
+        return None
+    return {
+        "pct": use_pct(found.free.milli),
+        "binding": found.free.binding,
+        "measured_at": format_time(found.measured_at),
+        "fresh": found.fresh(now),
+    }
+
+
 @dataclass(frozen=True)
 class Pin:
     """A chosen device and optionally one of its VMs."""
@@ -325,31 +354,12 @@ class Inputs:
     candidates: list[Candidate]
     preferred: str | None = None
     runtime: str | None = None
-    """The device feature of the task's program that left no candidate (`with_runtime`), None otherwise."""
+    """The device feature of the task's program that left no candidate (`with_type`), None otherwise."""
 
 
 def online_after(now: datetime, online_seconds: int) -> datetime:
     """The oldest heartbeat time that still counts as online."""
     return now - timedelta(seconds=online_seconds)
-
-
-def _state(state: str) -> str:
-    return state if state in (RUNNING, STOPPED) else OTHER
-
-
-def _vms(connection: Connection, wg_id: UUID | str) -> dict[str, list[Vm]]:
-    """The live VMs of the workgroup per device with their occupying sessions, ordered by VM ID."""
-    found: dict[str, list[Vm]] = {}
-    for device, vm_id, state, sessions, disk_gib in connection.execute(
-        "SELECT v.device_id, v.id, v.state, (SELECT count(*) FROM hub.session s WHERE s.vm_id = v.id"
-        " AND s.state = ANY(%s)), coalesce(v.disk_gib, 0) FROM hub.vm v WHERE v.wg_id = %s AND v.state <> 'deleted'"
-        " ORDER BY v.id",
-        (list(OCCUPYING), wg_id),
-    ):
-        found.setdefault(str(device), []).append(
-            Vm(str(vm_id), _state(str(state)), int(sessions), int(disk_gib) * 1024)
-        )
-    return found
 
 
 def _rows(
@@ -522,7 +532,7 @@ def candidates(
     # ML-22: only while the switch `placement_free_figure` is on does the statement read the free figure
     # (`free_placement`), and never for a placed test run's targets (`starts._run_ranked`, ADR-1776)
     by_free = free_placement() and not run
-    vms = _vms(connection, wg_id)
+    session_vms = sessionvms.read(connection, wg_id, now)
     found = _rows(connection, wg_id, now, online_seconds, by_free=by_free, run=run)
     unpaid = bool(found) and credit.exhausted(connection, found[0][8], now)
     failed = health.failures(connection, now, [str(row[0]) for row in found])
@@ -540,7 +550,8 @@ def candidates(
             device_id=str(row[0]),
             online=bool(row[2]),
             capacity=capacity,
-            vms=tuple(vms.get(str(row[0]), ())),
+            vms=tuple(session_vms.vms.get(str(row[0]), ())),
+            awaiting=session_vms.awaiting.get(str(row[0]), {}),
             pending=int(row[4]),
             refused=bool(row[3]),
             keys=not row[5] or bool(row[6]),
@@ -681,18 +692,18 @@ def with_reach(
     now: datetime,
 ) -> list[Candidate]:
     """The candidates for a new session of `owner` (of `task`, None before the task is stored): when the session may
-    run on a subscription, a device that opens none of the subscriptions it may run on counts with `reaches` False
-    (`agent_hub.scheduler.reach`, point 2a of `agent_hub.scheduler.core`, task 01a29cae) - only while a candidate the
-    scheduler can choose (`usable`) opens one; else the candidates stay as they are, so the session never waits for a
-    device that may never come (it may wait for room on the devices that open one, which `usable` does not judge).
-    Unchanged without an owner and for a single candidate (there is nothing to choose).
+    run on a subscription, of either agent program, a device that opens none of the subscriptions it may run on counts
+    with `reaches` False (`agent_hub.scheduler.reach`, point 2a of `agent_hub.scheduler.core`, task 01a29cae) - only
+    while a candidate the scheduler can choose (`usable`) opens one; else the candidates stay as they are, so the
+    session never waits for a device that may never come (it may wait for room on the devices that open one, which
+    `usable` does not judge). Unchanged without an owner and for a single candidate (there is nothing to choose).
 
-    A session of an admin's private organization is judged by device as its decision is (`_reached`,
-    `reach.admin_subscriptions`, ADR-1907): a device of the private organization only, on which the decision would find
-    none of the admin organizations' subscriptions, is not taken while a usable candidate that serves them opens one.
-    When no usable candidate opens one, the candidates stay as they are, as for every session: the session is placed as
-    before and its decision there may find no access (`combination_unavailable` or `model_access_unavailable`) - the
-    placement waits for no device that may never come, and the start failure names the reason."""
+    A session of an admin's private organization is judged by device as its decision is (`_reached`, ADR-1907): a
+    device of the private organization only, on which the decision would find none of the admin organizations'
+    subscriptions, is not taken while a usable candidate that serves them opens one. When no usable candidate opens
+    one, the candidates stay as they are, as for every session: the session is placed as before and its decision there
+    may find no access (`combination_unavailable` or `model_access_unavailable`) - the placement waits for no device
+    that may never come, and the start failure names the reason."""
     subscriptions = _reached(connection, found, wg_id, owner, task)
     return found if subscriptions is None else _marked(connection, found, subscriptions, now)
 
@@ -703,36 +714,31 @@ def _reached(
     wg_id: UUID | str,
     owner: UUID | str | None,
     task: UUID | str | None,
+    *,
+    session: UUID | str | None = None,
 ) -> reach.Subscriptions | None:
     """What a new session of `owner` may run on (`reach.subscriptions`), None when the reach is not judged: without an
-    owner, for a single candidate, or for a session whose access needs no subscription (`reach.Walk.first`).
+    owner, for a single candidate, or for a session whose access needs no subscription (`reach.Walk.reaches`).
+    `session`: the stored session that is placed, whose own combination holds before its task's (`reach.walked`).
 
     While the switch `admin_private_accesses` of the hub's configuration is on (`settings.access`, as the decision
     reads it, `agent_hub.models.access.facts_of`), the workgroup's organization is read with whether it is private, in
     the same one statement (`PRIVATE_ORG_OF`), and a session of a private organization is judged by device as its
-    decision is (`reach.admin_subscriptions`, ADR-1907): then a session pinned to the second program's subscription
-    (`reach.Walk.further`) is judged as well. While the rule serves no organization on any usable candidate, or the
-    organization is not private, a session of the first program is judged by its organization's reach
-    (`reach.subscriptions`) and a session pinned to the second program's subscription is not judged (None); while the
-    switch is off the statements are the ones before (`ORG_OF`)."""
+    decision is, with the organizations its owner is an admin of (ADR-1907); while the switch is off the organization
+    alone is read (`ORG_OF`)."""
     if owner is None or len(found) < 2:
         return None
-    walk = reach.walked(connection, task, owner)
-    first = walk.first()
-    if first is None and walk.further() is None:
+    walk = reach.walked(connection, task, owner, session)
+    if not walk.reaches():
         return None
     known = settings.access()
+    private = False
     if known is not None and known.features.enabled(ADMIN_PRIVATE_ACCESSES):
         [(org, private)] = connection.execute(PRIVATE_ORG_OF, (wg_id,)).fetchall()
-        devices = [item.device_id for item in found if usable(item)]
-        judged = reach.admin_subscriptions(connection, org, owner, devices, walk) if private else None
-        if judged is not None or first is None:
-            return judged
-    elif first is None:
-        return None
     else:
         [(org,)] = connection.execute(ORG_OF, (wg_id,)).fetchall()
-    return reach.subscriptions(connection, org, owner, auto=first == reach.AUTO)
+    devices = [item.device_id for item in found if usable(item)]
+    return reach.subscriptions(connection, org, owner, walk, devices, private=bool(private))
 
 
 ORG_OF = "SELECT org_id FROM hub.wg WHERE id = %s"
@@ -763,6 +769,7 @@ def choose_reaching(
     now: datetime,
     preferred: str | None = None,
     avoid: str | None = None,
+    session: UUID | str | None = None,
 ) -> Decision:
     """The placement of a new session (`agent_hub.scheduler.core.choose`) with point 2a judged as `with_reach` judges
     it, but only where it can change the choice: the device chosen without it is asked alone whether it opens a
@@ -771,11 +778,12 @@ def choose_reaching(
     (review 1 of #1992 at 7b2fefb2: the judgment of every candidate in every placement made `POST /v1/tasks` about 10 ms
     slower at the volume of `tests/platform/hub/scheduler/test_placement_routes_timing.py`). The chosen device opens a
     subscription whenever a usable candidate does, as over `with_reach`'s candidates; only the turn among equal devices
-    (`occupancy.turn`, ranked over the eligible devices) may fall on another of them."""
+    (`occupancy.turn`, ranked over the eligible devices) may fall on another of them. `session`: the stored session
+    that is placed, judged by its own combination when it has one (`_reached`)."""
     decision = choose(found, now=now, preferred=preferred, avoid=avoid)
     if not isinstance(decision, Placement):
         return decision
-    subscriptions = _reached(connection, found, wg_id, owner, task)
+    subscriptions = _reached(connection, found, wg_id, owner, task, session=session)
     if subscriptions is None or not reach.lacking(connection, [decision.device_id], subscriptions, now):
         return decision
     return choose(_marked(connection, found, subscriptions, now), now=now, preferred=preferred, avoid=avoid)
@@ -816,6 +824,8 @@ def monitor_holder(
     return any(usable(item) and item.device_id not in missing for item in rest)
 
 
+_PROGRAM_OF = {feature: program for program, feature in RUNTIME_FEATURES.items()}
+"""The agent program of each runtime feature (`with_runtime`)."""
 PROGRAM = "SELECT agent_program FROM hub.task_combination WHERE task_id = %s"
 
 
@@ -832,7 +842,9 @@ def runtime_of(connection: Connection, task_id: UUID | str | None) -> str | None
 
 
 def with_runtime(connection: Connection, found: list[Candidate], runtime: str | None) -> list[Candidate]:
-    """The candidates that announced `runtime` (all of them for None): the devices that run the task's program."""
+    """The candidates that announced `runtime` (all of them for None): the devices that run the task's program, or the
+    child's own. Each then stands for a session of that program, which decides the VMs it may join
+    (`Candidate.program`, ADR-3028); a feature that is no program's runtime leaves the program as it is."""
     if runtime is None or not found:
         return found
     announced = {
@@ -842,7 +854,25 @@ def with_runtime(connection: Connection, found: list[Candidate], runtime: str | 
             ([item.device_id for item in found], runtime),
         )
     }
-    return [item for item in found if item.device_id in announced]
+    program = _PROGRAM_OF.get(runtime)
+    kept = [item for item in found if item.device_id in announced]
+    return kept if program is None else [replace(item, program=program) for item in kept]
+
+
+def with_type(
+    connection: Connection, found: list[Candidate], runtime: str | None, task: UUID | str | None
+) -> tuple[list[Candidate], str | None]:
+    """The candidates for a main session of `task` whose program needs `runtime` (`with_runtime`), and the feature that
+    left none of `found` (None while one is left, or `found` had none). A session of the second program of a type that
+    needs `PROGRAM_SESSIONS` (`agent_hub.agents.session_types`) goes only to a device that announced it as well; no
+    other task is read for it."""
+    kept = with_runtime(connection, found, runtime)
+    if not kept:
+        return kept, runtime if found else None
+    if runtime != AGENT_CODEX or task is None or not session_types.types(connection, [task]):
+        return kept, None
+    typed = with_runtime(connection, kept, PROGRAM_SESSIONS)
+    return typed, None if typed else PROGRAM_SESSIONS
 
 
 def no_runtime(runtime: str) -> NoPlacement:
@@ -864,12 +894,16 @@ def for_model(connection: Connection, found: Inputs, model: bool) -> Inputs:
     return replace(found, candidates=with_model(connection, found.candidates, model))
 
 
+TASK_MODEL_SQL = "SELECT model_id IS NOT NULL AND NOT model_by_role FROM hub.task WHERE id = %s"
+"""The statement of `task_model`: a probe of the task's primary key."""
+
+
 def task_model(connection: Connection, task_id: UUID | str) -> bool:
     """The task's model is chosen (`hub.task.model_id`, ADR-641 section 1) by a person; False for an unknown task and
     for a role model the hub stored (`model_by_role`, ADR-1012 section 4): a preference, which any device may serve."""
-    row = connection.execute(
-        "SELECT model_id IS NOT NULL AND NOT model_by_role FROM hub.task WHERE id = %s", (task_id,)
-    ).fetchone()
+    row = kept_reads.once_registered(  # the registration of a `subagent.request` holds the task's row
+        connection, (TASK_MODEL_SQL, str(task_id)), lambda: connection.execute(TASK_MODEL_SQL, (task_id,)).fetchone()
+    )
     return row is not None and bool(row[0])
 
 
@@ -912,9 +946,9 @@ def inputs(
     )
     found = held(connection, found, task, now, online_seconds)
     needed = runtime if runtime is not None else runtime_of(connection, task)
-    kept = with_runtime(connection, found, needed)
-    if found and not kept:
-        return Inputs([], None, needed)
+    kept, missing = with_type(connection, found, needed, task)
+    if missing is not None:
+        return Inputs([], None, missing)
     if task is not None:
         pin = preference(connection, task, pin, owner, now)
     kept, preferred = pinned(kept, mac_preference(connection, wg_id, pin, now, switches))
@@ -1007,8 +1041,9 @@ def elsewhere(
     if session:
         # task 01a29cae: a session only where it can open a subscription it may run on, while a device can
         rest = with_reach(connection, rest, wg_id, owner, task=task_id, now=now)
-    # a task whose program not every runner runs and that has no candidate left: no other device runs the program
-    runtime = runtime_of(connection, task_id) if session and not rest else None
+    # a task whose program not every runner runs and that has no candidate left: no other device runs the program, or
+    # the session's type on it (`with_type`)
+    runtime = (found.runtime or runtime_of(connection, task_id)) if session and not rest else None
     return Inputs(rest, preferred if any(item.device_id == preferred for item in rest) else None, runtime)
 
 

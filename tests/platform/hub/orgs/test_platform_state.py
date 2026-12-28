@@ -24,6 +24,7 @@ from agent_hub.log.platform import PlatformState, verify_platform_log
 from agent_hub.orgs import logs
 from tests.platform.hub.conftest import FixedClock, root_private_key, start_hub
 from tests.platform.hub.orgs.support import PlatformLog, World, insert_platform_entries
+from tests.platform.hub.seeding import storing
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
 
@@ -118,7 +119,7 @@ def test_a_stored_head_that_does_not_match_its_entry_is_never_used(world: World)
     assert state_of(pool, root_key) is not None
     invites(log, 1)
     entry = log.entries[-1]
-    with pool.connection() as connection, connection.transaction():
+    with storing(pool) as connection:
         connection.execute(
             "INSERT INTO hub.platform_entry (seq, entry_text, entry_hash, type, subject_id, received_at)"
             " VALUES (%s, %s, %s, %s, NULL, %s)",
@@ -172,7 +173,7 @@ DAMAGED = {
 
 def damaged_row(pool: Pool, seq: int, text: str, now: datetime) -> None:
     """A row of `platform_entry` whose text is damaged, written by the hub's writer role."""
-    with pool.connection() as connection, connection.transaction():
+    with storing(pool) as connection:
         connection.execute(
             "INSERT INTO hub.platform_entry (seq, entry_text, entry_hash, type, subject_id, received_at)"
             " VALUES (%s, %s, %s, 'device_invite', NULL, %s)",

@@ -59,6 +59,7 @@ request is the hub's record of its head (`review_records.read`, `label_ci.read_f
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 from collections.abc import Mapping
 from contextvars import ContextVar
@@ -145,7 +146,8 @@ async def issue_checked(request: PrecheckRequest) -> PrecheckResult:
 
 
 async def labelled(request: PrecheckRequest, result: PrecheckResult) -> PrecheckResult:
-    """The facts of the label `ci` of the types that set labels (`label_ci`, ADR-983), read at GitHub with the resolved
+    """The facts of the label `ci` of the types that set labels (`label_ci`, ADR-983) and whether the labels name a
+    person to wait for (`Facts.person`, #3317), read at GitHub with the resolved
     identity - nothing is read when the labels leave out `ci`, or for a new issue - into the pre-check data: the
     registration carries them to the hub, which decides (`agent_hub.operations.labels`). Nothing is refused here; a
     fact that does not read stays unknown, and the hub refuses on it."""
@@ -170,6 +172,7 @@ async def labelled(request: PrecheckRequest, result: PrecheckResult) -> Precheck
                         facts = await label_ci.read_facts(client, repo, number, kind, pull=pull, reviews=reviews)
         except (ops.NotConnected, GitHubError):
             facts = label_ci.Facts(requested=True)
+    facts = dataclasses.replace(facts, person=label_names.names_person(params.get("labels")))
     data = {**result.data, label_ci.DATA: facts.registration(), label_ci.DETAIL: facts.detail()}
     return PrecheckResult(dedupe=result.dedupe, data=data)
 
@@ -249,9 +252,10 @@ async def read_facts(
                 if not (files and rule.sections):
                     return pull_text.Facts(rule, False, False)
                 reading = FILES_UNREADABLE
-                return pull_text.Facts(
-                    rule, await pull_text.compared(client, repo, base, _head(request, data or {})), False
-                )
+                routed = (data or {}).get("fork")
+                fork = routed.get("repo") if isinstance(routed, dict) else None
+                docs = await pull_text.compared(client, repo, base, _head(request, data or {}), fork=fork)
+                return pull_text.Facts(rule, docs, False)
             pull = await _pull_of(client, request, ("changed_files",) if files else ())
             rule = await pull_text.rule_at(client, repo, _base_of(pull))
             if pull is None:

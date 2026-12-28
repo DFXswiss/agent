@@ -30,6 +30,7 @@ from agent_hub.crypto.keys import Identity
 from agent_hub.log.entries import entry_hash, sign_log_entry, sign_platform_entry
 from agent_hub.orgs.append import Appender, AppendResult, append_batch
 from tests.platform.hub.conftest import CURRENT_RUNNER_VERSION, HubHarness, SignedClient, root_private_key
+from tests.platform.hub.seeding import storing
 
 Json = dict[str, Any]
 Pool = ConnectionPool[psycopg.Connection[Any]]
@@ -78,7 +79,7 @@ record as that user with them (`tests/platform/hub/models/test_access.py` `_furt
 def insert_identity(pool: Pool, user_id: str, identity: Identity, now: datetime) -> None:
     """The registered identity of a user (02-data-model.md section 2.1)."""
     REGISTERED[user_id] = identity
-    with pool.connection() as connection, connection.transaction():
+    with storing(pool) as connection:
         connection.execute(
             "INSERT INTO hub.principal (id, kind, created_at) VALUES (%s, 'user', %s) ON CONFLICT DO NOTHING",
             (user_id, now),
@@ -99,7 +100,7 @@ def insert_device(
     pool: Pool, device_id: str, identity: Identity, now: datetime, kind: str = "org", *, outdated: bool = False
 ) -> None:
     """A device principal with its own keys (`outdated`: its runner has not announced `log.org_assign`)."""
-    with pool.connection() as connection, connection.transaction():
+    with storing(pool) as connection:
         connection.execute(
             "INSERT INTO hub.principal (id, kind, created_at) VALUES (%s, 'device', %s)", (device_id, now)
         )
@@ -127,7 +128,7 @@ def insert_device(
 
 def insert_platform_entries(pool: Pool, entries: Sequence[Json], now: datetime, first: int = 0) -> None:
     """Platform-log entries as HUB-04 stores them (`platform_entry`)."""
-    with pool.connection() as connection, connection.transaction():
+    with storing(pool) as connection:
         for offset, entry in enumerate(entries):
             body = entry["body"]
             connection.execute(
@@ -150,7 +151,7 @@ def insert_invite(
     revoked: bool = False,
 ) -> None:
     """An invitation row (platform invitations come from HUB-04, org invitations from HUB-11)."""
-    with pool.connection() as connection, connection.transaction():
+    with storing(pool) as connection:
         connection.execute(
             "INSERT INTO hub.invite (id, scope, kind, org_id, created_at, expires_at, registered_user, registered_at,"
             " used_at, revoked_at, package_ct) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
@@ -202,8 +203,6 @@ class PlatformLog:
         capacity = {
             "vm_memory_budget_mib": 1,
             "vm_memory_used_mib": 0,
-            "vm_slots_total": 1,
-            "vm_slots_free": 1,
             "pool_ready": 0,
         }
         body = {
@@ -427,7 +426,7 @@ class OrgDraft:
         self, by: Actor, wraps: Sequence[Json] = (), events: Sequence[Json] = (), *, now: datetime | None = None
     ) -> AppendResult:
         """Submit the pending entries through the append service (any entry type)."""
-        with self.world.hub.pool.connection() as connection, connection.transaction():
+        with storing(self.world.hub.pool) as connection:
             result = self.append_on(connection, by, wraps, events, now=now)
         self.submitted = len(self.entries)
         return result

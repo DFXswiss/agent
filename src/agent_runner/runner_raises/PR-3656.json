@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "An older runner may write the tokens of a waiting renewal into another login that took the place of the renewed one, or delete their only copy without proof that their record is gone, and may renew a login because the one before it was refused; this one checks the record first."}

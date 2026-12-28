@@ -5,6 +5,8 @@ export const LIST_IDS = [
   'session.chat',
   'chat.files',
   'task.operations',
+  // what one operation of a task answered with: its issues, pull requests or comments
+  'operation.result',
   'task.sessions',
   'task.audit',
   'whiteboard.entries',
@@ -17,6 +19,9 @@ export const LIST_IDS = [
   'attention.list',
   // the full list of the people with open main agents, the view "By person" of the start page (ADR-796 C4)
   'home.people',
+  // every open main agent of one person, below it, and the other organizations with tasks of a situation
+  'home.people.agents',
+  'home.situation.organizations',
   // every open deploy request that waits for the user, below Home (ADR-849 section 7)
   'home.deploys',
   'members',
@@ -31,8 +36,12 @@ export const LIST_IDS = [
   // every core repository and the pull requests of one repository (ADR-1035 section 7, ADR-1137 section 7)
   'repos.all',
   'repos.pulls',
+  // every measuring run of an organization, ten a page of the hub (ADR-2852)
+  'repos.measuring',
   // the test runs, endpoints and ignored entries behind the figures of the page of a GitHub owner, 100 a page of the hub
   'github-owner.entries',
+  // every maintained repository of a GitHub owner with how much it ignores (ADR-3234)
+  'github-owner.ignored-repos',
   // every repository of the open pull request overview of an organization (ADR-1516, at most 50; calm pages C4)
   'open-pulls.all',
   // the open pull requests of one repository of that overview, loaded in pages of 50 (ADR-1516 section 5)
@@ -49,6 +58,7 @@ export const LIST_IDS = [
   // section 6.3)
   'monitoring.runners',
   'task.charges',
+  'task.charges.people',
   // the full list of the children of a task by rank (work management, WM-08; ADR-796 C4)
   'task.children',
   // the full lists of the watchers and of the work logs of a task (work management, WM-17; ADR-796 C4)
@@ -82,8 +92,11 @@ export const LIST_IDS = [
   'task.rule-runs',
   // the breakdown of the consumption of a task per session and work VM (ADR-477)
   'task.consumption',
+  'task.consumption.sessions',
   'task.queue',
+  'browser.record',
   'community.messages',
+  'community.mutes',
   'pulls',
   // every responsible person of the open pull requests older than 24 hours of a workgroup (PR-STALE-BY-PERSON)
   'pulls.people',
@@ -92,7 +105,8 @@ export const LIST_IDS = [
   'task.pulls',
   // the full list of the pull requests of the task at a glance (TASK-GLANCE, at most 100, calm pages C4)
   'task.glance.pulls',
-  // every link of one pull request opened by its GitHub-shaped address (PR-DEEP-LINK), the sub-page of its overview
+  // every link of one pull request opened by its GitHub-shaped address (PR-DEEP-LINK), the sub-page of its overview;
+  // with `?list=release` every workgroup of its release action (ADR-1821)
   'pulls.deeplink',
   // every start of checks of one pull request in one workgroup, newest first, 20 a page from the hub (the sub-page of
   // the section "Heavy checks" of its page; docs/platform/pull-request-records.md, "The comments end")
@@ -100,12 +114,26 @@ export const LIST_IDS = [
   // every note of tasks about one pull request in one organization, newest first, 20 a page from the hub (the list page of
   // the notes card of its page; ADR-2925)
   'pulls.notes',
+  // every transition of the newest merge of one pull request by the hub in one workgroup, newest first, 50 a page from
+  // the hub (ADR-1660; the sub-page of the card "Merge by the hub")
+  'merge.history',
+  // everything a release brings (the checks, pull requests, migrations and switches), every step of its rollout, and
+  // the page it is approved on with the lines of its text (as steps the open checks, the checks GitHub requires and the
+  // approvals given), in one workgroup (ADR-1821; the sub-pages of the release section of the pull request)
+  'release.brings',
+  'release.steps',
+  'release.sign',
   // every approval key of the person on the sub-page of a production deploy request (ADR-849 section 7, C3 and C4)
   'deploy.keys',
   // the history of a task (ADR-455 section 1)
   'task.history',
+  'task.people',
   // the links of a task (ADR-455 section 4, at most 1000)
   'task.links',
+  // the custom fields of a task (ADR-455 section 2, at most 50 of its topic and the values of earlier ones)
+  'task.custom-fields',
+  // the labels of a task (ADR-455 section 3, at most 20)
+  'task.labels',
   // the runs of the own CI of the platform for a task, one per pull request head (ADR-691)
   'task.ci',
   // the support area (ADR-096): the releases of a support person, the tasks of a released workgroup
@@ -127,19 +155,25 @@ export const LIST_IDS = [
   'subscriptions.limits',
   // the record of the production log queries of a workgroup (ADR-775 section 3)
   'wg-settings.logs',
+  // the merge grants of a workgroup and the merge managers of its organization (ADR-1660), 50 a page from the hub: the
+  // sub-pages of the merge section of the settings of a workgroup
+  'merge.grants',
+  'merge.managers',
+  // the deploy targets of a workgroup, 50 a page from the hub, and the people to ask of one of them (ADR-849 section 4)
+  'deploy.targets',
+  'deploy.people',
   // who started whom (ADR-715): the start tree of the sessions of an organization
   'starts.tree',
-  // the subscriptions of other owners the sessions of the user may use, one list per group of "My subscriptions":
-  // every one, never cut (ADR-788 section 2 l)
-  'subscriptions.shared',
-  // the full list of the subscriptions waiting for a login or a check of their owner, `/subscriptions/all?waiting=1`
-  // (ADR-796 C3: the landing page shows three of them and ten more behind a closed line)
-  'subscriptions.waiting',
-  // on the same full list the waiting subscriptions of an organization the user is an active admin of (ADR-1892), one
-  // list per organization (at most 200)
+  // the list of the subscriptions, `/subscriptions/all`: the own ones and those of other owners the sessions of the
+  // user may use, every one, never cut (ADR-788 section 2 l); with `?waiting=1` those waiting for a login or a check
+  'subscriptions.all',
+  // `/subscriptions/orgs`: the subscriptions of the organizations the user is an active admin of that wait for a login or
+  // a check or whose address could not be stored (ADR-1892), one list over the organizations
   'subscriptions.org-waiting',
   // the items of one collection of the agent vault (ADR-904 S1e; no fixed count)
   'settings.vault',
+  // every workgroup one item of the agent vault may be used in
+  'settings.vault.workgroups',
   // the organizations whose KAS login the user manages (ADR-418 as amended on 2026-12-23; one per organization the
   // user is an active admin of, `/v1/me` names at most 1000)
   'settings.kas',
@@ -167,6 +201,8 @@ export const LIST_IDS = [
   'milestone.prs',
   'milestone.tasks',
   'milestone.items',
+  // every rule of when the hub merges, per repository and base (ADR-1153, amendment of 2026-12-26; at most 100)
+  'merge-rules',
 ] as const;
 
 export type ListId = (typeof LIST_IDS)[number];

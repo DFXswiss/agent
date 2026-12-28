@@ -8,6 +8,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from agent_platform import modelaccess
 from agent_runner.crypto.ids import uuid7
 
@@ -19,46 +21,13 @@ from .seeding import default_wg, new_task, private_org, reader
 AT = "2026-11-24T13:05:00.000Z"
 LATER = "2026-11-24T14:05:00.000Z"
 WINDOW = {"window": "five_hour", "used_percent": 100, "resets_at": LATER, "severity": "critical", "fetched_at": AT}
-SUBSCRIPTION = {
-    "label": "team-a",
-    "state": "exhausted",
-    "readable": True,
-    "used_percent": 100,
-    "resets_at": LATER,
-    "limited_at": AT,
-    "until": LATER,
-    "fetched_at": AT,
-}
 ANSWER: dict[str, Any] = {
     "own": {
         "windows": [WINDOW, {**WINDOW, "window": "monthly"}, "x"],
         "unreadable": None,
         "limited": {"at": AT, "until": LATER, "readable": True},
     },
-    "operator": {
-        "granted": True,
-        "subscriptions": [
-            SUBSCRIPTION,
-            {
-                "label": "team-b",
-                "state": "usable",
-                "readable": False,
-                "used_percent": None,
-                "resets_at": None,
-                "limited_at": None,
-                "until": None,
-                "fetched_at": None,
-            },
-            {**SUBSCRIPTION, "label": ""},
-            {**SUBSCRIPTION, "state": 3},
-            {**SUBSCRIPTION, "readable": "yes"},
-            {**SUBSCRIPTION, "used_percent": "full"},
-            {**SUBSCRIPTION, "used_percent": -1},
-            {**SUBSCRIPTION, "until": "soon"},
-            {**SUBSCRIPTION, "fetched_at": 5},
-            "x",
-        ],
-    },
+    "operator": {"granted": True},
     "platform": {"available": True},
     # a hub of an older release still sends a count; the tool shows none (ADR-091 section 3b)
     "summary": {"usable": 1, "exhausted": 1, "next_release": LATER},
@@ -67,14 +36,14 @@ ANSWER: dict[str, Any] = {
 
 def test_org_quotas(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
     org = private_org(hub, account)
-    # nothing readable, no operator subscriptions, no DFX access
+    # nothing readable, no shared subscriptions released, no DFX access
     code, empty = tool.run("quotas", "--org", org)
     assert code == 0, empty
     assert empty == {
         "ok": True,
         "org_id": org,
         "own": {"quotas": [], "unreadable_since": None, "limited": None},
-        "operator": {"granted": False, "subscriptions": []},
+        "operator": {"granted": False},
         "platform": {"available": False},
     }
     model_access(hub).quotas[org] = ANSWER
@@ -84,20 +53,7 @@ def test_org_quotas(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> 
         ("five_hour", 100, LATER)
     ]
     assert shown["own"]["limited"] == {"at": AT, "until": LATER, "readable": True}
-    assert shown["operator"]["granted"] is True
-    assert shown["operator"]["subscriptions"] == [
-        SUBSCRIPTION,
-        {
-            "label": "team-b",
-            "state": "usable",
-            "readable": False,
-            "used_percent": None,
-            "resets_at": None,
-            "limited_at": None,
-            "until": None,
-            "fetched_at": None,
-        },
-    ]
+    assert shown["operator"] == {"granted": True}
     assert shown["platform"] == {"available": True}
     assert "summary" not in shown
     # not readable (a long-lived token): said honestly, with the last observed limit; a limit without readable time
@@ -108,7 +64,6 @@ def test_org_quotas(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> 
         "unreadable": {"since": AT},
         "limited": {"at": AT, "until": None, "readable": False},
     }
-    unreadable["operator"]["subscriptions"] = None
     model_access(hub).quotas[org] = unreadable
     shown = tool.run("quotas", "--org", org)[1]
     assert shown["own"] == {
@@ -116,7 +71,6 @@ def test_org_quotas(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> 
         "unreadable_since": AT,
         "limited": {"at": AT, "until": None, "readable": False},
     }
-    assert shown["operator"]["subscriptions"] == []
     for limited in (
         "x",
         {"at": AT, "until": None},
@@ -132,9 +86,25 @@ def test_org_quotas(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> 
     assert tool.run("quotas", "--org", "x")[1]["error"] == "invalid_argument"
     other, _bob, team, _wg = reader(tool, hub, tmp_path)
     assert other.run("quotas", "--org", org)[1]["hub_error"] == "not_found"
-    assert other.run("quotas", "--org", team)[1]["operator"] == {"granted": False, "subscriptions": []}
+    assert other.run("quotas", "--org", team)[1]["operator"] == {"granted": False}
     # without --org the user's own quotas as before
     assert tool.run("quotas")[1] == {"ok": True, "available": False, "quotas": [], "unreadable_since": None}
+
+
+@pytest.mark.parametrize("granted", [True, False])
+def test_the_token_files_of_an_older_hub_are_not_shown(
+    tool: Tool, hub: HubFake, account: User, *, granted: bool
+) -> None:
+    """A hub before 2026-12-27 lists the token files of the platform devices beside `granted`: the tool shows the
+    release alone, whatever the list holds."""
+    org = private_org(hub, account)
+    file = {"label": "team-a", "state": "usable", "readable": True, "used_percent": 40, "resets_at": LATER}
+    for listed in ([file], [], None, "x"):
+        model_access(hub).quotas[org] = {**ANSWER, "operator": {"granted": granted, "subscriptions": listed}}
+        code, shown = tool.run("quotas", "--org", org)
+        assert code == 0, shown
+        assert shown["operator"] == {"granted": granted}, listed
+        assert "team-a" not in json.dumps(shown)
 
 
 def test_org_quotas_answers_the_web_calls_malformed(tool: Tool, hub: HubFake, account: User) -> None:
@@ -145,7 +115,7 @@ def test_org_quotas_answers_the_web_calls_malformed(tool: Tool, hub: HubFake, ac
         {**good, "own": None},
         {**good, "operator": "x"},
         {**good, "platform": None},
-        {**good, "operator": {"granted": 1, "subscriptions": []}},
+        {**good, "operator": {"granted": 1}},
         {**good, "platform": {"available": None}},
     ]
     for broken in broken_answers:

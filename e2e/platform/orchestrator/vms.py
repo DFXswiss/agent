@@ -13,6 +13,9 @@ from dataclasses import dataclass
 
 from orchestrator.node import Node
 
+VM_HOST_MIB = 208
+"""The host share of a running VM beside its memory, the number of `agent_runner.vm.capacity.VM_HOST_MIB` (a test)."""
+
 MIB = 1024 * 1024
 DEFAULT_RESERVE_MIB = 32768
 NOT_FOUND = 127

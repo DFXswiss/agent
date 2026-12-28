@@ -34,9 +34,10 @@ without prerequisites is a complete repository: `git clone x.bundle` makes a wor
 `entries(pack, fmt, limit=)` reads the objects of a pack one by one: every object is unpacked within `limit` bytes over
 all of them, a delta (against an earlier object of the same pack, by offset or by ID) is applied, and each object is
 given under the ID its content has, so a content GitHub sent under another name is never taken for the wanted one. The
-objects a later delta may need are kept up to `BASES_BYTES`; an older one is unpacked again. A pack in a file is read
-where it lies (`mapped`), never whole. `blobs` is the same for a
-small pack of blobs (`objects.fetch`, which names single blobs as its wants).
+number of objects (`OBJECTS_MAX`) and the width of every number (`NUMBER_BITS`) are bounded as well. The objects a later
+delta may need are kept up to `BASES_BYTES`; an older one is unpacked again. A pack in a file is read where it lies
+(`mapped`), never whole. `blobs` is the same for a small pack of blobs (`objects.fetch`, which names single blobs as its
+wants).
 """
 
 from __future__ import annotations
@@ -291,6 +292,25 @@ BASES_BYTES = 64 * 1024 * 1024
 """How much of a pack's objects is kept unpacked for the deltas that follow (`entries`)."""
 AGAIN = 4
 """How many times the limit of a pack's objects may be unpacked again for deltas whose base was no longer kept."""
+OBJECTS_MAX = 2_000_000
+"""The most objects of a pack that are read (`entries`): empty ones cost no byte of its limit, but memory each."""
+NUMBER_BITS = 63
+"""The widest number in a pack, as `git` reads it: a size or a distance beyond it is none, and each further byte would
+make the number longer."""
+
+
+def _widened(value: int) -> int:
+    """`value`, a number that is being read, within `NUMBER_BITS`."""
+    if value >> NUMBER_BITS:
+        raise WireInvalid("a number of the pack is too large")
+    return value
+
+
+def _shifted(shift: int) -> int:
+    """The place of the next seven bits; beyond `NUMBER_BITS` also a number of zeros is refused."""
+    if shift > NUMBER_BITS:
+        raise WireInvalid("a number of the pack is too long")
+    return shift + 7
 
 
 class _Pack:
@@ -315,8 +335,8 @@ class _Pack:
         kind, size, shift = (found >> 4) & 7, found & 15, 4
         while found & 0x80:
             found = self.byte()
-            size |= (found & 0x7F) << shift
-            shift += 7
+            size = _widened(size | (found & 0x7F) << shift)
+            shift = _shifted(shift)
         return kind, size
 
     def offset(self) -> int:
@@ -325,7 +345,7 @@ class _Pack:
         value = found & 0x7F
         while found & 0x80:
             found = self.byte()
-            value = ((value + 1) << 7) | (found & 0x7F)
+            value = _widened(((value + 1) << 7) | (found & 0x7F))
         return value
 
     def oid(self, length: int) -> str:
@@ -366,8 +386,8 @@ def _delta(base: bytes, delta: bytes, pack: _Pack) -> bytes:
         while True:
             found = delta[at]
             at += 1
-            value |= (found & 0x7F) << shift
-            shift += 7
+            value = _widened(value | (found & 0x7F) << shift)
+            shift = _shifted(shift)
             if not found & 0x80:
                 return value
 
@@ -461,7 +481,10 @@ def entries(pack: memoryview, fmt: str = gitobj.SHA1, *, limit: int) -> Iterator
     end = len(pack) - trailer
     reader = _Pack(pack, limit, end)
     found = _Bases(_Pack(pack, AGAIN * limit, end), trailer)
-    for _ in range(int.from_bytes(bytes(pack[8:12]), "big")):
+    count = int.from_bytes(bytes(pack[8:12]), "big")
+    if count > OBJECTS_MAX:
+        raise WireInvalid("the pack has too many objects")
+    for _ in range(count):
         start = reader.at
         kind, size = reader.head()
         base = found.base(reader, start, kind)

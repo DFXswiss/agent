@@ -55,6 +55,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub import github_echo
+from agent_hub.automerge import standing
 from agent_hub.db.pool import transaction
 from agent_hub.features import GITHUB_WRITE_ECHO, PULL_PAGE_LINK
 from agent_hub.pulls import handoff, page_link
@@ -130,6 +131,7 @@ def _hand_on(
     """Feed and hand-off of one stored delivery (module docstring), in the caller's savepoint; with the delivery's
     arrival for the echo of the hub's own writes while its switch is on (ADR-2032 S1b), whether it reached the feed or
     not. `count_contained`: the switch `task_todos` (`handoff.write_pull`)."""
+    standing.said(stored.event, stored.body)  # before the feed's own events, which these are not (ADR-2939)
     if stored.event not in deliveries.EVENTS:
         return False, [], None
     payload = _payload(stored.body)

@@ -12,6 +12,15 @@
       "last_seen_at": "2026-12-04T12:00:00.000Z",
       "agent_version": "0.1.0",
       "runner_commit": "0123456789abcdef0123456789abcdef01234567",
+      "feature_difference": {
+        "extra": [
+          "ci.checks",
+          "github.operator"
+        ],
+        "missing": [
+          "agent.codex-app-server"
+        ]
+      },
       "pause": {
         "at": "2026-12-04T11:00:00.000Z",
         "by": null,
@@ -21,8 +30,6 @@
       "capacity": {
         "vm_memory_budget_mib": 499712,
         "vm_memory_used_mib": 234496,
-        "vm_slots_total": 59,
-        "vm_slots_free": 0,
         "pool_ready": 0,
         "cpus": 36,
         "memory_free_mib": 265216
@@ -50,7 +57,6 @@
           "disk": null
         }
       },
-      "session_limit": null,
       "latest": {
         "ts": "2026-12-04T12:00:00.000Z",
         "cpu_ratio": 9.0,
@@ -63,7 +69,6 @@
         "uptime_seconds": 60,
         "reachable": true,
         "state": "running",
-        "free_vm_slots": null,
         "free_mem_bytes": null,
         "net_rx_rate": 1000.0,
         "net_tx_rate": 2000.0,
@@ -128,7 +133,6 @@
         "uptime_seconds": 60,
         "reachable": true,
         "state": "running",
-        "free_vm_slots": null,
         "free_mem_bytes": null,
         "guest_mem_total_bytes": 8589934592,
         "guest_mem_available_bytes": 1073741824,

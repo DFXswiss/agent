@@ -108,7 +108,7 @@ The attacker fully controls the VM's kernel, network stack, Lima guest agent and
 - The hook is Apple's `anchor "com.apple/*"` line in the running main ruleset.
   A component that replaces the main
   ruleset without it opens nothing for long: the watcher stops every slot process within one round (2 s) and the
-  runner tears the VMs down; in that window a slot account's new connections fall through to the client's rules.
+  runner ends the VMs; in that window a slot account's new connections fall through to the client's rules.
 - When the client disables pf (disconnect, uninstall), the slot accounts are unfiltered until the watcher's next
   round enables it again (at most 2 s); without the tunnel their traffic then goes nowhere useful, but the site
   network is reachable in that window.

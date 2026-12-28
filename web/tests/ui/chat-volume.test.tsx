@@ -1,23 +1,24 @@
 // U-WEB-ui-chat-volume (HOT-05): a long chat stays small in the DOM – runs of file changes are one group whose list
-// is rendered only when opened (paged; a patch only of an event stored before 2026-12-12, bounded), the timeline
-// renders a window at the end with "Show earlier items" and "Jump to the latest item", and unknown kinds are skipped without breaking a run.
+// is rendered only when opened (the newest ten and the link to their list page; a patch only of an event stored before 2026-12-12, bounded), the timeline
+// renders a window at the end that moves as the reader scrolls, "Jump to the latest item", and unknown kinds are skipped without breaking a run.
 // The browser proof with 5 000 file events is `e2e/devices/chat-volume.spec.ts`.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { PAGE, WINDOW } from '../../src/ui/task-tabs/chat/Timeline';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
-import { FILES_MAX, FILES_PAGE } from '../../src/ui/chat-items/file-group';
+import { OVERVIEW_LIMIT } from '../../src/ui/calm/Overview';
 import { CLIP_CHARS as PATCH_CHARS } from '../../src/ui/lists/Clipped';
 import { LINE_CHARS } from '../../src/ui/chat-items/session.tool';
 import { ChatTab } from '../../src/ui/task-tabs/chat/ChatTab';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK, verified } from './chat-world';
+import { readOn } from './reach';
 
 async function chat() {
   const t = await taskWorld();
   act(() => putTasks(t.store, [taskRow(t, {}) as TaskRow]));
-  mount(t, [{ path: '/t', element: <ChatTab taskId={TASK} orgId={t.org} /> }], '/t');
+  mount(t, [{ path: '/o/:org/t', element: <ChatTab taskId={TASK} orgId={t.org} /> }], `/o/${t.org}/t`);
   return t;
 }
 
@@ -41,7 +42,7 @@ describe('file groups', () => {
     const t = await chat();
     const long = 'x'.repeat(PATCH_CHARS + 5);
     put(t, [
-      ...Array.from({ length: FILES_PAGE + 2 }, (_, index) => fileEvent(t, index, index === 0 ? long : null)),
+      ...Array.from({ length: 52 }, (_, index) => fileEvent(t, index, index === 45 ? long : null)),
       // a kind this client does not know (a newer guest) neither shows nor splits the run
       verified(t, 'session.files', { count: 9 }, { session: MAIN, ts: '2026-11-21T12:00:59.000Z' }),
     ]);
@@ -49,10 +50,12 @@ describe('file groups', () => {
     const rows = screen.getAllByTestId('chat.item');
     expect(rows.map((row) => row.getAttribute('data-kind'))).toEqual(['file-group']);
     const group = screen.getByTestId('chat.files');
-    expect(group).toHaveAttribute('data-count', String(FILES_PAGE + 3));
-    expect(screen.getByTestId('chat.files.summary')).toHaveTextContent(`${FILES_PAGE + 3} files changed`);
+    expect(group).toHaveAttribute('data-count', '53');
+    expect(screen.getByTestId('chat.files.summary')).toHaveTextContent('53 files changed');
     expect(within(group).getAllByTestId('chat.item.time')).toHaveLength(2);
     expect(screen.queryByTestId('chat.files.list')).toBeNull();
+    // the store does not know the session of the files (the hub names the first 100 of a task): the files name it
+    expect(t.store.getState().tasks.sessions[MAIN]).toBeUndefined();
     const toggle = screen.getByTestId('chat.files.toggle');
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(toggle).not.toHaveAttribute('aria-controls');
@@ -60,15 +63,20 @@ describe('file groups', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(toggle).toHaveTextContent('Hide files');
     expect(document.getElementById(toggle.getAttribute('aria-controls')!)).not.toBeNull();
-    expect(screen.getAllByTestId('chat.file')).toHaveLength(FILES_PAGE);
-    fireEvent.click(screen.getByTestId('chat.files.more'));
-    expect(screen.getAllByTestId('chat.file')).toHaveLength(FILES_PAGE + 3);
-    expect(screen.queryByTestId('chat.files.more')).toBeNull();
+    // the newest ten, the newest first; the rest stands on the list page, whose address names the run
+    expect(screen.getAllByTestId('chat.file')).toHaveLength(OVERVIEW_LIMIT);
+    expect(screen.getAllByTestId('chat.file.path')[0]).toHaveTextContent('src/f59.txt');
+    expect(screen.getAllByTestId('chat.file.path')[1]).toHaveTextContent('src/f51.txt');
+    const all = screen.getByTestId('chat.files.show-all');
+    expect(all).toHaveTextContent(/^Show all$/);
+    expect(all).toHaveTextContent('Show all');
+    expect(all.getAttribute('href')).toMatch(
+      new RegExp(`^/o/${t.org}/t/${TASK}/sessions/${MAIN}/files\\?from=\\d+&to=\\d+$`),
+    );
     // every file shows its path and size; only the stored older event has a patch, behind its button, rendered only
     // while open and at most CLIP_CHARS characters at a time (the frontend shows what the database holds)
     const sizes = screen.getAllByTestId('chat.file.size').map((size) => size.textContent);
-    expect(sizes).toHaveLength(FILES_PAGE + 3);
-    expect(sizes).toContain('1 B');
+    expect(sizes).toHaveLength(OVERVIEW_LIMIT);
     expect(sizes).toContain('59 B');
     expect(screen.queryByTestId('chat.file.patch')).toBeNull();
     expect(document.body.textContent).not.toContain(long);
@@ -85,23 +93,15 @@ describe('file groups', () => {
     expect(screen.queryByTestId('chat.files.list')).toBeNull();
   });
 
-  it('renders at most FILES_MAX files of a very long run', async () => {
+  it('shows ten files without a link', async () => {
     const t = await chat();
     put(
       t,
-      Array.from({ length: FILES_MAX + 60 }, (_, index) => fileEvent(t, index)),
+      Array.from({ length: OVERVIEW_LIMIT }, (_, index) => fileEvent(t, index)),
     );
     fireEvent.click(screen.getByTestId('chat.files.toggle'));
-    for (let step = 0; step < 4; step += 1) fireEvent.click(screen.getByTestId('chat.files.more'));
-    // past the cap the first files drop: "Show previous files" and "Back to the first files" at the start
-    expect(screen.getAllByTestId('chat.file')).toHaveLength(FILES_MAX);
-    expect(screen.getAllByTestId('chat.file.path')[0]).not.toHaveTextContent('src/f0.txt');
-    expect(screen.getByTestId('chat.files.previous')).toHaveTextContent(`Show previous files (${FILES_PAGE} more)`);
-    expect(screen.getByTestId('chat.files.more')).toHaveTextContent('Show more files (10 more)');
-    Element.prototype.scrollIntoView = vi.fn();
-    fireEvent.click(screen.getByTestId('chat.files.first'));
-    expect(screen.getAllByTestId('chat.file')).toHaveLength(FILES_PAGE);
-    expect(screen.getAllByTestId('chat.file.path')[0]).toHaveTextContent('src/f0.txt');
+    expect(screen.getAllByTestId('chat.file')).toHaveLength(OVERVIEW_LIMIT);
+    expect(screen.queryByTestId('chat.files.show-all')).toBeNull();
   });
 
   it('shows the German texts', async () => {
@@ -173,20 +173,20 @@ describe('long chats', () => {
     expect(texts()[0]).toBe(`p${WINDOW + 29}`);
     expect(texts().at(-1)).toBe('p30');
     expect(screen.getByTestId('chat.timeline')).toHaveAttribute('data-total', String(WINDOW + 30));
-    expect(screen.getByTestId('chat.earlier')).toHaveTextContent('Show earlier items (30 more)');
+    expect(screen.getByTestId('chat.timeline.older')).toBeEmptyDOMElement();
     // new items: the oldest rendered row stays
     put(t, prompts(WINDOW + 30, 10));
     expect(texts().at(-1)).toBe('p30');
     expect(texts()[0]).toBe(`p${WINDOW + 39}`);
     expect(screen.getAllByTestId('chat.item')).toHaveLength(WINDOW + 10);
     // earlier items
-    fireEvent.click(screen.getByTestId('chat.earlier'));
+    readOn('chat.timeline');
     expect(texts().at(-1)).toBe('p0');
-    expect(screen.queryByTestId('chat.earlier')).toBeNull();
-    // focus went to a newly shown row; more new items than the budget allows would drop it in follow mode, so the
+    expect(screen.queryByTestId('chat.timeline.older')).toBeNull();
+    // the focus did not move; with it on the oldest row, more new items than the budget allows would drop it in follow mode, so the
     // window is anchored instead and keeps the focused row (ADR-086 section 1)
-    const focused = document.activeElement;
-    expect(screen.getAllByTestId('chat.item')).toContain(focused);
+    expect(document.activeElement).toBe(document.body);
+    act(() => screen.getAllByTestId('chat.item').at(-1)!.focus());
     put(t, prompts(WINDOW + 40, 2 * PAGE));
     expect(screen.getAllByTestId('chat.item')).toHaveLength(WINDOW + 40);
     expect(texts().at(-1)).toBe('p0');
@@ -206,7 +206,7 @@ describe('long chats', () => {
     expect(texts()[0]).toBe(`p${WINDOW + 40 + 2 * PAGE - 1}`);
   });
 
-  it('reads the newest page when it opens and older pages on "Load more"', async () => {
+  it('reads the newest page when it opens and older pages as the reader scrolls up', async () => {
     const t = await taskWorld();
     const targets: string[] = [];
     t.client.on(`GET /v1/scopes/${t.wg}/events`, (_body, target) => {
@@ -216,12 +216,12 @@ describe('long chats', () => {
     act(() => putTasks(t.store, [taskRow(t, {}) as TaskRow]));
     mount(t, [{ path: '/t', element: <ChatTab taskId={TASK} orgId={t.org} /> }], '/t');
     put(t, [verified(t, 'prompt', { text: 'newest' })]);
-    const more = await screen.findByTestId('chat.load-more');
+    await screen.findByTestId('chat.timeline.older');
     expect(targets[0]).toContain(`task=${TASK}`);
-    fireEvent.click(more);
+    readOn('chat.timeline');
     await waitFor(() => expect(targets).toHaveLength(2));
     expect(targets[1]).toContain('before=500');
-    await waitFor(() => expect(screen.queryByTestId('chat.load-more')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('chat.timeline.older')).toBeNull());
   });
 
   it('shows the empty text when every item is of an unknown kind', async () => {

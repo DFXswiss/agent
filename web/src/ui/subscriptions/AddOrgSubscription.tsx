@@ -1,9 +1,9 @@
-// "Add a subscription" of an organization by its active admin, for both agent programs (ADR-1892, ADR-1882 as amended on
-// 2026-12-25; the twin of `agent-platform subscriptions add --for-org`): the program (the second one only while the hub
-// has it, `multiAgentOn`), a name and a note, then the login on a device of the organization's key, which stores the
-// record itself. The organization's first key is made here when it has none (`ensureOrgKey`). The organization's first
-// subscription of the second program without a name and a note is the plain login of its primary record, which every
-// device takes; every other one gets its ID here.
+// "Add a subscription" of an organization by its active admin, for both providers (ADR-1892, ADR-1882 as amended on
+// 2026-12-25; the twin of `agent-platform subscriptions add --for-org`): the provider (the second one only while the
+// hub has it, `multiAgentOn`), a name and a note, then the login on a device of the organization's key, which stores
+// the record itself. The organization's first key is made here when it has none (`ensureOrgKey`). Every new subscription
+// of either provider gets its ID here, also the first one: a login without an ID replaces the one the organization holds
+// by then, which the list of this page may not know yet (its last read failed, or another admin added one meanwhile).
 import { type FormEvent, useState } from 'react';
 import type { ProgramLoginTarget } from '../../core/credentials/login';
 import { ensureOrgKey } from '../../core/credentials/orgkeys';
@@ -24,25 +24,22 @@ const INPUT = 'min-h-11 rounded border border-gray-400 px-4';
 
 const labelOr = (text: string, most: number): boolean => text.trim() === '' || isLabel(text.trim(), most);
 
-/** The login of a new subscription of the second program (module comment). */
-export function programTarget(org: string, name: string, note: string, primaryHeld: boolean): ProgramLoginTarget {
-  const words = {
+/** The login of a new subscription of the second provider (module comment). */
+export function programTarget(org: string, name: string, note: string): ProgramLoginTarget {
+  return {
+    org,
+    subscriptionId: newSubscriptionId(),
     ...(name.trim() !== '' && { name: name.trim() }),
     ...(note.trim() !== '' && { note: note.trim() }),
   };
-  if (!primaryHeld && Object.keys(words).length === 0) return { org };
-  return { org, subscriptionId: newSubscriptionId(), ...words };
 }
 
 export function AddOrgSubscription({
   org,
-  primaryHeld,
   onAdded,
   onClose,
 }: {
   readonly org: string;
-  /** The organization holds its primary subscription of the second program (`OrgManaged`). */
-  readonly primaryHeld: boolean;
   readonly onAdded: () => void;
   readonly onClose: () => void;
 }) {
@@ -61,7 +58,7 @@ export function AddOrgSubscription({
     | null
   >(null);
   const program = both ? picked : 'claude';
-  // the first program's subscription always has a name; the second program's is titled by its address
+  // the first provider's subscription always has a name; the second provider's is titled by its address
   const valid = labelOr(note, 500) && (program === 'claude' ? isLabel(name.trim(), 64) : labelOr(name, 64));
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -72,7 +69,7 @@ export function AddOrgSubscription({
       setStarted(
         program === 'claude'
           ? { program, id: newSubscriptionId() }
-          : { program, target: programTarget(org, name, note, primaryHeld) },
+          : { program, target: programTarget(org, name, note) },
       );
     } catch (error) {
       setFailure(failureCode(error));
@@ -98,7 +95,7 @@ export function AddOrgSubscription({
     >
       {both && (
         <fieldset className="flex flex-col gap-1">
-          <legend>{t('subscription-login.org.program')}</legend>
+          <legend>{t('subscription-login.provider')}</legend>
           {PROGRAMS.map((item) => (
             <label key={item} className="flex min-h-11 items-center gap-2">
               <input

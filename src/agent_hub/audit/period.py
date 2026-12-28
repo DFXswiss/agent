@@ -7,8 +7,9 @@
   view (`agent_hub.audit.query.parse_window`, `GET /v1/orgs/{org}/audit`, `GET /v1/me/audit`) passes `from` and the
   end of the millisecond `to` names, because the view's `to` includes the rows shown with that millisecond.
 
-The indexes `audit_org_at`, `audit_actor_at` and `audit_agent_at` (hub migration `0084_audit_time_window`) serve the
-periods of the org audit and the account audit.
+The index `audit_org_at` (hub migration `0084_audit_time_window`) serves the periods of the org audit,
+`audit_account_own`, `audit_account_agent` and their two by month (`20261226220601_audit_account_total`) those of the
+account audit.
 
 `floor`, `ceil` and `ends` cut a period into the parts the kept counts hold (`agent_hub.audit.counts`,
 `agent_hub.analysis.counts`); every part begins at a multiple of its width after 1970-01-01, as the counts' are.
@@ -25,6 +26,8 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
 
 _ORIGIN = datetime(1970, 1, 1, tzinfo=UTC)
+_START = datetime.min.replace(tzinfo=UTC)
+"""The first time there is: the part of seven days that holds it begins before it."""
 _END = datetime.max.replace(tzinfo=UTC)
 """The last time there is: no whole part begins after it."""
 
@@ -51,8 +54,9 @@ def bounds(since: datetime | None, before: datetime | None, clauses: list[str], 
 
 
 def floor(at: datetime, width: timedelta) -> datetime:
-    """The start of the part of `width` that holds `at`."""
-    return at - (at - _ORIGIN) % width
+    """The start of the part of `width` that holds `at`, or the first time there is when the part begins before it."""
+    step = (at - _ORIGIN) % width
+    return at - step if step <= at - _START else _START
 
 
 def ceil(at: datetime, width: timedelta) -> datetime:

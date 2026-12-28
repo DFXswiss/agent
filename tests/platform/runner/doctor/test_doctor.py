@@ -379,28 +379,20 @@ def test_doctor_warns_while_the_service_runs_throttled(case: Case) -> None:
 def test_doctor_shows_the_operator_subscriptions_and_the_operator_github_lines_together(
     case: Case, tmp_path: Path
 ) -> None:
-    from agent_runner.model.operator import TOKEN_PREFIX  # noqa: PLC0415
 
     case.enroll()
     case.golden()
-    subscriptions = tmp_path / "operator-subscriptions"
-    subscriptions.mkdir(mode=0o700)
-    (subscriptions / "abo1.token").write_text(TOKEN_PREFIX + "01-subscriptiondoubletoken\n")
-    (subscriptions / "abo1.token").chmod(0o600)
     github = tmp_path / "operator-github"
     github.mkdir(mode=0o700)
     (github / "github.token").write_text("github-double-token\n")
     (github / "github.token").chmod(0o600)
-    case.env["AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR"] = str(subscriptions)
-    case.env["AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS"] = "01a1ee56-5e00-73da-a86c-5c56722cfde3"
     case.env["AGENT_RUNNER_OPERATOR_GITHUB_TOKEN_FILE"] = str(github / "github.token")
     case.env["AGENT_RUNNER_OPERATOR_GITHUB_USERS"] = "01a1ee56-5e00-7359-8ec3-2c90dd7ae358"
     code, out, _err = case.cli("doctor")
     found = check_map(out)
-    assert found["operator_subscriptions"] == [("ok", "usable", "1")]
+    assert found["operator_subscriptions"] == [("ok", "off", None)]
     assert found["operator_github"] == [("ok", "usable", None)]
     assert list(found).index("operator_github") == list(found).index("operator_subscriptions") + 1
-    assert "doubletoken" not in out
     assert "double-token" not in out
     assert code == 0  # an enrolled device with a golden (warn test_mode only)
 
@@ -1376,8 +1368,8 @@ def test_the_checked_settings_are_runner_settings() -> None:
 
 
 def test_status_without_the_hubs_decisions_names_what_is_missing(case: Case) -> None:
-    """ADR-820 (WP-00): before the first device state the status works, names the missing decision, keeps no pool and
-    counts no slots in a size of the device's own."""
+    """ADR-820 (WP-00): before the first device state the status works, names the missing decision and keeps no pool;
+    the capacity line names no number of VM places."""
     decided.install(None, base=None)
     exists = cluster_tools(case.dsn, case.stops)
     missing = type(exists)(ensure=exists.ensure, stop=exists.stop, create_database=exists.create_database,
@@ -1388,7 +1380,7 @@ def test_status_without_the_hubs_decisions_names_what_is_missing(case: Case) -> 
     assert lines(out, "runner.status.decisions") == [{"missing": "decisions"}]
     assert lines(out, "runner.status.pool")[0]["size"] == "0"
     (capacity,) = lines(out, "runner.capacity")
-    assert (capacity["slots_total"], capacity["slots_free"]) == ("unknown", "unknown")
+    assert set(capacity) == {"budget_mib", "used_mib", "pool_ready", "capacity_low"}
     decided.install()
     captured = case.make_host(case.env, cluster=missing)
     assert run_cli(["status"], captured.host) == 0
@@ -1689,37 +1681,26 @@ def test_config_loading_needs_no_hub(case: Case) -> None:
     assert utc_ms(0) == "1970-01-01T00:00:00.000Z"
 
 
-def test_the_operator_subscriptions_are_counted_without_names(tmp_path: Path) -> None:
-    """KOR-23 (ADR-052): ok/warn with counts; no token, file name or organization."""
-    from types import SimpleNamespace  # noqa: PLC0415
-
-    from agent_runner.model.operator import TOKEN_PREFIX  # noqa: PLC0415
-
-    org = "0b9c6a52-4a35-4c1e-9d8e-8f3a0e8d5b11"
-    assert checks.check_operator_subscriptions(SimpleNamespace()) == checks.Check(  # type: ignore[arg-type]
-        "operator_subscriptions", "ok", "off"
-    )
-    directory = tmp_path / "operator"
-    config = SimpleNamespace(operator_subscription_dir=directory, operator_subscription_orgs=frozenset({org}))
-
-    def found() -> checks.Check:
-        return checks.check_operator_subscriptions(config)  # type: ignore[arg-type]
-
-    assert found() == checks.Check("operator_subscriptions", "warn", "dir_unusable", "missing")
-    directory.mkdir(mode=0o700)
-    directory.chmod(0o700)
-    assert found() == checks.Check("operator_subscriptions", "warn", "none_usable", 0)
-    bad = directory / "wide.token"
-    bad.write_text(TOKEN_PREFIX + "01-" + "w" * 30)
-    bad.chmod(0o644)
-    assert found() == checks.Check("operator_subscriptions", "warn", "none_usable", 1)
-    for name in ("a", "b"):
-        (directory / f"{name}.token").write_text(TOKEN_PREFIX + "01-" + name * 30 + "\n")
-        (directory / f"{name}.token").chmod(0o600)
-    assert found() == checks.Check("operator_subscriptions", "warn", "files_ignored", 2)
-    bad.unlink()
-    assert found() == checks.Check("operator_subscriptions", "ok", "usable", 2)
-    assert org not in repr(found())
+@pytest.mark.parametrize("name", ["OPERATOR_SUBSCRIPTION_DIR", "OPERATOR_SUBSCRIPTION_ORGS"])
+def test_left_settings_of_the_token_files_are_named_as_ignored_and_no_file_is_touched(
+    case: Case, tmp_path: Path, name: str
+) -> None:
+    """ADR-538, amended 2026-12-27: `doctor` warns that the token files are ignored and names what replaces them; it
+    reads and deletes none of them, whatever the setting says."""
+    assert check_map(case.cli("doctor")[1])["operator_subscriptions"] == [("ok", "off", None)]
+    directory = tmp_path / "operator-subscriptions"
+    directory.mkdir(mode=0o755)
+    kept = directory / "seat.token"
+    kept.write_text("subscription-double-token\n")
+    kept.chmod(0o000)
+    case.env[f"AGENT_RUNNER_{name}"] = str(directory)
+    out = case.cli("doctor")[1]
+    replaced = "replaced_by_further_subscription_use_pool"
+    assert check_map(out)["operator_subscriptions"] == [("warn", "token_files_ignored", replaced)]
+    assert str(directory) not in out
+    assert "seat" not in out
+    kept.chmod(0o600)
+    assert kept.read_text() == "subscription-double-token\n"
 
 
 def test_the_volume_check_follows_the_installed_work_vm_slots(monkeypatch: pytest.MonkeyPatch) -> None:

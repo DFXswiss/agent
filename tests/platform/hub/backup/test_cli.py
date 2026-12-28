@@ -101,6 +101,25 @@ def test_a_restore_whose_vacuum_fails_has_restored_everything(
         assert connection.execute("SELECT count(*) > 0 FROM hub.audit_count").fetchone() == (True,)
 
 
+def test_a_restore_without_its_session_settings_restores_nothing(
+    estate: Estate,
+    target: HubDatabase,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A database error before the restore began is no missing vacuum: nothing is restored."""
+    file = tmp_path / "org.jsonl"
+    file.write_bytes(estate.export())
+    monkeypatch.setattr(cli, "SESSION_STATEMENTS", ("SELECT 1 / 0",))
+    use(monkeypatch, {**hub_environ(target), OWNER_VARIABLE: target.owner_url})
+    assert main_cli.main(["restore", "--in", str(file)]) == 1
+    told = capsys.readouterr()
+    assert (told.out, told.err) == ("", "failed database\n")
+    with target.admin() as connection:
+        assert connection.execute("SELECT count(*) FROM hub.org").fetchone() == (0,)
+
+
 def test_export_to_stdout(estate: Estate, source_env: None, capsysbinary: pytest.CaptureFixture[bytes]) -> None:
     assert main_cli.main(["export", "--org", estate.org]) == 0
     captured = capsysbinary.readouterr()

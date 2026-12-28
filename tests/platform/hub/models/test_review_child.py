@@ -244,7 +244,7 @@ def test_an_accepted_program_serves_a_task_that_read_production_logs_like_any_ta
     ) == [(CODEX, "openai", "subscription", ASTRA)]
     assert keys.rows("SELECT requested_model FROM hub.session WHERE id = %s", child) == [(ASTRA,)]
     assert keys.rows("SELECT count(*) FROM hub.review2_fallback WHERE task_id = %s", task) == [(0,)]
-    # its access after the read: the owner's own record of the family, as for any task (`_program_order`)
+    # its access after the read: the owner's own record of the family, as for any task (`access.walk`)
     assert _order(keys, child)[:2] == ("subscription", "own")
 
 
@@ -453,6 +453,34 @@ def test_a_refused_review_child_keeps_its_model_and_waits_for_a_closed_device_of
     jobs.sweep(keys.hub.app.state.hub)
     assert _attempts_of(keys, child) == [(attempt, other.id)]
     assert keys.rows(combination, attempt) == [(CODEX, ASTRA)]
+
+
+@pytest.mark.parametrize("beside", [True, False])
+def test_a_waiting_review_child_goes_to_its_parents_device_once_that_takes_one_placed_later(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, beside: bool
+) -> None:
+    """ADR-2928: a review child that waits for a closed device of its program is placed on its parent's device as soon
+    as that has room, with its own combination, which the runner reads in its device state - only with a runner that
+    announced `subagent.beside`. While it waits it names why (`state_reason`)."""
+    from agent_hub.device.features import SUBAGENT_BESIDE  # noqa: PLC0415
+    from agent_hub.scheduler import jobs  # noqa: PLC0415
+
+    _task, _session, child, _other = _refused_review_child(keys, monkeypatch, runs=True, closed=True)
+    [(attempt, device)] = _attempts_of(keys, child)
+    assert device is None
+    [(reason,)] = keys.rows("SELECT state_reason FROM hub.session WHERE id = %s", attempt)
+    assert reason is not None
+    if beside:
+        _features(keys, keys.device, MODEL_ACCESS_ORDER, SUBAGENT_RETRY, CODEX_RUNTIME, SUBAGENT_BESIDE)
+    keys.hub.clock.advance(1)
+    _desk(keys).online(keys.device, ROOM)
+    _desk(keys).set_capacity(keys.device, ROOM)
+    jobs.sweep(keys.hub.app.state.hub)
+    assert _attempts_of(keys, child) == [(attempt, keys.device.id if beside else None)]
+    if beside:
+        entry = {item["session_id"]: item for item in keys.state(keys.device)["sessions"]}[attempt]
+        assert "parent_elsewhere" not in entry
+        assert (entry["agent_program"], len(entry["child_prompts"])) == (CODEX, 1)
 
 
 @pytest.mark.parametrize("runs", [True, False])

@@ -1,0 +1,17 @@
+{
+  "items": [
+    {
+      "target": "0193d5c4-8f00-7000-8000-000000000001",
+      "request": "abababababababababababababababababababababababababababababababab",
+      "wg": "0193d5c4-8f00-7000-8000-000000000002",
+      "category": "needs_decision",
+      "reason": "approval",
+      "ref": "deploy:0193d5c4-8f00-7000-8000-000000000001:abababababababababababababababababababababababababababababababab",
+      "link": "/deploy/0193d5c4-8f00-7000-8000-000000000001/abababababababababababababababababababababababababababababababab",
+      "since": "2026-12-21T09:00:00.000Z",
+      "not_after": "2026-12-22T09:00:00.000Z"
+    }
+  ],
+  "next_before": null,
+  "total": -1
+}

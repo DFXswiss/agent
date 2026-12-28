@@ -7,6 +7,8 @@ const PROTECTED = [
   /^\/notifications(\/|$)/,
   /^\/platform\//,
   /^\/support(\/|$)/,
+  // the community and the full list of its muted users: only the unlocked browser opens the messages and their names
+  /^\/community(\/|$)/,
   // the hosted orchestrator (ADR-320): the unlocked identity is its approval, an expired sign-in signs in again
   /^\/orchestrator(\/|$)/,
   // the monitors of the tasks the user reads (ADR-940 P4, right `user`): a locked browser signs in first

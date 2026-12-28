@@ -94,7 +94,7 @@ describe('the links of a task', () => {
   it('reads at most 8 linked tasks at a time and shows a running removal, with every Remove waiting', async () => {
     const { t, own } = await world();
     const others = Array.from(
-      { length: 20 },
+      { length: 10 },
       (_, index) => `0190f000-0000-7000-8000-0000000005${String(index).padStart(2, '0')}`,
     );
     t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({
@@ -112,19 +112,19 @@ describe('the links of a task', () => {
       });
     }
     let release: () => void = () => undefined;
-    t.client.on(`DELETE /v1/tasks/${TASK}/links/k19`, () => new Promise((resolve) => (release = () => resolve({}))));
+    t.client.on(`DELETE /v1/tasks/${TASK}/links/k9`, () => new Promise((resolve) => (release = () => resolve({}))));
     show(t, own);
-    await waitFor(() => expect(items()).toHaveLength(20));
+    await waitFor(() => expect(items()).toHaveLength(10));
     await waitFor(() => expect(others.every((other) => t.client.of(`GET /v1/tasks/${other}`).length === 1)).toBe(true));
     expect(most).toBe(8);
-    // the newest link (k19) is first: while it is removed its button says so and no Remove can be clicked
+    // the newest link (k9) is first: while it is removed its button says so and no Remove can be clicked
     const removes = () => screen.getAllByTestId('task.links.remove');
     fireEvent.click(removes()[0]!);
     await waitFor(() => expect(removes()[0]).toHaveTextContent('Removing …'));
     expect(removes()[0]).toHaveAttribute('aria-busy', 'true');
     expect(removes().every((button) => (button as HTMLButtonElement).disabled)).toBe(true);
     fireEvent.click(removes()[1]!);
-    expect(t.client.of(`DELETE /v1/tasks/${TASK}/links/k18`)).toHaveLength(0);
+    expect(t.client.of(`DELETE /v1/tasks/${TASK}/links/k8`)).toHaveLength(0);
     await act(async () => release());
     await waitFor(() => expect(removes()[0]).toHaveTextContent('Remove'));
     expect(removes().some((button) => (button as HTMLButtonElement).disabled)).toBe(false);
@@ -255,9 +255,7 @@ describe('the links of a task', () => {
       ]),
     );
     // the search stopped at the number's task: four tasks searched, one more page to search
-    expect(screen.getByTestId('tasks.search.status')).toHaveTextContent(
-      'Searched the 4 most recent tasks.Search further',
-    );
+    expect(screen.getByTestId('tasks.search.status')).toHaveTextContent('Searched the 4 most recent tasks.');
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).some((call) => call.target.includes('before=c2'))).toBe(
       false,
     );
@@ -270,7 +268,7 @@ describe('the links of a task', () => {
     // a number no task holds: every page searched, then "no match"
     fireEvent.change(screen.getByTestId('task.links.search'), { target: { value: '99' } });
     expect(await screen.findByTestId('task.links.no-match')).toHaveTextContent('No task matches.');
-    expect(screen.queryByTestId('tasks.search.status')).toBeNull();
+    expect(screen.getByTestId('tasks.search.status')).toHaveTextContent('Searched every task.');
   });
 
   it('says why the hub refused a link: not found, invalid, or an ID of another link (then a new ID)', async () => {
@@ -342,38 +340,50 @@ describe('the links of a task', () => {
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(0);
   });
 
-  it('renders a window of the links and reads only the other tasks of the links shown', async () => {
+  it('asks for ten links, shows them, and leads to every link with the total of the hub', async () => {
     const { t, own } = await world();
     const others = Array.from(
-      { length: 250 },
+      { length: 12 },
       (_, index) => `0190f000-0000-7000-8000-000000006${String(index).padStart(3, '0')}`,
     );
+    // a hub that ignores the limit answers more: ten are shown all the same
     t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({
-      links: others.map((other, index) => link(`w${index}`, TASK, other, 'relates', 'out', index % 60)),
+      links: others.map((other, index) => link(`w${index}`, TASK, other, 'relates', 'out', index)),
+      next_before: 'c1',
+      total: 250,
     }));
     for (const other of others) {
       t.client.on(`GET /v1/tasks/${other}`, () => {
         throw new HubError('not_found', 404);
       });
     }
-    const read = () => others.filter((other) => t.client.of(`GET /v1/tasks/${other}`).length > 0).length;
     show(t, own);
-    await waitFor(() => expect(items()).toHaveLength(100));
-    expect(screen.getByTestId('task.links.list')).toHaveAttribute('data-total', '250');
-    expect(screen.getByTestId('task.links.list').closest('[data-list]')).toHaveAttribute('data-list', 'task.links');
-    await waitFor(() => expect(read()).toBe(100));
-    // the next ones: rendered and read as they are shown
-    fireEvent.click(screen.getByTestId('task.links.list.older'));
-    await waitFor(() => expect(items()).toHaveLength(150));
-    await waitFor(() => expect(read()).toBe(150));
-    // each other task is read once, also when its link is shown again
-    expect(Math.max(...others.map((other) => t.client.of(`GET /v1/tasks/${other}`).length))).toBe(1);
+    await waitFor(() => expect(items()).toHaveLength(10));
+    expect(t.client.of(`GET /v1/tasks/${TASK}/links`).map((call) => call.target.split('?')[1])).toEqual(['limit=10']);
+    const all = screen.getByTestId('task.links.overview.show-all');
+    expect(all).toHaveTextContent('Show all 250');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/links`);
+    // only the other tasks of the links shown are read
+    const read = () => others.filter((other) => t.client.of(`GET /v1/tasks/${other}`).length > 0).length;
+    await waitFor(() => expect(read()).toBe(10));
+  });
+
+  it('names no link to further links while ten or fewer exist', async () => {
+    const { t, own } = await world();
+    t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({
+      links: [link('w0', TASK, OTHER, 'relates', 'out')],
+      next_before: null,
+      total: 1,
+    }));
+    show(t, own);
+    await waitFor(() => expect(items()).toHaveLength(1));
+    expect(screen.queryByTestId('task.links.overview.show-all')).toBeNull();
   });
 
   it('pulls the titles of the shown links once for the list when it rests, never once per row', async () => {
     const { t, own } = await world();
     const others = Array.from(
-      { length: 60 },
+      { length: 10 },
       (_, index) => `0190f000-0000-7000-8000-000000007${String(index).padStart(3, '0')}`,
     );
     // the other tasks are known, their titles are not: every link waits for the workgroup's title pages
@@ -392,7 +402,7 @@ describe('the links of a task', () => {
       return { events: [], next_before: before, head: 5000 };
     });
     show(t, own);
-    await waitFor(() => expect(items()).toHaveLength(60));
+    await waitFor(() => expect(items()).toHaveLength(10));
     // nothing is pulled while the list is still changing; once it rests, one pull of at most TITLE_PAGES pages
     await waitFor(() => expect(pages.length).toBeGreaterThan(0), { timeout: 3000 });
     await act(async () => new Promise((resolve) => setTimeout(resolve, 1000)));

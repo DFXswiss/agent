@@ -201,8 +201,9 @@ def publish(audience: Audience, frame: str, data: Mapping[str, Any], *, wg_id: U
 
 
 def close_keys(user_id: UUID, key_ids: Sequence[str]) -> None:
-    """End the open streams of `user_id` signed with one of `key_ids` in every hub process (after the commit). The
-    keys travel in frames of at most `CLOSE_KEYS_BATCH` keys, so every frame fits a bus notification with its keys."""
+    """End the open streams and screens of `user_id` signed with one of `key_ids` in every hub process (after the
+    commit). The keys travel in frames of at most `CLOSE_KEYS_BATCH` keys, so every frame fits a bus notification with
+    its keys."""
     keys = list(key_ids)
     for start in range(0, len(keys), CLOSE_KEYS_BATCH):
         publish(Audience("user", user_id), CLOSE_KEYS, {"key_ids": keys[start : start + CLOSE_KEYS_BATCH]})

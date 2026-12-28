@@ -81,6 +81,7 @@ from agent_hub.credentials.records import (
 )
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db import kept
+from agent_hub.db.arrays import uuid_array
 from agent_hub.db.kept import Read
 from agent_hub.device.features import GITHUB_APP, GITHUB_ENABLEMENT, GITHUB_IDENTITIES, outdated_devices
 from agent_hub.errors import HubError
@@ -679,7 +680,7 @@ def enablement_read(assigned: Iterable[tuple[str, str]]) -> Read:
     return Read(
         "SELECT identity_id, wg_id FROM hub.github_enablement WHERE wg_id = ANY(%s::uuid[])"
         " ORDER BY identity_id, wg_id",
-        (sorted({wg for _org, wg in assigned}),),
+        (uuid_array(sorted({wg for _org, wg in assigned})),),
     )
 
 
@@ -706,7 +707,7 @@ def defaults_read(assigned: Iterable[tuple[str, str]]) -> Read:
         "SELECT scope, scope_id, identity_id FROM hub.github_default"
         " WHERE (scope = 'org' AND scope_id = ANY(%s::uuid[])) OR (scope = 'wg' AND scope_id = ANY(%s::uuid[]))"
         " ORDER BY scope, scope_id",
-        (sorted({org for org, _wg in pairs}), sorted({wg for _org, wg in pairs})),
+        (uuid_array(sorted({org for org, _wg in pairs})), uuid_array(sorted({wg for _org, wg in pairs}))),
     )
 
 

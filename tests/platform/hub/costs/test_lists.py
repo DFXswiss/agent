@@ -1,0 +1,381 @@
+"""U-HUB-costs-lists (03-api.md section 4.11b, contracts/changes/LISTS-COSTS.md): `limit` and `part` of the cost
+monitoring, of a person's costs and of the AI value overview.
+
+- `limit` alone: every list at most that long beside the numbers of the whole lists, every other figure unchanged;
+- `part`: the pages of a list, joined, are the whole list in every order, also where a page ends between rows that tie
+  on every amount; the total is that of the whole list on every page;
+- the refusals of the parameters, the rights, a list without a row, a model that left the span;
+- the amounts the hub computes in `double precision` are those of the exact expression;
+- one snapshot without JIT compilation; every request within 100 ms at volume (ADR-1191) is held by the
+  files `test_lists_*timing.py`.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import timedelta
+from functools import partial
+from typing import Any
+
+import httpx
+import pytest
+
+from agent_hub.consumption import prices
+from agent_hub.costs import kept, pages, read, routes, value
+from agent_hub.crypto.encoding import format_time
+from tests.platform.hub.billing.support import Bill
+from tests.platform.hub.costs.support import Costs
+from tests.platform.hub.costs.value_support import Value
+from tests.platform.hub.orgs.support import new_id
+
+H = timedelta(hours=1)
+AMOUNTS = [(100, 10), (100, 20), (300, 20), (300, 20), (300, 20), (200, 5)]
+"""`(computed, real)` per task: ties on the first amount, on the second and on both."""
+CURSOR = "1_1_1_0193000d-0000-7000-8000-00000000000d"
+DIGEST = "1_1_1_" + "0" * 32
+LONG = "9" * 399
+"""In front of a cursor: its first number has 400 digits."""
+
+
+@pytest.fixture
+def costs(bill: Bill) -> Costs:
+    return Costs(bill)
+
+
+@pytest.fixture
+def ai(costs: Costs) -> Value:
+    return Value(costs)
+
+
+def _sorts(keys: Any) -> list[str]:
+    return [f"{key}_{direction}" for key in keys for direction in ("asc", "desc")]
+
+
+def _walk(ask: Callable[..., dict[str, Any]], part: str, field: str, **params: str) -> list[dict[str, Any]]:
+    """The rows of every page of two rows of the list; every page but the last is full and names the same total."""
+    rows: list[dict[str, Any]] = []
+    totals: set[int] = set()
+    before: str | None = None
+    while True:
+        body = ask(part=part, limit="2", **params, **({} if before is None else {"before": before}))
+        assert body["part"] == part
+        rows += body[field]
+        totals.add(body["total"])
+        before = body["next_before"]
+        if before is None:
+            break
+        assert len(body[field]) == 2
+    assert totals == {len(rows)}
+    return rows
+
+
+@pytest.fixture
+def spent(costs: Costs) -> Costs:
+    """Six tasks shaped like `AMOUNTS`, three of them `writer`'s and three of one new person each, with a model each,
+    one of them unknown."""
+    for index, (computed, real) in enumerate(AMOUNTS):
+        task, session = costs.session()
+        if index % 2:
+            costs.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", new_id(), task)
+        model = f"vendor/m_{index}" if index < 5 else None
+        costs.usage(
+            session,
+            model,
+            input_tokens=10,
+            output_tokens=5,
+            cache_read_tokens=0,
+            cache_write_tokens=0,
+            cost_micro_usd=computed,
+        )
+        costs.charge_tokens(session, real, model)
+    costs.charge_without_task(7, 3)
+    costs.hub.clock.advance(1)
+    return costs
+
+
+def test_a_limit_shortens_the_lists_of_the_costs_and_no_figure(spent: Costs) -> None:
+    whole = spent.overview(people="all", tasks="all")
+    short = spent.overview(limit="2")
+    for field in ("by_person", "top_tasks", "models"):
+        assert (short[field], len(whole[field]) > 2) == (whole[field][:2], True)
+    for field in ("totals", "by_type", "series", "models_count", "rates"):
+        assert short[field] == whole[field]
+    assert (short["totals"]["people"], short["people_more"]) == (4, 2)
+    assert (short["totals"]["tasks"], short["tasks_more"], short["models_count"]) == (6, 4, 6)
+    assert short["limits"] == {"people": 2, "tasks": 2, "models": 2}
+    assert not [name for name in short if name.endswith("_truncated")]
+
+
+def test_a_limit_shortens_the_lists_of_a_person_and_goes_on_with_before(spent: Costs) -> None:
+    writer = spent.scene.writer.id
+    whole = spent.person(writer)
+    short = spent.person(writer, limit="2")
+    assert (short["tasks"], short["models"]) == (whole["tasks"][:2], whole["models"][:2])
+    assert (short["totals"], short["models_count"]) == (whole["totals"], 3)
+    assert short["limits"] == {"tasks": 2, "models": 2}
+    assert "models_truncated" not in short
+    rest = spent.person(writer, limit="2", before=short["next"])
+    assert (rest["tasks"], rest["next"]) == (whole["tasks"][2:], None)
+
+
+def test_the_pages_of_the_costs_are_the_whole_lists_in_every_order(spent: Costs) -> None:
+    lists = (
+        (pages.PEOPLE, "by_person", read.PEOPLE_SORTS),
+        (pages.TASKS, "top_tasks", read.TASK_SORTS),
+        (pages.MODELS, "models", read.MODEL_SORTS),
+    )
+    for part, field, keys in lists:
+        for sort in _sorts(keys):
+            order = {f"{part}_sort": sort}
+            whole = spent.overview(people="all", tasks="all", **order)[field]
+            assert _walk(spent.overview, part, field, **order) == whole, (part, sort)
+    page = spent.overview(part=pages.TASKS)
+    whole = spent.overview()
+    assert (page["top_tasks"], page["next_before"]) == (whole["top_tasks"], None)  # one page of `LIST_DEFAULT`
+    head = ("org_id", "currency", "at", "period", "from", "to", "bucket", "time_zone", "recorded_since")
+    assert {name: page[name] for name in head} == {name: whole[name] for name in head}
+
+
+def test_the_pages_of_a_person_are_the_whole_lists_in_every_order(spent: Costs) -> None:
+    writer = spent.scene.writer.id
+
+    def ask(**params: str) -> dict[str, Any]:
+        body = spent.person(writer, **params)
+        assert body["user_id"] == writer
+        return body
+
+    for part, name, keys in ((pages.TASKS, "sort", read.TASK_SORTS), (pages.MODELS, "models_sort", read.MODEL_SORTS)):
+        for sort in _sorts(keys):
+            whole = ask(**{name: sort})[part]
+            assert len(whole) == 3
+            assert _walk(ask, part, part, **{name: sort}) == whole, (part, sort)
+
+
+@pytest.mark.parametrize(("days", "bucket"), [(92, "day"), (7, "hour")])
+def test_the_pages_of_the_longest_span_go_on_with_the_span_the_first_one_named(
+    spent: Costs, days: int, bucket: str
+) -> None:
+    """A span of exactly the limit that starts at half past: the first page names it from the full hour on, half an hour
+    longer than the limit, and every further page asks for that span (03-api.md section 4.11b)."""
+    ai = Value(spent)
+    end = ai.hour() + H + H / 2
+    asked = {"period": "range", "bucket": bucket, "to": format_time(end)}
+    asked["from"] = format_time(end - timedelta(days=days))
+    named = {**asked, "from": format_time(end - H / 2 - timedelta(days=days))}
+    person = partial(spent.person, spent.scene.writer.id)
+    lists: list[tuple[Callable[..., dict[str, Any]], str, str]] = [
+        (spent.overview, pages.PEOPLE, "by_person"),
+        (spent.overview, pages.TASKS, "top_tasks"),
+        (spent.overview, pages.MODELS, "models"),
+        (person, pages.TASKS, "tasks"),
+        (person, pages.MODELS, "models"),
+        (ai.read, pages.PEOPLE, "people"),
+        (ai.read, pages.TASKS, "tasks"),
+        (ai.read, pages.MODELS, "models"),
+    ]
+    for read_list, part, field in lists:
+        span = dict(asked)
+
+        def ask(
+            read_list: Callable[..., dict[str, Any]] = read_list, span: dict[str, str] = span, **params: str
+        ) -> dict[str, Any]:
+            body = read_list(**span, **params)
+            span.update({"from": body["from"], "to": body["to"]})
+            return body
+
+        whole = read_list(**asked)[field]
+        assert len(whole) > 2, field
+        assert _walk(ask, part, field) == whole, field
+        assert span == named
+
+
+@pytest.fixture
+def valued(ai: Value) -> tuple[Value, dict[str, str]]:
+    """Five tasks of five people with tokens of five models, ties on every value, and four subscriptions, of which two
+    cost the same; the parameters of their span."""
+    top = ai.hour()
+    for index, (tokens, api) in enumerate([(100, 10), (100, 20), (300, 20), (300, 20), (200, 5)]):
+        task, session = ai.costs.session()
+        if index:
+            ai.costs.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", new_id(), task)
+        ai.tokens(session, top - H, tokens, api, f"m-{index}" if index else "")
+    for hours in (40, 40, 10, 5):
+        record = ai.subscription(top - hours * H)
+        ai.use(record, ai.org)
+        ai.assign(record, "pro", top - 30 * H)
+    ai.price("pro", 30_000_000, top - 30 * H)
+    return ai, {"period": "range", "from": format_time(top - 24 * H), "to": format_time(top)}
+
+
+def test_a_limit_shortens_the_lists_of_the_value_and_no_figure(valued: tuple[Value, dict[str, str]]) -> None:
+    ai, span = valued
+    whole, short = ai.read(people="all", tasks="all", **span), ai.read(limit="2", **span)
+    for field in value.PARTS:
+        assert (short[field], len(whole[field]) > 2) == (whole[field][:2], True)
+    for field in ("totals", "api", "subscription", "factor", "tiers", "series", "models_count", "assumptions"):
+        assert short[field] == whole[field]
+    assert (short["tasks_more"], short["people_more"], short["subscription"]["subscriptions"]) == (3, 3, 4)
+    assert short["limits"] == dict.fromkeys(("tasks", "people", "models", "subscriptions"), 2)
+    assert not [name for name in short if name.endswith("_truncated")]
+
+
+def test_the_pages_of_the_value_are_the_whole_lists_in_every_order(valued: tuple[Value, dict[str, str]]) -> None:
+    ai, span = valued
+    lists = (
+        (pages.TASKS, value.TASK_SORTS),
+        (pages.PEOPLE, value.PEOPLE_SORTS),
+        (pages.MODELS, value.MODEL_SORTS),
+    )
+    for part, keys in lists:
+        for sort in _sorts(keys):
+            order = {f"{part}_sort": sort}
+            whole = ai.read(people="all", tasks="all", **span, **order)[part]
+            assert _walk(ai.read, part, part, **span, **order) == whole, (part, sort)
+    whole = ai.read(**span)
+    assert whole["subscriptions"][0]["cost_micro_usd"] == whole["subscriptions"][1]["cost_micro_usd"]
+    assert _walk(ai.read, pages.SUBSCRIPTIONS, pages.SUBSCRIPTIONS, **span) == whole["subscriptions"]
+
+
+def test_a_total_is_counted_up_to_its_bound(
+    valued: tuple[Value, dict[str, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ai, span = valued
+    monkeypatch.setattr(pages, "TOTAL_MAX", 2)
+    for part in value.PARTS:
+        assert ai.read(part=part, **span)["total"] == 3
+
+
+def test_a_model_that_left_the_span_loses_no_row(spent: Costs) -> None:
+    """The cursor names the digest of a model that is no longer listed: the models with exactly its values repeat,
+    those after it follow."""
+    ask = {"part": pages.MODELS, "models_sort": "computed_desc"}
+    whole = _walk(spent.overview, pages.MODELS, "models", models_sort="computed_desc")
+    before = spent.overview(limit="1", **ask)["next_before"]
+    gone = f"{before.rpartition('_')[0]}_{'0' * 32}"
+    assert spent.overview(before=before, **ask)["models"] == whole[1:]
+    assert spent.overview(before=gone, **ask)["models"] == whole
+
+
+def test_the_pages_of_an_organization_without_costs(ai: Value) -> None:
+    costs, writer = ai.costs, ai.scene.writer.id
+    for part, field in ((pages.PEOPLE, "by_person"), (pages.TASKS, "top_tasks"), (pages.MODELS, "models")):
+        body = costs.overview(part=part)
+        assert (body[field], body["next_before"], body["total"]) == ([], None, 0)
+    for part in read.PERSON_PARTS:
+        body = costs.person(writer, part=part)
+        assert (body[part], body["next_before"], body["total"]) == ([], None, 0)
+    for part in value.PARTS:
+        body = ai.read(part=part)
+        assert (body[part], body["next_before"], body["total"]) == ([], None, 0)
+
+
+def _refused(response: httpx.Response, pointer: str) -> None:
+    expected = {"error": "request_invalid", "detail": {"pointers": [pointer]}}
+    assert (response.status_code, response.json()) == (400, expected)
+
+
+@pytest.mark.parametrize(
+    ("params", "pointer"),
+    [
+        ({"part": "series"}, "/part"),
+        ({"part": ""}, "/part"),
+        ({"limit": ""}, "/limit"),
+        ({"limit": "0"}, "/limit"),
+        ({"limit": "201"}, "/limit"),
+        ({"limit": "9" * 5000}, "/limit"),
+        ({"part": "tasks", "limit": "9" * 5000}, "/limit"),
+        ({"part": "tasks", "limit": "many"}, "/limit"),
+        ({"part": "tasks", "limit": ""}, "/limit"),
+        ({"part": "tasks", "before": ""}, "/before"),
+        ({"part": "tasks", "before": "1_2_3"}, "/before"),
+        ({"part": "tasks", "before": DIGEST}, "/before"),
+        ({"part": "models", "before": CURSOR}, "/before"),
+        ({"part": "tasks", "before": LONG + CURSOR}, "/before"),
+        ({"part": "models", "before": LONG + DIGEST}, "/before"),
+    ],
+)
+def test_a_parameter_out_of_form_is_refused(ai: Value, params: dict[str, str], pointer: str) -> None:
+    _refused(ai.costs.get(contract=False, params=params), pointer)
+    _refused(ai.costs.get_person(ai.scene.writer.id, contract=False, params=params), pointer)
+    _refused(ai.get(contract=False, params=params), pointer)
+
+
+@pytest.mark.parametrize(
+    ("params", "pointer"),
+    [
+        ({"before": CURSOR}, "/before"),
+        ({"people": "all", "limit": "10"}, "/people"),
+        ({"tasks": "all", "part": "people"}, "/tasks"),
+    ],
+)
+def test_a_whole_list_and_a_page_exclude_each_other(ai: Value, params: dict[str, str], pointer: str) -> None:
+    _refused(ai.costs.get(contract=False, params=params), pointer)
+    _refused(ai.get(contract=False, params=params), pointer)
+
+
+@pytest.mark.parametrize("place", range(3))
+@pytest.mark.parametrize("digits", [31, 400, 5000])
+def test_a_long_number_in_the_cursor_of_a_person_is_refused(ai: Value, place: int, digits: int) -> None:
+    """`before` without `part`, as before this change: the tasks go on after a cursor the hub wrote."""
+    numbers = ["1", "1", "1"]
+    numbers[place] = "9" * digits
+    before = "_".join((*numbers, CURSOR.rpartition("_")[2]))
+    _refused(ai.costs.get_person(ai.scene.writer.id, contract=False, params={"before": before}), "/before")
+
+
+def test_the_lists_of_another_route_are_refused(ai: Value) -> None:
+    _refused(ai.costs.get(contract=False, params={"part": "subscriptions"}), "/part")
+    _refused(ai.costs.get_person(ai.scene.writer.id, contract=False, params={"part": "people"}), "/part")
+
+
+def test_who_reads_a_page(ai: Value) -> None:
+    """Every member reads the pages; the subscriptions are an admin's, as in the whole answer; a stranger learns
+    nothing of the organization."""
+    scene = ai.scene
+    asked = {"part": pages.TASKS}
+    for response in (
+        ai.costs.get(scene.reader, params=asked),
+        ai.costs.get_person(scene.writer.id, scene.reader, params=asked),
+        ai.get(scene.reader, params=asked),
+        ai.get(scene.admin, params={"part": pages.SUBSCRIPTIONS}),
+    ):
+        assert response.status_code == 200, response.text
+    refused = ai.get(scene.reader, contract=False, params={"part": pages.SUBSCRIPTIONS})
+    assert (refused.status_code, refused.json()["error"]) == (403, "forbidden")
+    for response in (
+        ai.costs.get(scene.stranger, contract=False, params=asked),
+        ai.costs.get_person(scene.writer.id, scene.stranger, contract=False, params=asked),
+        ai.get(scene.stranger, contract=False, params={"part": pages.SUBSCRIPTIONS}),
+    ):
+        assert (response.status_code, response.json()) == (404, {"error": "not_found"})
+
+
+def test_the_fast_amount_of_an_hour_row_is_the_exact_one(costs: Costs) -> None:
+    """`kept.AMOUNT` computes in `double precision` only what rounds to the micro-USD of `prices.AMOUNT_SQL`: at
+    products of exactly a half, next to it, beyond the safe bound and with the price of another resource. The prices the
+    migrations entered are compared as well."""
+    now = costs.now()
+    costs.price("vcpu", "1.8", now)  # half a micro-USD per vCPU-ms: every odd quantity is a half
+    costs.price("memory", "0.000000000001", now)
+    costs.price("disk", "0.022902171234", now)
+    costs.price("mac", "1000", now)
+    costs.price("egress", "0.09", now)
+    quantities = [*range(300), *(10**power + step for power in range(4, 16) for step in range(-3, 4)), 2**53 - 1]
+    with costs.hub.pool.connection() as connection:
+        entered = connection.execute("SELECT count(*)::int FROM hub.market_price").fetchone()
+        assert entered is not None
+        found = connection.execute(
+            f"SELECT count(*), count(DISTINCT p.resource), count(*) FILTER (WHERE {kept.AMOUNT} IS DISTINCT FROM"
+            f" {prices.AMOUNT_SQL}) FROM (SELECT q AS quantity, s AS source, s AS resource"
+            f" FROM unnest(%s::bigint[]) AS q, unnest(%s::text[]) AS s) r CROSS JOIN {kept.RATES_PER_UNIT} p",
+            (quantities, list(prices.PRICED)),
+        ).fetchone()
+    assert found == (len(quantities) * len(prices.PRICED) * entered[0], len(prices.PRICED), 0)
+
+
+def test_the_snapshot_of_a_read_compiles_nothing(costs: Costs) -> None:
+    with costs.hub.pool.connection() as connection, connection.transaction():
+        routes._snapshot(connection)
+        names = ("transaction_isolation", "jit", "max_parallel_workers_per_gather", "work_mem")
+        shown = [connection.execute(f"SHOW {name}").fetchone() for name in names]
+    assert shown == [("repeatable read",), ("off",), ("0",), (routes.WORK_MEM,)]

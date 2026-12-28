@@ -80,7 +80,7 @@ from agent_hub.centralbuilds.store import ranked_device, refusal_hold
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device import runner_version
 from agent_hub.errors import HubError
-from agent_hub.features import LOCAL, Switches
+from agent_hub.features import LOCAL, VM_LAUNCHER, Switches
 from agent_hub.http import limits
 from agent_hub.images import jobs, states, store
 from agent_hub.launcher import orders
@@ -497,6 +497,7 @@ def test_a_held_lock_ends_a_pass_at_once(placing: Placing) -> None:
     with _held(placing, "SELECT pg_advisory_xact_lock(%s)", store.LOCK):
         assert placing.place() is None
         assert placing.run() is None
+        assert placing.delete() is None
         assert placing.job() is None
     with _held(placing, "SELECT pg_advisory_xact_lock(%s)", occupancy.LOCK):
         assert placing.place() == 0
@@ -554,7 +555,7 @@ def test_the_cpu_decides_a_build_and_a_number_of_vms_never(placing: Placing) -> 
     assert placing.place() == 0
     assert placing.row(build)[0] == "waiting"
     for device in placing.devices:
-        placing.desk.online(device, {**MEASURED, "cpus": 8, "vm_slots_free": 0}, load=(10, 10))
+        placing.desk.online(device, {**MEASURED, "cpus": 8}, load=(10, 10))
     assert placing.place() == 1
     assert placing.row(build)[0] == "placed"
 
@@ -692,6 +693,36 @@ def test_a_move_picked_after_a_build_placed_between_plan_and_pick_counts_the_bui
         assert room.pick(connection, plan, now) == placement  # switched off: the judgement before
 
 
+def test_a_move_picked_after_a_build_took_the_targets_free_cores_goes_nowhere(
+    placing: Placing, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #3196: the target has RAM for the task beside a build placed after the plan, but its four free cores
+    are the build's; the pick finds no room by the CPU alone, and with the switch `central_images` off it picks as
+    before."""
+    monkeypatch.setitem(occupancy._bound, "central_images", True)
+    first, second = placing.devices
+    for device in placing.devices:
+        placing.desk.online(device, {**MEASURED, "cpus": 8}, load=(50, 10))  # four of eight cores free
+    now, online = placing.hub.clock(), placing.hub.config.device_online_seconds
+    with placing.hub.pool.connection() as connection:  # the plan, before the lock and before the build
+        found = load.candidates(connection, placing.desk.wg, now, online, run=True)
+        [(target, fit)] = room.eligible([item for item in found if item.device_id == second.id], now)
+        model = load.task_model(connection, placing.task)
+    placement = Placement(second.id, target.estimate_ms(fit))
+    plan = room.Plan(str(placing.task), first.id, 1024, (placement,), (target,), model)
+    with placing.hub.pool.connection() as connection, connection.transaction():
+        assert room.pick(connection, plan, now) == placement
+    _row(placing, states.PLACED, cpus=4, device=second.id, executor=placing.executor.id)
+    with placing.hub.pool.connection() as connection, connection.transaction():
+        [read] = room.with_image_memory(connection, [target])
+        assert read.reserved.image_cpus == 4
+        assert room.has_room(read, 1024, 0)  # by its RAM the target still holds the task
+        assert room.pick(connection, plan, now) is None
+    monkeypatch.setitem(occupancy._bound, "central_images", False)
+    with placing.hub.pool.connection() as connection, connection.transaction():
+        assert room.pick(connection, plan, now) == placement
+
+
 def test_an_image_build_is_not_placed_beside_a_start_granted_since_the_last_heartbeat(placing: Placing) -> None:
     """ADR-1774 section 1 point 3: a work start granted on a device since its last heartbeat (an open grant) holds its
     RAM (`store._booking`: `starts._offering`, `room.booked_many`) - here all the RAM the device reports free, so a
@@ -789,18 +820,18 @@ def _same(placing: Placing, seconds: int, figures: list[dict[str, Any]]) -> None
 
 def _between_plan_and_lock(monkeypatch: pytest.MonkeyPatch, write: Callable[[], object]) -> list[bool]:
     """Run `write` - a write of another connection, committed - once, after the placement pass read its plans and
-    right before it tries the placement's lock (`store._try_lock` with `occupancy.LOCK`); the list it returns names
+    right before it tries the placement's lock (`occupancy.try_lock`); the list it returns names
     that it ran."""
-    real = store._try_lock
+    real = occupancy.try_lock
     ran: list[bool] = []
 
-    def hooked(connection: Any, key: int) -> bool:
-        if key == occupancy.LOCK and not ran:
+    def hooked(connection: Any) -> bool:
+        if not ran:
             ran.append(True)
             write()
-        return real(connection, key)
+        return real(connection)
 
-    monkeypatch.setattr(store, "_try_lock", hooked)
+    monkeypatch.setattr(occupancy, "try_lock", hooked)
     return ran
 
 
@@ -947,20 +978,20 @@ def test_a_call_that_waits_for_the_audit_lock_gets_it_between_two_builds_of_a_pa
     the whole pass; the pass, which never waits for the lock, is held before its second transaction until then."""
     older = placing.hub.clock() - timedelta(seconds=2)
     builds = [_row(placing, store.WAITING, cpus=4, created=older + timedelta(seconds=n)) for n in range(2)]
-    real_lock, real_pass = store._try_lock, store.place_pass
+    real_lock, real_pass = occupancy.try_lock, store.place_pass
     seen: list[list[str]] = []
 
     def waits() -> None:
         with placing.hub.pool.connection() as other, other.transaction():
-            other.execute("SELECT pg_advisory_xact_lock(%s)", (occupancy.LOCK,))
+            other.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
             found = "SELECT state FROM hub.vm_image_build WHERE id = ANY(%s::uuid[]) ORDER BY created_at"
             seen.append([str(row[0]) for row in other.execute(found, (builds,)).fetchall()])
 
     waiting = threading.Thread(target=waits, daemon=True)
 
-    def hooked(connection: Any, key: int) -> bool:
-        taken = real_lock(connection, key)
-        if key == occupancy.LOCK and waiting.ident is None:
+    def hooked(connection: Any) -> bool:
+        taken = real_lock(connection)
+        if waiting.ident is None:
             assert taken
             waiting.start()
             deadline = time.monotonic() + 20
@@ -976,7 +1007,7 @@ def test_a_call_that_waits_for_the_audit_lock_gets_it_between_two_builds_of_a_pa
             waiting.join(20)
         return real_pass(connection, **values)
 
-    monkeypatch.setattr(store, "_try_lock", hooked)
+    monkeypatch.setattr(occupancy, "try_lock", hooked)
     monkeypatch.setattr(store, "place_pass", step)
     assert placing.place() == 2
     assert seen == [["placed", "waiting"]]
@@ -1619,6 +1650,32 @@ def test_a_live_build_a_report_holds_is_left_to_the_next_pass(placing: Placing) 
     assert done.lost == 1
 
 
+def test_a_pass_claims_and_checks_only_the_live_builds_that_are_free_and_unchanged(placing: Placing) -> None:
+    """The one claim of all judged live builds (`store._CHECK_LIVE`): a build another transaction holds is left as it
+    is, unchecked, while the free one beside it is sent back in the same pass; and a build that is no longer the row
+    the pass read - another attempt or another state - is not claimed either, nor marked checked."""
+    device = placing.devices[0]
+    held = _row(placing, states.PLACED, device=device.id, executor=placing.executor.id)
+    free = _row(placing, states.PLACED, device=device.id, executor=placing.executor.id)
+    features(placing.central, placing.executor)  # it serves no images any more: both builds are lost
+    with _held(placing, "SELECT 1 FROM hub.vm_image_build WHERE id = %s FOR UPDATE", held):
+        done = placing.run()
+    assert done is not None
+    assert done.lost == 1
+    assert (placing.row(held)[0], _checked(placing, held)) == ("placed", False)
+    assert (placing.row(free)[:2], _checked(placing, free)) == (("waiting", store.EXECUTOR_LOST), True)
+    read = store._build(placing.world.rows(store._ONE, held)[0])
+    now = placing.hub.clock()
+    with placing.hub.pool.connection() as connection, connection.transaction():
+        assert store._check_live(connection, [], now) == set()
+        assert store._check_live(connection, [dataclasses.replace(read, placements=2)], now) == set()
+        assert store._check_live(connection, [dataclasses.replace(read, state=states.STARTED)], now) == set()
+    assert not _checked(placing, held)
+    with placing.hub.pool.connection() as connection, connection.transaction():
+        assert store._check_live(connection, [read], now) == {read.id}
+    assert _checked(placing, held)
+
+
 def test_the_retirement_leaves_a_kind_whose_publications_another_transaction_holds(placing: Placing) -> None:
     """`run_pass` retires a kind only while its lock (`store.PUBLISH_LOCK`) is free, never waiting for it."""
     _retired(placing)
@@ -1648,6 +1705,20 @@ def test_the_launcher_of_a_device_that_holds_a_retired_image_gets_its_delete(pla
     assert done is not None
     assert done.deletes == 0  # the queued delete is left out
     assert placing.run(launcher=False) is not None
+
+
+def test_the_job_orders_the_launchers_deletes_only_while_the_launcher_is_on(placing: Placing) -> None:
+    """`jobs.loop` runs `store.delete_pass` only while the switch `vm_launcher` is on, and counts what it queued."""
+    sha256 = _retired(placing)
+    device = placing.devices[0].id
+    _report(placing, device, sha256)
+    on = placing.hub.config.features.on
+    for switches, deletes in ((on - {VM_LAUNCHER}, []), (on | {VM_LAUNCHER}, [(sha256,)])):
+        config = dataclasses.replace(placing.hub.config, features=Switches(LOCAL, switches))
+        done = jobs.loop(SimpleNamespace(config=config, pool=placing.hub.pool, clock=placing.hub.clock))
+        assert done is not None
+        assert done.deletes == len(deletes)
+        assert _deletes(placing, device) == deletes
 
 
 def test_an_image_retired_long_ago_gets_its_delete_too(placing: Placing) -> None:
@@ -2102,6 +2173,8 @@ def test_no_request_verifies_an_executor_itself(placing: Placing, monkeypatch: p
 
     monkeypatch.setattr(central_store, "executors", never)
     monkeypatch.setattr(central_store, "is_executor", never)
+    monkeypatch.setattr(store, "verify_executors", never)
+    monkeypatch.setattr(store, "certified_seqs", never)
     assert placing.report(device, second, "built", sha256=OTHER_SHA, size_bytes=SIZE).json() == {"state": "built"}
     stored = placing.report(placing.executor, second, "stored", sha256=OTHER_SHA, size_bytes=SIZE)
     assert stored.json() == {"state": "published"}
@@ -2116,6 +2189,33 @@ def test_no_request_verifies_an_executor_itself(placing: Placing, monkeypatch: p
     features(placing.central, placing.executor)  # it announces no images any more
     assert placing.run() is not None  # the job's next pass verifies it no more
     assert [image["address"] for image in placing.client(device).get(IMAGES).json()["images"]] == [None, None]
+
+
+def test_the_job_verifies_exactly_the_executors_of_the_central_area_that_announced_images(placing: Placing) -> None:
+    """`store.verify_executors` reads the newest certificate of each device that announced `central.images`
+    (`store._CANDIDATES`) and decides as the central area does (`agent_hub.central.store.executors`): an executor with
+    an older certificate beside its valid one counts; one whose newest certificate is older than its certification, one
+    without a certificate, one that announced no images and a decertified one do not."""
+    newer, unannounced, gone = (_other_executor(placing) for _ in range(3))
+    post(placing.central, certificate(placing.central, newer))  # a newer head: two certificates of one device
+    features(placing.central, unannounced)
+    placing.central.fleet.platform.post({"type": "device_decertify", "device": gone.id})
+    outdated, certified = placing.central.fleet.platform_device()
+    bare, _seq = placing.central.fleet.platform_device()
+    for device in (outdated, bare):
+        features(placing.central, device, store.EXECUTOR_FEATURE)
+    stored = (
+        "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at) VALUES (%s, %s, %s, %s)"
+        " RETURNING device_id"
+    )
+    placing.world.rows(stored, outdated.id, certified - 1, bytes(64), placing.hub.clock())
+    kept = "SELECT count(*) FROM hub.central_certificate WHERE device_id = %s"
+    assert placing.world.rows(kept, newer.id) == [(2,)]
+    found = verify(placing.hub)
+    assert [str(device) for device in found] == sorted([placing.executor.id, newer.id])
+    with placing.hub.pool.connection() as connection:
+        named = central_store.executors(connection, placing.hub.config.platform_root_key)
+        assert found == central_store._announced(connection, named, store.EXECUTOR_FEATURE)
 
 
 def test_the_images_of_several_serving_executors_have_their_own_addresses(placing: Placing) -> None:

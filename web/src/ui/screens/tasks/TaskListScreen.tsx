@@ -7,7 +7,7 @@
 //   6) under its labelled disclosure; then the ten tasks with the newest activity and "Show all {n}".
 // - `/o/:org/w/:wg/all`, the sub-page (`TaskListAllScreen`): every task in the sub-page shell – the title search, the
 //   state filter, the order, every other filter behind "More filters" of the shell's filter bar with their number, the
-//   active ones as chips, the one "Reset" – and the windowed list with "Load more". Its filters and order stand in the
+//   active ones as chips, the one "Reset" – and the windowed list. Its filters and order stand in the
 //   query of its address, the search text in the fragment.
 //
 // Both are the shared task table (`TaskTable.tsx`, also used by the task overview of the organization), its rows the
@@ -31,7 +31,7 @@ import { Disclosure } from '../../calm/Disclosure';
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage } from '../../calm/FullListPage';
 import { useUrlFilters } from '../../calm/useQuery';
-import { type Figure, Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
+import { type Figure, Overview } from '../../calm/Overview';
 import { Composer } from '../../composer/Composer';
 import { useI18n } from '../../i18n';
 import { Unlocking } from '../../unlock/Unlocking';
@@ -177,7 +177,7 @@ export function TaskListScreen() {
           // a row shows its task in the preview, as on the Tasks page: its facts (the ticket fields, "No PR") stand
           // there, not in the row
           preview
-          limit={OVERVIEW_LIMIT}
+          short
           empty={<p className="text-gray-600">{t('tasks.empty')}</p>}
         />
       </Overview>

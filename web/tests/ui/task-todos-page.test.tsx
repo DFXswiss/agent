@@ -23,6 +23,7 @@ import { setSwitch } from '../core/work/fixtures';
 import { appStandIn } from './app-stand-in';
 import { held, named, stored, TASK } from './task-page/kit';
 import { type WorkWorld, workWorld } from './work/world';
+import { readOn } from './reach';
 
 const TODOS = `GET /v1/tasks/${TASK}/todos`;
 const id = (n: number) => `0190f000-0000-7000-8000-0000000002${String(n).padStart(2, '0')}`;
@@ -72,7 +73,7 @@ async function readerWorld(): Promise<WorkWorld> {
 }
 
 const rows = () => screen.queryAllByTestId('todos.row');
-const loadMore = () => fireEvent.click(screen.getByTestId(/load-more$/));
+const loadMore = () => readOn('task.todos.page.rows');
 const pageTargets = (t: WorkWorld) => t.client.of(TODOS).map((call) => call.target.split('?')[1] ?? '');
 
 /** Drops the to-do `n` through its row menu and the confirmation. */
@@ -180,6 +181,18 @@ describe('the full to-do list of a task', () => {
     expect(rows()[0]).toHaveAttribute('data-todo', id(3));
   });
 
+  it('keeps to-dos of one state in the order of their positions when the open ones come first', async () => {
+    const t = await world();
+    const dropped = { state: 'dropped', dropped_by: t.me.id };
+    t.client.on(TODOS, () => todosAnswer([todo(1, dropped), todo(2), todo(3, dropped), todo(4)], 2));
+    mountPage(t);
+    await waitFor(() => expect(rows()).toHaveLength(4));
+    fireEvent.change(screen.getByTestId('task.todos.page.sort'), { target: { value: 'open' } });
+    await waitFor(() =>
+      expect(rows().map((row) => row.getAttribute('data-todo'))).toEqual([id(2), id(4), id(1), id(3)]),
+    );
+  });
+
   it('says a failed first read instead of the list, and reads again on request', async () => {
     const t = await world();
     let fail = true;
@@ -276,7 +289,7 @@ describe('a page read and a write that end in either order', () => {
     await waitFor(() => expect(rows()).toHaveLength(1));
     drop(1);
     await waitFor(() => expect(t.client.of(`POST /v1/tasks/${TASK}/todos/${id(1)}/drop`)).toHaveLength(1));
-    loadMore();
+    // the menu gave the focus to the last row, which brings the next page
     await waitFor(() => expect(rows()).toHaveLength(2));
     expect(screen.getByTestId('todos.summary')).toHaveAttribute('data-open', '5');
     await act(async () => slowWrite.resolve(writtenAnswer(todo(1, { state: 'dropped', dropped_by: t.me.id }), 4)));

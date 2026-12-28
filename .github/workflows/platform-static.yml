@@ -16,7 +16,7 @@
 # starts it by an event of its own. The gate ci-after-review-1.yml dispatches it for every pull request once a Review 1
 # comment names its current head (a draft also needs the label `ci`). A dispatch whose head is no longer the branch's
 # tip fails in its first step, without checkout. Every push to develop, staging and main runs it (no paths filter). On
-# develop a new push replaces the pending check and lets the running check finish.
+# develop the run of every head goes on to its end, whatever is merged after it.
 # On staging and main the new push cancels the older check.
 # The release pull request develop -> staging or staging -> main has no run of its own (ADR-957): its head is the tip of
 # develop or staging, whose push run checks exactly that commit, and its check run `static` lands on the commit the
@@ -60,10 +60,13 @@ permissions:
   contents: read
 
 concurrency:
-  # Develop only: finish the current sample and keep one replaceable pending run per workflow.
-  # Feature pushes still cancel old checks immediately. No merge waits for this group.
-  group: platform-static-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'push' || github.ref != 'refs/heads/develop' }}
+  # Develop has a group per head, so no newer merge replaces or cancels its run (ADR-957, addendum "Every head of
+  # develop gets its light result"); its name begins with no ref, so no other branch leads into it, except one
+  # whose name differs from develop only in case, at the same commit; it cancels no run in progress. Every other run
+  # shares the group of its ref: a newer commit cancels the older run at once.
+  group: >-
+    platform-static-${{ github.ref == 'refs/heads/develop' && format('head-of-develop-{0}', github.sha) || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/develop' }}
 
 jobs:
   static:
@@ -99,7 +102,7 @@ jobs:
           case "$EVENT" in
             workflow_dispatch)
               if [ "$HEAD_INPUT" != "$BRANCH_TIP" ]; then
-                echo "::error title=ci after review 1::the branch moved after the gate's check (${HEAD_INPUT} -> ${BRANCH_TIP}); post Review 1 for the new head"
+                echo "::error title=ci after review 1::the branch moved after the gate's check (${HEAD_INPUT} -> ${BRANCH_TIP}); the new head needs its own dispatch"
                 exit 1
               fi
               ;;

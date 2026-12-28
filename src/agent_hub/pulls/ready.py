@@ -14,10 +14,16 @@ An event begins its pass at once (`agent_hub.jobs.wake`); its interval is only t
   one budget, and while the guard holds the reader this job builds nothing, too.
 - It asks for the repositories the reader reads (`Reader.permitted`), and does nothing before the reader has its client.
 - A build the budget refuses ends the pass; the pull requests stay due.
-- It builds nothing while less than `RESERVE` of the window's quota is left: the installation's quota is the one the
-  sessions' operations spend as well, and the reader builds these pull requests in its pass all the same. On 2026-12-26
-  from 23:00 to 23:17 UTC the job alone sent 4,681 counted requests of the 7,850 of the hour, and the quota had been
-  spent before the end of every hour since the job's release at 19:28 UTC.
+- While less than `RESERVE` is left in any live window of the installation - of either REST budget (`core`, two by
+  endpoint family, ADR-1914) or of GraphQL (`RateGuard.left_below`) - it builds only the pull requests with a live merge
+  request, the open release pull request (`hubfacts._RELEASE`, ADR-1821 section 15), or with the clean reviews their
+  base needs, no failed check and no conflict (`hubfacts._AWAITED`), and nothing once the guard pauses: these budgets
+  are the ones the sessions' operations spend as well. One whose checks still run is among them: the hub's row does
+  not say whether a check that runs is one the merge needs.
+  On 2026-12-26 from 23:00 to 23:17 UTC the job alone sent 4,681 counted requests of the 7,850 of the
+  hour, and the quota had been spent before the end of every hour since the job's release at 19:28 UTC. Until
+  2026-12-27 it built nothing at all below the reserve and left these to the reader, which did not renew them in time:
+  finished pull requests waited without fresh facts (DFXswiss/packages#423).
 """
 
 from __future__ import annotations
@@ -30,8 +36,8 @@ from typing import Any
 from agent_hub import github_access
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
-from agent_hub.pulls import reader, store, told
-from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
+from agent_hub.pulls import etag_figures, reader, store, told
+from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, named
 
 LOG = logging.getLogger("agent_hub.pulls")
 INTERVAL_SECONDS = 5.0
@@ -41,7 +47,7 @@ GATHER_SECONDS = 0.2
 
 
 RESERVE = 0.5
-"""The share of the window's quota the job leaves to everything else (module docstring)."""
+"""The share of each quota below which the job builds only what is reviewed or asked to merge (module docstring)."""
 
 
 class _Lane:
@@ -54,7 +60,7 @@ class _Lane:
 def _client(context: Any, found: reader.Reader) -> GitHubApp | None:
     """The job's own client under the reader's guard (tied again on every pass: the reader may get a new one)."""
     if _Lane.app is None:
-        _Lane.app = github_access.client_for(context.config, parallel=True)
+        _Lane.app = named(github_access.client_for(context.config, parallel=True), etag_figures.READY)
     if _Lane.app is not None and found.app is not None:
         _Lane.app.guard = found.app.guard
     return _Lane.app
@@ -68,8 +74,9 @@ def run(context: Any) -> int:
     if found is None or found.app is None:
         return 0
     now = context.clock().timestamp()
-    if found.app.guard.paused_until(now) is not None or found.app.guard.left_below(RESERVE, now):
+    if found.app.guard.paused_until(now) is not None:
         return 0
+    scarce = found.app.guard.left_below(RESERVE, now)
     app = _client(context, found)
     if app is None:
         return 0
@@ -79,7 +86,7 @@ def run(context: Any) -> int:
     if _Lane.loop is None:
         _Lane.loop = asyncio.new_event_loop()
     try:
-        return _Lane.loop.run_until_complete(hubfacts.build_told(context, app, repos))
+        return _Lane.loop.run_until_complete(hubfacts.build_told(context, app, repos, scarce=scarce))
     except GitHubAppError as error:
         if error.code not in reader.HOLDING:
             raise

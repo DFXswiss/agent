@@ -1,3 +1,31 @@
 {
-  "repositories": []
+  "repositories": [
+    {
+      "repo": "DFXswiss/agent",
+      "endpoints_per_vm": 60,
+      "seconds_per_endpoint": 13
+    },
+    {
+      "repo": "DFXswiss/app",
+      "endpoints_per_vm": 40,
+      "seconds_per_endpoint": 30,
+      "beside": ["alias:api", "DFXswiss/wallet-api", "DFXswiss/front-api"]
+    },
+    {
+      "repo": "DFXswiss/wallet-api",
+      "endpoints_per_vm": 60,
+      "seconds_per_endpoint": 10
+    },
+    {
+      "repo": "DFXswiss/front-api",
+      "endpoints_per_vm": 60,
+      "seconds_per_endpoint": 10
+    },
+    {
+      "alias": "api",
+      "endpoints_per_vm": 60,
+      "seconds_per_endpoint": 8,
+      "least_cores": 4
+    }
+  ]
 }

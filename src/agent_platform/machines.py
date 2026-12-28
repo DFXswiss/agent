@@ -1,8 +1,8 @@
 """The waiting and run time of a task's test runs (ADR-477 section 6; twin of `web/src/core/consumption/machines.ts`).
 
 The hub never sees these: they live in the task's sealed `test.run` events (`ready_ms`: the wait for the test VM,
-`duration_ms`: the run). A work VM is not logged (ADR-3022), so its commands and their waiting time are no part of
-this; its measured runtime, CPU and memory are the hub's (`workvms` of `GET /v1/tasks/{task}/consumption`).
+`duration_ms`: the run). A work VM is not logged (ADR-3022): its measured runtime, CPU and memory are the hub's
+(`workvms` of `GET /v1/tasks/{task}/consumption`), and of its jobs only those stored before that are known.
 `machines(...)` takes the verified bodies (with the time of their event) and gives:
 
 - **test runs**, the newest state of each run: requested at (its start once the VM was ready, `started_at`, minus the
@@ -12,6 +12,11 @@ this; its measured runtime, CPU and memory are the hub's (`workvms` of `GET /v1/
   them the cores and MiB of its old size name from the hub's `sizes` (history; null for a size it does not name;
   `size` names the old name, null for a run of the packages). A run still waiting for its VM has no event yet: it
   appears once its VM is ready;
+- **stored jobs** (`workvm.run`), the newest state of each: its machine, started at, run time and result. Nothing
+  follows them, so nothing of them grows: of a job whose newest state is `running` the end is not known
+  (`unended`: never recorded, or its event removed by the cleanup class of 2026-12, ADR-111); its run time is null
+  and no part of the sum. `jobs_note` says that they end with the release that stopped recording
+  them, null for a task without any;
 - **summary**: counts per result and the summed waiting and run times; `unmeasured` counts the test runs - the use
   inside them is "not measured". The capacity the VMs reserved is the hub's (`total.equivalent.resources` of
   `GET /v1/tasks/{task}/consumption`: vCPU-hours and GiB-hours), never computed here; a reservation is never use.
@@ -25,6 +30,11 @@ from typing import Any
 from agent_platform.workvm import _ms
 
 LOST = "lost"
+UNENDED = "unended"
+"""The result of a stored job whose end is not known."""
+JOBS_NOTE = (
+    "only the jobs up to the release that stopped recording them (ADR-3022); later ones are not listed or summed"
+)
 
 
 def _latest(items: Iterable[tuple[str, Mapping[str, Any]]], key: str) -> dict[str, Mapping[str, Any]]:
@@ -78,16 +88,46 @@ def test_runs(
     return sorted(rows, key=lambda row: (row["requested_at_ms"], row["run_id"]), reverse=True)
 
 
-def machines(runs: Iterable[tuple[str, Mapping[str, Any]]], now: int, *, sizes: Mapping[str, Any]) -> dict[str, Any]:
-    """The test runs and their summary (module docstring); `sizes`: the hub's cores and MiB of each size."""
+def stored_jobs(items: Iterable[tuple[str, Mapping[str, Any]]]) -> list[dict[str, Any]]:
+    """The jobs of `(ts, workvm.run body)` pairs (module docstring), newest start first."""
+    rows = []
+    for job in _latest(items, "job_id").values():
+        ended = job["state"] != "running"
+        rows.append(
+            {
+                "job_id": job["job_id"],
+                "machine_id": job["workvm_id"],
+                "started_at_ms": _ms(job["started_at"]),
+                "run_ms": int(job["duration_ms"]) if ended else None,
+                "result": job["state"] if ended else UNENDED,
+            }
+        )
+    return sorted(rows, key=lambda row: (row["started_at_ms"], row["job_id"]), reverse=True)
+
+
+def machines(
+    runs: Iterable[tuple[str, Mapping[str, Any]]],
+    job_items: Iterable[tuple[str, Mapping[str, Any]]],
+    now: int,
+    *,
+    sizes: Mapping[str, Any],
+) -> dict[str, Any]:
+    """The test runs, the stored jobs and their summary (module docstring); `sizes`: the hub's cores and MiB of each
+    size."""
     tests = test_runs(runs, now, sizes)
+    jobs = stored_jobs(job_items)
     return {
         "test_runs": tests,
+        "jobs": jobs,
+        "jobs_note": JOBS_NOTE if jobs else None,
         "summary": {
             "test_runs": len(tests),
             "test_results": _counts(test["result"] for test in tests),
             "test_waiting_ms": sum(test["waiting_ms"] for test in tests),
             "test_run_ms": sum(test["run_ms"] for test in tests),
+            "jobs": len(jobs),
+            "job_results": _counts(job["result"] for job in jobs),
+            "job_run_ms": sum(job["run_ms"] or 0 for job in jobs),
             "lost": sum(1 for test in tests if test["result"] == LOST),
             "unmeasured": {"test_runs": len(tests)},
         },

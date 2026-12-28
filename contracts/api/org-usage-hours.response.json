@@ -2,58 +2,109 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-usage-hours.response.json",
   "title": "GET /v1/orgs/{org}/usage/hours response",
-  "description": "The token use per hour of a workspace (03-api.md section 4.8, ADR-896 section 8): per hour of the span the sum of the four token counts of every session of the organization, on any access (`hub.token_usage`). `hours[].tokens` the hour's total; `people` one line per person who used tokens in the span (`user_id`, never a name), the largest `total` first; `categories` one line per access kind that holds tokens, in the order pool, shared, own_subscription, own_key, platform, unknown; `total` the span's sum. Every line has one value per hour, in the order of `hours`, and adds up to its `total`; the lines of `people` and of `categories` each add up to the hours, the hours to `total`. `since` is the start of the hour that holds the requested `since`, `until` the end of the span; every hour from `since` that begins before `until` is listed, oldest first, also one without use. Numbers and user IDs only.",
-  "type": "object",
-  "properties": {
-    "since": {
-      "$ref": "../common.json#/$defs/time"
+  "description": "The token use per hour of a workspace (03-api.md section 4.8, ADR-896 section 8): per hour of the span the sum of the four token counts of every session of the organization, on any access (`hub.token_usage`). `hours[].tokens` the hour's total; `people` one line per person who used tokens in the span (`user_id`, never a name), the largest `total` first; `categories` one line per access kind that holds tokens, in the order pool, shared, own_subscription, own_key, platform, unknown; `total` the span's sum. Every line has one value per hour, in the order of `hours`, and adds up to its `total`; the lines of `people` and of `categories` each add up to the hours, the hours to `total`. `since` is the start of the hour that holds the requested `since`, `until` the end of the span; every hour from `since` that begins before `until` is listed, oldest first, also one without use. Numbers and user IDs only. The answer has one of two shapes: `pending` while the hub makes the figures, `complete` with them.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/pending"
     },
-    "until": {
-      "$ref": "../common.json#/$defs/time"
-    },
-    "minute": {
-      "type": "integer",
-      "enum": [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55]
-    },
-    "total": {
-      "$ref": "#/$defs/tokens"
-    },
-    "hours": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/hour"
-      },
-      "minItems": 1,
-      "maxItems": 2210
-    },
-    "people": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/person"
-      },
-      "maxItems": 10000
-    },
-    "categories": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/category"
-      },
-      "maxItems": 6
-    },
-    "people_rest": {
-      "$ref": "#/$defs/rest"
-    },
-    "categories_rest": {
-      "$ref": "#/$defs/rest"
-    },
-    "prepared": {
-      "type": "boolean",
-      "description": "only in the answer to `partial=true`: false while the hub still sums hours of the span, so that tokens of older hours may be missing in every figure (SUB-HOURS-PREPARED, ADR-2880); an answer without it misses none"
+    {
+      "$ref": "#/$defs/complete"
     }
-  },
-  "required": ["since", "until", "minute", "total", "hours", "people", "categories", "people_rest", "categories_rest"],
-  "additionalProperties": false,
+  ],
   "$defs": {
+    "pending": {
+      "type": "object",
+      "description": "the figures are not made yet: every field of figures is null, and the client asks again with `order.id` (SUB-HOURS-ORDER)",
+      "properties": {
+        "since": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "until": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "minute": {
+          "type": "integer",
+          "enum": [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55]
+        },
+        "order": {
+          "description": "SUB-HOURS-ORDER (ADR-2880 point 9). `id`: the order the hub keeps for the figures, sent as the query parameter `order` to fetch them; `state`: `waiting` while other orders are made before it, `working` while it is made.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{22}$"
+            },
+            "state": {
+              "type": "string",
+              "enum": ["waiting", "working"]
+            }
+          },
+          "required": ["id", "state"],
+          "additionalProperties": false
+        },
+        "total": { "type": "null" },
+        "hours": { "type": "null" },
+        "people": { "type": "null" },
+        "categories": { "type": "null" },
+        "people_rest": { "type": "null" },
+        "categories_rest": { "type": "null" }
+      },
+      "required": ["since", "until", "minute", "order", "total", "hours", "people", "categories", "people_rest", "categories_rest"],
+      "additionalProperties": false
+    },
+    "complete": {
+      "type": "object",
+      "description": "the figures are made; an older hub sends only this shape",
+      "properties": {
+        "since": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "until": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "minute": {
+          "type": "integer",
+          "enum": [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55]
+        },
+        "total": {
+          "$ref": "#/$defs/tokens"
+        },
+        "hours": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/hour"
+          },
+          "minItems": 1,
+          "maxItems": 2210
+        },
+        "people": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/person"
+          },
+          "maxItems": 10000
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/category"
+          },
+          "maxItems": 6
+        },
+        "people_rest": {
+          "$ref": "#/$defs/rest"
+        },
+        "categories_rest": {
+          "$ref": "#/$defs/rest"
+        },
+        "prepared": {
+          "type": "boolean",
+          "description": "in every answer with figures: false while the hub still sums hours of the span, so that tokens of older hours may be missing in every figure (SUB-HOURS-PREPARED, ADR-2880); figures without it, from an older hub, miss none"
+        }
+      },
+      "required": ["since", "until", "minute", "total", "hours", "people", "categories", "people_rest", "categories_rest"],
+      "additionalProperties": false
+    },
     "tokens": {
       "type": "integer",
       "minimum": 0,
@@ -123,7 +174,7 @@
     },
     "category": {
       "type": "object",
-      "description": "the tokens of one access kind in the span and per hour: pool (the operator's subscriptions and token files), shared (a member's subscription shared with the organization), own_subscription, own_key (an own API key), platform (the platform's model access), unknown (an older runner)",
+      "description": "the tokens of one access kind in the span and per hour: pool (the operator's subscriptions; before 2026-12-27 also token files), shared (a member's subscription shared with the organization), own_subscription, own_key (an own API key), platform (the platform's model access), unknown (an older runner)",
       "properties": {
         "category": {
           "type": "string",

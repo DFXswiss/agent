@@ -13,7 +13,8 @@
     ["source_changed_at", "timestamp with time zone"],
     ["freeze_revision", "bigint"],
     ["repo_revision", "bigint"],
-    ["rules", "jsonb"]
+    ["rules", "jsonb"],
+    ["ready_sha", "text"]
   ],
   "primary_key": ["repo_id", "number"],
   "indexes": [
@@ -29,7 +30,8 @@
       "the stored decision of a pull request (E-93, ADR-1869 part 1, migration 20261222132748_e93_pull_decision)",
       "and the freeze revision it was computed on (ADR-2363 point 5, migration 20261223215905_merge_freeze_revision)",
       "and the repository's revision it was computed on (#2383, migration 20261223230115_core_repo_decision_revision)",
-      "and the outcome of every rule as codes, never a name or a text (#2505, migration 20261224120000_pull_decision_rules)"
+      "and the outcome of every rule as codes, never a name or a text (#2505, migration 20261224120000_pull_decision_rules)",
+      "and the head it last found ready, a commit (migration 20261227045200_pull_decision_ready)"
     ],
     "primary_key": [
       "E-93, ADR-1869 part 1"

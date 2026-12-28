@@ -3,11 +3,13 @@ and leaves the earlier one with its end, while `org_member` keeps only the newes
 append and equal after `agent-hub rebuild-projections`; and the one-time fill `orgs.fill_member_spans`, which writes
 the earlier memberships the migration could not copy, per org under its row lock, restartable and only once, writes
 nothing where there is nothing to fill, and waits for the disk in no statement (02-data-model.md section 2.2,
-08-monitoring.md section 6.3)."""
+08-monitoring.md section 6.3); and that the helpers with which these tests store their data wait for it in none either
+(F-PR2306)."""
 
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import threading
 import time
 from collections.abc import Iterator
@@ -30,24 +32,18 @@ from agent_hub.http import timing
 from agent_hub.jobs.runner import JobRunner
 from agent_hub.orgs import jobs
 from agent_hub.orgs.projections import fill_spans, rebuild_orgs
-from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.agents.support import stored_agent
+from tests.platform.hub.conftest import HubDatabase, KeyRing
+from tests.platform.hub.events.support import Scene
 from tests.platform.hub.lock_waits import until_waiting
-from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
+from tests.platform.hub.orgs.support import Actor, OrgDraft, PlatformLog, World, insert_platform_entries, new_id
+from tests.platform.hub.seeding import storing
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
 SPANS = "SELECT org_id, principal_id, kind, joined_seq, removed_seq FROM hub.org_member_span ORDER BY 1, 2, 4"
 CURSOR = "SELECT after_org::text, done FROM hub.org_member_span_fill"
 START = "INSERT INTO hub.org_member_span_fill (id, after_org) VALUES (1, %s)"
 """A cursor row that stands after the given org (the fill went that far)."""
-
-
-@contextmanager
-def storing(world: World) -> Iterator[psycopg.Connection[Any]]:
-    """A transaction with which a test stores its own state. Its commit does not wait for the disk, so a stall of the
-    disk under the test is no slow statement of the hub; what the job's commits wait for is tested with `slow_flush`."""
-    with world.hub.pool.connection() as connection, connection.transaction():
-        connection.execute("SELECT pg_catalog.set_config('synchronous_commit', 'off', true)")
-        yield connection
 
 
 def leave_and_rejoin(world: World, draft: OrgDraft, member: Actor) -> None:
@@ -69,7 +65,7 @@ def leave_and_rejoin(world: World, draft: OrgDraft, member: Actor) -> None:
 def as_migrated(world: World) -> None:
     """The state right after migration `20261215074814_org_member_span`: only the newest membership of every member,
     and the fill not yet run."""
-    with storing(world) as connection:
+    with storing(world.hub.pool) as connection:
         connection.execute("DELETE FROM hub.org_member_span")
         connection.execute(
             "INSERT INTO hub.org_member_span (org_id, principal_id, kind, joined_seq, removed_seq)"
@@ -112,7 +108,7 @@ def test_a_member_that_left_and_joined_again_keeps_both_spans_and_a_rebuild_writ
     ]
     incremental = world.rows(SPANS)
     assert rebuilt(world) == incremental
-    with storing(world) as connection:
+    with storing(world.hub.pool) as connection:
         assert rebuild_orgs(connection, world.hub.config) == 1
     assert world.rows(SPANS) == incremental
 
@@ -151,7 +147,7 @@ def test_a_stopped_fill_restarts_after_the_last_org_done(world: World) -> None:
     as_migrated(world)
     first, second = sorted(draft.id for draft in orgs)
     # one org done, then the process stopped: its transaction committed the cursor with its rows
-    with storing(world) as connection:
+    with storing(world.hub.pool) as connection:
         connection.execute(START, (None,))
         assert jobs.fill_next(connection, world.hub.config.platform_root_key)
     assert world.rows(CURSOR) == [(first, False)]
@@ -176,7 +172,7 @@ def test_a_join_during_the_fill_of_its_org_waits_for_it_and_is_kept(world: World
     as_migrated(world)
     found = world.rows("SELECT id::text FROM hub.org WHERE id < %s ORDER BY id DESC LIMIT 1", draft.id)
     earlier = found[0][0] if found else None
-    with storing(world) as connection:
+    with storing(world.hub.pool) as connection:
         connection.execute(START, (earlier,))
         assert jobs.fill_next(connection, world.hub.config.platform_root_key)
         newcomer = world.user()
@@ -195,7 +191,7 @@ def test_without_a_cursor_row_the_first_pass_writes_it_and_an_unknown_org_is_ski
     draft = world.public_org()
     rows = world.rows(SPANS)
     key = world.hub.config.platform_root_key
-    with storing(world) as connection:
+    with storing(world.hub.pool) as connection:
         # an org that is not there is left alone: no row written, nothing raised
         fill_spans(connection, UUID(new_id()), key)
         assert connection.execute(SPANS).fetchall() == rows
@@ -264,7 +260,7 @@ def test_a_stop_after_a_recorded_org_restarts_after_it(world: World) -> None:
     as_migrated(world)
     set_head(world, damaged, "0" * 64)
     found = world.rows("SELECT id::text FROM hub.org WHERE id < %s ORDER BY id DESC LIMIT 1", damaged.id)
-    with storing(world) as connection:
+    with storing(world.hub.pool) as connection:
         connection.execute(START, (found[0][0] if found else None,))
         # the damaged org is recorded and passed; the process stops right after
         assert jobs.fill_next(connection, world.hub.config.platform_root_key) == (UUID(damaged.id), False)
@@ -280,7 +276,9 @@ MEMBERS = 24
 """The memberships of the larger org of the filled hub."""
 FLUSH = {"commit_delay": 100_000, "commit_siblings": 0}
 """PostgreSQL's own settings that make a flush of the write-ahead log slow without a slow disk: a commit that waits for
-it first sleeps `commit_delay` microseconds (the most the server takes), however few transactions are open."""
+it first sleeps `commit_delay` microseconds (the most the server takes), however few transactions are open. It sleeps
+with the server's lock of the log's write in hand, so every waiting commit of any other session stands behind it: a
+test that uses them stalls the tests beside it, so those of this file are marked `timing` and run alone (F-PR2306)."""
 
 
 @contextmanager
@@ -334,6 +332,7 @@ def no_statement_over_the_budget(figures: list[timing.StatementFigures]) -> None
     assert largest.largest <= timing.BUDGET_SECONDS, largest
 
 
+@pytest.mark.timing
 def test_the_first_start_of_a_hub_without_an_org_waits_for_no_disk(
     migrated_db: HubDatabase, hub_config: HubConfig
 ) -> None:
@@ -344,6 +343,7 @@ def test_the_first_start_of_a_hub_without_an_org_waits_for_no_disk(
         assert admin.execute(CURSOR).fetchall() == [(None, True)]
 
 
+@pytest.mark.timing
 def test_a_pass_of_a_filled_hub_waits_for_no_disk(world: World, migrated_db: HubDatabase) -> None:
     """The state of production: its orgs are filled, so the pass at the start and each hourly one write nothing."""
     first, _second = orgs_with_a_rejoin(world, 2)
@@ -357,6 +357,7 @@ def test_a_pass_of_a_filled_hub_waits_for_no_disk(world: World, migrated_db: Hub
     assert world.rows(SPANS) == filled == rebuilt(world)
 
 
+@pytest.mark.timing
 def test_a_pass_that_fills_waits_for_the_disk_in_no_statement(world: World, migrated_db: HubDatabase) -> None:
     """The sweep of a hub migrated with orgs, then the retry of an org whose log verifies again: both write, and no
     `COMMIT` of them holds the wait for the disk."""
@@ -374,7 +375,7 @@ def test_a_pass_that_fills_waits_for_the_disk_in_no_statement(world: World, migr
 
 
 def set_head(world: World, draft: OrgDraft, head: str) -> None:
-    with storing(world) as connection:
+    with storing(world.hub.pool) as connection:
         connection.execute("UPDATE hub.org SET log_head_hash = %s WHERE id = %s", (head, draft.id))
 
 
@@ -411,7 +412,7 @@ def test_a_pass_that_wrote_ends_once_it_is_on_the_disk_and_a_vain_retry_writes_n
 
 def test_until_durable_looks_again_until_the_log_is_on_the_disk(world: World) -> None:
     """After its return a commit that did not wait is on the disk."""
-    with storing(world) as connection:
+    with storing(world.hub.pool) as connection:
         connection.execute("UPDATE hub.org_member_span_fill SET done = done WHERE id = 1")
         ((end,),) = connection.execute("SELECT pg_catalog.pg_current_wal_insert_lsn()::text").fetchall()
     jobs.until_durable(world.hub.pool)
@@ -438,7 +439,7 @@ def test_the_migration_finishes_the_fill_only_where_there_is_no_org(world: World
     text = Path(migrate.__file__).with_name("migrations").joinpath(f"{SEED}.sql").read_text(encoding="utf-8")
 
     def run() -> list[tuple[Any, ...]]:
-        with storing(world) as connection:
+        with storing(world.hub.pool) as connection:
             connection.execute(text)
         return world.rows(CURSOR)
 
@@ -448,12 +449,43 @@ def test_the_migration_finishes_the_fill_only_where_there_is_no_org(world: World
     expected = world.rows(SPANS)
     as_migrated(world)
     assert run() == []
-    with storing(world) as connection:
+    with storing(world.hub.pool) as connection:
         connection.execute(START, (None,))
     assert run() == [(None, False)]
     assert jobs.fill_member_spans(context(world)) == 1
     assert run() == [(draft.id, True)]
     assert world.rows(SPANS) == expected
+
+
+@pytest.mark.timing
+def test_the_preparation_of_a_test_waits_for_the_disk_in_no_statement(world: World, migrated_db: HubDatabase) -> None:
+    """F-PR2306: the shared helpers store users, devices, agents, invitations, tasks and log entries on the hub's pool,
+    where the guard counts each `COMMIT` as the hub's. While one that waits for the disk takes over 100 ms, none of
+    theirs does."""
+    draft = world.public_org()
+    owner = "preparation of a test"
+    assert waiting_commit(migrated_db) > timing.BUDGET_SECONDS
+    with slow_flush(migrated_db) as pool, timing.attributed(owner):
+        slow = World(dataclasses.replace(world.hub, pool=pool, keys=KeyRing(pool, world.hub.clock)))
+        user, device = slow.user(), slow.device()
+        slow.hub.keys.device()
+        slow.platform_invite(user)
+        platform = PlatformLog()
+        platform.certify(device)
+        insert_platform_entries(pool, platform.entries, world.hub.clock())
+        draft.world = slow
+        slow.join(draft, user)
+        stored_agent(slow.hub, UUID(user.id))
+        admin = draft.founder
+        scene = Scene(slow, draft, admin, user, user, device, device, admin, draft.default_wg)
+        scene.new_task()
+        scene.start_session()
+    figures = [item for item in timing.TIMINGS.snapshot().statements if item.owner == f"job {owner}"]
+    # session, identity, device, device key, invitation, platform entries, the two appends of the join, the agent's user
+    # and the agent, the task, and the task with its session
+    assert sum(item.count for item in figures if item.shape.text == "COMMIT") == 12
+    no_statement_over_the_budget(figures)
+    assert len(spans_of(world, draft.id)) == 2
 
 
 def test_the_fill_is_a_job_at_start() -> None:

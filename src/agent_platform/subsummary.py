@@ -3,11 +3,7 @@
 
 Nothing here computes a figure: every number comes from `GET /v1/me/subscriptions/summary` as it is (2026-12-04: "Ich
 erwarte nicht von dir, dass du das berechnest. Ich erwarte von dir, dass du das nachguckst."), and depends only on the
-database (2026-12-10: the hub decides itself which records verify). The tool only brings, as the page does (`query`),
-per record with a name the key of its name (`names`: the first 16 hex digits of the SHA-256 of the name in lower
-case; the primary record by its own sealed name), so the hub recognises a token file named like a record - only for
-the holder of the platform role `operator` with an organization the platform log grants (`token_files`): nobody else
-has token files, and the hub would learn a guessable name for nothing. Names, the order by name and the texts are the
+database (2026-12-10: the hub decides itself which records verify). Names, the order by name and the texts are the
 tool's.
 
 - `subscriptions summary [--fable] [--sort name|least-free|usable-again]`: per category of the page ("DFX Workspace":
@@ -16,16 +12,17 @@ tool's.
   further use, and the subscriptions that do not recover without an action per reason, each named - "not recovering
   without an action (left out of the preview): 2 refused by the provider (a new login: Zeta, seat-b)") and its figures
   (`categories`, with `free_again` and `not_recovering`: per reason `reason`, `count` and, from a hub that names them,
-  `subscriptions` - each `id` (the hub's key) and `name` as in `accounts`, and `next`, the command that logs it in
-  again, exactly when its entry of `subscriptions list` has that command as `next` (`login_command`); none for one the
-  platform renews, the primary record, a token file or a shared one; `preview_lines`: every line of the category's
-  preview, one per provider, each with its own `free_again` and `not_recovering` - with several lines the category's
-  two lists hold every line's items, each with its `provider`, and its line names each provider, `_per_line`), with
-  every subscription: its net free figure, usable or not and when
-  (usable again, or the reset of its tightest window), its counted windows. `--fable`: only what is left for Fable (the
-  switch of the page). `--sort` (the control "Sorted by" of the page, 2026-12-04; sorting only, nothing is left out):
-  `name` (the default, as on the page: the own subscription first, then by the name in lower case - a token file by its
-  label, a record without a name or one that does not open by its key -, then by key), `least-free` (the hub's rank by
+  `subscriptions` - each `id` (the hub's key), `provider` and `name` as in `accounts`, and `next`, the command that
+  logs it in again, exactly when its entry of `subscriptions list` has that command as `next` (`login_command`); none
+  for one the platform renews, the primary record or a shared one; `preview_lines`: every line of the
+  category's preview, one per provider, each with its own `free_again` and `not_recovering` - with several lines the
+  category's two lists hold every line's items, each with its `provider`, and its line names each provider,
+  `_per_line`), with every subscription (`accounts`): its `provider` (SUB-PROVIDER), its net free figure, usable or
+  not and when (usable again, or the reset of its tightest window), its counted windows. `--fable`: only what is
+  left for Fable (the switch of the page). `--sort` (the control "Sorted by" of the page, 2026-12-04; sorting only,
+  nothing is left out):
+  `name` (the default, as on the page: the own subscription first, then by the name in lower case - a record
+  without a name or one that does not open by its key -, then by key), `least-free` (the hub's rank by
   the figure, none last) or `usable-again` (the hub's rank: usable now first, then the soonest usable again); the
   subscriptions of one rank by name. The subscriptions of other owners follow the own ones apart, in the same order
   among themselves, as on the page. Every figure is the page's; the names behind a reason and their `next` are the
@@ -33,7 +30,7 @@ tool's.
   `docs/platform/agent-parity.md`, rows `subscriptions-summary` and `subscriptions-preview`). From a hub that sends
   `owner_requests` (SUB-REFUSED) also the subscriptions that ask the caller for a login or a check - the figure
   "Action needed" of the page and its list "Waiting for your login or check": `owner_requests` with the hub's `count`
-  as it is and its `subscriptions` in the hub's order, each `id`, `name` and `next` as in `not_recovering`
+  as it is and its `subscriptions` in the hub's order, each as in `not_recovering`
   (`_held_one`), and the line "Action needed: 2 (seat-a, Team)" after the lines of the categories ("Action needed: 0"
   without one); from an older hub neither.
 - `subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]`: the course of "net x% free" per category
@@ -60,7 +57,6 @@ A malformed answer of the hub is `response_invalid`.
 
 from __future__ import annotations
 
-import hashlib
 import math
 import time
 from collections.abc import Callable
@@ -68,7 +64,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import subaddresses, urgencyhold
+from agent_platform import subaddresses, sublist, urgencyhold
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -83,11 +79,11 @@ def now_ms() -> int:
 
 
 ROUTE = "/v1/me/subscriptions/summary"
-OPERATOR = "operator"
 SHARED = "shared"
 """The source of a subscription of another owner the user's sessions may use (ADR-703)."""
-PROGRAM = "program"
-"""The source of the user's own subscription login of the second agent program (while the hub has `multi_agent` on)."""
+TOKEN_FILE = "operator"
+"""The source of a token file of a platform device, which only an older hub still lists: it is no subscription, so the
+tool names none (`_shown`), as the page; the hub's counts and figures stay as they are."""
 SORTS = ("name", "least-free", "usable-again")
 """The choices of "Sorted by" (2026-12-04), the page's default first."""
 HUB_ORDER = {"least-free": "least_free", "usable-again": "usable_again"}
@@ -112,73 +108,66 @@ NOTE = (
 )
 
 
-def name_key(name: str) -> str:
-    """The key the hub recognises a name by (module docstring)."""
-    return hashlib.sha256(name.lower().encode()).hexdigest()[:16]
-
-
 def _record_name(entry: dict[str, Any]) -> str | None:
     """The sealed name of a listed record (the primary one's own name, not `own sessions`)."""
     name = entry.get("record_name") if entry.get("primary") else entry.get("name")
     return name if isinstance(name, str) else None
 
 
-def query(entries: list[dict[str, Any]], *, names: bool) -> dict[str, str]:
-    """The keys of the sealed names from the entries of `subscriptions list` (module docstring), only with `names`
-    (`token_files`); never what the tool could open: the hub decides itself which records verify (owner rule
-    2026-12-10)."""
-    keys = [
-        f"{entry['id']}:{name_key(name)}"
-        for entry in entries
-        if names and entry.get("status") != "unverifiable" and (name := _record_name(entry)) is not None
-    ]
-    return {"names": ",".join(keys)} if keys else {}
-
-
-def token_files(account: Account) -> bool:
-    """Whether the hub lists token files for the caller and so needs the keys of the names: the holder of the platform
-    role `operator` who is a member of an organization the verified platform log grants the operator's subscriptions
-    (as the page, `operatorOrgs`, and the hub's own choice of the organizations). Nobody else sends a key: the hub would
-    learn a guessable name for nothing."""
-    platform = account.platform()
-    if not platform.has_role(account.user_id, OPERATOR):
-        return False
-    orgs = {str(item.get("org_id")) for item in account.me().get("orgs", [])}
-    return any(platform.operator_subscriptions.get(org, False) for org in orgs)
-
-
 ORDER_PAUSES = (0.1, 0.15, 0.25, 0.4, 0.5)
 """The pauses before the figures are asked for again in seconds, the last one for every later time
-(SUB-SUMMARY-ORDER)."""
+(SUB-SUMMARY-ORDER, SUB-HOURS-ORDER, SUB-USAGE-ORDER)."""
+ORDER_SECONDS = 60.0
+"""How long the figures are asked for again, from the first request on, however long the answers take."""
 ORDER_ASKS = 120
-"""How often the figures are asked for again: for about a minute."""
+"""How often they are asked for again at most: the pauses of about a minute."""
 SLEEP: Callable[[float], None] = time.sleep
+ELAPSED: Callable[[], float] = time.monotonic
 
 
-def _ordered(account: Account, params: dict[str, str]) -> dict[str, Any]:
-    """The answer with the figures (SUB-SUMMARY-ORDER): the hub makes them after the request and names an `order` until
-    they are there, by which they are asked for again - with every answer's own one, as the hub starts a new order for
-    one it no longer keeps. `hub_refused` (`summary_waiting`) after `ORDER_ASKS` times."""
+def _plain(account: Account, route: str, params: dict[str, str]) -> dict[str, Any]:
+    """The answer of `route`; no `?` without a query: the hub signs and checks the target as received, where an empty
+    query has no `?`."""
+    answer: dict[str, Any] = account.call("GET", route + (f"?{urlencode(params)}" if params else ""))
+    return answer
+
+
+def ordered(
+    account: Account,
+    route: str,
+    params: dict[str, str],
+    *,
+    waiting: str,
+    ask: Callable[[Account, str, dict[str, str]], dict[str, Any]] = _plain,
+) -> dict[str, Any]:
+    """The answer of `route` with its figures (SUB-SUMMARY-ORDER, SUB-USAGE-ORDER; SUB-HOURS-ORDER,
+    `agent_platform.subhours`): the hub makes them after the request and names an `order` until they are there, by which
+    they are asked for again - with every answer's own one, as the hub starts a new order for one it no longer keeps.
+    `hub_refused` (`waiting`) after `ORDER_SECONDS` or `ORDER_ASKS` times.
+    `ask`: how each of these requests is sent, for the figures in the form of the one list (`sublist.summary`)."""
     order: dict[str, str] = {}
+    end = ELAPSED() + ORDER_SECONDS
     for turn in range(ORDER_ASKS + 1):
         if turn:
-            SLEEP(ORDER_PAUSES[min(turn, len(ORDER_PAUSES)) - 1])
-        query = urlencode({**params, **order})
-        # no `?` without a query: the hub signs and checks the target as received, where an empty query has no `?`
-        answer: dict[str, Any] = account.call("GET", ROUTE + (f"?{query}" if query else ""))
+            pause = ORDER_PAUSES[min(turn, len(ORDER_PAUSES)) - 1]
+            if ELAPSED() + pause > end:
+                break
+            SLEEP(pause)
+            if ELAPSED() > end:  # a pause may end late, as on a suspended machine
+                break
+        answer = ask(account, route, {**params, **order})
         if "order" not in answer:
             return answer
         placed = answer["order"]
         if not isinstance(placed, dict) or not isinstance(placed.get("id"), str):
             raise unverified("response_invalid")
         order = {"order": placed["id"]}
-    raise PlatformError("hub_refused", reason="summary_waiting")
+    raise PlatformError("hub_refused", reason=waiting)
 
 
-def read(account: Account, entries: list[dict[str, Any]], span: dict[str, str] | None = None) -> dict[str, Any]:
-    """`GET /v1/me/subscriptions/summary` for the listed records (and the span of the course)."""
-    found = query(entries, names=bool(entries) and token_files(account))
-    answer = _ordered(account, {**found, **(span or {})})
+def read(account: Account, span: dict[str, str] | None = None) -> dict[str, Any]:
+    """`GET /v1/me/subscriptions/summary` (with the span of the course)."""
+    answer = ordered(account, ROUTE, span or {}, waiting="summary_waiting", ask=sublist.summary)
     if not all(isinstance(answer.get(name), dict) for name in ("general", "fable")):
         raise unverified("response_invalid")
     return answer
@@ -191,12 +180,12 @@ RESTARTS = 3
 the tool reports it instead of the course."""
 
 
-def whole_course(account: Account, entries: list[dict[str, Any]], span: dict[str, str]) -> dict[str, Any]:
+def whole_course(account: Account, span: dict[str, str]) -> dict[str, Any]:
     """The answer of `read` with the span whose course is complete: this hub's one answer; the pages of an earlier hub
     (SUB-COURSE-PAGED, ADR-2469) one after the other (`history_page.next` as `cursor`), each the course of the
     subscriptions of the pages so far, summed by the hub; the last one's is the course of all of them. A course that
     keeps starting again is `hub_refused` (`course_changing`), never printed as complete."""
-    answer = read(account, entries, span)
+    answer = read(account, span)
     restarts = 0
     while True:
         page = answer.get("history_page")
@@ -216,7 +205,7 @@ def whole_course(account: Account, entries: list[dict[str, Any]], span: dict[str
             return answer
         if not isinstance(following, str):
             raise unverified("response_invalid")
-        answer = read(account, entries, {**span, "cursor": following})
+        answer = read(account, {**span, "cursor": following})
 
 
 def percent(value: float) -> str:
@@ -257,13 +246,9 @@ def _titled(by_id: dict[str, dict[str, Any]], titles: dict[str, dict[str, Any]] 
 def _naming(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """The naming of a subscription as the page names it (owner order of 2026-12-23, `agent_platform.subaddresses`):
     `title`, its e-mail address - an own record's from the opened record, one of another owner from the address the
-    hub returns with its row, the own login of the second program from its opened record (`title`, `program_titles`) -,
-    else why there is none with its ID and the repair, and then `address_missing` with the reason; a token file by the
-    sentence that names its label (`file`, as the page); one that does not verify never by what it claims; never an
-    owner's name."""
+    hub returns with its row -, else why there is none with its ID and the repair, and then `address_missing` with the
+    reason; one that does not verify never by what it claims; never an owner's name."""
     key = str(item["key"])
-    if item["source"] == "operator":
-        return subaddresses.missing("file", key, label=key.removeprefix("operator:"))
     entry = entries.get(key, {})
     if item["verdict"] == "unverifiable" or entry.get("status") == "unverifiable":
         return subaddresses.missing("unverifiable", key)
@@ -272,8 +257,6 @@ def _naming(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[st
     if item["source"] == SHARED:
         # one the list of `subscriptions list` does not hold (its titles name every one it holds)
         return subaddresses.missing("gone", key)
-    if item["source"] == PROGRAM:
-        return subaddresses.missing("program", key)
     return subaddresses.own_title({"id": key, **entry})
 
 
@@ -303,11 +286,9 @@ def _named_fields(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> d
 
 
 def _sort_name(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> str:
-    """What "alphabetical" sorts a subscription by, as the page (`byName` of `web/src/core/subscriptions`): a token file
-    by its label, a record by its own sealed name, one the hub names not verified or not loaded, or one without a name,
+    """What "alphabetical" sorts a subscription by, as the page (`byName` of `web/src/core/subscriptions`): a
+    record by its own sealed name, one the hub names not verified or not loaded, or one without a name,
     by its key."""
-    if item["source"] == "operator":
-        return str(item["key"]).removeprefix("operator:")
     entry = entries.get(item["key"], {})
     name = _record_name(entry) if item["verdict"] == "verified" and entry.get("status") != "unverifiable" else None
     return name or str(item["key"])
@@ -317,7 +298,7 @@ def _order(keys: list[str], variant: dict[str, Any], sort: str, entries: dict[st
     """The keys in the order of "Sorted by" (2026-12-04): "alphabetical" - the own subscription first, then by the name
     in lower case (code point order), then by key, as the page -, or the hub's rank of a figure, the subscriptions of
     one rank alphabetical. The subscriptions of other owners (ADR-703, source `shared`) follow the own ones apart, in
-    the same order among themselves, as the page lists them ("Used by your tasks, owned by others")."""
+    the same order among themselves, as the page lists them (`/subscriptions/all`)."""
     items = {item["key"]: item for item in variant["subscriptions"]}
     names = {key: _sort_name(item, entries) for key, item in items.items()}
 
@@ -333,10 +314,18 @@ def _order(keys: list[str], variant: dict[str, Any], sort: str, entries: dict[st
     return sorted(keys, key=lambda key: (apart(key), ranks.get(key, len(ranks)), *by_name(key)))
 
 
+def _provider(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> str | None:
+    """The provider family of a subscription (`claude` or `openai`, SUB-PROVIDER): the one its item of the hub's answer
+    names, else the one its entry of `subscriptions list` names; None when neither does, never a guess."""
+    found = item.get("provider") or entries.get(str(item["key"]), {}).get("provider")
+    return found if isinstance(found, str) else None
+
+
 def _account(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[str, Any]:
     figure = item["figure"]
     return {
         "key": item["key"],
+        "provider": _provider(item, entries),
         **_named_fields(item, entries),
         "net_free": None if figure is None else percent(figure["free_percent"]),
         "net_free_percent": None if figure is None else figure["free_percent"],
@@ -360,8 +349,7 @@ def _account(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[s
 
 
 def _preview_lines(variant: dict[str, Any], category: str) -> list[dict[str, Any]]:
-    """Every line of the hub's preview of a category, in the hub's order: one per provider (the first program's and,
-    while the hub has `multi_agent` on, the second agent program's own login)."""
+    """Every line of the hub's preview of a category, in the hub's order: one per provider."""
     lines: list[dict[str, Any]] = variant.get("preview", {}).get("lines", [])
     return [line for line in lines if line["category"] == category]
 
@@ -391,7 +379,7 @@ def _preview_line(
 
 def _per_line(lines: list[dict[str, Any]], field: str) -> list[dict[str, Any]]:
     """`free_again` or `not_recovering` of a category: the one line's as it is, or - a category with a line per provider
-    (the second agent program's own login while the hub has `multi_agent` on) - every line's items in the hub's order,
+    - every line's items in the hub's order,
     each with its `provider`, so none of them is missing and none stands for the whole category."""
     if len(lines) == 1:
         found: list[dict[str, Any]] = lines[0][field]
@@ -405,17 +393,22 @@ def login_command(record_id: str) -> str:
 
 
 def _held_one(key: str, items: dict[str, dict[str, Any]], entries: dict[str, dict[str, Any]]) -> Json:
-    """One subscription behind a reason of `held`: its key; its name by `_name` from its item of `subscriptions[]`, or
-    for a key not there (the hub sends none) as a verified record: by the tool's entry of it (its address, or why it
-    shows none with its ID); and `next` exactly when that entry has the login command as `next`
-    (`login_command`) - the list's rule decides alone, so no entry (a token file, a shared one, an unlisted key), an
-    entry without `next` (renewed, the primary one) or another command (a `duplicate` one's removal) gives none."""
+    """One subscription behind a reason of `held`: its key; its provider (`_provider`); its name by `_naming` from its
+    item of `subscriptions[]`, or for a key not there (the hub sends none) as a verified record: by the tool's entry
+    of it (its address, or why it shows none with its ID); and `next` exactly when that entry has the login command as
+    `next` (`login_command`) - the list's rule decides alone, so no entry (a shared one, an unlisted key),
+    an entry without `next` (renewed, the primary one) or another command (a `duplicate` one's removal) gives none."""
     item = items.get(key, {"key": key, "source": "record", "verdict": "verified"})
-    found: Json = {"id": key, **_named_fields(item, entries)}
-    # only the own records of `subscriptions list` are entries: a token file or a shared one never is
+    found: Json = {"id": key, "provider": _provider(item, entries), **_named_fields(item, entries)}
+    # only the own records of `subscriptions list` are entries: a shared one never is
     if entries.get(key, {}).get("next") == login_command(key):
         found["next"] = login_command(key)
     return found
+
+
+def _shown(keys: list[str], items: dict[str, dict[str, Any]]) -> list[str]:
+    """The keys the tool names: every one but an older hub's token files (`TOKEN_FILE`)."""
+    return [key for key in keys if items.get(key, {}).get("source") != TOKEN_FILE]
 
 
 def _not_recovering(
@@ -431,7 +424,7 @@ def _not_recovering(
         if keys is not None:
             if not isinstance(keys, list) or not all(isinstance(key, str) for key in keys):
                 raise unverified("response_invalid")
-            shown["subscriptions"] = [_held_one(key, items, entries) for key in keys]
+            shown["subscriptions"] = [_held_one(key, items, entries) for key in _shown(keys, items)]
         found.append(shown)
     return found
 
@@ -458,7 +451,7 @@ def _owner_requests(
     # the keys are texts and `count` is their number, as the page's parser requires (`asking` of `summary.ts`)
     if not all(isinstance(key, str) for key in keys) or count != len(keys):
         raise unverified("response_invalid")
-    return {"count": count, "subscriptions": [_held_one(key, items, entries) for key in keys]}
+    return {"count": count, "subscriptions": [_held_one(key, items, entries) for key in _shown(keys, items)]}
 
 
 def _asking_line(found: Json) -> str:
@@ -499,12 +492,14 @@ def _sentence(
     held: list[dict[str, Any]] | None = None,
     lines: list[dict[str, Any]] | None = None,
 ) -> str:
-    """The line of a category: the figures as the page shows them, and per reason of `held` the subscriptions behind it
+    """The line of a category: the figures as the page shows them, how many subscriptions each provider has when there
+    are several (the hub's `groups`), and per reason of `held` the subscriptions behind it
     by name (`_held_text`, the tool's own: the page's sentence gives the count per reason). With `lines` (the lines of
     a category that has one per provider, `_preview_line`) the milestones and `held` of each line follow, each named by
     its provider, in place of `milestones` and `held`."""
     count = len(section["subscriptions"])
-    parts = [f"{count} subscription{'s' if count != 1 else ''}"]
+    named = [f"{len(group['subscriptions'])} {provider_name(group['provider'])}" for group in section["groups"]]
+    parts = [f"{count} subscription{'s' if count != 1 else ''}" + (f" ({' + '.join(named)})" if len(named) > 1 else "")]
     if section["counted"] > 0:
         parts.append(f"usable now: {section['usable']} of {section['counted']}")
     headline = section["headline"]
@@ -530,14 +525,15 @@ def overview(
     titles: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """The answer of `subscriptions summary` from the hub's answer (module docstring); `titles`: the naming of each
-    subscription of another owner and of the own login of the second program by its key (`naming_of`,
+    subscription of another owner by its key (`naming_of`,
     `agent_platform.subaddresses`, owner order of 2026-12-23)."""
     variant = _variant(answer, fable)
     by_id = _titled(_named(entries), titles)
     items = {item["key"]: item for item in variant["subscriptions"]}
     categories = []
     for section in variant["sections"]:
-        keys = _order([part["key"] for part in section["subscriptions"]], variant, sort, by_id)
+        keys = _shown([part["key"] for part in section["subscriptions"]], items)
+        keys = _order(keys, variant, sort, by_id)
         headline = section["headline"]
         # every line of the category's preview, one per provider: none is left out, none stands for the category
         lines = [_preview_line(line, items, by_id) for line in _preview_lines(variant, section["category"])]
@@ -584,32 +580,10 @@ def summary_lines(
     """The lines of `subscriptions summary` for `subscriptions list` (as the page shows them, switch "Fable" off): the
     line of every category and, from a hub that sends `owner_requests`, the line "Action needed"; `titles` as in
     `overview`."""
-    answer = read(account, entries)
-    found = overview(answer, entries, fable=False, sort="name", titles=program_titles(account, answer, titles))
+    answer = read(account)
+    found = overview(answer, entries, fable=False, sort="name", titles=titles)
     lines: list[str] = found["lines"]
     return lines
-
-
-def program_titles(
-    account: Account, answer: dict[str, Any], titles: dict[str, dict[str, Any]] | None
-) -> dict[str, dict[str, Any]]:
-    """`titles` with the naming of the own login of the second program when the hub's answer names one (a key of the
-    source `PROGRAM`): its address from the opened own record, read once and only then (`subaddresses.own_program`;
-    the owner's second-program address is never taken from an address stored for the members); `unopened` or
-    `unloaded` with its key when it does not open or is another login."""
-    titles = dict(titles or {})
-    keys = sorted(
-        {
-            str(item["key"])
-            for name in ("general", "fable")
-            for item in answer[name].get("subscriptions", [])
-            if isinstance(item, dict) and item.get("source") == PROGRAM
-        }
-    )
-    if not keys:
-        return titles
-    found = subaddresses.own_program(account)
-    return {**titles, **{key: naming_of(subaddresses.program_title(found, key)) for key in keys}}
 
 
 def _listed(account: Account) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
@@ -636,8 +610,8 @@ def _summary(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     if args.sort not in SORTS:
         raise PlatformError("invalid_argument", reason="sort")
     entries, titles = _listed(account)
-    answer = read(account, entries)
-    return overview(answer, entries, fable=args.fable, sort=args.sort, titles=program_titles(account, answer, titles))
+    answer = read(account)
+    return overview(answer, entries, fable=args.fable, sort=args.sort, titles=titles)
 
 
 def _text(ms: int) -> str:
@@ -648,12 +622,13 @@ def _points(x: list[str], values: list[float | None]) -> list[dict[str, Any]]:
     return [{"at": at, "free_percent": value} for at, value in zip(x, values, strict=True)]
 
 
+def provider_name(provider: str) -> str:
+    """The name of a provider by its ID (`PROVIDER_NAMES`)."""
+    return PROVIDER_NAMES.get(provider, provider)
+
+
 def _line(line: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "category": line["category"],
-        "provider": line["provider"],
-        "name": PROVIDER_NAMES.get(line["provider"], line["provider"]),
-    }
+    return {"category": line["category"], "provider": line["provider"], "name": provider_name(line["provider"])}
 
 
 def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[str, Any]:
@@ -666,9 +641,8 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
     since = until - seconds * 1000
     span = {"since": _text(since), "until": _text(until), "step": str(step)}
     entries, titles = _listed(account)
-    answer = whole_course(account, entries, span)
+    answer = whole_course(account, span)
     variant = _variant(answer, fable)
-    titles = program_titles(account, answer, titles)
     course = variant.get("history")
     if not isinstance(course, dict):
         raise unverified("response_invalid")
@@ -704,7 +678,7 @@ def _history(account: Account, args: Any, _context: Context) -> dict[str, Any]:
 
 
 def register(tree: Tree) -> None:
-    group = tree.group("subscriptions", "Claude subscriptions logged in on a platform device")
+    group = tree.group("subscriptions", "Claude and ChatGPT subscriptions logged in on a platform device")
     sub = tree.command(
         group,
         "summary",

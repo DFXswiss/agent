@@ -1,12 +1,13 @@
-// The queue of a task above the composer (06-web.md section 5.2, ADR-083 section 3), for every reader: "N
-// instructions waiting" (nothing while none waits), the waiting prompts in delivery order with their sender (the
-// verified author, "you" for oneself, "(through their agent)" when the hub received the prompt from the author's
-// agent) and their state - waiting, waiting for the device (the session's device is offline or there is none), being
-// withdrawn - and, for a prompt that has waited past the hub's fixed period, that it has not reached the AI and why. A
-// writer withdraws their own prompts that are not already being withdrawn ("Withdraw"); a refusal is
-// shown with its reason (`peer_outdated`: the device must be updated first). The queue is read when the chat opens
-// and again after changes of the task, its sessions and its prompts (`core/chat/queue.ts`). The waiting prompts are a
-// windowed list (`task.queue`, KOR-35, ADR-086 section 1): a task may have thousands queued.
+// The queue of a task above the composer (06-web.md section 5.2, ADR-083 section 3), for every reader: "N instructions
+// waiting" (nothing while none waits), the first ten waiting prompts in delivery order with their sender (the verified
+// author, "you" for oneself, "(through their agent)" when the hub received the prompt from the author's agent) and
+// their state - waiting, waiting for the device (the session's device is offline or there is none), being withdrawn -
+// and, for a prompt that has waited past the hub's fixed period, that it has not reached the AI and why. A writer
+// withdraws their own prompts that are not already being withdrawn ("Withdraw"); a refusal is shown with its reason
+// (`peer_outdated`: the device must be updated first). The queue is read when the chat opens and again after changes of
+// the task, its sessions and its prompts (`core/chat/queue.ts`). A task may have thousands queued: only the first ten
+// are asked for, the heading names the hub's number of all, and "Show all {n}" leads to the list page of the queue
+// (`screens/task/QueueScreen.tsx`), which shows the same rows.
 //
 // The tab "Claude Code" (`look="claude"`, ADR-105 addendum of 2026-12-02) draws each waiting prompt as Claude Code
 // draws a queued message: `❯ text` dimmed on the prompt bar and below it `⎿  Queued · <sender> · <state>` with
@@ -14,19 +15,22 @@
 // line below in Claude Code's warning colour; no heading (its count is the section's label) and no frame.
 import '../../../core/i18n/lazy/queue';
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { type QueueWatch, watchQueue, withdrawPrompt } from '../../../core/chat/queue';
+import { Link } from 'react-router-dom';
+import { QUEUE_FIRST, type QueueWatch, watchQueue, withdrawPrompt } from '../../../core/chat/queue';
+import { formatNumber } from '../../../core/i18n';
 import { requestErrorCode } from '../../../core/requests/client';
 import type { QueuedPrompt } from '../../../core/store/slices/queue';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
-import { type RowAttributes, WindowedList } from '../../lists/WindowedList';
+import type { RowAttributes } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { usePeople } from '../people';
 import { Branch, LINE_BUTTON, PromptBar } from '../terminal/look';
 import { CLAUDE } from '../terminal/theme';
 import { MentionText } from './MentionText';
 import type { Look } from './Timeline';
+import '../../../core/i18n/lazy/calm';
 import '../../../core/i18n/lazy/claude';
 
 interface Failure {
@@ -34,18 +38,20 @@ interface Failure {
   readonly code: string;
 }
 
-function Sender({ org, prompt }: { readonly org: string; readonly prompt: QueuedPrompt }) {
+/** Who sent a waiting prompt, in words ("You", "<name> (through their agent)"). */
+export function useSender(org: string): (prompt: QueuedPrompt) => string {
   const { t } = useI18n();
   const { me, name } = usePeople(org);
-  let text: string;
-  if (prompt.authorId === me) text = t(prompt.viaAgent ? 'queue.you.via-agent' : 'queue.you');
-  else text = prompt.viaAgent ? t('queue.via-agent', { name: name(prompt.authorId) }) : name(prompt.authorId);
-  return <span data-testid="chat.queue.author">{text}</span>;
+  return (prompt) => {
+    if (prompt.authorId === me) return t(prompt.viaAgent ? 'queue.you.via-agent' : 'queue.you');
+    return prompt.viaAgent ? t('queue.via-agent', { name: name(prompt.authorId) }) : name(prompt.authorId);
+  };
 }
 
-/** Rows of the queue rendered at first and per move, and the cap. */
-export const QUEUE_PAGE = 20;
-export const QUEUE_MAX = 100;
+function Sender({ org, prompt }: { readonly org: string; readonly prompt: QueuedPrompt }) {
+  const said = useSender(org);
+  return <span data-testid="chat.queue.author">{said(prompt)}</span>;
+}
 
 interface QueueActions {
   readonly org: string;
@@ -58,11 +64,11 @@ interface QueueActions {
   readonly texts: ReadonlyMap<string, string>;
 }
 
-const QueueContext = createContext<QueueActions | null>(null);
+export const QueueContext = createContext<QueueActions | null>(null);
 
-const promptKey = (prompt: QueuedPrompt): string => prompt.eventId;
+export const promptKey = (prompt: QueuedPrompt): string => prompt.eventId;
 
-const promptAttributes = (prompt: QueuedPrompt): RowAttributes => ({
+export const promptAttributes = (prompt: QueuedPrompt): RowAttributes => ({
   className: 'flex flex-wrap items-center gap-x-2',
   'data-testid': 'chat.queue.item',
   'data-event': prompt.eventId,
@@ -70,7 +76,7 @@ const promptAttributes = (prompt: QueuedPrompt): RowAttributes => ({
   'data-author': prompt.authorId,
 });
 
-function QueueRow({ item: prompt }: { readonly item: QueuedPrompt }) {
+export function QueueRow({ item: prompt }: { readonly item: QueuedPrompt }) {
   const { t, error } = useI18n();
   const { org, writer, me, busy, failure, withdraw } = useContext(QueueContext)!;
   return (
@@ -178,27 +184,18 @@ interface PromptQueueProps {
 
 const NO_TEXTS: ReadonlyMap<string, string> = new Map();
 
-export const PromptQueue = memo(function PromptQueue({
-  task,
-  writer,
-  prompts,
-  look = 'chat',
-  texts = NO_TEXTS,
-}: PromptQueueProps) {
+/** "Withdraw" of the waiting prompts of `task`: the one being withdrawn, the last refusal and what the rows need. */
+export function useQueueActions(
+  task: TaskRow,
+  writer: boolean,
+  texts: ReadonlyMap<string, string> = NO_TEXTS,
+  onDone?: () => void,
+): QueueActions {
   const { app } = useAppEnv();
-  const { t, locale } = useI18n();
-  const queue = useStore((state) => state.queue.byTask[task.task_id] ?? null, app.store);
   const me = useStore((state) => state.me.userId, app.store);
   const [busy, setBusy] = useState<string | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
-  const watch = useRef<QueueWatch | null>(null);
-  useEffect(() => {
-    const started = watchQueue(app.tasks, task.task_id);
-    watch.current = started;
-    return started.stop;
-  }, [app, task.task_id]);
-  useEffect(() => watch.current!.prompts(prompts), [prompts]);
-  const actions = useMemo<QueueActions>(
+  return useMemo<QueueActions>(
     () => ({
       org: task.org_id,
       writer,
@@ -209,17 +206,42 @@ export const PromptQueue = memo(function PromptQueue({
         setBusy(event);
         setFailure(null);
         withdrawPrompt(app.tasks, task.task_id, event)
+          .then(() => onDone?.())
           .catch((caught: unknown) => setFailure({ event, code: requestErrorCode(caught) }))
           .finally(() => setBusy(null));
       },
       texts,
     }),
-    [app, task.org_id, task.task_id, writer, me, busy, failure, texts],
+    [app, task.org_id, task.task_id, writer, me, busy, failure, texts, onDone],
   );
+}
+
+export const PromptQueue = memo(function PromptQueue({
+  task,
+  writer,
+  prompts,
+  look = 'chat',
+  texts = NO_TEXTS,
+}: PromptQueueProps) {
+  const { app } = useAppEnv();
+  const { t, locale } = useI18n();
+  const queue = useStore((state) => state.queue.byTask[task.task_id] ?? null, app.store);
+  const watch = useRef<QueueWatch | null>(null);
+  useEffect(() => {
+    const started = watchQueue(app.tasks, task.task_id);
+    watch.current = started;
+    return started.stop;
+  }, [app, task.task_id]);
+  useEffect(() => watch.current!.prompts(prompts), [prompts]);
+  const actions = useQueueActions(task, writer, texts);
   if (queue === null || queue.prompts.length === 0) return null;
-  const count = queue.prompts.length;
-  const heading = t(`queue.heading.${new Intl.PluralRules(locale).select(count)}`, { count });
+  // the hub's number; a hub that names none answers the whole queue
+  const count = queue.total ?? queue.prompts.length;
+  const heading = t(`queue.heading.${new Intl.PluralRules(locale).select(count)}`, {
+    count: formatNumber(count, locale),
+  });
   const claude = look === 'claude';
+  const Row = claude ? ClaudeQueueRow : QueueRow;
   return (
     <section
       // the chat: quiet lines in the timeline's inset, no box of their own (the prototype's `tp-quiet`)
@@ -234,21 +256,33 @@ export const PromptQueue = memo(function PromptQueue({
         </h3>
       )}
       <QueueContext.Provider value={actions}>
-        <WindowedList
-          listId="task.queue"
-          items={queue.prompts}
-          getKey={promptKey}
-          Row={claude ? ClaudeQueueRow : QueueRow}
-          newest="start"
-          size={QUEUE_PAGE}
-          page={QUEUE_PAGE}
-          maxRows={QUEUE_MAX}
+        <ul
           className={claude ? 'flex flex-col' : 'flex flex-col gap-1'}
-          rowAttributes={claude ? claudeAttributes : promptAttributes}
-          rowHeight="sm"
-          testId="chat.queue.list"
-        />
+          data-calm-list=""
+          data-testid="chat.queue.list"
+        >
+          {queue.prompts.slice(0, QUEUE_FIRST).map((prompt) => (
+            <li key={promptKey(prompt)} data-calm-item="" {...(claude ? claudeAttributes : promptAttributes)(prompt)}>
+              <Row item={prompt} />
+            </li>
+          ))}
+        </ul>
       </QueueContext.Provider>
+      {count > QUEUE_FIRST && (
+        <Link
+          className={
+            claude
+              ? LINE_BUTTON
+              : 'inline-flex min-h-11 items-center self-start text-sm text-blue-800 underline md:min-h-8'
+          }
+          {...(claude && { style: { color: CLAUDE.permission } })}
+          to={`/o/${encodeURIComponent(task.org_id)}/t/${encodeURIComponent(task.task_id)}/queue`}
+          data-testid="chat.queue.show-all"
+          data-total={count}
+        >
+          {t('calm.overview.show-all', { count: formatNumber(count, locale) })}
+        </Link>
+      )}
     </section>
   );
 });

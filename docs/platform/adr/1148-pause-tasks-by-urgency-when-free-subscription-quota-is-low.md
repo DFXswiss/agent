@@ -3,6 +3,8 @@
 Status: Accepted (2026-12-14, a rule of the owner).
 Amended by [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) §6 (2026-12-19): while `open_pull_guard` is on, a main session of a task working on an open pull request that waits for no person is never held (release cause `open_pull`).
 Amended on 2026-12-21 (section "Amendment of 2026-12-21" below): the figure counts only the further subscriptions whose owner's records a device of the organization's live main sessions opens.
+Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, pull request #3401): §1 and §2 - a token file is no subscription any more, so the figure counts none and no session is held for one on a token file.
+Amended on 2026-12-27 (section "Amendment of 2026-12-27: one rule for both agent programs"): the subscriptions of the second agent program make a figure of their own part, and its sessions are held and released by it.
 Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §4 point 3 (a main session may wait while an access is usable), [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §6 (one more reason and trigger of a wait), [ADR-076](076-situation-view-and-attention-categories.md) §2 (one more attention reason) and [ADR-640](640-business-agent.md) §2.4.
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-73](../KONZEPT.md#e-73), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78)
@@ -20,11 +22,11 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 - The owner's rule: sessions of tasks pause by the task's urgency when the hub's net free figure of the subscriptions the task's organization may use falls below a threshold, and continue by themselves when it is back above.
   `low` pauses below 10 %, `normal` below 6 %, `high` below 3 %, and `urgent` never pauses by this rule.
 - The figure "net free" exists once: `agent_hub.subscriptions.summary` computes it for `GET /v1/me/subscriptions/summary`, and the choice of a session's subscription ranks by the same `account_free` (ADR-818 §3 and §4).
-  That figure is per viewer: the viewer's own records (the primary one included), the token files only for the holder of the platform role `operator`, and the further subscriptions of other owners the viewer's sessions may use (`shared_rows` over `usable_by`).
-- The subscriptions the sessions of one organization may use are fixed in two places of today's code.
+  That figure is per viewer: the viewer's own records (the primary one included) and the further subscriptions of other owners the viewer's sessions may use (`shared_rows` over `usable_by`).
+- The subscriptions the sessions of one organization may use are fixed in one place of the code (until 2026-12-27 in two).
   The further subscriptions: the one rule `agent_hub.subscriptions.shared.released_in` over the use mirror `hub.subscription_use` (ADR-090 §3, ADR-788 §1), with the operator's pool only for a granted organization.
-  The token files: `agent_hub.models.quotas.operator_subscriptions` of a granted organization (ADR-081 §6).
-  `agent_hub.models.access._shared` and `_files` read exactly these as the candidates of a session.
+  The second were the token files of a granted organization (ADR-081 §6), which ended on 2026-12-27.
+  `agent_hub.models.access._shared` reads exactly the first as the candidates of a session.
 - The hub decides the access of every session and sends it as an order; a main session whose order waits is suspended by the runner, holds every prompt and is continued with a sentence once the order names an access without a wait (ADR-818 §5 to §7, `agent_runner.model.fallback`, `agent_runner.billing.pause.deferred`).
   The periodic job `models.access_review` looks every 60 s at every live session on a subscription of the organization (`agent_hub.models.occasions.review`).
 
@@ -34,26 +36,29 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 
 1. The figure of an organization is the headline "net free" of the category `workspace` (ADR-091 §3, `summary.totals`) over the rows of the subscriptions its sessions may use.
    These are the further subscriptions `released_in` names for it, as `summary.shared_rows` builds their rows.
-   While the verified platform log grants it the operator's subscriptions, these are also the token files of `quotas.operator_subscriptions`, as `summary.file_row` builds them (once per label, `summary.newest_files`).
+   These are also the subscriptions of the second agent program the organization holds, whose ownership is their release (`shared.org_programs`, the amendment of 2026-12-27).
+   While the verified platform log grants it the operator's subscriptions, these include the further subscriptions with `use: pool` (until 2026-12-27 also the token files).
    No own subscription of a member counts: it serves only its owner's sessions.
 2. `agent_hub.subscriptions.summary` computes it, beside the figure per viewer, in one place: `org_rows` gives the rows, `org_figure` the headline of a variant.
    No other module computes a figure: only the job `urgency.sweep` calls `org_rows` and `org_figure`, through `urgency.rule.org_figures` and its memo of one pass of the job, `urgency.rule.Figures` (`urgency.store.live_figures`).
    A decision computes none: it reads the kept figure through `urgency.rule.Kept` (point 4).
    The task page, "My subscriptions" and the agent tool read the figure the hub stored from them (`hub.urgency_figure`, §6 point 5) and compute none.
 3. The variant is the one the choice of the subscription uses for the session (`access._figure` with the model family of `Reader.model`, ADR-091 §3a): the second variant of the summary for a session whose model belongs to the family that variant counts, else `general`.
+   For a session of the second agent program it is the variant of that program's family (`openai`), the figure over the subscriptions of that program alone.
    The session draws on that quota, so the rule protects what the session uses.
 4. A decision computes no figure (ADR-1191 §4): it reads the figure the job `urgency.sweep` keeps in `hub.urgency_figure` (§6 point 5), the row of the session's variant, one indexed read per organization and pass (`urgency.rule.Kept`).
    So the figure a decision judges by is up to about a minute old (one pass of the job), with the time of its oldest reading (`measured_at` of the headline); the thresholds and the minimum hold of §3 stay as they are, and the minimum hold is the hysteresis also against that age.
    A kept figure computed five minutes ago or earlier (`urgency.rule.STALE`, five missed passes of the job), a missing row and a null figure are no figure (fail open, §3 point 5): nothing is held by it, and an open hold ends with the cause `no_figure`.
    Right after the switch is turned on, and for an organization whose first live session on its subscriptions just started, there is no row until the job's next pass: nothing is held until then.
-5. The figure is one per organization, whatever device a session runs on: the job computes it with the verified platform state, so the operator's token files of a granted organization count also for a session on an organization's own device.
+5. The figure is one per organization, whatever device a session runs on: the job computes it with the verified platform state.
 6. A request or job that decides for several sessions reads each organization's kept figure once (`access.Pass`, made by `access.platform_once` and shared by `decide_again`, the periodic review and `occasions.read`), however many of its sessions the pass decides for, and the verified platform state once where a decision needs it (a platform device, the notice of an outage).
 
 ### 2. Which sessions it holds
 
-1. The main session (depth 0) of a task whose walk gives it an access of the organization's subscriptions (source `shared` or `file`) without a wait.
+1. The main session (depth 0) of a task whose walk gives it an access of the organization's subscriptions (source `shared`; until 2026-12-27 also `file`) without a wait.
 2. Not a subagent session: the runner never pauses one (ADR-081 §4 point 4); a running child ends its turn, its result waits for its held parent like every other prompt, and a held parent requests no new child.
-3. Not a session on the owner's own subscription or API key, not one on DFX access (credit pays it, ADR-062 §6) and not one in the relay form of ADR-1027: none of them draws on the organization's subscriptions.
+3. Not a session on the owner's own subscription or API key, also in the relay form of ADR-1027, and not one on DFX access (credit pays it, ADR-062 §6): none of them draws on the organization's subscriptions.
+   A session on the organization's subscription is held in the relay form too: the form changes who opens the record, not whose quota the session draws on.
 4. Not the hosted orchestrator (ADR-320), by the owner's decision: it is the person's control channel, through which a held task's urgency is raised.
    The hub knows it by the organization that serves it (`access.pool_org`) or by its effective rights profile `orchestrator`.
 5. Not a session on a runner that does not carry out access orders (ADR-818 §7): nothing could hold it.
@@ -144,7 +149,7 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 5. `hub.urgency_figure` (hub migration `20261215092422_urgency_figure`) keeps the figure the decisions of §4 and the reads of §7 read, so no request computes it (ADR-1191 section 4: a figure the hub keeps up to date instead of computing it per request).
    It has one row per organization and variant: `org_id`, `variant`, `free_percent` and `measured_at` (both null when the organization has no figure) and `computed_at`, the time the hub computed it.
    Only the job `urgency.sweep` writes it, every 60 s while the switch is on, with the one computation of §1 (`org_rows`, `org_figure`).
-   It keeps both variants of every organization with a live main session whose current order is on the organization's subscriptions (`shared`, `file`: the sessions the rule may hold) or with an open hold of a live session (`urgency.store.LIVE_ORGS`, over the live sessions and their current orders, as the due query of the periodic review).
+   It keeps every variant of every organization with a live main session whose current order is on the organization's subscriptions (the sessions the rule may hold) or with an open hold of a live session (`urgency.store.LIVE_ORGS`, over the live sessions and their current orders, as the due query of the periodic review).
    A decision never writes it: a row shared by every task of the organization, written in the decision's transaction, would be locked on either side of the lock of the audit chain.
    A decision whose first write is the hold would lock it before the audit chain, one that audited first (a change of the task's model, a consent, a credential store, a pass after its first audit) after it, and two such decisions in one organization would deadlock.
    The decision writes only rows of its session (the hold, under the task's row lock, and the audit), the order every writer of a session keeps; the job writes in a transaction of its own that takes no task row and no lock of the audit chain.
@@ -174,14 +179,14 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 3. **"My subscriptions"**: `GET /v1/me/subscriptions/summary` names, per organization the caller is an active member of that holds at least one task now in the workgroups the caller reads, how many of those tasks the rule holds (live sessions with an open hold) and the figure of each variant as a plain number from 0 to 100, null without one (`urgency_holds`), with the thresholds.
    The workgroups are those of every task count of the start page (`agent_hub.attention.read.readable_workgroups`, the rule of `wg:read`; an organization admin reads only the workgroups granted to them), so the count names nothing of a workgroup the caller cannot read and matches the list it links to.
    An organization without such a held task is left out; the most held come first, then by organization ID.
-   The figures are the kept ones of §6 point 5, both variants stored by every pass of `urgency.sweep`: at most about a minute old, null without one and when older than five minutes.
+   The figures are the kept ones of §6 point 5, every variant stored by every pass of `urgency.sweep`: at most about a minute old, null without one and when older than five minutes.
    The workgroups are read only for an organization with an open hold, and the counts and figures of all of them come from one statement.
    The task answer of point 2 is given only to a caller who reads the task (`task:read` on its workgroup).
    The page shows one line with the count per organization in the workgroups the person reads, each a link to that organization's start page with the tile "Paused" open (`/o/{org}?show=paused`, rule E-61: the list stays in its one place), and the thresholds; it shows no total over the organizations.
    The line names at most ten organizations (calm pages, ADR-796 C3); with more, "{n} more – show" below it opens the rest in place (a disclosure of `web/src/ui/calm/`), so each organization stands once on the page, and with none it says "none".
    Amended 2026-12-26 by [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 12: the target with more than ten is one link "Show all {n}" to the list page of these organizations.
    The disclosure "{n} more – show" stays only until the pull request of this area.
-   By the owner's decision every member of the organization sees its figure, also one without the platform role `operator` whose figure includes the operator's token files: it is one percentage per variant, with no subscription, name or count of files in it.
+   By the owner's decision every member of the organization sees its figure, also when it includes the operator's pool: it is one percentage per variant, with no subscription, name or count in it.
 4. **Agent tool** (`agent_platform.urgencyhold`): `agent-platform task show` gives the hold with its sentence and the command that always lifts it, `agent-platform task edit --task <id> --urgency urgent`.
    `agent-platform subscriptions summary` gives per organization that holds a task in the workgroups the caller reads, named by its ID and in the hub's order, how many of those tasks are held, the figure of each variant and the thresholds.
    The attention texts name the reason.
@@ -250,13 +255,16 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 
 ## Alternatives considered
 
+- **One mean over the subscriptions of both agent programs** (the amendment of 2026-12-27).
+  Rejected: a session runs only on its own program's subscriptions.
+  One mean would hold a task whose program has plenty left because the other one is used up, and let a task run on while its own program is used up because the other one is free.
 - **A pause signal of its own to the device** (a field `hold` in the device state, a reason of its own in the runner).
   Rejected: the order's wait does exactly this already, and a field of its own adds device code without a decision the device may take.
   What the device says to the continued session is the sentence of an available access; the hub's records name the hold.
 - **A second computation of the figure in the rule.**
   Rejected by the owner's rule: one figure, extended in `summary` only.
 - **The figure per viewer of the task's owner.**
-  Rejected: it counts the owner's own subscriptions, which the organization's other sessions do not use, and the token files only for an operator.
+  Rejected: it counts the owner's own subscriptions, which the organization's other sessions do not use.
 - **Always the `general` variant.**
   Rejected: a session on a model with a week of its own draws on that week, and the choice of its subscription ranks by that variant already.
 - **A band (pause below the threshold, continue at the threshold plus some points).**
@@ -297,6 +305,21 @@ Such a subscription is excluded `not_eligible` in every decision of a session's 
 - The figure counts a further subscription only when its owner's records one of the devices opens on which a live main session of the organization runs (`urgency.rule.DEVICES`, `summary.org_rows` with `devices`).
   Every such session may be held at its next decision (section 2), also one whose first order is not recorded yet, and every open hold belongs to one of them.
 - Without a live main session on a device the figure counts every further subscription as before: no session is decided then.
-- The token files of a granted organization count as before (section 1 point 5).
-- Section 1 point 5 stays for the token files; for the further subscriptions the figure now depends on the devices of those sessions.
+- The token files of a granted organization counted as before until 2026-12-27; since then the figure has none and depends on the devices of those sessions.
 - The rows of `hub.urgency_figure` stored before this change are replaced by the next pass of the job `urgency.sweep` (every 60 s), and a row older than `urgency.rule.STALE` is no figure anyway: no migration is needed.
+
+## Amendment of 2026-12-27: one rule for both agent programs
+
+The subscriptions of the second agent program are treated as those of the first everywhere, so the rule judges the main sessions of both.
+
+- There is one rule: the thresholds, the minimum hold, the next look, the exemptions of section 2 and of ADR-1517, the causes, the records and the texts are the same for a session of either program.
+- The figure is kept per quota a session can draw on (`urgency.rule.VARIANTS`): `general` and `fable` over the subscriptions of the first program, `openai` over those of the second.
+  Each is the headline of section 1 over its subscriptions, with the same weights (`summary.org_figure` with `provider`).
+- A session is judged by the variant it draws on (`Subject.variant`): the family of the second program when its task is pinned to it, else the variant of its model.
+  So a task is neither held while its own program has plenty left because the other one is used up, nor does it run on while its own is used up because the other one is free.
+- Of the second program's subscriptions the figure counts those the hub's verdict verifies and a session can run on: the primary record on a device that opens the organization's records, a further one only on a device that also keeps those records by their ID (`shared.records_devices`), as the access decision orders them.
+  A limit of the primary record counts under its ID and under the family's key of the organization (`limits.states_of`).
+- A part without a reading has no figure, and nothing is held by it (section 3 point 5).
+- An order of the second program on the organization's subscription names its source in the decision log like every other one, so it is a moment the organization's subscriptions served (ADR-818 section 6, the end of an outage).
+- Hub migration `20261227165416_urgency_second_program` admits the variant in both tables; no row changes, and the hub before it writes and reads only the two former variants.
+  The key of `hub.urgency_figure` stays (`org_id`, `variant`): a figure per program in columns of its own would break the upsert of the hub that is being replaced.

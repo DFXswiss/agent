@@ -70,7 +70,8 @@ Each finding names its `class`, the `harm` of a merge blocker and, for a to-do i
 The optional `automerge_class` names the auto-merge class the run confirms (section "The declared class of auto-merge").
 The sealed half is the `summary` of the verdict: the text of the review, each finding with its file and line and what is wrong, the prompt of each lane and the evidence; it names no file content, patch or diff, and the hub never reads it.
 The hub counts the findings per class itself, and a record counts only for its head: a later head, also one that only changed Markdown, gets its own Review 1 and Review 2 records.
-The hub carries both records over to a head that only takes the base branch in and leaves the pull request's own change as it was reviewed ([ADR-2930](docs/platform/adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)); such a head gets no new review.
+The hub carries both records over to a head that only takes the base branch in and leaves the pull request's own change as it was reviewed, also when the merge conflicted in nothing but Markdown and CSV files ([docs/a38.md](docs/a38.md#review-records), "A head that only takes the base branch in"); such a head gets no new review.
+A CSV file is no change, so the hub carries both records as well over to a head whose own commits change nothing but CSV files.
 Where the hub carried none over and the head only merged the base branch since the last clean record of a run, that run, Review 1 and Review 2 alike, reads the conflict resolution only ([docs/a38.md](docs/a38.md#review-records), "The reduced review of a conflict resolution").
 Where that cannot be proved, the run judges the whole diff, never an interdiff.
 The one other head that keeps the records of the reviewed head changes nothing but screenshot baselines, through its visual review record ([docs/a38.md](docs/a38.md#visual-review-of-screenshot-baselines)).
@@ -119,7 +120,11 @@ Neither, and so no finding or a `hint`, is each of these:
 How a review reads an ignored row of the two lists ([ADR-2777](docs/platform/adr/2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)):
 
 - A row of `docs/platform/test-results.csv` or `docs/platform/measurements/response-times.csv` whose `ignored_until` lies ahead, at most 30 days, is no finding, whatever it says, and no pull request waits for it.
+  A row stands in the CSV file or in an entry of the folder beside it, and the newest run counts ([ADR-3245](docs/platform/adr/3245-two-branches-never-conflict-in-a-result-list.md)).
+  Whether a new time of a test run names a repair task or an overrun of 100 ms and is short enough, the check `heavy test rows` and the hub judge, not the review ([ADR-3374](docs/platform/adr/3374-a-new-ignore-of-a-test-row-names-its-repair-task.md)).
 - A failure the pull request causes itself and ignores is a `merge_blocker` with the harm `regression`.
+- So is a functional failure the pull request ignores as an overrun: no check can see that, because a row says only that its run failed.
+  An overrun that a later commit of CSV files alone names comes after the review; the next review that reads the row judges it.
 - A row the pull request ignores without naming its time, its evidence and who repairs it in the text is a `task_todo`.
 
 Where a reviewer cannot decide between `merge_blocker` and `task_todo`, the harms `security`, `data` and `money` decide for the merge blocker and every other case for the to-do.
@@ -127,7 +132,10 @@ A check of the repository that fails, the coverage measurement among them, still
 
 Where this file or a rule names a defect of a review, it means a merge blocker: a merge blocker is fixed in the pull request itself, a to-do in a later pull request of the same task.
 Merge and Ready need Review 1 and Review 2 at the head without an open merge blocker; the count of to-dos is no condition, and the other conditions (checks, conflicts, approvals) stay.
-The exception is a merge into `develop` of DFXswiss/agent, which does not wait for Review 2 ([ADR-1153, amendment of 2026-12-24](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-24-merges-into-develop-of-dfxswissagent)); a merge blocker Review 2 has recorded at the head holds it there as well.
+The exception is a merge the organization's setting per repository and target branch lets Review 2 follow, today every one into `develop` of DFXswiss/agent ([ADR-1153, amendment of 2026-12-26](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-26-when-the-hub-merges-is-a-setting)); a merge blocker Review 2 has recorded at the head holds it there as well.
+
+A rule of the organization about a repository, a branch or a person is a setting, never a constant in the code (CONTRIBUTING.md, "A rule about a repository, branch or person is a setting").
+A pull request that adds such a constant, or widens one, has a `merge_blocker` with the harm `rule`; a constant that stood there before and that the pull request leaves as it is, is none.
 
 ## The to-do list of the task
 
@@ -241,12 +249,14 @@ For a change of the web client each of these is a defect:
 - Detail is open by default (charts, explanations, per-item breakdowns), or a deep link that worked before no longer
   opens its target (C6).
   Exception by the owner's decision of 2026-12-11: on "My subscriptions" (`/subscriptions`)
-  the two charts stand open at the top and the list is closed instead (ADR-796 section 8); that is no defect.
+  the two charts stand open (ADR-796 section 8) and the list is a page of its own, `/subscriptions/all` (ADR-796 section 13); that is no defect.
   The same exception holds for the chart "Net free over time" on the start page `/o/:org` while the feature switch `start_net_free` is on, by the owner's order of 2026-12-14 ([ADR-1189](docs/platform/adr/1189-start-page-net-free.md) section 1, ADR-796 section 9; the exception is recorded at [KONZEPT E-61](docs/platform/KONZEPT.md#e-61)); that is no defect.
   It holds for both charts of the subscriptions on the start page whatever that switch, and the page may be higher than C2 allows for them (ADR-1189 section 11).
+  It holds as well for the chart "GitHub quota" below them, which only platform admins see, by the owner's order of 2026-12-27 (ADR-1189 section 11).
   The same holds, by the owner's order of 2026-12-15, for the device charts on that start page while the feature switch `start_device_capacity` is on ([ADR-1291](docs/platform/adr/1291-device-capacity-on-the-start-page.md) section 6, ADR-796 section 9).
   These are the chart "Net free over time" of the devices and the two hourly charts of the used device capacity below it, open, and that page may be higher than C2 allows; that is no defect.
   The same holds, by the owner's order of 2026-12-19, for the chart "Open pull requests over time" open at the top of the open pull request overview (ADR-796 section 10, ADR-1516 section 8); that is no defect.
+  The same holds, by the owner's order of 2026-12-26, for the two charts of the platform overview `/platform/fleet` open at load ([ADR-3035](docs/platform/adr/3035-the-fleet-page-shows-one-state-and-one-load-figure.md) point 4, ADR-796 amendment "the charts of the platform overview"); that is no defect, the page keeps the height of C2, and the chart of one device's page stays closed.
 - A time for people shows milliseconds outside an opened technical detail, or a list shows only an absolute time, or
   the exact time is reachable by hover only (C7).
 - A raw state, type or action code is visible text (`running`, `pending`, an operation type, an audit action) instead
@@ -423,6 +433,7 @@ Each of these is a blocking defect, whoever ordered the change and whatever an o
   ordered.
 - A change ties a kind of work (a session, work VM, test, CI check, image build) to one device or to the device where
   it began (an operator may place a single piece of work by hand; the hub still moves it when the device fails), or gives a device a role, task or right another one does not have.
+- A change makes the runner announce a feature only on some runner devices, or adds an entry to `runner_device` of `tests/platform/runner_features/device_local.json`, also when the feature is listed there under another name.
 - A change introduces or keeps a start that is possible only on the device its session already runs on, for a session, work, test, CI or browser VM or a child session, or states such a binding as a rule (the owner's sharpening of 2026-12-22: it must not matter at all on which device a VM runs).
 - A change adds or extends something the rows on E-62, E-76 and E-78 in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen)
   list as a deviation, also the rows on E-50 they name, or tells a person to set it up on a device.

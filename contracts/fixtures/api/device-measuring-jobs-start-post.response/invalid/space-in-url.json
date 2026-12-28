@@ -1,0 +1,12 @@
+{
+  "order": null,
+  "sources": {
+    "state": "ready",
+    "links": [
+      {
+        "folder": null,
+        "url": "https://codeload.github.com/example-org/example-repo/tar.gz/0123456789abcdef0123456789abcdef01234567 --output /root/x"
+      }
+    ]
+  }
+}

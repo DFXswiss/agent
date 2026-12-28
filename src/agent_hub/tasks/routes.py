@@ -22,7 +22,10 @@ with `merged` it reports the review facts at the merged head, which may open an 
 `agent_hub.tasks.obligations`).
 Links between two tasks (ADR-455 section 4): `POST`/`GET /v1/tasks/{task}/links` and
 `DELETE /v1/tasks/{task}/links/{link}` (`agent_hub.tasks.links`); a captured task may come from a bulk import
-(`imported`, ADR-455 section 7). The counters of the task
+(`imported`, ADR-455 section 7). `GET /v1/orgs/{org}/tasks` lists the tasks of every workgroup of an org the caller
+reads in one list by the latest activity, with the total of its filters (`_org_list`). Two lists of one task, page by
+page with their total (contracts/changes/LISTS-HUB-PARTS.md): `GET /v1/tasks/{task}/history`
+(`agent_hub.tasks.history`) and `GET /v1/tasks/{task}/people` (`agent_hub.tasks.persons`). The counters of the task
 dashboard (ADR-108 section 1) come per org (`GET /v1/orgs/{org}/tasks/counts`) and over every org of the caller but the
 ones it leaves out (`GET /v1/me/tasks/counts?exclude_org=…`) or over the workgroups it chose (`?wg=…`), rule E-58:
 counted once by the hub; with `people=1` (while `work_management` is on) also the open tasks per responsible person
@@ -42,6 +45,7 @@ import asyncio
 import dataclasses
 import functools
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, tzinfo
 from typing import Annotated, Any, Literal, cast
@@ -60,9 +64,12 @@ from agent_hub.auth.fields import ModelId
 from agent_hub.consumption import read as consumption
 from agent_hub.contexts.routes import MAX_EPOCH, Tag, Uuid7
 from agent_hub.crypto.ids import is_uuid7
+from agent_hub.db import snapshot
 from agent_hub.device.access import device_view_read
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
+from agent_hub.events import paging
+from agent_hub.events.chosen import ids as chosen_ids
 from agent_hub.events.routes import MAX_SEQ, parse_count, parse_uuid
 from agent_hub.features import PR_OUTCOMES_BOOK, TASK_TODOS, URGENCY_QUOTA_PAUSE, WORK_MANAGEMENT, Switches
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -77,7 +84,21 @@ from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions.derive import TASK_STATES
 from agent_hub.sessions.effects import Effects
-from agent_hub.tasks import completion, days, fields, kept, links, obligations, people, queue, read, reader, service
+from agent_hub.tasks import (
+    completion,
+    days,
+    fields,
+    history,
+    kept,
+    links,
+    obligations,
+    people,
+    persons,
+    queue,
+    read,
+    reader,
+    service,
+)
 from agent_hub.tasks import query as task_query
 from agent_hub.workgroups.routes import path_id
 
@@ -430,12 +451,27 @@ class Asked:
 
         return task_query.condition(self.query, task_query.Reader(user, now, self.zone, once))
 
-    def joined(self, user: UUID, now: datetime, readable: list[UUID]) -> read.JoinedCondition:
+    def joined(
+        self, user: UUID, now: datetime, readable: list[UUID], lists: task_query.Lists | None = None
+    ) -> read.JoinedCondition:
         """The same condition for a statement that joins the derived sources itself
         (`agent_hub.tasks.query.joined_condition`) - the counters', which holds the attention record of each task
-        (`read.COUNTED_SOURCES`); `readable` the workgroups the caller reads, known already."""
-        reader = task_query.Reader(user, now, self.zone, lambda: readable)
+        (`read.COUNTED_SOURCES`); `readable` the workgroups the caller reads, known already, and `lists` its
+        lists of tasks where they are read already (`lists`)."""
+        reader = task_query.Reader(user, now, self.zone, lambda: readable, lists)
         return task_query.joined_condition(self.query, reader, read.COUNTED_SOURCES)
+
+    def required(
+        self, user: UUID, now: datetime, readable: list[UUID], lists: task_query.Lists | None = None
+    ) -> task_query.Required | None:
+        """What the query requires of the attention record and of the task (`agent_hub.tasks.query.required_of`)."""
+        reader = task_query.Reader(user, now, self.zone, lambda: readable, lists)
+        return task_query.required_of(self.query, reader, read.COUNTED_SOURCES)
+
+    def lists(self, connection: Any, user: UUID, now: datetime, readable: list[UUID]) -> task_query.Lists:
+        """The query's lists of tasks, read once for `joined` and `required` (`agent_hub.tasks.query.lists_of`)."""
+        reader = task_query.Reader(user, now, self.zone, lambda: readable)
+        return task_query.lists_of(connection, self.query, reader)
 
     @property
     def sort(self) -> tuple[tuple[str, bool], ...]:
@@ -448,6 +484,8 @@ QUERY_PARAMETERS = {"query": WORK_MANAGEMENT, "tz": WORK_MANAGEMENT}
 runs, exactly like any name the route does not have (`agent_hub.http.pipeline.check_query`)."""
 COUNT_PARAMETERS = {**QUERY_PARAMETERS, "group": WORK_MANAGEMENT, "people": WORK_MANAGEMENT}
 """The same for the two counter routes, which also take `group` and `people` (`agent_hub.tasks.people`)."""
+ORG_COUNT_PARAMETERS = {**COUNT_PARAMETERS, "members": WORK_MANAGEMENT}
+"""The same for the counters of one organization, whose `people` take `members`: the people a table shows."""
 PEOPLE = {None: False, "1": True}
 """The query `people` of the two counter routes: `1` adds `people`, the open tasks per responsible person."""
 
@@ -460,25 +498,33 @@ def _people(value: str | None) -> bool:
 
 
 def _with_people(
-    connection: Any, body: dict[str, Any], wgs: list[UUID], *, state: str | None, ticket: read.TicketFilter, more: Any
+    connection: Any,
+    body: dict[str, Any],
+    wgs: list[UUID],
+    *,
+    state: str | None,
+    ticket: read.TicketFilter,
+    more: Any,
+    members: list[UUID] | None = None,
 ) -> dict[str, Any]:
     """`body`, the counters, with `people` over the same workgroups and filters (`agent_hub.tasks.people`): from the
     counts the hub keeps without a query, a person, a topic and "My tasks" (ADR-108 section 1b, part 2), else, or while
     they cannot answer exactly, by the present read. `wgs` are the workgroups the caller reads, in both. While they
     cannot answer exactly and the workgroups hold more than `kept.PRESENT_MAX` tasks, the answer is `counting` alone,
-    as the counters' own (`read.count_tasks`; Review 2 of #2239 at b4948d6, finding 1)."""
+    as the counters' own (`read.count_tasks`; Review 2 of #2239 at b4948d6, finding 1). `members`: only these people."""
     if "counting" in body:
         return body
     where = more.get("where", read.NO_CONDITION)
     alone = not where[0] and ticket.assignee is None and ticket.topic is None and ticket.mine is None
     rows = kept.counted_people(connection, wgs, state=state, ticket=ticket) if alone else None
     if rows is not None:
-        return {**body, "people": people.answer([(r.person, r.open, r.active, r.by_work_state) for r in rows])}
+        found = people.answer([(r.person, r.open, r.active, r.by_work_state) for r in rows], members)
+        return {**body, "people": found}
     # a grouped request reads every task for its counters and groups (`read.count_tasks`): `counting` would drop the
     # groups it has, so its `people` take the present read beside them (Review 2 of #2239 at 3168418, finding 2)
     if alone and more.get("group") is None and not kept.present_fits(connection, wgs):
         return {"counting": kept.counting(connection, wgs, by=True)}
-    found = people.count_people(connection, wgs, state=state, clauses=ticket.clauses(), where=where)
+    found = people.count_people(connection, wgs, state=state, clauses=ticket.clauses(), where=where, chosen=members)
     return {**body, "people": found}
 
 
@@ -493,7 +539,8 @@ def _asked(query: str | None, tz: str | None, group: str | None = None) -> Asked
 
 
 def _counting(asked: Asked | None) -> Asked | None:
-    """`asked` of a counter route: a count has no order (`400 request_invalid` at `/query/order`)."""
+    """`asked` of a counter route or of the org's list: a count has no order, and that list has its own
+    (`400 request_invalid` at `/query/order`)."""
     if asked is not None and asked.sort:
         raise HubError("request_invalid", detail={"pointers": ["/query/order"]})
     return asked
@@ -513,13 +560,20 @@ def _list(
             options = {**options, "where": asked.where(user, options["now"], readable), "sort": asked.sort}
         with task_query.bounded(connection, asked is not None):
             body = read.list_tasks(connection, wg, **options)
-            if context.config.features.enabled(WORK_MANAGEMENT):
-                # what depends on the caller stands beside the rows, never in them (`agent_hub.tasks.reader`), for
-                # the reader's day of the request's `tz` (UTC without one)
-                day = reader.Reading(UTC if asked is None else asked.zone, options["now"])
-                tasks = [UUID(row["task_id"]) for row in body["tasks"]]
-                body["readers"] = reader.readers(connection, user, tasks, day)
-            return body
+            return _with_readers(context, connection, user, body, asked, now=options["now"])
+
+
+def _with_readers(
+    context: HubContext, connection: Any, user: UUID, body: dict[str, Any], asked: Asked | None, *, now: datetime
+) -> dict[str, Any]:
+    """`body`, a task list, with the `readers` of its rows while `work_management` is on: what depends on the caller
+    stands beside the rows, never in them (`agent_hub.tasks.reader`), for the reader's day of the request's `tz` (UTC
+    without one)."""
+    if context.config.features.enabled(WORK_MANAGEMENT):
+        day = reader.Reading(UTC if asked is None else asked.zone, now)
+        tasks = [UUID(row["task_id"]) for row in body["tasks"]]
+        body["readers"] = reader.readers(connection, user, tasks, day)
+    return body
 
 
 def _filter_id(value: str | None, pointer: str) -> UUID | str | None:
@@ -658,6 +712,7 @@ def _counts(
     ticket: read.TicketFilter,
     asked: Asked | None = None,
     by_person: bool = False,
+    members: list[UUID] | None = None,
     mine: bool = False,
 ) -> dict[str, Any]:
     with context.pool.connection() as connection:
@@ -672,7 +727,7 @@ def _counts(
             body = read.count_tasks(connection, counted, state=state, ticket=ticket, **more)
             if not by_person:
                 return body
-            return _with_people(connection, body, counted, state=state, ticket=ticket, more=more)
+            return _with_people(connection, body, counted, state=state, ticket=ticket, more=more, members=members)
 
 
 @router.get(
@@ -680,7 +735,7 @@ def _counts(
     auth="browser",
     right="org:member",
     read_resource="org.tasks.counts",
-    query_features=COUNT_PARAMETERS,
+    query_features=ORG_COUNT_PARAMETERS,
 )
 async def task_counts(
     context: Context,
@@ -701,12 +756,13 @@ async def task_counts(
     tz: str | None = None,
     group: str | None = None,
     people: str | None = None,
+    members: str | None = None,
 ) -> dict[str, Any]:
     """The counters of the task dashboard (ADR-108 section 1) over the readable workgroups of the org. While
     `work_management` is on: `query` is the hub part of a query, one more filter of every counter; `tz` the reader's
     time zone for its days; `group` a hub field of the query language, and the answer then holds `groups`, the count
     of the result per value of it (`_asked`); `people=1` adds `people`, the open tasks per responsible person
-    (`agent_hub.tasks.people`)."""
+    (`agent_hub.tasks.people`), with `members` only of these people."""
     if state is not None and state not in TASK_STATES:
         raise HubError("request_invalid", detail={"pointers": ["/state"]})
     ticket = _ticket_filter(
@@ -715,8 +771,20 @@ async def task_counts(
     chosen = None if wg is None else body_id(wg, "/wg")
     user = cast(UUID, principal.principal_id)
     asked = _counting(_asked(query, tz, group))
+    by_person, shown = _people(people), chosen_ids(members, "/members")
+    if shown is not None and (not by_person or any((assignee, topic, mine, query, group))):
+        # `members` chooses among `people`, and only where the kept counts answer them (`_with_people`): with one of
+        # these the hub reads every task (inventory V67)
+        raise HubError("request_invalid", detail={"pointers": ["/members"]})
     work = functools.partial(
-        _counts, wg=chosen, state=state, ticket=ticket, asked=asked, by_person=_people(people), mine=_mine(mine)
+        _counts,
+        wg=chosen,
+        state=state,
+        ticket=ticket,
+        asked=asked,
+        by_person=by_person,
+        members=shown,
+        mine=_mine(mine),
     )
     return await asyncio.to_thread(work, context, user, path_id(org))
 
@@ -758,8 +826,8 @@ def _excluded(exclude_org: list[str] | None) -> set[UUID]:
 
 
 WG_MAX = 100
-"""The workgroups one `GET /v1/me/tasks/counts` counts at most (`wg`, repeated): the workgroups a dashboard view chose,
-of one or several orgs (ADR-455 section 6)."""
+"""The workgroups one `GET /v1/me/tasks/counts` counts and one `GET /v1/orgs/{org}/tasks` lists at most (`wg`,
+repeated): the workgroups a dashboard view chose, of one or several orgs (ADR-455 section 6)."""
 
 
 def _chosen(wg: list[str] | None, excluded: set[UUID]) -> set[UUID] | None:
@@ -770,6 +838,93 @@ def _chosen(wg: list[str] | None, excluded: set[UUID]) -> set[UUID] | None:
     if len(wg) > WG_MAX or excluded:
         raise HubError("request_invalid", detail={"pointers": ["/wg"]})
     return {body_id(value, "/wg") for value in wg}
+
+
+def _org_list(
+    context: HubContext,
+    user: UUID,
+    org: UUID,
+    *,
+    chosen: set[UUID] | None,
+    ticket: read.TicketFilter,
+    mine: bool,
+    asked: Asked | None,
+    now: datetime,
+    **options: Any,
+) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        # one snapshot for every page: the rights are read before the tasks, a query may read the records before the
+        # list, and a later page may be a statement of its own beside the total (`read.list_org_tasks`)
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
+        readable = readable_workgroups(connection, org, user)
+        # a chosen workgroup the caller cannot read is not found, as on the counters' route of the org
+        if chosen is not None and not chosen <= set(readable):
+            raise HubError("not_found")
+        listed = readable if chosen is None else [wg for wg in readable if wg in chosen]
+        ticket = _own(connection, user, ticket, mine)
+        with task_query.bounded(connection, asked is not None):
+            joined, required = read.NO_JOINED_CONDITION, None
+            if asked is not None:
+                lists = asked.lists(connection, user, now, readable)
+                joined = asked.joined(user, now, readable, lists)
+                required = asked.required(user, now, readable, lists)
+            body = read.list_org_tasks(
+                connection, org, listed, ticket=ticket, joined=joined, required=required, **options
+            )
+            return _with_readers(context, connection, user, body, asked, now=now)
+
+
+@router.get(
+    "/v1/orgs/{org}/tasks",
+    auth="browser",
+    right="org:member",
+    read_resource="org.tasks",
+    query_features=QUERY_PARAMETERS,
+)
+async def list_org_tasks(
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    *,
+    wg: Annotated[list[str] | None, Query()] = None,
+    state: str | None = None,
+    before: str | None = None,
+    limit: str | None = None,
+    status: str | None = None,
+    urgency: str | None = None,
+    assignee: str | None = None,
+    topic: str | None = None,
+    overview: str | None = None,
+    situation: str | None = None,
+    work_state: str | None = None,
+    done_today: str | None = None,
+    mine: str | None = None,
+    query: str | None = None,
+    tz: str | None = None,
+) -> dict[str, Any]:
+    """The tasks of every workgroup of the org the caller reads, or of the readable ones `wg` names (repeated, at most
+    `WG_MAX`), in one list by the latest activity with the bounded `total` of its filters (`read.list_org_tasks`): a
+    client pages one list instead of merging one per workgroup. The filters are those of the list of one workgroup
+    (`list_tasks`); the list has this one order, so a `query` with an order is refused (`_counting`)."""
+    if state is not None and state not in TASK_STATES:
+        raise HubError("request_invalid", detail={"pointers": ["/state"]})
+    now = context.clock()
+    ticket = _ticket_filter(
+        status, urgency, assignee, topic, overview=overview, situation=situation, work_state=work_state
+    )
+    work = functools.partial(
+        _org_list,
+        chosen=_chosen(wg, set()),
+        state=state,
+        before=before,
+        limit=_count(limit, read.LIST_DEFAULT, 1, read.LIST_MAX),
+        ticket=dataclasses.replace(ticket, closed_since=_done_today(done_today, now)),
+        mine=_mine(mine),
+        asked=_counting(_asked(query, tz)),
+        now=now,
+    )
+    return await asyncio.to_thread(work, context, cast(UUID, principal.principal_id), path_id(org))
 
 
 def _counts_across(
@@ -880,6 +1035,43 @@ async def get_task(
     if tz is not None:
         days.zone_of(tz)
     return await asyncio.to_thread(_task, context, user, path_id(task), tz)
+
+
+def _part(
+    context: HubContext, user: UUID, task: UUID, read_part: Callable[[Any, UUID], dict[str, Any]]
+) -> dict[str, Any]:
+    """`read_part(connection, wg)` of a task the user reads, from one snapshot with its total."""
+
+    def work(connection: Any) -> dict[str, Any]:
+        found = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task,)).fetchone()
+        if found is None:
+            raise HubError("not_found")
+        rights.require(connection, user, rights.TASK_READ, wg_id=found[0])
+        return read_part(connection, found[0])
+
+    return snapshot.read(context.pool, work)
+
+
+@router.get("/v1/tasks/{task}/history", auth="browser", right="task:read", read_resource="task.history")
+async def get_task_history(
+    context: Context, principal: CurrentPrincipal, task: str, *, before: str | None = None, limit: str | None = None
+) -> dict[str, Any]:
+    user, task_id = cast(UUID, principal.principal_id), path_id(task)
+    window = paging.page(before, limit, history.entry_key)
+    return await asyncio.to_thread(
+        _part, context, user, task_id, lambda connection, wg: history.page(connection, task_id, wg, user, window)
+    )
+
+
+@router.get("/v1/tasks/{task}/people", auth="browser", right="task:read", read_resource="task.people")
+async def get_task_people(
+    context: Context, principal: CurrentPrincipal, task: str, *, before: str | None = None, limit: str | None = None
+) -> dict[str, Any]:
+    user, task_id = cast(UUID, principal.principal_id), path_id(task)
+    window = paging.page(before, limit, persons.place_key)
+    return await asyncio.to_thread(
+        _part, context, user, task_id, lambda connection, _wg: persons.page(connection, task_id, window)
+    )
 
 
 @router.post("/v1/tasks/{task}/prompts", auth="browser", right="task:write")

@@ -2,8 +2,9 @@
 // "The comments end"; `/github/:owner/:repo/pull/:number/ci-starts/:wg`), below the section "Heavy checks" of the pull
 // request's page (`CiStartSection.tsx`), which shows the newest few.
 //
-// - The starts come from the Agent API only (`core/cistart/api.ts` `listStarts`), 20 a page, newest first: "Load more"
-//   asks for the page before the last start read (`before`) while the hub says that older ones follow (`cut`).
+// - The starts come from the Agent API only (`core/cistart/api.ts` `listStarts`), 20 a page, newest first: the end of
+//   the list asks for the page before the last start read (`before`) while the hub says that older ones follow (`cut`).
+//   A page that could not be read leaves the starts read before it, with "Try again" at the end.
 // - In the shared sub-page shell (`FullListPage`, list `ci.starts`): search over the state words, the head and the
 //   check names, the orders newest and oldest first, the way back to the pull request's page.
 // - While the hub has the switch `ci_start_action` off the page says so and reads nothing; an address whose pull
@@ -31,7 +32,14 @@ const newest = (a: CiStart, b: CiStart): number => b.createdAt.localeCompare(a.c
 
 type Read =
   | { readonly kind: 'loading' }
-  | { readonly kind: 'ready'; readonly starts: readonly CiStart[]; readonly cut: boolean; readonly more: boolean }
+  | {
+      readonly kind: 'ready';
+      readonly starts: readonly CiStart[];
+      readonly cut: boolean;
+      /** The next page is being read, or its last read failed: the starts read before it stay. */
+      readonly more: boolean;
+      readonly failed: boolean;
+    }
   | { readonly kind: 'failed'; readonly code: string };
 
 /** The sub-page of the route (module comment). */
@@ -99,7 +107,7 @@ function Starts({
     let live = true;
     void listStarts(app.tasks, wg, repo, number).then(
       (page) => {
-        if (live) setRead({ kind: 'ready', starts: page.starts, cut: page.cut, more: false });
+        if (live) setRead({ kind: 'ready', starts: page.starts, cut: page.cut, more: false, failed: false });
       },
       (caught: unknown) => {
         if (live) setRead({ kind: 'failed', code: requestErrorCode(caught) });
@@ -110,25 +118,28 @@ function Starts({
     };
   }, [app, on, wg, repo, number]);
 
+  const starts = read.kind === 'ready' ? read.starts : NONE;
+  // the list calls it only while older starts follow (`hasMore`) and no page is being read (`loading`)
   const loadMore = useCallback(() => {
-    if (read.kind !== 'ready' || !read.cut || read.more) return;
-    const last = read.starts[read.starts.length - 1];
+    const last = starts[starts.length - 1];
     if (last === undefined) return;
-    setRead({ ...read, more: true });
+    const held = { kind: 'ready', starts, cut: true } as const;
+    setRead({ ...held, more: true, failed: false });
     void listStarts(app.tasks, wg, repo, number, last.id).then(
       (page) => {
         // a start read again (the hub's page moved by a new start) is shown once
-        const seen = new Set(read.starts.map(startKey));
+        const seen = new Set(starts.map(startKey));
         setRead({
           kind: 'ready',
-          starts: [...read.starts, ...page.starts.filter((item) => !seen.has(item.id))],
+          starts: [...starts, ...page.starts.filter((item) => !seen.has(item.id))],
           cut: page.cut,
           more: false,
+          failed: false,
         });
       },
-      (caught: unknown) => setRead({ kind: 'failed', code: requestErrorCode(caught) }),
+      () => setRead({ ...held, more: false, failed: true }),
     );
-  }, [app, read, wg, repo, number]);
+  }, [app, starts, wg, repo, number]);
 
   const sorts = useMemo<readonly SortDef<CiStart>[]>(
     () => [
@@ -149,7 +160,7 @@ function Starts({
       title={t('ci.starts.all.title', { name })}
       back={{ to: back, label: t('ci.starts.all.back', { name }) }}
       listId="ci.starts"
-      items={read.kind === 'ready' ? read.starts : NONE}
+      items={starts}
       getKey={startKey}
       Row={StartItem}
       text={text}
@@ -159,6 +170,7 @@ function Starts({
       ready={read.kind === 'ready'}
       hasMore={read.kind === 'ready' && read.cut}
       loading={read.kind === 'ready' && read.more}
+      failed={read.kind === 'ready' && read.failed}
       onLoadMore={loadMore}
       testId="ci.starts.all"
       empty={

@@ -23,10 +23,12 @@ import uuid
 import warnings
 from collections import Counter
 from collections.abc import Callable, Generator, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from typing import Any
+from urllib.parse import parse_qsl
 
 import httpx
 import psycopg
@@ -57,6 +59,7 @@ from agent_hub.auth.keys import (
 )
 from agent_hub.automerge import review_columns, selfmerge
 from agent_hub.automerge.rules import policy
+from agent_hub.capacity import later as work_starts
 from agent_hub.config import HubConfig, load_config
 from agent_hub.db.migrate import OWNER_VARIABLE, WRITER_VARIABLE, run_migrate
 from agent_hub.db.pool import open_pool
@@ -74,6 +77,7 @@ from tests.platform.contracts.harness import CONTRACTS, Contracts
 from tests.platform.hub import io_figures, statement_budget
 from tests.platform.hub.contract_checks import held
 from tests.platform.hub.scheduler_hold import SCHEDULER_HELD
+from tests.platform.hub.seeding import storing
 
 with warnings.catch_warnings():
     # Starlette asks for `httpx2`; the platform extras pin httpx (00-overview.md section 4).
@@ -81,10 +85,11 @@ with warnings.catch_warnings():
     from starlette.testclient import TestClient
 
 TEST_POSTGRES = "AGENT_HUB_TEST_POSTGRES"
-CURRENT_RUNNER_FEATURES = ["log.trust", "log.agents_alongside", "capacity.move"]
+CURRENT_RUNNER_FEATURES = ["log.trust", "log.agents_alongside", "capacity.move", "log.capacity"]
 """What a device of the tests announces unless a test says otherwise: the runner of this release verifies `trust`
 (ADR-082 section 9.1 as amended) and agents added `alongside` (ADR-432), so an organization with devices accepts
-them, and takes part in the moves of ADR-631 (`capacity.move`, ADR-1284 decision 6)."""
+them, takes part in the moves of ADR-631 (`capacity.move`, ADR-1284 decision 6) and verifies a certification with
+three counters (`log.capacity`, contracts/changes/VM-SLOTS.md)."""
 CURRENT_RUNNER_VERSION = max(runner_version.MINIMUM, policy.GATE_WORK_MINIMUM)
 """The runner version a device of the tests runs unless a test says otherwise: one that meets the minimum of the hub
 (KONZEPT E-89) and gets gate work (`policy.GATE_WORK_MINIMUM`, ADR-1932 amendment of 2026-12-22); a test of either rule
@@ -202,6 +207,30 @@ def waits_at_the_release(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(access, "SPREAD", timedelta(0))
 
 
+WORK_START_TRY = scheduler_occupancy.try_alone
+"""The hub's own try of the placement lock by a work start (`agent_hub.capacity.starts.dispatch`), which never waits."""
+
+
+@pytest.fixture(autouse=True)
+def work_starts_judged_in_their_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub suites read the judgement of a work start in the answer to its request: it waits for the placement lock
+    here (`occupancy.TRY_WAIT_MS`, within the 100 ms of every statement), so a background writer of the test hub that
+    holds the lock for a moment leaves no judgement to the worker. The tests of a held lock use `work_start_tries`."""
+
+    def waits(db: Any) -> bool:
+        if not WORK_START_TRY(db):
+            db.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (scheduler_occupancy.LOCK,))
+        return True
+
+    monkeypatch.setattr(scheduler_occupancy, "try_alone", waits)
+
+
+@pytest.fixture
+def work_start_tries(work_starts_judged_in_their_request: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub's own try again (`WORK_START_TRY`), for the tests of a held placement lock."""
+    monkeypatch.setattr(scheduler_occupancy, "try_alone", WORK_START_TRY)
+
+
 _IO_STARTED = pytest.StashKey["io_figures.Snapshot | None"]()
 _IO_DEADLINE = pytest.StashKey[float]()
 IO_TEARDOWN_SECONDS = io_figures.POLL_SECONDS + io_figures.SNAPSHOT_SECONDS + 10.0
@@ -272,9 +301,11 @@ def slow_statements(request: pytest.FixtureRequest) -> statement_budget.SlowStat
     return item.stash[statement_budget.COLLECTOR]
 
 
-@pytest.fixture
-def hub_db() -> Iterator[HubDatabase]:
-    """An empty database owned by a fresh owner role, and a fresh writer role; all dropped at the end."""
+@contextmanager
+def own_database(*, empty: bool) -> Iterator[HubDatabase]:
+    """A database name with a fresh owner role and a fresh writer role; all dropped at the end. With `empty` the
+    database is there and empty, else its user makes it (`copy_template`): a database made only to be dropped again
+    cost every test a checkpoint of the whole server, which stalled the commits of the other workers (F-PR2306)."""
     params = admin_params()
     suffix = secrets.token_hex(6)
     host = str(params["host"])
@@ -294,15 +325,23 @@ def hub_db() -> Iterator[HubDatabase]:
                 pytest.fail("the hub tests need PostgreSQL 16 or later", pytrace=False)
             create_role(admin, database.owner_role, database.owner_password)
             create_role(admin, database.writer_role, database.writer_password)
-            admin.execute(
-                sql.SQL("CREATE DATABASE {} OWNER {}").format(
-                    sql.Identifier(database.name), sql.Identifier(database.owner_role)
+            if empty:
+                admin.execute(
+                    sql.SQL("CREATE DATABASE {} OWNER {}").format(
+                        sql.Identifier(database.name), sql.Identifier(database.owner_role)
+                    )
                 )
-            )
         yield database
     finally:
         with psycopg.connect(**params, autocommit=True) as admin:
             drop_database(admin, database.name, (database.writer_role, database.owner_role))
+
+
+@pytest.fixture
+def hub_db() -> Iterator[HubDatabase]:
+    """An empty database owned by a fresh owner role, and a fresh writer role; all dropped at the end."""
+    with own_database(empty=True) as database:
+        yield database
 
 
 @dataclass(frozen=True)
@@ -428,13 +467,13 @@ def _drop_template(database: HubDatabase) -> None:
 
 
 def copy_template(database: HubDatabase, template: MigratedTemplate) -> None:
-    """Replace the empty database of `hub_db` with a copy of the template, owned by the test's owner role with the
-    test's writer role, exactly as `run_migrate` leaves a fresh database (`hub/db/test_migrated_copy.py`): the objects
-    go to the owner (REASSIGN OWNED), the writer's privileges to the test's writer, and the database's own privileges
-    (a copy starts with the defaults) are those of `0001_hub`."""
+    """Make the database a copy of the template, in place of the one of its name if there is one, owned by the test's
+    owner role with the test's writer role, exactly as `run_migrate` leaves a fresh database
+    (`hub/db/test_migrated_copy.py`): the objects go to the owner (REASSIGN OWNED), the writer's privileges to the
+    test's writer, and the database's own privileges (a copy starts with the defaults) are those of `0001_hub`."""
     name = sql.Identifier(database.name)
     with psycopg.connect(**database.admin_params, autocommit=True) as admin:
-        admin.execute(sql.SQL("DROP DATABASE {}").format(name))
+        admin.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(name))
         admin.execute(
             sql.SQL("CREATE DATABASE {} TEMPLATE {} OWNER {}").format(
                 name, sql.Identifier(template.name), sql.Identifier(database.owner_role)
@@ -462,11 +501,12 @@ def copy_template(database: HubDatabase, template: MigratedTemplate) -> None:
 
 
 @pytest.fixture
-def migrated_db(hub_db: HubDatabase) -> HubDatabase:
-    """`hub_db` with every migration applied: a copy of the process's migrated template (applying the migrations
-    for each test cost about 0.3 s of every hub test)."""
-    copy_template(hub_db, migrated_template(hub_db.admin_params))
-    return hub_db
+def migrated_db() -> Iterator[HubDatabase]:
+    """A database as `hub_db` with every migration applied: a copy of the process's migrated template (applying the
+    migrations for each test cost about 0.3 s of every hub test)."""
+    with own_database(empty=False) as database:
+        copy_template(database, migrated_template(database.admin_params))
+        yield database
 
 
 @pytest.fixture
@@ -679,7 +719,7 @@ class KeyRing:
         now = self._clock()
         credential = secrets.token_bytes(16)
         expires = now - timedelta(seconds=1) if expired else now + timedelta(hours=12)
-        with self._pool.connection() as connection, connection.transaction():
+        with storing(self._pool) as connection:
             connection.execute(
                 "INSERT INTO hub.principal (id, kind, created_at) VALUES (%s, 'user', %s) ON CONFLICT DO NOTHING",
                 (user, now),
@@ -711,7 +751,7 @@ class KeyRing:
         private = Ed25519PrivateKey.generate()
         public = raw_public(private)
         now = self._clock()
-        with self._pool.connection() as connection, connection.transaction():
+        with storing(self._pool) as connection:
             connection.execute(
                 "INSERT INTO hub.principal (id, kind, created_at) VALUES (%s, 'device', %s)", (device, now)
             )
@@ -922,14 +962,18 @@ def check_response_signature(response: httpx.Response, exchange: Exchange) -> No
         raise AssertionError(f"a successful response to a signed request is not signed ({response.status_code})")
 
 
-SUMMARY_PATH = "/v1/me/subscriptions/summary"
-"""The route whose figures are made after the request (SUB-SUMMARY-ORDER, `agent_hub.subscriptions.orders`)."""
-SUMMARY_WAIT_SECONDS = 60.0
+ORDERED_PATHS = re.compile(r"/v1/(me/subscriptions/(summary|usage/hours)|orgs/[^/?]+/usage/hours)(\?|$)")
+"""The routes whose figures are made after the request (SUB-SUMMARY-ORDER, SUB-HOURS-ORDER,
+`agent_hub.subscriptions.orders`)."""
+USAGE_PATH = "/v1/me/subscriptions/usage"
+"""The route that makes the figures of a chosen span after the request (SUB-USAGE-ORDER)."""
+ORDER_WAIT_SECONDS = 60.0
 
 
 class SignedClient:
-    """Requests of one key (or anonymous) through the hub's test client. A read of `SUMMARY_PATH` follows its order as
-    the clients do and returns the answer with the figures (or the refusal); with `one_answer` in the request's
+    """Requests of one key (or anonymous) through the hub's test client. A read of `ORDERED_PATHS` follows its order as
+    the clients do and returns the answer with the figures (or the refusal), and one of `USAGE_PATH` without an order
+    is repeated while the hub asks for it (`429`), as the agent tool does; with `one_answer` in the request's
     `extensions` it returns the first answer. So a time taken around it is that of all its requests together, never less
     than the slowest of them."""
 
@@ -945,13 +989,21 @@ class SignedClient:
         if self.auth is not None:
             kwargs.setdefault("auth", self.auth)
         response: httpx.Response = self.base.request(method, url, **kwargs)
-        if method == "GET" and url == SUMMARY_PATH and not (kwargs.get("extensions") or {}).get("one_answer"):
-            until = time.monotonic() + SUMMARY_WAIT_SECONDS
+        if method != "GET" or (kwargs.get("extensions") or {}).get("one_answer"):
+            return response
+        until = time.monotonic() + ORDER_WAIT_SECONDS
+        while url.partition("?")[0] == USAGE_PATH and response.status_code == 429:
+            assert time.monotonic() < until, "the figures were not made in time"
+            time.sleep(0.005)
+            response = self.base.request(method, url, **kwargs)
+        if ORDERED_PATHS.match(url) is not None:
+            path, _mark, named = url.partition("?")
+            query = {**dict(parse_qsl(named, keep_blank_values=True)), **(kwargs.get("params") or {})}
             while response.status_code == 200 and "order" in response.json():
                 assert time.monotonic() < until, "the figures were not made in time"
                 time.sleep(0.005)
-                asked = {**(kwargs.get("params") or {}), "order": response.json()["order"]["id"]}
-                response = self.base.request(method, url, **{**kwargs, "params": asked})
+                asked = {**query, "order": response.json()["order"]["id"]}
+                response = self.base.request(method, path, **{**kwargs, "params": asked})
         return response
 
     def get(self, url: str, **kwargs: Any) -> httpx.Response:
@@ -1027,6 +1079,7 @@ def start_hub(
                 "response": [check_contract_response, placed_after_the_answer],
             }
             yield HubHarness(app=app, config=config, clock=clock, keys=keys, pool=pool, base=base)
+            work_starts.wait()  # a work start left to the worker is judged on this test's database, never on the next
     finally:
         _LIVE_BINDINGS.pop()
         _LIVE_IMAGES.pop()

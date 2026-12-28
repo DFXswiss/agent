@@ -8,7 +8,12 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+import pytest
+
+from agent_runner.credentials import subscriptions
+from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.quota.further import FurtherPoller, api, owners
+from agent_runner.quota.renewal import EARLY_RETRY_S
 from agent_runner.sync.outbox import open_item
 
 from ..credentials.subscription_kit import SubscriptionHub
@@ -161,5 +166,41 @@ def test_a_record_under_an_older_epoch_is_resealed_before_it_is_measured(store_d
         assert len(double.requests) == 1
         [item] = await quota_items(env)
         assert item["subscription_id"] == record
+
+    run(store_dsn, body)
+
+
+def test_the_first_reading_of_a_new_subscription_is_tried_again_early(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
+        record = hub.add(further(), owner=ALICE)
+        polls = poller(env, double)
+        double.queue(USAGE_PATH, 500, {})
+        await polls.tick(DESIRED, NOW)
+        await polls.tick(DESIRED, NOW + EARLY_RETRY_S[0] - 1)
+        assert (len(double.requests), await quota_items(env)) == (1, [])
+        await polls.tick(DESIRED, NOW + EARLY_RETRY_S[0])
+        assert len(double.requests) == 2
+        assert [item["subscription_id"] for item in await quota_items(env)] == [record]
+
+    run(store_dsn, body)
+
+
+def test_a_new_subscription_that_does_not_open_yet_is_tried_at_the_next_tick(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
+        record = hub.add(further(), owner=ALICE)
+        polls = poller(env, double)
+        opened = subscriptions.opened
+
+        def closed(*_args: Any, **_kwargs: Any) -> Any:
+            raise CredentialUnavailable("key_missing")
+
+        monkeypatch.setattr(subscriptions, "opened", closed)
+        await polls.tick(DESIRED, NOW)
+        assert double.requests == []
+        monkeypatch.setattr(subscriptions, "opened", opened)
+        await polls.tick(DESIRED, NOW + 10)
+        assert [item["subscription_id"] for item in await quota_items(env)] == [record]
 
     run(store_dsn, body)

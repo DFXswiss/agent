@@ -2,24 +2,103 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-work-placements-cancel.response.json",
   "title": "POST /v1/device/work-placements/cancel response",
-  "description": "The placement's state after the cancel: cancelled while it lived (its ticket closed), else the state it ended with (03-api.md section 6.1, ML-18).",
-  "type": "object",
-  "properties": {
-    "state": {
-      "type": "string",
-      "enum": [
-        "placed",
-        "accepted",
-        "running",
-        "ended",
-        "refused",
-        "lost",
-        "cancelled"
-      ]
+  "description": "The answer to each form of the request (03-api.md section 6.1, ML-18).",
+  "oneOf": [
+    {
+      "description": "The placement's state after the cancel: cancelled while it lived (its ticket closed), else the state it ended with.",
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "placed",
+            "accepted",
+            "running",
+            "ended",
+            "refused",
+            "lost",
+            "cancelled"
+          ]
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "description": "The running and stopped placements this list ended, cancelled with the reason source_forgot: two lists in a row did not name them.",
+      "type": "object",
+      "properties": {
+        "ended": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          }
+        }
+      },
+      "required": [
+        "ended"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "description": "The placement after a stop or a resume. stopped: the target keeps the disk until kept_until; after a resume the reason says why the VM does not run (device_offline: the target is not reachable now, device_outdated: it may get no work VM now, device_lost: it fell silent, start_timeout: the VM did not run in time). placed or accepted with kept_until: the target starts the kept disk, and the poll of the work start answers running or stopped. running: the VM runs, a success and no end; a repeated resume answers it once its VM started, and so does a request of an older attempt while a newer one runs. The terminal states are ended, refused, lost and cancelled: the VM and its disk are gone, and the reason says why (cancelled with keep_expired: kept_until passed, also when a stop is repeated after it).",
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "placed",
+            "accepted",
+            "running",
+            "stopped",
+            "ended",
+            "refused",
+            "lost",
+            "cancelled"
+          ]
+        },
+        "kept_until": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resumed_at": {
+          "description": "The newest attempt, null before the first one: the time of the newest resume, or that value moved on by a repeated stop; the source names it in its next stop or resume.",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "kept_until",
+        "reason",
+        "resumed_at"
+      ],
+      "additionalProperties": false
     }
-  },
-  "required": [
-    "state"
-  ],
-  "additionalProperties": false
+  ]
 }

@@ -27,6 +27,7 @@ import { TimeLabel } from '../../calm/TimeLabel';
 import { TimeSentence } from '../../calm/TimeSentence';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import { useAppEnv } from '../../shell/context';
 import { ActionDialog, BUTTON as KIT_BUTTON } from '../members/ActionDialog';
 import '../../../core/i18n/lazy/wg-settings';
@@ -185,20 +186,15 @@ function Section({ wg, writer }: SectionProps) {
               <label htmlFor={`${id}-agent`} className="font-medium">
                 {t('wg-settings.mac.book.agent')}
               </label>
-              <select
+              <PickerSelect
                 id={`${id}-agent`}
                 className={FORM_FIELD}
+                options={takers.map((item) => ({ value: item.sessionId, label: name(item) }))}
                 value={bookAgent}
                 disabled={busy}
-                onChange={(event) => setAgent(event.target.value)}
-                data-testid="wg-settings.mac.book.agent"
-              >
-                {takers.map((item) => (
-                  <option key={item.sessionId} value={item.sessionId}>
-                    {name(item)}
-                  </option>
-                ))}
-              </select>
+                onChange={setAgent}
+                testId="wg-settings.mac.book.agent"
+              />
               <label htmlFor={`${id}-hours`} className="font-medium">
                 {t('wg-settings.mac.book.hours', { minimum: view.hours.minimum, maximum: view.hours.maximum })}
               </label>
@@ -272,21 +268,18 @@ function Section({ wg, writer }: SectionProps) {
               <label htmlFor={`${id}-holder`} className="font-medium">
                 {t('wg-settings.mac.assign.agent')}
               </label>
-              <select
+              <PickerSelect
                 id={`${id}-holder`}
                 className={FORM_FIELD}
+                options={[
+                  { value: '', label: t('wg-settings.mac.assign.choose') },
+                  ...others.map((item) => ({ value: item.sessionId, label: name(item) })),
+                ]}
                 value={moveAgent}
                 disabled={busy}
-                onChange={(event) => setHolder(event.target.value)}
-                data-testid="wg-settings.mac.assign.agent"
-              >
-                <option value="">{t('wg-settings.mac.assign.choose')}</option>
-                {others.map((item) => (
-                  <option key={item.sessionId} value={item.sessionId}>
-                    {name(item)}
-                  </option>
-                ))}
-              </select>
+                onChange={setHolder}
+                testId="wg-settings.mac.assign.agent"
+              />
               <ActionGroup
                 testId="wg-settings.mac.actions"
                 label={t('wg-settings.mac.actions')}

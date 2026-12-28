@@ -17,7 +17,8 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase, setActiveOrg } from '../../src/core/store/slices/session';
-import { KIND, type SubscriptionRow } from '../../src/core/subscriptions/subscriptions';
+import { KIND } from '../../src/core/credentials/subscriptions';
+import type { SubscriptionRow } from '../../src/core/subscriptions/subscriptions';
 import { dayOf } from '../../src/core/subscriptions/usage';
 import { routes } from '../../src/ui/screens/subscriptions/routes';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
@@ -32,6 +33,7 @@ import { REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
 import { nameOrgs } from '../../src/ui/subscriptions/useUsage';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
+import { account, answer as summaryAnswer, SUMMARY, variant } from '../core/subscriptions/answer';
 import { addresses, sealedAddress } from './addresses-world';
 import { mount } from './chat-world';
 import { infoTexts } from './explained';
@@ -63,7 +65,7 @@ const person = (user: string, tokens: number, share: number, estimated: number |
 });
 
 /** One subscription of a person's detail: its ID, the person's tokens, share of its tokens and estimated share. */
-type Use = readonly [id: string, tokens: number, share: number, estimated: number | null];
+type Use = readonly [id: string, tokens: number, share: number, estimated: number | null, provider?: string];
 
 /** One person across subscriptions as the hub sends it. */
 const overall = (
@@ -85,8 +87,9 @@ const overall = (
   quota_percent: quota,
   quota_share: quotaShare,
   token_share: tokenShare,
-  subscriptions: uses.map(([subscription, used, share, estimated]) => ({
+  subscriptions: uses.map(([subscription, used, share, estimated, provider]) => ({
     subscription_id: subscription,
+    ...(provider === undefined ? {} : { provider }),
     tokens: used,
     token_share: share,
     estimated_percent: estimated,
@@ -253,8 +256,8 @@ describe('who used how much: the landing page', () => {
         0.6,
         12_950,
         [
-          [SUB, 12_000, 0.75, 30],
-          [POOL, 12_000, 0.75, 45],
+          [SUB, 12_000, 0.75, 30, 'claude'],
+          [POOL, 12_000, 0.75, 45, 'openai'],
           [OTHER, 950, 1, null],
         ],
         { sessions: 3, tokenShare: 0.7 },
@@ -318,6 +321,12 @@ describe('who used how much: the landing page', () => {
       'claude@example.com',
       'pool-team@example.com',
       'owners-own@example.com',
+    ]);
+    // each names its provider; one an older hub names none for says so
+    expect(subs.map((item) => within(item).getByTestId('subusage.people.sub.provider').textContent)).toEqual([
+      'Claude',
+      'ChatGPT',
+      'Provider not reported',
     ]);
     expect(within(subs[0]!).getByTestId('subusage.people.sub.link')).toHaveAttribute(
       'href',
@@ -423,6 +432,22 @@ describe('who used how much: the landing page', () => {
     open(t, '/subscriptions/usage/people?period=range&from=2026-11-20&to=2026-11-21');
     await waitFor(() => expect(persons()).toHaveLength(2));
     expect(infoTexts('subusage.figures.info')[0]).toContain('People are ordered by tokens');
+  });
+
+  it('asks again for the figures of a chosen span while the hub still makes them', async () => {
+    const t = await world();
+    const id = 'made'.repeat(6);
+    onUsage(t, (_body, target) =>
+      new URL(String(target), 'https://hub.example').searchParams.get('order') === id
+        ? answer('range', [entry(t, { measured: null })], [overall(ADA, null, null, 4_000, [], { tokenShare: 1 })])
+        : { order: { id, state: 'waiting' } },
+    );
+    open(t, '/subscriptions/usage?period=range&from=2026-11-20&to=2026-11-21');
+    await waitFor(() => expect(persons()).toHaveLength(1));
+    const orders = t.client
+      .of(USAGE)
+      .map((call) => new URL(call.target, 'https://hub.example').searchParams.get('order'));
+    expect(orders).toEqual(['new', id]);
   });
 
   it('switches to the week and to a chosen span in its address, and refuses an invalid span', async () => {
@@ -630,6 +655,27 @@ describe('who used how much: the full list', () => {
   ];
   const allKeys = () => keys('subusage.all.rows');
 
+  it('orders subscriptions with one address by the fuller one', async () => {
+    const t = await world();
+    const before = t.client.routes.get('GET /v1/me/subscriptions')!;
+    // both shared subscriptions carry the same address
+    const same = await addresses(t.store, t.org, { [POOL]: 'pool-team@example.com', [OTHER]: 'pool-team@example.com' });
+    t.client.on('GET /v1/me/subscriptions', async (...sent) => {
+      const list = (await before(...sent)) as { shared: { id: string }[] };
+      return { ...list, shared: list.shared.map((row) => ({ ...row, address: same[row.id] })) };
+    });
+    const other = (id: string, used: number) => ({
+      ...foreign(t),
+      subscription_id: id,
+      primary: false,
+      measured: measured(used),
+    });
+    onUsage(t, () => ({ period: 'five_hour', subscriptions: [other(POOL, 20), other(OTHER, 80)] }));
+    open(t, '/subscriptions/usage/all?sort=name');
+    await waitFor(() => expect(screen.getAllByText('pool-team@example.com').length).toBeGreaterThan(1));
+    expect(allKeys()).toEqual([OTHER, POOL]);
+  });
+
   it('lists every subscription, the fullest first, with search, order and filters in its address', async () => {
     const t = await world();
     onUsage(t, () => ({ period: 'five_hour', subscriptions: list(t) }));
@@ -766,13 +812,22 @@ describe('who used how much: the rest of the people and the subscriptions', () =
     const crowded = entry(t, {
       people: [person(t.me.id, 4, 0.4, 1), person(ADA, 3, 0.3, 1), person(OWNER, 2, 0.2, 1), person(OTHER, 1, 0.1, 1)],
     });
-    const pool = entry(t, { subscription_id: POOL, owner_id: OWNER, own: false, workspace: true });
+    const pool = entry(t, {
+      subscription_id: POOL,
+      owner_id: OWNER,
+      own: false,
+      workspace: true,
+      provider: 'openai',
+    });
     onUsage(t, () => answer('five_hour', [crowded, pool]));
     open(t, '/subscriptions/usage/all');
     await waitFor(() => expect(rows()).toHaveLength(2));
     const own = rows().find((row) => row.closest('li')!.dataset.key === SUB)!;
+    // every row names its provider (SUB-PROVIDER); an older hub names none, and the page guesses none
+    expect(within(own).getByTestId('subusage.row.provider')).toHaveTextContent(/^Provider not reported$/);
     expect(within(own).getByTestId('subusage.row.people')).toHaveTextContent(/^you 40%, .+ 30%, .+ 20%, \+1$/);
     const shared = rows().find((row) => row.closest('li')!.dataset.key === POOL)!;
+    expect(within(shared).getByTestId('subusage.row.provider')).toHaveTextContent(/^ChatGPT$/);
     await waitFor(() =>
       expect(within(shared).getByTestId('subusage.row.link')).toHaveTextContent(/^pool-team@example\.com$/),
     );
@@ -1065,7 +1120,7 @@ describe('who used how much: one subscription', () => {
     const total = await screen.findByTestId('subusage.total');
     expect(total).toHaveTextContent('Total16K tokens');
     expect(within(total).getByTestId('subusage.total.estimated')).toHaveTextContent(/^–$/);
-    expect(t.client.of(USAGE).at(-1)!.target).toContain('period=range&since=2026-11-');
+    expect(t.client.of(USAGE).at(-1)!.target).toContain(`period=range&subscription=${SUB}&since=2026-11-`);
     expect(screen.getByTestId('subusage.from')).toHaveValue('2026-11-20');
     expect(screen.getByTestId('subusage.to')).toHaveValue('2026-11-21');
     // only the end of the span changes: a valid span is read
@@ -1132,9 +1187,12 @@ describe('the pages of "Who used how much"', () => {
   it('is linked from "My subscriptions", which reads no usage overview, and links back', async () => {
     const t = await world();
     onUsage(t, () => answer('five_hour', [entry(t)], peopleOf(t)));
+    // the overview reads the summary alone, no list: the reader's own subscription and the two shared ones
+    const three = [account(SUB), account(POOL, { source: 'shared' }), account(OTHER, { source: 'shared' })];
+    t.client.on(SUMMARY, () => summaryAnswer(NOW, variant(NOW, three)));
     const { router } = mount(t, PAGES, '/subscriptions');
-    // the subscriptions are read and shown: the page has everything it shows, and still no request of the overview
-    expect(await screen.findByTestId('subscriptions.add')).toBeVisible();
+    // the totals are read and shown: the page has everything it shows, and still no request of the overview
+    expect(await screen.findByTestId('subscriptions.all.link')).toBeVisible();
     expect(screen.queryByTestId('subusage.section')).toBeNull();
     expect(t.client.of(USAGE)).toHaveLength(0);
     const link = screen.getByTestId('subscriptions.usage.link');

@@ -1,6 +1,6 @@
-// The one complete page "Pull Requests" of an organization (the owner's order of 2026-12-21, ADR-1516 section 9; the
-// feature `pulls_one_page`): `/o/:org/pulls` shows every view of the open pull requests on one page, nothing on a
-// sub-page of its own, top to bottom:
+// The one page "Pull Requests" of an organization (the owner's orders of 2026-12-21 and 2026-12-26, ADR-1516 sections 9
+// and 12; the feature `pulls_one_page`): `/o/:org/pulls` shows every view of the open pull requests, each list with its
+// first ten entries and one link "Show all {n}" to its list page, top to bottom:
 //
 // 1. the heading with the time of the newest read (`Heading`, `ReadAt`);
 // 2. the page's one filter "Responsible person" at the very top (`PersonBar`, the address key `person`), and behind the
@@ -14,69 +14,65 @@
 //    requests over time with its range switch (`OpenPullHistory`): nothing stands between the two; directly below the
 //    chart, when nothing matches the filters, one sentence with "Show all" (`NothingMatches`);
 // 4. the hub's numbers of the chosen workgroup per person (`PersonCounts`, `#people`: open and older than 24 hours,
-//    "should be 0" in the bad tone; `open_people` and `stale_people` of the workgroup's whole open list,
-//    `loadFigures`), each person a choice of the filter; shown and read only while no person is chosen, because the
-//    comparison of all persons makes no sense beside the figures of one;
+//    "should be 0" in the bad tone), the first ten persons in the hub's order, each a choice of the filter; shown and
+//    read only while no person is chosen, because the comparison of all persons makes no sense beside the figures of one;
 // 5. the pull requests of the chosen workgroup (the address key `wg`, the default workgroup without it; the
 //    workgroups the user reads as the tabs `Levels`): the five figures of the hub (`counts`: open, with a conflict,
 //    not told or not read, auto-merge waiting, older than 24 hours with "should be 0"), each a button that sets its
 //    filter on the list below and leads there;
 // 6. GitHub's open pull requests per repository of the organization's setting (`#repos`): the hub's two figures and
-//    every row of the setting with the link to the repository's page, and behind the (i) of its heading why its count
-//    and the workgroup's "Open" may differ;
-// 7. every open pull request of the setting's repositories (`#open`, `EveryOpenPull`, ADR-1516 section 10, the
-//    owner's order of 2026-12-22): the hub's list of the feature and of the release pull requests, each with its total,
-//    the hub's filters and orders, every row with its state, blockers and who acts next, "Load more" and "Load all";
-//    with the age filter at the top it reads the page's age and shows no age control of its own;
-// 8. the open pull requests linked to tasks of the workgroup (`#list`, `FullListSection`) with their actions, which
-//    belong to a sealed link the hub cannot name by its pull request: search, filters, order and every row with its
-//    actions (`PullRow`), "Load more" and "Load all";
+//    the first ten repositories in the setting's order, each the link to the repository's page, and behind the (i) of
+//    its heading why its count and the workgroup's "Open" may differ;
+// 7. every open pull request of the setting's repositories (`#open`, `EveryOpenPull`, ADR-1516 section 10): the first
+//    ten feature and the first ten release pull requests with the hub's totals, filters and orders; with the age filter
+//    at the top it reads the page's age and shows no age control of its own;
+// 8. the open pull requests linked to tasks of the workgroup (`#list`, `LinkedPreview`) with their actions, which
+//    belong to a sealed link the hub cannot name by its pull request;
 // 9. the merged pull requests with reviews or fixes pending (`#obligations`), "Who worked on a pull request?"
 //    (`InvolvedLookup`), the production release (`ReleaseCard`) and, for a writer, "Link a pull request".
 //
-// The workgroup's parts read the hub's open list and list of obligations of the workgroup, of the chosen person only
-// (the query `person`, contracts/changes/PULLS-ONE-PAGE.md), each a list of its own in the store; the client counts
-// nothing (CONTRIBUTING "The frontend shows what the database holds"). The page is the page that shows everything
-// (`Page` with `fullList`, the owner's order in place of the calm overview of ADR-1516 section 4); its long lists stay
-// windowed with "Load more", each rendering at most `ONE_PAGE_MAX_ROWS` rows at once, so the stacked lists keep the
-// page's element budget together (KOR-35). An address with a section in its fragment (`#list`, `#people`, `#obligations`, `#repos`,
-// `#open`; the former pages lead to the first four, `onePage.ts`) shows that section once the page stands, and so does
-// every new address the person opens; a filter written into the address scrolls nothing.
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+// Every list asks the hub for ten entries and the total of the whole list, already filtered and ordered; the client
+// counts nothing (CONTRIBUTING "The frontend shows what the database holds"). An address with a section in its fragment
+// (`#list`, `#people`, `#obligations`, `#repos`, `#open`) shows that section once the page stands, and so does every new
+// address the person opens; a filter written into the address scrolls nothing.
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigationType, useParams } from 'react-router-dom';
-import { SORT_KEY, withAddress } from '../../../core/calm/query';
+import { withAddress } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
-import { pullLabel } from '../../../core/pulls/address';
-import { EveryOpenPull } from './EveryOpenPull';
-import { loadFigures } from '../../../core/pulls/links';
-import { AGE_FILTERS, AUTO_FILTERS, byAge, matchesFilters, needRank, STATE_FILTERS } from '../../../core/pulls/order';
+import { AGE_KEY } from '../../../core/pulls/age';
+import { ALL, PERSON_KEY } from '../../../core/pulls/filters';
+import { type LinkQuery, linkSearch, queryKey } from '../../../core/pulls/queries';
+import { linkList, type PullCounts, type StalePerson } from '../../../core/pulls/state';
 import type { OpenCount } from '../../../core/repos/openCounts';
-import { figuresKey, filteredListKey, linkList, type PullCounts, type StalePerson } from '../../../core/pulls/state';
-import { TONE_TEXT } from '../../calm/tone';
-import { useStore } from '../../hooks/useStore';
-import { personName } from '../../names/names';
-import { useAppEnv } from '../../shell/context';
-import { useDirectory, useOrgView } from '../tasks/hooks';
+import type { StoreState } from '../../../core/store/store';
+import { pullsAgeFilterActive } from '../../../core/work/features';
 import { Card } from '../../calm/Card';
-import type { FilterDef } from '../../calm/FilterBar';
-import { FullListSection, type SortDef } from '../../calm/FullListPage';
 import { Info } from '../../calm/Info';
-import { type Figure, Overview } from '../../calm/Overview';
+import { type Figure, Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
 import { Page } from '../../calm/Page';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
+import { TONE_TEXT } from '../../calm/tone';
 import { useQueryParam, useUrlFilters } from '../../calm/useQuery';
+import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { personName } from '../../names/names';
 import { InvolvedLookup } from '../../pulls/Involved';
-import { type LinkEntry, LinkError, linkKey, LinkRow, type Links, LinkState, useLinks } from '../../pulls/LinkList';
-import { PullHead } from '../../pulls/PullRow';
+import { useLinkQuery } from '../../pulls/useLinkQuery';
 import { ReleaseCard } from '../../release/ReleaseCard';
+import { useAppEnv } from '../../shell/context';
 import { Unlocking } from '../../unlock/Unlocking';
 import { BUTTON } from '../members/ActionDialog';
-import { sameValue } from '../members/lists';
 import { Levels, type PullsScope, useLocked, usePullsScope } from '../pulls/parts';
 import { FIGURE_RING, LinkControl } from '../pulls/PullsScreen';
+import { useDirectory, useOrgView } from '../tasks/hooks';
+import { AgeFilter } from './age';
+import { EveryOpenPull } from './EveryOpenPull';
+import { PageDefaults, useAgeChoice, useNamedChoices, usePersonChoice } from './filters';
+import { LINK_FILTER_KEYS, LinkedPreview, ObligationsPreview, usePreviewQueries } from './LinkedPulls';
+import { onePageAddress, sectionOf, WG_KEY } from './onePage';
 import { OpenPullHistory } from './OpenPullHistory';
 import {
+  allReposPath,
   Empty,
   Heading,
   type OpenCountsRead,
@@ -87,12 +83,6 @@ import {
   useOpenCounts,
   withPerson,
 } from './OpenPullsScreen';
-import { ONE_PAGE_MAX_ROWS, onePageAddress, sectionOf, WG_KEY } from './onePage';
-import { AGE_KEY } from '../../../core/pulls/age';
-import { ALL, PERSON_KEY } from '../../../core/pulls/filters';
-import { pullsAgeFilterActive } from '../../../core/work/features';
-import { AgeFilter } from './age';
-import { PageDefaults, useAgeChoice, useNamedChoices, usePersonChoice } from './filters';
 
 /** The keys of the two filters of the whole page. */
 const PAGE_FILTERS = [PERSON_KEY, AGE_KEY];
@@ -107,19 +97,18 @@ const SECTION = 'flex min-w-0 scroll-mt-4 flex-col gap-4';
 const FIGURE_BUTTON =
   'text-left after:absolute after:inset-0 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
 
-/** The filters of the list a figure sets (the keys of the address), and what each figure sets: "Open" clears them. With
- *  the age filter at the top (the feature `pulls_age_filter`) the key `age` is the page's and no figure sets it, and
- *  the figure "Older than 24 h" is gone (ADR-1516 section 11): `AGED_KEYS`, `AGED_FIGURES`. */
-const TILE_KEYS = ['state', 'auto', 'age'] as const;
-const AGED_KEYS = ['state', 'auto'] as const;
+/** The filters of the list a figure sets (the keys of the address), and what each figure sets: "Open" clears them.
+ *  "Older than 24 h" sets none: the hub filters its list by an age only with the age filter at the top (the feature
+ *  `pulls_age_filter`), and then that figure is gone (ADR-1516 section 11): `AGED_FIGURES`. */
 const FIGURES = ['open', 'conflict', 'untold', 'waiting', 'stale'] as const;
 const AGED_FIGURES = ['open', 'conflict', 'untold', 'waiting'] as const;
-const TILES: Readonly<Record<keyof PullCounts, Readonly<Partial<Record<(typeof TILE_KEYS)[number], string>>>>> = {
+const TILES: Readonly<
+  Record<Exclude<keyof PullCounts, 'stale'>, Readonly<Partial<Record<(typeof LINK_FILTER_KEYS)[number], string>>>>
+> = {
   open: {},
   conflict: { state: 'conflict' },
   untold: { state: 'untold' },
   waiting: { auto: 'waiting' },
-  stale: { age: 'stale' },
 };
 
 /** Shows the section named in the fragment once the page stands, and again for every address opened later (a link, the
@@ -140,7 +129,7 @@ function useSectionScroll(ready: boolean): void {
 
 /** The scope of a workgroup with the address of the one page: a workgroup's tab (`Levels`, the one caller on the page)
  *  leads to the page of that workgroup and names the chosen person and age (`useNamedChoices`); the page shows every
- *  section, so it names none. */
+ *  section, so it names none. The list pages keep their addresses (`list`). */
 function onePageScope(scope: PullsScope, person: string, age: string): PullsScope {
   const search = withPerson('', person, age);
   return { ...scope, path: (id) => onePageAddress(scope.org, id, search, '', null) };
@@ -165,20 +154,16 @@ function Complete() {
   const aged = useStore(pullsAgeFilterActive, app.store);
   const { choice: ageChoice, age } = useAgeChoice();
   const named = useNamedChoices();
-  const counts = useOpenCounts(org, person, age, ready);
+  const counts = useOpenCounts(org, person, age, ready, OVERVIEW_LIMIT);
   const found = usePullsScope(wg);
   useSectionScroll(found.kind === 'ready');
   // read at the page, so a workgroup that becomes known does not read the counts again
   const repos = <ReposSection org={org} read={counts} />;
-  // every open pull request of the setting's repositories (part 7), its repository filter the setting's entries
-  const settingRepos = useMemo(() => counts.answer?.repos.map((row) => row.repo) ?? [], [counts.answer]);
   // with the age filter at the top (the feature `pulls_age_filter`) the list takes the page's age and shows none of its
   // own (ADR-1516 section 11); off, it is the list of section 10 as it was
-  const every = (
-    <EveryOpenPull org={org} person={person} repos={settingRepos} ready={ready} {...(aged && { top: { age } })} />
-  );
+  const every = <EveryOpenPull org={org} person={person} ready={ready} {...(aged && { top: { age } })} />;
   return (
-    <Page testId="open-pulls" fullList data={{ 'data-one-page': 'true' }}>
+    <Page testId="open-pulls" data={{ 'data-one-page': 'true' }}>
       <header className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <Heading org={org} />
         <ReadAt at={counts.readAt} />
@@ -230,9 +215,13 @@ function Complete() {
   );
 }
 
+/** The list of `query` in the store, as another part of the page reads it. */
+const listOf = (wg: string, query: LinkQuery | null) => (state: StoreState) =>
+  linkList(state.pulls, query === null ? '' : queryKey(wg, linkSearch(query)));
+
 /** One sentence and "Show all" when nothing matches the chosen filters (`person`, `age`): the hub's totals of the
- *  setting's repositories (which are those of every open pull request as well) and of the workgroup's open list are
- *  zero, and its list of the merged ones is empty. Nothing while an answer is missing, after a failed read, while the
+ *  setting's repositories (which are those of every open pull request as well), of the workgroup's open list and of its
+ *  merged ones are zero. Nothing while an answer is missing, after a failed read, while the
  *  workgroup is locked and while the hub has no current count of a repository. "Show all" names both filters as `all` in
  *  one entry of the history and leaves the focus on the filter. The component reads nothing: it takes the answers the
  *  parts below asked for. */
@@ -252,19 +241,19 @@ function NothingMatches({
   const { org, wg } = scope;
   const locked = useLocked(org, wg);
   const aged = useStore(pullsAgeFilterActive, app.store);
-  const open = useStore((state) => linkList(state.pulls, filteredListKey(wg, person, age)!), app.store);
-  const owed = useStore((state) => linkList(state.pulls, filteredListKey(wg, person, age, true)!), app.store);
+  const queries = usePreviewQueries(person, age, !locked);
+  const open = useStore(listOf(wg, queries.open), app.store);
+  const owed = useStore(listOf(wg, queries.owed), app.store);
   const { write } = useUrlFilters(PAGE_FILTERS);
   const found = counts.answer;
   const none =
-    !locked &&
     found !== null &&
     (found.repos.length === 0 || (found.total === 0 && found.uncounted === 0)) &&
     open.status === 'ready' &&
+    // the figure takes neither "State" nor "Auto-merge": every open pull request of the chosen person and age
     open.counts?.open === 0 &&
     owed.status === 'ready' &&
-    owed.ids.length === 0 &&
-    owed.nextCursor === null;
+    owed.total === 0;
   if (!none) return null;
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2" role="status" data-testid="pulls.one.nothing">
@@ -285,10 +274,11 @@ function NothingMatches({
 }
 
 /** GitHub's open pull requests per repository of the organization's setting (module comment, part 6): the hub's two
- *  figures and every row of the setting, its rows in a frame of their own from `md`. */
+ *  figures and the first ten repositories of the setting. */
 function ReposSection({ org, read }: { readonly org: string; readonly read: OpenCountsRead }) {
   const { t, locale } = useI18n();
   const columns = useColumns(org);
+  const named = useNamedChoices();
   const answer = read.answer;
   const figures = (found: NonNullable<OpenCountsRead['answer']>): Figure[] => [
     {
@@ -319,25 +309,35 @@ function ReposSection({ org, read }: { readonly org: string; readonly read: Open
         (answer.repos.length === 0 ? (
           <Empty />
         ) : (
-          <>
-            <Overview figures={figures(answer)} inline testId="open-pulls.overview" />
+          <Overview
+            figures={figures(answer)}
+            inline
+            total={answer.reposTotal ?? null}
+            allTo={allReposPath(org, named.person, named.age)}
+            testId="open-pulls.overview"
+          >
             <Card testId="open-pulls.repos">
               <ResponsiveTable<OpenCount>
                 label={t('repos.open.label')}
                 columns={columns}
                 rows={answer.repos}
                 getKey={(row) => row.repo}
-                limit={answer.repos.length}
-                capped
-                listId="open-pulls.all"
                 rowAttributes={(row) => ({ className: 'md:h-[52px]', 'data-repo': row.repo })}
                 testId="open-pulls.table"
               />
             </Card>
-          </>
+          </Overview>
         ))}
     </section>
   );
+}
+
+/** The hub's figures of `scope` (the workgroup, the person and the age), which no filter of the list changes: while the
+ *  list of another filter is read the last ones stay, so the figure somebody pressed keeps its place and the focus. */
+function useKeptCounts(counts: PullCounts | undefined, scope: string): PullCounts | undefined {
+  const [kept, setKept] = useState<{ readonly scope: string; readonly counts: PullCounts } | null>(null);
+  if (counts !== undefined && (kept?.counts !== counts || kept.scope !== scope)) setKept({ scope, counts });
+  return counts ?? (kept?.scope === scope ? kept.counts : undefined);
 }
 
 /** The parts of the chosen workgroup (module comment, parts 5, 8 and 9), with the repositories (`repos`) and every open
@@ -363,8 +363,10 @@ function Workgroup({
   const { org, wg, writer } = scope;
   const locked = useLocked(org, wg);
   // read once the workgroup's key is there: a body read without it never opens
-  const links = useLinks(org, wg, null, !locked && ready, false, person, age);
-  const owed = useLinks(org, wg, null, !locked && ready, true, person, age);
+  const queries = usePreviewQueries(person, age, !locked && ready);
+  const links = useLinkQuery(org, wg, queries.open);
+  const counts = useKeptCounts(links.list.counts, `${wg} ${person ?? ''} ${age ?? ''}`);
+  const owed = useLinkQuery(org, wg, queries.owed);
   const name = scope.wgName(wg);
   return (
     <>
@@ -385,15 +387,15 @@ function Workgroup({
         </div>
         <Levels scope={scope} />
         <Unlocking org={org} wg={wg}>
-          <Tiles counts={links.list.counts} />
+          <Tiles counts={counts} />
         </Unlocking>
       </section>
       {repos}
       {every}
       {!locked && (
         <>
-          <PullList scope={scope} links={links} />
-          <Obligations scope={scope} links={owed} />
+          <LinkedPreview scope={scope} links={links} />
+          <ObligationsPreview scope={scope} links={owed} />
           <Card title={t('pulls.involved.lookup')} testId="pulls.lookup">
             <div className="px-4 pb-4">
               <InvolvedLookup org={org} wg={wg} />
@@ -416,18 +418,18 @@ function Workgroup({
 }
 
 /** Moves the focus to the filter "Responsible person" at the top of the page, which now holds the choice: a choice
- *  removes the numbers per person, and with them the link that had the focus. */
+ *  removes the numbers per person, and with them the link that had the focus. The filter is a select, or a searched
+ *  field when there are more than ten choices (`PickerSelect`); its chip carries the same key and is neither. */
 const focusPersonFilter = (): void =>
   document
-    .querySelector<HTMLSelectElement>(`[data-testid="open-pulls.person"] select[data-key="${PERSON_KEY}"]`)
+    .querySelector<HTMLElement>(`[data-testid="open-pulls.person"] :is(select, input)[data-key="${PERSON_KEY}"]`)
     ?.focus();
 
 /** The hub's numbers of the chosen workgroup per person (module comment, part 4), directly below the chart and on the
- *  page only while no person is chosen: every person with open pull requests in the hub's order, each with
+ *  page only while no person is chosen: the first ten persons with open pull requests in the hub's order, each with
  *  its open ones and those older than 24 hours ("should be 0" in the bad tone while there are any); a person's name
  *  chooses that person for the whole page, and the filter at the top resets the choice. The numbers are the hub's
- *  `open_people` and `stale_people` of the workgroup's whole open list (`loadFigures`); the client counts nothing. The
- *  choices are a shared list (`pulls.people`), all of them shown. */
+ *  (`open_people`) of the workgroup's whole open list; the client counts nothing. */
 function PersonCounts({
   scope,
   age,
@@ -445,11 +447,8 @@ function PersonCounts({
   const directory = useDirectory(org, state !== null);
   // with the age filter the numbers follow the chosen age, and "older than 24 h" leaves the choices
   const aged = useStore(pullsAgeFilterActive, app.store);
-  const key = figuresKey(wg, age);
-  const list = useStore((found) => linkList(found.pulls, key), app.store);
-  useEffect(() => {
-    if (!locked) void loadFigures(app.tasks, org, wg, age);
-  }, [app, org, wg, locked, age]);
+  // only the numbers per person are wanted: one row of the open list, which the page does not show
+  const { list } = useLinkQuery(org, wg, locked ? null : { age, limit: 1, people: OVERVIEW_LIMIT }, false);
   // the choice keeps the page's age, named in the address with the person
   const { age: namedAge } = useNamedChoices();
   const to = useCallback(
@@ -460,9 +459,8 @@ function PersonCounts({
     [location, namedAge],
   );
   const open = list.openPeople;
-  // without the hub's numbers (the feature `pulls_stale_by_person` off, an older hub) the select at the top stays the filter
-  if (open === undefined || list.stalePeople === undefined) return null;
-  const stale = new Map(list.stalePeople.map((entry) => [entry.person, entry.count]));
+  // without the hub's numbers (the feature `pulls_stale_by_person` off) the filter at the top stays alone
+  if (open === undefined) return null;
   const all: readonly Column<StalePerson>[] = [
     {
       id: 'person',
@@ -494,7 +492,7 @@ function PersonCounts({
       header: t('pulls.summary.stale'),
       align: 'end',
       cell: (entry) => {
-        const old = stale.get(entry.person) ?? 0;
+        const old = entry.stale ?? 0;
         return (
           <span
             className={`tabular-nums ${TONE_TEXT[old > 0 ? 'bad' : 'neutral']}`}
@@ -517,17 +515,20 @@ function PersonCounts({
           {t('pulls.one.people.none')}
         </p>
       ) : (
-        // every person in the shared table, its rows in a frame of their own from `md` (`capped`)
-        <ResponsiveTable<StalePerson>
-          label={t('pulls.one.people.label', { wg: scope.wgName(wg) })}
-          columns={columns}
-          rows={open}
-          getKey={(entry) => entry.person}
-          limit={open.length}
-          capped
-          listId="pulls.people"
-          testId="pulls.one.people.table"
-        />
+        <Overview
+          total={list.openPeopleTotal ?? null}
+          allTo={scope.list(wg, 'people')}
+          filters={{ [AGE_KEY]: namedAge }}
+          testId="pulls.one.people.overview"
+        >
+          <ResponsiveTable<StalePerson>
+            label={t('pulls.one.people.label', { wg: scope.wgName(wg) })}
+            columns={columns}
+            rows={open}
+            getKey={(entry) => entry.person}
+            testId="pulls.one.people.table"
+          />
+        </Overview>
       )}
     </div>
   );
@@ -538,14 +539,12 @@ function PersonCounts({
 function Tiles({ counts }: { readonly counts: PullCounts | undefined }) {
   const { t, locale } = useI18n();
   const { app } = useAppEnv();
-  // with the age filter at the top the figures leave the key `age` to it, and "Older than 24 h" is gone
   const aged = useStore(pullsAgeFilterActive, app.store);
-  const keys: readonly (typeof TILE_KEYS)[number][] = aged ? AGED_KEYS : TILE_KEYS;
-  const { values, write } = useUrlFilters(keys);
+  const { values, write } = useUrlFilters(LINK_FILTER_KEYS);
   const figure = (id: keyof PullCounts): Figure => {
-    const sets = TILES[id];
-    // the address names every key of `keys` ('' for one that is not set)
-    const pressed = keys.every((key) => values[key]! === (sets[key] ?? ''));
+    const sets = id === 'stale' ? null : TILES[id];
+    // the address names every key of the filters ('' for one that is not set)
+    const pressed = sets !== null && LINK_FILTER_KEYS.every((key) => values[key]! === (sets[key] ?? ''));
     return {
       id,
       label: t(id === 'open' ? 'pulls.one.summary.open' : `pulls.summary.${id}`),
@@ -553,16 +552,15 @@ function Tiles({ counts }: { readonly counts: PullCounts | undefined }) {
       value:
         counts === undefined ? (
           '–'
+        ) : sets === null ? (
+          formatNumber(counts[id], locale)
         ) : (
           <button
             type="button"
             className={FIGURE_BUTTON}
             aria-pressed={pressed}
             onClick={() => {
-              write(
-                { state: sets.state ?? null, auto: sets.auto ?? null, ...(!aged && { age: sets.age ?? null }) },
-                'push',
-              );
+              write({ state: sets.state ?? null, auto: sets.auto ?? null }, 'push');
               document.getElementById('list')?.scrollIntoView?.({ block: 'start' });
             }}
             data-testid={`pulls.summary.link.${id}`}
@@ -576,158 +574,4 @@ function Tiles({ counts }: { readonly counts: PullCounts | undefined }) {
     };
   };
   return <Overview figures={(aged ? AGED_FIGURES : FIGURES).map(figure)} testId="pulls.summary" />;
-}
-
-/** What the search matches: the pull request's address (a link without details has none). */
-const searchText = (entry: LinkEntry): string => (entry.link.pull === null ? '' : pullLabel(entry.link.pull));
-
-/** The whole list of the workgroup's open pull requests (module comment, part 8): while a filter, "Oldest first" or
- *  "Load all" is set, every page of the hub is read, so a figure above and its filtered list agree. */
-function PullList({ scope, links }: { readonly scope: PullsScope; readonly links: Links }) {
-  const { t } = useI18n();
-  const { org, wg, writer } = scope;
-  const { list, items, more } = links;
-  const { app } = useAppEnv();
-  // with the age filter at the top the hub filters the list by age (`links` is the list of the chosen age): the list's
-  // own filter "Age" of before is gone, and the key `age` is the page's
-  const aged = useStore(pullsAgeFilterActive, app.store);
-  const [ageValue] = useQueryParam('age');
-  const age = aged ? '' : ageValue;
-  const [stateFilter] = useQueryParam('state');
-  const [auto] = useQueryParam('auto');
-  const [sort] = useQueryParam(SORT_KEY);
-  const [all, setAll] = useState(false);
-  const whole = all || [age, stateFilter, auto].some((value) => value !== '') || sort === 'oldest';
-  useEffect(() => {
-    if (whole && list.status === 'ready' && list.nextCursor !== null) more();
-  }, [whole, list.status, list.nextCursor, more]);
-  const entries = useMemo(
-    () => items.map((link): LinkEntry => ({ org, link, writer, showTask: true })),
-    [items, org, writer],
-  );
-  const matches = useCallback(
-    (entry: LinkEntry, values: Readonly<Record<string, string>>): boolean =>
-      matchesFilters(entry.link, aged ? { ...values, age: '' } : values),
-    [aged],
-  );
-  const filters = useMemo(
-    (): FilterDef[] => [
-      ...(aged
-        ? []
-        : [
-            {
-              key: 'age',
-              label: t('pulls.filter.age'),
-              options: AGE_FILTERS.map((value) => ({ value, label: t(`pulls.filter.age.${value}`) })),
-            },
-          ]),
-      {
-        key: 'state',
-        label: t('pulls.filter.state'),
-        options: STATE_FILTERS.map((value) => ({ value, label: t(`pulls.filter.state.${value}`) })),
-      },
-      {
-        key: 'auto',
-        label: t('pulls.filter.auto'),
-        options: AUTO_FILTERS.map((value) => ({ value, label: t(`pulls.filter.auto.${value}`) })),
-      },
-    ],
-    [t, aged],
-  );
-  const sorts = useMemo(
-    (): SortDef<LinkEntry>[] => [
-      { id: 'need', label: t('pulls.sort.need'), compare: (a, b) => needRank(a.link) - needRank(b.link) },
-      // the hub's order is newest first: a stable sort that compares nothing keeps it
-      { id: 'newest', label: t('pulls.sort.newest'), compare: () => 0 },
-      { id: 'oldest', label: t('pulls.sort.oldest'), compare: (a, b) => byAge(a.link, b.link) },
-    ],
-    [t],
-  );
-  // a failure after rows were loaded (a failed "Load more" or new read) stands above them
-  const failedAbove = list.status === 'error' && items.length > 0;
-  const title = t('pulls.every.linked.title', { wg: scope.wgName(wg) });
-  return (
-    <FullListSection<LinkEntry>
-      id="list"
-      title={title}
-      info={
-        <Info topic={title} testId="pulls.all.info">
-          {t('pulls.every.linked.intro')}
-        </Info>
-      }
-      {...(failedAbove && { intro: <LinkError links={links} /> })}
-      {...(list.nextCursor !== null &&
-        !whole && {
-          tools: (
-            <button type="button" className={BUTTON} onClick={() => setAll(true)} data-testid="pulls.all.load-all">
-              {t('pulls.one.list.all')}
-            </button>
-          ),
-        })}
-      searchLabel={t('pulls.all.search')}
-      searchPlaceholder={t('pulls.all.search')}
-      filters={filters}
-      sorts={sorts}
-      listId="pulls"
-      items={entries}
-      getKey={linkKey}
-      Row={LinkRow}
-      tableHead={<PullHead />}
-      same={sameValue}
-      text={searchText}
-      matches={matches}
-      ready={list.status === 'ready' || items.length > 0}
-      empty={<LinkState links={links} empty={t('pulls.empty')} />}
-      // the window of a heavy list on the one page, below the `PULLS_MAX_ROWS` of the list on a page of its own
-      maxRows={ONE_PAGE_MAX_ROWS}
-      hasMore={list.nextCursor !== null}
-      loading={list.status === 'loading'}
-      onLoadMore={more}
-      testId="pulls.all"
-    />
-  );
-}
-
-/** The merged pull requests whose reviews or fixes are pending (module comment, part 9; ADR-1153), which the open list
- *  never holds: the hub's list `state=obligation` of the workgroup, with "Load more". The search of the list above is
- *  the one search of the page (the fragment holds one search text, D-796-4): it takes these rows as well, and the
- *  section shows no second field for it. */
-function Obligations({ scope, links }: { readonly scope: PullsScope; readonly links: Links }) {
-  const { t } = useI18n();
-  const { org, wg, writer } = scope;
-  const { list, items } = links;
-  const entries = useMemo(
-    () => items.map((link): LinkEntry => ({ org, link, writer, showTask: true })),
-    [items, org, writer],
-  );
-  const title = t('pulls.obligations.title', { wg: scope.wgName(wg) });
-  return (
-    <FullListSection<LinkEntry>
-      id="obligations"
-      title={title}
-      info={
-        <Info topic={title} testId="pulls.obligations.info">
-          {t('pulls.obligations.intro')}
-        </Info>
-      }
-      {...(list.status === 'error' && items.length > 0 && { intro: <LinkError links={links} /> })}
-      bar={false}
-      // the shared list of the pull requests, as the obligations sub-page of before
-      listId="pulls"
-      items={entries}
-      getKey={linkKey}
-      Row={LinkRow}
-      tableHead={<PullHead />}
-      same={sameValue}
-      text={searchText}
-      ready={list.status === 'ready' || items.length > 0}
-      empty={<LinkState links={links} empty={t('pulls.obligations.empty')} />}
-      // the window of a heavy list on the one page, below the 200 of a table
-      maxRows={ONE_PAGE_MAX_ROWS}
-      hasMore={list.nextCursor !== null}
-      loading={list.status === 'loading'}
-      onLoadMore={links.more}
-      testId="pulls.obligations"
-    />
-  );
 }

@@ -1,6 +1,6 @@
 """U-HUB-scheduler (reach), #2397: the placement judges a session of an admin's private organization by the one rule of
-ADR-1907, as its access decision does (`agent_hub.scheduler.reach.admin_subscriptions`,
-`agent_hub.subscriptions.shared.admin_orgs_by_device`).
+ADR-1907, as its access decision does (`agent_hub.scheduler.reach.subscriptions`,
+`agent_hub.subscriptions.shared.admin_orgs_by_device`), for both agent programs alike.
 
 The production incident on main 1d4513e: a new task of an admin's private organization, whose owner holds no own
 subscription, was placed on a device of the private organization only, and its decision there rightly found none of
@@ -21,7 +21,6 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.agents import combinations
 from agent_hub.device.features import ADMIN_PRIVATE, PROGRAM_RECORDS
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, FEATURES, Switches
 from agent_hub.scheduler import load, reach, settings
@@ -30,15 +29,22 @@ from agent_hub.subscriptions import shared
 from tests.platform.hub.device.support import org_device_scene
 from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.scheduler.test_core import NOW, A, B, dev
-from tests.platform.hub.scheduler.test_reach import own_record, refuse, stored
+from tests.platform.hub.scheduler.test_reach import (
+    FIRST,
+    SECOND,
+    features,
+    holds_key,
+    own_record,
+    program_record,
+    refuse,
+    released,
+)
 from tests.platform.hub.tasks.support import Desk
 
 WITHOUT = Switches("local", frozenset(FEATURES) - {ADMIN_PRIVATE_ACCESSES})
 """The switches with `admin_private_accesses` off."""
-PROGRAM_KIND = "openai_subscription"
-"""The credential kind of the second program's subscription (`combinations.Combination.credential_kind`)."""
-PROGRAM = combinations.find(combinations.CODEX, combinations.OPENAI, combinations.SUBSCRIPTION)
-"""The second program's subscription, the pin of the second program's tests below."""
+JUDGED = pytest.mark.parametrize("walk", [FIRST, SECOND], ids=["first-program", "second-program"], indirect=True)
+"""The walk of a subscription of each agent program, walked by every session of the test (`walk`)."""
 FAILS = "SELECT 1 / 0, %s::text"
 """A statement with the workgroup as its one parameter that fails when it is made: a statement of `load` replaced by it
 shows whether the placement makes it."""
@@ -50,17 +56,21 @@ def scene(world: World) -> Iterator[Desk]:
     desk = Desk(org_device_scene(world))
     desk.online(desk.scene.device)
     desk.online(desk.scene.other_device)
-    writer = desk.scene.writer.id
+    as_private(desk)
+    settings.bind(desk.hub.config)
+    yield desk
+    settings.unbind()
+
+
+def as_private(desk: Desk) -> None:
+    """The scene's organization becomes the writer's private one: private, the writer its only active user member."""
     desk.execute("UPDATE hub.org SET private = true WHERE id = %s", desk.org)
     desk.execute(
         "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND kind = 'user'"
         " AND principal_id <> %s AND removed_seq IS NULL",
         desk.org,
-        writer,
+        desk.scene.writer.id,
     )
-    settings.bind(desk.hub.config)
-    yield desk
-    settings.unbind()
 
 
 def admin_org(desk: Desk, acting: str | None = None) -> str:
@@ -85,17 +95,23 @@ def admin_org(desk: Desk, acting: str | None = None) -> str:
     return org
 
 
-def released(desk: Desk, org: str) -> str:
-    """A further subscription of the writer released for `org`; its record ID."""
-    record = stored(desk, desk.scene.writer.id)
-    desk.execute(
-        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, false, %s, %s)",
-        record,
-        desk.scene.writer.id,
-        json.dumps([org]),
-        desk.hub.clock(),
-    )
-    return record
+def offered(desk: Desk, walk: reach.Walk, org: str, *, primary: bool = False) -> str:
+    """A subscription of the walk's program that `org` offers and `other_device` opens for its sessions; its record ID:
+    a released one of the first program, one the organization holds of the second - a further one, or with `primary` its
+    primary one."""
+    if walk.program is None:
+        return released(desk, org)
+    holds_key(desk, org, desk.scene.other_device.id)
+    features(desk, PROGRAM_RECORDS, desk.scene.other_device.id)
+    return program_record(desk, org, "org", primary=primary)
+
+
+@pytest.fixture
+def walk(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> reach.Walk:
+    """The walk every new session of the test walks (indirect parameter)."""
+    found: reach.Walk = request.param
+    monkeypatch.setattr(reach, "walked", lambda *_args, **_options: found)
+    return found
 
 
 def candidates(desk: Desk) -> list[Any]:
@@ -107,7 +123,7 @@ def candidates(desk: Desk) -> list[Any]:
 
 
 def reaches(desk: Desk, found: list[Any] | None = None) -> list[bool]:
-    """`reaches` of each candidate after `load.with_reach` for a new session of the writer (no task yet: `auto`)."""
+    """`reaches` of each candidate after `load.with_reach` for a new session of the writer."""
     asked_for = candidates(desk) if found is None else found
     with desk.hub.pool.connection() as connection:
         judged = load.with_reach(connection, asked_for, desk.wg, desk.scene.writer.id, task=None, now=desk.hub.clock())
@@ -127,11 +143,12 @@ def asked(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     return calls
 
 
-def test_the_device_that_serves_the_admin_organization_is_taken(scene: Desk) -> None:
+@JUDGED
+def test_the_device_that_serves_the_admin_organization_is_taken(scene: Desk, walk: reach.Walk) -> None:
     """The incident: the private-only device opens nothing the session may run on; the device in X opens X's release,
     so the private-only device is left out, and the placement log names why."""
     org = admin_org(scene)
-    released(scene, org)
+    offered(scene, walk, org)
     assert reaches(scene) == [False, True]
     with scene.hub.pool.connection() as connection:
         decision = load.choose_reaching(
@@ -158,12 +175,13 @@ def test_the_placement_reads_the_rule_of_the_decision_per_device(scene: Desk) ->
         assert shared.admin_orgs_by_device(connection, scene.org, writer, [], on=True) == {}
 
 
-def test_without_a_usable_device_that_serves_it_the_candidates_stay(scene: Desk) -> None:
+@JUDGED
+def test_without_a_usable_device_that_serves_it_the_candidates_stay(scene: Desk, walk: reach.Walk) -> None:
     """Only private-only devices are usable (the device in X is offline): nothing is ruled out, the session is placed
     as before (`load.with_reach`: the placement waits for no device that may never come). The same when the device in
     X serves the admin organization but opens none of its releases (its runner refused the only one)."""
     org = admin_org(scene)
-    record = released(scene, org)
+    record = offered(scene, walk, org)
     found = candidates(scene)
     offline = [found[0], replace(found[1], online=False)]
     assert reaches(scene, offline) == [True, True]
@@ -171,13 +189,14 @@ def test_without_a_usable_device_that_serves_it_the_candidates_stay(scene: Desk)
     assert reaches(scene) == [True, True]
 
 
-def test_with_the_switch_off_nothing_changes(scene: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+@JUDGED
+def test_with_the_switch_off_nothing_changes(scene: Desk, walk: reach.Walk, monkeypatch: pytest.MonkeyPatch) -> None:
     """The switch off: the rule is not read (no statement of it), and the private organization is judged by itself as
     before - it releases nothing and the owner holds nothing, so no device is ruled out. The workgroup's organization
     is read with the statement before (`load.ORG_OF`), not with `load.PRIVATE_ORG_OF`: each in turn replaced by one that
     fails when it is made (`FAILS`)."""
     org = admin_org(scene)
-    released(scene, org)
+    offered(scene, walk, org)
     calls = asked(monkeypatch)
     settings.bind(dataclasses.replace(scene.hub.config, features=WITHOUT))
     monkeypatch.setattr(load, "PRIVATE_ORG_OF", FAILS)
@@ -188,33 +207,36 @@ def test_with_the_switch_off_nothing_changes(scene: Desk, monkeypatch: pytest.Mo
         reaches(scene)
 
 
+@JUDGED
 def test_an_organization_that_is_not_private_is_not_judged_by_the_rule(
-    scene: Desk, monkeypatch: pytest.MonkeyPatch
+    scene: Desk, walk: reach.Walk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     org = admin_org(scene)
-    released(scene, org)
+    offered(scene, walk, org)
     calls = asked(monkeypatch)
     scene.execute("UPDATE hub.org SET private = false WHERE id = %s", scene.org)
     assert reaches(scene) == [True, True]
     assert calls == []
 
 
-def test_an_owner_who_is_no_admin_gains_nothing(scene: Desk) -> None:
+@JUDGED
+def test_an_owner_who_is_no_admin_gains_nothing(scene: Desk, walk: reach.Walk) -> None:
     """The writer is a member of X but no admin: the rule names nothing, the session is judged as one of any
     organization."""
     org = admin_org(scene)
-    released(scene, org)
+    offered(scene, walk, org)
     scene.execute(
         "UPDATE hub.org_member SET role = 'member' WHERE org_id = %s AND principal_id = %s", org, scene.scene.writer.id
     )
     assert reaches(scene) == [True, True]
 
 
-def test_a_lost_admin_role_ends_the_distinction_at_the_next_placement(scene: Desk) -> None:
+@JUDGED
+def test_a_lost_admin_role_ends_the_distinction_at_the_next_placement(scene: Desk, walk: reach.Walk) -> None:
     """The role is read at every placement, as at every decision: demoted, or removed from X, the private-only device
     is a candidate like the other: the session is judged as one of any organization."""
     org = admin_org(scene)
-    released(scene, org)
+    offered(scene, walk, org)
     writer = scene.scene.writer.id
     assert reaches(scene) == [False, True]
     scene.execute("UPDATE hub.org_member SET role = 'member' WHERE org_id = %s AND principal_id = %s", org, writer)
@@ -227,23 +249,25 @@ def test_a_lost_admin_role_ends_the_distinction_at_the_next_placement(scene: Des
     assert reaches(scene) == [True, True]
 
 
-def test_the_owners_own_subscription_serves_on_every_device(scene: Desk) -> None:
+@JUDGED
+def test_the_owners_own_subscription_serves_on_every_device(scene: Desk, walk: reach.Walk) -> None:
     """The owner's own subscription opens on every device eligible for the owner's key, the private-only one too: the
     rule rules nothing out then, as the decision would serve the session there."""
     org = admin_org(scene)
-    released(scene, org)
-    own_record(scene, scene.scene.writer.id, reach.OWN_SUBSCRIPTION)
+    offered(scene, walk, org)
+    own_record(scene, scene.scene.writer.id, walk.own_kind)
     assert reaches(scene) == [True, True]
 
 
+@JUDGED
 def test_above_the_volume_bound_the_session_is_judged_as_with_the_switch_off(
-    scene: Desk, monkeypatch: pytest.MonkeyPatch
+    scene: Desk, walk: reach.Walk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A device's set whose candidates exceed `shared.ADMIN_PRIVATE_LIMIT` is withheld (fail closed, the verdict of
     `shared.withheld`): the device gets only the private organization's own accesses, so with every set withheld the
     session is judged as with the switch off. Here the bound is lowered below the scene's one candidate."""
     org = admin_org(scene)
-    released(scene, org)
+    offered(scene, walk, org)
     with scene.hub.pool.connection() as connection:
         assert shared.withheld_sets(connection, scene.org, [(org,)]) == set()
     monkeypatch.setattr(shared, "ADMIN_PRIVATE_LIMIT", 0)
@@ -282,108 +306,61 @@ def test_the_volume_bound_is_counted_once_over_the_union_of_the_sets(
     assert counted == [[tuple(sorted((x, y)))]]
 
 
-def holds_key(desk: Desk, org: str, device: str) -> None:
-    """`device` holds the current epoch of `org`'s credential key (`eligibility.ORG_KEY_HOLDER`)."""
-    now = desk.hub.clock()
-    desk.execute(
-        "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 1, %s)"
-        " ON CONFLICT DO NOTHING",
-        org,
-        now,
-    )
-    desk.execute(
-        "INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)"
-        " VALUES ('cred', %s, 1, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
-        org, device, b"\x00" * 80, desk.scene.admin.id, b"\x00" * 64, now,
-    )  # fmt: skip
+def judged(desk: Desk, walk: reach.Walk) -> reach.Subscriptions:
+    """What the placement reads for a session of the private organization over both devices."""
+    devices = [desk.scene.device.id, desk.scene.other_device.id]
+    with desk.hub.pool.connection() as connection:
+        return reach.subscriptions(connection, desk.org, desk.scene.writer.id, walk, devices, private=True)
 
 
-def program_record(desk: Desk, owner: str, owner_kind: str, *, primary: bool = True) -> str:
-    """A record of the second program's subscription of `owner` (an organization or a person): its primary one, or a
-    further one (ADR-1882) without `primary`."""
-    record, now = str(new_id()), desk.hub.clock()
-    desk.execute(
-        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-        " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, %s, %s)",
-        record, owner, PROGRAM_KIND, b"ct", bytes(64), now, owner_kind, now, primary,
-    )  # fmt: skip
-    return record
-
-
-def test_further_records_of_the_second_program_count_where_the_runner_opens_them(
-    scene: Desk, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("walk", "primary"),
+    [(FIRST, False), (SECOND, False), (SECOND, True)],
+    ids=["first-program", "second-program", "second-program-primary"],
+    indirect=["walk"],
+)
+def test_the_records_of_each_organization_count_on_the_devices_the_decision_takes_them_on(
+    scene: Desk, walk: reach.Walk, primary: bool
 ) -> None:
-    """Review 2 of #2397 at 008f614: X holds only a further record of the second program (ADR-1882). The decision walks
-    it on a device whose runner opens further records (`model.program_records`, `access._further_steps`), so the
-    placement counts it there too: the device in X, which holds X's key, opens it and the private-only device is left
-    out. Without that feature the decision would not walk it, so nothing is ruled out, as before. The private
-    organization's own further record counts on such a device as well."""
-    assert PROGRAM is not None
+    """X's record counts only on the device that serves X, the private organization's own one on each device whose
+    runner opens it; each is judged by the key of its owner, so either is enough. A primary record of the second
+    program is known by both names a runner refuses a fetch of it under."""
+    device, other_device = scene.scene.device.id, scene.scene.other_device.id
     org = admin_org(scene)
-    other = scene.scene.other_device.id
-    holds_key(scene, org, other)
-    record = program_record(scene, org, "org", primary=False)
-    walk = reach.Walk(PROGRAM.kind, PROGRAM)
-    monkeypatch.setattr(reach, "walked", lambda *_args, **_options: walk)
-    devices = [scene.scene.device.id, other]
+    record = offered(scene, walk, org, primary=primary)
+    found = judged(scene, walk)
+    assert found.served == {device: frozenset(), other_device: frozenset({record})}
+    assert found.fetched == ({record: f"{org}:{walk.own_kind}"} if primary else {})
+    assert (found.own, found.own_kind) == (None, walk.own_kind)
+    assert reaches(scene) == [False, True]
+    own = released(scene, scene.org) if walk.program is None else program_record(scene, scene.org, "org")
+    holds_key(scene, scene.org, device)
+    assert judged(scene, walk).served == {device: frozenset({own}), other_device: frozenset({own, record})}
     assert reaches(scene) == [True, True]
-    scene.execute("UPDATE hub.device SET features = features || %s::text[] WHERE id = %s", [PROGRAM_RECORDS], other)
-    assert reaches(scene) == [False, True]
-    with scene.hub.pool.connection() as connection:
-        found = reach.admin_subscriptions(connection, scene.org, scene.scene.writer.id, devices, walk)
-    assert found is not None
-    assert found.released == ((record, org),)
-    assert found.counts(other, record)
-    assert not found.counts(scene.scene.device.id, record)
-    own = program_record(scene, scene.org, "org", primary=False)
-    with scene.hub.pool.connection() as connection:
-        found = reach.admin_subscriptions(connection, scene.org, scene.scene.writer.id, devices, walk)
-    assert found is not None
-    assert found.counts(other, own)
-    assert not found.counts(scene.scene.device.id, own)  # its runner opens no further record
 
 
-def test_the_walks_of_the_placement() -> None:
-    """The first program's walk is judged for every session, the second program's subscription only for an admin's
-    private organization; its API key and a relayed family need no subscription the placement judges."""
-    assert PROGRAM is not None
-    assert reach.Walk("auto").first() == reach.AUTO
-    assert reach.Walk("api_key").first() is None
-    assert reach.Walk("auto").further() is None
-    assert reach.Walk(PROGRAM.kind, PROGRAM).first() is None
-    assert reach.Walk(PROGRAM.kind, PROGRAM).further() == PROGRAM
-    assert PROGRAM.credential_kind == PROGRAM_KIND
-    key = combinations.find(combinations.CODEX, combinations.OPENAI, combinations.API_KEY)
-    assert key is not None
-    assert reach.Walk(key.kind, key).further() is None
-    relayed = combinations.find(combinations.ANTIGRAVITY, combinations.GOOGLE, combinations.SUBSCRIPTION)
-    assert relayed is not None
-    assert reach.Walk(relayed.kind, relayed).further() is None
+@JUDGED
+def test_a_view_without_a_device_counts_what_some_device_serves(scene: Desk, walk: reach.Walk) -> None:
+    """Without devices (`reach.subscriptions`, a view) X's record counts while a device of the private organization
+    serves X, on no device in particular; without the switch, or once the organization is not private, it does not."""
+    record = offered(scene, walk, admin_org(scene))
+
+    def seen(*, on: bool = True) -> tuple[list[str], object]:
+        with scene.hub.pool.connection() as connection:
+            found = reach.subscriptions(connection, scene.org, scene.scene.writer.id, walk, private=on)
+        return [item for item, _owner in found.released], found.served
+
+    assert seen() == ([record], None)
+    assert seen(on=False) == ([], None)
+    scene.execute("UPDATE hub.org SET private = false WHERE id = %s", scene.org)
+    assert seen() == ([], None)
 
 
-def test_a_task_pinned_to_the_second_program_goes_where_its_record_serves(
-    scene: Desk, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """X holds the second program's subscription and the device in X holds X's credential key: the private-only device
-    opens none of the records the decision walks (`access._program_order`), so it is left out. The private
-    organization's own record, released to both devices by their key of it, or the owner's own record serve on both,
-    as for any organization. With the switch off, or for an organization that is not private, such a task is not
-    judged (as before), and the operator's token files never serve it."""
-    assert PROGRAM is not None
-    org = admin_org(scene)
-    holds_key(scene, org, scene.scene.other_device.id)
-    x_record = program_record(scene, org, "org")
-    monkeypatch.setattr(reach, "walked", lambda *_args, **_options: reach.Walk(PROGRAM.kind, PROGRAM))
-    assert reaches(scene) == [False, True]
-    with scene.hub.pool.connection() as connection:
-        devices = [scene.scene.device.id, scene.scene.other_device.id]
-        found = reach.admin_subscriptions(
-            connection, scene.org, scene.scene.writer.id, devices, reach.Walk(PROGRAM.kind, PROGRAM)
-        )
-    assert found is not None
-    assert found.released == ((x_record, org),)
-    assert (found.own, found.family, found.own_kind, found.files) == (None, combinations.OPENAI, PROGRAM_KIND, False)
-    # the operator's token files of the private-only device do not serve a session of the second program
+@JUDGED
+def test_a_leftover_snapshot_of_token_files_serves_neither_program(scene: Desk, walk: reach.Walk) -> None:
+    """A token file is no subscription (ADR-538, amended 2026-12-27): a snapshot an earlier hub kept of the private-only
+    device serves a session of neither program."""
+    offered(scene, walk, admin_org(scene))
     scene.execute(
         "INSERT INTO hub.operator_quota (device_id, at, snapshot, received_at) VALUES (%s, %s, %s::jsonb, %s)",
         scene.scene.device.id,
@@ -392,34 +369,22 @@ def test_a_task_pinned_to_the_second_program_goes_where_its_record_serves(
         scene.hub.clock(),
     )
     assert reaches(scene) == [False, True]
-    settings.bind(dataclasses.replace(scene.hub.config, features=WITHOUT))
-    assert reaches(scene) == [True, True]
-    settings.bind(scene.hub.config)
-    scene.execute("UPDATE hub.org SET private = false WHERE id = %s", scene.org)
-    assert reaches(scene) == [True, True]
-    scene.execute("UPDATE hub.org SET private = true WHERE id = %s", scene.org)
-    # the owner's own record of the family opens on every device eligible for the owner's key
-    program_record(scene, scene.scene.writer.id, "user")
-    assert reaches(scene) == [True, True]
 
 
-def test_the_private_organizations_own_record_of_the_second_program_serves_on_its_devices(
-    scene: Desk, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    assert PROGRAM is not None
-    org = admin_org(scene)
-    holds_key(scene, org, scene.scene.other_device.id)
-    program_record(scene, org, "org")
-    own = program_record(scene, scene.org, "org")
-    holds_key(scene, scene.org, scene.scene.device.id)
-    monkeypatch.setattr(reach, "walked", lambda *_args, **_options: reach.Walk(PROGRAM.kind, PROGRAM))
-    with scene.hub.pool.connection() as connection:
-        devices = [scene.scene.device.id, scene.scene.other_device.id]
-        found = reach.admin_subscriptions(
-            connection, scene.org, scene.scene.writer.id, devices, reach.Walk(PROGRAM.kind, PROGRAM)
-        )
-    assert found is not None
-    assert found.alone == frozenset({own})
-    assert found.counts(scene.scene.device.id, own)
-    # the private-only device holds the private organization's key, the other one X's: both open one
-    assert reaches(scene) == [True, True]
+def test_a_further_record_of_an_admin_organization_counts_where_the_runner_opens_it(scene: Desk) -> None:
+    """Review 2 of #2397 at 008f614: the decision walks X's further record of the second program only on a device
+    whose runner opens further records (`model.program_records`): without that feature it counts nowhere."""
+    org, other_device = admin_org(scene), scene.scene.other_device.id
+    holds_key(scene, org, other_device)
+    record = program_record(scene, org, "org", primary=False)
+
+    def viewed() -> tuple[tuple[str, str], ...]:
+        """The same without a device, as a view reads it."""
+        with scene.hub.pool.connection() as connection:
+            return reach.subscriptions(connection, scene.org, scene.scene.writer.id, SECOND, private=True).released
+
+    assert judged(scene, SECOND).served == {scene.scene.device.id: frozenset(), other_device: frozenset()}
+    assert viewed() == ()
+    features(scene, PROGRAM_RECORDS, other_device)
+    assert judged(scene, SECOND).served == {scene.scene.device.id: frozenset(), other_device: frozenset({record})}
+    assert viewed() == ((record, org),)

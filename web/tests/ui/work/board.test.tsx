@@ -25,6 +25,7 @@ import { servedViews, topicViews } from '../../../src/ui/work/topicViews';
 import '../../../src/core/i18n/lazy/ticketing';
 import { putSealed, sealed, STATUS, TOPIC } from '../../core/work/fixtures';
 import { taskRow } from '../../core/tasks/world';
+import { readOn } from '../reach';
 import { held, named, titled } from '../task-page/kit';
 import { task } from './timeline-kit';
 import { mountWork, workWorld, type WorkWorld } from './world';
@@ -631,7 +632,7 @@ describe('the full list of a column and the list of the lanes', () => {
     mountBoard(w.t, `/columns/${TODO}?lane=none`);
     await waitFor(() => expect(screen.getAllByTestId('board.page.item')).toHaveLength(1));
     expect(screen.getByTestId('board.page.link')).toHaveTextContent(/SEC-31\s*Card form/);
-    fireEvent.click(screen.getByRole('button', { name: /Load more/ }));
+    readOn('board.page.rows');
     await waitFor(() => expect(screen.getAllByTestId('board.page.item')).toHaveLength(2));
     const targets = w.t.client.of(`GET /v1/orgs/${w.t.org}/boards/${BOARD}/columns/${TODO}/cards`);
     expect(new URLSearchParams(targets[0]!.target.split('?')[1]).get('lane')).toBe('none');
@@ -936,13 +937,13 @@ describe('a list of the board whose read fails', () => {
     state.broken = 'c1';
     fireEvent.click(screen.getByTestId('board.page.retry'));
     await waitFor(() => expect(screen.getAllByTestId('board.page.item')).toHaveLength(1));
-    fireEvent.click(screen.getByRole('button', { name: /Load more/ }));
+    readOn('board.page.rows');
     const failed = await screen.findByTestId('board.page.failed');
     expect(failed).toHaveAttribute('data-code', 'unavailable');
     expect(screen.getByTestId('board.page.intro')).toContainElement(failed);
     expect(screen.getAllByTestId('board.page.item').map((item) => item.dataset.task)).toEqual([A]);
     state.broken = null;
-    fireEvent.click(screen.getByRole('button', { name: /Load more/ }));
+    readOn('board.page.rows');
     await waitFor(() => expect(screen.getAllByTestId('board.page.item')).toHaveLength(2));
     expect(screen.queryByTestId('board.page.failed')).toBeNull();
     expect(cursors()).toEqual([null, null, null, 'c1', 'c1']);
@@ -960,13 +961,13 @@ describe('a list of the board whose read fails', () => {
     state.broken = 'c1';
     fireEvent.click(screen.getByTestId('board.lanes.retry'));
     await waitFor(() => expect(screen.getAllByTestId('board.lanes.item')).toHaveLength(1));
-    fireEvent.click(screen.getByRole('button', { name: /Load more/ }));
+    readOn('board.lanes.page.rows');
     const failed = await screen.findByTestId('board.lanes.failed');
     expect(failed).toHaveAttribute('data-code', 'unavailable');
     expect(screen.getByTestId('board.lanes.page.intro')).toContainElement(failed);
     expect(screen.getAllByTestId('board.lanes.item').map((item) => item.dataset.lane)).toEqual(['urgent']);
     state.broken = null;
-    fireEvent.click(screen.getByRole('button', { name: /Load more/ }));
+    readOn('board.lanes.page.rows');
     await waitFor(() => expect(screen.getAllByTestId('board.lanes.item')).toHaveLength(2));
     expect(screen.queryByTestId('board.lanes.failed')).toBeNull();
     expect(cursors()).toEqual([null, null, 'c1', 'c1']);
@@ -1327,9 +1328,14 @@ describe('the names and the quick filters while they are read', () => {
     const w = await boardWorld();
     listed(w, [boardBody(w), { ...boardBody(w), board_id: '0190f000-0000-7000-8000-00000000b003' }]);
     await opened(w);
-    expect(within(screen.getByTestId('board.choice')).getAllByRole('option', { name: 'Unnamed board' })).toHaveLength(
-      2,
-    );
+    // two boards of one name are told apart by their number
+    const names = within(screen.getByTestId('board.choice'))
+      .getAllByRole('option')
+      .map((option) => option.textContent);
+    expect(names.filter((name) => name!.startsWith('Unnamed board'))).toEqual([
+      'Unnamed board – no. 1',
+      'Unnamed board – no. 2',
+    ]);
   });
 
   it('reads no part of the board before its quick filters are known, and nothing after the page was left', async () => {

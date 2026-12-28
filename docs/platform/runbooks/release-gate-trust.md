@@ -3,6 +3,7 @@
 The hub counts a release approval of [ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) only for keys the receiving device itself allowlists and only for the one production target an operator bound by hand.
 It reads both from files on the hub's production host, never from the browser, the Agent API or its database (`agent_hub.release.trust`).
 This runbook names the files and how an operator sets and changes them; it changes no live configuration by itself.
+What a person does before and at the approval is in [one-step-release.md](one-step-release.md).
 
 ## The setting
 

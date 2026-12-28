@@ -1,7 +1,7 @@
 """Jobs of the subscriptions area (ADR-027 section 4): `subscriptions.prune_history` removes the samples of the course
 of "net free" older than their retention (`agent_hub.subscriptions.history.prune`), every 5 minutes like the
 monitoring's rollup pass; `subscriptions.prune_steps` removes, every 5 minutes as well, the steps of the course that
-their length no longer keeps, for the next records and token files, `SWEEP_STEPS` steps of a bounded batch of
+their length no longer keeps, for the next records, `SWEEP_STEPS` steps of a bounded batch of
 `agent_hub.subscriptions.steps.prune` per pass, each in its own transaction with a pause after it (a subscription that
 is still measured loses them with its next sample already); `subscriptions.fill_steps` writes the
 steps of the samples kept before the write path existed, `FILL_STEPS` steps of `agent_hub.subscriptions.steps.fill`
@@ -19,17 +19,17 @@ day rows of the two bar charts (`agent_hub.subscriptions.usagedays`, ADR-2880): 
 `DAY_STEPS` steps per source and pass, each in its own transaction with a pause after it, and at every start all that is
 not summed, at the first one the whole past, before the hub serves a request (`at_start`, as
 `subscriptions.fill_usage_hours`), for at most `DAY_START_SECONDS` - what is left then follows in the passes, and until
-then a request reads it from the five-minute rows or, when it takes a partial answer, is told that it is missing
-(`prepared`, `usagedays.WHOLE`);
+then an answer says that it is missing (`prepared`, `usagedays.WHOLE`);
 `subscriptions.warm_signatures` makes the signature checks of the stored subscription records before the hub serves its
-first request (`at_start`, `agent_hub.jobs.runner.JobRunner.prepare`), again right after the start and every hour after
+first request (`at_start`, `agent_hub.jobs.runner.JobRunner.prepare`), again some seconds later and every hour after
 (`agent_hub.subscriptions.verdict.warm`, ADR-1191: the access decision and the lists of an organization with both agent
 programs full find them made, ADR-1882). It only fills the kept checks, so a failure of it is logged and never stops the
 start; `subscriptions.prune_rotations` removes, every 5 minutes, the uploaded records no rotation of an organization's
 key can use any more (`agent_hub.subscriptions.orgowned.prune_uploads`). `subscriptions.fill_steps` is no job
-`at_start`: it begins right after the start, and the hub serves meanwhile. `subscriptions.check_newest` goes once after
-each start over the rows of the newest samples (`agent_hub.subscriptions.steps.check_newest`): a hub of an older release
-that ran once more on this database, a rollback, stored samples without them, and deleted samples without their rows."""
+`at_start`: it begins behind the first 5 s of the hub (`OFFSET_WINDOW_MIN_SECONDS`), and the hub serves meanwhile.
+`subscriptions.check_newest` goes once after each start over the rows of the newest samples
+(`agent_hub.subscriptions.steps.check_newest`): a hub of an older release that ran once more on this database, a
+rollback, stored samples without them, and deleted samples without their rows."""
 
 from __future__ import annotations
 
@@ -40,6 +40,7 @@ from uuid import UUID
 
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
+from agent_hub.jobs.runner import OFFSET_WINDOW_MIN_SECONDS
 from agent_hub.subscriptions import orgowned, steps, usagedays, usagehours, verdict
 from agent_hub.subscriptions.history import SAMPLE_SECONDS, prune
 
@@ -62,11 +63,12 @@ GAP_STEPS = 20
 """The samples one pass of `subscriptions.fill_gaps` completes, each in its own transaction."""
 SWEEP_STEPS = 20
 """The steps of one pass of `subscriptions.prune_steps` (`StepSweep`), each in its own transaction of at most
-`steps.BATCH` records and token files: a pass takes 100 of each, as one transaction did before Review 2 of #3046 at
-959f4cd2, and holds the locks of only one step's batch at a time."""
+`steps.BATCH` records: a pass takes 100 of them, as one transaction did before Review 2 of #3046 at 959f4cd2, and
+holds the locks of only one step's batch at a time."""
 DAY_SECONDS = 1.0
 """The time between two passes of `sum_usage_days`: short, so a request finds few late rows and hours that are not
-summed (ADR-2880). A pass without work reads its two marks and the late rows."""
+summed (ADR-2880). A pass without work reads its two marks and the late rows, and looks up the oldest stored slot of
+each source (`usagedays.Source.first`), in case use older than the summed past was written since."""
 DAY_START_SECONDS = 30.0
 """How long `start_usage_days` holds up a start at most, so no volume keeps the hub from serving (measured: 12 s for
 1.27 million five-minute rows of each source, ADR-2880). The release turns red when a new hub does not answer its health
@@ -89,32 +91,22 @@ def prune_history(context: Any) -> int:
 
 class StepSweep:
     """The job `subscriptions.prune_steps`: one pass of at most `SWEEP_STEPS` steps of `steps.prune`, each in its own
-    transaction with the pause of the backfill after it, from where the last step ended (the last record and token file
-    of its batch; from the first again once a batch reached the end). A kind whose batch reached the end is not taken
-    again in the same pass, and the pass ends when both did. The place lives in the hub's process: after a start the
-    sweep begins at the first record again, which removes nothing twice."""
+    transaction with the pause of the backfill after it, from where the last step ended (the last record of its batch;
+    from the first again once a batch reached the end, which ends the pass). The place lives in the hub's process: after
+    a start the sweep begins at the first record again, which removes nothing twice."""
 
     def __init__(self) -> None:
         self.credential: UUID | None = None
-        self.file: tuple[UUID, str] | None = None
 
     def __call__(self, context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
         """One pass on the hub clock; the number of steps removed."""
         removed = 0
-        records = files = True
         for _ in range(SWEEP_STEPS):
             with transaction(context.pool) as connection:
-                found = steps.prune(
-                    connection, context.clock(), self.credential, self.file, records=records, files=files
-                )
-            if records:
-                self.credential = found.credential
-                records = found.credential is not None
-            if files:
-                self.file = found.file
-                files = found.file is not None
+                found = steps.prune(connection, context.clock(), self.credential)
+            self.credential = found.credential
             removed += found.removed
-            if not (records or files):
+            if found.credential is None:
                 break
             sleep(FILL_PAUSE_SECONDS)
         return removed
@@ -170,8 +162,8 @@ class NewestCheck:
 def fill_gaps(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
     """One pass of `subscriptions.fill_gaps` (module docstring): steps of `steps.fill_gap` until no gap is left or
     `GAP_STEPS`, each in its own transaction and followed by `sleep` of the pause; the number of rows written. The
-    steps share the records and token files a request held (`steps.Busy`): the pass goes on past them, the next pass
-    tries them again."""
+    steps share the records a request held (`steps.Busy`): the pass goes on past them, the next pass tries them
+    again."""
     written = 0
     busy = steps.Busy.none()
     for _ in range(GAP_STEPS):
@@ -285,11 +277,30 @@ def prune_rotations(context: Any) -> int:
 JOBS = (
     Job("subscriptions.prune_history", float(SAMPLE_SECONDS), prune_history, initial_delay_seconds=60.0),
     Job("subscriptions.prune_steps", float(SAMPLE_SECONDS), StepSweep(), initial_delay_seconds=90.0),
-    Job("subscriptions.fill_steps", FILL_SECONDS, fill_steps, initial_delay_seconds=0.0),
+    Job("subscriptions.fill_steps", FILL_SECONDS, fill_steps, initial_delay_seconds=OFFSET_WINDOW_MIN_SECONDS),
     Job("subscriptions.fill_gaps", GAP_SECONDS, fill_gaps, initial_delay_seconds=GAP_SECONDS),
-    Job("subscriptions.fill_usage_hours", FILL_SECONDS, fill_usage_hours, at_start=True),
-    Job("subscriptions.sum_usage_days", DAY_SECONDS, DaySums(), at_start=True),
-    Job("subscriptions.warm_signatures", WARM_SECONDS, warm_signatures, initial_delay_seconds=0.0, at_start=True),
+    # the pass at start of these three has just run, so the first one beside the requests comes 5 s later or more
+    Job(
+        "subscriptions.fill_usage_hours",
+        FILL_SECONDS,
+        fill_usage_hours,
+        initial_delay_seconds=FILL_SECONDS,
+        at_start=True,
+    ),
+    Job(
+        "subscriptions.sum_usage_days",
+        DAY_SECONDS,
+        DaySums(),
+        initial_delay_seconds=OFFSET_WINDOW_MIN_SECONDS,
+        at_start=True,
+    ),
+    Job(
+        "subscriptions.warm_signatures",
+        WARM_SECONDS,
+        warm_signatures,
+        initial_delay_seconds=OFFSET_WINDOW_MIN_SECONDS,
+        at_start=True,
+    ),
     Job("subscriptions.prune_rotations", float(SAMPLE_SECONDS), prune_rotations, initial_delay_seconds=150.0),
-    Job("subscriptions.check_newest", FILL_SECONDS, NewestCheck(), initial_delay_seconds=0.0),
+    Job("subscriptions.check_newest", FILL_SECONDS, NewestCheck(), initial_delay_seconds=OFFSET_WINDOW_MIN_SECONDS),
 )

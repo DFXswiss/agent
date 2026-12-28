@@ -3,6 +3,7 @@
 // a referenced event (the prompt on the task page, a session event on the session detail).
 import { expect, test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
+import { pick } from '../helpers/picker.ts';
 import { sessionEvents } from '../helpers/sessions.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 
@@ -21,8 +22,16 @@ test('the task tab shows the task rows and links the referenced events @R-7.6', 
   await expect(page).toHaveURL(/\?tab=audit$/);
   const rows = page.getByTestId('audit.row');
   await expect(rows).toHaveCount(100);
+  await expect(page.getByTestId('audit.rows.below')).toHaveCount(0);
   await page.getByTestId('audit.more').click();
-  await expect.poll(() => rows.count()).toBeGreaterThan(110);
+  // the page renders two pages of rows at most (`MAX_ROWS` of AuditView): the rows read beyond them wait below the
+  // window, which moves on to them
+  const below = page.getByTestId('audit.rows.below');
+  await expect(below).toBeVisible();
+  expect(Number(/\d+/.exec((await below.textContent())!)![0])).toBeGreaterThan(10);
+  await below.click();
+  await expect(page.getByTestId('audit.rows.above')).toBeVisible();
+  await expect(rows).toHaveCount(100);
   await expect(page.getByTestId('audit.filter.task')).toHaveCount(0);
   const links = await rows
     .getByTestId('audit.row.task')
@@ -38,7 +47,7 @@ test('the task tab shows the task rows and links the referenced events @R-7.6', 
   await expect(page.getByTestId('audit.row.event')).toBeVisible();
   await page.getByTestId('audit.row.dialog.dismiss').click();
   // filters keep the tab
-  await page.getByTestId('audit.filter.action').selectOption('event');
+  await pick(page, 'audit.filter.action', 'event');
   await expect(page).toHaveURL(/\?action=event&tab=audit$/);
   await expect(rows.first()).toHaveAttribute('data-action', 'event.append');
   await rows.first().getByTestId('audit.row.detail.open').click();

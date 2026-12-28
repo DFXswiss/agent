@@ -356,6 +356,47 @@ def test_a_tag_twice_in_one_members_request(
     assert [frame[1] for frame in effects.frames] == ["pr_watch"] * frames
 
 
+def test_the_renames_of_one_request_read_their_watch_rows_once(
+    ops: Ops, core_org: CoreOrg, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 section 2: a member's request reads the `watch` of every link it renames in one read while it holds the
+    audit lock and the names lock (`watch.link_frames`), and each link gets its frame with its own `watch`."""
+    close(ops, scene(ops, core_org, unnamed=(544, 614)))
+    user, wg = UUID(ops.scene.writer.id), UUID(ops.scene.wg)
+
+    def request(add: int) -> Effects:
+        items = [linked.Naming(1, tag, REPO, number + add) for tag, number in ((TAG, 544), (OTHER, 614))]
+        effects = Effects()
+        with transaction(ops.hub.pool) as connection:
+            found = linked.named_by_member(connection, user, wg, items, now=at(ops), effects=effects, online_seconds=60)
+        assert found == {"named": 2, "unchanged": 0, "kept": 0, "no_link": 0}
+        return effects
+
+    assert request(0).frames == []  # a first name is no rename
+    ops.desk.execute(  # the watch row of one of the two links alone
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at)"
+        " VALUES (%s, 1, %s, 'closed', %s, %s)",
+        ops.scene.wg,
+        OTHER,
+        at(ops),
+        at(ops),
+    )
+    read: list[list[tuple[int, str]]] = []
+    original = watch.watches
+
+    def counted(connection: Any, wg_id: UUID, keys: Any, **options: Any) -> Any:
+        read.append(list(keys))
+        return original(connection, wg_id, keys, **options)
+
+    monkeypatch.setattr(watch, "watches", counted)
+    renamed = request(1)
+    assert [sorted(keys) for keys in read] == [sorted([(1, TAG), (1, OTHER)])]
+    sent = {frame[2]["tag"]: frame[2] for frame in renamed.frames}
+    assert (len(renamed.frames), set(sent)) == (2, {TAG, OTHER})
+    assert sent[TAG]["watch"] is None
+    assert sent[OTHER]["watch"]["state"] == "checking"
+
+
 def test_a_repository_without_an_installation_keeps_it_open(ops: Ops, core_org: CoreOrg) -> None:
     close(ops, scene(ops, core_org))
     github = GitHub()
@@ -1095,7 +1136,9 @@ def test_a_low_budget_ends_the_pass_between_repositories(ops: Ops, core_org: Cor
     original = github.graphql
 
     async def spend(query: str, variables: dict[str, Any]) -> GraphQLAnswer:
-        github.guard.observe(10, at(ops, 3600).timestamp())  # the first answer leaves the budget low
+        github.guard.observe(
+            10, at(ops, 3600).timestamp(), now=at(ops, 0).timestamp()
+        )  # the first answer leaves the budget low
         return await original(query, variables)
 
     github.graphql = spend  # type: ignore[method-assign]
@@ -1310,10 +1353,11 @@ def page(ops: Ops) -> dict[str, Any]:
 def test_two_links_of_one_pull_request_of_a_closed_task_whose_read_failed_count_once_in_untold(
     ops: Ops, core_org: CoreOrg
 ) -> None:
-    """The merge of #2214 into this change: `untold` of the open list's figures is `store.untold_count_of`, the
-    statement `watch._UNTOLD_COUNT` with the counted-link condition of `agent_hub.contexts.same`. The closed task's
-    links of `_UNREAD` are in it, and a pull request linked under two epochs and marked same counts once there, so the
-    figure equals the rows the list shows as `untold` (one row, its cause the failed read of the link it shows)."""
+    """The merge of #2214 into this change: `untold` of the open list's figures is the statement
+    `watch._UNTOLD_COUNT` over the counted links of the list (`store.open_facts`, `agent_hub.contexts.same`).
+    The closed task's links of `_UNREAD` are in it, and a pull request linked under two epochs and marked same counts
+    once there, so the figure equals the rows the list shows as `untold` (one row, its cause the failed read of the
+    link it shows)."""
     close(ops, one_pull_twice(ops, core_org, second_named=True))
     github = GitHub()
     github.refusal = GitHubAppError("unavailable", 502)

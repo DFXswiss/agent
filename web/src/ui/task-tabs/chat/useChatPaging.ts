@@ -1,6 +1,6 @@
 // A mounted chat (task or session chat, 06-web.md sections 5.2 and 5.5): the view counts as shown for the event reader
-// and reads the newest page of its events (`core/chat/actions.ts` `openChat`); "Load more" at the start of the
-// timeline reads the next older page (`loadEarlierChat`) – never every page in a loop (ADR-086 section 1).
+// and reads the newest page of its events (`core/chat/actions.ts` `openChat`); the start of the
+// timeline coming near reads the next older page (`loadEarlierChat`) – never every page in a loop (ADR-086 section 1).
 import { useEffect, useMemo } from 'react';
 import { chatList, loadEarlierChat, openChat } from '../../../core/chat/actions';
 import type { ListPaging } from '../../../core/lists/window';
@@ -20,6 +20,7 @@ export function useChatPaging(org: string, wg: string, task: string, session?: s
     () => ({
       hasMore: page.status === 'ready' && page.before !== null,
       loading: page.earlier,
+      failed: page.code !== null,
       loadMore: () => void loadEarlierChat(app.tasks, list),
     }),
     [app, list, page],

@@ -19,7 +19,7 @@ Decisions taken where `08-monitoring.md` sections 4, 6 and 7, `03-api.md` sectio
    The pass locks the cursor row (`FOR UPDATE`), so passes of several hub processes are
    serialised; the cursor moves to the start of the pass's statement, never to a time it has not seen.
 3. **Aggregates.**
-   Gauges (`cpu_ratio`, memory, disk, `free_vm_slots`, `free_mem_bytes`): average and maximum of the
+   Gauges (`cpu_ratio`, memory, disk, `free_mem_bytes`; no longer `free_vm_slots`, `contracts/changes/VM-SLOTS.md`): average and maximum of the
    non-null values; integer averages are rounded (PostgreSQL `round`, half away from zero).
    Counters
    (`net_rx_bytes`, `net_tx_bytes`) and `uptime_seconds`: newest non-null value of the bucket.
@@ -98,9 +98,8 @@ Decisions taken where `08-monitoring.md` sections 4, 6 and 7, `03-api.md` sectio
     with its pointer; `agent_hub.audit.query.parse_window`).
     It is the half-open period `from <= at < to + 1 ms` of
     `agent_hub.audit.period`, the rule the process analysis' audit read uses as well (`agent_hub.analysis.reads`);
-    `from` after `to` is an empty page answered without a query, and the indexes `audit_org_at`, `audit_actor_at` and
-    `audit_agent_at` (hub migration `0084_audit_time_window`) find the rows of a window in the past without walking
-    every newer row.
+    `from` after `to` is an empty page answered without a query, and the indexes `audit_org_at` (hub migration
+    `0084_audit_time_window`) and the four `audit_account_*` (`20261226220601_audit_account_total`) find the rows of a window in the past without walking every newer row.
     The web client sends them and no longer filters loaded
     rows; the agent tool offers `audit --from/--to`.
     The page's `actors` carry `handle`/`main_handle` computed by the

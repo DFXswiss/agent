@@ -2,8 +2,15 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/community-mutes-list.request.json",
   "title": "GET /v1/community/mutes request",
-  "description": "query parameters",
+  "description": "query parameters: before (the next_before of a page) and limit (1-200, default 50 with before); without both the newest 1000",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "before": {
+      "$ref": "../common.json#/$defs/q_before"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_list"
+    }
+  },
   "additionalProperties": false
 }

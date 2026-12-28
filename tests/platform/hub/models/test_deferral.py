@@ -3,7 +3,7 @@ organization, for 300 s - holds for new placements only and moves nobody. A sess
 while that is only deferred, whatever decides again for it (the periodic job looks at every session on a subscription
 of the organization, each minute), with and without another subscription it could run on; a new start takes another
 subscription; and a start whose candidates are all deferred waits until the first deferral ends instead of getting no
-access. For a further subscription and for a token file."""
+access."""
 
 from __future__ import annotations
 
@@ -13,8 +13,8 @@ from datetime import datetime, timedelta
 import pytest
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.models import access, limits, occasions
-from agent_hub.models.access import FILE, SHARED, Order
+from agent_hub.models import access, occasions
+from agent_hub.models.access import SHARED, Order
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.models.support import Keys
@@ -24,14 +24,11 @@ from tests.platform.hub.models.test_access import (
     _child,
     _current,
     _decide,
-    _file,
-    _files,
     _further,
     _limit,
     _session,
     _settings,
 )
-from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.orgs.support import Actor
 
 
@@ -148,34 +145,3 @@ def test_a_start_whose_candidates_are_all_deferred_waits_until_the_first_deferra
     free, order = _placed(keys)
     assert order == Order("platform")
     assert free != barred
-
-
-def test_a_deferred_token_file_keeps_its_session_and_a_start_waits_for_it(keys: Keys) -> None:
-    device = keys.bill.platform(keys.device)
-    _grant_operator_subscriptions(keys)
-    _settings(keys, "subscription")
-    taken = format_time(_now(keys))
-    _files(keys, device, _file("max-01", 30, fetched_at=taken))
-    session, order = _placed(keys, device)
-    assert order == Order("subscription", FILE, "operator:max-01")
-    # the hub's own deferral of the label: its only candidate
-    until = _defer(keys, limits.operator_key("max-01"), session)
-    _kept(keys, session, order)
-    # a start on the same device waits until the deferral ends
-    waiting, placed = _placed(keys, device)
-    assert placed == Order("subscription", FILE, "operator:max-01", until, False)
-    assert _candidates(keys, waiting)["operator:max-01"]["until"] == format_time(until)
-    # with a second file that is free the session stays, and a start takes the free one
-    _files(keys, device, _file("max-01", 30, fetched_at=taken), _file("max-02", 50, fetched_at=taken))
-    _kept(keys, session, order)
-    other, placed = _placed(keys, device)
-    assert placed == Order("subscription", FILE, "operator:max-02")
-    assert other != waiting
-    # a runner from before ADR-818 reports the deferral itself, with its end: the session on the file stays as well
-    keys.execute("UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s", _now(keys), "operator:max-01")
-    reported = format_time(_now(keys) + timedelta(seconds=120))
-    _files(keys, device, _file("max-01", 30, "deferred", fetched_at=taken, until=reported))
-    _kept(keys, session, order)
-    assert _decide(keys, _session(keys, device, model_id=OPUS), _now(keys), applied=True) == Order(
-        "subscription", FILE, "operator:max-01", _now(keys) + timedelta(seconds=120), False
-    )

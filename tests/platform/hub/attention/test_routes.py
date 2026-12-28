@@ -114,6 +114,7 @@ def test_a_member_never_sees_a_workgroup_it_cannot_read(situation: Situation) ->
     assert _get(scene.reader, situation.desk.org, "/summary").json() == {
         "needs_decision": 0,
         "needs_decision_mine": 0,
+        "needs_decision_mine_tasks": 0,
         "blocked": 1,
         "working": 0,
         "done_since": 0,
@@ -201,6 +202,31 @@ def test_the_later_pages_of_every_filter_go_on_where_the_page_before_ended(situa
         newest_first = kept[0]["category"] != "needs_decision"
         kept.sort(key=lambda record: (record["since"], record["task"]), reverse=newest_first)
         assert _all(situation, scene.reader, limit="2", **params) == [record["task"] for record in kept], params
+        first = _page(situation, scene.reader, limit="2", **params)
+        assert first["total"] == len(kept), params
+        assert "total" not in _page(situation, scene.reader, limit="2", before=first["next_before"], **params), params
+
+
+def test_the_total_of_a_list_counts_what_the_reader_sees_up_to_its_bound(
+    situation: Situation, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One more than `read.TOTAL_MAX` says "more": over the categories of an overview together, never of a workgroup the
+    caller cannot read, and 0 for a list without a record."""
+    scene, wg, now = situation.scene, situation.desk.wg, situation.hub.clock()
+    hidden = _second_workgroup(situation)
+    times = [now - timedelta(minutes=minute) for minute in range(4)]
+    _records(situation, wg, scene.writer.id, ("blocked", "session_failed"), times[:3])
+    _records(situation, wg, scene.writer.id, ("done", "idle"), times[:2])
+    _records(situation, hidden, scene.writer.id, ("blocked", "session_failed"), times)
+
+    def totals(actor: Actor) -> list[int]:
+        lists = ({"category": "blocked"}, {"category": "done"}, {"overview": "no_agent"}, {"category": "working"})
+        return [_page(situation, actor, limit="1", **asked)["total"] for asked in lists]
+
+    assert read.TOTAL_MAX == 1000
+    assert (totals(scene.reader), totals(scene.writer)) == ([3, 2, 5, 0], [7, 2, 9, 0])
+    monkeypatch.setattr(read, "TOTAL_MAX", 3)
+    assert (totals(scene.reader), totals(scene.writer)) == ([3, 2, 4, 0], [4, 2, 4, 0])
 
 
 def test_the_summary_counts_recently_finished_tasks(situation: Situation) -> None:

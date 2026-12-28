@@ -22,8 +22,10 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_runner.github import pull_text, quota, text_gate, text_rules
-from agent_runner.github.client import GitHubClient, RateGate
+from agent_runner.github import absent, pull_text, quota, text_gate, text_rules
+from agent_runner.github.client import GitHubClient, GitHubError, RateGate
+
+from .run10_kit import rest_only
 
 NOW = 1_800_000_000.0
 CONTENTS = "/repos/o/r/contents/"
@@ -51,7 +53,7 @@ class Repo:
         if path in self.files:
             encoded = base64.b64encode(self.files[path].encode()).decode()
             return {"type": "file", "encoding": "base64", "content": encoded}
-        prefix = f"{path}/"
+        prefix = f"{path}/" if path else ""
         names = sorted({name[len(prefix) :].split("/")[0] for name in self.files if name.startswith(prefix)})
         if not names:
             return None
@@ -67,7 +69,7 @@ class Repo:
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         assert request.url.params.get("ref") == "develop"
-        path = request.url.path.removeprefix(CONTENTS)
+        path = f"{request.url.path}/".removeprefix(CONTENTS).rstrip("/")
         body = self._body(path)
         if isinstance(body, int):
             self.sent.append((path, body))
@@ -94,13 +96,23 @@ def client_of(repo: Repo, token: str = "double-token") -> GitHubClient:  # not a
         wall=lambda: NOW,
         sleep=sleep,
         gate=RateGate(),
-        transport=httpx.MockTransport(repo.handle),
+        transport=rest_only(repo.handle),
         cache=quota.ResponseCache(),
     )
 
 
 async def always(*_: Any) -> bool:
     return True
+
+
+async def plain(client: GitHubClient, repo: str, path: str, ref: str | None) -> Any:
+    """The read of a path as it was before a missing one was remembered (`absent.contents`)."""
+    try:
+        return await client.request("GET", f"/repos/{repo}/contents/{path}", params={"ref": str(ref)})
+    except GitHubError as error:
+        if error.kind != "not_found":
+            raise
+        return None
 
 
 def reads(
@@ -128,6 +140,7 @@ def reads(
     with monkeypatch.context() as patch:
         if before:
             patch.setattr(pull_text, "_named", always)
+            patch.setattr(absent, "contents", plain)
         asyncio.run(run())
     return found
 
@@ -270,7 +283,7 @@ def test_a_rate_limited_listing_leaves_the_note_so_a_broken_text_keeps_its_own_r
         note = quota.Note()
         token = quota.NOTE.set(note)
         try:
-            transport = httpx.MockTransport(handle)
+            transport = rest_only(handle)
             client = GitHubClient(
                 api_url="https://api.example",
                 web_url="https://example",

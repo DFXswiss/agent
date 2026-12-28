@@ -262,6 +262,23 @@
     },
     {
       "method": "GET",
+      "path": "/v1/me/passkeys",
+      "name": "me-passkeys",
+      "section": "4.1",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/me-passkeys.request.json",
+      "response": "api/me-passkeys.response.json",
+      "read_resource": "me.passkeys",
+      "streaming": false,
+      "owner": "CTR-01"
+    },
+    {
+      "method": "GET",
       "path": "/v1/me/bundles/recovery",
       "name": "me-bundles-recovery",
       "section": "4.1",
@@ -584,6 +601,45 @@
       "read_resource": "org.access",
       "streaming": false,
       "owner": "ADR-1811"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/access/{user}/entries",
+      "name": "org-access-entries",
+      "section": "4.3",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "user": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-access-entries.request.json",
+      "response": "api/org-access-entries.response.json",
+      "read_resource": "org.access_entries",
+      "streaming": false,
+      "owner": "CTR-01"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/members/count",
+      "name": "org-members-count",
+      "section": "4.3",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-members-count.request.json",
+      "response": "api/org-members-count.response.json",
+      "read_resource": "org.members_count",
+      "streaming": false,
+      "owner": "CTR-01"
     },
     {
       "method": "PUT",
@@ -1052,6 +1108,63 @@
     },
     {
       "method": "GET",
+      "path": "/v1/tasks/{task}/ci-runs",
+      "name": "task-ci-runs",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-ci-runs.request.json",
+      "response": "api/task-ci-runs.response.json",
+      "read_resource": "task.ci_runs",
+      "streaming": false,
+      "owner": "LISTS-CI-RUNS"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/history",
+      "name": "task-history",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-history.request.json",
+      "response": "api/task-history.response.json",
+      "read_resource": "task.history",
+      "streaming": false,
+      "owner": "LISTS-HUB-PARTS"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/people",
+      "name": "task-people",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-people.request.json",
+      "response": "api/task-people.response.json",
+      "read_resource": "task.people",
+      "streaming": false,
+      "owner": "LISTS-HUB-PARTS"
+    },
+    {
+      "method": "GET",
       "path": "/v1/tasks/{task}/logs/{object}",
       "name": "task-log",
       "section": "4.6",
@@ -1251,6 +1364,44 @@
       "read_resource": null,
       "streaming": false,
       "owner": "KOR-48"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/merge-rules",
+      "name": "org-merge-rules",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-merge-rules.request.json",
+      "response": "api/org-merge-rules.response.json",
+      "read_resource": "org.merge_rules",
+      "streaming": false,
+      "owner": "ADR-1153"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/merge-rules",
+      "name": "org-merge-rules-put",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-merge-rules-put.request.json",
+      "response": "api/org-merge-rules-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1153"
     },
     {
       "method": "PUT",
@@ -3436,6 +3587,25 @@
     },
     {
       "method": "GET",
+      "path": "/v1/tasks/{task}/charges/people",
+      "name": "task-charges-people",
+      "section": "4.11",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-charges-people.request.json",
+      "response": "api/task-charges-people.response.json",
+      "read_resource": "task.charges.people",
+      "streaming": false,
+      "owner": "LISTS-HUB-PARTS"
+    },
+    {
+      "method": "GET",
       "path": "/v1/tasks/{task}/consumption",
       "name": "task-consumption",
       "section": "4.11",
@@ -3452,6 +3622,44 @@
       "read_resource": "task.consumption",
       "streaming": false,
       "owner": "ADR-477"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/consumption/sessions",
+      "name": "task-consumption-sessions",
+      "section": "4.11",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-consumption-sessions.request.json",
+      "response": "api/task-consumption-sessions.response.json",
+      "read_resource": "task.consumption.sessions",
+      "streaming": false,
+      "owner": "LISTS-HUB-PARTS"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/consumption/workvms",
+      "name": "task-consumption-workvms",
+      "section": "4.11",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-consumption-workvms.request.json",
+      "response": "api/task-consumption-workvms.response.json",
+      "read_resource": "task.consumption.workvms",
+      "streaming": false,
+      "owner": "LISTS-HUB-PARTS"
     },
     {
       "method": "GET",
@@ -4763,6 +4971,25 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/tasks",
+      "name": "orgs-tasks",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/orgs-tasks.request.json",
+      "response": "api/orgs-tasks.response.json",
+      "read_resource": "org.tasks",
+      "streaming": false,
+      "owner": "org-tasks-list"
+    },
+    {
+      "method": "GET",
       "path": "/v1/orgs/{org}/tasks/counts",
       "name": "orgs-tasks-counts",
       "section": "4.6",
@@ -5292,6 +5519,42 @@
       "request": "api/platform-fleet.request.json",
       "response": "api/platform-fleet.response.json",
       "read_resource": "platform.fleet",
+      "streaming": false,
+      "owner": "FLEET"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/platform/fleet/series",
+      "name": "platform-fleet-series",
+      "section": "4.11",
+      "auth": "browser",
+      "rights": [
+        "platform:admin"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-fleet-series.request.json",
+      "response": "api/platform-fleet-series.response.json",
+      "read_resource": "platform.fleet_series",
+      "streaming": false,
+      "owner": "FLEET"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/platform/fleet/{device}/series",
+      "name": "platform-fleet-device-series",
+      "section": "4.11",
+      "auth": "browser",
+      "rights": [
+        "platform:admin"
+      ],
+      "path_params": {
+        "device": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/platform-fleet-device-series.request.json",
+      "response": "api/platform-fleet-device-series.response.json",
+      "read_resource": "platform.fleet_device_series",
       "streaming": false,
       "owner": "FLEET"
     },
@@ -5890,6 +6153,23 @@
       "request": "api/platform-github-capacity-breakdown.request.json",
       "response": "api/platform-github-capacity-breakdown.response.json",
       "read_resource": "platform.github_capacity_breakdown",
+      "streaming": false,
+      "owner": "ADR-1914"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/platform/github-quota",
+      "name": "platform-github-quota",
+      "section": "4.17",
+      "auth": "browser",
+      "rights": [
+        "platform:admin"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-github-quota.request.json",
+      "response": "api/platform-github-quota.response.json",
+      "read_resource": "platform.github_quota",
       "streaming": false,
       "owner": "ADR-1914"
     },

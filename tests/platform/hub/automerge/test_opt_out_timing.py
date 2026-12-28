@@ -11,8 +11,8 @@ without task links (Review 2 of #2085 at 982bf3ce: the case the set of every hel
 of other workgroups lie in `OTHER_WORKGROUPS` workgroups and `MARKED` open links are marked with the other open link of
 their pull request, as in production: the planner's estimate of a workgroup's links rests on both.
 
-Measured, each call asserted below 100 ms (ADR-1191 section 1): the open counts of the workgroup's open list
-(`contexts.store._open_counts`, `WAITING_SQL` over every open link - the statement of `GET
+Measured, each call asserted below 100 ms (ADR-1191 section 1): the facts of the workgroup's open list
+(`contexts.store._open_facts_of`, `WAITING_SQL` over every open link - the statement of `GET
 /v1/workgroups/{wg}/pr-links?state=open` this change adds to; the route as a whole is measured by
 `tests/platform/hub/contexts/test_pr_links_timing.py`, and at this volume of involvement rows it is slower than
 100 ms on develop already, hub-call-inventory V36), the links of a report of 50 links (`store.links`, `_LINKS`
@@ -227,8 +227,9 @@ def test_holding_an_off_for_the_pull_request_stays_below_100_ms(
     numbers = [int(row[0]) for row in desk.rows("SELECT DISTINCT number FROM hub.core_pull_task LIMIT 20")]
     measured: dict[str, list[float]] = {}
     with desk.hub.pool.connection() as connection:
-        measured["the open counts (WAITING_SQL over every open link)"] = timed(
-            lambda: connection.execute(contexts_store._open_counts(), (scene.wg,)).fetchone()
+        of_open = (scene.wg, [epoch for _wg, epoch, _tag in every_open], [tag for _wg, _epoch, tag in every_open])
+        measured["the open facts (WAITING_SQL over every open link)"] = timed(
+            lambda: connection.execute(contexts_store._open_facts_of(), of_open).fetchall()
         )
         measured["the links of a report of 50"] = timed(lambda: store.links(connection, keys))
         found = iter(range(10**6))

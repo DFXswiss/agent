@@ -44,7 +44,7 @@ import psycopg
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device import row as device_rows
-from agent_hub.device.access import DeviceView, device_view
+from agent_hub.device.access import DeviceView, device_view_read
 from agent_hub.device.row import DeviceRow
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent
@@ -100,9 +100,6 @@ class PushContext:
     """The market prices in force over the intervals of the push's `runtime` items (`agent_hub.outbox.runtime`)."""
     quiet: set[int] = field(default_factory=set)
     """The `origin_seq`s of the items whose chain runs no statement of its own (`agent_hub.outbox.runtime`)."""
-    together: bool = True
-    """Whether what the items leave with `ItemContext.together` is written once for the push; False writes it item by
-    item, each in its item's savepoint, after the database refused the rows of a push (`agent_hub.outbox.process`)."""
     batches: dict[Write, list[Any]] = field(default_factory=dict)
     """The rows of the stored items to write at the end of the push, by their writer (`ItemContext.together`)."""
     heads_last: bool = False
@@ -118,9 +115,10 @@ class PushContext:
             raise EventsFirst
 
     def view(self) -> DeviceView:
-        """What the device may read (`agent_hub.device.access`), loaded once per push from the verified logs."""
+        """What the device may read (`agent_hub.device.access`), loaded once per push from the verified logs, in one
+        statement."""
         if self._view is None:
-            self._view = device_view(self.connection, self.device, self.root_key)
+            self._view = device_view_read(self.connection, self.device, self.root_key)
         return self._view
 
     def device_row(self) -> DeviceRow | None:
@@ -181,11 +179,8 @@ class ItemContext:
         """Leave `rows` to be written by `write` with those of the push's other items, once, as the last writes of the
         push (`agent_hub.outbox.process`, ADR-1191): for additive rows no handler of the push reads. `write` sums the
         rows of one key, writes in the order of the keys and reads no answer: the statements go out in one pipeline
-        (`agent_hub.outbox.process`). At once when the push writes item by item."""
-        if self.push.together:
-            self.batches.setdefault(write, []).extend(rows)
-        else:
-            write(self.push, rows)
+        (`agent_hub.outbox.process`)."""
+        self.batches.setdefault(write, []).extend(rows)
 
     @property
     def connection(self) -> Connection:

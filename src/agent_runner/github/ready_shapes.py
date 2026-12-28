@@ -27,8 +27,8 @@ module:
 
 **The allowlist of mutations** (`mutation_refusal`, `ALLOWED_MUTATIONS`): a deny list of names misses the next
 mutation that opens or readies a pull request, so the client sends a GraphQL mutation only when every top-level field
-of every mutation of its document is one the runner itself sends (`convertPullRequestToDraft`,
-`markPullRequestReadyForReview`, the latter under the permit above), read by a lexer and parser of the GraphQL
+of every mutation of its document is one the runner itself sends (`convertPullRequestToDraft`, `updateRefs`,
+`markPullRequestReadyForReview`, the last under the permit above), read by a lexer and parser of the GraphQL
 specification (`graphql_fields.mutation_fields`: comments and strings are no fields, an alias is read through). A
 document it cannot classify (a fragment spread at the top of a mutation, a text that does not lex, anything out of form)
 is refused. It judges only writes to a GraphQL endpoint (`graphql_path`: a path whose last segment in any decoded
@@ -78,7 +78,8 @@ one permit that is still set.
 **The release pull requests** (`release_permit`, `release_create`): the CI controller opens the release pull requests
 of a repository's release rules (its configured `releases`, e.g. `develop` -> `staging`, `staging` -> `main`;
 16-ci-runners.md section 18.2) as GitHub opens them, not as drafts: they get no review comments by the repositories'
-rules and keep their own rules (ADR-1153), their checks are the push runs of their head, and a person merges them.
+rules and keep their own rules (ADR-1153), and their checks are the push runs of their head. An agent has the one into
+`staging` merged; only a person merges one into the production branch (docs/a38.md, "Ready and who merges").
 `release_permit` gives a sealed `ReleasePermit` only for a pair the repository's release rules name, from a branch of
 the repository itself (`ci.repos.Repository.release`, the pairs `Controller._releases` opens), and `release_create`
 takes only such a permit; it names exactly the repository, head and base of that one REST create (`release_key`), for
@@ -103,13 +104,14 @@ REVERT = "revertpullrequest"
 """The GraphQL mutation that opens a pull request reverting a merged one - as GitHub opens it, not as a draft -,
 case-folded (`names_create`)."""
 OPENING = (CREATE, REVERT)
-ALLOWED_MUTATIONS = frozenset({"convertPullRequestToDraft"})
+ALLOWED_MUTATIONS = frozenset({"convertPullRequestToDraft", "updateRefs"})
 """The GraphQL mutations the runner itself sends (module docstring, "The allowlist of mutations"): `TO_DRAFT`
-(`pull_update.py`). `markPullRequestReadyForReview` is no longer one: since WP-29b of ADR-1932 only the hub writes
-Ready (`agent_hub.prflow.ready`)."""
-WEB_MUTATIONS = ALLOWED_MUTATIONS
+(`pull_update.py`) and `MOVE` (`rebase.py`: a branch from exactly the commit it names, ADR-370).
+`markPullRequestReadyForReview` is no longer one: since WP-29b of ADR-1932 only the hub writes Ready
+(`agent_hub.prflow.ready`)."""
+WEB_MUTATIONS = frozenset({"convertPullRequestToDraft"})
 """The mutations a `web.request` to a GitHub GraphQL endpoint (`github_graphql`) may name: never one that leaves
-draft."""
+draft, and none that moves a branch, which only `github.push` and `github.rebase` do after their checks."""
 GITHUB_GRAPHQL_HOST = "api.github.com"
 """The host of GitHub's own GraphQL endpoint `/graphql` (`github_graphql`)."""
 GITHUB_GRAPHQL_PATHS = ("/graphql", "/api/graphql")

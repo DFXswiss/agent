@@ -182,6 +182,7 @@ class Scene:
             "import_reason",
             "import_since",
             "import_before",
+            "unlisted_until",
             "open_failed",
             "open_signature",
             "open_unstored",
@@ -523,6 +524,23 @@ def test_the_hub_down_for_more_than_three_days_asks_for_an_import(scene: Scene) 
     assert scene.health()["import_reason"] == "window"
     assert scene.gaps() == [(missed.delivery.delivery_id, "failed", 0, "import")]
     assert ledger.STATS.closed == {(HOOK, "import"): 1}
+    # what GitHub no longer lists can be lost without a gap: that stays recorded after the import is no longer shown
+    until = scene.watch.hub.clock()
+    assert scene.health()["unlisted_until"] == until
+    scene.later(ledger.IMPORT_SECONDS + 1)
+    scene.later()
+    assert (scene.health()["import_reason"], scene.health()["unlisted_until"]) == (None, until)
+
+
+def test_a_gap_names_the_repository_of_its_delivery(scene: Scene) -> None:
+    scene.push()
+    scene.run()
+    assert scene.health()["unlisted_until"] is None
+    lost = scene.push(drop=True)
+    scene.later()
+    rows = scene.watch.desk.rows("SELECT delivery_id, repository_id FROM hub.gh_delivery_gap")
+    assert [tuple(row) for row in rows] == [(lost.delivery.delivery_id, lost.repository_id)]
+    assert lost.repository_id is not None
 
 
 def test_more_than_2000_missing_in_one_walk_asks_for_an_import(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:

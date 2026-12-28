@@ -21,8 +21,9 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World
 
+_FIRST = datetime(1, 1, 1, tzinfo=UTC)
 _LAST = datetime(9999, 12, 31, 23, 59, 59, 999000, tzinfo=UTC)
-"""The last time a request can name."""
+"""The first and the last time a request can name."""
 _DELTAS = "SELECT count(*) FROM hub.operation_count_delta"
 _DERIVED = (
     "SELECT w.hours, date_bin(make_interval(hours => w.hours), o.created_at, timestamptz '1970-01-01 00:00:00+00'),"
@@ -94,6 +95,8 @@ def test_the_counts_of_any_period_are_those_of_its_operations(reads: Reads) -> N
         (day - timedelta(days=2, minutes=20), day - timedelta(days=2, minutes=-20)),  # no whole hour, over midnight
         (day - timedelta(days=2, minutes=50), day - timedelta(days=2, minutes=10)),  # inside one hour
         (day - timedelta(days=92), day + timedelta(days=1)),
+        (_FIRST, _FIRST + timedelta(days=2)),  # inside the first seven days there are
+        (_FIRST, _FIRST + timedelta(days=30)),
         (_LAST - timedelta(hours=12), _LAST - timedelta(hours=10)),  # the last day there is
         (_LAST - timedelta(minutes=4), _LAST),
         (day - timedelta(days=8), _LAST),

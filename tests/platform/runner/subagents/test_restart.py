@@ -5,13 +5,19 @@ next daemon finds the operation `executing` and takes it up again (`operations.d
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from typing import Any
+
+import pytest
 
 from agent_runner.crypto.ids import uuid7
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
+from agent_runner.operations.extensions import OperationFailed
+from agent_runner.operations.pipeline import RETRY_DELAYS
 from agent_runner.sessions import records
 from agent_runner.subagents import instructions
-from agent_runner.subagents.controller import CUT_OFF
+from agent_runner.subagents.controller import CUT_OFF, NOT_TAKEN_UP
+from agent_runner.sync.confirm import Confirmations
 
 from ..operations.kit import MODEL
 from ..reconcile.rig import Rig
@@ -22,8 +28,11 @@ from .kit import setup as kit_setup
 from .test_reconcile import child_desired, parents
 from .test_remote import listed, placed_elsewhere, routed, sql
 from .test_remote import state as device_state
+from .test_retries import _attempt
 from .test_start import creates
 from .test_turns import full_child, guest, rows, setup, turn_ends
+
+ATTEMPTS = len(RETRY_DELAYS) + 1
 
 
 async def cut_off(found: SKit, op_id: str, child: str | None = None) -> None:
@@ -111,17 +120,131 @@ def test_a_child_waits_for_the_device_state_that_names_its_access(rig: Rig) -> N
     run(rig, body)
 
 
-def test_a_child_the_hub_never_lists_ends_with_the_true_reason(rig: Rig) -> None:
+def test_a_child_waits_as_long_as_the_hub_is_away(rig: Rig) -> None:
+    """Without a device state nothing says whether the hub lists the child: no attempt of the operation is used up, for
+    a start that had not begun and for one a restart cut off half-way."""
+
     async def body(env: Any) -> None:
         found = await kit_setup(env)
         parent = await found.parent()
-        op_id = await requested(found, parent, uuid7())
-        await found.ops.pipeline.process(op_id)
-        op = await found.ops.op(op_id)
-        assert (op.state, op.error_code, op.retryable) == ("failed", "upstream_error", True)
-        assert op.answer is not None
-        assert op.answer["error"]["message"] == CUT_OFF
+        for state in (None, "requested"):
+            child = uuid7()
+            op_id = await requested(found, parent, child)
+            if state is not None:
+                await half_started(found, parent, child, state)
+            found.service.env.desired = None
+            waited: list[float] = []
+
+            async def sleep(seconds: float, waited: list[float] = waited, child: str = child) -> None:
+                waited.append(seconds)
+                await asyncio.sleep(0)
+                if len(waited) == 20:  # more often than the operation has attempts
+                    list_child(found, parent, child)
+
+            found.controller.sleep = sleep
+            await found.ops.pipeline.process(op_id)
+            await found.service.idle()
+            op = await found.ops.op(op_id)
+            assert (op.state, op.result, op.attempt) == ("succeeded", {"session_id": child}, 1)
+            assert len(waited) == 20
+            assert (await found.stored(child)).state == "agent_starting"
+
+    run(rig, body)
+
+
+async def answers(found: SKit, op_id: str) -> str:
+    """Process the operation to its failure: every attempt but the last promises the next one, the last says what
+    is true then. Returns the last sentence."""
+    told: list[str] = []
+    execute = found.ops.pipeline.executors["subagent.request"]
+
+    async def recorded(ctx: Any) -> Any:
+        try:
+            return await execute(ctx)
+        except OperationFailed as failed:
+            told.append(str(failed.message))
+            raise
+
+    found.ops.pipeline.executors = {**found.ops.pipeline.executors, "subagent.request": recorded}
+    await found.ops.pipeline.process(op_id)
+    op = await found.ops.op(op_id)
+    assert (op.state, op.error_code, op.retryable) == ("failed", "upstream_error", True)
+    assert op.answer is not None
+    assert op.answer["error"]["message"] == told[-1]
+    assert set(told[:-1]) == {CUT_OFF}
+    return told[-1]
+
+
+def test_a_child_the_hub_never_lists_ends_with_the_true_reason(rig: Rig) -> None:
+    """Not listed, or listed under this ID for another task: nothing starts."""
+
+    async def body(env: Any) -> None:
+        for other_task in (False, True):
+            found = await kit_setup(env)
+            parent, child = await found.parent(), uuid7()
+            op_id = await requested(found, parent, child)
+            if other_task:
+                list_child(found, parent, child)
+                assert found.service.env.desired is not None
+                found.service.env.desired["sessions"][0]["task_id"] = uuid7()
+            assert await answers(found, op_id) == NOT_TAKEN_UP
+            assert creates(found) == []
+
+    run(rig, body)
+
+
+def test_a_child_that_is_being_handled_is_not_taken_up_beside_it(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await kit_setup(env)
+        parent, child = await found.parent(), uuid7()
+        op_id = await requested(found, parent, child)
+        await half_started(found, parent, child, "requested")
+        list_child(found, parent, child)
+
+        def busy(_session_id: str, work: Any) -> bool:
+            work.close()
+            return False
+
+        found.service.schedule = busy  # type: ignore[method-assign, assignment]
+        assert await answers(found, op_id) == NOT_TAKEN_UP
+        assert (await found.stored(child)).state == "requested"
         assert creates(found) == []
+        assert child not in found.controller.specs
+
+    run(rig, body)
+
+
+def test_a_half_made_start_that_cannot_go_on_ends_its_child(rig: Rig) -> None:
+    """No other VM takes the start (`Starter.restart` refuses), setting it up fails, or the child was stopped
+    meanwhile: the child ends, never half-made, and its parent has its ID."""
+
+    async def body(env: Any) -> None:
+        found = await kit_setup(env)
+        parent = await found.parent()
+        for outcome, state in (("refused", "failed"), ("raises", "failed"), ("stopped", "stopped")):
+            child = uuid7()
+            op_id = await requested(found, parent, child)
+            await half_started(found, parent, child, "sandbox_ready")
+            list_child(found, parent, child)
+
+            async def restart(session: Any, _desired: Any, outcome: str = outcome) -> bool:
+                if outcome == "raises":
+                    raise RuntimeError("broken")
+                if outcome == "stopped":
+                    async with found.env.pool.connection() as conn:
+                        await conn.execute(
+                            "UPDATE runner.session SET state = 'stopped', ended_at = now() WHERE id = %s", (session.id,)
+                        )
+                    return True
+                return False
+
+            found.service.starter.restart = restart  # type: ignore[method-assign,assignment]
+            await found.ops.pipeline.process(op_id)
+            await found.service.idle()
+            op = await found.ops.op(op_id)
+            assert (op.state, op.result) == ("succeeded", {"session_id": child})
+            assert (await found.stored(child)).state == state, outcome
+            assert creates(found) == []
 
     run(rig, body)
 
@@ -159,6 +282,51 @@ def test_a_child_that_had_started_is_answered_and_not_started_twice(rig: Rig) ->
         parent, child = await found.parent(), uuid7()
         op_id = await requested(found, parent, child)
         await half_started(found, parent, child, "working")
+        await found.ops.pipeline.process(op_id)
+        op = await found.ops.op(op_id)
+        assert (op.state, op.result) == ("succeeded", {"session_id": child})
+        assert creates(found) == []
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize(("hub_state", "ended"), [("vm_ready", "agent_starting"), (None, "stopped")])
+def test_a_start_that_had_its_vm_goes_on_only_when_the_hub_took_it(rig: Rig, hub_state: str | None, ended: str) -> None:
+    """ADR-2928: the daemon stopped after it wrote `vm_ready` and before the hub's answer. The hub may have placed the
+    child on another device meanwhile, so the start asks it before it goes to another VM."""
+
+    async def body(env: Any) -> None:
+        found = await kit_setup(env)
+        parent, child = await found.parent(), uuid7()
+        op_id = await requested(found, parent, child)
+        await half_started(found, parent, child, "vm_ready")
+        list_child(found, parent, child)  # the device state this daemon read last still names it
+
+        async def asked() -> Mapping[str, object]:
+            assert creates(found) == []
+            sessions = [] if hub_state is None else [{"session_id": child, "state": hub_state}]
+            return {"state": "active", "sessions": sessions}
+
+        found.service.env.confirm = Confirmations(asked, ask_s=60)
+        await found.ops.pipeline.process(op_id)
+        await found.service.idle()
+        assert (await found.stored(child)).state == ended
+        assert len(creates(found)) == (0 if hub_state is None else 1)
+        assert (await found.ops.op(op_id)).state == "succeeded"
+
+    run(rig, body)
+
+
+def test_a_child_the_hub_tried_again_while_the_daemon_was_down_does_not_fail_its_request(rig: Rig) -> None:
+    """ADR-2928: the start had not begun and the hub withdrew it: its attempt runs elsewhere under the child's ID, so
+    the request succeeds instead of waiting for a child the hub no longer lists."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, attempt = await found.parent(), uuid7(), uuid7()
+        op_id = await requested(found, parent, child)
+        device_state(found, remote_children=[_attempt(attempt, child, parent, op_id)])
+        await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
         await found.ops.pipeline.process(op_id)
         op = await found.ops.op(op_id)
         assert (op.state, op.result) == ("succeeded", {"session_id": child})
@@ -220,6 +388,35 @@ def test_an_instruction_whose_guest_is_away_stays_handed_over_until_the_guest_an
         assert (await found.ops.op(op_id)).state == "succeeded"
         assert [entry[1] for entry in guest(found).registered()] == [op_id, op_id]
         assert (await rows(found, child))[-1].delivered_at is not None
+
+    run(rig, body)
+
+
+def test_an_instruction_that_failed_for_good_holds_back_no_later_one(rig: Rig) -> None:
+    """The guest stays away for every attempt: the instruction the daemon before had marked handed over is taken back,
+    so the next one is handed over. The prompt had reached the guest after all: its acceptance still counts."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _first = await full_child(found)
+        await turn_ends(found, child)
+        lost = await instructed(found, parent, child, delivered=True)
+        guest(found).prompt_errors.extend(GuestUnreachable("register_prompt") for _ in range(ATTEMPTS))
+        await found.ops.pipeline.process(lost)
+        op = await found.ops.op(lost)
+        assert (op.state, op.error_code, op.attempt) == ("failed", "upstream_error", ATTEMPTS)
+        assert guest(found).prompt_errors == []
+        given_up = (await rows(found, child))[-1]
+        assert (given_up.delivered_at, given_up.ended_at) == (None, None)
+        await found.state(child, "prompt_refused", reason="delivery_failed", prompt_id=lost)
+        assert (await rows(found, child))[-1] == given_up  # its operation told the parent already: nothing to end
+        later = await instructed(found, parent, child, delivered=False)
+        await found.ops.pipeline.process(later)
+        assert (await found.ops.op(later)).state == "succeeded"
+        await found.state(child, "prompt_accepted", prompt_id=lost)
+        taken = next(row for row in await rows(found, child) if row.operation_id == lost)
+        assert taken.accepted_at is not None
+        assert taken.delivered_at == taken.accepted_at
 
     run(rig, body)
 

@@ -13,12 +13,15 @@ while the session has a running `test.run` of the asking device.
 
 from __future__ import annotations
 
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
-from agent_hub.capacity import starts
+from agent_hub.capacity import later, starts
 from agent_hub.features import WORK_VM_ONE_CORE, WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.sessions import work_cap
 from tests.platform import feature_switches
@@ -104,6 +107,39 @@ def test_an_open_larger_ticket_from_before_the_switch_ends_with_the_refusal(scen
         now,
     )
     client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(session, 4)).json() == work_cap.start_refused(4, 1)
+    assert tickets(scene, session) == [(4, "work", False, True)]
+
+
+def test_an_open_larger_ticket_that_is_judged_right_now_ends_after_that(scene: Moves) -> None:
+    """Another transaction holds the ticket's row: the poll never waits for it. The hub's worker goes on with the
+    ticket after the answer, and the next poll gets the refusal."""
+    _, session = scene.task(state="working")
+    now = scene.desk.hub.clock()
+    ticket = sized(session, 4)["ticket"]
+    scene.desk.execute(
+        "INSERT INTO hub.work_start(session_id,ticket,caller,kind,cpus,memory_mib,disk_mib,created_at,expires_at,"
+        "retry_at) VALUES(%s,%s,%s,'work',4,8192,61440,%s,%s,%s)",
+        session,
+        ticket,
+        scene.short.id,
+        now,
+        now + timedelta(seconds=30),
+        now,
+    )
+    client = scene.fleet.client(scene.short)
+    with (
+        ThreadPoolExecutor(max_workers=1) as asks,
+        scene.desk.hub.pool.connection() as writer,
+        writer.transaction(),
+    ):
+        writer.execute("SELECT 1 FROM hub.work_start WHERE session_id = %s FOR UPDATE", (session,))
+        answer = asks.submit(client.post, PATH, json=sized(session, 4)).result(timeout=3).json()
+        assert answer == {"state": "waiting", later.POLL_AFTER: later.FIRST_POLL_MS}
+        body = starts.Request(**sized(session, 4))
+        entry = later.Entry(scene.desk.hub.app.state.hub, UUID(scene.short.id), body, time.monotonic() + 60)
+        assert later._judged(entry) == "row"  # the worker waits for no row either
+    later.wait()
     assert client.post(PATH, json=sized(session, 4)).json() == work_cap.start_refused(4, 1)
     assert tickets(scene, session) == [(4, "work", False, True)]
 

@@ -15,7 +15,7 @@ This is the only way a session of this device gets a model access:
   the hub's `until` and `dfx_choice` (`_waits`, `model.pauses`; `model.session_request` keeps its first prompt
   back). It never waits (below); `resolve(env, desired)` is the same for a start, which may wait in its own task.
 - `provide(env, desired, order)` - the runner's own check of the ordered access (ADR-090 section 3):
-  * `own`: the owner's record of that kind opens on this device (`access.owner_status`); for a session of the second
+  * `own`: the owner's record of that kind opens on this device (`access.owner_opened`); for a session of the second
     agent program the record of its family, `openai_api_key` or `openai_subscription` (`_program_own`, owner decision
     of 2026-12-14: the same direct path as the first program where the VM does not take the relay form; its
     organization's subscription, `shared`, opened with the organization's key on this device like the organization's
@@ -26,8 +26,7 @@ This is the only way a session of this device gets a model access:
     names an organization the session may be served for (`hosted.served_for`: its own, for the hosted orchestrator
     one of its owner), the sealed use of the record allows that organization, the record verifies and its token is
     current;
-  * `file`: such an organization may use the operator's token files, and the file is the runner's own and readable
-    (the checks of `operator.Pool.scan`);
+  * `file`: refused `missing` - a token file is no subscription and no access (ADR-538); the hub decides again;
   * `platform`: this device holds the key of the organization's DFX access; a spent platform budget refuses the
     start with `budget_exceeded` as before; a start or resume there is refused (`logs_read`) once the task has read
     production logs, and claimed at the hub first while it asks for claims (`outside`, ADR-775 section 3: DFX access
@@ -60,7 +59,7 @@ from typing import Any
 
 from agent_runner.credentials import cache, program_records
 from agent_runner.loki import claims as log_claims
-from agent_runner.model import access, hosted, limits, operator, orders, pauses, provision, relay, selection
+from agent_runner.model import access, hosted, limits, operator, orders, pauses, provision, relay, selection, served
 from agent_runner.model.access import AccessRefused, Resolved, Stamp, Wait
 from agent_runner.model.orders import Order
 from agent_runner.sessions import records as session_records
@@ -181,9 +180,10 @@ async def _program_org(env: Any, desired: Desired, order: Order, choice: selecti
     (`program_records.opened`); else `unreadable` - never another record and never the owner's own. Without an
     organization or a record ID the order is `order_invalid`. For a session of an admin's private organization
     while the hub's switch `admin_private_accesses`
-    is on, the record of an organization its owner is an active admin of by this device's verified logs serves as well
-    (`hosted.private_served`, ADR-1907; inventory AP-01), opened the same way with that organization's credential key
-    and only when it is exactly the ordered record - asked only after the session's own organization, as before."""
+    is on, the record of an organization its owner is an active admin of by this device's verified logs serves as well,
+    and for the hosted orchestrator that of an organization its owner is an active user member of
+    (`hosted.of_desired`, ADR-1907, ADR-320; inventory AP-01), opened the same way with that organization's credential
+    key and only when it is exactly the ordered record - asked only after the session's own organization, as before."""
     org = getattr(desired, "org_id", None)
     record = order.subscription_id
     if not org or record is None:
@@ -226,12 +226,13 @@ async def _org_opened(context: Any, org: str, kind: str, record: str) -> tuple[s
 async def _served_opened(
     env: Any, desired: Desired, org: str, kind: str, record: str
 ) -> tuple[str, tuple[str, str | None, int] | None]:
-    """The ordered record of an organization a session of an admin's private organization is served for
-    (`_program_org`, ADR-1907): the first of `hosted.private_served` (this device's verified logs, the hub's switch in
-    the desired state), in the order of their IDs, whose record is exactly the ordered one; `(org, None)` without
-    any."""
-    served = hosted.private_served(env.context, org, getattr(desired, "owner_id", None), getattr(env, "desired", None))
-    for other in sorted(served):
+    """The ordered record of another organization the session is served for (`_program_org`): the first of
+    `hosted.of_desired` - the one check of the first program's entries (`entry`): for a session of an admin's private
+    organization (ADR-1907) and for the hosted orchestrator (ADR-320), by this device's verified logs and the hub's
+    switch in the desired state -, in the order of their IDs, whose record is exactly the ordered one; `(org, None)`
+    without any."""
+    served = await hosted.of_desired(env, desired)
+    for other in sorted(served - {org}):
         try:
             return other, await _org_opened(env.context, other, kind, record)
         except Refused:
@@ -288,28 +289,23 @@ async def entry(env: Any, desired: Desired, order: Order) -> tuple[str, str, ope
     the release decisions of the verified record (Review 2 of #2371 at aadebc80, finding 3)."""
     name = order.entry
     assert name is not None  # only an order with the source `shared` or `file` is asked
+    if order.source == orders.FILE:
+        raise Refused(orders.ABSENT)  # a token file is no access (module docstring), whatever an older hub orders
     orgs = await hosted.of_desired(env, desired)
     pool = await operator.refreshed(env.context)
     if pool is None:
         raise Refused(orders.ABSENT)
-    missing = orders.UNREADABLE
-    if order.source == orders.FILE:
-        if not any(pool.allows(org) for org in orgs):
-            raise Refused(orders.NOT_RELEASED)
-        if name not in pool.files:
-            raise Refused(orders.ABSENT)
-    else:
-        missing = _missing(pool, str(order.subscription_id), name)
-        released = [org for org in orgs if pool.lists(name, org)]
-        if not released:
-            raise Refused(orders.NOT_RELEASED)
-        if name not in pool.shared or name not in pool.uses:
-            raise Refused(missing)
-        if not any(pool.seals(name, org) for org in released):
-            raise Refused(orders.SEALED_USE)
+    missing = _missing(pool, str(order.subscription_id), name)
+    released = [org for org in orgs if pool.lists(name, org)]
+    if not released:
+        raise Refused(orders.NOT_RELEASED)
+    if name not in pool.shared or name not in pool.uses:
+        raise Refused(missing)
+    if not any(pool.seals(name, org) for org in released):
+        raise Refused(orders.SEALED_USE)
     current = pool.current(name)
     if current is None:
-        raise Refused(orders.TOKEN_EXPIRED if pool.lapses(name) else missing)
+        raise Refused(orders.TOKEN_EXPIRED)  # it lapsed since the refresh read the record
     return name, current[0], current[1]
 
 
@@ -509,6 +505,8 @@ async def _resolved(env: Any, desired: Desired, order: Order, found: Resolved) -
     await access.remember(
         env, desired.session_id, found.label, found.key, (desired.bound_family, desired.bound_model_id), program=program
     )
+    if found.stamp.grant is not None:
+        await served.note_order(env, desired.session_id, desired.owner_id, order, program=program)
     if found.wait is not None:
         await _waits(env, desired, found, found.wait)
     return found

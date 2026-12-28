@@ -83,6 +83,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "contexts": lambda: OMIT,  # ADR-111: the object limits; `size` of a chunk upload is accepted
     "central": lambda: OMIT,  # ADR-538 step P1: always provided by the central area (`agent_hub.central`)
     "central_builds": lambda: OMIT,  # ADR-538 section 4c: a runner of `ci.central_build` (`agent_hub.centralbuilds`)
+    "vm_images": lambda: OMIT,  # ML-05: a runner of `vm.image_build` or `central.images` (`agent_hub.images`)
     "capacity_move": lambda: OMIT,  # ADR-631: `agent_hub.capacity`, for a runner of `capacity.move` (ADR-1284)
     "run_placements": lambda: OMIT,  # rule E-92, ADR-1776: `agent_hub.runplace`, for a runner of `run.placed`
     "work_placements": lambda: OMIT,  # ML-18: `agent_hub.workplace`, for a runner of `work.placed`
@@ -119,10 +120,15 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
 
 LIVE_SQL = (
     "SELECT s.id, s.wg_id FROM hub.session s WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
-    " ORDER BY s.created_at, s.id"
+    " AND NOT (s.state = 'requested' AND s.parent_session_id IS NOT NULL AND EXISTS (SELECT 1"
+    " FROM hub.access_pending a WHERE a.occasion = 'session' AND a.subject = s.id::text AND a.trigger = 'child'"
+    " AND a.decided_at IS NULL)) ORDER BY s.created_at, s.id"
 )
 """The device's sessions that have not ended (`StateRequest.live_sessions`), by the partial index
-`session_device_open`."""
+`session_device_open`. A child whose model access the hub still decides, right after the answer of its registration
+(`agent_hub.operations.children.create_child`, `agent_hub.models.pending`), is left out until then: its runner would
+fail a session without an access order (`access_order_missing`). The open rows of `hub.access_pending` are read once,
+and only when the device has a child that has not started (figures: `docs/platform/hub-call-inventory/V33.md`)."""
 
 
 def live_read(device: UUID) -> kept.Read:
@@ -177,13 +183,16 @@ class Section:
     """The fields one area provides, its provider, and the lists that provider reads which are often empty (`lists`):
     `active_state` counts the rows of all areas' lists in one statement, and the provider's `agent_hub.db.kept.rows`
     then sends no statement for one without rows. Only a list whose values are known before any provider runs, and only
-    one that usually has no rows: any other is counted for nothing."""
+    one that usually has no rows: any other is counted for nothing. Which lists an area names, and the types of their
+    values, follow the device's kind and the hub's switches alone, never its features, workgroups or work: the count is
+    then one statement per kind, and the one device per kind the preparation reads (`agent_hub.device.rehearsal`)
+    prepares it for all of them."""
 
     fields: tuple[str, ...]
     provide: Callable[[StateRequest], Mapping[str, Any]]
     lists: Callable[[StateRequest], Sequence[kept.Read]] = lambda _request: ()
     ahead: Callable[[StateRequest], Sequence[kept.Read]] = lambda _request: ()
-    """The reads every request of the provider needs and that usually have rows: all of them go out together."""
+    """The reads the provider needs for this device in any case: all of them go out together, beside the count."""
 
 
 _lock = threading.Lock()

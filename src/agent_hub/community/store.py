@@ -418,18 +418,37 @@ def mark_read(connection: Connection, user: UUID, seq: int) -> dict[str, Any]:
     return reader(connection, user)
 
 
-def mutes(connection: Connection) -> list[dict[str, str]]:
-    """The stored mutes that bind, newest first, each under the ID it is stored on: the ID the mute was named
-    through, or the person's member row with the lowest ID when that ID did not join (`set_mute`). A stored mute of
-    a moderator's person binds nobody (`is_muted`) and is left out while the role lasts; once the role is revoked it
-    binds and is listed again."""
+BINDING_MUTES = (
+    "hub.community_member m WHERE m.muted_at IS NOT NULL"
+    " AND NOT EXISTS (SELECT 1 FROM hub.community_moderator o WHERE o.user_id ="
+    " COALESCE((SELECT a.user_id FROM hub.agent a WHERE a.id = m.user_id), m.user_id))"
+)
+"""The stored mutes that bind (`mutes`), for its rows and its total alike."""
+MUTES_TOTAL_MAX = 1000
+"""How many mutes the total counts: `MUTES_TOTAL_MAX` + 1 says "more than `MUTES_TOTAL_MAX`" (ADR-1191)."""
+
+
+def mutes(
+    connection: Connection, limit: int, before: tuple[datetime, UUID] | None = None
+) -> tuple[list[tuple[datetime, UUID]], int]:
+    """At most `limit` of the stored mutes that bind, newest first, after the position `before` of a row, each under
+    the ID it is stored on - the ID the mute was named through, or the person's member row with the lowest ID when that
+    ID did not join (`set_mute`) -, and the total of all of them from the same statement, counted over a bounded number
+    of rows. A stored mute of a moderator's person binds nobody (`is_muted`) and is left out while the role lasts; once
+    the role is revoked it binds and is listed again."""
+    later = ""
+    values: dict[str, Any] = {}
+    if before is not None:
+        later = " AND m.muted_at <= %(at)s AND (m.muted_at < %(at)s OR m.user_id > %(id)s)"
+        values = {"at": before[0], "id": before[1]}
     rows = connection.execute(
-        "SELECT m.user_id, m.muted_at FROM hub.community_member m WHERE m.muted_at IS NOT NULL"
-        " AND NOT EXISTS (SELECT 1 FROM hub.community_moderator o WHERE o.user_id ="
-        " COALESCE((SELECT a.user_id FROM hub.agent a WHERE a.id = m.user_id), m.user_id))"
-        " ORDER BY m.muted_at DESC, m.user_id"
+        f"SELECT r.muted_at, r.user_id, c.total FROM (SELECT count(*) AS total FROM (SELECT 1 FROM {BINDING_MUTES}"
+        f" LIMIT %(bound)s) AS x) AS c LEFT JOIN LATERAL (SELECT m.user_id, m.muted_at FROM {BINDING_MUTES}{later}"
+        " ORDER BY m.muted_at DESC, m.user_id LIMIT %(limit)s) AS r ON true ORDER BY r.muted_at DESC, r.user_id",
+        {**values, "bound": MUTES_TOTAL_MAX + 1, "limit": limit},
     ).fetchall()
-    return [{"user": str(user_id), "muted_at": format_time(muted_at)} for user_id, muted_at in rows]
+    # an empty page is the total alone
+    return [(muted_at, user) for muted_at, user, _total in rows if user is not None], int(rows[0][2])
 
 
 def set_mute(connection: Connection, moderator: UUID, target: UUID, muted: bool, now: datetime) -> UUID | None:

@@ -250,6 +250,7 @@ def statements(estate: Estate, owner: psycopg.Connection[Any], now: datetime) ->
     assert read is not None
     pushes = {"since": read[0] - target.GRACE, "look": target.LOOK, "name": AGENT, "ref": "refs/heads/feature"}
     pushes["bytes"] = target.PUSH_BYTES
+    page = {"after": jobs.FIRST[0], "last": jobs.FIRST[1], "open": now - store.OPEN_FOR, "limit": jobs.LIMIT}
     return {
         "POSITION": (ci.POSITION, None),
         "REPOSITORY": (target.REPOSITORY, (estate.org, AGENT)),
@@ -276,9 +277,11 @@ def statements(estate: Estate, owner: psycopg.Connection[Any], now: datetime) ->
         "NEWEST_OF_BRANCH": (store.NEWEST_OF_BRANCH, {**of, "limit": store.SHOWN + 1}),
         "REPEATED": (store.REPEATED, (estate.org, estate.scene.admin.id, "volume-77")),
         "ONE": (store.ONE, (queued, estate.org)),
-        "QUEUED": (jobs.QUEUED, (jobs.LIMIT,)),
+        "QUEUED": (jobs.QUEUED, {**page, "orgs": [], "repos": []}),
+        "QUEUED past a waiting repository": (jobs.QUEUED, {**page, "orgs": [estate.org], "repos": [AGENT]}),
         "HELD": (jobs.HELD, (queued,)),
         "CLAIM": (jobs.CLAIM, (now, LEAD, queued)),
+        "RELEASE": (jobs.RELEASE, (claimed,)),
         "END": (jobs.END, ("sent", None, 1_000_500, now, claimed, "claimed")),
         "SETTLE": (jobs.SETTLE, {"now": now, "before": now - jobs.STUCK, "limit": jobs.LIMIT}),
     }

@@ -16,7 +16,8 @@ environment's own organizations and fixtures hold. A pass:
    (`assessor_failed`), so the planner plans only what needs none -
    the cancellation of a head the pull request left or of a closed one, and the explaining status
    (`assessment_pending`, or the route's explanation for a pull request off its chain; none for a closed one);
-   the pull request with the results of a measuring run needs no review and gets its light checks alone (`measured`);
+   the pull request with the results of a measuring run needs no review and gets its light checks alone (`measured`),
+   and one no task leads gets them without Review 1 (`unled`);
 4. reads what the hub recorded (`store.read_done`), plans (`plan.plan`) with the pass's write budget `WRITE_BUDGET`, and
    records the planned intents; deferred intents are planned again by a later pass.
 
@@ -68,7 +69,7 @@ from agent_hub.features import (
 from agent_hub.jobs import Job
 from agent_hub.pulls import core_repos
 
-from . import cistatus, dispatch, handoff, live, measured, plan, ready, routes, start, store
+from . import cistatus, dispatch, handoff, live, measured, parity_store, plan, ready, routes, start, store, unled
 from .assessors import Assessor
 from .facts import FactsAssessor
 
@@ -151,6 +152,10 @@ def decide(
         assessment, outcome = None, "stale_assessment"
     if pull.measured and assessment is not None:
         assessment = measured.assessed(assessment)
+    # the light checks of a pull request no task leads go on without its Review 1 (`unled`)
+    waived = pull.unled and assessment is not None and unled.waives(pull.view, assessment)
+    if waived and assessment is not None:
+        assessment = unled.assessed(pull.view, assessment)
     writing = mode == store.LIVE
     done = store.read_done(connection, pull, now, records=records, leads=leads, live=writing)
     planned = plan.plan(pull.view, assessment, chain, done, now=now, budget=budget)
@@ -159,6 +164,8 @@ def decide(
         intents = (*intents, *_start(connection, pull, chain, assessment, planned=intents, done=done, now=now))
     if pull.measured:
         intents = measured.kept(intents)
+    elif waived:
+        intents = unled.kept(intents)
     if writing and waits is not None and waits(pull.org_id):
         intents = tuple(intent for intent in intents if not _waiting(intent))
     added = store.record_new(connection, pull, intents, now, mode)
@@ -185,8 +192,9 @@ def _start(
 ) -> list[plan.Intent]:
     """What a pass adds for the start of the light checks while the records decide (`start`): the start on the kept
     facts, whatever their age, while the head has no fresh assessment (with one the planner plans it, in `planned`), or
-    the question of a head whose clean Review 1 record brought no start in time, logged as an error. Each only once per
-    key, and never the question in the pass that plans the start."""
+    the question `ci_lost` once every attempt of that start was lost; else the question of a head whose clean Review 1
+    record brought no start in time, logged as an error. Each only once per key, and never that last question in the
+    pass that adds one of the others."""
     if any(plan.hub_starts(intent) for intent in planned):
         return []
     try:
@@ -197,9 +205,9 @@ def _start(
                 if deciding is not None and deciding.review1 == "clean" and done.dispatched_at is None:
                     view = pull.view
                     begun = plan.record_dispatch(
-                        view, chain, view.head_sha, deciding, now=now, light_seen=pull.light_seen
+                        view, chain, view.head_sha, deciding, now=now, light_seen=pull.light_seen, done=done
                     )
-                    if begun is not None and begun.key not in done.keys:
+                    if begun is not None:
                         return [begun]
             else:
                 deciding = start.settled(pull, assessment)
@@ -337,7 +345,9 @@ JOBS = (
     *ready.JOBS,
     *dispatch.JOBS,
     *cistatus.JOBS,
+    *parity_store.JOBS_OF_PARITY,
 )
 """The shadow job of step 2, the live job of step 5 (`live`), the hub's own Ready writes (`ready`, WP-29b of
-ADR-1932), its own start of the light checks while the records decide (`dispatch`) and the entry that shows their state
-on the page of a pull request (`cistatus`); the hub discovers jobs only here."""
+ADR-1932), its own start of the light checks while the records decide (`dispatch`), the entry that shows their state on
+the page of a pull request (`cistatus`) and the parity comparison of step 3 (`parity_store`); the hub discovers jobs
+only here."""

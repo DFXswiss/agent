@@ -1,0 +1,8 @@
+{
+  "source": "web/src/ui/task-tabs/chat/Timeline.tsx",
+  "why": "The timeline draws the output of one provider in its own way.",
+  "found": {
+    "provider": 4,
+    "value": 1
+  }
+}

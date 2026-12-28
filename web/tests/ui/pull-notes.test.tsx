@@ -4,20 +4,24 @@
 // readable text, no card without a note, a failed read, and a newer note offered without moving the page; and the list
 // page of every note (`ui/records/PullNotesAll.tsx`).
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
+import { putEvents } from '../../src/core/store/slices/events';
 import type { PullRef } from '../../src/core/pulls/address';
 import { deepLinkPath, type DeepLinkFound, type DeepLinkHit } from '../../src/core/pulls/deeplink';
 import { pullPath } from '../../src/core/records/api';
 import type { NoteClass, PullNote } from '../../src/core/records/model';
 import { readNotes } from '../../src/core/records/notes';
 import { OPERATION_PARAMS, PULL_NOTE, readNoteTexts } from '../../src/core/records/sealed';
+import { putTasks } from '../../src/core/store/slices/tasks';
 import { LEAD } from '../../src/ui/records/NoteFacts';
 import { NOTES_FRESH_MS, PullNotes } from '../../src/ui/records/PullNotes';
 import { NOTES_PAGE, PullNotesAllScreen } from '../../src/ui/records/PullNotesAll';
 import { AT, eventsRoute, HEAD, NO_EVENTS, NUMBER, putVerified, REPO, SESSION, TASK } from '../core/records/fixtures';
-import { taskWorld, type TaskWorld } from '../core/tasks/world';
+import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
+import { held } from './task-page/kit';
 
 const PULL: PullRef = { repo: REPO, number: NUMBER };
 const PAGE = deepLinkPath(PULL);
@@ -184,6 +188,107 @@ describe('the card', () => {
     expect(await screen.findByTestId('notes.note')).toBeVisible();
   });
 
+  it('names the task of a note by the number the browser knows', async () => {
+    const t = await taskWorld();
+    putTasks(t.store, [taskRow(t, { task_id: TASK, number: 17 }) as never]);
+    t.client.on(ROUTE(t), () => ({ notes: [note(t, 2), note(t, 1, { task_id: id(77) })], next: null, total: 2 }));
+    show(t);
+    await screen.findAllByTestId('notes.note');
+    expect(screen.getAllByTestId('notes.task').map((link) => link.textContent)).toEqual(['Task #17', 'Open the task']);
+  });
+
+  it('names the organization of each card while several hold notes', async () => {
+    const t = await taskWorld();
+    const other = '0190f000-0000-7000-8000-0000000000f2';
+    putVerified(t, 'org.profile', {}, { name: 'Example Labs' }, t.org);
+    for (const scope of [t.org, t.wg, other]) t.client.on(eventsRoute(scope), () => NO_EVENTS);
+    t.client.on(ROUTE(t), () => ({ notes: [note(t, 1)], next: null, total: 1 }));
+    t.client.on(`GET ${pullPath(other, PULL)}/notes`, () => ({ notes: [note(t, 2)], next: null, total: 1 }));
+    const hits = [t.org, other].map((org) => ({ org, link: { taskId: TASK, wg: t.wg }, writer: true }));
+    const found = { hits, tasks: [] } as unknown as DeepLinkFound;
+    mount(t, [{ path: '/', element: <PullNotes pull={PULL} found={found} /> }], '/');
+    await waitFor(() => expect(shown()).toEqual([id(1), id(2)]));
+    expect(screen.getAllByTestId('notes.org').map((name) => name.textContent)).toEqual([
+      'Example Labs',
+      'Unnamed organization',
+    ]);
+  });
+
+  it('shows no answer for the pull request the page has left, neither of the first read nor of a look', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const t = await taskWorld();
+    const NEXT: PullRef = { repo: REPO, number: NUMBER + 1 };
+    const LAST: PullRef = { repo: REPO, number: NUMBER + 2 };
+    const answers = [held<unknown>(), held<unknown>()];
+    let reads = 0;
+    t.client.on(ROUTE(t), () => answers[0]!.promise);
+    t.client.on(`GET ${pullPath(t.org, NEXT)}/notes`, () => {
+      reads += 1;
+      return reads === 1 ? { notes: [note(t, 5)], next: null, total: 1 } : answers[1]!.promise;
+    });
+    t.client.on(`GET ${pullPath(t.org, LAST)}/notes`, () => ({ notes: [note(t, 7)], next: null, total: 1 }));
+    for (const scope of [t.org, t.wg]) t.client.on(eventsRoute(scope), () => NO_EVENTS);
+    const hit = { org: t.org, link: { taskId: TASK, wg: t.wg }, writer: true };
+    const found = { hits: [hit], tasks: [] } as unknown as DeepLinkFound;
+    function Page() {
+      const [pull, setPull] = useState(PULL);
+      return (
+        <>
+          <button type="button" onClick={() => setPull(pull === PULL ? NEXT : LAST)}>
+            Next
+          </button>
+          <PullNotes pull={pull} found={found} />
+        </>
+      );
+    }
+    mount(t, [{ path: '/', element: <Page /> }], '/');
+    const next = screen.getByRole('button', { name: 'Next' });
+    fireEvent.click(next);
+    await waitFor(() => expect(shown()).toEqual([id(5)]));
+    await act(async () => answers[0]!.resolve({ notes: [note(t, 1)], next: null, total: 1 }));
+    expect(shown()).toEqual([id(5)]);
+    await act(() => vi.advanceTimersByTimeAsync(NOTES_FRESH_MS));
+    expect(reads).toBe(2);
+    fireEvent.click(next);
+    await waitFor(() => expect(shown()).toEqual([id(7)]));
+    await act(async () => answers[1]!.resolve({ notes: [note(t, 6)], next: null, total: 1 }));
+    expect(shown()).toEqual([id(7)]);
+    expect(screen.queryByTestId('notes.fresh')).toBeNull();
+  });
+
+  it('keeps the page while a look fails or finds the same notes, and looks not at all while it is hidden', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // the document's own value, shadowed for this test and given back by removing the shadow
+    let visibility: DocumentVisibilityState = 'visible';
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+    try {
+      const t = await taskWorld();
+      let broken = false;
+      t.client.on(ROUTE(t), () => {
+        if (broken) throw new HubError('unavailable', 503);
+        return { notes: [note(t, 1)], next: null, total: 1 };
+      });
+      show(t);
+      await screen.findByTestId('notes.note');
+      const look = async (reads: number) => {
+        await act(() => vi.advanceTimersByTimeAsync(NOTES_FRESH_MS));
+        expect(t.client.of(ROUTE(t))).toHaveLength(reads);
+        expect(shown()).toEqual([id(1)]);
+        expect(screen.queryByTestId('notes.fresh')).toBeNull();
+        expect(screen.queryByTestId('notes.failed')).toBeNull();
+      };
+      await look(2);
+      broken = true;
+      await look(3);
+      visibility = 'hidden';
+      await look(3);
+      visibility = 'visible';
+      await look(4);
+    } finally {
+      delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState;
+    }
+  });
+
   it('offers a newer note without moving the page', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const t = await taskWorld();
@@ -207,6 +312,10 @@ describe('the card', () => {
     t.client.on(ROUTE(t), () => ({ notes, next: null, total: notes.length }));
     show(t);
     await waitFor(() => expect(t.client.of(ROUTE(t))).toHaveLength(1));
+    // a look that finds none changes nothing
+    await act(() => vi.advanceTimersByTimeAsync(NOTES_FRESH_MS));
+    expect(t.client.of(ROUTE(t))).toHaveLength(2);
+    expect(screen.queryByTestId('notes.section')).toBeNull();
     notes = [note(t, 1)];
     await act(() => vi.advanceTimersByTimeAsync(NOTES_FRESH_MS));
     expect(await screen.findByTestId('notes.note')).toBeVisible();
@@ -287,6 +396,27 @@ describe('the list page', () => {
     expect(screen.queryByTestId('notes.all.read')).toBeNull();
   });
 
+  it('reads a page once when the reader is at the end of the list as well', async () => {
+    // an end in view from the start: the list asks for the page that the order asks for
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(private readonly report: (entries: { isIntersecting: boolean }[]) => void) {}
+        observe() {
+          this.report([{ isIntersecting: true }]);
+        }
+        disconnect() {}
+      },
+    );
+    const t = await taskWorld();
+    single(t);
+    open(t, `${PAGE}/notes/${t.org}?sort=oldest`);
+    await waitFor(() => expect(shown()).toEqual([id(1), id(2), id(3), id(4)]));
+    const targets = t.client.of(ROUTE(t)).map((call) => call.target);
+    expect(targets).toHaveLength(4);
+    expect(new Set(targets).size).toBe(4);
+  });
+
   it('asks for each text once while further pages arrive', async () => {
     const t = await taskWorld();
     single(t);
@@ -306,13 +436,18 @@ describe('the list page', () => {
 
   it('goes on below a filter without a match and says how many notes are read', async () => {
     const t = await taskWorld();
-    single(t);
+    // two matches on the second page: the focus goes on to the first one, and only at the last one it asks for more
+    t.client.on(ROUTE(t), (_body, target) =>
+      target.includes('before=')
+        ? { notes: [3, 2].map((n) => note(t, n, { class: 'measurement' })), next: id(2), total: 4 }
+        : { notes: [note(t, 4, { class: 'hint' })], next: id(4), total: 4 },
+    );
     open(t, `${PAGE}/notes/${t.org}?class=measurement`);
     expect(await screen.findByTestId('notes.all.read')).toHaveTextContent(/^Notes read so far: 1$/);
     expect(screen.queryAllByTestId('notes.note')).toHaveLength(0);
     reachEnd();
-    await waitFor(() => expect(shown()).toEqual([id(3)]));
-    expect(screen.getByTestId('notes.all.read')).toHaveAttribute('data-count', '2');
+    await waitFor(() => expect(shown()).toEqual([id(3), id(2)]));
+    expect(screen.getByTestId('notes.all.read')).toHaveAttribute('data-count', '3');
   });
 
   it('keeps the notes read so far when a further page fails, and reads it again', async () => {
@@ -382,7 +517,10 @@ describe('the answers and the texts', () => {
     putText(t, 1, 'Right');
     putText(t, 2, 'Another repository', { repo: 'example-org/other' });
     putText(t, 3, 'Another task');
-    const rows = [note(t, 1), note(t, 2), note(t, 3, { task_id: id(77) }), note(t, 4)];
+    // an event the reader could not verify gives no text
+    const entry = putText(t, 5, 'Not verified');
+    putEvents(t.store, t.wg, [{ ...entry, status: 'unverifiable' }]);
+    const rows = [note(t, 5), note(t, 1), note(t, 2), note(t, 3, { task_id: id(77) }), note(t, 4)];
     const found = await readNoteTexts(t.context, t.org, REPO, rows);
     expect([...found]).toEqual([[id(1), 'Right']]);
   });

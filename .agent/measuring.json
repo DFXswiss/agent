@@ -6,7 +6,7 @@
       "run": ". /opt/measuring/env && runuser -u measuring -- python3 scripts/due_tests.py run \"$ENTRY\"",
       "line": "\\{\"schema\": \"heavy-run/",
       "fail": "\"result\": \"fail\"",
-      "enter": ". /opt/measuring/env && python3 scripts/due_tests.py enter"
+      "enter": ". /opt/measuring/env && before=$(mktemp) && python3 scripts/last_test_results.py --show > \"$before\" && { python3 scripts/due_tests.py enter; code=$?; python3 scripts/last_test_results.py --fold \"$before\" && exit $code; }"
     },
     "response-times": {
       "file": "docs/platform/measurements/response-times.csv",
@@ -14,7 +14,7 @@
       "line": "\\S+ hub\\.request ",
       "milliseconds": " ms=([0-9.]+) ",
       "over": 100,
-      "enter": ". /opt/measuring/env && python3 scripts/response_times.py --keep-production"
+      "enter": ". /opt/measuring/env && before=$(mktemp) && python3 scripts/response_times.py --show > \"$before\" && { python3 scripts/response_times.py --keep-production; code=$?; python3 scripts/response_times.py --fold \"$before\" && exit $code; }"
     }
   }
 }

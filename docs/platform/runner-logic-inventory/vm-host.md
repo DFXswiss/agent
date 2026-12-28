@@ -95,9 +95,9 @@
 - where: `src/agent_runner/vm/capacity.py` `host_cpu_ratio` (313), `cpu_percents` (329); `src/agent_runner/vm/lifecycle.py` `VmManager.report` (379)
 - names: `agent_runner.vm.capacity:host_cpu_ratio`, `agent_runner.vm.capacity:CPU_RESERVE_DIVISOR`, `agent_runner.vm.capacity:CPU_RESERVE_FLOOR`, `agent_runner.vm.capacity:CPU_RESERVE_CEILING`, `agent_runner.vm.capacity:CPU_RATIO_FLOOR`, `agent_runner.vm.capacity:cpu_percents`, `agent_runner.vm.lifecycle:VmManager.report`
 - kind: threshold, fallback, measure-decide
-- decides: the load per core up to which VMs start when `CPU_LOAD_MAX_PERCENT` is unset; and it clamps `cpu_load_pct` and zeroes `room`/`vm_slots_free` so that the hub arrives at the device's own verdict.
+- decides: the load per core up to which VMs start when `CPU_LOAD_MAX_PERCENT` is unset; and it clamps `cpu_load_pct` and zeroes `room` so that the hub arrives at the device's own verdict.
 - inputs: core count, load average, idle-core sample of `admission` (outside this group), setting `CPU_LOAD_MAX_PERCENT`.
-- hub knows today: the outcome (`cpu_load_pct`, `cpu_load_max_pct`, zero slots); it compares them in `agent_hub/scheduler/core.py`.
+- hub knows today: the outcome (`cpu_load_pct`, `cpu_load_max_pct`); it compares them in `agent_hub/scheduler/core.py`.
   It does not know the raw load when the device clamped it.
 - two devices differ: different bounds or releases (load-average rule vs idle-core rule) make equal hosts look differently full to the scheduler.
 - verdict: moves
@@ -105,20 +105,20 @@
 - adr538: none
 - risk: high
 
-### VM-04  No free slot reported while a golden is awaited
+### VM-04  No free RAM reported while a golden is awaited
 - where: `src/agent_runner/vm/lifecycle.py` `VmManager.report` (397-399), `VmManager._golden_awaited` (425)
 - names: `agent_runner.vm.lifecycle:VmManager.report`, `agent_runner.vm.lifecycle:VmManager._golden_awaited`
 - kind: admit, measure-decide
-- decides: that a device without ready golden reports `vm_slots_free: 0` (so nothing is placed), except an own device without demand, which reports its room to attract the placement.
+- decides: that a device without ready golden reports no free RAM (`memory_free_mib: 0`, so nothing is placed), except an own device without demand, which reports its room to attract the placement.
 - inputs: `runner.golden`, VM count, marker `golden-wanted`.
-- hub knows today: the outcome only (zero slots); not the reason.
+- hub knows today: the outcome only (no free RAM); not the reason.
 - two devices differ: the hub cannot distinguish "full" from "no golden yet" and shows a wrong capacity reason.
 - verdict: moves
 - why: the device reports the golden state as a fact; the hub decides not to place there.
 - adr538: none
 - risk: medium
 
-### VM-05  Admission of a slot for a workgroup VM
+### VM-05  Admission of the room for a workgroup VM
 - where: `src/agent_runner/vm/lifecycle.py` `VmManager._take_slot` (1411), `_free_slot` (1373), `_refuse` (1403), `_slot` (1323)
 - names: `agent_runner.vm.lifecycle:VmManager._take_slot`, `agent_runner.vm.lifecycle:VmManager._free_slot`, `agent_runner.vm.lifecycle:VmManager._slot`, `agent_runner.vm.lifecycle:VmManager._refuse`, `agent_runner.vm.lifecycle:YIELDING`, `agent_runner.vm.lifecycle:SHORT`
 - kind: admit, measure-decide, schedule
@@ -176,9 +176,9 @@
 - names: `agent_runner.vm.lifecycle:VmManager.ensure_vm`, `agent_runner.vm.lifecycle:VmManager._choose`, `agent_runner.vm.lifecycle:VmManager._choose_once`, `agent_runner.vm.lifecycle:VmManager._preferred`, `agent_runner.vm.lifecycle:VmManager._from_stopped_or_new`, `agent_runner.vm.lifecycle:VmManager._from_stopped`, `agent_runner.vm.lifecycle:VmManager._open`,
   `agent_runner.vm.lifecycle:VmManager._room_on`, `agent_runner.vm.records:of_workgroup`
 - kind: choose, rank, fallback
-- decides: the order preferred VM, running VM with room (smallest ID first), stopped VM (restart or replace), new VM, and which candidates are passed over (`full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`).
+- decides: the order preferred VM, running VM with room (the hub's order, else smallest ID first), stopped VM (restart or replace), new VM, and which candidates are passed over (`full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`, `program`: it holds a session of another agent program, ADR-3028).
 - inputs: the hub's `vm_id_pref`/parent/own VM, local VM rows, VM-12 room, VM-14 size, golden version, cordons, broken marks, `avoid`.
-- hub knows today: it sends the preference (`agent_hub/sessions/device_state.py`, `vm_id_pref`, `vm_dedicated`) and learns the outcome with the session's VM; it does not know why a VM was passed over (log line `vm.placement` only).
+- hub knows today: it names the running VM a new session joins (`agent_hub/scheduler/sessionvms.py`), sends it as the preference (`agent_hub/sessions/device_state.py`, `vm_id_pref`, `vm_dedicated`) and learns the outcome with the session's VM; it does not know why a VM was passed over (log line `vm.placement` only).
 - two devices differ: same workgroup state, different VM chosen; sessions of one task spread or pile up differently, with different cost and speed.
 - verdict: moves
 - why: the hub names the VM (or "new VM of size S from golden G") in the order; the device reports per-VM facts and carries it out.
@@ -785,7 +785,7 @@
 - where: `src/agent_runner/vnc/requests.py` `vnc_open` (212), `session_offer` (108); `src/agent_runner/mac/screen.py` `mac_offer` (90); `src/agent_runner/vnc/screens.py` `Screens.find` (49)
 - names: `agent_runner.vnc.requests:vnc_open`, `agent_runner.vnc.requests:session_offer`, `agent_runner.mac.screen:mac_offer`, `agent_runner.vnc.screens:Screens.find`
 - kind: policy-check
-- decides: that only the owner's own identity (never an agent) and only the owner of the session's task gets a screen.
+- decides: that only the owner of the session's task, or an active agent of that owner (ADR-106 section 3b), gets a screen.
 - inputs: the request's verified requester and user, the local session row's owner.
 - hub knows today: it decides the same thing for the agent's end of the tunnel (`agent_hub/vnc/routes.py`).
 - two devices differ: nothing harmful; the device can only refuse more.
@@ -901,7 +901,7 @@ A hub decision needs either a measurement the hub requests at placement time or 
 
 - the capacity warning: `Capacity.capacity_low` on the device and `LOW_DIVISOR` in `agent_hub/scheduler/core.py`;
 - the refusal and its retry: VM-07 and VM-08 on the device, `AGENT_HUB_REFUSAL_HOLD_SECONDS` in `agent_hub/scheduler/settings.py`;
-- the refusal of an agent for a screen: VM-54 and `agent_hub/vnc/routes.py`;
+- who gets a screen, the owner or an active agent of the owner: VM-54 and `agent_hub/vnc/routes.py`;
 - the credit state: the hub computes it, the device applies the consequence (VM-44).
 
 **Device settings that change behaviour across devices** (each listed once above): `MEMORY_RESERVE_MIB` (VM-01), `CPU_LOAD_MAX_PERCENT` (VM-03), `VM_CPUS`, `VM_MEMORY_MIB`, `VM_DISK_GIB` (VM-14; since ADR-1085 only `VM_POOL_CPUS`),

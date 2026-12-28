@@ -9,12 +9,15 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from datetime import timedelta
+from typing import Any
+from uuid import UUID
 
 import pytest
 
 from agent_hub.capacity import balance, marks, room
+from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
-from agent_hub.scheduler import delivery
+from agent_hub.scheduler import delivery, occupancy
 from agent_hub.scheduler.core import Capacity
 from tests.platform.hub.capacity.test_model_move import _plan
 from tests.platform.hub.capacity.test_moves import ROOM, Moves, moves
@@ -110,6 +113,35 @@ def test_a_session_whose_device_answered_busy_is_left_alone_and_the_next_one_is_
     calm(moves, later=16)
     assert moves.run() == 0
     calm(moves, later=marks.MOVE_COOLDOWN.total_seconds())
+    assert moves.run() == 1
+    assert marked(moves, found) == [first]
+
+
+def test_the_cooldown_after_busy_counts_from_the_answer_also_under_the_locks(moves: Moves) -> None:
+    """Review 1 of #3095: a device that answered long after the request was asked again too early, since the cooldown
+    counted from the request; and an answer that came while the job judged its list was not seen under the locks."""
+    found = tasks(moves, 4)
+    calm(moves)
+    assert moves.run() == 1
+    [first] = marked(moves, found)
+    [task] = [task for task, session in found if session == first]
+    for other, session in found:  # only the first is left to ask
+        if session != first:
+            moves.desk.execute(
+                "UPDATE hub.task SET moved_at = %s WHERE id = %s", moves.now() + 2 * marks.MOVE_COOLDOWN, other
+            )
+    moves.desk.hub.clock.advance(40)
+    moves.answer(first, "busy")
+
+    def movable() -> bool:
+        with transaction(moves.desk.hub.pool) as connection:
+            return balance._movable(connection, UUID(task), UUID(first), moves.now())
+
+    calm(moves, later=marks.MOVE_COOLDOWN.total_seconds() - 20)  # 20 s after the end of the time from the request
+    assert moves.run() == 0
+    assert not movable()
+    calm(moves, later=21)
+    assert movable()
     assert moves.run() == 1
     assert marked(moves, found) == [first]
 
@@ -311,6 +343,39 @@ def test_an_improving_target_without_room_beside_its_bookings_takes_nothing(move
     )
     assert moves.run() == 0
     assert marked(moves, found[1:]) == []
+
+
+@pytest.mark.parametrize(("cores", "asked"), [(8, 0), (16, 1)])
+def test_an_image_build_placed_after_the_plan_takes_the_targets_free_cores(
+    moves: Moves, monkeypatch: pytest.MonkeyPatch, cores: int, asked: int
+) -> None:
+    """Review 1 of #3196: `B` is half free and gets a build of four cores between the plan and the placement lock. With
+    eight cores nothing is left for the session, although its RAM would hold it (the build's row names no RAM), so
+    nothing is asked; with sixteen the session still fits beside the build."""
+    monkeypatch.setitem(occupancy._bound, "central_images", True)
+    found = tasks(moves, 4)
+    calm(moves)
+    for device in (moves.short, moves.room):
+        moves.desk.online(device, {**ROOM, "cpus": cores}, load=(50, 10))
+    planned = room.for_moves
+    built: list[str] = []
+
+    def build_after_the_plan(connection: Any, plan: room.Plan) -> room.Plan:
+        chosen = planned(connection, plan)
+        if not built:
+            built.append(uuid7())
+            moves.desk.execute(
+                "INSERT INTO hub.vm_image_build (id, kind, source_commit, task_id, cpus, timeout_seconds, max_bytes,"
+                " state, device_id, executor_id, placements, created_at, placed_at, ordinal)"
+                " VALUES (%s, 'work', %s, %s, 4, 3600, 17179869184, 'placed', %s, %s, 1, %s, %s, 1)",
+                built[0], "a" * 40, found[0][0], moves.room.id, moves.short.id, moves.now(), moves.now(),
+            )  # fmt: skip
+        return chosen
+
+    monkeypatch.setattr(room, "for_moves", build_after_the_plan)
+    assert moves.run() == asked
+    assert len(built) == 1
+    assert len(marked(moves, found)) == asked
 
 
 @pytest.fixture

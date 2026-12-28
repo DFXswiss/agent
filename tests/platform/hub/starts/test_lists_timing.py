@@ -171,7 +171,7 @@ def _time_sessions(clock: Clock, get: Get, busy: Busy) -> None:
     last = clock(f"{SESSIONS} last page", get(limit="10", before=busy.oldest))
     assert (len(last["sessions"]), last["next_before"], last["total"]) == (10, None, of_task.TOTAL_MAX)
     oldest = last["sessions"][-1]
-    assert (oldest["session"]["session_id"], oldest["children"]) == (busy.main, OWN)
+    assert (oldest["session"]["session_id"], oldest["children"]) == (busy.main, of_task.CHILDREN_MAX)
     started = clock(f"{SESSIONS} of a parent", get(limit="10", parent=busy.main))
     assert (len(started["sessions"]), started["total"]) == (10, of_task.TOTAL_MAX)
     assert {item["children"] for item in started["sessions"]} == {CHILDREN}

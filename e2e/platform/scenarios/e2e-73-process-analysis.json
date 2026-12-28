@@ -36,7 +36,7 @@
       "expect": {
         "user_text_contains": "Optimize processes: analyse the organization from ",
         "has_tool_result": false,
-        "system_contains": "This session is the process analysis of its task.",
+        "system_contains": "## You are the process analysis of this task",
         "tools_include": [
           "mcp__platform__get_usage",
           "mcp__platform__list_audit",

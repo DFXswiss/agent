@@ -3,7 +3,7 @@
 // fingerprints before anything is stored, stores the target and sees the reader line to install; every target with its
 // fingerprints, reader line and people to ask; the people to ask in the shared searchable picker; a retirement behind
 // the confirmation; every failure in words; a reader of the workgroup gets no control.
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { b64uEncode } from '../../src/core/encoding/b64u';
@@ -120,6 +120,70 @@ describe('the deploy targets section', () => {
     expect(screen.getAllByTestId('release.targets.retire.actions.more')).toHaveLength(1);
   });
 
+  it('keeps a retirement when an older read of the list answers after it', async () => {
+    const { t, hub, one } = await setup();
+    show(t);
+    await waitFor(() => expect(screen.getByTestId('release.targets.empty')).toBeVisible());
+    const route = `GET /v1/workgroups/${t.wg}/deploy-targets`;
+    const list = t.client.routes.get(route)!;
+    let answer: (value: unknown) => void = () => undefined;
+    const late = new Promise((resolve) => {
+      answer = resolve;
+    });
+    // the read after the creation hangs
+    t.client.on(route, () => late);
+    fill(one);
+    fireEvent.click(screen.getByTestId('release.targets.check'));
+    await waitFor(() => expect(screen.getByTestId('release.targets.store')).toBeVisible());
+    fireEvent.click(screen.getByTestId('release.targets.store'));
+    await waitFor(() => expect(screen.getByTestId('release.targets.item')).toBeVisible());
+    await waitFor(() => expect(t.client.of(route)).toHaveLength(2));
+    const before = structuredClone(hub.rows);
+    t.client.on(route, list);
+    fireEvent.click(screen.getByTestId('release.targets.retire.actions.more'));
+    fireEvent.click(screen.getByTestId('release.targets.retire'));
+    fireEvent.click(screen.getByTestId('release.targets.retire.confirm.confirm'));
+    await waitFor(() => expect(screen.getByTestId('release.targets.state')).toHaveTextContent('Retired'));
+    await waitFor(() => expect(t.client.of(route)).toHaveLength(3));
+    await act(async () => {
+      answer({ targets: before, more: false, total: 1 });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(screen.getByTestId('release.targets.state')).toHaveTextContent('Retired');
+  });
+
+  it('shows the newest ten targets and ten people to ask, each with one link to all of them', async () => {
+    const { t, hub, one } = await setup();
+    show(t);
+    await waitFor(() => expect(screen.getByTestId('release.targets.empty')).toBeVisible());
+    fill(one);
+    fireEvent.click(screen.getByTestId('release.targets.check'));
+    await waitFor(() => expect(screen.getByTestId('release.targets.store')).toBeVisible());
+    fireEvent.click(screen.getByTestId('release.targets.store'));
+    await waitFor(() => expect(screen.getByTestId('release.targets.item')).toBeVisible());
+    expect(screen.queryByTestId('release.targets.first.show-all')).toBeNull();
+    cleanup();
+    const [row] = hub.rows;
+    const people = Array.from({ length: 12 }, (_, n) => uuid7(Date.UTC(2026, 11, 1) + n));
+    const retired_at = '2026-12-19T10:00:00.000Z';
+    for (let index = 0; index < 11; index += 1) {
+      hub.rows.push({ ...row!, id: uuid7(Date.UTC(2026, 10, 1) + index), retired_at });
+    }
+    row!.ask = people;
+    show(t);
+    const all = await screen.findByTestId('release.targets.first.show-all');
+    expect(all).toHaveAttribute('data-total', '12');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/settings/deploy-targets`);
+    expect(screen.getAllByTestId('release.targets.item')).toHaveLength(10);
+    const asked = t.client.of(`GET /v1/workgroups/${t.wg}/deploy-targets`).map((call) => call.target.split('?')[1]);
+    expect(new Set(asked)).toEqual(new Set(['limit=10&total=true']));
+    const first = within(screen.getAllByTestId('release.targets.item')[0]!);
+    expect(first.getAllByTestId('release.targets.person')).toHaveLength(10);
+    const link = first.getByTestId('release.targets.ask.first.show-all');
+    expect(link).toHaveAttribute('data-total', '12');
+    expect(link).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/settings/deploy-targets/${row!.id}/people`);
+  });
+
   it('says a failed store, and stores while the list could not be read', async () => {
     const { t, hub, one } = await setup();
     t.client.on(`GET /v1/workgroups/${t.wg}/deploy-targets`, () => {
@@ -157,7 +221,7 @@ describe('the deploy targets section', () => {
     expect(new Set(bodies).size).toBe(1);
     expect(hub.rows).toHaveLength(1);
     // the list still says its failure; read again
-    t.client.on(`GET /v1/workgroups/${t.wg}/deploy-targets`, () => ({ targets: hub.rows, more: false }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/deploy-targets`, () => ({ targets: hub.rows, more: false, total: 1 }));
     fireEvent.click(screen.getByTestId('release.targets.retry'));
     await waitFor(() => expect(section()).toHaveAttribute('data-status', 'ready'));
     expect(screen.getAllByTestId('release.targets.item')).toHaveLength(1);
@@ -202,7 +266,7 @@ describe('the deploy targets section', () => {
     show(t, true, [t.me.id, ...others]);
     await waitFor(() => expect(screen.getByTestId('release.targets.empty')).toBeVisible());
     // more members than the picker shows: a search field and the note how many there are
-    expect(screen.getAllByTestId('release.targets.field.ask')).toHaveLength(20);
+    expect(screen.getAllByTestId('release.targets.field.ask')).toHaveLength(10);
     expect(screen.getByTestId('release.targets.field.ask.picker.more')).toBeVisible();
     const search = screen.getByTestId('release.targets.field.ask.picker.search');
     fireEvent.change(search, { target: { value: others[20]! } });
@@ -214,8 +278,17 @@ describe('the deploy targets section', () => {
     expect(fireEvent.keyDown(search, { key: 'a' })).toBe(true);
     expect(fireEvent.keyDown(last!, { key: 'Enter' })).toBe(true);
     expect(screen.queryByTestId('release.targets.prepared')).toBeNull();
+    expect(screen.queryByTestId('release.targets.field.ask.picker.chosen')).toBeNull();
     fireEvent.click(last!);
     expect(last).toBeChecked();
+    // the chosen person stays named while the search hides the row, and stays chosen
+    fireEvent.change(search, { target: { value: 'no such person' } });
+    expect(screen.queryAllByTestId('release.targets.field.ask')).toHaveLength(0);
+    expect(screen.getByTestId('release.targets.field.ask.picker.chosen')).toHaveTextContent(
+      `Chosen (1): Name not known yet · ID: ${others[20]!}`,
+    );
+    fireEvent.change(search, { target: { value: others[20]! } });
+    expect(screen.getByTestId('release.targets.field.ask')).toBeChecked();
   });
 
   it('lists a target whose record does not open and offers a reader no control', async () => {
@@ -234,8 +307,15 @@ describe('the deploy targets section', () => {
     await waitFor(() =>
       expect(screen.getByTestId('release.targets.unopened')).toHaveAttribute('data-code', 'header_invalid'),
     );
+    expect(screen.getByTestId('release.targets.name')).toHaveTextContent('Deploy target without a readable name');
+    expect(document.body.textContent).not.toContain(hub.rows[0]!.id);
     expect(screen.getByTestId('release.targets.ask')).toHaveTextContent('Nobody');
     expect(screen.getByTestId('release.targets.no_write')).toBeVisible();
+    // one past the bound of the hub's count: more than that bound, never the number past it
+    cleanup();
+    t.client.on(`GET /v1/workgroups/${t.wg}/deploy-targets`, () => ({ targets: hub.rows, more: true, total: 201 }));
+    show(t, false);
+    expect(await screen.findByText('Show all, more than 200')).toHaveAttribute('data-over', '200');
     expect(screen.queryByTestId('release.targets.form')).toBeNull();
     expect(screen.queryByTestId('release.targets.retire.actions.more')).toBeNull();
   });

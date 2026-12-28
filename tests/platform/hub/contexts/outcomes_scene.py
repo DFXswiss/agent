@@ -169,7 +169,7 @@ class Scene(Rows):
             state_of = self._driven(task)[1]
             state_of[coordinator.OTHERS] = dict(self._driven(task) for _ in range(pick.randint(0, 3)))
             self.add("task_mode", task_id=task, mode=coordinator.MODE, version=1, state="on", chosen_by=self.user,
-                     way="web", changed_at=NOW, driver_state=Jsonb(state_of))  # fmt: skip
+                     way="web", changed_at=NOW, driver_state=Jsonb(state_of), wg_id=wg)  # fmt: skip
 
     def _sessions(self, org: UUID, wg: UUID, task: UUID) -> list[UUID]:
         pick = self.pick

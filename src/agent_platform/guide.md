@@ -367,7 +367,7 @@ These names and that command are the tool's own: the page's sentence below the c
 every figure stays the page's.
 Never add up, average or multiply the windows of `subscriptions list`, the
 shares of `subscriptions usage` or anything else into a figure of your own: the hub counts what you cannot see (which
-subscriptions count, the token files of the platform, the rule of the windows), so a figure of your own is wrong.
+subscriptions count, the rule of the windows), so a figure of your own is wrong.
 
 ## 3. Set up the rest
 
@@ -577,8 +577,9 @@ agent-platform task create --wg <wg_id> --text - --handling orchestrator  < prom
 agent-platform task capture --wg <wg_id> --title "…" --handling todo    # a captured task is always a to-do
 agent-platform task start --task <task_id> --handling orchestrator      # changed before the first prompt
 agent-platform task handling --task <task_id> --handling orchestrator   # change it while no main session runs
-agent-platform org task-handling [--org <org_id>]   # the role models and the preselected handling, one line each
+agent-platform org task-handling [--org <org_id>]   # the role models, the preselected handling and working modes
 agent-platform org task-handling --set orchestrator_model=<model_id> --set default_handling=session   # admins
+agent-platform org task-handling --set default_modes=coordinator   # or none: the modes a new task starts with
 ```
 
 `task show`, `task list` and `task overview` name each task's `handling`.
@@ -596,11 +597,11 @@ that way prefers when none is chosen and its workgroup's default agent names non
 it and your user's access fallback applies, unlike a model chosen with `--model`; `executor_model`: the model a
 subagent of a task handled by an orchestrator session prefers when its request names no model, at any depth; a
 subagent below one that named its own model follows that one, unless a person chose the task's model, which it then
-runs on; each only where the task's agent combination runs that model; `default_handling`: the preselection).
+runs on; each only where the task's agent combination runs that model; `default_handling`: the preselection; `default_modes`: the working modes a new task starts with).
 An
-orchestrator session always runs the first agent program, Claude Code: `task create --handling orchestrator` with
-another agent program is refused (`/agent_program`), and `task handling --handling orchestrator` for a task pinned to
-another program ends with `hub_error: combination_unavailable` (`reason: profile`); `session` and `todo` work with any
+orchestrator session runs on the first and on the second agent program alike; only the third runs none: `task create
+--handling orchestrator` with it is refused (`/agent_program`), and `task handling --handling orchestrator` for a task
+pinned to it ends with `hub_error: combination_unavailable` (`reason: profile`); `session` and `todo` work with any
 program.
 `--set NAME=VALUE` is repeatable and changes only the named values; a model the
 platform does not offer is `model_unknown` naming the `field` (look it up with `agent-platform models`), and only an
@@ -1043,10 +1044,10 @@ agent-platform task overview --order equivalent                 # most expensive
 agent-platform market-prices --org <org_id>                     # the market prices of the USD equivalent and their sources (admins)
 agent-platform task queue --task <task_id>                      # instructions waiting for the session, withdrawals
 agent-platform task prompt --task <task_id> --cancel <event_id>  # withdraw your user's own waiting instruction
-agent-platform session show --session <session_id>             # also which Claude subscriptions served it (subscriptions) and why it runs on its subscription (subscriptions.decision: quote its text and figures, never compute one)
+agent-platform session show --session <session_id>             # also which subscriptions served it, each with its provider (subscriptions) and why it runs on its subscription (subscriptions.decision: quote its text and figures, never compute one)
 agent-platform session interrupt --session <session_id>        # stop the current turn
 agent-platform session stop --session <session_id>
-agent-platform session workvm --session <session_id>          # its work VMs as measured: start, runtime, CPU, memory
+agent-platform session workvm --session <session_id>          # its work VMs as measured: start, runtime, CPU, memory (runtime.partial: at least)
 agent-platform session mac --session <session_id>             # its dedicated Macs: waiting, assigned (box), released
 agent-platform wg mac-booking --wg <wg_id>                    # the workgroup's booked Mac (24 h minimum); --book, --assign, --end
 agent-platform wg mac-booking --wg <wg_id> --book <session_id> --hours 48  # a member books it for an agent, 24 to 168 hours
@@ -1120,7 +1121,8 @@ and says what it ended.
 **Working modes** (the field "Arbeitsweisen" of the task form and the chips of the task page, ADR-098): a mode adds a
 way of working to a task (for example `a38`).
 None is ever on by itself; choose one only when your user asks for it.
-The one exception is `coordinator`: while the hub has the switch `coordinator_default` on (`src/agent_hub/features.json`), `task create` names it with the task unless you give `--no-coordinator`, as the task form shows it ticked (ADR-1417, addendum "The chosen default").
+The one exception is `coordinator`: while the organization's setting names it (`default_modes` of `org task-handling`, none until an admin sets it), `task create` names it with the task unless you give `--no-coordinator`, as the task form shows it ticked (ADR-1417, addendum "The default is a setting").
+When the setting cannot be read, the task is created without it, and the answer carries the `warning` `default_modes_unread`.
 As a main orchestrator made from a session you may not choose a mode: there the hub refuses it, and `task create` then creates the task without the default's `coordinator`, so the default never makes it fail.
 
 ```sh
@@ -1142,6 +1144,8 @@ Inside a platform session the hub refuses the switch (`mode_needs_instruction`):
 `task.mode` with a quote of the person's instruction switches a mode on.
 Your user's hosted orchestrator is the exception (ADR-1528): it acts for its user and switches a mode on with `task
 mode on` when its user asks for it, recorded as chosen by the user (`tool`).
+An agent inside a platform session never switches `coordinator` off while the task has an open pull request
+(`mode_stays_on`): it works on with the mode; your user, you and the hosted orchestrator still switch it off.
 Modes have no settings yet.
 In a chat program
 the tool `set_task_mode` (`task_id`, `mode`, `on`) does the same as `task mode on|off`.
@@ -1158,6 +1162,7 @@ agent-platform monitor list                     # every monitor you read: a firs
                                                 # (total <n>: running, degraded, stale, paused, off), then one line
                                                 # each (state, interval, open hits);
                                                 # at most 100, a cut list says so (truncated true, a last line)
+agent-platform monitor list --state stale --limit 100 [--before <next_before>]  # one state, page by page
 agent-platform monitor show --task <task_id>    # one monitor and one line per open hit; a read, it wakes nothing
 agent-platform task pause --task <task_id>      # no run and no wake until resumed; open hits stay open
 agent-platform task resume --task <task_id>     # the next run is ordered at once
@@ -1171,6 +1176,7 @@ The line of a monitor reads
 `<task_id>  <state> (<reason>)  every <n>s  check v<n>  last ok <time>  open hits <n>  wakes <n>/<cap> per hour`; the
 states are `running`, `degraded` (a run failed), `stale` (no successful run for three intervals), `paused` (reason
 `person`, `wake_cap` or `cost_cap`) and `off`.
+With `--state` the total counts that state alone, `by_state` still all of them.
 A hit is shown by its digest only: the platform never sees what the check
 found.
 Ask the monitor itself what a hit means, and to acknowledge or mute it, with `task prompt` - only its session
@@ -1254,6 +1260,7 @@ Sessions run lint, formatting and tests of public and private repositories as te
 fresh VM), never in the work VM; the required checks of a public repository's pull request run on GitHub Actions
 (ADR-552).
 A test run, a check of `.agent/ci.json` and a central build rule may ask for at most 5280 seconds (`timeout_seconds`): their VM lives 90 minutes from its start, the last 2 minutes kept for the output and the deletion, so a larger value is refused with a message that names the limit, never cut (ADR-1849).
+The one exception is `.agent/ci.json`: a value from 5281 to 21600, the maximum before that limit, is read as 5280.
 While the switch `test_run_files` is on, a run can hand over named result files (`files`) and a later run of the same task gets them (`files_from`), for example to combine the coverage of a split suite; the files stay sealed on the session's device and the operation's result shows their counts (ADR-2488).
 A test run can name models and a token limit (`model`): its VM then gets model access of its own for the lifetime of the run, and without that access the run ends `error` before its command starts (ADR-2970).
 What a pull request tests and measures says [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md).
@@ -1393,6 +1400,7 @@ The CI controller takes the start on its next poll, at most once.
 `pr ci-starts` shows one page of the starts, newest first, with their state - `not_the_head`, `not_open` or `expired` when the head was pushed over, the pull request closed or no controller took it within an hour - and, for a start the controller refused, the reason (`unknown_check`).
 `--before` with the page's `next` shows older ones.
 Start heavy checks only on your user's explicit order: an agent acting as a session is refused (`mode_needs_instruction`).
+Start them only once every light check of the head is green (ADR-3478); the hub does not check it.
 
 ```
 agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <check>  # start the named checks of exactly that head (no --check: every heavy check); --wg <wg_id>
@@ -1457,6 +1465,17 @@ agent-platform repo ignore remove --org <org_id> <owner/name>#<n>... # show them
 agent-platform repo ignore list --org <org_id>                       # your ignored pull requests with number and title
 ```
 
+**When the hub merges** (ADR-1153, amendment of 2026-12-26) is a setting of the organization per repository and target branch, never a constant of the code.
+With `review1` the hub merges a finished pull request after a clean Review 1 and Review 2 follows; with `both`, and without a rule, after both reviews.
+`--pulls admins` lets `review1` hold only for the pull requests of the organization's admins.
+A change counts with the hub's next decision; a merge blocker recorded at the head, conflicts, checks, protected paths, `staging` and `main` keep their conditions.
+For `main` a rule only adds one: with `--base main --merge-after release_gate` a release waits until the status `release gate` passed on its head, from the hub's next build of its facts on; `both` takes that rule back.
+
+```sh
+agent-platform repo merge-rule list --org <org_id>                   # the rules and the repositories a rule may name
+agent-platform repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both   # org admins; --base (develop), --pulls all|admins, --repair-ignores on|off
+```
+
 **Measuring runs** (ADR-2852): a run renews every row of a repository's lists of test runs and response times at one commit of develop.
 The hub leads it from start to end; no session and no model takes part.
 An org admin starts and stops it by hand; while one runs for a repository, a second start joins it and says so (`joined`).
@@ -1466,7 +1485,7 @@ First an org admin names the task its VMs belong to and are billed to, and the s
 agent-platform measure setting --org <org_id> --task <task_id> [--free 30]   # org admins; the task needs a main session
 agent-platform measure start --org <org_id> [--repo <owner/name>]     # org admins; without --repo every measured repository
 agent-platform measure list --org <org_id> [--before <run_id>]        # the newest runs with state and counts, and what can be measured
-agent-platform measure stop --org <org_id> <run_id>                   # org admins; the results it has stay
+agent-platform measure stop --org <org_id> <run_id>                   # org admins; the results it has stay; 409 while it writes its pull request
 ```
 
 **Auto-merge** (ADR-695): the platform, never a session, merges a pull request into an allowed base such as `develop`
@@ -1508,14 +1527,16 @@ of it.
 Nothing merges while the
 workgroup's switch is off or names no merge account (`wg auto-merge`, a company account of the organization, set by
 its admins).
-It never merges into `staging` or `main` - people merge the releases - and never a pull request that
+It never merges into `staging` or `main` by itself: an agent merges a release into `staging` with
+`merge request --release`, and only a person merges one into `main`.
+It never merges a pull request that
 changes a protected path (every file below `.github/`, the guard and its configuration, the hub's CI configuration
 `.agent/ci.json`, and the code that decides and carries out the merges with its documents and contracts): those stay
 with a person.
 `pr show` and `pr list` carry each link's `auto_merge` as the hub decided it (`setting`, `conditions`,
 `effective`, `state`: `waiting`, `merging`, `merged`, `stopped`; `reason`: the first condition missing, such as `guard`,
 `review2`, `checks`, `release_base`, `protected_path`; `refusals`) and `auto_merge_line` (`Auto-merge: waiting -
-checks`).
+checks`), which also says who can merge it when only a person can (`not_admin`, `protected_path`, `release_base` ...).
 Use it only when your user asks for it.
 `pr list` and `pr show` also carry what the merge of a link left open (ADR-1153: a merge never waives Review 2 or its fixes): `obligation` (`state` `review`, `fix` or `met`, `opened_at`, `fix`) and `obligation_line` (`Merged, review pending`, `Merged, fix pending`, or null).
 A merged pull request is no open pull request, so plain `pr list` does not list it; `pr list --obligations` (with `--wg`, `--task` or `--org`) lists exactly the merged pull requests whose reviews or fixes are still owed, and `pr show` names the obligation of the one pull request.
@@ -1582,16 +1603,14 @@ each task of `involved`.
 same text the web client's "Fix conflicts" button sends).
 The task's own session then merges the base branch into
 the pull request's branch with a merge commit, resolves the conflicts and pushes the branch; it never merges, closes
-or force-pushes the pull request, decides a resolution it is unsure of itself and records it in the pull request, and
-records an open step of your user (`person.request`, reason `order_conflict`) only when a resolution would change the
-core they decided.
+or force-pushes the pull request, and decides a resolution it is unsure of itself and records it in the pull request.
 Follow
 it with `task follow`.
 The command refuses a pull request whose state in the hub shows no conflict (`pr_no_conflict` with the `reason`:
 `checking`, `clean`, `closed`, `merged`) and one the hub holds no row of (`pr_state_unavailable` with the
 `status_error` as `reason` and the `state_line`) unless `--anyway`; a pull request linked to no task needs `--task`,
 one linked to several tasks as well.
-The instruction is version 2 (`instruction_version: 2`): the session finishes the step it is in, fixes the conflict before any other work, repeats the reviews the repository requires for the merge commit and then goes back to its work.
+The instruction is version 3 (`instruction_version: 3`): the session finishes the step it is in, fixes the conflict before any other work, repeats the reviews only when more than CSV files conflicted or anything else was changed by hand, and then goes back to its work.
 
 **Auto-fix of conflicts** (ADR-1088, while the hub has `auto_fix_conflicts` on): the hub keeps the current state of every pull request of the core repositories and reads GitHub itself.
 When a linked pull request turns conflicting there, the platform sends the same instruction to the responsible task as priority 1, once per pull request, head and base.
@@ -1736,7 +1755,8 @@ agent-platform community serve                     # hand the key to users who w
 agent-platform community messages [--before <next_before> | --after <seq>] [--limit 50] [--mark-read]
 agent-platform community post --text - [--name "Ada"] < message.txt
 agent-platform community delete --id <message_id>  # your user's own message; moderators: any message
-agent-platform community mutes                     # moderators only, like mute and unmute
+agent-platform community mutes [--limit 50] [--before <next_before>]  # moderators only, like mute and unmute; more
+                                                  # than listed: truncated true; a page has the total (total_shown)
 agent-platform community mute --user <author>
 agent-platform community unmute --user <author>
 ```
@@ -1778,6 +1798,7 @@ In a chat program the tool `send_direct_message` does the same as
 ```sh
 agent-platform member list --org <org_id>                        # "inherited": an admin reads every workgroup
 agent-platform member access --org <org_id>                      # admins: passkeys, agent pairings, valid browser sessions per member; times only of your own account ("restricted")
+agent-platform member access --org <org_id> --user <user_id>     # every passkey, agent pairing and session of one member, each list with its number
 agent-platform member role --org <org_id> --user <user_id> --role admin
 agent-platform member remove --org <org_id> --user <user_id>     # changes the keys: the person reads nothing new
 agent-platform org show --org <org_id>                           # also the invitations with the hub's status: open, opened, registered, settled, accepted
@@ -1820,12 +1841,11 @@ agent-platform device unassign --wg <wg_id> --device <device_id> # changes the k
 ```
 
 Each device's `hub` part carries the hub's figures of its capacity, the same the web shows: `capacity_low` with
-`capacity_reasons` (`memory`, `promised`, `queued`, or `slots` for an older runner judged by its VM slots),
-`memory_use` (used of the RAM above the reserve, its share, `short` - the really free memory or the slots short -, and `low_below_mib`, the free RAM under which it is short), `load`
+`capacity_reasons` (`memory`, `promised`, `queued`, or `unreported` for a device that reports no free memory),
+`memory_use` (used of the RAM above the reserve, its share, `short` - the really free memory is short -, and `low_below_mib`, the free RAM under which it is short) and `load`
 (the device's load score: `score_pct`, the larger of `cpu_pct` and `memory_pct` - the CPU use and the RAM use of the
 whole device in percent -, `measured_at` and `fresh`; null for a device that never reported a measurement; a score
-that is not `fresh` is older than 30 seconds, and the hub places no new session on such a device) and
-`session_limit` (sessions per VM of an older runner, null without a limit).
+that is not `fresh` is older than 30 seconds, and the hub places no new session on such a device).
 Read them; do not work them out from
 `capacity`.
 A new session goes to the eligible device with the fewest active and reserved work units, counted across every
@@ -1882,6 +1902,7 @@ agent-platform github webhook list                        # every GitHub webhook
 agent-platform github webhook retire --id <hook_id>       # end a GitHub webhook at once (operators)
 agent-platform github capacity --hours 24                 # GitHub use per credential and hour against its limit, the margin (admins)
 agent-platform github capacity --identity installation:31 # one credential by endpoint, caller, task and cache savings per hour (admins)
+agent-platform github quota --range 24h                  # the share of the hourly GitHub quota left over time, per App and account (admins)
 ```
 
 **GitHub with an existing token.**
@@ -2559,12 +2580,13 @@ agent-platform quotas                                            # unreadable_si
 agent-platform quotas [--org <org_id>]                           # with --org: own and the organization's subscriptions, DFX access, release
 agent-platform subscriptions summary                             # HOW MUCH IS LEFT: the figures of the page "My subscriptions"
 agent-platform subscriptions summary --fable --sort least-free   # only Fable; sorted: name (default), least-free, usable-again
-agent-platform subscriptions list                                # every Claude subscription: status, use, readings; `summary` lines
+agent-platform subscriptions list                                # HOW MANY, OF WHICH PROVIDER: every subscription with `provider`, status, use, readings; `providers` counts; `summary` lines
 agent-platform subscriptions usage --period week                # per subscription: who used how much of it in the window
+agent-platform subscriptions usage --period week --subscription <subscription_id>  # one subscription with every session of each person
 agent-platform subscriptions usage --period week --task <task_id>  # only that task's sessions (or --session <session_id>)
 agent-platform subscriptions history --range 7d [--fable] [--preview]   # "net free" per category over time, the next 7 days (per line its points, milestones, held)
 agent-platform subscriptions limits --id <subscription_id>       # every limit the hub made of a refusal or hold-back, the answer (401, 403, 429 ...), what ended it
-agent-platform subscriptions hours --range 24h [--minute 30]     # tokens per hour of the local clock (0: no use)
+agent-platform subscriptions hours --range 24h [--minute 30]     # tokens per hour of the local clock (0: no use); `note`: older hours may still be missing
 agent-platform subscriptions workspace-hours --org <org_id> --range 24h   # the whole workspace per hour: per person, per access kind (hub's sums)
 agent-platform subscriptions add --name "Team" [--note "..."]    # logged in on a platform device; answers the link
 agent-platform subscriptions add --name "Mail" --automatic [--email <address>]  # through the mailbox, no browser
@@ -2575,13 +2597,13 @@ agent-platform subscriptions add-many --file subscriptions.json --wait 120   # s
 agent-platform subscriptions check --request <request_id> --out frame.jpg   # a check for humans: the picture for a person
 agent-platform subscriptions check --request <request_id> --click 0.31,0.52   # the person's click (signed as the user; never a model)
 agent-platform subscriptions check --request <request_id> --relay   # give the automation up: link and code instead
-agent-platform subscriptions add --name "Ada" --automatic --vnc   # only a tool signed in as the user itself (a pairing from before ADR-082): a check for humans opens its screen
-agent-platform vnc --session <session_id>   # or --task <task_id>: opens the page of an open platform browser, where its task owner presses "Bildschirm übernehmen" (Screen Sharing on macOS; never a model)
+agent-platform subscriptions add --name "Ada" --automatic --vnc   # a check for humans opens its screen in your user's VNC viewer by itself
+agent-platform vnc --task <task_id>   # your user is needed: opens the open platform browser in the native viewer on this computer, connected (Screen Sharing on macOS, else vncviewer); or --session <session_id>, --login <request_id>, --mac <session_id>
 printf '%s' "$PASSWORD" | agent-platform subscriptions mailbox --id <subscription_id> --mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin
 agent-platform subscriptions mailbox --id <subscription_id> --check   # or --clear: the single mailbox is used again
 printf '%s' "$KAS_PASSWORD" | agent-platform credentials set-kas --login w0000000   # once: the KAS login of the mail provider
 agent-platform credentials show-kas   # with org_kas and org_subscriptions on: the organization's KAS login (admins; --org <org_id> among several): login, version, last change (never the password; never a session)
-agent-platform credentials reveal-kas   # its password, for your user's own identity only (audited; never a session)
+agent-platform credentials reveal-kas   # its password, never for an agent of a person (audited; never a session)
 agent-platform credentials move-kas   # your user's own KAS login from before moves to the organization (no password typed)
 agent-platform credentials delete-kas   # removes the organization's KAS login (never a session)
 agent-platform subscriptions mailbox --from-kas --all-missing --dry-run   # which subscription takes which mail account
@@ -2593,15 +2615,15 @@ agent-platform subscriptions note --id <subscription_id> --note "..."   # or --c
 agent-platform subscriptions use --id <subscription_id> --org <org_id>   # sessions of that org may use it
 agent-platform subscriptions use --id <subscription_id> --measure      # only measured again (the default)
 agent-platform subscriptions logout --id <subscription_id>       # drops the token; revoke it at the provider too
-agent-platform subscriptions remove --id <subscription_id>
-agent-platform subscriptions org --org <org_id>                  # an organization's subscriptions (its admins, ADR-1892)
-agent-platform subscriptions transfer --org <org_id> --id <subscription_id>   # move one of your own, of either program
+agent-platform subscriptions remove --id <subscription_id>       # `removal_hub_outdated`: this hub cannot remove it safely yet, log it out
+agent-platform subscriptions org --org <org_id>                  # an organization's subscriptions of both providers (its admins, ADR-1892)
+agent-platform subscriptions transfer --org <org_id> --id <subscription_id>   # move one of your own, of either provider
 agent-platform subscriptions transfer --org <org_id> --back --id <subscription_id>   # move one you moved back to you
 agent-platform subscriptions transfer --org <org_id> --domain example.com --dry-run   # which own ones would move
 agent-platform subscriptions transfer --org <org_id> --domain example.com   # move them to the organization, no new login
 agent-platform subscriptions transfer --org <org_id> --job <job_id>   # go on with an interrupted transfer
 agent-platform subscriptions transfer --org <org_id> --back --job <job_id>   # undo it: the records come back to you
-agent-platform subscriptions transfer --org <org_id> --program --dry-run   # your own login of the second program
+agent-platform subscriptions transfer --org <org_id> --program --dry-run   # your own ChatGPT subscription
 agent-platform subscriptions transfer --org <org_id> --program   # move it to the organization, no new login
 agent-platform subscriptions org-rotate --org <org_id>           # a new key for the organization after an admin left
 agent-platform subscriptions addresses [--org <org_id>]          # store the subscriptions' addresses for the members
@@ -2649,6 +2671,8 @@ agent-platform confirmations decline --id <confirmation_id>      # decline one; 
 agent-platform platform invite [--expires-hours 72]              # a platform invitation (inviters; anybody when open); the hub sets expires_at
 agent-platform platform settings                                 # switches, organizations using the shared pool of DFX, your roles
 agent-platform platform fleet                                    # every device and VM (platform admins), no names
+agent-platform platform fleet-series --range 24h                 # the platform's load and work per step (platform admins)
+agent-platform platform fleet-series --range 7d --device <id>    # one device's CPU, memory, disk and load per step
 agent-platform platform list
 agent-platform platform revoke --id=<invite_id>                  # "=": an ID may start with "-"
 agent-platform security                                          # checks the web build against its manifest
@@ -2709,9 +2733,13 @@ window) have null figures.
 since when, which operator or production release and why it is closed for new sessions: `device pause`), and a `summary` of the whole
 platform counted before the lists are cut.
 Each device's `active` and the summary's `active_sessions` and `active_vms` count only the work its VMs carry now (a fresh sample, an agent VM with an occupying session or a running work VM); pool, stopped, set-aside and stale VMs count in `group_counts` and `vms` only, and `paused` counts the paused devices.
+Each device has one `status` (ADR-3035): its `state` is `offline`, `paused`, `restricted` or `online`, in that precedence, and `reasons` names every reason that applies; `summary.states` counts the devices per state and always adds up to `summary.devices`.
+Each device's `load_use` is its one load figure: `pct` is 100 less the hub's free figure of its newest measurement, with the resource that binds it (`binding`), or null while the device reports no disk figures.
+`platform fleet-series --range` (`1h`, `5h`, `24h`, `7d`, `30d`, `90d`) gives per step the platform's load weighted by CPU cores, the devices measured and the CPU core-hours of the sessions and work VMs; with `--device` one device's CPU, memory and disk use and its load figure.
+A step the hub's background pass has not computed, also one before the oldest measurement where its back-fill stops, says `computed: false`.
 It also names the hub time the answer was built for (`built_at`) and whether it is `outdated` (built more than 5 s before the read, as after a pause in reading); while it is outdated, or the hub has not stored an answer yet (`unavailable` with `retry_after`), the command reads again after a second, at most five times, and then prints the last answer with its `outdated` (or the refusal).
 
-Claude subscriptions (rule E-31): each subscription has its own login on a platform device, is measured and renewed
+Subscriptions (rule E-31): each subscription has its own login on a platform device, is measured and renewed
 there and never comes to a computer of your user.
 `subscriptions add` answers the authorization link in `next`: your
 user opens it, approves and gives you the code, which you send with `claude login --request <request_id> --code`
@@ -2724,11 +2752,22 @@ subscriptions of other owners your user's sessions may use, grouped by organizat
 operator's pool last; one another member shared with an organization names its owner (`owner_id`, `owner`: the
 member name in that organization).
 You cannot change them.
+Every entry names its `provider`: `claude` (Claude) or `openai` (ChatGPT).
+So do the plans of `subscriptions transfer --dry-run` and `subscriptions mailbox --from-kas`.
+So do the subscriptions of `subscriptions usage` (also those of each person in `people`), of `decision` in `session show` and of `moved` and `items` in `subscriptions transfer`; null there means that the hub names none (an older hub, or a record that is gone).
+So do the subscriptions of `subscriptions summary` (`accounts`, `not_recovering`, `owner_requests`), of `held` in `subscriptions history --preview`, and the results of `subscriptions addresses` and `subscriptions add-many`; null there means that neither the hub nor the kind of the record names one.
+`providers` counts the entries per provider, at the top for your user's own `subscriptions` and in each group of `shared` for that organization, so "how many ChatGPT subscriptions does the organization hold" is `providers.openai` of its group.
+The counts in `summary` are per category of the page and hold more than one list of the answer; `summary_counts` says what they count.
+An admin sees the same per organization with `subscriptions org --org <org_id>`.
+Both commands hold the subscriptions of both providers in one list with the same fields for each, and `login`, `rename`, `note`, `logout`, `remove` and `limits` take any of them by its `--id`.
+`use` and `mailbox` take a Claude subscription only (`first_program_only`).
 The primary one (`own sessions`, written by `claude login` and `claude
 connect`) serves your user's own sessions.
 `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
 `relogin` (the device could not renew the login: log it in again, `next`), `login_needed` (log it in again, `next`),
-`check_needed` (a check for humans waits, `next`), `renewing` (the platform logs it in itself) or `unverifiable`.
+`check_needed` (a check for humans waits, `next`), `renewing` (the platform logs it in itself), `unverifiable` or, only at a hub before the one list,
+`unchecked` (whether it needs a login could not be read, `code`: run the command again).
+`summary` is null then, and `summary_code` says why.
 `login_needed`, `check_needed` and `renewing` come with `since` and the hub's `need` (`cause`, `blocker`).
 An own subscription the provider refuses is `login_needed` since the block (cause `provider_refused`), unless the
 measuring device stored a need of its own.
@@ -2771,8 +2810,8 @@ it up with `--job`); a new transfer while an earlier job's item is pending is
 `transfer_pending` naming that job, until the item is an hour old, its starter is no admin any more or it moves the
 login to another organization - then a new transfer releases it.
 `not_compared` in the answer of `transfer --program` or of a `program login` of the organization names its
-subscriptions of that program whose records do not open here (`id`, and why in `unverifiable`): whether one of them is
-of the same account is unknown, so tell your user; an admin whose tool opens them sees it in `subscriptions org`
+subscriptions of that program whose records do not open here (`id`, `provider`, and why in `unverifiable`): whether
+one of them is of the same account is unknown, so tell your user; an admin whose tool opens them sees it in `subscriptions org`
 (`same_account_as`).
 `address_fallback` (`token_unreadable`) in an answer that names, stores or compares a login of that program: its
 token could not be decoded, so the address is the one its record keeps and may be of an earlier account; tell your user.
@@ -2804,15 +2843,15 @@ A member that is no admin sees none of it.
 A subscription logs in again by itself (`subscriptions login --automatic`) only
 with its own mailbox.
 When the subscriptions' addresses are mail accounts of one KAS account at the mail provider,
-`subscriptions mailbox --from-kas` sets them up at once, with this tool signed in as your user (an agent identity of its
-own is refused, `owner_only`): your user stores the KAS login once with `credentials set-kas` (password on stdin,
-sealed like every credential; `credentials list` shows the login only).
+`subscriptions mailbox --from-kas` sets them up at once, only where the tool holds the account's own identity (an
+account of an agent alone; the agent of a person is refused, `owner_only`): your user stores the KAS login once
+with `credentials set-kas` (password on stdin, sealed like every credential; `credentials list` shows the login only).
 On a hub whose `GET /v1/config` names both `org_kas` and `org_subscriptions` on, the KAS login belongs to the
 organization instead (ADR-418 as amended on 2026-12-23; with either switch off everything is as with `org_kas` off,
 and "with `org_kas` on" below means both): an admin stores it once with `credentials set-kas` (password on stdin, sealed under the organization's
 key; `--org <org_id>` names the organization, see below), and every active admin reads it alike -
 `credentials show-kas` shows the login, `credentials reveal-kas` prints the password to sign in to the provider's web
-panel (only with this tool signed in as your user, never as an agent of its own or in a session; each reveal is in the
+panel (only for the agent of an account without a person, never for an agent of a person or in a session; each reveal is in the
 organization's audit, never the value), `credentials delete-kas` removes the login it read (`version_conflict` when
 another admin stored one meanwhile: look with `show-kas`, then delete again; `kas_takeover_running` while a
 `--from-kas` run holds it).
@@ -2890,7 +2929,7 @@ mail account, or two, stays `unchanged`, and so does one whose mail account alre
 (`in_use`), is matched by another named subscription too (`shared`; name one of them with `--id`) or does not name
 its webmail autologin switch (`autologin_unknown`).
 While a subscription or mailbox record does not open, nothing
-changes (`records_unverifiable`; `unverifiable` names the records to repair or remove).
+changes (`records_unverifiable`; `unverifiable` names the records to repair or remove, `unverifiable_subscriptions` the subscriptions among them with their `provider`).
 **Warning: without
 `--dry-run` it replaces the password of every matched mail account at the provider** - a mail program or person still
 using the old password is locked out.
@@ -2922,18 +2961,22 @@ VM - requests and tokens (`tokens` = input + output + cache read + cache write; 
 (`model_id` null: not reported), `charged_micro_usd` (real charges, 0 on a subscription) beside `value_micro_usd` (a
 comparison value with its `value_bases`, never money spent), `runtime_ms` of the sessions, `cpu` (core seconds, mean
 and peak cores) and `memory` (mean and peak bytes, GiB-hours), null when never measured - and the breakdown in
-`sessions` and `workvms`; every session names in `subscriptions` the Claude subscriptions that served it (`served`:
-each with `name` where you may read it, `own`, ID, first and last use, requests, tokens and `token_share`; `now` the
+`sessions` and `workvms`; every session names in `subscriptions` the subscriptions that served it (`served`:
+each with `name` where you may read it, `provider`, `own`, ID, first and last use, requests, tokens and `token_share`; `now` the
 one in use or `none` beside `access`; `unattributed_tokens`), as `session show` does (ADR-103 section 5).
 `subscriptions
-usage` lists per person every session (`by_session`: session, task, `title` where you read the task, first and last
-use, requests, tokens); `--session` and `--task` keep only those.
-`runtime` adds the work VM and dedicated Mac runtime from their sealed events.
+usage --subscription <subscription_id>` lists per person every session of that subscription (`by_session`: session, task,
+`title` where you read the task, first and last use, requests, tokens); `--session` and `--task` keep only those, on
+every subscription.
+Without one of the three `by_session` is null and only the number of `sessions` is given.
+`runtime` adds the measured runtime of the work VMs and that of the dedicated Macs from their sealed events.
 `machines`
-lists every test run and work VM job (`test_runs`, `jobs`: requested at, `waiting_ms` for the VM apart from `run_ms`,
-`result` - `lost` when its VM was lost or released -, the reserved size `cpus`/`memory_mib`, null for a Mac) and their
-`summary` (counts by result, summed waiting and run times; `unmeasured`: the test runs and the work VMs without a
-measured row - the use inside them is not measured).
+lists every test run (`test_runs`: requested at, `waiting_ms` for the VM apart from `run_ms`, `result` - `lost` when
+its VM was lost -, the reserved size `cpus`/`memory_mib`) and the `summary` (counts by result, summed waiting and run
+times; `unmeasured`: the test runs - the use inside them is not measured).
+`machines.jobs` holds the commands of work VMs and Macs stored before these stopped being logged (ADR-3022), each with
+its machine, start, `run_ms` and `result` (`unended`: its end and run time are not known), summed as `jobs`, `job_results` and
+`job_run_ms`; an event of them that could not be read counts in `locked`, `invalid` or `unverified` alone: they end with that release, as `jobs_note` says, so never read them as all the task ran.
 The reserved capacity is the hub's: the `vcpu` and `memory`
 quantities of `total.equivalent.resources` (vCPU-hours and GiB-hours), a reservation, never use - the web shows them
 once, in the equivalent.
@@ -3023,14 +3066,18 @@ The answer has `totals` (`tokens`, `spread_tokens`, `tasks`, `people`), `api` an
 `tiers` lists per tier its subscriptions, active days, the monthly price in force at the end of the period and its cost; `unassigned` counts the subscriptions without a tier, left out of the cost.
 A subscription whose tier had no price at any time it was active is left out of the cost too (`tiers_without_price`); a price cleared within the period still counts for the days before.
 Then come `series`, `tasks`, `people` (each with the `name` of the member list), `models`, `limits` (the caps the lists were cut at) and `assumptions` (codes of what the figures assume or leave out).
-`subscriptions` (each counted subscription with its `label`, tier, cost, `owner_id` with the member's `owner_name`, null when the owner is no active member, and `pool`) is in the answer of an admin only.
-A subscription counts when the rule of the shared subscriptions releases it for the organization (a further record whose use names the organization while its owner is an active member of it, or one the operator's pool reaches the organization through), or when it served one of the organization's sessions in the period (`counted_by` `use`, `served` or `both`).
+`subscriptions` (each counted subscription with its `label`, `provider`, tier, cost, `owner_id` with its `owner_name`, and `pool`) is in the answer of an admin only.
+The owner is a member, or the organization itself when it holds the subscription (`owner_id` is then `org_id`), and null when it is neither.
+A subscription of either program counts when the organization owns it, when the rule of the shared subscriptions releases it for the organization, or when it served one of the organization's sessions in the period (`counted_by` `use`, `served` or `both`).
+The rule releases a further record whose use names the organization while its owner is an active member of it, and one the operator's pool reaches the organization through.
 A use that names the organization while its owner is no active member of it adds nothing: such a record counts only for a period in which it served one of the organization's sessions, and only then can an admin give it a tier.
 A subscription a member may only look at (not released for the organization, never serving one of its sessions) is not counted (`view_only_not_counted`).
 The period options are those of `costs overview`; `--tasks-sort`, `--people-sort` and `--models-sort` take `api`, `subscription` or `tokens` (tasks also `number`, people also `tasks`), each `_desc` or `_asc`, default `api_desc`.
 The sums over all tasks of an organization come from `costs value` and `costs overview`, not from `task list`, which reads per workgroup and stays bound to the workgroups you read; a task you cannot read is listed with `readable: false` and its figures only.
-`costs value-settings` (admins) without options shows the stored settings: the newest price of every tier that has one and the newest tier of every subscription that has one (with `owner_name`).
-With options it sets the monthly price of a tier (`--price TIER=USD`, at most six decimals, `none` for no price from now on) and the tier of a subscription (`--tier SUBSCRIPTION=TIER` or `none`), each repeatable; the tiers are `pro`, `max_5x`, `max_20x`, `team_standard`, `team_premium` and `enterprise`.
+`costs value-settings` (admins) without options shows the stored settings: the newest price of every tier that has one and the newest tier of every subscription that has one (with `provider`, null when its record is gone, and `owner_name`).
+With options it sets the monthly price of a tier (`--price TIER=USD`, at most six decimals, `none` for no price from now on) and the tier of a subscription (`--tier SUBSCRIPTION=TIER` or `none`), each repeatable.
+The tiers are `pro`, `max_5x`, `max_20x`, `team_standard`, `team_premium` and `enterprise` of the one provider and `openai_plus`, `openai_pro_100`, `openai_pro_200`, `openai_pro_500`, `openai_business_standard`, `openai_business_premium`, `openai_enterprise` and `openai_edu` of the other.
+A subscription takes only a plan of its own provider: `offered_tiers` of its row in `costs value` lists them, and the hub refuses any other.
 Every change is kept with its time and applies from then on; only a tier's first price also values the days before it, so it counts for the whole period.
 An entry out of form is `invalid_argument`, `reason` `ai_value_setting_invalid`; one the hub refuses is `hub_refused`, `reason` `ai_value_setting_refused`, with the `options` it names; a member who is no admin gets `not_admin` (a write also anyone else of a known organization); reading the settings of an organization you are no member of gets `not_found`.
 While the hub has the AI value off (its own switch, independent of cost monitoring) both commands end with `hub_refused`, `reason` `ai_value_off`.
@@ -3314,7 +3361,7 @@ through this tool and the platform's API; never look for another way around its 
 Where your user is needed (the situation view of the web client's home):
 
 ```sh
-agent-platform status --steps                            # your user's open steps, over all organizations
+agent-platform status --steps                            # the tasks assigned to your user, over all organizations
 agent-platform status --attention [--org <org_id>]        # counters, decisions, stuck tasks
 agent-platform status --overview [--org <org_id>]         # the start page's tiles and open_total, all organizations
 agent-platform task list --org <org_id> --state needs-decision [--mine]   # also blocked, working, done
@@ -3324,16 +3371,13 @@ agent-platform task model-consent --task <task_id>                       # quota
 ```
 
 **Open steps.**
-A session asks no question while it works: it decides by the principle "consistent with what exists, and professional", records the decision with its reason and goes on.
-What only a person can do - a merge into `main`, a login or second factor, a missing right or secret, spending money, a step that cannot be undone, a contradiction to an explicit order, a security message - it records as an open step with `person.request`, after it finished everything else.
-An open step is a task assigned to that person; its title names the action, and its description says what is to be done, why only a person can do it and the link or command.
-`status --steps` lists the open steps of your user over every organization, the most urgent first and within an urgency the longest waiting first, with every task a colleague assigned to them.
+A session asks no question while it works and hands nothing to a person: it decides by the principle "consistent with what exists, and professional", records the decision with its reason and goes on.
+The hub refuses `human.question`, `human.approval` and `person.request` of every session (`question_needs_reason`, for a subagent `rights_denied`), and sends a session back to work whose last answer parks work on a person.
+What is technically impossible for a session, such as a merge into `main` or a passkey, it names in one plain sentence of its last answer; nothing waits for it.
+`status --steps` lists the tasks that wait for your user by name over every organization, the most urgent first and within an urgency the longest waiting first: the tasks a colleague assigned to them, and the steps sessions recorded before this rule.
 `task show --task <task_id>` prints the description.
-A step stays in the list until its task is closed, also while the session that recorded it works on or ends.
-When your user did it, close it: `agent-platform task close --task <task_id>`; the session that recorded it is then woken and reads it.
-When your user approves an action the session then carries out, your user writes exactly that themselves on the step's whiteboard in the web client, as an entry of its own that nobody edits: an entry you write approves nothing, an edited one neither, and a closed step alone is no approval.
-Ask them to do it and give them the link to the task; close the step only after their entry is there.
-When your user does not want the action, write that on the whiteboard (`whiteboard add --task <task_id>`), then close it: the session reads the whiteboard before it acts.
+Such a task stays in the list until it is closed: `agent-platform task close --task <task_id>`; a session that recorded it and still rests is then woken.
+A step of that time that asks for an approval needs the approval as your user's own entry on its whiteboard in the web client, never edited: an entry you write approves nothing, and a closed step alone is no approval.
 Never close a step your user did not decide, and never carry out a step for them that only they may do.
 Tell your user about a step of the urgency `high` or `urgent` at once.
 
@@ -3355,7 +3399,7 @@ A pause begins and ends right after the hub's answer to the call that made it du
 Raising the urgency lifts the pause at once when the figure reaches the new threshold at that moment, and always with `urgent`: `agent-platform task edit --task <task_id> --urgency urgent`.
 A figure that reaches the threshold only after the raise lifts it after the 15 minutes, and lowering the urgency never lifts it.
 Raise it only on your user's order: the pause protects the quota every task of the organization shares.
-`task show` names the hold as `urgency_hold` (`session_id`, the task's current `urgency` and its `threshold`, the one that decides the release, `variant` `general` or `fable`, `held_since`, the `figure` with `free_percent` and `measured_at` or null without one, `raise`: the command, and `text`).
+`task show` names the hold as `urgency_hold` (`session_id`, the task's current `urgency` and its `threshold`, the one that decides the release, `variant` `general`, `fable` or `openai` (the second agent program), `held_since`, the `figure` with `free_percent` and `measured_at` or null without one, `raise`: the command, and `text`).
 The `figure` is the one the hub keeps, every 60 seconds, and the one the rule judges by: at most about a minute old, and null when the kept one is five minutes old or older.
 `subscriptions summary` names `urgency_holds`: the `thresholds` and per organization that holds a task now in the workgroups your user reads, the most held first, how many of those tasks the rule holds (`held`), the figure of each variant and its `line`.
 Without these fields the rule holds nothing and the tool prints nothing of it.

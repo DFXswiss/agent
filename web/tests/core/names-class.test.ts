@@ -37,14 +37,19 @@ const ID_MESSAGES: Readonly<Record<string, string>> = {
       'none',
       'unverifiable',
       'unloaded',
-      'program',
-      'file',
       'gone',
     ].map((reason) => [
       `subscriptions.address.missing.${reason}`,
       'a subscription whose address is not known has no name: its title is the sentence why, and the ID beside ' +
         'the sentence tells several such rows apart (a known address is the title instead; the justified deviation ' +
         'from C4 and C9 of ADR-1892 section 6c as amended on 2026-12-23)',
+    ]),
+  ),
+  ...Object.fromEntries(
+    ['installation.app', 'installation.unknown', 'app.unknown', 'account.unknown', 'key'].map((name) => [
+      `subscriptions.github.name.${name}`,
+      'a line of the GitHub quota whose name the hub does not know, or a token, which has none: its kind and the ' +
+        'number GitHub gives it (of a token the start of its fingerprint) tell the lines apart; no ID of the platform',
     ]),
   ),
 };
@@ -61,6 +66,8 @@ const ID_CUTS: Readonly<Record<string, string>> = {
   'shell/AccountMenu.tsx: @{person.userId.slice(0, SHORT_ID)}':
     "the account menu shows the person's own short ID below their own name, as the prototype's account menu; the " +
     'name is there, the ID never stands in for it',
+  "subscriptions/GitHubQuotaChart.tsx: return t('subscriptions.github.name.key', { id: id.slice(0, 6) });":
+    'an access token of GitHub has no name; the start of its fingerprint tells two tokens of the quota chart apart',
   'task-tabs/charges/ChargesTab.tsx: session: row.sessionId.slice(0, 8),':
     'a session is no person, device, workgroup or organization and has no name; the charges table tells them apart',
   'task-tabs/consumption/ConsumptionTab.tsx: session: vm.sessionId.slice(0, 8),':

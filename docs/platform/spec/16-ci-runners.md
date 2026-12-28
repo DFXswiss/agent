@@ -1283,9 +1283,8 @@ operator's machines become pool devices at which time is D-25:
 
 ### 11.1 Capacity model
 - The model for both workloads is §6.6.
-  Today the runner capacity counts RAM only: `vm_slots_total =
-  floor(budget_mib / decisions.vm_size.memory_mib)` ([05 §3.4](05-runner.md#34-capacity)); the capacity report may carry `cpus`
-  (optional, same section).
+  The capacity is the device's RAM, CPU and disk ([05 §3.4](05-runner.md#34-capacity)); no number of VMs is counted, and the
+  report may carry `cpus` (optional, same section).
   The report needs CPU, disk, the macOS counter and the use per workload kind.
 - Admission needs a CPU budget: vCPU per workload kind, class and device, no overcommit or a measured quota (D-10).
 - The operator's acceptance invariant "at most 20 % runtime deviation under load" [OPS] is the acceptance criterion;
@@ -2204,9 +2203,11 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    characters, `cpus` the CPU cores of the check's VM, one of the sizes of the package catalogue, which gives its RAM and disk (§7.2; required, no
    default, neither in the file nor in the controller's configuration), `timeout_seconds` 60–5280 (default 3600),
    `cwd` a relative path without `..`.
-   5280 is the work time of the check's VM (13-work-vm.md §12.2b, ADR-1849): a larger value makes the file invalid, and
-   the status `error` on `agent/ci` names the pointer and the limit (`timeout_seconds above 5280, the work time of a CI
-   VM (ADR-1849)`); the check never starts with a limit it cannot keep.
+   5280 is the work time of the check's VM (13-work-vm.md §12.2b, ADR-1849).
+   A value from 5281 to 21600, the maximum before that limit, is read as 5280, and the controller logs `ci.definition_deprecated` for it.
+   The file is read on the base branch, so refusing such a value would also stop the pull request that corrects it.
+   A value above 21600 makes the file invalid, and the status `error` on `agent/ci` names the pointer and the limit (`timeout_seconds above 5280, the work time of a CI VM (ADR-1849)`).
+   A rule that becomes stricter keeps reading what was valid before it, for the same reason.
    While the switch `run_vm_lifetime` is on, `timeout_seconds` is cut to what is left of the lifetime of the check's VM
    after its start, transfer and setup, and a check that limit ended is `timed_out` with the reason `lifetime`.
    A check without `cpus`, with a size the catalogue does not have or with the former key `size` makes the file invalid with the
@@ -2276,7 +2277,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    same poll (`superseded`, step 6).
 5. **Run** (`area.py`, op `check`).
    A task in the working mode `coordinator` is no exception to the hold that follows ([ADR-1478](../adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24).
-   A check, light or heavy, starts only once the defect-free Review 1 comment of its head exists ([ADR-902](../adr/902-no-ci-before-review-1.md), "No CI before Review 1": the label `ci` does not lift that, a new head needs its own comment; a release rule's head is not held;
+   A check, light or heavy, starts only once the defect-free Review 1 comment of its head exists ([ADR-902](../adr/902-no-ci-before-review-1.md), "No CI before Review 1": the label `ci` does not lift that, a new head needs its own comment, or a Review 1 record the hub carried over to it (`docs/a38.md`, section "Review records"); a release rule's head is not held;
    this replaces "a light check needs none" of ADR-889 and the queuing of step 4a only decides which checks wait) ([E-59](../KONZEPT.md#e-59), [ADR-655](../adr/655-full-suite-after-review-1.md);
    target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a, rule [E-62](../KONZEPT.md#e-62), last steps of P7: the central executor, which runs `github.comment` from P4, gives the controller the `review` answer): the controller asks the runner's `review` (repository, head SHA;
    a succeeded `github.comment` of this device whose result names the first run on that head and whose machine block names exactly that head) once per tick while a check of the head is queued and the answer was no, and then, at most once per `poll_seconds`, the pull request's comments at GitHub: a comment counts only when its author's numeric user ID is the pull request author's,
@@ -2499,7 +2500,7 @@ The source's signal is its own: `ci_place` of the device state comes with `ci_pl
    The check runs on the controller's device only on such an answer of the hub (`gone` with `no_room`, `refused`, `lost` or `unplaced`).
    The ticket is the digest of the check's key and the run nonce of the area's record of the check, made when the check starts and reused only for the repeats of a request whose answer was lost; a re-run of the same key (after `superseded` or `stopped`) gets a new nonce and so a new row, and never adopts the ended placement of an earlier run.
    A request whose answer was lost (the hub not reached, or a server error) is asked again with the same ticket, which the hub answers with the row it made; the check never runs on the controller's device while a placement of it may exist.
-   No route takes or waits for the global audit lock (ADR-1191, the owner's rule that every request answers within 100 ms): the decisions are the job's, which only tries the lock (`try_audit_lock`) and leaves a step to the next round while another transaction holds it, and the routes' write log rows wait for their place in the audit chain instead (`agent_hub.audit.readwait`).
+   No route takes or waits for the global audit lock (ADR-1191, the owner's rule that every request answers within 100 ms): the decisions are the job's, which only tries the lock (`occupancy.tried`) and leaves a step to the next round while another transaction holds it, and the routes' write log rows wait for their place in the audit chain instead (`agent_hub.audit.readwait`).
 3. **Run**: The device it is placed on reads it in `ci_placements` of its desired state, opens it, checks that its link points to GitHub's codeload host, and runs the check in a fresh CI VM of scope `ci` exactly as step 5 does on the controller's device.
    The one difference: the CI VM downloads the head from that link itself, from inside the VM with the network it has for everything else (`curl` over HTTPS only, no redirect followed, at most 2 GiB; the link on the VM's stdin, `area.FETCH_SCRIPT`).
    The runner on that device neither downloads the archive nor keeps a spool of its own; on macOS it only passes the sealed order's link into the VM's start and relays the reports over the connection it already holds (D-2020-14: macOS gets nothing new).
@@ -2528,6 +2529,8 @@ The acceptance after the release: `agent_hub.ciplace.store.waited_with_room` ove
 A measuring run ([ADR-2852](../adr/2852-the-hub-measures-develop-every-night.md)) is a list of VMs the hub places itself; no session and no model takes part.
 The VMs belong to a fixed task of the organization, as a scheduled run does (D-12): they run on the platform's runner devices that serve its workgroup, as the central builds do, never on an organization's own device, and are billed to its newest main session, which need not run.
 An administrator names the task and the share of every device's VM memory that stays free (`PUT /v1/orgs/{org}/measuring-setting`); without it no run starts.
+An administrator starts a run by hand; the hub of production also starts one per repository and night with its job `measuring.night` (every 60 s, `agent_hub.measuring.night`), between 02:00 and 05:00 in Europe/Zurich, once it holds the lists of the newest head of develop.
+From 04:45 on a night without them gets its run all the same, which ends with the reason.
 
 1. **Placement**: the hub's job `measuring.place` (every 5 s, at most 20 VMs a round, `agent_hub.measuring.place`) places the waiting VMs, the one that enters results first, then the longest.
    Eligible are those of these devices that are online, announce `ci.measuring`, have a class that offers the cores and have room, in the order of ADR-1452; the free share stays free beside the VM.
@@ -2537,7 +2540,7 @@ An administrator names the task and the share of every device's VM memory that s
 2. **Start**: the device reads the job in `measuring` of its desired state, claims it (`POST /v1/device/measuring-jobs/{id}/start`) and obtains the VM only with the order it gets.
    The order names the task and session the placement was made for; when the administrator named another task before the start, nothing starts and the job is placed again.
    Once the VM is there, the device asks the hub for GitHub's download links, which the hub's job `measuring.source` fetches, and the VM downloads the commit itself, as that of a placed check does; it gets no credential (`agent_runner.ci.measuring`).
-   Beside the commit it downloads the repositories its entry in `repositories.json` names in `beside`, each into a new directory at the root.
+   Beside the commit a VM that measures downloads the repositories its entry in `repositories.json` names in `beside`, each into a new directory at the root.
    It runs the platform's program (`agent_runner.ci.measuring_program`), which knows no repository.
    `.agent/measuring.json` of the commit names the commands that prepare the VM (`setup`) and, per list, renew one row (`run`) and enter the results (`enter`, `file`).
    Every command gets the kind of the VM as `$KIND` and the measured commit as `$HEAD`; a `setup` whose runs compare files with the history fetches that itself, since the download holds none.
@@ -2551,9 +2554,9 @@ An administrator names the task and the share of every device's VM memory that s
    A device ends the VM of a job its state lists no more, and its audit row ends with `withdrawn`.
 4. **Bounds**, all the hub's: a placed VM not started within 15 minutes is given back; a started one is lost when its device is offline for 15 minutes or gave no end within 2 hours; a VM without a device within 12 hours stays not finished.
 5. **Pull request**: the hub's job `measuring.publish` (every 30 s, `agent_hub.measuring.publish`) writes the commit and the pull request of a run whose results are entered, or brings the open one of an earlier run up to date.
-   Its light checks on GitHub start by the hub's dispatch without a review (`agent_hub.prflow.measured`); the platform's own CI checks still wait for a Review 1 record.
+   Its light checks on GitHub start by the hub's dispatch without a review (`agent_hub.prflow.measured`); the platform's own CI checks belong to pull requests of a session, so it gets none of them.
    A person merges it.
-   A run that could not write it for six hours after its last VM fails with the reason.
+   A run that could not write it for six hours after its last VM fails with the reason; one that no further pass could write fails at once.
 
 ### 18.2 Release `develop` → `main`
 - **The release pull request opens by itself** (stage R4, decided 2026-12-06 by the owner's order, in translation:

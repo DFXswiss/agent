@@ -4,6 +4,8 @@ Status: Accepted (2026-12-25), on the owner's order of that day.
 It amends [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) points 9, 10 and 14 and [ADR-2663](2663-one-row-per-heavy-test-run.md) points 3 and 5.
 Amended by [ADR-3037](3037-the-platform-merges-the-generated-lists-by-their-rows.md) (2026-12-26): `github.merge_base` and `github.rebase` apply the rule of point 7 themselves.
 Amended on 2026-12-27 (#3182): point 5 says which value of a fed log of the hub counts.
+Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (2026-12-27): a renewed or ignored row is an entry of its own, so two branches have nothing to resolve.
+Amended by [ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md) (2026-12-27): in the list of the test runs a new or extended time lies at most 3 days ahead and names the task that repairs the row, or, for a run that is red only for an overrun of 100 ms, names that overrun and keeps the 30 days (points 2 and 5).
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
@@ -32,7 +34,7 @@ insbesondere wenn agents sehen dass andere session bereits daran arbeiten besond
    One further ahead or in another form fails every check, also for a row that passes otherwise.
    A time that has come changes nothing any more: the row counts as every other one.
 3. While its time is valid, a row holds nothing back, whether it is red, too old, never ran or over 100 ms.
-   That holds for the light check of a pull request into `develop` (`scripts/due_tests.py check`, `scripts/response_times_touched.py`) and for the checks of the release (`scripts/heavy_results_check.py`, `scripts/response_times_check.py`).
+   That holds for the checks of a pull request into `develop` (`heavy test rows` of `scripts/list_checks.py`, `scripts/response_times_touched.py`) and for the checks of the release (`scripts/heavy_results_check.py`, `scripts/response_times_check.py`).
 4. Nothing is ignored silently: each of these checks names the count in its first line and every ignored row with its result and its time.
    A check judges that at the moment of its run; a green verdict names no time until which it holds.
 5. Only the script of a list writes the column: `--ignore "<name>" <time>` and `--unignore "<name>"`.

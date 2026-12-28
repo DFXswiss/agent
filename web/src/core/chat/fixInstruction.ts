@@ -1,6 +1,6 @@
 // The chat line of the hub's order "fix merge conflicts" (ADR-1088 section 10; the twin of the renderer of
 // `agent-platform task follow`): with the hand-over the device writes the sealed event `pr.fix_instruction`
-// `{order_id, repo, number, head_sha, base_ref, base_sha, instruction_version: 2, priority: 1, session_id}` through its
+// `{order_id, repo, number, head_sha, base_ref, base_sha, instruction_version, priority: 1, session_id}` through its
 // outbox. The kind belongs to the feature `auto_fix_conflicts` (`core/work/kinds.ts`).
 //
 // - `parseFixInstruction`: the decrypted body checked field by field (every field required, no other field); anything
@@ -21,7 +21,7 @@ export interface FixInstruction {
   readonly head_sha: string;
   readonly base_ref: string;
   readonly base_sha: string;
-  readonly instruction_version: 2;
+  readonly instruction_version: 2 | 3;
   readonly priority: 1;
   readonly session_id: string;
 }
@@ -40,7 +40,7 @@ const SHAPE: Readonly<Record<keyof FixInstruction, Check>> = {
   head_sha: pattern(SHA),
   base_ref: pattern(REF),
   base_sha: pattern(SHA),
-  instruction_version: oneOf(2),
+  instruction_version: oneOf(2, 3),
   priority: oneOf(1),
   session_id: uuid,
 };

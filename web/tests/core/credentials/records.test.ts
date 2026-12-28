@@ -29,6 +29,7 @@ import {
   noteCredentialRotation,
   setCredentials,
 } from '../../../src/core/store/slices/credentials';
+import { SUBSCRIPTION_KINDS } from '../../../src/core/subscriptions/kinds';
 import { actor as vectorActor } from '../crypto/helpers';
 import { VECTOR_FILES } from '../crypto/vector-suite';
 import { actor, TS } from '../log/world';
@@ -162,6 +163,17 @@ describe('bodies', () => {
       origin: 'login_token',
       expiresAt: '2026-11-23T20:00:00.000Z',
     });
+    const program = { token: 'program-token-not-real', expires_at: '2026-12-31T12:00:00.000Z' };
+    expect(summarize('openai_subscription', { ...program, email: 'own@example.com' })).toEqual({
+      kind: 'openai_subscription',
+      email: 'own@example.com',
+      expiresAt: '2026-12-31T12:00:00.000Z',
+    });
+    expect(summarize('openai_subscription', { relogin: 'logged_out' })).toEqual({
+      kind: 'openai_subscription',
+      email: null,
+      expiresAt: null,
+    });
     expect(summarize('mailbox', MAILBOX)).toEqual({
       kind: 'mailbox',
       email: 'claude@example.com',
@@ -286,25 +298,29 @@ describe('list and fetch', () => {
 });
 
 describe('loadCredentials', () => {
-  it('opens every record into the slice, keeps unverifiable ones with their code', async () => {
-    const t = await credWorld();
-    expect(await loadCredentials(t.context)).toEqual([]);
-    expect(t.client.of('GET /v1/wraps')).toHaveLength(0);
-    await seed(t, 'github', GITHUB, { author: t.device });
-    await seed(t, 'anthropic_api_key', API_KEY);
-    const stranger = await actor('stranger');
-    await seed(t, 'mailbox', MAILBOX, { author: stranger });
-    t.hub.records.set('claude_subscription', { ...t.hub.records.get('mailbox')!, record: 'junk' as never });
-    const entries = await loadCredentials(t.context);
-    expect(entries).toEqual([
-      expect.objectContaining({ kind: 'github', status: 'verified', summary: { kind: 'github', login: 'octo-cat' } }),
-      expect.objectContaining({ kind: 'anthropic_api_key', status: 'verified', code: null }),
-      expect.objectContaining({ kind: 'claude_subscription', status: 'unverifiable', code: 'header_invalid' }),
-      expect.objectContaining({ kind: 'mailbox', status: 'unverifiable', code: 'author_not_writer', summary: null }),
-    ]);
-    expect(t.store.getState().credentials.entries).toEqual(entries);
-    expect(JSON.stringify(t.store.getState())).not.toContain(API_KEY.key);
-  });
+  it.each(SUBSCRIPTION_KINDS)(
+    'opens every record into the slice, keeps an unverifiable %s with its code',
+    async (kind) => {
+      const t = await credWorld();
+      expect(await loadCredentials(t.context)).toEqual([]);
+      expect(t.client.of('GET /v1/wraps')).toHaveLength(0);
+      await seed(t, 'github', GITHUB, { author: t.device });
+      await seed(t, 'anthropic_api_key', API_KEY);
+      const stranger = await actor('stranger');
+      await seed(t, 'mailbox', MAILBOX, { author: stranger });
+      t.hub.records.set(kind, { ...t.hub.records.get('mailbox')!, record: 'junk' as never });
+      t.client.on(`GET /v1/me/credentials/${kind}`, () => ({ record: t.hub.records.get(kind)!.record }));
+      const entries = await loadCredentials(t.context);
+      expect(entries).toEqual([
+        expect.objectContaining({ kind: 'github', status: 'verified', summary: { kind: 'github', login: 'octo-cat' } }),
+        expect.objectContaining({ kind: 'anthropic_api_key', status: 'verified', code: null }),
+        expect.objectContaining({ kind, status: 'unverifiable', code: 'header_invalid' }),
+        expect.objectContaining({ kind: 'mailbox', status: 'unverifiable', code: 'author_not_writer', summary: null }),
+      ]);
+      expect(t.store.getState().credentials.entries).toEqual(entries);
+      expect(JSON.stringify(t.store.getState())).not.toContain(API_KEY.key);
+    },
+  );
 
   it('skips a record deleted in between, reports a non-protocol failure as unavailable and passes hub errors on', async () => {
     const t = await credWorld();

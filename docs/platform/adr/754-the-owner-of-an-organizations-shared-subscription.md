@@ -90,9 +90,9 @@ only.
 8. **One source, no new route.**
    `GET /v1/me/subscriptions` is the one answer of page and tool.
    `GET
-   /v1/orgs/{org}/quotas` keeps its job (the caller's own subscription and, for the operator, the token files of the
-   platform devices, which have no owner record): it gets no shared subscriptions, which would make a second source of
-   the same rows.
+   /v1/orgs/{org}/quotas` keeps its job (the caller's own subscription and whether the operator's subscriptions are released): it gets no
+   shared subscriptions, which would make a second source of the same rows.
+   Until 2026-12-27 it also listed the token files of the platform devices for the operator.
 9. **Elsewhere still by ID.**
    The usage overview "Who used how much", the session's served subscriptions and the tool's
    `usage`, `session show` and `task usage` keep naming every further subscription of another owner by its ID

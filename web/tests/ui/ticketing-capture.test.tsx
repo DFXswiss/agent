@@ -21,7 +21,7 @@ vi.mock('../../src/core/tasks/fields', async (importOriginal) => {
 import type { TaskRow } from '../../src/core/store/slices/tasks';
 import { CaptureForm } from '../../src/ui/screens/tasks/CaptureForm';
 import { taskRow } from '../core/tasks/world';
-import { accept, defs, fieldSet, label, mount, OTHER, ticketWorld, TOPIC } from './ticketing-kit';
+import { accept, defs, fieldSet, label, mount, OTHER, ticketWorld, TOPIC, TOPIC2 } from './ticketing-kit';
 
 async function world() {
   const { t } = await ticketWorld();
@@ -75,6 +75,60 @@ describe('capture task with custom fields and labels', () => {
     expect(screen.getByTestId('tickets.capture.error')).toHaveTextContent('already holds this value');
     expect(screen.getByTestId('tickets.capture.error')).not.toHaveTextContent('may already be captured');
     expect(t.client.of('POST /v1/tasks')).toHaveLength(1);
+  });
+
+  it('shows at most ten custom fields, finds the others by their name and keeps every value', async () => {
+    const t = await world();
+    const id = (n: number) => `0190f000-0000-7000-8000-0000000003${String(n).padStart(2, '0')}`;
+    defs(
+      t,
+      22,
+      TOPIC,
+      Array.from({ length: 12 }, (_, n) => ({ id: id(n), name: `Field ${n + 1}`, type: 'text' as const })),
+    );
+    t.client.on('POST /v1/events', accept(t.wg));
+    mount(t, <CaptureForm org={t.org} wgs={[t.wg]} name={() => 'Default'} />);
+    fireEvent.click(screen.getByTestId('tickets.capture.open'));
+    fireEvent.change(screen.getByTestId('tickets.capture.topic'), { target: { value: TOPIC } });
+    const names = () => screen.queryAllByTestId('tickets.capture.field').map((node) => node.getAttribute('data-field'));
+    expect(names()).toEqual(Array.from({ length: 10 }, (_, n) => id(n)));
+    expect(screen.getByTestId('tickets.capture.fields.more')).toHaveTextContent('Showing 10 of 12');
+    expect(screen.queryByTestId('tickets.capture.fields.chosen')).toBeNull();
+    fireEvent.change(field(id(0)), { target: { value: 'first' } });
+    const search = screen.getByTestId('tickets.capture.fields.search');
+    expect(search).toHaveAccessibleName('Search the fields');
+    fireEvent.change(search, { target: { value: 'field 12' } });
+    expect(names()).toEqual([id(11)]);
+    fireEvent.change(field(id(11)), { target: { value: 'last' } });
+    // a field that holds a value is named while the search hides it
+    expect(screen.getByTestId('tickets.capture.fields.chosen')).toHaveTextContent('Chosen (2): Field 1, Field 12');
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Many fields' } });
+    // Enter in the search sends nothing
+    expect(fireEvent.keyDown(search, { key: 'Enter' })).toBe(false);
+    fireEvent.change(search, { target: { value: '' } });
+    expect(field(id(0))).toHaveValue('first');
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.done')).toBeInTheDocument());
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+  });
+
+  it('starts the fields of another topic without the search of the one before', async () => {
+    const t = await world();
+    const id = (n: number) => `0190f000-0000-7000-8000-0000000004${String(n).padStart(2, '0')}`;
+    const twelve = (from: number, name: string) =>
+      Array.from({ length: 12 }, (_, n) => ({ id: id(from + n), name: `${name} ${n + 1}`, type: 'text' as const }));
+    defs(t, 22, TOPIC, twelve(0, 'Field'));
+    defs(t, 23, TOPIC2, twelve(20, 'Other'));
+    mount(t, <CaptureForm org={t.org} wgs={[t.wg]} name={() => 'Default'} />);
+    fireEvent.click(screen.getByTestId('tickets.capture.open'));
+    const topic = (value: string) =>
+      fireEvent.change(screen.getByTestId('tickets.capture.topic'), { target: { value } });
+    topic(TOPIC);
+    fireEvent.change(screen.getByTestId('tickets.capture.fields.search'), { target: { value: 'field 12' } });
+    expect(screen.getAllByTestId('tickets.capture.field')).toHaveLength(1);
+    topic(TOPIC2);
+    expect(screen.getByTestId('tickets.capture.fields.search')).toHaveValue('');
+    expect(screen.getAllByTestId('tickets.capture.field')).toHaveLength(10);
   });
 
   it('checks a unique text before the capture, refuses a value that does not fit and writes the set after it', async () => {
@@ -255,10 +309,11 @@ describe('capture task with custom fields and labels', () => {
     mount(t, <CaptureForm org={t.org} wgs={[t.wg]} name={() => 'Default'} />);
     fireEvent.click(screen.getByTestId('tickets.capture.open'));
     fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Many labels' } });
-    // the picker shows 20 at a time: the 21st is found by its name
-    for (const option of screen.getAllByTestId('tickets.capture.labels.option')) fireEvent.click(option);
-    fireEvent.change(screen.getByTestId('tickets.capture.labels.picker.search'), { target: { value: 'Label l20' } });
-    fireEvent.click(screen.getAllByTestId('tickets.capture.labels.option')[0]!);
+    // the picker shows ten at a time: the search finds l00 to l09, l10 to l19 and the 21st by their names
+    for (const search of ['Label l0', 'Label l1', 'Label l20']) {
+      fireEvent.change(screen.getByTestId('tickets.capture.labels.picker.search'), { target: { value: search } });
+      for (const option of screen.getAllByTestId('tickets.capture.labels.option')) fireEvent.click(option);
+    }
     fireEvent.click(screen.getByTestId('tickets.capture.submit'));
     const failed = await screen.findByTestId('tickets.capture.fields-error');
     expect(failed).toHaveAttribute('data-code', 'labels_too_many');

@@ -11,18 +11,24 @@ import { Prefs } from '../../src/core/account/prefs';
 import { orgSection, prefsCollapseLocks } from '../../src/core/calm/collapse';
 import { CollapseLocksProvider } from '../../src/ui/calm/collapse';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
-import { setLog } from '../../src/core/store/slices/orgs';
+import { pairKey } from '../../src/core/log/state';
+import { VerifiedPlatformLog } from '../../src/core/log/platform';
+import { setLog, setPlatform } from '../../src/core/store/slices/orgs';
 import { setActiveOrg, setPhase } from '../../src/core/store/slices/session';
 import { HOUR_MS } from '../../src/core/subscriptions/hours';
-import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { KIND } from '../../src/core/credentials/subscriptions';
 import { START_DEVICE_CAPACITY } from '../../src/core/monitoring/start-switch';
 import { DEVICE_CAPACITY_CHARTS, START_NET_FREE, WORK_MANAGEMENT, WORKSPACE_USAGE } from '../../src/core/work/features';
 import { preloadScreens } from '../../src/ui/lazy/screen';
+import { quotaName } from '../../src/ui/subscriptions/GitHubQuotaChart';
+import { REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
 import { StartScreen } from '../../src/ui/screens/home/routes';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
+import { taskRow } from '../core/tasks/world';
 import {
   account,
   asked,
@@ -39,8 +45,19 @@ import {
 import { mount } from './chat-world';
 
 vi.mock('../../src/ui/charts/UPlotChart', () => ({
-  default: (props: { title: string; labels: readonly string[]; axis?: { span: readonly [number, number] } }) => (
-    <p data-testid="uplot" data-axis={props.axis?.span.join(' ')}>{`${props.title}: ${props.labels.join(', ')}`}</p>
+  default: (props: {
+    title: string;
+    labels: readonly string[];
+    axis?: { span: readonly [number, number] };
+    data: { series: readonly { values: readonly (number | null)[] }[] };
+    palette?: readonly unknown[];
+  }) => (
+    <p
+      data-testid="uplot"
+      data-axis={props.axis?.span.join(' ')}
+      data-newest={props.data.series.map((series) => series.values.at(-1)).join(' ')}
+      data-palette={props.palette?.length}
+    >{`${props.title}: ${props.labels.join(', ')}`}</p>
   ),
 }));
 
@@ -229,7 +246,7 @@ const summaryOf = (
   const general = only === 'fable' ? null : of(false);
   const fable = only === 'general' ? null : of(true);
   const found = asked(NOW, asking, general ?? fable!, fable ?? general!);
-  return { ...found, general, fable };
+  return { ...found, general: general && found.general, fable: fable && found.fable };
 };
 
 /** The state of the measured subscription in the list (`further_state`): usable, bound by its 5 hours, no release. */
@@ -242,6 +259,7 @@ const across = (t: CredWorld, requests: number) =>
     total: COUNTERS,
     orgs: [{ org_id: t.org, summary: COUNTERS }],
     subscription_requests: requests,
+    org_subscription_requests: 0,
   }));
 
 /** A list item of a record of the user as `rows_for` gives it (`subscription_meta` and the rest). */
@@ -388,15 +406,20 @@ describe('the start page of net free', () => {
     expect(await screen.findByTestId('subscriptions.overview.figure.free')).toHaveTextContent(/8,1\s%/);
     // the reads: those of "My subscriptions", the counters of the situation view of before and the hub's counters of
     // the organization card and the two cards of tasks, and the reader's open deploy requests (ADR-849 section 7), no
-    // other route of the organization (the reader's open steps are `/v1/me/open-steps`, ADR-2911)
+    // other route of the organization (the reader's open steps are `/v1/me/open-steps`, ADR-2911) but the one list of
+    // its tasks: each of the two cards of tasks reads its first ten there
     const reads = t.client.calls.map((call) => call.target.split('?')[0]!);
     const counts = `/v1/orgs/${t.org}/tasks/counts`;
     const deploys = `/v1/orgs/${t.org}/deploy-attention`;
+    const tasks = `/v1/orgs/${t.org}/tasks`;
     expect(reads.filter((read) => read.startsWith('/v1/orgs/') || read.includes('/attention'))).toEqual(
-      reads.filter((read) => read === ACROSS_PATH || read === counts || read === deploys),
+      reads.filter((read) => read === ACROSS_PATH || read === counts || read === deploys || read === tasks),
     );
     expect(reads).toContain(ACROSS_PATH);
     expect(reads).toContain(counts);
+    const lists = t.client.calls.filter((call) => call.target.split('?')[0] === tasks);
+    expect(lists).toHaveLength(2);
+    for (const call of lists) expect(new URLSearchParams(call.target.split('?')[1]).get('limit')).toBe('10');
   });
 
   it('names the course incomplete until its last page is read (SUB-COURSE-PAGED)', async () => {
@@ -442,6 +465,43 @@ describe('the start page of net free', () => {
       /^No workspace quota readings yet\.$/,
     );
     expect(screen.queryByTestId('home.availability.free')).toBeNull();
+  });
+
+  it('says with nothing left when the next subscription frees up, and turns the share bar red', async () => {
+    const t = await world();
+    // the 5 hours of the measured subscription used up until `RESET`
+    const rows = [
+      account(SUB, {
+        measured_at: iso(READ_AT),
+        state: 'exhausted',
+        release: iso(RESET),
+        figure: figure(0, false, RESET),
+        factors: [factor('five_hour', 100, RESET, 0)],
+      }),
+      ...ASKING_ROWS,
+    ];
+    const spent = (target: string) =>
+      summaryOf(target, () => variant(NOW, rows, { ahead: ahead(target, null, rows), history: course(target, 0) }));
+    const state = { usable: false, binding: 'five_hour', release: iso(RESET) };
+    const served = t.client.routes.get(LIST)!;
+    t.client.on(LIST, async (body, target) => {
+      const { subscriptions } = (await served(body, target)) as { subscriptions: { id: string }[] };
+      const reading = listedReading(spent(SUMMARY), SUB);
+      return {
+        subscriptions: subscriptions.map((item) =>
+          item.id === SUB ? { ...item, reading, state, fable_state: state } : item,
+        ),
+      };
+    });
+    t.client.on(SUMMARY, (_body, target) => spent(target));
+    await assertServedPair(t.client);
+    start(t);
+    expect(await screen.findByTestId('home.availability.free')).toHaveTextContent('0% free');
+    expect(screen.getByTestId('home.availability.usable')).toHaveTextContent(/^0 of 3 subscriptions usable$/);
+    expect(screen.getByTestId('home.availability.release')).toHaveTextContent(/^Frees up .*\d\d:\d\d$/);
+    const bar = screen.getByTestId('home.availability.summary').querySelector('[aria-hidden="true"] > span');
+    expect(bar).toHaveClass('bg-red-700');
+    expect(bar).toHaveStyle({ width: '0%' });
   });
 
   it('shows a user without a subscription the empty text of "My subscriptions" and the token use per hour alone', async () => {
@@ -570,17 +630,75 @@ describe('the organization card of the start page', () => {
     const t = await world();
     start(t);
     const listed = (query: string) =>
-      t.client.calls.some((call) => call.target.startsWith(`/v1/workgroups/${t.wg}/tasks?${query}`));
+      t.client.calls.some((call) => call.target.startsWith(`/v1/orgs/${t.org}/tasks?${query}`));
     fireEvent.click(await screen.findByTestId('home.org-card.tile.waiting'));
     expect(screen.getByTestId('home.org-card.tile.waiting')).toHaveAttribute('aria-pressed', 'true');
     await waitFor(() => expect(listed('work_state=waiting')).toBe(true));
     // the counters are read without `tz`: the list of "Finished today" takes the hub's UTC day, as `done_today` counts
     fireEvent.click(screen.getByTestId('home.org-card.tile.done'));
     await waitFor(() => expect(listed('done_today=UTC')).toBe(true));
+    // the first ten rows of the organization in one read are all the card asks for, no list of a workgroup
+    expect(t.client.calls.some((call) => /^\/v1\/workgroups\/[^/]+\/tasks\?/.test(call.target))).toBe(false);
+    const asked = t.client.calls
+      .map((call) => call.target)
+      .filter((target) => /\/tasks\?(?:work_state=waiting|done_today=UTC)/.test(target));
+    expect(asked.length).toBeGreaterThanOrEqual(2);
+    for (const target of asked) expect(new URLSearchParams(target.split('?')[1]).get('limit')).toBe('10');
     expect(screen.getByTestId('home.org-card.result')).toBeInTheDocument();
     expect(t.client.calls.some((call) => call.target.includes('situation=closed'))).toBe(false);
     fireEvent.click(screen.getByTestId('home.org-card.clear'));
     expect(screen.queryByTestId('home.org-card.result')).toBeNull();
+    // the chosen tile closes its list again
+    fireEvent.click(screen.getByTestId('home.org-card.tile.waiting'));
+    expect(screen.getByTestId('home.org-card.result')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('home.org-card.tile.waiting'));
+    expect(screen.queryByTestId('home.org-card.result')).toBeNull();
+    expect(screen.getByTestId('home.org-card.tile.waiting')).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it("shows ten of the tasks under a tile and leads to all of them, with the hub's number and the same filter", async () => {
+    const t = await world();
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => ({
+      by_status: { todo: 12, inProgress: 0, completed: 1200 },
+      by_urgency: { low: 0, normal: 1212, high: 0, urgent: 0 },
+      by_overview: { working: 0, waiting: 12, no_agent: 0 },
+      by_situation: {
+        answer: 12,
+        person: 0,
+        merge: 0,
+        decision: 0,
+        stuck: 0,
+        paused: 0,
+        pull: 0,
+        result: 0,
+        todo: 0,
+        working: 0,
+      },
+      by_work_state: { merge: 10, waiting: 12, working: 0, noagent: 0, done: 1200 },
+      done_today: 1100,
+      total: 1212,
+    }));
+    t.client.on(`GET /v1/orgs/${t.org}/tasks`, (_body, target) => ({
+      tasks: Array.from({ length: Number(new URLSearchParams(target.split('?')[1]).get('limit')) }, (_, index) =>
+        taskRow(t, { task_id: `0190f000-0000-7000-8000-${String(700 + index).padStart(12, '0')}`, number: index + 1 }),
+      ),
+      next_before: 'c1',
+      total: 12,
+    }));
+    start(t);
+    fireEvent.click(await screen.findByTestId('home.org-card.tile.waiting'));
+    const result = within(await screen.findByTestId('home.org-card.result'));
+    await waitFor(() => expect(result.getAllByTestId('tasks.row')).toHaveLength(10));
+    const all = result.getByTestId('home.org-card.show-all');
+    expect(all).toHaveTextContent('Show all 12');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/tasks/all?work_state=waiting`);
+    // "Finished today" is a filter of its own on the Tasks page
+    fireEvent.click(screen.getByTestId('home.org-card.tile.done'));
+    expect(screen.getByTestId('home.org-card.show-all')).toHaveTextContent('Show all 1,100');
+    expect(screen.getByTestId('home.org-card.show-all')).toHaveAttribute('href', `/o/${t.org}/tasks/all?done_today=1`);
+    // ten tasks are all of them: no link
+    fireEvent.click(screen.getByTestId('home.org-card.tile.merge'));
+    expect(screen.queryByTestId('home.org-card.show-all')).toBeNull();
   });
 });
 
@@ -627,7 +745,7 @@ describe('the card "My tasks" of the start page', () => {
     await waitFor(() =>
       expect(
         t.client.calls.some(
-          (call) => call.target.startsWith(`/v1/workgroups/${t.wg}/tasks?`) && /mine=1.*query=/.test(call.target),
+          (call) => call.target.startsWith(`/v1/orgs/${t.org}/tasks?`) && /mine=1.*query=/.test(call.target),
         ),
       ).toBe(true),
     );
@@ -651,7 +769,7 @@ describe('the card "My tasks" of the start page', () => {
       expect(
         t.client.calls.some(
           (call) =>
-            call.target.startsWith(`/v1/workgroups/${t.wg}/tasks?`) &&
+            call.target.startsWith(`/v1/orgs/${t.org}/tasks?`) &&
             call.target.includes('mine=1') &&
             call.target.includes('overview=waiting'),
         ),
@@ -662,6 +780,13 @@ describe('the card "My tasks" of the start page', () => {
       'href',
       `/o/${t.org}/tasks?mine=1&overview=waiting`,
     );
+    // the page asks for the ten rows it shows, of the tasks as of the open deploy requests (ADR-796)
+    const limits = (path: string) =>
+      t.client.calls
+        .filter((call) => call.target.startsWith(`${path}?`))
+        .map((call) => new URLSearchParams(call.target.split('?')[1]).get('limit'));
+    expect(new Set(limits(`/v1/orgs/${t.org}/tasks`))).toEqual(new Set(['10']));
+    expect(new Set(limits(`/v1/orgs/${t.org}/deploy-attention`))).toEqual(new Set(['10']));
     // every row of the card on a phone as well: the rows scroll inside the card only from `md` (at most 480 px)
     const frame = card.querySelector<HTMLElement>('[data-scroll-ok]')!;
     expect(frame).toHaveClass('md:max-h-[480px]', 'md:overflow-y-auto');
@@ -1120,6 +1245,7 @@ describe('the switch of the start page', () => {
       t.client.on(`GET /v1/orgs/${t.org}/deploy-attention`, () => ({
         items: [{ ...item, wg: t.wg }],
         next_before: null,
+        total: 1,
       }));
       start(t);
       expect(await screen.findByTestId(on ? 'home.netfree' : 'home.screen')).toBeInTheDocument();
@@ -1127,5 +1253,211 @@ describe('the switch of the start page', () => {
       expect(within(row).getByTestId('home.deploys.open')).toHaveAttribute('href', link);
       cleanup();
     }
+  });
+});
+
+const QUOTA = 'GET /v1/platform/github-quota';
+
+/** Makes the reader a platform admin in the browser's verified platform log. */
+function asPlatformAdmin(t: CredWorld): void {
+  const current = t.store.getState().orgs.platform!;
+  const roles = new Map([[pairKey(t.me.id, 'inviter'), 1]]);
+  setPlatform(t.store, new VerifiedPlatformLog(current.entries, [...current.states, current.state.with({ roles })]));
+}
+
+/** One identity of the hub's answer over two steps. */
+const quotaLine = (identity: string, values: (number | null)[], more: Record<string, unknown> = {}) => ({
+  identity,
+  kind: identity.split(':')[0],
+  app: null,
+  account: null,
+  now: null,
+  held: 0,
+  values,
+  ...more,
+});
+/** The platform's installation used up, with its reset 20 minutes from now, and an account with half of its quota. */
+const EMPTY_INSTALLATION = quotaLine('installation:31', [40, 0], {
+  app: 'dfx-agent',
+  account: 'example-org',
+  now: { limit: 6750, remaining: 0, percent: 0, reset_at: iso(NOW + 20 * 60_000) },
+  held: 1234,
+});
+const HALF_ACCOUNT = quotaLine('account:7', [null, 50], { account: 'Example-User' });
+const quotaOf = (lines: readonly unknown[], scarcest: string | null, held = 1234) => ({
+  to: new Date(NOW + 300_000).toISOString(),
+  times: [NOW / 1000 - 300, NOW / 1000],
+  lines,
+  scarcest,
+  held,
+  next_after: null,
+});
+
+describe('the chart "GitHub quota" of "Model availability" (the owner\'s order of 2026-12-27)', () => {
+  it('shows a platform admin one named line per identity, the zero as a value, and follows the period, in German', async () => {
+    const t = await world();
+    asPlatformAdmin(t);
+    t.client.on(QUOTA, () => quotaOf([EMPTY_INSTALLATION, HALF_ACCOUNT], 'installation:31'));
+    start(t, 'de');
+    const part = await screen.findByTestId('subscriptions.github');
+    const chart = await within(part).findByTestId('uplot');
+    expect(chart).toHaveTextContent('GitHub-Kontingent: example-org (App dfx-agent), Konto Example-User');
+    expect(chart).toHaveAttribute('data-newest', '0 50');
+    expect(chart).not.toHaveAttribute('data-palette');
+    // on the time axis of the two charts above it
+    const axes = screen.getAllByTestId('uplot').map((found) => found.dataset.axis);
+    expect(axes).toHaveLength(3);
+    expect(new Set(axes).size).toBe(1);
+    expect(within(part).getByTestId('subscriptions.github.now')).toHaveTextContent(/^0\s%\sfrei$/);
+    expect(within(part).getByTestId('subscriptions.github.scarcest')).toHaveTextContent(
+      /^example-org \(App dfx-agent\), jetzt am knappsten; wieder voll um \d\d:\d\d$/,
+    );
+    expect(within(part).getByTestId('subscriptions.github.held')).toHaveTextContent(
+      /^Im Zeitraum zurückgehaltene Anfragen: 1.234$/,
+    );
+    expect(t.client.of(QUOTA).map((call) => call.target)).toEqual(['/v1/platform/github-quota?range=24h']);
+    fireEvent.click(screen.getByTestId('subscriptions.history.range.90d'));
+    await waitFor(() => expect(screen.getByTestId('subscriptions.github')).toHaveAttribute('data-range', '90d'));
+    await waitFor(() => expect(t.client.of(QUOTA).at(-1)?.target).toBe('/v1/platform/github-quota?range=90d'));
+  });
+
+  it('is read again every minute while the page is open', async () => {
+    vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const t = await world();
+    asPlatformAdmin(t);
+    t.client.on(QUOTA, () => quotaOf([HALF_ACCOUNT], 'account:7'));
+    start(t);
+    await screen.findByTestId('subscriptions.github.held');
+    const reads = t.client.of(QUOTA).length;
+    await act(async () => vi.advanceTimersByTime(60_000));
+    expect(t.client.of(QUOTA)).toHaveLength(reads + 1);
+  });
+
+  it('writes the zero and its time in the data table', async () => {
+    const t = await world();
+    asPlatformAdmin(t);
+    t.client.on(QUOTA, () => quotaOf([EMPTY_INSTALLATION], 'installation:31'));
+    start(t);
+    const part = await screen.findByTestId('subscriptions.github');
+    fireEvent.click(await within(part).findByTestId('monitoring.chart.table-toggle'));
+    expect(within(part).getByRole('table')).toHaveTextContent(/12:10:000%12:05:0040%/);
+  });
+
+  it('is neither shown to nor asked for by anybody else', async () => {
+    const t = await world();
+    start(t);
+    await screen.findByTestId('home.availability.free');
+    await waitFor(() => expect(screen.getAllByTestId('uplot')).toHaveLength(2));
+    expect(screen.queryByTestId('subscriptions.github')).toBeNull();
+    expect(t.client.of(QUOTA)).toHaveLength(0);
+  });
+
+  it('says that nothing runs and that a period is empty, for a platform admin without a subscription', async () => {
+    const t = await world();
+    asPlatformAdmin(t);
+    t.client.on(LIST, () => ({ subscriptions: [] }));
+    t.client.on(SUMMARY, (_body, target) => summaryOf(target, () => none(target), []));
+    across(t, 0);
+    t.client.on(QUOTA, () => quotaOf([], null, 0));
+    start(t);
+    await screen.findByTestId('home.availability.empty');
+    const part = await screen.findByTestId('subscriptions.github');
+    expect(await within(part).findByTestId('subscriptions.github.none')).toHaveTextContent(
+      'GitHub reports no running quota at the moment.',
+    );
+    expect(within(part).getByTestId('monitoring.chart.empty')).toBeInTheDocument();
+    expect(within(part).getByTestId('subscriptions.github.held')).toHaveTextContent(/: 0$/);
+  });
+
+  it('says that it loads, then a failed read with its code and "Reload"', async () => {
+    const t = await world();
+    asPlatformAdmin(t);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((done) => (release = done));
+    let fail = true;
+    t.client.on(QUOTA, async () => {
+      await held;
+      if (fail) throw new HubError('unavailable', 503);
+      // the hub names the current share above zero as it is
+      const now = { limit: 5000, remaining: 2500, percent: 50, reset_at: iso(NOW + 60_000) };
+      return quotaOf([{ ...HALF_ACCOUNT, now }], 'account:7');
+    });
+    start(t);
+    expect(await screen.findByTestId('subscriptions.github.loading')).toBeInTheDocument();
+    await act(async () => release());
+    expect(await screen.findByTestId('subscriptions.github.failed')).toHaveAttribute('data-code', 'unavailable');
+    fail = false;
+    fireEvent.click(screen.getByTestId('subscriptions.github.reload'));
+    expect(await screen.findByTestId('subscriptions.github.now')).toHaveTextContent(/^50% free$/);
+    expect(screen.queryByTestId('subscriptions.github.failed')).toBeNull();
+  });
+
+  it('takes the figures of an earlier read away when a later one is denied, until one succeeds', async () => {
+    const t = await world();
+    asPlatformAdmin(t);
+    const intervals = vi.spyOn(globalThis, 'setInterval');
+    let denied = false;
+    t.client.on(QUOTA, () => {
+      if (denied) throw new HubError('forbidden', 403);
+      return quotaOf([EMPTY_INSTALLATION], 'installation:31');
+    });
+    start(t);
+    expect(await screen.findByTestId('subscriptions.github.now')).toHaveTextContent(/^0% free$/);
+    denied = true;
+    const refreshes = intervals.mock.calls.filter(([, delay]) => delay === REFRESH_MS);
+    intervals.mockRestore();
+    await act(async () => refreshes.forEach(([tick]) => (tick as () => void)()));
+    expect(await screen.findByTestId('subscriptions.github.failed')).toHaveAttribute('data-code', 'forbidden');
+    expect(screen.queryByTestId('subscriptions.github.now')).toBeNull();
+    expect(within(screen.getByTestId('subscriptions.github')).queryByTestId('uplot')).toBeNull();
+    denied = false;
+    fireEvent.click(screen.getByTestId('subscriptions.github.reload'));
+    expect(await screen.findByTestId('subscriptions.github.now')).toHaveTextContent(/^0% free$/);
+  });
+
+  it('gives more than four identities a colour each', async () => {
+    const t = await world();
+    asPlatformAdmin(t);
+    t.client.on(QUOTA, () =>
+      quotaOf(
+        [1, 2, 3, 4, 5].map((id) => quotaLine(`account:${id}`, [1, 2])),
+        null,
+      ),
+    );
+    start(t);
+    const part = await screen.findByTestId('subscriptions.github');
+    expect(await within(part).findByTestId('uplot')).toHaveAttribute('data-palette', '8');
+  });
+
+  it('takes no answer after the page is left', async () => {
+    const t = await world();
+    asPlatformAdmin(t);
+    const releases: (() => void)[] = [];
+    t.client.on(QUOTA, async () => {
+      const fails = releases.length === 1;
+      await new Promise<void>((done) => releases.push(done));
+      if (fails) throw new HubError('unavailable', 503);
+      return quotaOf([], null);
+    });
+    start(t);
+    fireEvent.click(await screen.findByTestId('subscriptions.history.range.7d'));
+    await waitFor(() => expect(releases).toHaveLength(2));
+    cleanup();
+    await act(async () => releases.forEach((release) => release()));
+    expect(screen.queryByTestId('subscriptions.github')).toBeNull();
+  });
+
+  it.each([
+    ['installation:31', { app: 'dfx-agent', account: 'example-org' }, 'example-org (App dfx-agent)'],
+    ['installation:31', { app: 'dfx-agent' }, 'App dfx-agent, installation 31'],
+    ['installation:31', {}, 'App installation 31'],
+    ['app:9', { app: 'dfx-agent' }, 'App dfx-agent itself'],
+    ['app:9', {}, 'GitHub App 9'],
+    ['account:7', { account: 'Example-User' }, 'Account Example-User'],
+    ['account:7', {}, 'GitHub account 7'],
+    ['key:abcdef0123456789abcdef0123456789', {}, 'Access token abcdef'],
+  ])('names %s with %o', (identity, more, name) => {
+    const { t } = createI18n('en');
+    expect(quotaName(t, quotaLine(identity, [], more) as never)).toBe(name);
   });
 });

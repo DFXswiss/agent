@@ -43,6 +43,9 @@ import psycopg
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AuditRow
 from agent_hub.audit.recorder import deferred, unchanged
+from agent_hub.db import kept
+from agent_hub.db.arrays import uuid_array
+from agent_hub.db.kept import Read
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.stream.publish import Audience, publish
@@ -171,13 +174,18 @@ def readable(connection: Connection, orgs: Iterable[UUID], users: Iterable[UUID]
     return {(org_id, user_id): name for org_id, user_id, name in rows}
 
 
+def named_read(orgs: Iterable[UUID]) -> Read:
+    """The read of `named`."""
+    return Read(_NAMED, (uuid_array(sorted(set(orgs))),))
+
+
 def named(connection: Connection, orgs: Iterable[UUID]) -> list[dict[str, Any]]:
     """`{org_id, unique_name, former_names}` of those of `orgs` that have or had a name, by ID; the caller names only
     organizations the receiver reads. Without organizations no statement."""
-    wanted = sorted(set(orgs))
+    wanted = list(orgs)
     if not wanted:
         return []
     return [
         {"org_id": str(org_id), "unique_name": name, "former_names": list(former)}
-        for org_id, name, former in connection.execute(_NAMED, (wanted,)).fetchall()
+        for org_id, name, former in kept.rows(connection, named_read(wanted))
     ]

@@ -223,6 +223,8 @@ request (spec 16 §18.1 step 3): a change of the file on `develop` counts only o
 Put a valid
 `.agent/ci.json` on the base branch before the first release pull request; while it has none, no check runs
 (`ci.head_without_checks`) and a gated `github.merge` refuses.
+A `timeout_seconds` from 5281 to 21600 that `main` still holds from before the limit of 5280 is read as 5280, with the log line `ci.definition_deprecated` ([ADR-1849](../adr/1849-a-test-or-ci-vm-lives-at-most-90-minutes.md), addendum of 2026-12-27).
+A controller from before that addendum fails the release pull request with `timeout_seconds above 5280` until it is updated (section 6); the updated controller checks the same head again without a push.
 
 When no release pull request of the pair is open and the head branch is ahead, the controller opens one through the
 app within one poll interval: title `Release: <head> -> <base>`, author the app's bot, the commit count and the
@@ -699,7 +701,7 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   decide (docs/platform/pull-request-records.md) "waiting for a clean Review 1 record of this head", and only that
   record starts it - and the head's page shows `held`; no VM is asked for.
   The label `ci` does not lift that hold, and a new head needs its own Review 1
-  comment.
+  comment, or a Review 1 record of its own or carried over by the hub (`docs/a38.md`, section "Review records").
   Only a release rule's pull request is not held (`rule=release_rule`).
 - A draft without the label `ci` starts nothing: no attribution, no audit row, no status, no VM.
   The exception (2026-12-26): where the review records decide, a clean Review 1 record of the current head starts its light checks on the next poll, on a draft without the label as well, and nobody sets `ci` there.
@@ -744,6 +746,7 @@ explicit order - comments on the pull request, on a line of its own:
 /agent-ci run <40-hex head sha> platform legacy
 ```
 
+Give the command only when every light check of the head is green ([ADR-3478](../adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)); the controller does not check that.
 The first form starts every heavy check of the base's `.agent/ci.json` on that head, the second the named checks
 (light ones too).
 The SHA should be the pull request's current head (`gh pr view <n> --json headRefOid`); a command for

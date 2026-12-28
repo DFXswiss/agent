@@ -18,7 +18,6 @@
         "uptime_seconds": 120,
         "reachable": true,
         "state": "running",
-        "free_vm_slots": null,
         "free_mem_bytes": null,
         "net_rx_rate": null,
         "net_tx_rate": null,
@@ -57,5 +56,5 @@
   "workvms": [],
   "truncated": false,
   "total": 137,
-  "next_before": "eyJhdCI6MTc5NTE3NjAwMDAwMDAwMCwiaWQiOiJ2bS0wYTFiMmMzZCJ9"
+  "next_before": "eyJhdCI6MTc5NTI2MjQwMDAwMDAwMCwiaWQiOiIwMTkzMDAwNC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwMDQifQ"
 }

@@ -277,7 +277,7 @@ function UsageDetail({
 }) {
   const { t, locale } = useTexts();
   const state = useUsagePeriod();
-  const usage = useUsage(state.period, state.range);
+  const usage = useUsage(state.period, state.range, id);
   const names = useUsageNames(rows);
   const list = usage.invalid ? null : (usage.answer?.subscriptions ?? null);
   const found = list?.find((item) => item.subscriptionId === id) ?? null;

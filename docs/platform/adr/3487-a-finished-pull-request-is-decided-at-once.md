@@ -1,0 +1,97 @@
+# ADR-3487: A finished pull request is decided at once
+
+Status: Accepted (2026-12-27), on the owner's order of that day that the hub's own Ready must not make its facts stale and that the green status of the last check triggers the decision directly.
+It amends [ADR-2939](2939-the-facts-of-a-merge-are-built-by-the-event.md) and [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 2.
+
+- [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-93](../KONZEPT.md#e-93)
+- Deviates from DESIGN.md: no
+- Summary: a Ready keeps the facts of its head, a merge state GitHub has not computed yet decides nothing and is read again, and every build is followed at once by the decision and the coordinator's step.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+DFXswiss/agent#3449 was finished on 2026-12-27 and still waited 4 minutes and 4 seconds for its merge.
+
+- **Green status to Ready, 93 seconds.**
+  The coordinator decided only in its sweep, once a minute, which no check woke.
+  The Ready was then a step of the session.
+  Why the hub's own Ready did not act is not proven: a Ready the hub dropped left no trace, neither in the log nor in the audit.
+- **Ready to rebuilt facts, 72 seconds.**
+  A Ready moves `hub.core_pull.changed_at` like every other change, so the facts of the same head counted as old and were built anew.
+- **Rebuilt facts to the merge, 79 seconds.**
+  GitHub computes on demand whether it can merge and answers `mergeable` null meanwhile.
+  The build turned null into "not mergeable", and the hub then left the pull request alone on that build for a minute.
+  That GitHub answered null for #3449 is inferred, not proven.
+  The reader also decided the pull requests of a pass only after the last build of that pass.
+
+## Decision
+
+1. **A Ready alone keeps the facts of its head** (`agent_hub.automerge.readied`).
+   The delivery notes the times of the row before and after it when it changed nothing but the draft.
+   The next build then asks GitHub for the pull request once and for the checks of its merge commit, takes the new draft and the merge state into the kept facts, and builds nothing else.
+2. **Any doubt ends in the whole build.**
+   The facts are kept only while all of this holds:
+   - they knew the state right before the Ready, and no delivery that changes a fact was handed to the pull reader between the build and the Ready or since the Ready.
+     Every such delivery moves `hub.core_pull.changed_at` in the transaction that hands it over;
+   - GitHub's own answer says the same as at the build of the draft, beside the draft and the merge state;
+   - the inputs from the hub's own tables, the setting for ignored test runs among them, the proven tips of the base and of the default branch, and the standing answers about the repository and the rules of the base are the same;
+   - both tips were first seen at least 10 seconds before the build, because GitHub may answer files from an older copy until then;
+   - no approval was counted, because its author may lose the right to write and no delivery says so;
+   - the build is at most `REBUILD_S` old, no read of it failed, and it judged no ignored row, because the task such a row names may close;
+   - nobody holds the draft, the rows of its heavy runs are judged, and the head is neither a fork's nor a release's;
+   - neither the old nor the new merge commit of GitHub, also when they are the same, has a check or a run of its own.
+
+   Amended on 2026-12-28 after Review 2 of #3487: the default branch, the standing answers, the ignored and unjudged rows and the checks of an unchanged merge commit were missing in this list.
+   A Ready could keep a green result that a whole build would have turned red.
+
+   The facts keep the time of their build, so they age as before.
+   A pull request that goes back to draft is always built.
+
+   A delivered GitHub review moved `changed_at` only through the reader's queued read, so a Ready before that read would have kept facts without it.
+   Now the delivery itself moves it (`pulls.handoff.OUTDATED`), always beyond the row's newest time.
+   This holds for every action and state of a review, because even a mere remark replaces its author's approval of the head.
+   While the review comments decide (switch `records_decide` off), an edited or deleted comment moves it as well; a new one shows in GitHub's count of comments.
+3. **`mergeable` null decides nothing.**
+   Both jobs, `pulls.ready` and `pulls.read`, read the pull request again after 1, 1 and 1 second.
+   When GitHub still has no answer, the kept facts say so (`mergeable_unread`), and no merge is ordered, refused or assessed on them.
+   The pull request is built again at once and after 4, 15 and 60 seconds, as one with missing facts (ADR-2939 point 7).
+4. **Each build is followed at once.**
+   The reader decides a pull request right after its own build, as `pulls.ready` does.
+   A decision that a build asked for ignores that the same facts were decided before.
+   A decision that fails is logged and ends no other build; the job raises the first such failure at its end.
+5. **The coordinator takes its step right after that decision** (`coordinator.jobs.step_pull`), for exactly the tasks that drive the changed pull request.
+   It also takes it when a build that failed or left facts missing succeeds on its repeat.
+   It takes none within a minute after the hub recorded its own Ready of the head, so the session is not asked for the same Ready.
+   The sweep stays as the net.
+6. **A dropped Ready names its reason in the log**: `ready not recorded … reason=…` and `automerge.hub_decide ready dropped … reason=…`.
+   The log is the place, because the decision is rolled back together with its audit rows.
+   A hub process writes `ready not recorded` again for a pull request only when its head or the reason changed.
+
+## Consequences
+
+- No condition of a merge changes.
+- A green check needs no new trigger: its delivery already begins `pulls.ready`, and the decision and the step now follow that build.
+- `agent/light-checks` stays outside of this: it is the hub's own status, made from the checks whose deliveries begin the build.
+- A Ready costs usually four reads in place of a build: the pull request, and the check runs, statuses and workflow runs of its merge commit.
+  The hub's own rows prove those three only about 65 seconds after the Ready.
+  Another merge commit adds the same three, a merge state `unstable` the checks of the head, and a merge state GitHub still computes up to three reads.
+- A draft with a counted approval, or one built right after a push to its base or the default branch, is built whole after its Ready.
+- The reader's builds may wait up to 3 seconds for the merge state of one pull request.
+- The memory of the drafts lives in the process: after a restart the next Ready is followed by a whole build, as before.
+- A review or a check whose delivery has not arrived is seen when it arrives, as for any fresh facts.
+- A delivered GitHub review makes the kept facts old at once, so the pull request is built right then.
+  When the reader's read then changes the row as well, it is built a second time; before, only that second build ran.
+- The decisions run one after the other on the loop of the builds, as every statement of a build does.
+  They ask GitHub nothing, and two at once would only take the audit lock from each other.
+  The coordinator's step after them writes its audit row and waits for the global audit lock, as in its sweep.
+- Known case: when the reader's queued read after a Ready finds the merge state not computed yet, it sets `mergeable_pending_since`, which moves `changed_at`, so the kept facts are old again and cost one whole build; a later pull request repairs it.
+- The database does not change, and no request of the API runs any of this.
+
+## Alternatives
+
+- Drop the note of the Ready and the remembered draft when a review arrives: rejected, because this memory changes only after the delivery's commit, so a Ready could still keep the facts in between.
+- Leave `draft` out of the trigger that moves `changed_at`: rejected, because the coordinator and other readers of the row need that time, and the merge state must be read after a Ready anyway.
+- Renew the facts as an unchanged build (ADR-2939, "Requests of a build", point 7): rejected, because the mirror proves itself complete only about 65 seconds after a change.
+- Wake the coordinator's whole sweep for each check: rejected, because it decides up to 500 tasks for one changed pull request.
+- Take null for "mergeable": rejected, because a merge would then be ordered on a fact nobody read.

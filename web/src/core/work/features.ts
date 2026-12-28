@@ -193,15 +193,6 @@ export const pullsAgeFilterOn = (state: StoreState): boolean => featureOn(state.
  *  no `age`, whatever the address says (ADR-1516 section 11). */
 export const pullsAgeFilterActive = (state: StoreState): boolean => pullsOnePageOn(state) && pullsAgeFilterOn(state);
 
-/** The working mode `coordinator` as the chosen default of a new task (ADR-1417 addendum "The chosen default",
- *  contracts/changes/COORDINATOR-DEFAULT.md): on, the field "Working modes" of the composer starts with `coordinator`
- *  ticked while the hub offers it, the person may untick it, and the ticked mode goes with the task as that person's
- *  choice (`ui/composer/Composer.tsx`). Off, the field starts empty. */
-export const COORDINATOR_DEFAULT = 'coordinator_default';
-
-/** Whether this hub has the coordinator as the chosen default of a new task switched on. */
-export const coordinatorDefaultOn = (state: StoreState): boolean => featureOn(state.config.config, COORDINATOR_DEFAULT);
-
 /** The records of a pull request (docs/platform/pull-request-records.md, "The page"): on, the page
  *  `/github/:owner/:repo/pull/:number` shows per organization that links the pull request the reviews of its head, the
  *  other records of the head and the earlier heads (`ui/records/PullRecords.tsx`). Off, the page is as before; no new
@@ -235,7 +226,8 @@ export const taskTodosOn = (state: StoreState): boolean => featureOn(state.confi
 export const TODOS_ROUTE: FeatureHandle = { feature: TASK_TODOS };
 
 /** The subscriptions owned by an organization (ADR-1892): the switch the organization's KAS login needs, since an
- *  admin's organizations come from it (`adminOrgIds` of `core/subscriptions/orgs.ts`, which also names the switch). */
+ *  admin's organizations come from it (`adminOrgIds` of `core/subscriptions/orgs.ts`, which also names the switch), and
+ *  the route `/subscriptions/orgs`, the organizations' subscriptions that need an admin. */
 export const ORG_SUBSCRIPTIONS_ROUTE: FeatureHandle = { feature: 'org_subscriptions' };
 
 /** The organization's KAS login (ADR-418 as amended on 2026-12-23, `core/credentials/orgkas.ts`, which also names the

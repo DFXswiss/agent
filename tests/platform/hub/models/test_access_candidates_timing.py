@@ -153,8 +153,6 @@ HUB_LINE = re.compile(r"hub\.request method=POST route=(\S+) kind=\w+ status=(\d
 ROOM = {
     **CAPACITY,
     "vm_memory_budget_mib": 1_048_576,
-    "vm_slots_total": 512,
-    "vm_slots_free": 512,
     "memory_free_mib": 1_048_576,
 }
 """Room for every session the series place on the scene's device; without free RAM for its VM a child waits, with the
@@ -264,10 +262,11 @@ def _restart(keys: Keys) -> None:
     every `functools` cache of the hub's modules (`summary.ms_text`, `summary._kind`, `quotas._reset` among them),
     the verified organization logs (`orgs.logs.ORG_LOGS`), the verified platform states (`orgs.logs.PLATFORM_LOGS`),
     the kept signature checks (`verdict._SIGNED`), the hub's other kept results (`KEPT`) and the shapes the request
-    timing has seen; then every connection of the pool is replaced by a new one, without a prepared plan and warmed as
-    the served hub warms its own (`_new_connections`). What stays warm: the imported modules, the hub context with its
-    app, routes and configuration and the bindings made at its start (which a start makes again before it serves), and
-    the database server's buffers and the machine's file cache (the server is not restarted)."""
+    timing has seen; then every connection of the pool is replaced by a new one, warmed as the served hub warms its
+    own, with the registration's reads prepared and no other plan (`_new_connections`). What stays warm: the
+    imported modules, the hub context with its app, routes and configuration and the bindings made at its start (which
+    a start makes again before it serves), and the database server's buffers and the machine's file cache (the server
+    is not restarted)."""
     for name, module in list(sys.modules.items()):
         if name != "agent_hub" and not name.startswith("agent_hub."):
             continue
@@ -291,7 +290,8 @@ def _new_connections(keys: Keys) -> None:
     """Every connection of the pool closed and replaced by a new one, as after a restart: a closed connection given
     back is discarded and the pool opens another (psycopg_pool). Each new one is warmed before it is lent, as the
     served hub warms every connection of its lanes before it serves (`open_served_pool`, `configure_warm`; the pool of
-    the scene opens them cold): the catalog caches know the tables of `hub`, no statement is prepared."""
+    the scene opens them cold): the catalog caches know the tables of `hub`, and of all statements only the
+    registration's reads are prepared (`agent_hub.operations.rehearsal`)."""
     pool = keys.hub.pool
     held = [pool.getconn() for _ in range(int(pool.get_stats().get("pool_size", 1)))]
     for connection in held:

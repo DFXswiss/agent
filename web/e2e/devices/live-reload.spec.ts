@@ -16,13 +16,16 @@ test('a session state sent while the channel was down shows after the reconnect'
   // the task's state line is the card "Agent" of the tab "Details" (the DFX Work design)
   await page.getByTestId('task.tabs.details').click();
   const state = page.getByTestId('task.state');
-  await expect(state).toHaveAttribute('data-state', 'starting');
+  // the hub places the session after its answer (ADR-2431): the page read the task before or after that, and without the
+  // channel it hears of nothing later
+  await expect(state).toHaveAttribute('data-state', /^(scheduling|starting)$/);
+  const before = (await state.getAttribute('data-state'))!;
   // the state stands in the account menu; the header's live region says it with the menu closed
   const connection = page.getByTestId('shell.connection.announce');
   await expect(connection).toHaveText('Connection lost, reconnecting');
   const session = await mainSession(task);
   await walk(session.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
-  await expect(state).toHaveAttribute('data-state', 'starting');
+  await expect(state).toHaveAttribute('data-state', before);
   // the hub is reachable again: the reconnect's `hello` makes the page load the task with its sessions
   await page.unroute(STREAM);
   await expect(connection).toHaveText('Connection is live', { timeout: 40_000 });

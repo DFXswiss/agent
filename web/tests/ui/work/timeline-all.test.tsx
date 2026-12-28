@@ -8,6 +8,7 @@ import { HubError } from '../../../src/core/net/signedFetch';
 import { OTHER_TOPIC, TOPIC } from '../../core/work/fixtures';
 import { taskRow } from '../../core/tasks/world';
 import { C1, C2, E1, E2, E3, mountTimeline, task, timelineAnswer, timelinePath, timelineWorld } from './timeline-kit';
+import { readOn, toEnd } from '../reach';
 
 afterEach(() => {
   cleanup();
@@ -18,14 +19,10 @@ const items = () => screen.queryAllByTestId('timeline.page.item');
 const keys = () => screen.queryAllByTestId('timeline.page.link').map((link) => link.textContent);
 const READ = (org: string) => `GET /v1/orgs/${org}/topics/${TOPIC}/timeline`;
 
-/** "Load more" at the end of the rows read: the list's window moved there through "older" first. */
-async function loadMore(): Promise<HTMLElement> {
+/** The reader scrolls to the end of the rows read. */
+async function scrollDown(): Promise<void> {
   await screen.findByTestId('timeline.page.rows');
-  for (let older = screen.queryByTestId('timeline.page.rows.older'); older !== null;) {
-    fireEvent.click(older);
-    older = screen.queryByTestId('timeline.page.rows.older');
-  }
-  return screen.findByTestId('timeline.page.rows.load-more');
+  toEnd('timeline.page.rows');
 }
 
 describe('the full list of the timeline', () => {
@@ -86,11 +83,11 @@ describe('the full list of the timeline', () => {
     for (const [at, id] of many.entries()) task(w.t, id, { issue_type: 'epic', number: 100 + at }, `Epic ${at}`);
     w.pages[''] = many;
     mountTimeline(w.t, timelinePath(w.t, '/all'));
-    const more = await loadMore();
+    await scrollDown();
     expect(within(screen.getByTestId('timeline.page.sort')).getAllByRole('option')).toHaveLength(1);
-    fireEvent.click(more);
+    readOn('timeline.page.rows');
     await waitFor(() => expect(screen.getByTestId('timeline.page.count')).toHaveTextContent('103'));
-    expect(screen.queryByTestId('timeline.page.rows.load-more')).toBeNull();
+    expect(screen.queryByTestId('timeline.page.rows.older')).toBeNull();
     expect(new URLSearchParams(w.t.client.of(READ(w.t.org)).at(-1)!.target.split('?')[1]).get('cursor')).toBe('100');
     expect(within(screen.getByTestId('timeline.page.sort')).getAllByRole('option')).toHaveLength(2);
   });
@@ -250,11 +247,12 @@ describe('the full list of the timeline', () => {
     });
     mountTimeline(w.t, timelinePath(w.t, '/all'));
     fail = true;
-    fireEvent.click(await loadMore());
+    await scrollDown();
+    readOn('timeline.page.rows');
     expect(await screen.findByTestId('timeline.page.failed')).toHaveAttribute('data-code', 'unavailable');
     expect(items().length).toBeGreaterThan(0);
     fail = false;
-    fireEvent.click(await screen.findByTestId('timeline.page.rows.load-more'));
+    readOn('timeline.page.rows');
     await waitFor(() => expect(screen.queryByTestId('timeline.page.failed')).toBeNull());
     const cursors = w.t.client
       .of(READ(w.t.org))

@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import io
 import os
 import tarfile
+import threading
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -137,6 +142,99 @@ def test_the_writer_and_the_reader_as_file_objects(tmp_path: Path) -> None:
     assert source.read() == b""  # past the end
     source.close()
     source.close()
+
+
+class Watched:
+    """Stands before the raw file and the cipher of an open writer: notes the index of every segment sealed and runs
+    `before` ahead of each write to the disk."""
+
+    def __init__(self, out: Any, before: Callable[[], None]) -> None:
+        self.raw, self.aead, self.before = out._raw, out._aead, before
+        self.indexes: list[int] = []
+        out._raw = out._aead = self
+
+    def encrypt(self, nonce: bytes, data: bytes, aad: bytes) -> bytes:
+        self.indexes.append(int.from_bytes(nonce, "big"))
+        return bytes(self.aead.encrypt(nonce, data, aad))
+
+    def write(self, data: bytes) -> int:
+        self.before()
+        return int(self.raw.write(data))
+
+    def close(self) -> None:
+        self.raw.close()
+
+
+@pytest.mark.parametrize("second", ["close", "write"])
+def test_two_threads_on_one_writer_never_use_an_index_twice(tmp_path: Path, second: str) -> None:
+    """A write whose awaiting call was cancelled goes on in its pool thread; a close or a write from another thread
+    waits for it. Without that both sealed a segment with the same index: one key and nonce for two contents, in a file
+    that opens no more."""
+    seal = sealfile.task_seal(TASK)
+    path = tmp_path / "f"
+    data, more = os.urandom(2 * sealfile.SEGMENT + 7), b"" if second == "close" else os.urandom(sealfile.SEGMENT)
+    begun, go = threading.Event(), threading.Event()
+
+    def slowed() -> None:
+        if not begun.is_set():
+            begun.set()
+            go.wait(5.0)
+
+    out = sealfile.open_write(path, seal)
+    watched = Watched(out, slowed)
+    with ThreadPoolExecutor(2) as pool:
+        writing = pool.submit(out.write, data)
+        assert begun.wait(5.0)
+        other: Future[Any] = pool.submit(out.close) if second == "close" else pool.submit(out.write, more)
+        with pytest.raises(TimeoutError):
+            other.result(0.2)  # it waits
+        go.set()
+        assert writing.result(5.0) == len(data)
+        other.result(5.0)
+    out.close()
+    assert watched.indexes == list(range(len(watched.indexes)))
+    assert sealfile.read_bytes(path, seal) == data + more
+
+
+def test_nothing_is_sealed_after_a_write_that_failed(tmp_path: Path) -> None:
+    """A segment that did not reach the disk (a full one) has used its index: the close seals nothing under it again,
+    says that the file is not whole, and the file does not open."""
+    seal = sealfile.task_seal(TASK)
+    path = tmp_path / "f"
+
+    def full() -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    out = sealfile.open_write(path, seal)
+    watched = Watched(out, full)
+    with pytest.raises(OSError, match="No space left"):
+        out.write(b"x" * (sealfile.SEGMENT + 1))
+    with pytest.raises(OSError, match="an earlier write") as refused:
+        out.close()
+    assert refused.value.errno == errno.ENOSPC
+    assert out.closed
+    assert watched.raw.closed
+    assert watched.indexes == [0]
+    with pytest.raises(CryptoError):
+        sealfile.read_bytes(path, seal)
+
+
+@pytest.mark.parametrize("error", [RuntimeError("cipher"), OSError("no number")], ids=["no-os-error", "no-number"])
+def test_a_write_that_failed_without_an_error_number_counts_as_an_io_error(tmp_path: Path, error: Exception) -> None:
+    """A segment that failed for another reason than the system's, or without its number: the close says `EIO`."""
+    path = tmp_path / "f"
+
+    def failing() -> None:
+        raise error
+
+    out = sealfile.open_write(path, sealfile.task_seal(TASK))
+    watched = Watched(out, failing)
+    with pytest.raises(type(error), match=str(error)):
+        out.write(b"x" * (sealfile.SEGMENT + 1))
+    with pytest.raises(OSError, match="an earlier write") as refused:
+        out.close()
+    assert refused.value.errno == errno.EIO
+    assert watched.indexes == [0]
 
 
 def test_a_refusal_carries_no_context(tmp_path: Path) -> None:
