@@ -4,7 +4,7 @@ renewal of its subscription.
 A renewal revokes the former access token at once. The upstream double below does what the provider does: a renewal
 makes the former token invalid in the middle of a turn, so the turn's next request is refused (`401`) and the turn
 ends with the error. The runner holds the session's prompts from that `usage` record on, waits until its turn ended
-and its gateway holds a valid access - the renewed file or record of the ordered subscription, or the entry a new
+and its gateway holds a valid access - the renewed record of the ordered subscription, or the entry a new
 order of the hub names; never another one this device picked -, and continues the session with the renewal sentence:
 no person writes anything. The audit `session.model_switched` of it is the hub's, this device writes none. After a
 few continuations without a successful answer, without a valid access in time, or when the session ended, the error
@@ -20,7 +20,6 @@ import asyncio
 import io
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -38,10 +37,10 @@ from agent_runner.vm import records as vm_records
 
 from ..credentials.continued import continued_audits, continued_request, set_turn
 from ..credentials.kit import BOB
-from ..sessions.kit import desired, session_id
-from .fallback_kit import AT, HOUR, FKit, fallback_kit, listed, on_file, order, state
+from ..sessions.kit import desired, order_wire, session_id
+from .fallback_kit import AT, ENTRY_A, ENTRY_B, HOUR, FKit, fallback_kit, listed, on_entry, order, state
 from .kit import ALICE, OPUS, TOKEN, api_key_body, model_env, store_record, subscription_body
-from .test_operator import pool_dir, put, token
+from .test_operator import token
 
 NEW = token(9)
 """The access token a renewal hands out."""
@@ -63,29 +62,34 @@ class Upstream:
         return 200 if held in self.valid else 401
 
 
-def run(dsn: str, tmp_path: Path | None, body: Body, **options: Any) -> None:
+def run(dsn: str, body: Body, **options: Any) -> None:
     async def main() -> None:
-        async with model_env(dsn) as env:
-            directory = None if tmp_path is None else pool_dir(tmp_path)
-            async with fallback_kit(env, directory, **options) as found:
-                found.kit.session_env.clock = found.clock
-                await body(found)
+        async with model_env(dsn) as env, fallback_kit(env, **options) as found:
+            found.kit.session_env.clock = found.clock
+            await body(found)
 
     asyncio.run(main())
 
 
 def first_order(found: FKit) -> Order:
-    """What the hub of these suites orders for a new session: the operator's file `a` where the kit has the pool,
-    else the owner's own subscription."""
-    directory = found.pool.directory
-    pooled = directory is not None and (directory / "a.token").exists()
-    return orders.parse(on_file("a")) if pooled else Order(1, "subscription", "own")
+    """What the hub of these suites orders for a new session: the shared subscription `a` where the kit has the
+    pool, else the owner's own subscription."""
+    pooled = operator.pool_for(found.context) is found.pool
+    return orders.parse(on_entry("a")) if pooled else Order(1, "subscription", "own")
 
 
 async def running(found: FKit, n: int = 1, state_: str = "working", **overrides: Any) -> str:
+    """A started session. The device state lists it with its order while it starts: the runner opens the record of a
+    shared subscription only for an order of the device state or a session bound to it (`operator.refresh_shared`) -
+    afterwards the session's binding does that, and the state is again the one the test set."""
+    before = found.kit.session_env.desired
+    assert before is not None, "the kit starts with a device state"
     if "model_access_pref" not in overrides:
-        overrides.setdefault("access", first_order(found))
+        given = first_order(found)
+        found.set_desired(state(listed(n, order_wire(given), **overrides)))
+        overrides.setdefault("access", given)
     assert (await found.start(n, **overrides)).started, found.log()
+    found.set_desired(dict(before))
     await found.state(session_id(n), state_)
     return session_id(n)
 
@@ -116,14 +120,14 @@ async def deferred(found: FKit, sid: str) -> bool:
     return credit.deferred(found.kit.session_env, await found.stored(sid))
 
 
-def test_the_renewal_of_the_operator_file_in_the_middle_of_a_turn(store_dsn: str, tmp_path: Path) -> None:
+def test_the_renewal_of_the_shared_subscription_in_the_middle_of_a_turn(store_dsn: str) -> None:
     async def body(found: FKit) -> None:
         sid = await running(found)
-        assert found.pool.bindings == {sid: "a"}
+        assert found.pool.bindings == {sid: ENTRY_A}
         upstream = Upstream(token(1), token(2))
         assert await request(found, upstream, sid) == 200
-        # the file is renewed: the provider revokes the former token before the gateway has the new one
-        put(found.pool.directory, "a", NEW)  # type: ignore[arg-type]
+        # the subscription is renewed: the provider revokes the former token before the gateway has the new one
+        found.replace("a", NEW)
         upstream.renew(token(1), NEW)
         assert await request(found, upstream, sid) == 401
         assert f"runner.model access_refused session_id={sid} access=operator" in found.log()
@@ -152,14 +156,14 @@ def test_the_renewal_of_the_operator_file_in_the_middle_of_a_turn(store_dsn: str
         for secret in (token(1), NEW):
             assert secret not in found.log()
 
-    run(store_dsn, tmp_path, body, own=False)
+    run(store_dsn, body, own=False)
 
 
-def test_a_new_token_that_arrived_before_the_refusal_continues_at_once(store_dsn: str, tmp_path: Path) -> None:
+def test_a_new_token_that_arrived_before_the_refusal_continues_at_once(store_dsn: str) -> None:
     async def body(found: FKit) -> None:
         sid = await running(found, state_="idle")
         upstream = Upstream(token(1), token(2))
-        put(found.pool.directory, "a", NEW)  # type: ignore[arg-type]
+        found.replace("a", NEW)
         upstream.renew(token(1), NEW)
         await gateways.refresh(found.kit.session_env, await found.stored(sid))  # the operator task's tick
         assert held_token(found, sid) == NEW
@@ -176,32 +180,32 @@ def test_a_new_token_that_arrived_before_the_refusal_continues_at_once(store_dsn
         assert found.guest.texts() == [fallback.RENEWED]
         assert await audits(found) == []
 
-    run(store_dsn, tmp_path, body, own=False)
+    run(store_dsn, body, own=False)
 
 
-def test_a_refused_file_that_is_not_renewed_keeps_the_session_until_the_hub_orders_another_file(
-    store_dsn: str, tmp_path: Path
+def test_a_refused_subscription_that_is_not_renewed_keeps_the_session_until_the_hub_orders_another(
+    store_dsn: str,
 ) -> None:
     async def body(found: FKit) -> None:
         sid = await running(found)
-        upstream = Upstream(token(2))  # the file `a` was revoked from outside and never replaced
+        upstream = Upstream(token(2))  # `a` was revoked from outside and never replaced
         assert await request(found, upstream, sid) == 401
         await found.state(sid, "idle")
-        # the file `b` would work, but this device moves no session by itself: it waits for the hub
+        # `b` would work, but this device moves no session by itself: it waits for the hub
         await fallback.run_once(found.deliverer)
-        assert found.pool.bindings == {sid: "a"}
+        assert found.pool.bindings == {sid: ENTRY_A}
         assert found.guest.texts() == []
         assert held(found, sid)
-        # the hub learned the refusal and orders the other file: provisioned in place, then continued
-        found.set_desired(state(listed(1, on_file("b", 2))))
+        # the hub learned the refusal and orders the other one: provisioned in place, then continued
+        found.set_desired(state(listed(1, on_entry("b", 2))))
         await fallback.run_once(found.deliverer)
-        assert found.pool.bindings == {sid: "b"}
+        assert found.pool.bindings == {sid: ENTRY_B}
         assert held_token(found, sid) == token(2)
         assert found.guest.texts() == [fallback.RENEWED]
         assert not held(found, sid)
         assert await request(found, upstream, sid) == 200
 
-    run(store_dsn, tmp_path, body, own=False)
+    run(store_dsn, body, own=False)
 
 
 def refuse_model(found: FKit, sid: str, model: str = OPUS) -> None:
@@ -209,7 +213,7 @@ def refuse_model(found: FKit, sid: str, model: str = OPUS) -> None:
     found.emit(429, sid, model=model, refusal=NOT_IN_PLAN)
 
 
-def test_a_model_the_subscription_does_not_cover_waits_for_the_order_of_the_hub(store_dsn: str, tmp_path: Path) -> None:
+def test_a_model_the_subscription_does_not_cover_waits_for_the_order_of_the_hub(store_dsn: str) -> None:
     """HOT-26, ADR-081 section 4 point 8 and ADR-818 section 6: the session keeps its model and its prompts wait; the
     hub learns the refusal and decides. Another subscription of the organization takes the session in place; a wait
     or another access kind is carried out like any order; this device picks nothing and remembers no access as not
@@ -227,14 +231,14 @@ def test_a_model_the_subscription_does_not_cover_waits_for_the_order_of_the_hub(
         assert f"model_refused session_id={sid} access=operator model={OPUS}" in found.log()
         sent = await found.kit.of_kind("access_observation")
         assert [(item["status"], item["model"]) for item in sent] == [(NOT_IN_PLAN, OPUS)] * 2
-        # nothing is marked and nothing is picked: the file `b` is there and the session stays on `a`
+        # nothing is marked and nothing is picked: `b` is there and the session stays on `a`
         await fallback.run_once(found.deliverer)
-        assert (found.pool.bindings, found.guest.texts(), held(found, sid)) == ({sid: "a"}, [], True)
+        assert (found.pool.bindings, found.guest.texts(), held(found, sid)) == ({sid: ENTRY_A}, [], True)
         assert await found.limits() == 0
-        # the hub orders the other file: provisioned in place, and the session is told
-        found.set_desired(state(listed(1, on_file("b", 2))))
+        # the hub orders the other one: provisioned in place, and the session is told
+        found.set_desired(state(listed(1, on_entry("b", 2))))
         await fallback.run_once(found.deliverer)
-        assert found.pool.bindings == {sid: "b"}
+        assert found.pool.bindings == {sid: ENTRY_B}
         assert found.guest.texts() == [fallback.MODEL_SERVED.format(model=OPUS)]
         assert not held(found, sid)
         assert await audits(found) == []
@@ -243,7 +247,7 @@ def test_a_model_the_subscription_does_not_cover_waits_for_the_order_of_the_hub(
         refuse_model(found, sid)
         await found.consume()
         until = AT + HOUR
-        waiting = {**on_file("b", 3), "wait": {"until": time_text(until), "dfx_choice": False}}
+        waiting = {**on_entry("b", 3), "wait": {"until": time_text(until), "dfx_choice": False}}
         found.set_desired(state(listed(1, waiting)))
         await fallback.run_once(found.deliverer)
         assert sid not in revocation.revocations(context).refused
@@ -252,10 +256,10 @@ def test_a_model_the_subscription_does_not_cover_waits_for_the_order_of_the_hub(
         assert pause is not None
         assert (pause.kind, pause.until) == (pauses.WAIT, pauses.stamp(until))
 
-    run(store_dsn, tmp_path, body, own=False)
+    run(store_dsn, body, own=False)
 
 
-def test_a_refused_model_without_an_order_in_time_is_given_up(store_dsn: str, tmp_path: Path) -> None:
+def test_a_refused_model_without_an_order_in_time_is_given_up(store_dsn: str) -> None:
     async def body(found: FKit) -> None:
         # a session that was suspended meanwhile (idle rule): its next prompt resumes it on its order
         other = await running(found, 2, state_="idle")
@@ -281,7 +285,7 @@ def test_a_refused_model_without_an_order_in_time_is_given_up(store_dsn: str, tm
         assert not held(found, fourth)
         assert (await found.kit.of_kind("access_observation"))[-1]["model"] == "claude-fable-5-2"
 
-    run(store_dsn, tmp_path, body, own=False)
+    run(store_dsn, body, own=False)
 
 
 def test_the_renewed_record_of_the_own_subscription(store_dsn: str) -> None:
@@ -302,13 +306,11 @@ def test_the_renewed_record_of_the_own_subscription(store_dsn: str) -> None:
         assert f"model_continued session_id={sid} from=subscription to=subscription cause=renewed" in found.log()
         assert await audits(found) == []  # the hub writes the row `renewed` when the record is stored
 
-    run(store_dsn, None, body)
+    run(store_dsn, body, pooled=False)
 
 
 @pytest.mark.parametrize("actor", [BOB, None])
-def test_the_renewal_keeps_the_person_of_the_interrupted_turn(
-    store_dsn: str, tmp_path: Path, actor: str | None
-) -> None:
+def test_the_renewal_keeps_the_person_of_the_interrupted_turn(store_dsn: str, actor: str | None) -> None:
     """HOT-51 point 7 (task "PRD-Betrieb der Passkey-Wallet", 2026-12-01): bob instructs the turn in alice's task; the
     provider revokes the session's token in the middle of it ("OAuth token revoked"), the turn ends, and the platform
     continues it on the renewed access. The renewal sentence carries the platform's sender line, but a `github.*` step
@@ -318,10 +320,10 @@ def test_the_renewal_keeps_the_person_of_the_interrupted_turn(
     async def body(found: FKit) -> None:
         sid = await running(found)
         await set_turn(found.env.pool, sid, actor)
-        upstream = Upstream(token(2))  # the file `a` was revoked and never replaced
+        upstream = Upstream(token(2))  # `a` was revoked and never replaced
         assert await request(found, upstream, sid) == 401
         await found.state(sid, "idle")  # the turn ended with the error; `idle` closes it, the person stays
-        found.set_desired(state(listed(1, on_file("b", 2))))  # the hub orders the file that works
+        found.set_desired(state(listed(1, on_entry("b", 2))))  # the hub orders the one that works
         await fallback.run_once(found.deliverer)
         assert found.guest.texts() == [fallback.RENEWED]
         assert found.guest.speakers() == [fallback.LINE]
@@ -336,7 +338,7 @@ def test_the_renewal_keeps_the_person_of_the_interrupted_turn(
         assert f"cause=renewed acting={actor or '-'}" in found.log()
         await found.env.sync.pusher.drain()  # the contract-checking hub takes the audit row
 
-    run(store_dsn, tmp_path, body, own=False)
+    run(store_dsn, body, own=False)
 
 
 def test_without_a_valid_access_in_time_the_error_stays(store_dsn: str) -> None:
@@ -352,15 +354,15 @@ def test_without_a_valid_access_in_time_the_error_stays(store_dsn: str) -> None:
         assert not held(found, sid)
         assert found.guest.texts() == []
 
-    run(store_dsn, None, body)
+    run(store_dsn, body, pooled=False)
 
 
-def test_after_a_few_failed_continuations_the_error_stays_visible(store_dsn: str, tmp_path: Path) -> None:
+def test_after_a_few_failed_continuations_the_error_stays_visible(store_dsn: str) -> None:
     async def body(found: FKit) -> None:
         sid = await running(found, state_="idle")
         upstream = Upstream()  # the new tokens do not work either
         for n in range(revocation.MAX_TRIES):
-            put(found.pool.directory, "a", token(20 + n))  # type: ignore[arg-type]
+            found.replace("a", token(20 + n))
             assert await request(found, upstream, sid) == 401
             await fallback.run_once(found.deliverer)
             assert len(found.guest.texts()) == n + 1
@@ -374,7 +376,7 @@ def test_after_a_few_failed_continuations_the_error_stays_visible(store_dsn: str
         assert await request(found, upstream, sid) == 401
         assert held(found, sid)
 
-    run(store_dsn, tmp_path, body, own=False)
+    run(store_dsn, body, own=False)
 
 
 def test_a_turn_that_goes_on_by_itself_needs_no_continuation(store_dsn: str) -> None:
@@ -394,7 +396,7 @@ def test_a_turn_that_goes_on_by_itself_needs_no_continuation(store_dsn: str) -> 
         await fallback.run_once(found.deliverer)
         assert found.guest.texts() == []
 
-    run(store_dsn, None, body)
+    run(store_dsn, body, pooled=False)
 
 
 def test_what_is_not_marked(store_dsn: str) -> None:
@@ -416,7 +418,7 @@ def test_what_is_not_marked(store_dsn: str) -> None:
             revocation.observe(env, session, revocation.Seen(status, None, "subscription"))
         assert revocation.revocations(context).refused == {}
 
-    run(store_dsn, None, body)
+    run(store_dsn, body, pooled=False)
 
 
 def test_an_api_key_session_is_not_marked(store_dsn: str) -> None:
@@ -427,7 +429,7 @@ def test_an_api_key_session_is_not_marked(store_dsn: str) -> None:
         await found.consume()
         assert not held(found, sid)
 
-    run(store_dsn, None, body)
+    run(store_dsn, body, pooled=False)
 
 
 def test_ended_sessions_are_forgotten(store_dsn: str) -> None:
@@ -447,13 +449,13 @@ def test_ended_sessions_are_forgotten(store_dsn: str) -> None:
         assert not held(found, sid)
         assert not held(found, other)
 
-    run(store_dsn, None, body)
+    run(store_dsn, body, pooled=False)
 
 
-def test_a_guest_that_cannot_take_the_sentence_now_gets_the_same_one_later(store_dsn: str, tmp_path: Path) -> None:
+def test_a_guest_that_cannot_take_the_sentence_now_gets_the_same_one_later(store_dsn: str) -> None:
     async def body(found: FKit) -> None:
         sid = await running(found, state_="idle")
-        put(found.pool.directory, "a", NEW)  # type: ignore[arg-type]
+        found.replace("a", NEW)
         found.emit(401, sid)
         await found.consume()
         found.guest.prompt_errors.append(GuestUnreachable("prompts"))
@@ -471,7 +473,7 @@ def test_a_guest_that_cannot_take_the_sentence_now_gets_the_same_one_later(store
         assert len(set(found.guest.sent())) == 1  # the same prompt ID both times
         assert not held(found, sid)
 
-    run(store_dsn, tmp_path, body, own=False)
+    run(store_dsn, body, own=False)
 
 
 def test_a_session_that_moved_on_meanwhile_is_looked_at_again(store_dsn: str, monkeypatch: Any) -> None:
@@ -495,7 +497,7 @@ def test_a_session_that_moved_on_meanwhile_is_looked_at_again(store_dsn: str, mo
         assert await fallback.renew(found.deliverer, await found.stored(sid))
         assert found.guest.texts() == []
 
-    run(store_dsn, None, body)
+    run(store_dsn, body, pooled=False)
 
 
 def test_credit_first(store_dsn: str) -> None:
@@ -513,7 +515,7 @@ def test_credit_first(store_dsn: str) -> None:
         await fallback.run_once(found.deliverer)
         assert found.guest.texts() == [fallback.RENEWED]
 
-    run(store_dsn, None, body)
+    run(store_dsn, body, pooled=False)
 
 
 # -- hand-over of a renewal on this device (ADR-092 section 5) ------------------------------------------------------
@@ -533,7 +535,7 @@ def test_a_renewal_on_this_device_reaches_the_bound_sessions_first(store_dsn: st
             return None  # the record is not fetched in this unit: the entry stays as set
 
         monkeypatch.setattr(operator, "refresh_shared", kept)
-        pool.shared[SHARED] = Entry((0, 0, 1, 0), token(1), None)
+        pool.shared[SHARED] = Entry((0, 0, 1, 0), token(1))
         pool.uses[SHARED] = Use(owner=ALICE, pool=False, orgs=frozenset({desired().org_id}), version=1)
         pool.released = {SHARED: frozenset({desired().org_id})}  # the hub releases it for the organization
         await operator.bind(found.context, pool, sid, SHARED)
@@ -556,7 +558,7 @@ def test_a_renewal_on_this_device_reaches_the_bound_sessions_first(store_dsn: st
         assert pool.current(SHARED) == (NEW, (0, 0, 2, 0))
         assert len(found.credentials()) == before + 1
 
-    run(store_dsn, None, body)
+    run(store_dsn, body, pooled=False)
 
 
 def test_a_failing_hand_over_only_logs(monkeypatch: Any) -> None:

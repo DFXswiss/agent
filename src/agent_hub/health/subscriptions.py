@@ -11,8 +11,7 @@ admin of the organization (`owner_requests` of `GET
 decision of 2026-12-23).
 
 Never counted: every record of another owner, also one its member owner released to the organization's sessions (a
-member's records are shown only to that member), the operator's token files, also while the platform log grants them
-to the organization (they are shown only to the role `operator`), and every record of another organization (another
+member's records are shown only to that member), and every record of another organization (another
 tenant). No caller chooses the organization: the route takes no parameter.
 
 **The rule** is the one behind that list and the admins' tile "Needs a decision" (`summary.owner_keys`, `Row.asks`,
