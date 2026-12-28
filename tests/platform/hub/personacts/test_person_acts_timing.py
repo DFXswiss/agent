@@ -217,6 +217,7 @@ def test_every_request_of_an_act_outside_the_kept_repositories_stays_below_100_m
     _seed(checkpoints, owner, migrated_db, acts.device)
     timer = _timer(checkpoints, monkeypatch)
     pulls, orders = itertools.count(1), itertools.count(1)
+    address = f"/v1/orgs/{acts.org}/person-acts"  # written out: `scripts/measure_response_time.py` finds the test by it
     current: dict[str, Any] = {}
 
     def name() -> None:
@@ -263,7 +264,7 @@ def test_every_request_of_an_act_outside_the_kept_repositories_stays_below_100_m
         }
 
     def asks() -> None:
-        current["id"] = required(agent.post(acts.path, json=current["body"]))
+        current["id"] = required(agent.post(address, json=current["body"]))
 
     def asked() -> None:
         fresh()
@@ -279,7 +280,7 @@ def test_every_request_of_an_act_outside_the_kept_repositories_stays_below_100_m
         confirm()
 
     def admitted() -> None:
-        sent = agent.post(acts.path, json=current["body"])
+        sent = agent.post(address, json=current["body"])
         assert sent.status_code == 200, sent.text
 
     _within(

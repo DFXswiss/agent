@@ -1281,7 +1281,7 @@ class Estate:
             ),
             (
                 # a pull request the writer named in a repository the hub does not keep, every column filled, and one
-                # that waits for its first read (migration 20261228164500_person_acts_any_repository)
+                # that waits for its first read (migration 20261228191500_person_acts_any_repository)
                 "INSERT INTO hub.person_pull (person_id, org_id, repo, number, asked_at, read_at, outcome, account_id,"
                 " role, state, draft, base, head, head_sha, node_id, conflict, word, author_id, waiting, stale, frozen,"
                 " methods, method, acts) VALUES"

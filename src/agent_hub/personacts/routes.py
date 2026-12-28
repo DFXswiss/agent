@@ -81,7 +81,7 @@ def _act(context: HubContext, user: UUID, org: UUID, act: UUID) -> dict[str, Any
     return snapshot.read(context.pool, lambda connection: store.of_act(connection, scope, act))
 
 
-@router.get(ACT, auth="browser", right="org:member", read_resource="org.person_acts")
+@router.get(ACT, auth="browser", right="org:member", read_resource="org.person_act")
 async def get_person_act(context: Context, principal: CurrentPrincipal, org: str, act: str) -> dict[str, Any]:
     return await asyncio.to_thread(_act, context, cast(UUID, principal.principal_id), path_id(org), path_id(act))
 

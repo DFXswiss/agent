@@ -1,6 +1,7 @@
 // An act on GitHub an agent of the person asks for, whole, before the person confirms it (ADR-3819): what it does, in
 // which repository, on which pull request with its head, its base and its ID at GitHub, how it merges, every
-// condition it passes over and the GitHub account that writes it. The confirmation signs exactly what stands here.
+// condition it passes over and the GitHub account that writes it. The request the person's browser signs holds the
+// act; the account and the conditions are bound by the hub, which counts the confirmation for that one request alone.
 import type { AskedAct } from '../../core/personacts/acts';
 import { useI18n } from '../i18n';
 import { ActingAccount, actName, Conditions } from './words';

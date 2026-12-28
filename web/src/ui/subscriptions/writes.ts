@@ -18,7 +18,7 @@
 // (`Known`): what it stored, or that nobody knows, because it got no answer.
 //
 // - `startLabels`, `changes`: what the form "Name and note" opens with, and what a save has to write.
-// - `useNow`, `chooseUse`: the same for the form "Use".
+// - `useNow`, `chooseUse`: the same for the form "Use"; `useSaves`, `sinceRound`: what an open one has to name in doubt.
 // - `holdsNothing`, `settled`: whether a login that keeps neither name nor note nor mailbox loses nothing.
 // - `rest`: what of a failure is still to say.
 //
@@ -92,10 +92,24 @@ export const joined = (...all: readonly Doubt[]): Doubt => ({
 /** What the form "Use" starts from. */
 export interface UseStart {
   readonly use: SubscriptionUse;
+  /** What the saves that had ended by then left in doubt; the later ones are told by `sinceRound`. */
   readonly doubt: Doubt;
-  /** How many own saves of the use may have changed it by then (`useSince`). */
+  /** How many own saves of the use may have changed it by then. */
   readonly round: number;
 }
+
+/** The own saves of the use, by the choices each may change; another object after every change (`useSaves`). */
+export interface UseSaves {
+  /** The ones that run or wait. One that ends with nothing sent leaves no trace. */
+  readonly running: readonly Doubt[];
+  /** The ones that ended and may have changed it, answered or not, in their order. */
+  readonly moved: readonly Doubt[];
+}
+
+/** The choices an own save may have changed since a form started at `round`, or may still change; without `own`, the
+ *  save the form itself sent. */
+export const sinceRound = ({ running, moved }: UseSaves, round: number, own: Doubt | null = null): Doubt =>
+  joined(...[...running, ...moved.slice(round)].filter((save) => save !== own));
 
 /** Whether the record of `item` was read and opened: any other one says nothing of what it holds. */
 export const isOpened = (item: Subscription): boolean =>
@@ -270,10 +284,7 @@ export class Writes {
   private readonly use = new Known<SubscriptionUse>();
   /** The choices of every write of the use without an answer since the last one that had one. */
   private useDoubt: Doubt = NO_DOUBT;
-  /** The choices of every write of the use that runs or waits. */
-  private readonly useSends = new Set<Doubt>();
-  /** The choices of each write of the use that may have changed it, in their order. */
-  private readonly useMoves: Doubt[] = [];
+  private saves: UseSaves = { running: [], moved: [] };
   /** When each write that failed ended, by its error. */
   private readonly ends = new WeakMap<object, number>();
   /** The errors of the writes that failed with nothing sent that is still without an answer: the read before the write
@@ -318,6 +329,14 @@ export class Writes {
   };
 
   readonly outcome = (): Outcome => this.current;
+
+  /** The own saves of the use now; `subscribe` tells an open form of every change. */
+  readonly useSaves = (): UseSaves => this.saves;
+
+  private setSaves(saves: UseSaves): void {
+    this.saves = saves;
+    for (const listener of this.listeners) listener();
+  }
 
   private set(failures: Outcome['failures']): void {
     if (!this.unlocked.open()) return;
@@ -520,17 +539,12 @@ export class Writes {
   /** What the form "Use" starts from, `read` being the use the record was last read with. */
   useNow(item: Subscription, read: SubscriptionUse): UseStart {
     const start = this.useStart(this.use.now(item, read));
-    return this.use.sure(item) ? start : { ...start, doubt: joined(this.useDoubt, start.doubt) };
+    return this.use.sure(item) ? start : { ...start, doubt: this.useDoubt };
   }
 
   /** What it starts from once a write found the hub to hold `use`. */
   useStart(use: SubscriptionUse): UseStart {
-    return { use, doubt: joined(...this.useSends), round: this.useMoves.length };
-  }
-
-  /** The choices an own write may have changed since a form started at `round`, or may still change. */
-  useSince(round: number): Doubt {
-    return joined(...this.useSends, ...this.useMoves.slice(round));
+    return { use, doubt: NO_DOUBT, round: this.saves.moved.length };
   }
 
   /** Whether nobody knows if the hub stored the use of the write that failed with `error`. */
@@ -538,15 +552,16 @@ export class Writes {
     return unanswered(failureCode(error)) && !(error instanceof Error && this.unsent.has(error));
   }
 
-  /** Writes a use with `send`, which returns the one the record then holds; `sent` is what nobody knows of it when this
-   *  write gets no answer, beside what the ones before it left in doubt by then. */
+  /** Writes a use with `send`, which returns the one the record then holds; `sent` are the choices this write may change:
+   *  what nobody knows of it when it gets no answer, beside what the ones before it left in doubt by then. */
   chooseUse(
     context: RequestsContext,
     sent: Doubt,
     send: (context: RequestsContext) => Promise<SubscriptionUse>,
   ): Promise<SubscriptionUse> {
-    this.useSends.add(sent);
+    this.setSaves({ ...this.saves, running: [...this.saves.running, sent] });
     return this.turn(async () => {
+      let moved = false;
       const store = (use: SubscriptionUse, at?: number) => {
         if (!this.unlocked.open()) return;
         this.use.store(use, at);
@@ -555,18 +570,22 @@ export class Writes {
       try {
         const use = await this.bounded(context, send);
         store(use);
-        this.useMoves.push(sent);
+        moved = true;
         return use;
       } catch (error) {
         if (error instanceof UseChanged) store(error.use, this.endOf(error));
         else if (this.unlocked.open() && this.leavesDoubt(error)) {
           this.useDoubt = joined(this.useDoubt, sent);
-          this.useMoves.push(sent);
+          moved = true;
           this.use.doubt(this.endOf(error));
         }
         throw error;
       } finally {
-        this.useSends.delete(sent);
+        // in one step, so no open form sees the save gone before it sees what it left
+        this.setSaves({
+          running: this.saves.running.filter((save) => save !== sent),
+          moved: moved ? [...this.saves.moved, sent] : this.saves.moved,
+        });
       }
     });
   }

@@ -735,6 +735,21 @@ def test_the_daemon_task_and_the_service_of_a_device_that_is_not_enrolled(store_
     run(store_dsn, body)
 
 
+def test_the_same_act_again_leaves_the_running_one_alone(store_dsn: str) -> None:
+    """Red before: the running act, which may have been written on GitHub, was cancelled without a result."""
+
+    async def body(env: Env) -> None:
+        service = make_service(env, {})
+        act = {"act": "close", "repo": "acme/shop", "number": 7}
+        slots = []
+        for _ in range(2):
+            asked = fetched(env, env.hub.add_request(seal_request("github.person_act", act)))
+            slots.append((await service.verify(*asked)).slot)
+        assert slots[0] != slots[1]
+
+    run(store_dsn, body)
+
+
 def test_cancelling_a_flow_whose_task_has_not_been_created_only_drops_it(store_dsn: str) -> None:
     async def body(env: Env) -> None:
         service = make_service(env, {})

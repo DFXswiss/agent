@@ -1,3 +1,0 @@
-21014c82,0,0,new,GET /v1/orgs/{org}/person-acts/{act}
-21014c82,0,0,new,POST /v1/device/requests/{id}/github-account
-21014c82,0,0,new,POST /v1/orgs/{org}/person-pulls

@@ -17,7 +17,8 @@ own connected account, so GitHub judges the right at the write and nobody gains 
   it, and their browser seals and signs the request with the confirmation (`stepconfirm.gate.ACT`). Never a session. A
   release of DFXswiss/agent goes with its approval (`release`), never here (`release_approval_required`).
   The same act of the person on the same subject ends the one before it that nothing was written for, whichever
-  executor holds it (`_superseded`); one that has its permission stays, since it may have been written.
+  executor holds it (`_superseded`); one that has its permission stays, since it may have been written, and its
+  request stays open for the result (`requests.store.UNWRITTEN`).
 - **In every repository** (ADR-3819). For a pull request of a repository the hub does not keep, the facts and the right
   are those the hub read for this person (`outside`), never older than `outside.FRESH` at the write; nothing is written
   on one into `main`, `master` or `staging`, and no merge with a method GitHub does not allow there. A re-run there
@@ -233,9 +234,8 @@ class Asked:
         }
 
     def slot(self) -> UUID:
-        """The slot of its device request, one per act and what it acts on, as the runner keeps them
-        (`agent_runner.requests.service.SLOTS`): two different acts run side by side, the same one again replaces
-        the open one."""
+        """The slot of its device request, one per act and what it acts on: two different acts run side by side, the
+        same one again replaces the open one nothing was written for (`requests.store.UNWRITTEN`)."""
         named = (self.act, self.repo, self.number, self.run_id, self.workflow, self.branch)
         return uuid.uuid5(SLOTS, "\n".join("" if value is None else str(value) for value in named))
 

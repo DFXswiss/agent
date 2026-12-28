@@ -25,9 +25,13 @@ Decision: [ADR-3819](../../docs/platform/adr/3819-a-person-acts-on-github-in-eve
 - `POST /v1/me/step-confirmations/{confirmation_id}/confirm` takes `request`, required for a confirmation with an `act` and refused for every other one (`400 request_invalid`).
 - `PUT /v1/me/github-account` is open to the person's own agents; a session is refused (`mode_needs_instruction`).
 
+## Audit (`audit/`, `enums/audit-actions.json`)
+
+- New action `read.org.person_act`: the read of one act, with an empty detail.
+
 ## Rollout
 
-Hub migration `20261228164500_person_acts_any_repository` before the hub; the previous hub code neither reads nor writes the new table and columns.
+Hub migration `20261228191500_person_acts_any_repository` before the hub; the previous hub code neither reads nor writes the new table and columns.
 The central executor is updated after the hub and the web client.
 Until then it answers the check of the kind `github` `failed`, so no repository outside the kept ones opens, and refuses a re-run with `failed_only` (`act_invalid`, nothing written).
 An older browser leaves out `outside` and shows an agent's request without its act; its confirmation is refused, so nothing is confirmed unseen.

@@ -390,6 +390,7 @@
     "agent_runner.ci.repos": "execution:CI",
     "agent_runner.github.a38": "execution:session",
     "agent_runner.github.access": "execution:session",
+    "agent_runner.github.account_check": "credential",
     "agent_runner.github.actions": "execution:session",
     "agent_runner.github.absent": "execution:support",
     "agent_runner.github.app": "credential",

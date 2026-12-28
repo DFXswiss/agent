@@ -3440,6 +3440,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     ),
                 }
             ],
+            "outcome": [{"type": "string", "pattern": "^(failed|refused:[a-z0-9_]{1,40})$"}],
             "pulls": [{"type": "integer", "minimum": 0}],
             "unread": [{"type": "integer", "minimum": 0}],
             "agree": [{"type": "integer", "minimum": 0}],
@@ -3765,6 +3766,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.merge_rules": {"properties": {}, "required": []},
     "read.org.models": {"properties": {}, "required": []},
     "read.org.people.agents": {"properties": {}, "required": []},
+    "read.org.person_act": {"properties": {}, "required": []},
     "read.org.person_acts": {"properties": {}, "required": []},
     "read.org.pr_intents": {"properties": {}, "required": []},
     "read.org.pull": {"properties": {}, "required": []},

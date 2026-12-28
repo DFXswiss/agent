@@ -6,8 +6,9 @@ develop, and its mean active runtime. A branch cell names only automatic starts 
 ` + `, or is `—`:
 - `push`: a push to that branch that a job condition lets run;
 - `PR`: a pull request into that branch (the target branch) that a job condition lets run; `release PR`: only the
-  release pull request into it (develop -> staging, staging -> main), as the conditions of its jobs require; a trigger
-  of the activity type `closed` alone starts no work on a pull request;
+  release pull request into it (develop -> staging, staging -> main), when every job condition that lets a pull request
+  run provably refuses each other head (release_only), else `PR`; a trigger of the activity type `closed` alone starts
+  no work on a pull request;
 - `PR after Review 1`: a pull request into develop once its Review 1 exists. The reviews of this repository are records,
   and the hub of agent.dfx.swiss dispatches the light workflows (HUB_DISPATCHES) on the record itself; the gate
   ci-after-review-1.yml starts on a Review 1 comment and dispatches the same files. A dispatched file counts only while
@@ -58,8 +59,10 @@ import hashlib
 import json
 import math
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
+from operator import contains, eq
 from typing import Any, NamedTuple
 
 Cells = dict[str, str]
@@ -191,6 +194,16 @@ DYNAMIC: dict[str, dict[str, str]] = {}
 # and a reusable workflow's own runs are manual starts, not the runs inside its callers. So a mean is no limit, no
 # estimate of one run and no budget evidence: docs/ci-runner-budget.md holds the longest measured run per job.
 #
+# The default CI budget: this module holds none of it. tests/platform/test_ci_budget.py holds the inventory of the
+# automatic jobs of each event (INVENTORY), which test_the_inventory_names_exactly_the_automatic_jobs_of_each_event
+# compares with the workflow files, and the budget (BUDGET_SECONDS), which test_every_event_stays_within_the_budget
+# proves for each event and test_600_seconds_pass_601_fail_and_an_unknown_time_never_counts at its limit. The private
+# API repository also proves its budget with measured pairs, the times of its two light platform checks on one head.
+# Such pairs do not apply here: .agent/ci.json has one light check, the controller does not serve this repository
+# (PLATFORM_CI), so no event starts a platform check, and none has a sample (PLATFORM_SAMPLES).
+# test_no_unaccounted_automatic_or_heavy_work there holds PLATFORM_CI to False: once the controller serves the
+# repository, that test fails, and the light check needs a measured time in the budget of each event that starts it.
+#
 # The runs measured on 2026-12-17 (created 2026-11-18 to 2026-12-17T22:14:17Z) do not count and are not recorded: their
 # created_at was not recorded, so no window holds them, and each of their files runs other jobs or steps since:
 # - auto-release-pr.yaml, 20 runs 50162046259 to 50168041850: it dispatches the release source check and the release
@@ -301,6 +314,8 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     "agent-core-dev.yaml": {**OFF, "digest": "7224d6ff2d9e6ffb"},
     "agent-core-prd.yaml": {**OFF, "digest": "8f195b3f01cc9445"},
     "auto-release-pr.yaml": {**_cells(NONE, "push", "push"), "digest": "216c84cc35bc6c93"},
+    # the label is the gate's own start, on a Review 1 comment; the reviews of this repository are records, so in the
+    # ordinary case the hub starts the light checks on the record of Review 1 (HUB_DISPATCHES), not this gate
     "ci-after-review-1.yml": {**_cells(NONE, NONE, "PR after Review 1"), "digest": "73e046d6a4976351"},
     "ci-cancel-nothing.yml": {**OFF, "digest": "a26ebfd9dddd333e"},
     # the links of the canceller's chain (ADR-957, addendum "One canceller row"): called only, no runner
@@ -601,7 +616,29 @@ def matches(cfg: Any, branch: str) -> bool:
 
 # --- job conditions
 
-Value = str | bool | list[Any] | None
+
+@dataclass(frozen=True)
+class OtherHead:
+    """The head branch of any pull request but the one from `name`: all that is known of it is that it is not `name`."""
+
+    name: str
+
+
+@dataclass(frozen=True)
+class PullRef:
+    """The `github.ref` of a pull request, `refs/pull/<number>/merge`, whose number is not known."""
+
+    def compared(self, text: str, holds: Callable[[str, str], bool]) -> bool | None:
+        """`holds(ref, text)` without case: decided when `text` names no number, else false when no number of `text`
+        makes it hold, and not known when one does."""
+        text = text.casefold()
+        numbers = re.findall(r"[0-9]+", text)
+        if not numbers:
+            return holds("refs/pull/1/merge", text)
+        return None if any(holds(f"refs/pull/{number}/merge", text) for number in numbers) else False
+
+
+Value = str | bool | list[Any] | OtherHead | PullRef | None
 """A value of a condition; None: not known from the event and the branch alone."""
 _TOKEN = re.compile(r"'(?:[^']|'')*'|&&|\|\||[=!<>]=|[!<>(),]|[\w.*-]+")
 
@@ -618,10 +655,23 @@ def _join(left: Value, right: Value, wins: bool) -> bool | None:
     return None if None in sides else not wins
 
 
+def _equal(left: Value, right: Value) -> bool | None:
+    """`left == right` without case, as GitHub compares texts; another head than `name` differs from `name` and may be
+    every other text, and the ref of a pull request may hold every number."""
+    if isinstance(left, str) and isinstance(right, str):
+        return left.casefold() == right.casefold()
+    for value, text in ((left, right), (right, left)):
+        if isinstance(value, OtherHead) and isinstance(text, str) and text.casefold() == value.name.casefold():
+            return False
+        if isinstance(value, PullRef) and isinstance(text, str):
+            return value.compared(text, eq)
+    return None
+
+
 class _Condition:
     """Reads a condition of GitHub Actions with the `known` contexts (lower case); what is not known stays None."""
 
-    def __init__(self, text: str, known: dict[str, str]) -> None:
+    def __init__(self, text: str, known: dict[str, Value]) -> None:
         if _TOKEN.sub("", text).strip():
             raise ValueError(f"unreadable condition: {text}")
         self.tokens: list[str] = _TOKEN.findall(text)
@@ -661,10 +711,10 @@ class _Condition:
         if not self.tokens or self.tokens[0] not in ("==", "!=", "<", ">", "<=", ">="):
             return left
         operator = self._take()
-        right = self._one()
-        if operator not in ("==", "!=") or not (isinstance(left, str) and isinstance(right, str)):
+        equal = _equal(left, self._one())
+        if operator not in ("==", "!=") or equal is None:
             return None
-        return (left.casefold() == right.casefold()) is (operator == "==")
+        return equal is (operator == "==")
 
     def _one(self) -> Value:
         token = self._take()
@@ -702,18 +752,30 @@ class _Condition:
                 return item.casefold() in text.casefold()
             case "startswith", [str(text), str(start)]:
                 return text.casefold().startswith(start.casefold())
-        return None
+        return _pull_ref_call(name, values)
 
 
-def _known(event: str, branch: str, head: str | None) -> dict[str, str]:
+def _pull_ref_call(name: str, values: list[Value]) -> bool | None:
+    """`contains` and `startsWith` with the ref of a pull request; None for every other call."""
+    match name, values:
+        case "contains", [list(items), PullRef() as ref]:
+            return None if any(ref.compared(str(one), eq) is None for one in items) else False
+        case "contains", [PullRef() as ref, str(item)]:
+            return ref.compared(item, contains)
+        case "startswith", [PullRef() as ref, str(start)]:
+            return ref.compared(start, str.startswith)
+    return None
+
+
+def _known(event: str, branch: str, head: str | OtherHead | None) -> dict[str, Value]:
     """The contexts an event gives for a branch: the pushed or dispatched branch, or the base of a pull request, whose
-    head is `head` (None: any)."""
-    ref = f"refs/heads/{branch}"
+    head is `head` (None: any) and whose number is not known."""
+    ref: Value = f"refs/heads/{branch}"
     if event == "pull_request":
-        ref = "refs/pull/1/merge"
+        ref = PullRef()
     elif event == "merge_group":
         ref = f"refs/heads/gh-readonly-queue/{branch}/pr-1"
-    known = {"github.repository": REPOSITORY, "github.event_name": event, "github.ref": ref}
+    known: dict[str, Value] = {"github.repository": REPOSITORY, "github.event_name": event, "github.ref": ref}
     base, source = (branch, head) if event in PULLS else ("", "")
     known |= {"github.base_ref": base, "github.event.pull_request.base.ref": base}
     if source is not None:
@@ -721,7 +783,7 @@ def _known(event: str, branch: str, head: str | None) -> dict[str, str]:
     return known
 
 
-def condition_allows(condition: Any, event: str, branch: str, head: str | None = None) -> bool:
+def condition_allows(condition: Any, event: str, branch: str, head: str | OtherHead | None = None) -> bool:
     """Whether a job condition lets the job run on an event for a branch. What the event and the branch do not decide
     counts as allowed, and so does a condition this reader cannot read: a start is shown rather than hidden."""
     if condition is None or isinstance(condition, bool):
@@ -734,12 +796,14 @@ def condition_allows(condition: Any, event: str, branch: str, head: str | None =
 
 
 def release_only(condition: Any, event: str, branch: str) -> bool:
-    """Whether a job condition lets the release pull request into `branch` run and no other."""
+    """Whether a job condition lets the release pull request into `branch` run and provably no other: it is false for
+    every head but the release head. What is not decided for each of them (another head it names, the number of a pull
+    request in its ref, startsWith, contains, an unreadable condition) is no proof."""
     head = RELEASE_HEADS.get(branch)
     return (
         head is not None
         and condition_allows(condition, event, branch, head)
-        and not condition_allows(condition, event, branch, "another-branch")
+        and not condition_allows(condition, event, branch, OtherHead(head))
     )
 
 
@@ -993,11 +1057,10 @@ def check_platform_samples(
     for key, sample in samples.items():
         if len(sample) > MAX_SAMPLE:
             errors.append(f"sample of {key}: {len(sample)} statuses, at most {MAX_SAMPLE}")
-        seen: dict[int, PlatformRun] = {}
         previous = None
-        for run in sample:
-            errors += [f"sample of {key}: status {run[5]} {error}" for error in _status_errors(key, run, seen, cutoff)]
-            seen.setdefault(run[5], run)
+        for number, run in enumerate(sample):
+            found = _status_errors(key, run, sample[:number], cutoff)
+            errors += [f"sample of {key}: status {run[5]} {error}" for error in found]
             if _is_time(run[0]):
                 if previous is not None and run[0] > previous:
                     errors.append(f"sample of {key}: status {run[5]} is not newest first")
@@ -1005,21 +1068,21 @@ def check_platform_samples(
     return errors
 
 
-def _status_errors(key: str, run: PlatformRun, seen: dict[int, PlatformRun], cutoff: str) -> list[str]:
-    """What is wrong with one recorded status; `seen` holds the first record of each status before it."""
+def _status_errors(key: str, run: PlatformRun, before: tuple[PlatformRun, ...], cutoff: str) -> list[str]:
+    """What is wrong with one recorded status; `before` holds the records of the sample before it."""
     created, context, seconds, number, base, status = run
     errors = []
     if context != key:
         errors.append(f"has context {context}")
     if not _positive(seconds):
         errors.append("has invalid seconds")
-    if not _positive(number) or base not in BRANCHES or not _positive(status):
+    # any base counts, also a feature branch: the controller filters none
+    if not _positive(number) or not (isinstance(base, str) and base) or not _positive(status):
         errors.append("has an invalid pull request, base or ID")
     if not _is_time(created) or created > cutoff:
         errors.append(f"created {created} is not before {cutoff}")
-    # two pull requests may share one head and so its status; the same record twice is an error
-    first = seen.get(status)
-    if first is not None and (first[:3] != run[:3] or first[3] == number):
+    # several pull requests may share one head and so its status, each recorded once with the same time and seconds
+    if any(other[5] == status and (other[:3] != run[:3] or other[3] == number) for other in before):
         errors.append("repeats")
     return errors
 

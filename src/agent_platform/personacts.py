@@ -115,7 +115,8 @@ def text_of(code: str) -> str:
 
 
 def _page_of(answer: object, repo: str, number: int) -> dict[str, Any]:
-    """The hub's page in the form the tool reads, else `response_invalid`."""
+    """The hub's page in the form the tool reads, else `response_invalid`. A hub from before ADR-3819 names no
+    `outside`: it shows only what it keeps."""
     if (
         not isinstance(answer, dict)
         or (answer.get("repo"), answer.get("number")) != (repo.lower(), number)
@@ -125,7 +126,7 @@ def _page_of(answer: object, repo: str, number: int) -> dict[str, Any]:
         or not isinstance(answer.get("outside"), dict | None)
     ):
         raise unverified("response_invalid")
-    return answer
+    return {**answer, "outside": answer.get("outside")}
 
 
 def _read(account: Account, org: str, repo: str, number: int) -> dict[str, Any] | None:

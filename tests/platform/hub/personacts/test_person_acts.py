@@ -196,6 +196,21 @@ def test_a_page_that_fails_holds_back_no_other(checkpoints: Checkpoints, monkeyp
         offers.run_job(context)
 
 
+def test_each_page_reads_one_snapshot(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Red before: a head that moved between two statements of a page mixed the facts of both."""
+    acts = Acts(checkpoints)
+    levels = []
+    kept = store.pulls
+
+    def seen(connection: Any, *asked: Any, **named: Any) -> Any:
+        levels.append(connection.execute("SHOW transaction_isolation").fetchone()[0])
+        return kept(connection, *asked, **named)
+
+    monkeypatch.setattr(store, "pulls", seen)
+    acts.page()
+    assert levels == ["repeatable read"]
+
+
 def test_a_condition_the_person_did_not_name_refuses(checkpoints: Checkpoints) -> None:
     acts = Acts(checkpoints)
     conditions_of(checkpoints, ["checks", "text"])
@@ -309,6 +324,18 @@ def test_the_author_readies_closes_and_reopens_without_a_role_and_approves_nothi
     assert acts.shown("reopen") == (None, [])
 
 
+def test_an_author_who_becomes_known_after_the_end_may_reopen(checkpoints: Checkpoints) -> None:
+    """Red before: the stored answer of an ended pull request was worked out again only for a new state or head."""
+    acts = Acts(checkpoints, role=None)
+    named(checkpoints, acts.writer.id, AUTHOR)
+    right(checkpoints, "read", AUTHOR)
+    acts.set_pull(state="closed")
+    acts.desk.execute("UPDATE hub.gh_pull SET author_id = NULL WHERE number = %s", NUMBER)
+    assert acts.shown("reopen")[0] == "right_missing"
+    acts.desk.execute("UPDATE hub.gh_pull SET author_id = %s WHERE number = %s", AUTHOR, NUMBER)
+    assert acts.shown("reopen") == (None, [])
+
+
 def test_the_authors_own_right_ages_out_as_every_other(checkpoints: Checkpoints) -> None:
     acts = Acts(checkpoints, role=None)
     named(checkpoints, acts.writer.id, AUTHOR)
@@ -331,6 +358,7 @@ def test_the_same_act_ends_the_unwritten_one_of_another_executor(checkpoints: Ch
     first = acts.ordered("close")
     former, acts.device = acts.device, central_executor(acts.sealer)
     acts.announce(["central.requests", store.KIND])
+    acts.hub.clock.advance(1)
     second = acts.ordered("close")
     assert acts.may(first, device=former)[0] == 403
     states = "SELECT request_id::text, state, outcome FROM hub.person_act ORDER BY created_at, id"
@@ -339,8 +367,23 @@ def test_the_same_act_ends_the_unwritten_one_of_another_executor(checkpoints: Ch
     # one that has its permission may have been written, so the next one leaves it to its executor
     assert acts.may(second)[1]["state"] == "write"
     acts.device = former
+    acts.hub.clock.advance(1)
     third = acts.ordered("close")
     assert acts.desk.rows(states)[1:] == [(second, "waiting", None), (third, "waiting", None)]
+
+
+def test_the_same_act_again_leaves_the_written_one_its_result(checkpoints: Checkpoints) -> None:
+    """Red before: the request of a written act on the same executor was ended, and its result was refused."""
+    acts = Acts(checkpoints)
+    first = acts.ordered("close")
+    assert acts.may(first)[1]["state"] == "write"
+    acts.hub.clock.advance(1)
+    second = acts.ordered("close")
+    states = "SELECT id::text FROM hub.device_request WHERE state NOT IN ('failed', 'expired')"
+    assert {row[0] for row in acts.desk.rows(states)} == {first, second}
+    assert acts.answer(first, "done")[0] == 200
+    states = "SELECT request_id::text, state, outcome FROM hub.person_act ORDER BY created_at, id"
+    assert acts.desk.rows(states) == [(first, "done", "done"), (second, "waiting", None)]
 
 
 def test_an_act_offered_for_another_account_is_refused(checkpoints: Checkpoints) -> None:

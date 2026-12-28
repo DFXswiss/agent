@@ -7,11 +7,12 @@ from collections.abc import Callable
 from typing import Any
 
 from tests.platform.hub.seeding import seeding
+from tests.platform.kind_cases import KINDS
 
 FAILED = (
     "INSERT INTO hub.subscription_failure (credential_id, owner_id, cause, failed_at)"
     " SELECT id, owner_id, 'no_device', '2020-01-01Z'::timestamptz FROM hub.credential"
-    " WHERE id = %s AND kind IN ('claude_subscription', 'openai_subscription') ON CONFLICT DO NOTHING"
+    f" WHERE id = %s AND kind = ANY ('{{{','.join(KINDS)}}}') ON CONFLICT DO NOTHING"
 )
 ALL_FAILED = FAILED.replace("id = %s AND ", "")
 

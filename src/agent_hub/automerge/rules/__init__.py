@@ -11,8 +11,8 @@ Pure modules (no read):
 - `paths`: the `gitignore`-like globs of the protected paths and the classes of `.github/auto-merge.json`.
 - `reviews`: changes requested and the approvals of a head from GitHub's pull request reviews.
 - `methods`: the merge methods GitHub allows on a base.
-- `database_notice`: the hub's own copy of a core repository's control check (DFXswiss/backend's database change
-  notice, ADR-3826), compared with the cases of that repository's test, not with a device's original.
+- `database_notice`: the hub's own copy of a core repository's control check (the database change notice of the
+  repository concerned, ADR-3826), compared with the cases of that repository's test, not with a device's original.
 
 Modules that read through the backbone's `read.GitHubRead` (`read.py`: every GitHub failure is `GitHubAppError`;
 `read.HOLDING` codes are re-raised, never read as a failing value). The backbone (`agent_hub.automerge.hubfacts`)

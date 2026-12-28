@@ -336,6 +336,15 @@ def test_a_kept_pull_request_goes_past_the_hubs_conditions_only_on_request(
     assert len(page.asked()) == 1
 
 
+def test_a_hub_that_names_no_outside_shows_what_it_keeps(tool: Tool, hub: HubFake, account: User) -> None:
+    """A tool newer than its hub: the page of ADR-3726 has no `outside`."""
+    Scene(hub, account).keep(row())
+    page = Page(hub, account, repo="dfxswiss/agent", number=42, kept=True)
+    del page.answer["outside"]
+    page.refusal = (403, {"error": "forbidden", "detail": {"reason": "human_only"}})
+    assert codes(tool.run("pr", "merge", f"{REPO}#42", "--own-account")[1]) == ["human_only"]
+
+
 def test_the_options_are_of_one_pull_request(tool: Tool, page: Page) -> None:
     every = ("pr", "merge", "--all", "--repo", OTHER)
     assert tool.run(*every, "--own-account")[1]["reason"] == "own_account_one_pull"

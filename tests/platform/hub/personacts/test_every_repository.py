@@ -735,22 +735,13 @@ def test_an_agent_asks_and_the_persons_browser_signs(checkpoints: Checkpoints, s
     assert required_of(acts, agent) != ident
 
 
-def required_of(acts: Outside, agent: Any, **body: Any) -> str:
-    """The confirmation the hub asks for when an agent asks for the merge."""
-    sent = {
-        "act": "merge",
-        "repo": OTHER,
-        "number": PULL,
-        "base": "develop",
-        "head_sha": HEAD,
-        "method": "squash",
-        "node_id": NODE,
-        "account_id": ACCOUNT,
-        "passed_over": [],
-        "request": None,
-        **body,
-    }
-    return required(agent.post(acts.path, json=sent))
+def required_of(acts: Outside, agent: Any, act: str = "merge", **body: Any) -> str:
+    """The confirmation the hub asks for when an agent asks for the act. The hub binds it to the exact bytes of the
+    body, so both requests come from `Acts.ask`."""
+    named_there: dict[str, Any] = {"repo": OTHER, "number": PULL, "request": None, "node_id": NODE, **body}
+    status, answer = acts.ask(act, actor=agent, **named_there)
+    assert (status, answer["error"]) == (403, "confirmation_required"), answer
+    return str(answer["detail"]["confirmation_id"])
 
 
 def test_a_confirmation_names_the_account_and_counts_for_no_other(checkpoints: Checkpoints) -> None:
@@ -810,8 +801,7 @@ def test_an_agent_that_names_another_node_orders_nothing(checkpoints: Checkpoint
     owner = Person(acts.hub, acts.writer.id, acts.writer.browser)
     agent = local_client(checkpoints, acts.writer.id)
     acts.seen(GitHub(pull(draft=True, mergeable_state="draft")))
-    sent = {"act": "ready", "method": None, "node_id": "PR_another"}
-    ident = required_of(acts, agent, **sent)
+    ident = required_of(acts, agent, "ready", node_id="PR_another")
     assert confirmed(owner, ident, acts.sealed()).status_code == 200
     asked = acts.ask("ready", actor=agent, repo=OTHER, number=PULL, node_id="PR_another", request=None)
     assert reason(asked) == (409, "conflict", "node_mismatch")
@@ -825,7 +815,8 @@ def test_a_request_no_identity_of_the_person_signed_is_refused(checkpoints: Chec
     acts.seen()
     forged = {**acts.sealed(), "sig": acts.sealed()["sig"]}  # the signature of another request
     assert confirmed(owner, required_of(acts, agent), forged).status_code == 200
-    assert acts.merge(actor=agent, request=None, node_id=NODE)[0] in (400, 401, 403)
+    status, refused = acts.merge(actor=agent, request=None, node_id=NODE)
+    assert (status, refused["error"]) == (401, "signature_invalid")
     assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]
 
 
