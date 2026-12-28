@@ -560,8 +560,8 @@ class ProgramRenewer:
         return item.primary and await self._flush(waiting, now)
 
     async def _enqueue(self, item: dict[str, Any], version: int) -> bool:
-        """One `quota` outbox item; False when it was judged of another `version` than the cached one: the item names the
-        record alone, so the hub would count it for the login that took the place of the judged one."""
+        """One `quota` outbox item; False when it was judged of another `version` than the cached one: the item names
+        the record alone, so the hub would count it for the login that took the place of the judged one."""
         sync = runtime(self.context)
         assert sync is not None  # the task runs on an enrolled device only
         owner, record_id = str(item["owner_id"]), str(item["subscription_id"])

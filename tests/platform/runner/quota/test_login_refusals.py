@@ -971,11 +971,12 @@ def test_an_answer_for_a_login_says_nothing_about_a_new_one_under_the_same_recor
         provider.refused = {"access-0"} if answer == "401" else set()
         provider.forbidden = {"access-0"} if answer == "403" else set()
         provider.renewals.append(DENIED)
-        at, replaced = "POST" if answer == "401" else "GET", []
+        at, replaced = "POST" if answer == "401" else "GET", False
 
         async def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal replaced
             if request.method == at and not replaced:
-                replaced.append(True)
+                replaced = True
                 scene.store_login(login_of(kind, "new"), 2)
                 await scene.notice()
             return provider.handler(request)
@@ -1159,7 +1160,9 @@ def test_a_waiting_renewal_never_goes_into_the_record_that_took_its_place(
         await scene.tick(NOW + 2 * RETRY_S)
         [dropped] = [line for line in scene.env.log().splitlines() if "pending_dropped" in line and "gone" in line]
         assert dropped.endswith("reason=gone")
-        await ticks(scene, NOW + 2 * RETRY_S + 1, 120)
+        # towards an older hub a `401` starts no renewal, and the login refused there is read again only a day later
+        settled_until = UNAVAILABLE_S if proof == "no-list" else 0
+        await ticks(scene, NOW + 2 * RETRY_S + 1 + settled_until, 120)
         if place == "same-refresh-token":  # its access token is refused as well: it gets a renewal of its own
             renewed = scene.hub.opened(scene.id)
             assert (renewed["token"], renewed["refresh_token"], provider.asked) == ("access-2", "refresh-2", 2)

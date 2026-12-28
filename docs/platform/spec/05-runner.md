@@ -4545,7 +4545,7 @@ what the runner does: it carries the order out and reports facts.
   The hub derives the state of a subscription from the windows and from its own limits (`hub.access_limit`).
 - No device polls or reports a token file since 2026-12-27 (ADR-538 §5a).
   The outbox item `operator_quota {at, subscriptions: [{name, state, readable, windows, limited_at, until, fetched_at}]}` was the snapshot of a device's token files; the hub accepts it from a runner before then and drops it.
-- `GET /v1/orgs/{org}/quotas` (03-api.md §4.3) says whether the pool is released for the organization: the web shows that in the section "Model access and quotas" of the page "Model access" (ADR-642), the agent tool as `agent-platform quotas --org`.
+- `GET /v1/orgs/{org}/quotas` (03-api.md §4.3) says whether the organization may use the operator's pool (the permission alone, which says nothing of a released subscription): the web shows that in the section "Model access and quotas" of the page "Model access" (ADR-642), the agent tool as `agent-platform quotas --org`.
   The subscriptions themselves are rows of "My subscriptions" (`shared`, ADR-703); no count is made of them here (ADR-091 §3b).
 
 ### 10.9 DFX key on organization devices (ADR-081 section 7, idea 46 case 3)
