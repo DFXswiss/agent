@@ -346,8 +346,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "login to another organization."
     ),
     ("invalid_argument", "program_missing"): (
-        "You hold no own subscription login of the second agent program to move (`agent-platform subscriptions list`); "
-        "nothing was changed."
+        "You hold no own ChatGPT subscription login to move (`agent-platform subscriptions list`); nothing was changed."
     ),
     ("invalid_argument", "same_account"): (
         "The organization already holds a subscription of this account (`subscription_id`), and two logins of one "
@@ -362,7 +361,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("invalid_argument", "login_target"): (
         "Name one login: `--id <subscription_id>` starts one, `--request <request_id>` follows one that runs (with "
-        "`--code` the code of the first agent program's login on stdin)."
+        "`--code` the code of a Claude subscription's login on stdin)."
     ),
     ("invalid_argument", "login_code"): (
         "This login takes no code from here: its user enters the code it shows at its address, and it ends by itself. "
@@ -424,17 +423,17 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "never `hosted`, the hosted orchestrator's."
     ),
     ("hub_refused", "first_program_full"): (
-        "The new owner already holds the most further subscriptions of the first agent program; nothing was stored. "
-        "Remove one (`agent-platform subscriptions remove --id <subscription_id>`), then run the command again."
+        "The new owner already holds the most further Claude subscriptions; nothing was stored. Remove one "
+        "(`agent-platform subscriptions remove --id <subscription_id>`), then run the command again."
     ),
     ("hub_refused", "second_program_full"): (
-        "The organization already holds the most further subscriptions of the second agent program; nothing was "
-        "stored. Remove one (`agent-platform subscriptions org --org <org_id>` lists them, `agent-platform "
-        "subscriptions remove --id <subscription_id>`), then run the command again."
+        "The organization already holds the most further ChatGPT subscriptions; nothing was stored. Remove one "
+        "(`agent-platform subscriptions org --org <org_id>` lists them, `agent-platform subscriptions "
+        "remove --id <subscription_id>`), then run the command again."
     ),
     ("hub_refused", "program_exists"): (
-        "The new owner already holds a subscription login of the second agent program, so nothing was moved. An "
-        "organization holds several only on a hub with `org_program_subscriptions` on, which the platform switches per "
+        "The new owner already holds a ChatGPT subscription login, so nothing was moved. An organization "
+        "holds several only on a hub with `org_program_subscriptions` on, which the platform switches per "
         "environment. A person holds several on every hub since 2026-12-27; on an older one first move or remove your "
         "own (`agent-platform subscriptions list`)."
     ),
@@ -444,13 +443,13 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "`agent-platform subscriptions org --org <org_id>` lists what the organization holds."
     ),
     ("hub_refused", "program_further_off"): (
-        "The hub does not take a login for this subscription: it was removed, or a further subscription of the second "
-        "agent program is not possible here yet (`org_program_subscriptions` is off, which the platform switches per "
+        "The hub does not take a login for this subscription: it was removed, or a further ChatGPT subscription is "
+        "not possible here yet (`org_program_subscriptions` is off, which the platform switches per "
         "environment). Nothing was sent; `agent-platform subscriptions org --org <org_id>` lists the ones there are."
     ),
     ("hub_refused", "program_device_outdated"): (
-        "The device's runner keeps only one subscription of the second agent program per owner, so nothing was "
-        "sent to it: name an updated device with `--device <device_id>` (`agent-platform device list`), or run the "
+        "The device's runner keeps only one ChatGPT subscription per owner, so nothing was sent "
+        "to it: name an updated device with `--device <device_id>` (`agent-platform device list`), or run the "
         "command again once the device is updated."
     ),
     ("invalid_argument", "provider_sign_in"): (
@@ -855,7 +854,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("hub_refused", "multi_agent_off"): (
         "The choice of agent program, provider family and access kind is switched off on this hub, or the hub does not "
-        "have it yet; nothing was changed. Every task runs on the first agent program as before. It is switched per "
+        "have it yet; nothing was changed. Every task runs on Claude Code as before. It is switched per "
         "environment by the platform, not by a setting of yours: run the command again once it is switched on."
     ),
     ("hub_refused", "combination_fixed"): (

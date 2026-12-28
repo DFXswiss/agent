@@ -153,6 +153,9 @@ Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, p
 status `relogin` (with `next`: `subscriptions login --id …`) for a record the device could not renew; for a further
 record, `not_logged_in`, `login_needed` and `check_needed` also name `next`.
 The web overview (KOR-68) shows a record without token as "not logged in" with "Log in now".
+(Amended 2026-12-28, owner order of 2026-12-27, pull request #3721: `plan` is shown for a login of every provider and is never null.
+A Claude record holds the plan; a ChatGPT login's access token names it (claim `chatgpt_plan_type`), as of the token's last renewal, and names no tier.
+A login that names no plan has the type `unknown`.)
 
 ### 5. Addendum (HOT-26): a session survives the renewal of its access
 **Finding.**
