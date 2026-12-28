@@ -39,19 +39,20 @@ read of the table, so the window's size `TARGET_SCAN` bounds the random reads of
 of a merge request, also gets `total`: every row of it the reader may read in the time window, whatever the cursor, and
 bounded: `HISTORY_MAX` + 1 says "more than `HISTORY_MAX`". For an admin it is counted in the statement of the page from
 an index that holds only such rows (`history_count`, `audit_merge_history`), for a member in the page's snapshot from
-the ranges of the target the member may read (`agent_hub.audit.walk.count_statement`). `action`, `target` and at most
+the ranges of the target the member may read (`agent_hub.audit.walk.counted`). `action`, `target` and at most
 `wg` filter such a request; every other list of an org names no total, since its filters could throw away any number of
 rows. Here they throw away rows of one merge request alone, and the count reads at most `HISTORY_SCAN` of them.
 
 **Total of a task.** `total=true` with `task`, without `target` and `before`, asks for the first page of a task with its
 `total`; no other request counts the rows of a task. The request finds the newest `TARGET_SCAN` rows of the task the
-reader may read from ranges that hold no other row (`agent_hub.audit.walk.task_run`), at most that many entries of each,
-and applies every other filter to that window only, as a target window does (`task_window_statement`): at most that many
-random reads on a cold cache, named to the system ahead, whatever the length of the task's history and however rare the
-rows the filters keep. `total` is bounded: `TASK_MAX` + 1 says "more than `TASK_MAX`". It is named only when it is
-right: not when the window is full and holds at most `TASK_MAX` of those asked for. `next_before` then goes on below the
-window. Neither the window's size nor its oldest `seq` says anything of a row the reader may not read, and a task of
-which the reader may read no row answers like an unknown one.
+reader may read from ranges that hold no other row (`agent_hub.audit.walk.task_run`), a bounded number of entries over
+all of them however many there are (`agent_hub.audit.walk.Entries.newest`), and applies every other filter to that
+window only, as a target window does (`task_window_statement`): at most that many random reads on a cold cache, named to
+the system ahead, whatever the length of the task's history and however rare the rows the filters keep. `total` is
+bounded: `TASK_MAX` + 1 says "more than `TASK_MAX`". It is named only when it is right: not when the window is full and
+holds at most `TASK_MAX` of those asked for. `next_before` then goes on below the window. Neither the window's size nor
+its oldest `seq` says anything of a row the reader may not read, and a task of which the reader may read no row answers
+like an unknown one.
 
 **Account.** `GET /v1/me/audit` (KOR-24) returns the caller's account audit in the same form and paging: the rows the
 user wrote outside any org (`actor_id` = the user and no `org_id`: sign-in, passkeys, recovery, agents) and every row
@@ -348,10 +349,9 @@ def _member_total(connection: Connection, asked: walk.Asked) -> dict[str, int]:
         connection.execute(walk.PINNED)
         run = walk.narrow_run(connection, asked, "target")
         assert run  # a member has one range at least: the readable workgroup asked for, or own actions
-        statement, params = walk.count_statement(asked, run, HISTORY_SCAN, HISTORY_MAX)
-        total = connection.execute(statement, params).fetchall()[0][0]
+        total = walk.counted(connection, asked, run, HISTORY_SCAN, HISTORY_MAX)
         connection.execute(walk.RELEASED)
-    return {} if total is None else {"total": int(total)}
+    return {} if total is None else {"total": total}
 
 
 def history_count(org: UUID, *, filters: Mapping[str, Any], window: Window) -> tuple[str, list[Any]]:
@@ -536,18 +536,20 @@ def task_window_statement(
 
 def _task_records(connection: Connection, asked: walk.Asked, limit: int) -> list[tuple[Any, ...]] | None:
     """The records of `task_window_statement` over the newest `TARGET_SCAN` rows of the task the reader may read; None
-    when the task's rows name more workgroups than a run has ranges. The window is found from index entries alone, at
-    most `TARGET_SCAN` of each range, and only its rows are read from the table, ahead (`ahead`)."""
+    when the task's rows name more workgroups than an admin's run has ranges. The window is found from index entries
+    alone, and only its rows are read from the table, ahead (`ahead`), in the ranges that hold one of them."""
     connection.execute(walk.PINNED)
     run = walk.task_run(connection, asked)
     head = connection.execute("SELECT coalesce(max(seq), 0) FROM hub.audit").fetchall()[0][0]
     seqs = list[int]()
     if run:
+        entries = walk.Entries(connection, walk.every_entry(asked), run)
+        tail = entries.reaching(head - UNSEEN_ROWS + 1, head)
         connection.execute(f"{walk.RELEASED}; {ahead.ON}")
-        connection.execute(*task_tail_statement(asked, run, head))
+        for part in tail:
+            connection.execute(*task_tail_statement(asked, part, head))
         connection.execute(f"{ahead.OFF}; {walk.PINNED}")
-        ranges = connection.execute(*walk.newest_statement(asked, run, head, TARGET_SCAN)).fetchall()
-        seqs = sorted({seq for *_counted, fitting in ranges for seq in fitting or ()}, reverse=True)[:TARGET_SCAN]
+        seqs, run = entries.newest(head, TARGET_SCAN)
     connection.execute(walk.RELEASED)
     if run is None:
         return None

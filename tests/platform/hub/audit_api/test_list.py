@@ -383,7 +383,8 @@ def test_the_total_of_a_history_reads_its_index_alone(watch: Watch, owner: psyco
             with watch.hub.pool.connection() as connection:
                 run = walk.narrow_run(connection, asked, "target")
             assert run is not None
-            member = scans(*walk.count_statement(asked, run, 5000, 1000), walk.PINNED)
+            known = [UUID(watch.mine.default_wg)]
+            member = scans(*walk.count_statement(asked, run, known, 5000, 1000), walk.PINNED)
             own = ["Index Only Scan using audit_own_target"] * (0 if extra else 2)
             assert sorted(member) == ["Index Only Scan using audit_org_target_wg"] * 2 + own
 
@@ -1070,9 +1071,10 @@ def test_the_first_page_of_an_old_task_reads_its_window_alone(watch: Watch, owne
         with watch.hub.pool.connection() as connection:
             run = walk.task_run(connection, asked)
             assert run is not None
-            newest = walk.newest_statement(asked, run, head, TARGET_SCAN)
-            found = {seq for *_counted, fitting in connection.execute(*newest).fetchall() for seq in fitting}
-            seqs = sorted(found, reverse=True)[:TARGET_SCAN]
+            every = walk.every_entry(asked)
+            newest = walk.scan_statement(every, [run], head + 1, walk.ENTRIES)
+            seqs, held = walk.Entries(connection, every, run).newest(head, TARGET_SCAN)
+            assert held == tuple(part for part in run if part[1][-1] is not None or asked is admin)
             readable = [seq for seq in range(1005000, 1000000, -1) if seq % 10 in tens]
             assert seqs == readable[:TARGET_SCAN]
             window = task_window_statement(asked, run, seqs[-1], seqs[0], limit=10)
