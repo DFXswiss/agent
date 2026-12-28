@@ -295,6 +295,19 @@ def assessment_of(
 
 
 @dataclass(frozen=True)
+class Read:
+    """The usable facts of a head (`FactsAssessor.read`): the facts the decisions take, the time of the statement that
+    read them, the kept facts as built, whether Review 2 follows the merge (`selfmerge.review2_after`) and whether the
+    head adds nothing to its base (`coordinator.UNCHANGED`)."""
+
+    facts: conditions.Facts
+    now: datetime
+    kept: Mapping[str, Any]
+    after: bool
+    unchanged: bool
+
+
+@dataclass(frozen=True)
 class FactsAssessor:
     """The assessor of the hub's own facts of the head (module docstring). With the switch `records_decide` its reviews
     are those of the pull request's review columns (`from_records`), for a pull request of a listed coordinated
@@ -310,28 +323,36 @@ class FactsAssessor:
         while it is None (class docstring)."""
         return review_columns.records() if self.records is None else self.records
 
-    def assess(self, connection: Any, pull: Pull) -> Assessment | None:
-        """The assessment of the head, None without fresh facts of exactly it and of the base the view names (a pull
-        request retargeted without a push keeps fresh facts of its old base: they decide nothing until rebuilt, as the
-        guard's `fresh_pull` refuses a changed base). The time is the transaction's (`now()` of the same statement),
-        the instant every statement of the decision runs at."""
+    def read(self, connection: Any, repo_id: UUID, number: int, base: str) -> Read | None:
+        """The usable facts of the head of a pull request, None without fresh ones of exactly it and of the base `base`
+        (a pull request retargeted without a push keeps fresh facts of its old base: they decide nothing until rebuilt,
+        as the guard's `fresh_pull` refuses a changed base). The time is the transaction's (`now()` of the same
+        statement), the instant every statement of the decision runs at."""
         records = self.recording()
         statement = _FACTS_RECORDED if records else _FACTS
-        row = connection.execute(statement, (pull.repo_id, pull.view.number)).fetchone()
+        row = connection.execute(statement, (repo_id, number)).fetchone()
         if row is None:
             return None
         now = cast(datetime, row[11])
         # with the records, facts of a build without the switch that may carry what a comment decided wait
         recorded = records and row[_IN_SCOPE] is True
-        if not hubfacts.fresh(row[:10], now, records=recorded) or row[12] != pull.view.base:
+        if not hubfacts.fresh(row[:10], now, records=recorded) or row[12] != base:
             return None
-        kept = hubfacts.Kept(pull.repo_id, pull.view.number, str(row[1]), dict(row[2]), bool(row[10]), ())
+        kept = hubfacts.Kept(repo_id, number, str(row[1]), dict(row[2]), bool(row[10]), ())
         facts = hubfacts.facts_of(kept, conditions.Conditions())
         if recorded:
             facts = from_records(facts, row)
-        after = selfmerge.review2_after(kept.facts, pull.view.base)
-        found = assessment_of(facts, now, kept.facts, review2_after=after)
-        found = replace(found, unchanged=row[_IN_SCOPE + 1 if records else _UNCHANGED] is True)
+        unchanged = row[_IN_SCOPE + 1 if records else _UNCHANGED] is True
+        return Read(facts, now, kept.facts, selfmerge.review2_after(kept.facts, base), unchanged)
+
+    def assess(self, connection: Any, pull: Pull) -> Assessment | None:
+        """The assessment of the head, None without usable facts of it (`read`) for the base the view names."""
+        usable = self.read(connection, pull.repo_id, pull.view.number, pull.view.base)
+        if usable is None:
+            return None
+        kept = usable.kept
+        found = assessment_of(usable.facts, usable.now, kept, review2_after=usable.after)
+        found = replace(found, unchanged=usable.unchanged)
         event = _ready_event(found.ready_hold)
         if found.holds and found.send_back is None and event is not None and event[0] == "hub":
             found = replace(found, send_back=_judged(connection, pull, found.ready_hold, event[1]))
@@ -339,5 +360,5 @@ class FactsAssessor:
             found = replace(found, send_back=None)
         if found.light != "failed":
             return found
-        limited = time_limited(connection, pull.repo_id, found.head_sha, pull.view.base, kept.facts)
+        limited = time_limited(connection, pull.repo_id, found.head_sha, pull.view.base, kept)
         return replace(found, light_timed_out=bool(limited))

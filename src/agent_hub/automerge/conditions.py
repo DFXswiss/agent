@@ -461,6 +461,27 @@ def author_alone(facts: Facts, conditions: Conditions, now: datetime) -> bool:
     return beside is None or ready_wanted(facts, replace(conditions, merge_order=True), now, beside)
 
 
+SUMMARY_MISSING = "summary_missing"
+"""The text of a draft lacks a summary block its repository requires (`Facts.summary_both`), the one hold of Ready that
+is no condition of the merge (`holding`)."""
+SESSION_ENDS = ("pr_text", SUMMARY_MISSING, "migrations", "changes_requested")
+"""What holds a finished head that a session can remove (`holding`), in the order it is named: a change of the text
+needs no new head, a requested change does."""
+
+
+def holding(facts: Facts, conditions: Conditions, now: datetime) -> str | None:
+    """What keeps the hub from the next step of a finished head - Ready of a draft (the conditions outside
+    `READY_WAITS` and the summary blocks), else the merge -, None when nothing does. Of several the first one a session
+    can remove (`SESSION_ENDS`), whoever has to merge: everything before a person's step is finished first. The
+    coordinator orders the next job by it (`agent_hub.coordinator.finish`)."""
+    draft = facts.draft is not False
+    missing = [reason for reason, test in CHECKS if test(facts, conditions, now)]
+    left = [reason for reason in missing if not (draft and reason in READY_WAITS)]
+    if draft and facts.summary_both is not True:
+        left.append(SUMMARY_MISSING)
+    return next((reason for reason in SESSION_ENDS if reason in left), left[0] if left else None)
+
+
 def dispatch_wanted(facts: Facts, missing: str | None) -> bool:
     """The light checks of the head should be started (module docstring); `missing` is its first missing condition
     besides `not_admin` (`beside_author`): every condition before `DISPATCH_AFTER`

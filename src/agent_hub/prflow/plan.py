@@ -102,8 +102,10 @@ GitHub (`store.AGAIN`); `prflow.live` repeats it only where that can do no harm.
 
 A marked start (`hub_starts`) keeps its plain key, and only one that surely never left the hub - expired without a run,
 `stale` or unsent - gets another attempt, with the same waits and `TRIES`, whether or not `Done.live`: it was not
-carried out (`store.read_done`), so neither `ci_recover` nor the question of `ci_lost` follows it. What may have reached
-GitHub is spent as before.
+carried out (`store.read_done`), so neither `ci_recover` nor the question of `ci_lost` follows it. So does one GitHub
+answered with its rate limit before it accepted any request of it (`store.LIMITED`): no run began. Of one head, open
+cycle and reason at most `LIMITED_TRIES` such starts are repeated, dispatch and recovery together; the next is spent.
+Any other start that may have reached GitHub is spent as before.
 
 A GitHub write (`WRITES`) beyond the pass's `budget` is not planned but deferred (`Plan.deferred`), so a rate-limited
 pass never half-applies a transition: cancellation and holds come first, the status last.
@@ -176,6 +178,10 @@ RERUN_TRIES = 3
 AGAIN_TRIES = 3
 """The most further attempts in a row of one kind on a head after a write that may have reached GitHub and failed for a
 reason that passes by itself (`store.AGAIN`); the one after them is spent."""
+LIMITED_TRIES = 6
+"""The most starts of the light checks of one head, open cycle and reason that are repeated after GitHub's rate limit
+refused them (`store.LIMITED`); the one after them is spent. Their waits (`unsent_wait`) sum up to 61 minutes, longer
+than GitHub's hourly quota lasts, also in a process that never learned the reset GitHub named."""
 UNSENT_WAIT = timedelta(minutes=1)
 UNSENT_WAIT_MAX = timedelta(minutes=30)
 """How long after an attempt that never left the hub, or that is repeated (`AGAIN_TRIES`), the next one of its kind and
@@ -318,7 +324,8 @@ class Done:
     lost: frozenset[str] = frozenset()
     """The keys of the writes that get another attempt while the hub writes (`live`): expired without a run, `stale`,
     provably not sent, or one of the few that failed for a reason that passes by itself (`store.read_done`). Those of
-    the marked starts (`hub_starts`) that never left the hub whether or not it writes."""
+    the marked starts (`hub_starts`) that never left the hub, or that GitHub's rate limit refused (`LIMITED_TRIES`),
+    whether or not it writes."""
     unsent: frozenset[str] = frozenset()
     """The keys of `lost` that provably never left the hub; they use up no attempt (`standing_key`)."""
     waits: Mapping[tuple[str, str], datetime] = field(default_factory=dict)
