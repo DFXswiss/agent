@@ -81,6 +81,8 @@ export function pullPath(org: string, ref: PullRef): string {
 
 const todosPath = (task: string): string => `/v1/tasks/${enc(task)}/todos`;
 
+const findingsPath = (org: string, record: string): string => `/v1/orgs/${enc(org)}/records/${enc(record)}/findings`;
+
 /** The cursor of the next page (`next`), handed back unread as `before`: a text or a number of the hub, null at the
  *  end. */
 function cursorOf(value: unknown): string | null {
@@ -264,7 +266,7 @@ async function recordAnswer(
   record: string,
   query = '',
 ): Promise<{ readonly record: PullRecord; readonly findings?: unknown; readonly total?: unknown }> {
-  const answer = await context.client.request('GET', `/v1/orgs/${enc(org)}/records/${enc(record)}/findings${query}`);
+  const answer = await context.client.request('GET', `${findingsPath(org, record)}${query}`);
   if (!isRecord(answer) || !isPullRecord(answer.record) || answer.record.id !== record) return invalid();
   return { record: answer.record, findings: answer.findings, total: answer.total };
 }
