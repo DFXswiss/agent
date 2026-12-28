@@ -23,8 +23,9 @@ measurement that does not count -, and so is every statement of the three reads 
 (`agent_hub.http.timing.TIMINGS`).
 
 The timed tests run only in a measuring run of the response times (ADR-3753). The rows each read takes are judged in
-every test run by `test_no_read_of_the_merge_lists_takes_more_rows_than_its_bound`: the same lists of both kinds, a few
-thousand rows long (`SMALL`), and counts that stop after `SMALL_MORE` rows instead of `pages.TOTAL_MAX` + 1."""
+every test run by `test_no_read_of_the_merge_lists_takes_more_rows_than_its_bound`, with the plans PostgreSQL chooses
+itself: the same lists of both kinds with fewer rows (`SMALL`), and counts that stop after `SMALL_MORE` rows instead of
+`pages.TOTAL_MAX` + 1."""
 
 from __future__ import annotations
 
@@ -120,8 +121,10 @@ MORE = pages.TOTAL_MAX + 1
 FULL = {"requests": 100_000, "pulls": 5_000, "live": 500, "many": 12_000, "others": 50_000}
 FULL |= {"grants": 30_000, "managers": 20_000}
 """The rows of the volumes the timed tests measure at (module docstring)."""
-SMALL = {"requests": 3_000, "pulls": 100, "live": 300, "many": 1_000, "others": 2_000}
-SMALL |= {"grants": 2_000, "managers": 2_000}
+SMALL = {"requests": 3_000, "pulls": 100, "live": 300, "many": 1_000, "others": 500}
+SMALL |= {"grants": 20_000, "managers": 20_000}
+"""The rows of the volumes every test run reads. With fewer revoked grants and ended managers, or more open ones of
+others, PostgreSQL reads those tables whole to count the open grants and the live managers, though an index fits."""
 SMALL_MORE = 251
 """The most a count reads on the small volumes: fewer rows than each list whose count is to stop early, and more than
 the open grants and the live managers the hub allows at most, which are read whole."""
@@ -209,7 +212,6 @@ def test_no_read_of_the_merge_lists_takes_more_rows_than_its_bound(
         owner.execute(statement, values)
     _no_read_passes_its_bound(checkpoints, owner, "before the statistics", SMALL_MORE)
     owner.execute("ANALYZE " + ", ".join(SEEDED))
-    owner.execute("SET enable_seqscan = off")  # so small a table is read whole though its index serves the read
     _no_read_passes_its_bound(checkpoints, owner, "after the statistics", SMALL_MORE)
 
 
