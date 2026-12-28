@@ -300,6 +300,7 @@ def test_every_statement_reads_its_index_and_no_more_than_its_bound(
     everything = {"task": ids["task"], "session": ids["session"], "actor": ids["user"], "on_behalf_of": ids["user"]}
     by_org = walk.Asked(org, {**everything, "action": "session"}, old, old + timedelta(hours=9), *nothing)
     by_wg = walk.Asked(org, {"wg": ids["wg"], "action": "session"}, None, None, *nothing)
+    by_reader = walk.Asked(org, everything, None, None, *nothing, (ids["else"], frozenset({UUID(new_id())})))
     indexes = {
         "audit_org",
         "audit_org_action",
@@ -336,6 +337,10 @@ def test_every_statement_reads_its_index_and_no_more_than_its_bound(
                         assert read <= walk.ENTRIES, (analyzed, mode, index, read)
                         named.add(index)
             assert named == indexes, (analyzed, mode)
+            for reached, own_index in (("task", "audit_task"), ("session", "audit_session")):
+                lowest = walk.low_statement(by_reader, frozenset({reached}), BASE + 20_000, BASE + 40_000)
+                lows = explained(walk.PINNED, lowest, mode)
+                assert lows == [(own_index, 5000)], (analyzed, mode, lows)  # the range alone, none of it readable
             jumped = explained(walk.PINNED, walk.jump_statement(by_org, SEQ_MAX), mode)
             assert {index for index, _read in jumped} == {"audit_org_day"}, (analyzed, mode, jumped)
             assert sum(read for _index, read in jumped) <= 2 * walk.EDGE, (analyzed, mode, jumped)

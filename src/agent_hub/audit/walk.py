@@ -208,26 +208,27 @@ def scan_statement(asked: Asked, runs: Sequence[Run], at: int) -> tuple[str, dic
     """The statement of the next entries of each run below `at` and its parameters: per range the number of its run, how
     many entries were asked for and found, the oldest of them and the newest `ROWS` that fit (`_fits`), newest first.
 
-    Each range is one lateral search. It orders by the key, the action and `seq`, an order only its own index yields,
-    also where the table has no statistics: `PINNED` keeps the planner from sorting. `BETWEEN` the same value
-    adds nothing to the search, but the planner then expects few rows, whatever the statistics say, and never walks the
-    primary key in search of them (as in `agent_hub.events.read._by_kind`)."""
+    Each range is one lateral search. The last column before `seq` in its index, the key or the action, is named as a
+    range of one value and stands in the order: only its own index returns that order, and `PINNED` keeps the planner
+    from sorting, so no plan reads another index, also where the table has no statistics. With `=` the column would be a
+    constant and the order `seq` alone, which the primary key returns as well, and the whole organization's index for a
+    range by action (as in `agent_hub.audit.query.task_edge_statement`)."""
     params, arms = _named(asked, at), list[str]()
     for number, run in enumerate(runs):
         for kind in dict.fromkeys(found[0] for found in run):
             mine, arm = [found for found in run if found[0] == kind], len(arms)
             params[f"keys{arm}"], params[f"names{arm}"] = [found[1] for found in mine], [found[2] for found in mine]
             params[f"most{arm}"] = max(RANGE_MIN, min(ENTRIES if kind.holds else ROWS, ENTRIES // len(run)))
-            key = f"{kind.column} = k.id AND {kind.column} BETWEEN k.id AND k.id"
-            key += " AND action = k.name AND action BETWEEN k.name AND k.name" if kind.by_action else ""
-            order = f"{kind.column}, action, seq DESC" if kind.by_action else f"{kind.column}, seq DESC"
+            last, value = ("action", "k.name") if kind.by_action else (kind.column, "k.id")
+            key = f"{kind.column} = k.id AND " if kind.by_action else ""
+            key += f"{last} >= {value} AND {last} <= {value}"
             arms.append(
                 f"SELECT {number} AS run, %(most{arm})s::bigint AS most, s.counted, s.low, s.fitting"
                 f" FROM unnest(%(keys{arm})s::uuid[], %(names{arm})s::text[]) AS k (id, name) CROSS JOIN LATERAL"
                 " (SELECT count(*) AS counted, min(e.seq) AS low,"
                 f" (array_agg(e.seq ORDER BY e.seq DESC) FILTER (WHERE e.fits))[1:{ROWS}] AS fitting"
                 f" FROM (SELECT seq, {_fits(kind, asked)} AS fits FROM hub.audit WHERE {key} AND seq < %(at)s::bigint"
-                f" ORDER BY {order} LIMIT %(most{arm})s) AS e) AS s"
+                f" ORDER BY {last}, seq DESC LIMIT %(most{arm})s) AS e) AS s"
             )
     return " UNION ALL ".join(arms), params
 
@@ -330,15 +331,21 @@ def _reach(connection: Connection, asked: Asked) -> frozenset[str]:
     return frozenset(found)
 
 
-def _readable_low(connection: Connection, asked: Asked, reach: frozenset[str], low: int, at: int) -> int | None:
-    """The oldest row from `low` to below `at` in a workgroup the member reads, of the task or session of `reach`."""
+def low_statement(asked: Asked, reach: frozenset[str], low: int, at: int) -> tuple[str, dict[str, Any]]:
+    """The statement that finds the oldest row from `low` to below `at` in a workgroup the member reads, of the task or
+    session of `reach`, and its parameters."""
     assert asked.reader is not None
     name = min(reach)
-    row = connection.execute(
+    return (
         f"SELECT seq FROM hub.audit WHERE {name}_id = %(key)s AND {name}_id BETWEEN %(key)s AND %(key)s"
         " AND wg_id = ANY(%(readable)s) AND seq >= %(low)s::bigint AND seq < %(at)s::bigint ORDER BY seq LIMIT 1",
         {"key": asked.filters[name], "readable": sorted(asked.reader[1]), "low": low, "at": at},
-    ).fetchone()
+    )
+
+
+def _readable_low(connection: Connection, asked: Asked, reach: frozenset[str], low: int, at: int) -> int | None:
+    """The row `low_statement` finds."""
+    row = connection.execute(*low_statement(asked, reach, low, at)).fetchone()
     return None if row is None else int(row[0])
 
 
