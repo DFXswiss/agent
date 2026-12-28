@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from agent_guest import codex_stdio, harness, hooks, relay, rules_notice, sessions
+from agent_guest import harness, hooks, relay, rules_notice, sessions
 from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import turns
@@ -497,7 +497,9 @@ def test_the_second_program_gets_all_rules_in_front_of_a_prompt_they_fit(
     launcher = ThreadLauncher()
     enable(manager, launcher)
     body = codex_request(resume_claude_session_id=THREAD)
-    long_prompt = "p" * (codex_stdio.MAX_PROMPT - 10_000)
+    # room for the rules in front of a short prompt, counted at six bytes each, and not in front of a long one
+    monkeypatch.setattr(sessions, "MAX_PROMPT", 6 * rules_notice.CORE_BYTES + 12_000)
+    long_prompt = "p" * 40_000
     body["initial_prompt"]["text"] = long_prompt
     manager.create(body)
     had_a_turn(launcher.home, THREAD)

@@ -86,7 +86,7 @@ free access:
   its next decision and keeps its order only while nothing is allowed and free (`_holds`). The decision log
   names it as the excluded candidate `own` (`Reader.logged`);
 - the hosted orchestrator (ADR-320) walks only the subscriptions of an organization of its owner (`pool_org`,
-  `pooled`): never an own access and never DFX access;
+  `pooled`, the same for both programs): never an own access and never DFX access;
 - a session of an admin's private organization (ADR-1907, while the switch `admin_private_accesses` is on) finds
   among the organization's subscriptions also those of every organization its owner is an active admin of in which
   its device acts with an assigned workgroup while its runner (and, for a device of the central relay, every executor
