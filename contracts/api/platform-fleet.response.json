@@ -448,7 +448,8 @@
               "active": {},
               "work_starts": {},
               "vm_queue": {},
-              "vms_total": {}
+              "vms_total": {},
+              "name_number": {}
             },
             "additionalProperties": false
           },
@@ -486,7 +487,8 @@
               "active": {},
               "work_starts": {},
               "vm_queue": {},
-              "vms_total": {}
+              "vms_total": {},
+              "name_number": {}
             },
             "additionalProperties": false
           }
