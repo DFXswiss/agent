@@ -105,6 +105,38 @@ def test_an_own_subscription_no_device_opens_still_asks_for_the_consent(
     assert _decide(keys, session, now) == crossed
 
 
+@pytest.mark.parametrize("cause", ["token_expired", "token_refused", "renewal_failed"])
+@programs.both
+def test_an_own_subscription_that_needs_a_login_leaves_the_session_to_the_organizations(
+    keys: Keys, bound: None, program: programs.Program, cause: str
+) -> None:
+    """`access.LOGIN_CAUSES`, one rule for both programs: an own subscription whose device reported a dead login -
+    expired, refused, or its renewal refused - since its version was stored is no access, and the session takes the
+    organization's without a consent. A login that only ends soon, and a report about an earlier version, leave it in
+    service."""
+    program.own(keys)
+    shared = program.shared(keys)
+    _settings(keys, "subscription")
+    session, now = program.session(keys), keys.hub.clock()
+    keys.execute(
+        "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, since, fetched_at, device_id)"
+        " SELECT id, owner_id, 'token_expiring', updated_at, updated_at, %s FROM hub.credential"
+        " WHERE owner_id = %s AND kind = %s",
+        keys.device.id,
+        keys.bill.scene.writer.id,
+        program.kind,
+    )
+    own = program.order(keys)
+    assert _decide(keys, session, now) == own
+    keys.execute("UPDATE hub.subscription_need SET cause = %s", cause)
+    assert _decide(keys, session, now) == Order("subscription", SHARED, shared)
+    keys.execute(
+        "UPDATE hub.subscription_need SET since = since - interval '1 hour',"
+        " fetched_at = fetched_at - interval '1 hour'"
+    )
+    assert _decide(keys, session, now) == own
+
+
 def test_two_passes_inside_a_deferral_without_an_end_record_nothing(keys: Keys) -> None:
     """The only candidate of a session is a token file its device reports deferred without an end: the session waits
     on it until the longest a deferral lasts, and a look inside that time keeps that end."""

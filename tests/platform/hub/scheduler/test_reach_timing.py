@@ -52,7 +52,7 @@ from tests.platform.hub.fleet_beat import built
 from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.quiet import quiet
-from tests.platform.hub.scheduler.test_reach import PROGRAM, SECOND
+from tests.platform.hub.scheduler.test_reach import PROGRAM, SECOND, crossing
 from tests.platform.hub.scheduler.test_runner_version_timing import (
     SEEDED,
     TRIES,

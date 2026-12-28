@@ -77,9 +77,10 @@ free access:
   (`recheck` after `limits.PROBE`, `Step.probe`) - never until a time that has passed, and never an order without a
   wait (what the runner does with a wait: below, "Nothing free is left");
 - an own subscription whose current version its provider refused (`401`/`403`, a block the hub keeps since ADR-818
-  section 6) or whose current version needs a login (its measuring device reported the token expired or refused
-  since that version was stored, `NEEDS_LOGIN`) is no access for every session - a start, a child session, a session
-  on another access and a decision made again alike (`own_step`, `walk`; ADR-818 amendment of 2026-12-16): the
+  section 6) or whose current version needs a login (its measuring device reported the token expired or refused or
+  its renewal refused since that version was stored, `NEEDS_LOGIN`) is no access for every session - a start, a
+  child session, a session on another access and a decision made again alike (`own_step`, `walk`; ADR-818 amendment
+  of 2026-12-16): the
   incident of 2026-12-16 placed three review children on such a record, and each failed with `401`. It is no access
   until its record changes (a renewal or a login stores a new version) or, for a block that is not confirmed, a
   readable reading of the current version shows the token works again (`limits.read`, `limits._WORKS`: a confirmed
@@ -234,7 +235,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.agents import combinations, pinning, relay
+from agent_hub.agents import combinations, pinning, programs, relay
 from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.billing import credit
 from agent_hub.central import relay as central_relay
@@ -877,21 +878,18 @@ def _read_at(reading: Mapping[str, Any] | None) -> tuple[Sequence[dict[str, Any]
     return reading["windows"], parse_time(reading["fetched_at"])
 
 
-LOGIN_CAUSES = (
-    "(n.cause IN ('token_expired', 'token_refused') OR (n.cause = 'renewal_failed' AND c.kind = 'openai_subscription'))"
-    " AND n.fetched_at >= c.updated_at"
-)
+LOGIN_CAUSES = "n.cause IN ('token_expired', 'token_refused', 'renewal_failed') AND n.fetched_at >= c.updated_at"
 """SQL over a need `n` and its record `c`: the record's current version needs a login (`NEEDS_LOGIN`)."""
 NEEDS_LOGIN = (
     "SELECT n.credential_id::text FROM hub.subscription_need n JOIN hub.credential c ON c.id = n.credential_id"
     " WHERE n.credential_id = ANY(%b) AND " + LOGIN_CAUSES
 )
-"""The records whose measuring device reported that their token expired or was refused (`quota.need`, 05-runner.md
-section 10.6a): the hub's only knowledge of a record's token - its `expires_at` is sealed in the record. Only a
-report made since the record's newest version was stored counts: a new login or a renewal stores a new version, and a
-report from before it is about the token it replaced. A subscription of the second agent program (ADR-1882) counts
-with `renewal_failed` as well: the provider refused its renewal, or the usage endpoint still answers `401` for the
-renewed login. A `403` of that endpoint is never reported as one of these causes."""
+"""The records whose measuring device reported that their token expired or was refused, or that their renewal failed
+(`quota.need`, 05-runner.md section 10.6a): the hub's only knowledge of a record's token - its `expires_at` is sealed
+in the record. Only a report made since the record's newest version was stored counts: a new login or a renewal stores
+a new version, and a report from before it is about the token it replaced. The causes are the same for both agent
+programs: `renewal_failed` says that the provider refused the renewal, or that the usage endpoint still answers `401`
+for the renewed login - never that a renewal failed for a passing reason, nor a `403` of that endpoint."""
 
 
 def needing_login(connection: Connection, records: Sequence[UUID]) -> set[str]:
@@ -946,9 +944,10 @@ def _program_reads(connection: Connection, scope: Scope, family: str) -> OrgRead
     served are read with the volume bound of ADR-1907 section 7a in their own statement, which fails closed
     (`shared.admin_records`). Each record's limits are kept under its ID and its verdict is the one rule of both
     programs (`verdict.of_records`), by which the first program's candidates are judged as well: by the digest of the
-    stored bytes, with the signature checks this process keeps since before it served (`verdict.warm`). It is asked here
-    and not kept in the prepared lists, whose rows belong to a release of a subscription (`hub.subscription_use`), which
-    an organization's own record of this program does not have (ADR-1963, section 1b)."""
+    stored bytes, with the signature checks this process keeps since before it served (`verdict.warm`). The prepared
+    lists hold these records with a verdict as well (`Prepared.programs`), for the check of an outage
+    (`org_outage`); the walk asks for the verdict itself, because the union of several lists an admin's private
+    organization reads names none of them (ADR-1963, section 1b)."""
     kind = FAMILY_KINDS[family]
     held: dict[UUID, Sequence[UUID]] = {scope.org: own_records(connection, scope.org, kind, scope.shared)}
     served = shared_rule.admin_records(connection, scope.org, scope.admin, kind)
@@ -1446,6 +1445,8 @@ class Facts:
     depth: int
     preference: str
     model: str | None
+    """The model the access is decided for (`DECIDED_MODEL`); for a session of a further agent program the one the hub
+    sends to its device (`facts_of`, `PROGRAM_MODEL`)."""
     required: bool
     settings: Settings
     platform_device: bool
@@ -1571,6 +1572,10 @@ PINNED_JOIN = (
 """The combination of the session's task (ADR-1027): every session of the task - a restart, a successor, a recovery
 attempt, a subagent - reads the same row; and, read first, the own combination of a review subagent of the accepted
 second program (`sc`, ADR-1882, `agent_hub.agents.review_child`)."""
+PROGRAM_MODEL = "COALESCE(sc.model_id, t.model_id)"
+"""SQL over `PINNED_JOIN`: the model named for a session of a further agent program, as the device state reads it
+(`agent_hub.sessions.device_state.SESSIONS_SQL`) - its own combination's, else the task's, never the owner's default.
+The session runs it, or its family's default (`programs.session_model`)."""
 SESSION = (
     "SELECT s.org_id, s.owner_id, s.device_id, s.depth, COALESCE(u.model_access, 'auto'), " + DECIDED_MODEL + ","
     " COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true), t.model_consent,"
@@ -1579,7 +1584,8 @@ SESSION = (
     " " + LOGS_READ + ", COALESCE(sc.agent_program, c.agent_program), COALESCE(sc.provider_family,"
     " c.provider_family), COALESCE(sc.access_kind, c.access_kind),"
     " COALESCE(s.agent_profile, t.agent_profile) IS NOT NULL,"
-    " s.failover_of IS NOT NULL OR s.moved_from IS NOT NULL, t.urgency, %s = ANY(d.features), %s = ANY(d.features)"
+    " s.failover_of IS NOT NULL OR s.moved_from IS NOT NULL, t.urgency, %s = ANY(d.features), %s = ANY(d.features),"
+    " " + PROGRAM_MODEL + ""
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id JOIN hub.device d ON d.id = s.device_id"
     " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id" + BINDING_JOINS + PINNED_JOIN + " WHERE s.id = %s"
 )
@@ -1704,7 +1710,9 @@ def facts_of(
         depth=row[3],
         # a pinned task's access kind and family hold whatever the owner's preference says (ADR-1027)
         preference=row[4] if pinned is None else pinned.kind,
-        model=row[5],
+        # a further program's session runs what the device state names, whatever model a setting named: a limit of a
+        # refused model is kept under that name
+        model=row[5] if pinned is None or not pinned.further else programs.session_model(pinned.family, row[26]),
         required=bool(row[6]),
         settings=Settings(own_to_dfx=row[7], operator_to_platform=row[8], consent=row[9]),
         platform_device=bool(row[10]),
@@ -2091,11 +2099,12 @@ class Reader:
         return not self.facts.required or self.facts.model in self.catalog.allowed[kind]
 
     def model(self) -> str | None:
-        """The model the session runs on a subscription: the model it prefers when the catalog - for the second program
-        its family's table - allows it there, else the subscription's default (None)."""
+        """The model the session runs on a subscription: the model it prefers when the catalog allows it there, else the
+        subscription's default (None). For the second program it is the model the hub sends to the device, which is
+        always named (`Facts.model`): the family's default is no None, so a refusal of it matches."""
         model, program = self.facts.model, _program(self.facts)
         if program is not None:
-            return model if combinations.model_allowed(self.catalog, program, model) else None
+            return model
         return model if model is not None and model in self.catalog.allowed["subscription"] else None
 
     def own_of(self, key: str | None, best: Step | None) -> Step | None:
@@ -2723,7 +2732,7 @@ def _judge(
         catalog,
         hosted or facts.org,
         keep,
-        waits=runs is not None and runs[3] is not None,
+        waits=runs is not None and _waiting(runs),
         locked=locked,
         gateway=_gateway(connection, facts),
         admin=() if hosted is not None else admin_served(connection, facts),
@@ -2946,16 +2955,27 @@ def _running(
     return None, None
 
 
+def _waiting(current: Sequence[Any]) -> bool:
+    """The session of the order `current` waits for an access, so any free one takes it. Not one with the mark `crossed`
+    (`CROSSED_AT`) that only the hold by urgency pauses (`urgency.REASON`): its subscription serves it, and the hold
+    moves no session to another access (ADR-1148 section 4 point 1), while a new walk would apply the crossing rules and
+    take the subscription away. A session without the mark is walked anew under a hold."""
+    if current[3] is None:
+        return False
+    crossed = len(current) > CROSSED_AT and bool(current[CROSSED_AT])
+    return not (crossed and current[REASON_AT] == urgency.REASON)
+
+
 def _staying(reader: Reader, current: Sequence[Any] | None, duplicate: bool) -> Outcome | None:
     """The walk that keeps a running session on the access it runs on (ADR-818 section 6: a session is moved only
     when its access must change; ADR-081 section 4: no flapping, a running session is never moved back): the walk
     with every other free access taken as used up, when it still reaches the step of the session's access and finds
     that free - the owner's preference still names the step, the crossing rules still allow it, its catalog serves
     the session's model. None for a session without an order a runner carried out, for one that waits (any free
-    access takes it), and when the access cannot stay - also when only another own subscription of the owner is free:
-    then the walk decides. A session whose order carries the mark `crossed` (`CROSSED_AT`) keeps exactly its
-    subscription without the crossing rules."""
-    if current is None or current[0] is None or current[3] is not None or not current[4]:
+    access takes it, `_waiting`), and when the access cannot stay - also when only another own subscription of the
+    owner is free: then the walk decides. A session whose order carries the mark `crossed` (`CROSSED_AT`) keeps
+    exactly its subscription without the crossing rules, also while the hold by urgency pauses it."""
+    if current is None or current[0] is None or _waiting(current) or not current[4]:
         return None
     step = OPERATOR if current[1] in (SHARED, FILE) else current[0]
 
@@ -3067,7 +3087,7 @@ CURRENT = (
     "SELECT kind, source, key, wait, applied, cause->>'reason', crossed FROM hub.session_access WHERE session_id = %s"
 )
 """The current order of a session as far as a new decision is compared with it (`(kind, source, key, wait,
-applied)`), the reason it names (`REASON_AT`; only the rule of the hold by urgency reads it, `_over`) and its mark
+applied)`), the reason it names (`REASON_AT`; read for the hold by urgency only: `_over`, `_waiting`) and its mark
 `crossed` (`CROSSED_AT`)."""
 REASON_AT = 5
 """The place of the order's reason in a row of `CURRENT`, after the five columns a decision compares."""

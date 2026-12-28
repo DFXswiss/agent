@@ -15,15 +15,16 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.agents import combinations
+from agent_hub.agents import combinations, programs
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.models import access, limits, moves, pending
-from agent_hub.models.access import Order
+from agent_hub.models.access import SHARED, Order
 from agent_hub.scheduler import settings
+from tests.platform.hub.models import programs as kinds
 from tests.platform.hub.models.pending_support import left
 from tests.platform.hub.models.support import Keys, own_order, own_record
-from tests.platform.hub.models.test_access import _current, _decide, _limit, _session
+from tests.platform.hub.models.test_access import _current, _decide, _limit, _session, _settings, _task
 
 FAMILY = "openai"
 REFUSED = "gpt-refused"
@@ -348,6 +349,45 @@ def test_a_runner_refusal_bars_only_the_refused_programs_own_step(keys: Keys, ki
     # the first program's own step on the device is barred by its own refusal only, not by the second program's
     _wait(keys, limits.RUNNER_REFUSED_TIME.total_seconds() + 1)
     assert _decide(keys, claude, _now(keys)) == own_order(keys)
+
+
+DEFAULT = programs.FAMILY_DEFAULTS[FAMILY]
+"""The model a session of the family runs when its task names none."""
+
+
+@pytest.mark.parametrize("of", ["own", "organization"])
+@pytest.mark.parametrize(
+    ("setting", "task", "ran"),
+    [(None, None, DEFAULT), (kinds.SECOND.model, None, DEFAULT), (None, kinds.SECOND.model, kinds.SECOND.model)],
+    ids=["no-model", "the-owners-default", "the-tasks-model"],
+)
+def test_a_refused_model_is_judged_by_the_model_the_device_runs(
+    keys: Keys, setting: str | None, task: str | None, ran: str, *, of: str
+) -> None:
+    """A `refused_model` limit names the model the session ran, so the decision reads it for the model the hub sends to
+    the device (`programs.session_model`): the task's, else the family's default, never the owner's default model. A
+    limit of that model takes the own subscription - or the organization's - out for the session, and one of another
+    model does not."""
+    if of == "own":
+        _record(keys, "subscription")
+        key, order = _keys(keys)[1], _own(keys, "subscription")
+    else:
+        key = kinds.SECOND.shared(keys)
+        order = Order("subscription", SHARED, key)
+    _settings(keys, "auto", setting)
+    session = kinds.SECOND.session(keys)
+    _task(keys, session, model_id=task)
+    now = _now(keys)
+    assert _decide(keys, session, now, applied=True) == order
+    [entry] = [item for item in keys.state(keys.device)["sessions"] if item["session_id"] == session]
+    assert entry["program"]["model_id"] == ran
+    at, until = now - timedelta(seconds=1), now + timedelta(hours=1)
+    _limit(keys, key, "refused_model", session, at=at, until=until, model=REFUSED)
+    assert _decide(keys, session, now, again=True) == order
+    _limit(keys, key, "refused_model", session, at=at, until=until, model=ran)
+    waits = _decide(keys, session, now, again=True)
+    assert waits is not None
+    assert (waits.kind, waits.source, waits.key, waits.wait_until) == (order.kind, order.source, order.key, until)
 
 
 def test_the_second_programs_own_step_reads_the_limits_of_its_record(keys: Keys) -> None:

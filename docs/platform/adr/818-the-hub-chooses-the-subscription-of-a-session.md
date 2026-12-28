@@ -165,6 +165,8 @@ It supersedes every sentence above, and every sentence of another ADR, that give
   It asks the same verdict for the organization's records (`review_child._verified`): one that is not verified counts as not held.
 - A session of the second program that ran on an organization's record when this rule took effect keeps exactly that record while it stays eligible.
   The migration `20261227164741_session_access_crossed` marks these orders (`hub.session_access.crossed`), and an order for another subscription drops the mark.
+  A hold by urgency ([ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md)) pauses such a session on its record and never takes the record from it (`access._waiting`).
+- A limit of a refused model counts for the model the hub sends to the session's device (`access.Facts.model`): for the second program the model of the session's own combination or of its task, else the family's default - never the owner's default model, which such a session does not run.
 - What still differs follows from data the hub does not have for the second program.
   It knows no account of such a record, so the duplicate rule has nothing to compare; it has no token file and no platform access for the family; and its models come from the family's table (`agents.combinations`), not from the catalog of the first program.
 
@@ -464,7 +466,7 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   On 2026-12-16 the owner's own subscription expired at 16:31 UTC, its measuring device reported the expired token at 16:39, and a session's `401` blocked it at 16:55:49.
   The session on it moved to a subscription of the organization at 16:55:51, but three review children started at 17:06 and 17:07 were each placed on the refused record, because the block counted for the refused session alone; each exited with `401` and no token used.
   So the own subscription is no access for every session - a new start, a child session, a session on another access and every decision made again - while its provider's refusal of its current version holds or while that version needs a login (`agent_hub.models.access.own_step`, `own_refusal`).
-  A login is needed while the measuring device reported the token of the primary record expired or refused since its newest version was stored (`hub.subscription_need`, the rule a further subscription already had as the reason `token`).
+  A login is needed while the measuring device reported the record's token expired or refused, or its renewal refused, since its newest version was stored (`hub.subscription_need`, the rule a further subscription already had as the reason `token`; the same causes for both agent programs).
   The walk skips such a record as a missing one for the free subscriptions: it puts the owner into no cost class `own`, so it never bars the organization's further subscriptions and the operator's token files (the owner's order of 2026-12-16 about this incident: "wie kann es sein dass es an einem abo login hängt? nimm die abos die frei sind").
   It opens no paid access: the DFX access (`platform`) stays barred for such an owner without the setting `fallback_own_to_dfx` or the task's consent, which the session is offered as the choice (`dfx_choice`), as for an owner of the class `own` (`access.barred` with `refused`).
   The pinned combination, the bound family, the catalog of a required model, the rule of production logs and the rule `fallback_operator_to_platform` stay as they are.

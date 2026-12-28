@@ -1048,8 +1048,8 @@ def program_task_scene(
 
 def _each_ordered(keys: Keys, records: list[str]) -> Callable[[], object]:
     """An `after` of `_hub_each`: the request just measured placed exactly one new main session of the private
-    organization, ordered one of the second program's subscriptions `records` (`shared` with its ID; the decision log
-    names no source for a further family's session, ADR-1882 as amended, so the order is read)."""
+    organization, ordered one of the second program's subscriptions `records` (`shared` with its ID), as its current
+    order says."""
     query = (
         "SELECT count(*) FROM hub.session_access a JOIN hub.session s ON s.id = a.session_id"
         " WHERE s.org_id = %s AND a.kind = 'subscription' AND a.source = 'shared' AND a.key = ANY(%s::text[])"
