@@ -50,12 +50,13 @@ import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from email.message import Message
+from functools import partial
 from typing import Any
 from urllib.parse import urlencode
 
 from agent_guest import peer
 from agent_guest.apisock import ApiClient, ApiSockError, AuthLimited
-from agent_guest.gateway import GATEWAY_REFUSAL, RESPONSE_DROPPED, Gateway, gateway_for
+from agent_guest.gateway import GATEWAY_REFUSAL, RESPONSE_DROPPED, Gateway, gateway_for, guarded, provider_wait
 from agent_guest.gateway_credentials import SUBSCRIPTION_HEADER, Credential
 from agent_guest.relay import DETAIL_RELAY, DIRECT_WIRES, UNAVAILABLE
 from agent_guest.responses_usage import ResponsesMeter
@@ -143,8 +144,8 @@ class _Body:
 
 
 class _Metered(_Body):
-    """The provider's answer on the direct path, streamed unchanged while ``responses_usage.ResponsesMeter`` reads it;
-    at its end - read through, broken off or closed - one ``usage`` record of the request is journaled (``journal``),
+    """The provider's answer on the direct path, streamed unchanged while ``responses_usage.ResponsesMeter`` reads it,
+    which never interrupts it (``gateway.guarded``); at its end - read through, broken off or closed - one ``usage`` record of the request is journaled (``journal``),
     as the first program's gateway journals one per forwarded request (``gateway.Gateway._finish``). An answer the
     program leaves is closed and not read on, the first program's rule for the same access (``gateway._drain``; this
     program has no ``platform`` access). The Responses wire names the usage only in its last event, so the record of an
@@ -167,7 +168,7 @@ class _Metered(_Body):
     def __iter__(self) -> Iterator[bytes]:
         try:
             for chunk in super().__iter__():
-                self._meter.feed(chunk)
+                guarded(self._meter, partial(self._meter.feed, chunk))
                 yield chunk
         finally:
             self.close()
@@ -177,8 +178,8 @@ class _Metered(_Body):
         journal, self._journal = self._journal, None
         if journal is not None:
             try:
-                self._meter.finish()
-                journal(self._meter)
+                guarded(self._meter, self._meter.finish)
+                guarded(self._meter, partial(journal, self._meter), "journaling")
             finally:
                 self._slot.give_back()
 
@@ -259,13 +260,13 @@ def _note(meter: ResponsesMeter, kind: str) -> None:
 
 def _journal(call: RelayCall, credential: Credential, upstream: http.client.HTTPResponse) -> Callable[..., None]:
     status = upstream.status
-    wait = (upstream.getheader("Retry-After") or "").strip()
+    wait = provider_wait(upstream.getheader("Retry-After"))
     named = upstream.getheader(SUBSCRIPTION_HEADER)
 
     def journal(meter: ResponsesMeter) -> None:
         body = usage_body(call, credential, status, meter, named=named)
-        if status >= 400 and wait.isdigit() and len(wait) <= 9:
-            body["retry_after"] = int(wait)
+        if status >= 400 and wait is not None:
+            body["retry_after"] = wait
         try:
             call.control.append("usage", body, call.session_id)
         except ApiSockError as error:

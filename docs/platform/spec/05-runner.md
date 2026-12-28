@@ -3871,7 +3871,11 @@ Otherwise the runner provisions the direct form:
   `gateway.Gateway._usage`), the direct path journals one per request from the Responses answer
   (`agent_guest.responses_usage`): `input_tokens` without the cached part, `cache_read_tokens`, `output_tokens`,
   `thinking_tokens` (reasoning), `status`, `refusal`, `retry_after`.
-  Whether the answer is an event stream or JSON is read from the answer itself, never from its `Content-Type`.
+  Whether the answer is an event stream or JSON is read from the answer itself, never from its `Content-Type`; a UTF-8 byte order mark and white space before it are passed over.
+  A line of an event stream ends at CR LF, CR or LF, and the `data` lines of one event are joined, wherever the answer is split.
+  What the meter keeps is bounded before it is kept (`responses_usage.MAX_ANSWER_BYTES`): a JSON answer by all its bytes, an event by its data and the line being read, without line ends; what is above it is not read.
+  Reading the usage never interrupts an answer of either program (`gateway.guarded`): should the meter fail, every byte still reaches the program and the record is still written with what was read before, else with zero tokens, and a line on the guest API's error output names the kind of the failure and nothing of the answer.
+  An answer in the compaction window whose reading fails is refused as one that cannot be read (§10.2).
   That the provider's endpoint for a subscription login streams without naming one is inferred from reports of other projects, not captured in the platform's own traffic.
   The program then gets `text/event-stream` for an answered request, the form it asked for.
   An answered request whose usage the gateway could not read counts with zero tokens and leaves a line on the guest API's error output, with the answer's media type or that it named none (`content_type=absent`), and nothing else of the answer.

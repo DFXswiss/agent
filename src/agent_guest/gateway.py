@@ -77,7 +77,6 @@ from __future__ import annotations
 import contextlib
 import http.client
 import json
-import math
 import re
 import ssl
 import sys
@@ -88,7 +87,8 @@ import weakref
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from email.message import Message
-from typing import Any, NoReturn
+from functools import partial
+from typing import Any, NoReturn, Protocol
 from urllib.parse import urlencode
 
 from agent_guest import capacity, peer
@@ -274,6 +274,25 @@ def overflow_of(answer: object) -> bool:
     return lowered.startswith(CONTEXT_OVERFLOW_START) or any(part in lowered for part in CONTEXT_OVERFLOWS)
 
 
+class Meter(Protocol):
+    """What reads the usage of an answer on its way: `UsageMeter`, ``responses_usage.ResponsesMeter``."""
+
+    def lose(self) -> None: ...
+
+
+def guarded(meter: Meter, step: Callable[[], None], what: str = "reading") -> None:
+    """One step of reading an answer's usage (``feed``, ``finish``), which never interrupts the answer: should it fail,
+    the meter reads nothing more (``lose``: `unread`), the answer goes on unchanged, its ``usage`` record is still
+    written, and a line without any content of the answer says so. A window answer is refused then (`unread`).
+    ``what`` names another step in the line (``relay_gateway._Metered.close``: the journal of the record)."""
+    try:
+        step()
+    except Exception as error:
+        meter.lose()
+        with contextlib.suppress(Exception):  # nor does a line that cannot be written
+            sys.stderr.write(f"agent-guest-api: {what} the usage of an answer failed: {type(error).__name__}\n")
+
+
 def _calls_a_tool(block: object) -> bool:
     """A content block of an answer that calls a tool (``tool_use``, ``server_tool_use``, ``mcp_tool_use``)."""
     kind = block.get("type") if isinstance(block, dict) else None
@@ -297,7 +316,8 @@ class UsageMeter:
     """The answer holds a content block that calls a tool (`_calls_a_tool`)."""
     unread: bool = False
     """A part of the answer could not be read here (an event above `MAX_SSE_EVENT`, a JSON answer above
-    `MAX_USAGE_JSON`; for a window answer also data that does not parse): what it held is unknown."""
+    `MAX_USAGE_JSON`; for a window answer also data that does not parse), or its reading failed (`lose`): what it held
+    is unknown."""
     window: bool = False
     """The answer of a window request (`Gateway._gate`): every event is read and checked for a tool call."""
     provider_wait: int | None = None
@@ -313,8 +333,17 @@ class UsageMeter:
     (`window_stream`)."""
     answer: dict[str, Any] | None = None
     """The JSON object of a window answer that is no stream, as parsed and checked here (`window_json`)."""
+    _lost: bool = False
+
+    def lose(self) -> None:
+        """Reading failed (`guarded`): nothing more of the answer is read. What was read before stays."""
+        self._lost = self.unread = True
+        self._buffer.clear()
+        self._data.clear()
 
     def feed(self, chunk: bytes) -> None:
+        if self._lost:
+            return
         if self.streaming and self.window:
             self._feed_window(chunk)
             return
@@ -395,6 +424,8 @@ class UsageMeter:
         self._data.clear()
 
     def finish(self) -> None:
+        if self._lost:
+            return
         if self.streaming and self.window:
             self._finish_window()
             return
@@ -476,7 +507,8 @@ class UsageMeter:
         if thinking is not None:
             self.thinking = thinking
         cost = usage.get("cost")
-        if isinstance(cost, int | float) and not isinstance(cost, bool) and math.isfinite(cost) and cost >= 0:
+        # bounded by comparing: `math.isfinite` and `float` raise for an integer above the largest float
+        if isinstance(cost, int | float) and not isinstance(cost, bool) and 0 <= cost <= sys.float_info.max:
             self.cost = float(cost)
 
 
@@ -916,7 +948,7 @@ class Gateway:
             stream.connection.close()
         finally:
             stream.slot.give_back()
-        stream.meter.finish()
+        guarded(stream.meter, stream.meter.finish)
         charge = None
         if stream.meter.cost is not None:
             charge = self.store.charge(stream.call.session_id, stream.credential, stream.meter.cost)
@@ -1040,7 +1072,7 @@ def _drain(stream: _Stream) -> None:
     it, for a count alone. Its record keeps what the answer had named by then."""
     with contextlib.suppress(OSError, http.client.HTTPException, ValueError):
         while chunk := stream.upstream.read1(CHUNK):
-            stream.meter.feed(chunk)
+            guarded(stream.meter, partial(stream.meter.feed, chunk))
 
 
 class Relay:
@@ -1079,7 +1111,7 @@ class Relay:
             self._stream.ended = True
             self.close()
             raise StopIteration
-        self._stream.meter.feed(chunk)
+        guarded(self._stream.meter, partial(self._stream.meter.feed, chunk))
         self._stream.sent += len(chunk)
         return chunk
 

@@ -2809,6 +2809,7 @@
    "CURSOR_MAX": "size"
   },
   "src/agent_guest/responses_usage.py": {
+   "COUNT_MAX": "integer",
    "MAX_ANSWER_BYTES": "size"
   },
   "src/agent_hub/operations/reviews.py": {

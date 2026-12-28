@@ -906,6 +906,52 @@ def test_upstream_abort_breaks_the_client_stream(
     assert usage["status"] == 200
 
 
+@pytest.mark.parametrize("step", ["feed", "finish"])
+def test_a_meter_that_fails_never_interrupts_the_answer(
+    *,
+    step: str,
+    raw_upstream: Callable[..., Any],
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first program's answer arrives whole and its record is written, whatever fails in reading its usage."""
+
+    def fails(*_args: object) -> None:
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(gateway_module.UsageMeter, step, fails)
+    upstream = raw_upstream(plain=True)
+    provision("api_key", upstream.url)
+    answer = api.request("POST", MESSAGES, messages(OPUS, stream=False))
+    assert (answer.status, answer.json()) == (200, {"type": "message", "usage": {"input_tokens": 3}})
+    [usage] = wait_for_usage(context, 1)
+    assert (usage["status"], usage["input_tokens"], usage["response_bytes"]) == (200, 0, len(answer.body))
+
+
+def test_a_meter_that_fails_while_the_rest_is_read_does_not_end_the_reading(
+    raw_upstream: Callable[..., Any],
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    upstream = raw_upstream(hold=True)
+    provision("platform", upstream.url)
+    stop_reading_after_message_start(api)
+
+    def fails(*_args: object) -> None:
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(gateway_module.UsageMeter, "feed", fails)
+    upstream.release()
+    [usage] = wait_for_usage(context, 1)
+    assert (usage["status"], usage["input_tokens"], usage["output_tokens"], "cost_usd" in usage) == (200, 5, 1, False)
+    assert upstream.completed.wait(10)
+    assert not upstream.closed.is_set()
+
+
 def test_upstream_closing_without_answer_is_502(
     raw_upstream: Callable[..., Any], provision: Provision, api: Api
 ) -> None:
