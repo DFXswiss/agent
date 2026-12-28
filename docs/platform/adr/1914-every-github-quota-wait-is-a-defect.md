@@ -76,6 +76,8 @@ A defect is repaired by giving the credential enough margin (spreading the load,
   The reset of one and the same window differs by one second between answers.
   The meter behaves as before: while the kept word's window is live, a word of another window, earlier or later, replaces it only when that window is live too and shows more used, or as much with a higher limit; once the kept word's window ended, a later window replaces it and an earlier one changes nothing.
   So its one word per resource is that of the budget with the most used.
+  Beside it the meter keeps, for each hour since its last pass, the answer of a live window that left the lowest share (`hub_meter.Low`), and the pass writes that share into the hour the answer came in.
+  So a quota used up between two passes stays 0 in the chart, also when a write fails and another word replaces the zero before the next one.
   Every request its guard refused (`throttled`) or GitHub refused for its rate limit (`rate_limited`, a `403`/`429` naming it, a GraphQL `RATE_LIMITED`) is a held one with the seconds of the wait.
 - The lanes follow the job a request is for: the readers, the provider and the installation's client are `read`, the merge writer is `write`.
 - The identity is the bucket GitHub's answer names, in the form of the executors' reports: an answer to a request with an installation token counts for the installation (`installation:<id>`), an answer to a request with the App's JWT - every token mint and the provider's reads of `GET /app...` - for the App's own bucket (`app:<id>`).
@@ -89,8 +91,9 @@ A defect is repaired by giving the credential enough margin (spreading the load,
 ### 2b. The fold out of the request
 
 - The request of a report (`POST /v1/device/github-budgets`, `store.record`) writes only what ADR-1051 wrote - each budget's word, the minutes and the windows' sessions, the latter two in one statement each for all budgets - and, when the fold needs any of its budgets, those budgets in one row of `hub.github_budget_report` (their words, figures and breakdown in a compact list).
-- The fold needs a budget that counted or held requests or carries a breakdown, or whose word the hours do not have yet: the device's first word on it, another limit in the device's window, a new window, a lower remaining or the device's first report in the hour (`store._needed`, read against the device's previous words in one statement).
-  A report of idle budgets keeps no row when the merged word of each (`store._merged_word`) equals the device's word before it and the device reported in this hour already.
+- The fold needs a budget that counted or held requests or carries a breakdown, or whose word the hours do not have yet: the device's first word on it, another limit in the device's window, a new window, a lower remaining, a lower share left than the hour has so far or the device's first report in the hour.
+  `store._needed` reads it against the device's previous words and the hour's lowest share, both from one statement.
+  A report of idle budgets keeps no row when the merged word of each (`store._merged_word`) equals the device's word before it, the hour has its share already and the device reported in this hour already.
   An idle budget whose reporter names an earlier window that is still live and shows more used than the device's word is kept with every such report until that window ends, so the kept reports stay bounded by that window.
   A kept budget carries its merged word with its own counts (`store._merged_word`): in the device's window, of the device's word and its own, the one that shows the most used, of equally used ones the one GitHub gave later; for a newer window its own word.
   For an earlier window that is still live and shows more used, or as much with a higher limit, it carries its own word, although the device's word stays at the later window (`WORD_UPSERT`); for an earlier window that ended or shows no more used, the device's word itself.

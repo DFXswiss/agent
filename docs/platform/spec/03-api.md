@@ -6317,6 +6317,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     At once and without a change the resume is answered `stopped` with `device_offline` for a target the hub does not see online, and with `device_outdated` for one below the minimum runner version or without `work.placed`.
     `resumed_at` is the time of the newest resume and never repeats; the source names the last one it knows, none before the first.
     A stop or a resume with an older value changes nothing and answers the placement as it is, so a source without an answer repeats its resume with the same value before it stops the VM.
+    A repeated stop of a stopped placement moves `resumed_at` on by one millisecond without a resume (one millisecond after the placement before the first resume): a resume sent before that stop and delivered after it names an older value and starts nothing, also when the target was offline meanwhile.
     No resume ever moves to another device or gets a new disk.
     Both answer an end instead when the disk is not kept any more: `cancelled` with `task_closed`, `session_ended`, `keep_expired` or, for a resume while the switch is off, `switched_off`, or how the placement ended before.
     From `kept_until` on a stop or a resume of a stopped placement is `keep_expired`, also before the job below ran, and so is a stop that gives up a resume; a resume nobody stops may still reach its VM.
@@ -7129,7 +7130,9 @@ An `event` item of kind `workvm.run` or `workvm.state` from an older runner is a
 The hub stores a batch in consecutive parts, in request order, each complete in one transaction: its events, its other items, their receipts and the stream position (`agent_hub.outbox.process`, rule 2, ADR-1191).
 A part ends where an event would share a transaction with an item that may wait for a lock of other writers.
 An event with an audit row of its own shares a part with other events only, so a part also ends between it and an item that takes no such lock.
-A batch without either is one part.
+A batch without either is one part, unless the database refuses a value of it.
+When the database refuses, as data, a row the items of a part add to common counters, for example one that would overflow, the hub runs the part again with half of its new items until the item at fault is alone and `rejected`; the items behind it follow in the next parts.
+So such a batch runs in several parts and may end after the fourth with items left, also when it holds no event.
 A part acknowledges no item behind it, also when another push of the device moved the stream position further meanwhile.
 The part that takes the item compares its body with the receipt first.
 After 4 parts, or when a part after the first fails, the batch ends there: `acked_through` = the last item of the last stored part and no result for a later item, as after a reseal, and the runner pushes the rest from there.
