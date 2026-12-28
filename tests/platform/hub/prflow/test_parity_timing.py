@@ -361,9 +361,10 @@ def test_every_statement_of_the_comparison_stays_within_100_ms(
         ("coordinator's rows", parity_store.JOBS, (-parity_store.MOST, jobs, TASK), jobs),
         ("coordinator's earlier rows", parity_store.JOBS, (further, jobs, TASK), jobs),
         ("ends of the coordinator's drive", parity_store.STOPS, (TASK, most, TASK), most + STOPPED),
-        ("pull requests of the task", parity_store.LINKS, (repo, TASK, most), ROWS),
-        # the newest heads of all but one, and each fourth change of the pull request with a head before and after it
-        ("holders of the heads", parity_store.HOLDERS, (*held, *held, most), parity_store.PLACES - 1 + HEADS // 2),
+        ("pull requests of the task", parity_store.LINKS, (TASK, most), ROWS),
+        # the newest heads of all but one, and each fourth change of the pull request with the head before and after it:
+        # more than one read takes
+        ("holders of the heads", parity_store.HOLDERS, (*held, *held, most), most),
         ("auto-fix orders", parity_store.FIXES, (pull_id, most), ROWS),
         ("GitHub's events", parity_store.MIRRORED, (70, NUMBER, "dfxswiss", most), ROWS),
         ("heads with a reason", parity_store.UNSETTLED, (heads, 70, "dfxswiss", most), parity_store.HEADS),
