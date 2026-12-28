@@ -1284,6 +1284,24 @@ def test_use_seals_the_choice_and_sends_its_mirror(tool: Tool, hub: HubFake, acc
 
 
 @pytest.mark.parametrize("kind", KINDS)
+def test_a_use_for_the_own_sessions_is_shown_as_one_and_stays(
+    tool: Tool, hub: HubFake, account: User, kind: str
+) -> None:
+    """ADR-1882, "Built: the clients name the own sessions in a use": the user in `orgs` is no organization to the tool,
+    and naming other ones takes the own sessions away from nobody; only `--measure` ends them."""
+    login = login_of(kind, name="Team", use={"pool": False, "orgs": [account.id]})
+    record_id = add(hub, account.id, sealed(hub, account, login, kind=kind))
+    listed = {item["id"]: item for item in tool.run("subscriptions", "list")[1]["subscriptions"]}
+    assert listed[record_id]["use"] == {"pool": False, "own": True, "orgs": []}
+    done = tool.run("subscriptions", "use", "--id", record_id, "--org", ORG)[1]
+    assert done["use"] == {"pool": False, "own": True, "orgs": [ORG]}
+    kept = {"pool": False, "orgs": sorted([ORG, account.id])}
+    assert (stored(hub, account, record_id)["use"], state_of(hub).puts[-1]["use"]) == (kept, kept)
+    assert tool.run("subscriptions", "use", "--id", record_id, "--measure")[1]["use"] == {"pool": False, "orgs": []}
+    assert stored(hub, account, record_id)["use"] == {"pool": False, "orgs": []}
+
+
+@pytest.mark.parametrize("kind", KINDS)
 def test_the_first_record_gets_its_use_like_every_other_one(tool: Tool, hub: HubFake, account: User, kind: str) -> None:
     """No record of a person is excepted from its use (ADR-1882, amendment of 2026-12-28): the one stored first is
     written by its ID with the use, keeps its login and is one like any other after it."""

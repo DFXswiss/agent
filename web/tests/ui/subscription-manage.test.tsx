@@ -12,6 +12,7 @@ import { SubscriptionManager, SubscriptionManagerAll } from '../../src/ui/subscr
 import { STATUS_TONE } from '../../src/ui/subscriptions/SubscriptionCard';
 import { routes } from '../../src/ui/screens/subscriptions/routes';
 import { setPhase } from '../../src/core/store/slices/session';
+import { programBody } from '../core/credentials/manage-hub';
 import { body, ORG, reading, type SubHub, world } from '../core/credentials/sub-hub';
 import { mount } from './chat-world';
 
@@ -566,6 +567,30 @@ describe('Manage subscriptions: while the list is read', () => {
     const use = { pool: false, orgs: [t.org] };
     expect(hub.puts.map((put) => put.body.use)).toEqual([use]);
     expect(await hub.opened(id(0))).toEqual({ ...login, use });
+  });
+
+  it.each(PROVIDERS)('shows a use for the own sessions as that, never as an organization ($provider)', async (one) => {
+    const { t, hub } = await page('/subscriptions/manage', (hub) => {
+      const own = { email: 'open@example.com', use: { pool: false, orgs: [hub.t.me.id] } };
+      const login = one.provider === 'claude' ? body(own) : programBody(own);
+      return hub.add(id(0), login, { kind: `${one.provider}_subscription` });
+    });
+    await counted(1);
+    const card = choose(0, 'use');
+    expect(card.getByTestId('subcard.use-kind')).toHaveTextContent('own sessions');
+    expect(card.getByTestId('subuse.own-sessions')).toBeChecked();
+    expect(card.getByLabelText('Your own sessions')).toBe(card.getByTestId('subuse.own-sessions'));
+    expect(card.queryByTestId(`subuse.org.${t.me.id}`)).toBeNull();
+    // another choice leaves them as they are
+    fireEvent.click(card.getByTestId(`subuse.org.${t.org}`));
+    fireEvent.click(card.getByTestId('subuse.save'));
+    expect(await card.findByTestId('subuse.saved')).toBeVisible();
+    expect(await useOf(hub)).toEqual({ pool: false, orgs: [t.me.id, t.org].sort() });
+    expect(card.getByTestId('subuse.own-sessions')).toBeChecked();
+    // and only the person takes them away
+    fireEvent.click(card.getByTestId('subuse.own-sessions'));
+    fireEvent.click(card.getByTestId('subuse.save'));
+    await waitFor(async () => expect(await useOf(hub)).toEqual({ pool: false, orgs: [t.org] }));
   });
 
   it.each(PROVIDERS)('says on the card that a use was not saved, its form closed ($provider)', async ({ provider }) => {
