@@ -993,6 +993,28 @@ def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str | None, date
             "review2_unread",
             at + machine.REVIEW_WAIT,
         ),
+        "unread review beside a carried one and an unknown merge state": (
+            replace(
+                replace(led, carriable=frozenset({1}), review2_unread=True, mergeable="unknown", fix_open=True),
+                helpers_read=True,
+                helper_quiet_since=at,
+            ),
+            replace(
+                cases.delivered(cases.step(led, State())),
+                carry=(cases.judged(1, at=at + 17 * minute),),
+                merge_since=at + 16 * minute,
+            ),
+            17 * minute,
+            "review2_unread",
+            at + 16 * minute + machine.FIX_WAIT,
+        ),
+        "earlier review beside a carried one": (
+            replace(led, carriable=frozenset({1, 2}), ci="success"),
+            cases.observed(cases.judged(1)),
+            1 * minute,
+            "carry_pending",
+            at + machine.CARRY_WAIT,
+        ),
         "earlier review beside a given conflict job without the hub's lead": (
             replace(reviewed, leads=False, review1=cases.clean(1), mergeable="unknown", merge_last="conflict"),
             cases.delivered(cases.step(cases.facts(mergeable="conflict"), State())),
