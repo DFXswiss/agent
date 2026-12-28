@@ -417,9 +417,10 @@ The review does not change files.
     The central executor writes each one with the person's own connected GitHub account, and GitHub judges that account's right at the write, so whoever GitHub refuses stays refused.
   - The page shows each open condition of the platform as a warning, for example a check that is not green, a missing review, a draft, a freeze, an opt-out, a protected path, a fork or the form of the text, and the person names every one they pass over.
     Such an act needs no merge grant.
-  - What GitHub's own rules hold, a head that is blocked or behind its base, needs the role `admin` of the account in that repository.
+  - What GitHub's own rules hold, a head that is blocked or behind its base, is named in the same way, and GitHub refuses the write of an account that may not pass them.
   - A merge conflict, the wrong state of the pull request and a right the account does not have stay a lock.
-  - The head is pinned, the act is written once and never blindly a second time, and the audit keeps it as `pr.person_act` with who, when, the role, what was passed over and the outcome.
+  - The act is written once and never blindly a second time, and the audit keeps it as `pr.person_act` with who, when, the role, what was passed over and the outcome.
+    GitHub pins the head of a merge and an approval only; Ready, a close and a reopening take the pull request as it stands then, and a draft stays ready when GitHub refuses its merge.
   - Only the person in the browser gives such an act: no session, no subagent, no local agent, no hosted orchestrator, no command line and no automatic path.
   - The release of this repository into `main` goes with the approval of its release text (**Release flow** above).
 - **Merge** needs every check of the head green - none failed, cancelled or missing - and a Review 2 without any defect.
@@ -430,7 +431,7 @@ The review does not change files.
   A release needs no heavy run on its head either, but the one into `main` needs fresh results of the heavy tests ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md); section "Heavy test suites (manual start only)").
   `github.merge` and auto-merge enforce the light checks on exactly the merged head, whatever the workgroup's merge criteria say ([ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 10).
   The light checks are the ones the trusted `.github/pr-guard.json` of the default branch names in `lifecycle`: here `check` of `platform-pr-check` and `static` of `platform-static`, the light jobs the release gate judges, and each needs a run that passed on the head ([ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
-  The gate `ci after review 1` dispatches both for every pull request, whatever it changes.
+  The hub dispatches both for every ordinary pull request, whatever it changes (the CI start rule above).
   `tests/platform/test_develop_merge_gate.py` fails when the light jobs the develop merge gate requires and dispatches differ from those the release gate judges.
   Per workflow and check name the newest run on the head decides: a run cancelled because a newer run of the same name replaced it is no result, a newest run that is cancelled or failed is.
   A skipped check run is no success; a skipped workflow run checked nothing, so an older run of that workflow on the head that did work decides, and a workflow whose only runs are skipped did not pass.
@@ -956,6 +957,9 @@ The limits, the sum of each event and the seconds of each of its automatic jobs,
 The figure of a job is its longest measured run: a longer measurement replaces it, and a shorter one lowers it only when the job itself changed in kind.
 A pull request that changes which automatic jobs an event starts, or a figure, changes `tests/platform/test_ci_budget.py` and that document together ([ADR-3413](docs/platform/adr/3413-every-a38-repository-states-its-ci-runner-budget.md)).
 `tests/platform/test_ci_budget.py` sums every automatic job of every automatic workflow per event, fails above the budget, checks that it names exactly the automatic jobs the workflow files run for each event, and fails when the document is missing or says otherwise.
+What starts each workflow and platform check by itself on each long-lived branch, and its mean measured runtime, is in the table [docs/ci-workflows.md](docs/ci-workflows.md) alone.
+A pull request that adds, removes or renames a workflow or a platform check, or changes what starts one, changes `tests/platform/ci_workflows.py` and that table together ([ADR-3816](docs/platform/adr/3816-every-a38-repository-has-a-ci-workflow-table.md), rule 8 of the [pull request quality rules](docs/a38.md#pull-request-quality-rules)).
+`tests/platform/test_ci_workflows.py` fails when the table, the records of that module and the workflow files differ.
 The job `check` of `platform-pr-check` compares the whole event with the budget ([ADR-2775](docs/platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
 It sums the running time of the jobs of its run, the static checks included, the jobs of the run of `platform-static` for the same head and event, and the longest measured other automatic work of a dispatch or of a push.
 Where the run of `platform-static` cannot be read, the figure of its job for that event counts; the merge queue, which is off and so unmeasured, takes the figure of a dispatch.

@@ -15,6 +15,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.device.features import PROGRAM_PERSONAL
 from agent_hub.features import Switches
 from agent_hub.models import access, limits, occasions, pending, quotas
 from agent_hub.models.access import READING, SHARED, Order, Outage
@@ -329,13 +330,15 @@ def test_the_state_of_the_organizations_subscriptions_as_a_whole(keys: Keys, pro
     for record in (*held, first, second):
         ended(keys, UUID(record))
     assert outage() is None
-    # what the operator releases for the pool counts while the organization is granted the pool
+    # what the operator releases for the pool counts while the organization has the grant and a platform device
     _grant_operator_subscriptions(keys, writer)
+    keys.execute("UPDATE hub.device SET features = array_append(features, %s)", PROGRAM_PERSONAL)
     assert (outage(), outage(granted=True)) == (None, None)
-    pooled = _further(keys, writer, 100, orgs=[], pool=True)
+    pooled = _further(keys, writer, 100, orgs=[], pool=True, kind=program)
+    assert (outage(), outage(granted=True)) == (None, None)
+    keys.bill.platform(keys.device)
     assert (outage(), outage(granted=True)) == (None, Outage(LATER))
     # a snapshot of token files an earlier hub kept: a free one ends no outage, a used-up one makes none
-    keys.bill.platform(keys.device)
     _files(keys, keys.device, _file("free", 5))
     assert outage(granted=True) == Outage(LATER)
     ended(keys, UUID(pooled))

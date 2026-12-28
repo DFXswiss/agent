@@ -1126,6 +1126,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     `state` NULL (`pending`, `success`, `failure`, `error`), `description` NULL (fixed words, codes, workflow names and the time Review 1 was ordered or began, at most 140 characters), `target_url` NULL, `run_id` bigint NULL (the linked GitHub Actions run), `posted_at` NULL, `tries`, `next_at` NULL, `failure` NULL (a code)
   - Keys: index (`posted_at`) WHERE `state` = 'pending' AND `run_id` IS NOT NULL (`core_head_light_running`)
   - Notes: the commit status `agent/light-checks` the job `prflow.ci_status` (`agent_hub.prflow.cistatus`) posted last on a head whose light checks the hub starts (hub migration `20261226132046_core_head_light`); the job posts only what differs from it.
+    `failure` is the code of the last try that brought no entry, also `rate_limited` and `later` (no room in the shared budget), which leave `tries` and `next_at` as they are (#3766); such a row may have no `state` yet.
     Never deleted (E-66), every overwrite but one of only its times and retry is kept by `hub.keep_row()`.
 
 #### 2.4.3 Shared sessions (KOR-46, ADR-083)
@@ -2589,12 +2590,12 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `person_act` (ADR-3726, migration `20261228123000_person_acts`)
   - Columns: `id` PK, `request_id` uuid UNIQUE NULL (the `device_request` of kind `github.person_act`; null exactly for `rollout`), `org_id`, `person_id`, `account_id` bigint NULL (the GitHub account the act is judged for),
     `act` (`merge`, `ready`, `approve`, `close`, `reopen`, `rerun`, `dispatch`, `rollout`), `repo` text (`owner/name` in lower case), `number`, `base`, `head_sha` (the pinned pull request, null for `rerun` and `dispatch`),
-    `method` (`merge`, `squash`, `rebase`; exactly for `merge`), `node_id` text NULL (the pull request's GraphQL ID), `run_id` bigint (exactly for `rerun`), `workflow` and `branch` (exactly for `dispatch`),
+    `method` (`merge`, `squash`, `rebase`; exactly for `merge`), `node_id` text NULL (the pull request's GraphQL ID; the draft to mark ready must be the one the person signed), `run_id` bigint (exactly for `rerun`), `workflow` and `branch` (exactly for `dispatch`),
     `passed_over` text[] (at most 80: every condition the person confirmed to pass over), `role` (`none`, `read`, `triage`, `write`, `maintain`, `admin`) and `role_read_at` (both or neither; null only for a `rollout`),
     `release_id` NULL → `release_request`, `created_at`, `written_at` NULL (the one permission to write), `outcome` NULL (`done`, `act_not_connected`, `act_no_access`, `act_refused`, `act_stale`, `act_invalid`, `act_unclear`) and `outcome_at` (both or neither);
     index (`org_id`, `repo`, `number`, `created_at` DESC, `id` DESC)
   - Notes: one act of a person on GitHub through that person's own account (`agent_hub.personacts.store`), or the approval of a release that was merged on GitHub (`rollout`, which writes nothing there).
-    A request that has a `written_at` gets no second permission; the outcome is set once; never deleted (E-66), every update kept in `row_history`
+    A request that has a `written_at` gets no second permission; the outcome is set once, for a `rollout` with its order; never deleted (E-66), every update kept in `row_history`
 - Table: `github_account` (ADR-3726, migration `20261228123000_person_acts`)
   - Columns: `user_id` PK, `account_id` bigint, `named_at`, `confirmed_at` timestamptz NULL; index (`account_id`)
   - Notes: the GitHub account of a person: named by the person's own client from the sealed `github` record, and confirmed by the central executor, which opens that record before a write (`agent_hub.personacts.rights`).
@@ -2947,6 +2948,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: since migration `20261223172212_subscription_transfer_item_further` (ADR-1882 amendment) the trigger `subscription_transfer_item_further` marks an item of a further subscription on insert (`further`), which the bound of a start counts by its own index; the trigger `credential_ends_transfer_items` of `credential` ends the pending items of a deleted record (`failed`, reason `deleted`)
   - Notes: since migration `20261224093007_org_program_subscriptions` (ADR-1882 as amended on 2026-12-24) the mark `further` covers a further record of either program; an item of a primary record stays unmarked
   - Notes: since migration `20261224204425_transfer_item_program` (owner decision of 2026-12-24, ADR-1882) the same trigger sets `further_kind`, the agent program of the further subscription, and the bound of a start counts the pending items of one program; the backfill named the first program for every marked item
+  - Notes: since 2026-12-28 a start of the hub marks every item it inserts with its program, also one that becomes the new owner's primary record, since the limit counts that one too; the trigger still decides for an insert that names no mark
   - Notes: `done_seq` integer NULL, set for every `done` item (migration `20261223200001_transfer_login_replay_order`, ADR-1882 amendment): the trigger `subscription_transfer_item_done_seq` numbers a record's done moves 1, 2, 3, ... under both owners' locks, UNIQUE (`credential_id`, `done_seq`) WHERE `state = 'done'`; the way back reads the highest one.
   - Notes: the trigger `subscription_transfer_item_login_open` (the same migration) refuses an item of an `openai_subscription` record that becomes `done` while its `from_owner` has an active `program.login`, bound or not since migration `20261223233051_transfer_login_open_any` (constraint name `subscription_transfer_item_login_open`, `check_violation`), for every writer, not during a restore.
 - Table: `org_rotation_record`

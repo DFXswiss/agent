@@ -270,6 +270,11 @@ export function OwnAct({ own }: { readonly own: OwnRelease }) {
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="release.own" data-act={own.act}>
       <p className="m-0 text-sm text-gray-800">{t(`release.own.about.${own.act}`)}</p>
+      {own.conditions.includes('draft') && (
+        <p className="m-0 text-sm text-gray-800" data-testid="release.own.draft">
+          {t('release.own.draft')}
+        </p>
+      )}
       {own.act === 'merge' && own.conditions.length > 0 && (
         <>
           <Conditions codes={own.conditions} testId="release.own.conditions" />

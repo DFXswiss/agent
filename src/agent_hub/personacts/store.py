@@ -5,16 +5,19 @@ own connected account, so GitHub judges the right at the write and nobody gains 
 
 - **Judged** (`judge`): what holds an act now, from the hub's own tables alone. `refusal` is what GitHub would refuse
   too - the wrong state, a conflict, a right the account does not have (`rights`) -, and nothing lifts it. `conditions`
-  are the platform's own, and what GitHub's rules hold (`GITHUB_HOLDS`), which only the role `admin` passes. A right the
-  hub does not know refuses. What the hub does not know of GitHub's rules refuses nothing: GitHub judges the write.
+  are the platform's own, and what GitHub's rules hold (`GITHUB_HOLDS`). Who may pass those the hub cannot know, a
+  ruleset's bypass list names others than administrators, so they refuse nothing: GitHub judges the write. A right the
+  hub does not know refuses.
 - **Asked** (`create`, `POST /v1/orgs/{org}/person-acts`): the act with the head pinned, every condition the person
   passes over (`passed_over`) and the request `github.person_act`, sealed to the central executor. A list that leaves a
   present condition out is refused (`conditions_changed`, with the present ones): the person decided on something else.
-  The checks count as one (`uncovered`): who passes over an open check passes over the checks, whatever they do next.
+  The checks count as one (`uncovered`): who passes over an open check passes over the checks, whatever they do next;
+  only an assessment that was not read (`checks_unread`) has to be named itself.
   Never an agent (`agents.scope.EXCEPTIONS`), never a session. A release of DFXswiss/agent goes with its approval
   (`release`), never here (`release_approval_required`).
 - **Written once** (`ask`, `POST /v1/device/requests/{id}/person-act`): the executor names the account it opened, which
-  confirms or replaces the named one (`rights.confirm`); the hub judges everything again and answers the stored act,
+  confirms or replaces the named one (`rights.confirm`); the hub judges everything again, the person's membership
+  included, and answers the stored act,
   which the executor compares with the sealed one. A check that moved since the order holds nothing
   (`uncovered`). `written_at` is set in the same transaction, and a request that has
   one gets no second permission: an answer that was lost is never followed by a blind second write.
@@ -27,6 +30,7 @@ Each step is one `pr.person_act` audit row, or several where the names of the co
 from __future__ import annotations
 
 import re
+import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -79,14 +83,19 @@ NEEDS = {
 """The role GitHub asks for each act."""
 OF_THE_AUTHOR = frozenset({READY, CLOSE, REOPEN})
 """What GitHub lets the author of a pull request do without that role."""
-ADMIN = "admin"
 GITHUB_HOLDS = {"blocked": "github_blocked", "behind": "github_behind"}
-"""GitHub's words for a head one of its own rules holds, which only an administrator passes."""
+"""GitHub's words for a head one of its own rules holds."""
 ANSWER_WITHIN = timedelta(minutes=16)
 """How long after its creation an act without an outcome may still get one: the 15 minutes of a device request."""
 SHOWN = 10
+RIGHTS_LOST = "rights_lost"
+"""The person left the organization, or lost the workgroup of a release, after the order."""
 OF_CHECKS = re.compile(r"checks(?:_[a-z_]+)?|release_gate|(?:failed|missing|running|skipped|passed): .*", re.DOTALL)
 """The conditions the checks of the head make: their summaries, the gate over them, and each check with its state."""
+SLOTS = uuid.UUID("5f0b3c1e-3726-5a00-8000-000000003726")
+"""The name space of `Asked.slot`."""
+UNREAD = "checks_unread"
+"""The whole assessment of the head was not read, its reviews and migrations included."""
 _COLUMNS = (
     "id, request_id, org_id, person_id, account_id, act, repo, number, base, head_sha, method, node_id, run_id,"
     " workflow, branch, passed_over, role, role_read_at, release_id, created_at, written_at, outcome, outcome_at"
@@ -129,6 +138,7 @@ _RECORD = (
     "UPDATE hub.person_act SET outcome = %s, outcome_at = %s WHERE request_id = %s AND outcome IS NULL"
     f" RETURNING {_COLUMNS}"
 )
+_FINISH = f"UPDATE hub.person_act SET outcome = %s, outcome_at = %s WHERE id = %s RETURNING {_COLUMNS}"
 _MOVED = (
     "UPDATE hub.core_pull p SET changed_at = %(at)s FROM hub.core_repo r WHERE r.org_id = %(org)s"
     " AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated AND p.repo_id = r.id"
@@ -163,6 +173,13 @@ class Asked:
             "workflow": self.workflow,
             "branch": self.branch,
         }
+
+    def slot(self) -> UUID:
+        """The slot of its device request, one per act and what it acts on, as the runner keeps them
+        (`agent_runner.requests.service.SLOTS`): two different acts run side by side, the same one again replaces
+        the open one."""
+        named = (self.act, self.repo, self.number, self.run_id, self.workflow, self.branch)
+        return uuid.uuid5(SLOTS, "\n".join("" if value is None else str(value) for value in named))
 
 
 @dataclass(frozen=True)
@@ -221,10 +238,10 @@ def _merge(found: Pull) -> Judged:
     if found.draft and found.node_id is None:
         return Judged("facts_missing")
     held = found.holds()
-    codes = ["checks_unread"] if found.blockers is None else list(found.blockers)
+    codes = [UNREAD] if found.blockers is None else list(found.blockers)
     named = (("draft", found.draft), ("frozen", found.frozen), ("opt_out", found.off), (str(held), held is not None))
     conditions = dict.fromkeys([*(code for code, applies in named if applies), *codes])
-    return Judged(None, tuple(conditions), ADMIN if held else NEEDS[MERGE])
+    return Judged(None, tuple(conditions), NEEDS[MERGE])
 
 
 def _ready(found: Pull) -> Judged:
@@ -257,7 +274,8 @@ def _refused(right: rights.Right, judged: Judged, act: str, author: int | None) 
     own = author is not None and author == right.account
     if act == APPROVE and own:
         return "own_pull"
-    return None if own and act in OF_THE_AUTHOR else right.refusal(judged.needs)
+    # also the author's own account is judged only while the hub has read its right
+    return None if own and act in OF_THE_AUTHOR and right.role is not None else right.refusal(judged.needs)
 
 
 def _of_run(connection: Connection, scope: Scope, asked: Asked) -> Judged:
@@ -303,10 +321,14 @@ def judge(connection: Connection, scope: Scope, asked: Asked, right: rights.Righ
 
 def uncovered(present: Sequence[str], given: Sequence[str], *, ordered: bool = False) -> bool:
     """A present condition the person did not name. The checks move by themselves while one decides, so an open check
-    the person named covers every check in every state; and once the act is `ordered`, a check holds it no more. GitHub
-    merges a pinned head at once, and what its own rules require it judges itself at the write."""
+    the person named covers every check in every state. `UNREAD` stands for more than checks, so it is named itself.
+    Once the act is `ordered`, neither holds it any more: GitHub merges a pinned head at once, and what its own rules
+    require it judges itself at the write."""
     checks = ordered or any(OF_CHECKS.fullmatch(code) for code in given)
-    return any(code not in given and not (checks and OF_CHECKS.fullmatch(code)) for code in present)
+    return any(
+        code not in given and not (checks and OF_CHECKS.fullmatch(code) and (ordered or code != UNREAD))
+        for code in present
+    )
 
 
 def audit(connection: Connection, row: tuple[Any, ...], event: str, now: datetime) -> None:
@@ -404,7 +426,13 @@ def create(
     if uncovered(judged.conditions, passed_over):
         raise HubError("conflict", detail={"reason": "conditions_changed", "open_conditions": list(judged.conditions)})
     created = store.create_request(
-        connection, scope.person, envelope, scope.now, root_key=root_key, kinds=store.PERSON_ACT_ONLY
+        connection,
+        scope.person,
+        envelope,
+        scope.now,
+        slot=asked.slot(),
+        root_key=root_key,
+        kinds=store.PERSON_ACT_ONLY,
     )
     if created.replayed or created.row.follows:
         raise HubError("id_conflict")
@@ -481,6 +509,7 @@ def of_page(connection: Connection, scope: Scope, repo: str, number: int) -> dic
         "base": found.base,
         "head": found.head,
         "head_sha": found.head_sha,
+        "node_id": found.node_id,
         "right": shown_right(right),
         "acts": acts,
         "release_wg": None if place is None else str(place),
@@ -507,6 +536,8 @@ def ask(connection: Connection, request: UUID, account: int, switches: runs.Swit
     right = rights.of(connection, scope.person, scope.org, asked.repo, now)
     judged, found = judge(connection, scope, asked, right)
     reason = judged.refusal
+    if not org_rights.can(connection, scope.person, org_rights.ORG_MEMBER, org_id=scope.org):
+        reason = RIGHTS_LOST
     if reason is None and act["release_id"] is not None:
         from agent_hub.personacts import release  # noqa: PLC0415 - it stores its acts through this module
 
@@ -518,6 +549,11 @@ def ask(connection: Connection, request: UUID, account: int, switches: runs.Swit
     connection.execute(_WRITTEN, (now, account, right.role, right.read_at, act["id"]))
     draft = found is not None and found.draft and asked.act in (MERGE, READY)
     return {"state": "write", "reason": None, "act": asked.sealed(), "node_id": act["node_id"] if draft else None}
+
+
+def finish(connection: Connection, act: UUID, now: datetime) -> tuple[Any, ...]:
+    """An act that writes nothing on GitHub is done with its order."""
+    return cast(tuple[Any, ...], connection.execute(_FINISH, (DONE, now, act)).fetchone())
 
 
 def record(connection: Connection, request: UUID, outcome: str, now: datetime) -> None:

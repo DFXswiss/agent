@@ -293,7 +293,7 @@ class World:
         """What GitHub shows of the head: the run made last of each workflow, at its latest attempt."""
         own = [run for run in self.runs.values() if run.head == self.head]
         latest = {run.id: run for run in sorted(own, key=lambda run: run.attempt)}
-        made = sorted(latest.values(), key=lambda run: (run.created_at or run.ended, run.id))
+        made = sorted(latest.values(), key=lambda run: (run.created_at or AT, run.id))  # each has its creation here
         last = {run.file: run for run in made}
         return [last[file] for file in FILES if file in last]
 
@@ -956,7 +956,13 @@ def played(seed: int, repo: str) -> tuple[Counter[tuple[str, str, str]], Counter
     begin, end = AT - timedelta(days=9), AT + timedelta(days=9)
     assert parity.judge_again(history, begin, end, end) == parity.judge(history, begin, end)
     halfway = parity.judge_again(history, begin, end, AT + timedelta(hours=HOURS / 2))
-    changed = [(old, new) for old, new in zip(parity.judge(history, begin, end), halfway, strict=True) if old != new]
+    at_once = parity.judge(history, begin, end)
+    places = {(case.kind, case.head, case.at) for case in at_once}
+    # a difference whose event has another place by now stays where it was
+    moved = [case for case in halfway if (case.kind, case.head, case.at) not in places]
+    assert {(case.result, case.cause) for case in moved} <= {("not_judged", "seen_later")}, _told(history, moved)
+    own = [case for case in halfway if case not in moved]
+    changed = [(old, new) for old, new in zip(at_once, own, strict=True) if old != new]
     assert all(new == replace(old, result="not_judged", cause="seen_later") for old, new in changed)
     assert {old.result for old, _ in changed} <= {"agree", "explained"}
     for other in (_interrupted(history, random.Random(seed)), replace(history, runs=None)):

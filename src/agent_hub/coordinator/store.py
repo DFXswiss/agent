@@ -2074,7 +2074,8 @@ def _behind(item: Decision) -> machine.State:
     order = item.after.order
     if order is None or not order.leads or item.before.waiting or order.kind == machine.HAND_BACK:
         return item.before  # a job of its own that still waits for its delivery is the reason itself
-    return replace(item.before, wait_reason=machine.OTHER_JOB, wait_code=None, wait_read=(), silent_since=None)
+    own = replace(item.before, wait_reason=machine.OTHER_JOB, wait_code=None, wait_read=(), wait_until=None)
+    return replace(own, silent_since=None)
 
 
 @dataclass(frozen=True)

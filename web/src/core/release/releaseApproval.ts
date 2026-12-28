@@ -286,6 +286,8 @@ export const unusedKeys = (keys: readonly ApprovalKey[], approval: ApprovalReque
 export interface OwnAct {
   readonly act: 'merge' | 'rollout';
   readonly conditions: readonly string[];
+  /** The pull request's node ID a merge signs: the one draft the executor may mark ready. */
+  readonly node_id: string | null;
 }
 
 /** What one approval needs of the page. */
