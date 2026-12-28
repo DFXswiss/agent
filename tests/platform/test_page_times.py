@@ -226,6 +226,73 @@ def test_check_judges_every_row_at_its_bound_and_its_age(
     assert unreadable in capsys.readouterr().out
 
 
+def test_a_value_just_over_its_bound_is_over_it_as_measured(
+    files: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The volume gate writes its times unrounded (`pageTimeLine`): 100.4 ms of a visit and 50.4 ms at the hub are over
+    100 and 50 ms, and so is 400.4 ms on the phone; a value at its bound is within it."""
+    assert run(files, "--pages") == 0
+    lines = "\n".join(
+        [
+            "PAGE-TIME 2026-12-27T16:00:00.000Z volume route:/community visit=100.4 hub=50.4",
+            "PAGE-TIME 2026-12-27T16:00:00.000Z volume-mobile route:/community visit=400.4 hub=50",
+        ]
+    )
+    assert run(files, stdin=lines) == 0
+    err = capsys.readouterr().err
+    assert "over its bound: volume route:/community visit: 100.4 ms > 100 ms" in err
+    assert "over its bound: volume route:/community hub: 50.4 ms > 50 ms" in err
+    assert "over its bound: volume-mobile route:/community visit: 400.4 ms > 400 ms" in err
+    assert "volume-mobile route:/community hub:" not in err
+    assert run(files, "--check") == 1
+    out = capsys.readouterr().out
+    assert "- volume route:/community visit: 100.4 ms > 100 ms" in out
+    assert "- volume route:/community hub: 50.4 ms > 50 ms" in out
+
+
+@pytest.mark.parametrize("changed", [[], ["web/e2e/volume/page-budget.ts"]])
+def test_the_guard_of_the_light_check_judges_the_list_when_the_change_touches_it(
+    files: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    changed: list[str],
+) -> None:
+    """`--touched` (`scripts/light_consistency.py`): a change of the held pages or of the list must leave the list
+    passing; a change of neither passes, and without the history of develop it judges nothing (2)."""
+    monkeypatch.setattr(pages, "touched", lambda root: changed)
+    assert run(files, "--touched") == (1 if changed else 0)
+    out = capsys.readouterr().out
+    assert ("- without row: volume route:/community visit" in out) == bool(changed)
+
+    def missing(root: Path) -> list[str]:
+        raise OSError("git merge-base failed")
+
+    monkeypatch.setattr(pages, "touched", missing)
+    assert run(files, "--touched") == 2
+    assert "page times: not judged: git merge-base failed" in capsys.readouterr().err
+
+
+def test_the_guard_compares_with_the_merge_base_of_develop(tmp_path: Path) -> None:
+    def git(*args: str) -> None:
+        subprocess.run(["git", "-C", str(tmp_path), *args], check=True, capture_output=True)
+
+    git("init", "-q", "-b", "develop")
+    git("config", "user.email", "t@t")
+    git("config", "user.name", "t")
+    for name in (*pages.TOUCHING, "other.txt"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("a\n", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-q", "-m", "base")
+    git("update-ref", "refs/remotes/origin/develop", "HEAD")
+    (tmp_path / "other.txt").write_text("b\n", encoding="utf-8")
+    assert pages.touched(tmp_path) == []
+    (tmp_path / pages.TOUCHING[1]).write_text("b\n", encoding="utf-8")
+    assert pages.touched(tmp_path) == [pages.TOUCHING[1]]
+    with pytest.raises(OSError, match="fetch origin/develop first"):
+        pages.touched(tmp_path / "no checkout")
+
+
 def test_an_ignored_row_within_its_bound_is_named_without_a_verdict(
     files: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:

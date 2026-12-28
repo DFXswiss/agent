@@ -49,24 +49,28 @@ def test_the_table_matches_every_workflow_file_of_the_repository() -> None:
     assert cw.DYNAMIC == {}
 
 
-RELEASE_CALL = re.compile(r'(?:\[ "\$base" = ([\w-]+) \] && )?! gh workflow run ([\w.-]+) --ref "\$head" ')
-"""A dispatch of the release automation on the head branch of a pair; its condition may limit it to one base."""
+RELEASE_CALL = re.compile(
+    r'if (?:\[ "\$base" = ([\w-]+) \] && )?! gh workflow run ([\w.-]+) --ref "\$head" -f pr="\$number"; then'
+)
+"""The whole line of a dispatch of the release automation on the head branch of a pair. The one guard it may have limits
+it to the pair into one base; a line with any other guard does not match."""
 
 
 def release_dispatches(doc: Any) -> set[tuple[str, str]]:
     """The (target, branch) of every dispatch call of the release automation: its `--ref` is the head of each pair
-    `head:base` of PAIRS, or of the one pair whose base the condition of the call names."""
+    `head:base` of PAIRS, or of the one pair whose base the guard of the call names. A call with another guard, or in a
+    block of the loop, is refused: which pairs it runs for is not read."""
     found: set[tuple[str, str]] = set()
     for job in cw.jobs_of(doc).values():
         pairs = [pair.split(":") for pair in job["env"]["PAIRS"].split()]
         for step in job["steps"]:
-            lines = [line.strip() for line in step["run"].splitlines() if not line.strip().startswith("#")]
+            lines = [line for line in step["run"].splitlines() if not line.lstrip().startswith("#")]
             for line in lines:
                 if "gh workflow run " not in line:
                     continue
-                for part in ("for pair in $PAIRS; do", 'head="${pair%%:*}"', 'base="${pair##*:}"'):
+                for part in ("for pair in $PAIRS; do", '  head="${pair%%:*}"', '  base="${pair##*:}"'):
                     assert part in lines, part
-                call = RELEASE_CALL.search(line)
+                call = RELEASE_CALL.fullmatch(line.removeprefix("  "))
                 assert call, line
                 only, target = call.groups()
                 found |= {(target, head) for head, base in pairs if only in (None, base)}
@@ -95,6 +99,28 @@ def test_a_dispatch_on_another_branch_is_seen_at_its_call() -> None:
     assert release_dispatches(changed('[ "$base" = main ] && ! gh', '[ "$base" = staging ] && ! gh')) != recorded
     with pytest.raises(AssertionError):
         release_dispatches(changed('release-gate.yml --ref "$head"', 'release-gate.yml --ref "$base"'))
+
+
+@pytest.mark.parametrize(
+    "guarded",
+    [
+        'if [ "$base" != main ] && ! gh',
+        'if [ "$head" = develop ] && ! gh',
+        'if [ -n "$url" ] && [ "$base" = main ] && ! gh',
+        'if [ "$base" = main ] || ! gh',
+        '[ "$base" != main ] && if ! gh',
+        # a block around the call
+        "  if ! gh",
+    ],
+)
+def test_a_dispatch_with_a_guard_that_is_not_read_is_refused(guarded: str) -> None:
+    """Mutation: the release source check starts only for some pairs, so the call must not count for each of them."""
+    text = (WORKFLOW_DIR / "auto-release-pr.yaml").read_text(encoding="utf-8")
+    call = "if ! gh workflow run platform-release-source.yml "
+    assert text.count(call) == 1
+    doc = yaml.safe_load(text.replace(call, f"{guarded} workflow run platform-release-source.yml "))
+    with pytest.raises(AssertionError, match="platform-release-source"):
+        release_dispatches(doc)
 
 
 def test_the_hub_dispatches_the_light_workflows_with_the_required_input_head() -> None:
@@ -593,6 +619,16 @@ def test_a_release_pull_request_is_the_label_only_when_every_job_requires_it() -
         ("startsWith(github.head_ref, 'staging')", "PR"),
         ("contains(github.head_ref, 'stag')", "PR"),
         ("github.head_ref == 'staging' || github.actor == 'x'", "PR"),
+        # the pull request of a number may have any head
+        ("github.head_ref == 'staging' || github.ref == 'refs/pull/42/merge'", "PR"),
+        ("github.head_ref == 'staging' || github.ref == 'refs/pull/1/merge'", "PR"),
+        ("github.head_ref == 'staging' || github.ref != 'refs/pull/42/merge'", "PR"),
+        ("github.head_ref == 'staging' || startsWith(github.ref, 'refs/pull/42/')", "PR"),
+        ("github.head_ref == 'staging' || contains(github.ref, '/42/')", "PR"),
+        ("github.head_ref == 'staging' || contains(fromJSON('[\"refs/pull/42/merge\"]'), github.ref)", "PR"),
+        ("github.head_ref == 'staging' && github.ref == 'refs/pull/42/merge'", "release PR"),
+        # no pull request has the ref of a branch
+        ("github.head_ref == 'staging' || github.ref == 'refs/heads/main'", "release PR"),
         ("github.head_ref == 'staging' && (", "PR"),
     ],
 )
@@ -631,6 +667,20 @@ def test_a_called_workflow_takes_the_labels_of_the_jobs_that_call_it() -> None:
         ("github.ref == 'refs/heads/main'", "push", "develop", False),
         ("github.ref == 'refs/heads/main'", "push", "main", True),
         ("github.ref == 'refs/heads/main'", "pull_request", "main", False),
+        # the number of a pull request is not known, the rest of its ref is
+        ("github.ref == 'refs/pull/42/merge'", "pull_request", "main", True),
+        ("github.ref != 'refs/pull/42/merge'", "pull_request", "main", True),
+        ("'REFS/pull/42/merge' == github.ref", "pull_request", "main", True),
+        ("github.ref == 'refs/pull/42/head'", "pull_request", "main", False),
+        ("github.ref != 'refs/heads/main'", "pull_request", "main", True),
+        ("startsWith(github.ref, 'refs/pull/')", "pull_request", "main", True),
+        ("!startsWith(github.ref, 'refs/pull/')", "pull_request", "main", False),
+        ("!startsWith(github.ref, 'refs/pull/4')", "pull_request", "main", True),
+        ("startsWith(github.ref, 'refs/heads/v4')", "pull_request", "main", False),
+        ("contains(github.ref, 'main')", "pull_request", "main", False),
+        ("contains(github.ref, '/42/')", "pull_request", "main", True),
+        ("contains(fromJSON('[\"refs/heads/main\"]'), github.ref)", "pull_request", "main", False),
+        ("contains(fromJSON('[\"refs/pull/42/merge\"]'), github.ref)", "pull_request", "main", True),
         ("github.ref != 'refs/heads/main'", "push", "main", False),
         ("github.ref != 'refs/heads/main'", "push", "develop", True),
         ("github.ref == 'refs/heads/a' || github.ref == 'refs/heads/main'", "push", "main", True),

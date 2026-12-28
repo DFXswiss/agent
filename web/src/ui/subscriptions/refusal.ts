@@ -13,13 +13,14 @@ import '../../core/i18n/lazy/subscription-login';
 export const failureCode = (error: unknown): string => requestErrorCode(refusalOf(error));
 
 /** The words of a code; `what` failed: the choice of who may use a subscription is only refused as invalid with too many
- *  organizations (`setSubscriptionUse`). */
+ *  organizations (`setSubscriptionUse`), and as in use only while a device renews the login (ADR-1882). */
 export function useRefusal(): (code: string, what?: unknown) => string {
   const { t } = useI18n();
   const reason = useReason();
   return (code, what) => {
     if (what === 'use' && code === 'invalid_argument')
       return t('subscription-login.use.too-many', { max: String(MAX_ORGS) });
+    if (what === 'use' && code === 'in_use') return t('subscription-login.use.renewing');
     return isRefusal(code) || code === ORG_KEY_MISSING || code === ORG_READERS_UNKNOWN
       ? t(`subscription-login.refusal.${code}`)
       : reason(code);

@@ -633,6 +633,13 @@ describe('one approval', () => {
       passed_over: ['merged_on_github'],
       request: null,
     });
+    // a merge the page named no account for leaves the field out
+    const unnamed = { ...signed, own: { ...own, right: { account_id: null } } } as const;
+    await send(context, unnamed, async () => ({ header: { id: '2' } }) as never);
+    expect((client.of(route)[2]!.body as Record<string, unknown>).act).toEqual({
+      passed_over: ['checks_red'],
+      request: { header: { id: '2' } },
+    });
     // an earlier merge of the hub that ended does not count as this rollout
     const merge = (state: string) =>
       ({ ...approvalOf(answered(shown, [first.fingerprint])), mergeRequest: { state, reason: null } }) as never;

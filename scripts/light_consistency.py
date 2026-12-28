@@ -46,7 +46,8 @@ against the same history: an endpoint the change touches and did not measure aga
 touches that is not renewed or did not pass fails it on develop, staging and main alone; on a pull request the check
 `heavy test rows` judges it, which is no light check (ADR-3478). Neither starts a test or a hub.
 `scripts/inventory_additions.py` runs with them: an existing entry of the hub call inventory the change makes longer
-fails the run (ADR-3427).
+fails the run (ADR-3427). So does `scripts/page_times.py --touched`: a change of the held pages or of the list of the
+page times fails the run while a row of that list is due or over its bound and not ignored (ADR-3753).
 """
 
 from __future__ import annotations
@@ -78,6 +79,7 @@ TOUCHED_GUARDS = {
     "endpoints": ("scripts/response_times_touched.py",),
     "heavy test runs": ("scripts/due_tests.py", "check"),
     "inventory entries": ("scripts/inventory_additions.py",),
+    "page times": ("scripts/page_times.py", "--touched"),
 }
 """The checks of what the change touches that `platform` runs after it (`touched_guard`)."""
 PUSHED = frozenset({"refs/heads/develop", "refs/heads/staging", "refs/heads/main"})

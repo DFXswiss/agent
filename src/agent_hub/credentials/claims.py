@@ -12,6 +12,9 @@ asks the provider (`POST /v1/device/renewal-claims`), one rule for every subscri
   (`may_finish`, read by `renewal.may_renew`), and after `CLAIM_S` the elected device takes over a renewal that never
   arrived. A device asks the provider only within a minute of its claim (`agent_runner.quota.claims`).
 
+`running` tells the one write that would leave such a renewal without a record: a person's primary record that loses its
+mark (`agent_hub.subscriptions.routes`).
+
 The caller holds the owner's lock (`records.lock_owner`), which every write of a record takes as well: of two claims,
 or of a claim and a write, one is decided after the other.
 """
@@ -34,6 +37,7 @@ _CLAIM = (
     " ON CONFLICT (credential_id, device_id) DO UPDATE SET version = EXCLUDED.version,"
     " claimed_at = EXCLUDED.claimed_at"
 )
+_RUNNING = "SELECT 1 FROM hub.renewal_claim WHERE credential_id = %s AND version = %s AND claimed_at > %s LIMIT 1"
 _FINISH = "SELECT 1 FROM hub.renewal_claim WHERE credential_id = %s AND device_id = %s AND claimed_at > %s"
 
 
@@ -48,3 +52,9 @@ def take(connection: Any, *, record: UUID, device: UUID, version: int, now: date
 def may_finish(connection: Any, record: UUID, device: UUID, now: datetime) -> bool:
     """The device claimed a renewal of the record that it may still write."""
     return connection.execute(_FINISH, (record, device, now - FINISH)).fetchone() is not None
+
+
+def running(connection: Any, record: UUID, version: int, now: datetime) -> bool:
+    """A device claimed the renewal of `version` of the record less than `CLAIM_S` ago. A renewal that arrived made the
+    next version, so its claim names an older one and holds nothing back."""
+    return connection.execute(_RUNNING, (record, version, now - timedelta(seconds=CLAIM_S))).fetchone() is not None

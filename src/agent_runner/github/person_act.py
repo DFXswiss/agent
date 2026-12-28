@@ -175,7 +175,7 @@ async def _ask(flow: Flow, account: int, act: dict[str, Any]) -> str | None:
 
 async def _ready(github: GitHubClient, act: dict[str, Any], node: str) -> None:
     """Mark the draft ready; `act_unclear` unless GitHub names the pull request of the act as the one it marked. A merge
-    ends `act_stale` when it goes into another branch by now, before anything is merged."""
+    ends `act_stale` when it goes into another branch by now, before anything is merged; the Ready alone is done."""
     with ready_shapes.person_ready(node):
         answer = await github.graphql(ready_shapes.TO_READY, {"id": node})
     found: Any = answer
@@ -185,8 +185,8 @@ async def _ready(github: GitHubClient, act: dict[str, Any], node: str) -> None:
     owner = repository.get("nameWithOwner") if isinstance(repository, dict) else None
     if owner is None or str(owner).lower() != act["repo"] or found.get("number") != act["number"]:
         raise Ended(UNCLEAR)
-    if found.get("baseRefName") != act["base"]:
-        raise Ended(STALE if act["act"] == "merge" else UNCLEAR)
+    if act["act"] == "merge" and found.get("baseRefName") != act["base"]:
+        raise Ended(STALE)
 
 
 async def _merge(github: GitHubClient, act: dict[str, Any]) -> None:

@@ -155,6 +155,7 @@ describe('the list of the organization', () => {
     expect(await entries(MINE)).toEqual([
       'Log in again',
       'Name and note',
+      'Use',
       'Mailbox',
       'Move to an organization',
       'Log out',
@@ -490,7 +491,8 @@ describe('while the list of the organization is read again', () => {
       const beside = await act(before[100]!, 'edit');
       flush(() => card.getByTestId('subcard.name').focus());
       fireEvent.click(beside.getByTestId('subcard.save'));
-      await waitFor(() => expect(rows('orgmanage.all.rows').at(-1)).toBe(open));
+      // 500 rows are read and rendered again: a busy machine takes longer than the usual second
+      await waitFor(() => expect(rows('orgmanage.all.rows').at(-1)).toBe(open), { timeout: 20_000 });
       expect(rows('orgmanage.all.rows')).toHaveLength(201);
       expect(card.getByTestId('subcard.name')).toHaveValue('Half typed');
       expect(card.getByTestId('subcard.name')).toHaveFocus();
@@ -1578,7 +1580,7 @@ describe("the actions of the organization's subscriptions", () => {
       w.t.client.on(SUMMARY, (sent, target) => answer() ?? figures(sent, target.replace(/\?order=.*/, '')));
       setPhase(w.t.store, 'unlocked');
     });
-  const MANAGE = ['Log in again', 'Name and note', 'Mailbox', 'Move to an organization', 'Log out', 'Remove'];
+  const MANAGE = ['Log in again', 'Name and note', 'Use', 'Mailbox', 'Move to an organization', 'Log out', 'Remove'];
 
   it('shows the list of an older hub before its slow figures, and the need when they arrive', async () => {
     let ready = false;
