@@ -16,10 +16,12 @@ The mapping:
 - `unchanged`: the head adds nothing to its base, from the reader's count of its changed files on the pull request's row
   (`coordinator.store.UNCHANGED`, the condition the coordinator waits by).
 - `heavy_rows_open`: the check of the rows of the heavy runs is red (`checks.LIGHT_ALONE`, ADR-3478). It is no light
-  check, so `light` is judged without it.
+  check, so `light` is judged without it. The same holds for a row the pull request may not ignore
+  (`agent_hub.automerge.ignores`, ADR-3374), whose reasons are `ignores_refused`: `light` is what the light checks said
+  before that verdict (`ignores.LIGHT_KEY`).
 - `heavy_rows_unjudged`: nobody judged those rows yet, or the build could not read the verdict
-  (`agent_hub.automerge.heavyrows`). No proof that nothing is missing, so light checks that passed are `pending` until
-  it is there, and Ready waits.
+  (`agent_hub.automerge.heavyrows`) or the entry of an ignored one. No proof that nothing is missing, so light checks
+  that passed are `pending` until it is there, and Ready waits.
 - `light`: the facts the CI gate of ADR-902 decides by - a check that failed but the verdicts on A38 (`red_checks`
   exactly true) failed, a required workflow without any run of the head (`light_missing` exactly true) missing, every
   check passed (`checks` `success`) passed, anything else pending. The hub's own status `agent/hub` is no check
@@ -76,7 +78,7 @@ from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
-from agent_hub.automerge import conditions, holds, hubfacts, review_columns, selfmerge, visual_carry
+from agent_hub.automerge import conditions, holds, hubfacts, ignores, review_columns, selfmerge, visual_carry
 from agent_hub.automerge.rules import checks, policy
 from agent_hub.automerge.rules.draft_hold import hold_for
 from agent_hub.automerge.rules.guard_copy import _utc
@@ -166,23 +168,41 @@ def _light(facts: conditions.Facts, kept: Mapping[str, Any]) -> LightState:
     `passed` waits until somebody judged them."""
     red: Any = facts.red_checks
     state: Any = facts.checks
-    alone = kept.get(checks.LIGHT_ALONE)
+    details = kept.get(DETAILS)
+    before = details.get(ignores.LIGHT_KEY) if isinstance(details, Mapping) else None
+    alone = before if isinstance(before, Mapping) else kept.get(checks.LIGHT_ALONE)
     if isinstance(alone, Mapping):
         red, state = alone.get("red"), alone.get("checks")
     if red is True:
         return "failed"
     if facts.light_missing is True:
         return "missing"
-    return "passed" if state == "success" and checks.rows_state(kept) != "pending" else "pending"
+    return "passed" if state == "success" and not _unjudged(kept) else "pending"
+
+
+def _refused(kept: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
+    """The rows of the test runs the pull request may not ignore, with their reasons (`ignores.refused`)."""
+    details = kept.get(DETAILS)
+    return ignores.refused(details.get(ignores.KEY)) if isinstance(details, Mapping) else ()
+
+
+def _unjudged(kept: Mapping[str, Any]) -> bool:
+    """Nobody judged the rows of the heavy runs yet, or an entry of an ignored one did not read (`ignores.UNREAD`) and
+    none is refused."""
+    if checks.rows_state(kept) == "pending":
+        return True
+    details = kept.get(DETAILS)
+    found = details.get(ignores.KEY) if isinstance(details, Mapping) else None
+    return bool(found) and not _refused(kept)
 
 
 def _never_ran(facts: conditions.Facts, pull: Pull, kept: Mapping[str, Any]) -> bool:
     """Whether no light check of the head ever ran, by everything the hub knows: the reader saw no run
     (`store.Pull.light_seen`), and every workflow the trusted lifecycle requires is without one
-    (`checks.LIFECYCLE_OPEN`, whose workflow runs read). What is red is then no light check - above all a row of the
-    test runs the pull request may not ignore (`agent_hub.automerge.ignores`) - and only a start brings one. False for a
-    repository whose light checks the platform runs itself (no workflow is theirs), for a head of which one of several
-    workflows ran, and for facts out of form."""
+    (`checks.LIFECYCLE_OPEN`, whose workflow runs read). What is red is then no light check - such as a row of the test
+    runs the pull request may not ignore in facts built before `ignores.LIGHT_KEY` - and only a start brings one. False
+    for a repository whose light checks the platform runs itself (no workflow is theirs), for a head of which one of
+    several workflows ran, and for facts out of form."""
     if facts.light_missing is not True or pull.light_seen or light.platform_runs(pull.view.repo):
         return False
     policy_kept, still_open = kept.get(inputs.KEY), kept.get(checks.LIFECYCLE_OPEN)
@@ -296,14 +316,16 @@ def assessment_of(
     held = ("draft_hold:held",) if facts.draft_hold == "held" else ()
     model_read = (kept or {}).get(hubfacts.REVIEW2_MODEL_READ)
     ready_hold = (kept or {}).get(hubfacts.READY_HOLD)
+    refused = _refused(kept or {})
     return Assessment(
         head_sha=str(facts.head_sha),
         review1=_review(facts.review1),
         review2=_review(facts.review2),
         review2_after=review2_after,
         light=_light(facts, kept or {}),
-        heavy_rows_open=checks.rows_state(kept or {}) == "failure",
-        heavy_rows_unjudged=checks.rows_state(kept or {}) == "pending",
+        heavy_rows_open=checks.rows_state(kept or {}) == "failure" or bool(refused),
+        heavy_rows_unjudged=_unjudged(kept or {}),
+        ignores_refused=tuple(sorted({reason for _row, reason in refused})),
         light_read=(kept or {}).get(hubfacts.LIGHT_UNREAD) is not True,
         ready_allowed=conditions.ready_wanted(facts, defaults, now, missing),
         merge_allowed=missing is None,
