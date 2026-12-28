@@ -346,7 +346,7 @@ With one merge a minute that is about seven of the 20 concurrent jobs of the org
 
 ### Limits
 
-- An older head whose release automation was replaced while it waited has no `pending` status until its light run starts; the tip of `develop` always gets one.
+- An older head whose release automation was replaced while it waited has no `pending` status until its light run starts; the tip of `develop` gets one from every run of that workflow on `develop`.
 - A run counts once its part `platform` has started: a re-run that is cancelled while it waits, or a re-run of the parts `web` or `check` alone that is cut off, leaves the result of the run before it.
 - A head whose commit message holds a skip instruction (`[skip ci]`, `skip-checks: true`) starts neither that workflow nor the light run, so it shows no status at all until a person starts the light checks on it by hand.
 - A run that is force-cancelled posts no result, and its status stays `pending`.
