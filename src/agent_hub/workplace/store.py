@@ -561,8 +561,8 @@ def closed_poll(db: Connection, work_start: int, now: datetime) -> dict[str, Any
 
 
 def _give_back(db: Connection, work_start: int, now: datetime) -> None:
-    """The open ticket of a placement that ended before its start waits again. The backstop counts from here
-    (`starts.anew`): the ticket held a place until now, however long the placement lived."""
+    """The open ticket of a placement that ended before its start waits again. The backstop never counts the time before
+    (`starts.counted`): the ticket held a place until now, however long the placement lived."""
     db.execute(
         "UPDATE hub.work_start SET target = NULL, granted_at = NULL, retry_at = %s, reason = 'refused',"
         " rollout_at = %s WHERE seq = %s AND closed_at IS NULL",
@@ -1157,8 +1157,8 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
     )
     if placed is not None:
         db.execute(
-            f"UPDATE hub.work_start SET retry_at = %s, {starts.ANEW_SQL} WHERE seq = %s",
-            (now + starts.RETRY, *starts.anew(None, now), seq),
+            f"UPDATE hub.work_start SET retry_at = %s, {starts.COUNTED_SQL} WHERE seq = %s",
+            (now + starts.RETRY, starts.counted(None, now, now), seq),
         )
         if effects is not None:
             effects.hint(placed["device_id"], "reconcile", {})  # the target learns of it at once, after the commit
@@ -1173,9 +1173,9 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
         answered = starts.waited(None, disk_need, req.cpus, now - counted_from, reason)
         return starts._end(db, seq, reason, answered, now, elsewhere=False)
     db.execute(
-        f"UPDATE hub.work_start SET retry_at = %s, reason = %s, {starts.ANEW_SQL}, {starts.ELSEWHERE_SQL}"
+        f"UPDATE hub.work_start SET retry_at = %s, reason = %s, {starts.COUNTED_SQL}, {starts.ELSEWHERE_SQL}"
         " WHERE seq = %s",
-        (now + starts.RETRY, reason, *starts.anew(reason, now), False, False, seq),
+        (now + starts.RETRY, reason, starts.counted(reason, counted_from, now), False, False, seq),
     )
     return {"state": "waiting", **rollout, **_held(reason, figures, cpus=req.cpus, memory_mib=need, disk_mib=disk_need)}
 

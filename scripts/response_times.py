@@ -76,7 +76,10 @@ A small database is no proof against a volume like production's either: `volume-
 values over `BOUND_MS` that the volume scenes measured (`scripts/measure_response_time.py --volume`, `update` with
 `volume`), in the form of `production-values.csv`, and `--keep-production` keeps a row of one of them the same way.
 Only a measuring run of the scenes changes that file: it puts in each route it measured over the bound and takes out
-each one it measured within it, so only a measurement at volume, or one without this option, ends the protection.
+each one it measured within it, so only a measurement at volume, or one without this option, ends the protection. Its
+lines replace a value of the file only as a row is replaced (`replaces`): an older measurement, or a faster one of the
+same time, leaves the value. The run's standard output marks each line `scene=volume` (`VOLUME_MARK`), so feeding it
+into another checkout treats the routes of those lines as the run itself does, `volume-values.csv` included.
 
     python3 scripts/response_times.py --resolve
 
@@ -158,6 +161,11 @@ OVER_ROUNDED = "100.01"
 less than 100.05 ms, and this value in between keeps its row over the bound."""
 WORK_LINE = re.compile(r"^(?P<at>\S+)\s.*?\bhub\.measured\s+work=(?P<route>\S+)\s.*?\bms=(?P<ms>\S+)")
 """A timestamped `hub.measured` line of a test: its timestamp, the name of the work and its duration in ms."""
+VOLUME_MARK = " scene=volume"
+"""What `slowest` of `scripts/measure_response_time.py --volume` appends to each line it gives: the line is a request
+of a measuring run of the volume scenes, fed again (`update`)."""
+VOLUME_LINE = re.compile(r"\sscene=volume(?:\s|$)")
+"""A line with `VOLUME_MARK`."""
 REQUEST = re.compile(r"\bhub\.(?:request|measured)\s")
 """Any `hub.request` or `hub.measured` line, also one that `LINE` or `WORK_LINE` does not take (counted as skipped)."""
 WORK = "WORK"
@@ -879,10 +887,18 @@ def slower(one: Mapping[str, Row], other: Mapping[str, Row]) -> dict[str, Row]:
 
 def store_volume(path: Path, measured: Mapping[str, Row]) -> None:
     """Put the values over the bound of a measuring run of the volume scenes into `VOLUME_VALUES` beside `path`, and
-    take out those it measured within it; unchanged values write nothing."""
+    take out those it measured within it, each only when its measurement replaces the held value as it would replace a
+    row (`replaces`): an older one, or a faster one of the same time, leaves the value. Unchanged values write
+    nothing."""
     held = volume_values(path)
-    values = {name: row for name, row in held.items() if name not in measured}
-    values |= {name: row._replace(ignored_until="") for name, row in measured.items() if not within(row)}
+    values = dict(held)
+    for name, row in measured.items():
+        if not replaces(row, held.get(name)):
+            continue
+        if within(row):
+            values.pop(name, None)
+        else:
+            values[name] = row._replace(ignored_until="")
     if values != held:
         put(path.with_name(VOLUME_VALUES), text_of(sorted(values.values(), key=order), every=False))
 
@@ -896,26 +912,38 @@ def update(
     the bound. With `keep` the values of production and of the volume scenes stay and are named (`production_kept`),
     and so do the counts; a missing `PRODUCTION` is an error then, never no value. With `volume` (and `keep`) the lines
     are those of a measuring run of the volume scenes: only production's values stay, and `VOLUME_VALUES` takes the
-    measured ones (`store_volume`)."""
-    found, counts, skipped = fed(lines)
+    measured ones (`store_volume`). Without `volume` the same holds for each endpoint with a line of `VOLUME_MARK`, the
+    output of such a run fed again, with or without `keep`."""
+    marked: set[str] = set()
+
+    def noted(log: Iterable[str]) -> Iterator[str]:
+        for line in log:
+            if VOLUME_LINE.search(line) and (row := measurement(line)) is not None:
+                marked.add(row.endpoint)
+            yield line
+
+    found, counts, skipped = fed(noted(lines))
     wanted = set(routes)
+    scenes = set(found) if volume else marked
+    measured = {name: row for name, row in found.items() if name in wanted and name in scenes}
     with alone(path):
         held, before = held_in(path), counts_beside(path)
         if keep:
             production = read(path.with_name(PRODUCTION).read_text(encoding="utf-8"))
-            protected = production if volume else slower(production, volume_values(path))
-            measured = {name: row for name, row in found.items() if name in wanted}
+            # a route measured at volume here is protected by production's value alone, as in the run itself
+            volumes = {name: row for name, row in volume_values(path).items() if name not in scenes}
+            protected = slower(production, volumes)
             for name in production_kept(held, found, protected):
                 tested = found.pop(name).duration_ms
                 where = "production" if protected[name] is production.get(name) else "volume"
                 print(f"{where} value kept: {name}: {held[name].duration_ms} ms, test VM {tested} ms")
-            if volume:
-                store_volume(path, measured)
         else:
             logs = {name: count for name, count in counts.items() if name in wanted and count.requests > 1}
         rows = merged(held, {name: row for name, row in found.items() if name in wanted})
         if not keep:
             store_counts(path, before, without_singles(counted(before, held, logs, found), rows))
+        if measured:
+            store_volume(path, measured)
         save(path, rows)
     added = sum(1 for row in rows if row.endpoint not in held)
     replaced = sum(1 for row in rows if row.endpoint in held and row != held[row.endpoint])

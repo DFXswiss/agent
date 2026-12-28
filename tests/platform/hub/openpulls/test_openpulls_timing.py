@@ -78,7 +78,7 @@ def _orders(ops: Ops, owner: psycopg.Connection[Any]) -> None:
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
         " source_read_at) SELECT p.repo_id, p.number, p.org_id, p.head_sha, 'develop', jsonb_build_object("
         " 'check_details', jsonb_build_object('ignores', (SELECT jsonb_agg(jsonb_build_array('row ' || n,"
-        " 'ignore_own_task')) FROM generate_series(1, 100) n)), 'more', (SELECT jsonb_agg(md5(n::text))"
+        " 'ignore_own_task')) FROM generate_series(1, 99) n)), 'more', (SELECT jsonb_agg(md5(n::text))"
         " FROM generate_series(1, 1000) n)), true, now(), now() FROM hub.core_pull p WHERE p.repo_id = %s",
         (repo,),
     )
@@ -126,7 +126,7 @@ def test_the_open_pull_notices_stay_below_100_ms(
 
     def post(outcome: str, state: str) -> Callable[[], Any]:
         def call() -> None:
-            body = {"kind": "pull", "outcome": outcome, "session_id": order["session_id"], "covers": [order["id"]]}
+            body = {"kind": "pull", "outcome": outcome, **{key: order[key] for key in ("session_id", "covers")}}
             assert ok(device.post(path, json=body)) == {"state": state}
 
         return call

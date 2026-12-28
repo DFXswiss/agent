@@ -5,12 +5,15 @@ real PostgreSQL, at the volume of `test_notices_timing.py` (its `_seed`). Split 
 one part of the job `timing` (`scripts/affected_tests.py`, `TIMING_SECONDS`).
 
 Each call is measured as ADR-1191 section 2 says, by the timer around the hub app's whole ASGI stack
-(`test_notices_timing._measure`)."""
+(`test_notices_timing._measure`).
+
+Every test run (ADR-3753): `test_open_restart_prompts_of_live_sessions_follow_the_orchestrator_s_oldest_first` proves
+which restart prompts are listed, in which order, and the answers to their outcomes, on a small scene without a time."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import psycopg
@@ -22,7 +25,8 @@ from agent_hub.sessions import prompts
 from tests.platform.hub.autofix.test_autofix_timing import CALLS, WARM, ok
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.images.occupancy_switch import Switched
-from tests.platform.hub.monitor.test_monitor import _now
+from tests.platform.hub.monitor.test_monitor import _now, _on
+from tests.platform.hub.monitorops.test_notices import _insert, _listed, _orchestrator, _put, _stopped
 from tests.platform.hub.monitorops.test_notices_timing import ORCHESTRATOR_SESSIONS, SEEDED, _measure, _seed
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
@@ -119,6 +123,54 @@ RESTARTS_DELIVERED_SQL = (
 )
 
 
+def _restart(ops: Ops, task: str, session: str, at: datetime) -> str:
+    """An open restart prompt of the monitor session `session`, ordered at `at`; its ID."""
+    key = str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.monitor_message (id, task_id, owner_id, channel, event, text, session_id, ordered_at)"
+        " VALUES (%s, %s, %s, 'session', 'restart', %s, %s, %s)",
+        key,
+        task,
+        ops.scene.writer.id,
+        RESTART_TEXT,
+        session,
+        at,
+    )
+    return key
+
+
+def test_open_restart_prompts_of_live_sessions_follow_the_orchestrator_s_oldest_first(ops: Ops) -> None:
+    """Three monitor sessions live on the device with an open restart prompt each, written in another order than they
+    were ordered: the device is listed the orchestrator's prompt and then these three, the oldest first, but no prompt
+    of a session that ended before it took it and none that was delivered. A held one stays open and listed, a
+    delivered one leaves the list, and its repeated report answers the same."""
+    now = _now(ops)
+    monitors = [_on(ops) for _ in range(5)]
+    _orchestrator(ops)
+    notice = _insert(ops, monitors[0][0], "degraded", now)  # newer than every restart prompt, and still first
+    keys = [
+        _restart(ops, task, session, now - timedelta(minutes=30) - timedelta(seconds=index))
+        for index, (task, session) in enumerate(monitors)
+    ]
+    _stopped(ops, monitors[3][1])
+    ops.desk.execute(
+        "UPDATE hub.monitor_message SET outcome = 'delivered', outcome_at = %s, outcome_by = %s WHERE id = %s",
+        now,
+        ops.device.id,
+        keys[4],
+    )
+    oldest, session = keys[2], monitors[2][1]
+    listed = [notice, oldest, keys[1], keys[0]]
+    assert [item["id"] for item in _listed(ops)] == listed
+    for outcome, state, left in (
+        ("held", "open", listed),
+        ("delivered", "delivered", [notice, keys[1], keys[0]]),
+        ("delivered", "delivered", [notice, keys[1], keys[0]]),
+    ):
+        assert ok(_put(ops, oldest, outcome=outcome, session=session)) == {"state": state}
+        assert [item["id"] for item in _listed(ops)] == left
+
+
 @pytest.mark.timing
 def test_the_notice_routes_with_restart_prompts_stay_below_100_ms(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -137,20 +189,10 @@ def test_the_notice_routes_with_restart_prompts_stay_below_100_ms(
         RESTARTS_LIVE,
     )
     assert len(live) == RESTARTS_LIVE
-    keys = []
-    for index, (session, task) in enumerate(live):
-        key = str(uuid7())
-        ops.desk.execute(
-            "INSERT INTO hub.monitor_message (id, task_id, owner_id, channel, event, text, session_id, ordered_at)"
-            " VALUES (%s, %s, %s, 'session', 'restart', %s, %s, %s)",
-            key,
-            task,
-            ops.scene.writer.id,
-            RESTART_TEXT,
-            session,
-            now - timedelta(minutes=30) + timedelta(seconds=index),
-        )
-        keys.append((key, session))
+    keys = [
+        (_restart(ops, task, session, now - timedelta(minutes=30) + timedelta(seconds=index)), session)
+        for index, (session, task) in enumerate(live)
+    ]
     writer = ops.scene.writer.id
     # the test's own bulk rows, on its owner connection (as in `_seed`)
     owner.execute(RESTARTS_ENDED_SQL, (live[0][1], writer, RESTART_TEXT, now, RESTARTS_ENDED))

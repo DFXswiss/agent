@@ -16,6 +16,7 @@ from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.sessions import model_retry
 from agent_hub.stream.publish import Audience, MemoryPublisher
 from agent_hub.subscription_kinds import API_KEY_KINDS, SUBSCRIPTION_KINDS, SUBSCRIPTIONS
+from agent_hub.subscriptions.reported import by_owner
 from tests.platform.hub.credentials.support import Desk, database_dump
 from tests.platform.hub.credentials.test_device import (
     LOGIN_BODY,
@@ -357,3 +358,33 @@ def test_an_organization_holds_a_primary_record_of_the_second_programs_subscript
         assert records.primary_kind(records.USER, "claude_subscription")
         rows = connection.execute("SELECT count(*) FROM hub.credential WHERE owner_id = %s", (org,)).fetchone()
         assert rows == (0,)
+
+
+@pytest.mark.parametrize("kind", sorted(SUBSCRIPTION_KINDS))
+@pytest.mark.parametrize("refused", [False, True])
+def test_a_new_primary_subscription_inherits_no_outcome(desk: Desk, kind: str, refused: bool) -> None:
+    """ADR-1892 section 6d: the reading or the refusal its owner keeps is of the record before. A new version of the
+    same record keeps it, and a program whose readings are kept with their records leaves it alone."""
+    writer, device = desk.scene.writer, desk.scene.device
+    first = desk.record(writer, kind)
+    assert desk.put(writer, first, 0).status_code == 200
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        now = desk.hub.clock()
+        if refused:
+            connection.execute(
+                "INSERT INTO hub.quota_unreadable (owner_id, since, device_id) VALUES (%s, %s, %s)",
+                (writer.id, now, device.id),
+            )
+        else:
+            connection.execute(
+                'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, fetched_at, device_id)'
+                " VALUES (%s, 'seven_day', 12, %s, %s, %s)",
+                (writer.id, now, now, device.id),
+            )
+    kept = f"SELECT count(*) FROM hub.{'quota_unreadable' if refused else 'quota_snapshot'}"
+    second = desk.record(writer, kind, version=2, record_id=first["header"]["id"])
+    assert desk.put(writer, second, 1).status_code == 200
+    assert desk.world.rows(kept) == [(1,)]
+    assert writer.browser.delete(f"/v1/me/credentials/{kind}").status_code == 200
+    assert desk.put(writer, desk.record(writer, kind), 0).status_code == 200
+    assert desk.world.rows(kept) == [(0 if by_owner(kind, True) else 1,)]

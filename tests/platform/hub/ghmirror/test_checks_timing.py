@@ -20,13 +20,19 @@ IDs and commits around the middle commit and on the worst one, every third reaso
 statement of `checkstore.STATEMENTS`, the projector's `ADVANCE_CHECKS` and `RECORDED`, the consumer's `ci.STATEMENTS`
 and `ci.head_checks` on an ordinary and on the worst commit and through the rollup on both shapes, `ci.UNHELD` on the
 worst, the matching and the other owner's commit, and S4's batches of `rebuild.CLEAR`, each call, never an average; the
-plan of each reads by its index or key and no table whole but `hub.gh_total`."""
+plan of each reads by its index or key and no table whole but `hub.gh_total`.
+
+The timed test runs only in a measuring run of the response times (ADR-3753). What the statements read and answer is
+judged in every test run by `test_every_statement_of_s4_reads_by_its_index_and_answers_for_its_owner`, on the small
+volume `SMALL`: the same assertions (`_store_plans`, `_consumer_plans`, `_unheld_answers`, `_rollup_answers`,
+`_pull_runs_plans`, `_clear_plans`, `_clear_bounds`), without a clock."""
 
 from __future__ import annotations
 
 import functools
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
@@ -61,12 +67,25 @@ SHA = "lpad(to_hex(h), 40, '0')"
 S4_TABLES = ("hub.gh_check_run", "hub.gh_status", "hub.gh_workflow_run", "hub.gh_sync_reason")
 
 
-def _seed_checks(owner: psycopg.Connection[Any]) -> None:
+@dataclass(frozen=True)
+class Volume:
+    """How many rows `_seed_checks` writes; the commits' names stay the same at every volume."""
+
+    heads: tuple[int, int]
+    """The first and the last commit seeded, around `MIDDLE`."""
+    reasons: int
+    worst_rows: int
+    worst_flows: int
+    worst_closed: int
+    records: int
+
+
+def _seed_checks(owner: psycopg.Connection[Any], volume: Volume) -> None:
     repo = f"((h - 1) %% {REPOS} + 1)"
     # every head's rows of the owner, and the same IDs and commits of another owner around the middle head (S3b); the
     # bounds of the heads are cast, since `generate_series` of two parameters alone is not unique for the server
     near = (OTHER_FIRST, OTHER_LAST)
-    for login, (low, high) in ((OWNER, (1, HEADS)), (OTHER, near)):
+    for login, (low, high) in ((OWNER, volume.heads), (OTHER, near)):
         owner.execute(
             "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_id, app_slug, status,"
             " conclusion, fact_digest, seq, as_of, written_at, source, owner)"
@@ -96,7 +115,7 @@ def _seed_checks(owner: psycopg.Connection[Any]) -> None:
         " END, n * 7, 1, 'tie', 1, %s, CASE WHEN n %% 10 = 0 THEN NULL ELSE %s END,"
         " CASE WHEN n %% 10 = 0 THEN NULL ELSE 2 END, lpad(to_hex(n %% %s + 1), 40, '0'),"
         " CASE WHEN n %% 3 = 0 THEN %s ELSE %s END FROM generate_series(1, %s) n",
-        (NOW, NOW, HEADS, OTHER, OWNER, REASONS),
+        (NOW, NOW, HEADS, OTHER, OWNER, volume.reasons),
     )
     worst = f"{WORST:040x}"
     for login in (OWNER, OTHER):  # the worst commit's rows of both owners, by the same IDs
@@ -105,13 +124,13 @@ def _seed_checks(owner: psycopg.Connection[Any]) -> None:
             " conclusion, fact_digest, seq, as_of, written_at, source, owner) SELECT 10000000 + n, 1, %s,"
             " 'check-' || n, n, 15368, 'github-actions', 'completed', 'success', sha256(n::text::bytea), 1, %s, %s,"
             " 'delivery', %s FROM generate_series(1, %s) n",
-            (worst, NOW, NOW, login, WORST_ROWS),
+            (worst, NOW, NOW, login, volume.worst_rows),
         )
         owner.execute(
             "INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, seq, as_of, written_at,"
             " source, owner) SELECT 10000000 + n, 1, %s, 'context-' || n, 'success', 'hub[bot]', 1, %s, %s,"
             " 'delivery', %s FROM generate_series(1, %s) n",
-            (worst, NOW, NOW, login, WORST_ROWS),
+            (worst, NOW, NOW, login, volume.worst_rows),
         )
         owner.execute(
             "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id,"
@@ -119,13 +138,13 @@ def _seed_checks(owner: psycopg.Connection[Any]) -> None:
             " 10000000 + n, 1, %s, a, 'ci-' || n || '.yml', n * 10 + a, 'completed', 'success', '{}',"
             " sha256((n * 10 + a)::text::bytea), 1, %s, %s, 'delivery', %s FROM generate_series(1, %s) n,"
             " generate_series(1, %s) a",
-            (worst, NOW, NOW, login, WORST_FLOWS, WORST_ATTEMPTS),
+            (worst, NOW, NOW, login, volume.worst_flows, WORST_ATTEMPTS),
         )
     owner.execute(
         "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, seq, opened_at, closed_at,"
         " closed_seq, head_sha, owner) SELECT gen_random_uuid(), 'check_run', 10000000 + n, 1, 'tie', 1, %s, %s, 2,"
         " %s, %s FROM generate_series(1, %s) n",
-        (NOW, NOW, worst, OWNER, WORST_CLOSED),
+        (NOW, NOW, worst, OWNER, volume.worst_closed),
     )
     # a record of a delivery that named no owner holds for every owner; one of another owner never for the owner
     # `login` is a `str` from the loops above: the records' owner, which may be None, has a name of its own
@@ -142,7 +161,7 @@ def _seed_checks(owner: psycopg.Connection[Any]) -> None:
         "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, seq, opened_at, closed_at,"
         " closed_seq, head_sha, owner) SELECT gen_random_uuid(), 'delivery', NULL::bigint, 1, 'field_missing', %s + n,"
         " %s, %s, %s + n, %s, %s FROM generate_series(1, %s) n",
-        (RECORDS_FIRST, NOW, NOW, RECORDS_FIRST, RECORDS_SHA, OWNER, RECORDS),
+        (RECORDS_FIRST, NOW, NOW, RECORDS_FIRST, RECORDS_SHA, OWNER, volume.records),
     )
     for shape, sha in enumerate(ROLLUP.values()):
         first, suite = 20_000_000 + shape * 1_000_000, 90_000_001 + shape
@@ -203,9 +222,72 @@ ROLLUP = {"distinct": f"{HEADS + 3:040x}", "shared": f"{HEADS + 4:040x}"}
 """The commits of repository 1 that `ci.head_checks` rolls up at their largest: `ci.MAX_ROWS` settled GitHub Actions
 runs of one held workflow run and `ci.MAX_ROWS` statuses; the runs of `distinct` each of its own name, those of `shared`
 all of one name, the pull reader's worst case (`ci.counted_runs`). No reason names them."""
+FULL = Volume((1, HEADS), REASONS, WORST_ROWS, WORST_FLOWS, WORST_CLOSED, RECORDS)
+"""The volume the timed test measures at (module docstring)."""
+SMALL = Volume((MIDDLE - 60, MIDDLE + 4_000), 6_000, ci.MAX_ROWS + 100, 600, 1_000, 2_000)
+"""More rows than each bound the assertions name: beyond `MIDDLE` and on the worst commit a whole batch of
+`rebuild.BATCH` rows of each table, and on the worst commit more runs, statuses and workflow runs than `ci.MAX_ROWS`.
+The commits beside the worst one keep its rows a small part of each table, so its index is the cheapest way to them."""
 CURRENT = NOW - timedelta(seconds=45)
 """A time at which the seeded projector is current: its next stored delivery arrived 49.5 s before `NOW`
-(`test_timing._seed`), so it waits less than `ci.LAG_SECONDS`."""
+(`test_timing._seed`, `_seed_pulls`), so it waits less than `ci.LAG_SECONDS`."""
+
+
+def _seed_pulls(owner: psycopg.Connection[Any]) -> None:
+    """What the reads of S4 need beside `_seed_checks`, small: `REPOS` repositories with two pull requests of one branch
+    each, an event of every pull request, 1,000 stored deliveries and the projector's position 100 before the last."""
+    owner.execute(
+        "INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived, default_ref,"
+        " fact_digest, seq, as_of, written_at, source) SELECT n, %s, 70, %s, %s || '/repo-' || n, false, false, false,"
+        " 'main', sha256(n::text::bytea), 1, %s, %s, 'delivery' FROM generate_series(1, %s) n",
+        (OWNER, OWNER, OWNER, NOW, NOW, REPOS),
+    )
+    owner.execute(
+        "INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, author_id, author_login,"
+        " head_ref, head_sha, base_ref, base_sha, label_ids, labels, created_at, auto_merge, declared_switches,"
+        " text_seq, text_digest, fact_digest, seq, as_of, written_at, source)"
+        " SELECT n, %s, (n - 1) / 2 + 1, (n - 1) %% 2 + 1, 'open', false, false, 5, 'dev-one', 'feature',"
+        " lpad(to_hex(n), 40, '0'), 'develop', lpad(to_hex(n), 40, '0'), '{}', '{}', %s, false, '{}', 1,"
+        " sha256(n::text::bytea), sha256(n::text::bytea), 1, %s, %s, 'delivery' FROM generate_series(1, %s) n",
+        (OWNER, NOW, NOW, NOW, 2 * REPOS),
+    )
+    owner.execute(
+        "INSERT INTO hub.gh_pull_event (id, pull_id, owner, repository_id, number, action, at, actor_id, actor_login,"
+        " seq, written_at, source) SELECT gen_random_uuid(), id, owner, repository_id, number, 'reopened', %s, 5,"
+        " 'dev-one', 1, %s, 'delivery' FROM hub.gh_pull",
+        (NOW, NOW),
+    )
+    owner.execute(
+        "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, owner, headers, body, size, digest,"
+        " received_at) SELECT n, 'delivery-' || n, gen_random_uuid(), 'pull_request', %s, '{}', '{}'::bytea, 2,"
+        " sha256('{}'::bytea), %s::timestamptz - (1000 - n) * interval '500 milliseconds'"
+        " FROM generate_series(1, 1000) n",
+        (OWNER, NOW),
+    )
+    owner.execute("UPDATE hub.gh_position SET seq = 900 WHERE name = 'projector'")
+    owner.execute("ANALYZE hub.gh_repo, hub.gh_pull, hub.gh_pull_event, hub.github_delivery_raw")
+
+
+def test_every_statement_of_s4_reads_by_its_index_and_answers_for_its_owner(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]
+) -> None:
+    """Every statement of S4 finds its rows by the index named for it and reads no table whole but `hub.gh_total`, also
+    where another owner holds rows of the same IDs and commits; each read answers the owner's rows alone, at most
+    `ci.MAX_ROWS + 1` of a commit, the rollup counts every row, and a batch of the clearing deletes at most its bound
+    and goes on behind its last key. Sequential scans are switched off, so a small table is read whole only where no
+    index serves the statement."""
+    _seed_pulls(owner)
+    _seed_checks(owner, SMALL)
+    writer.execute("SET enable_seqscan = off")
+    _store_plans(writer, SMALL)
+    _consumer_plans(writer, MIDDLE_REPO, MIDDLE_SHA)
+    _consumer_plans(writer, 1, f"{WORST:040x}")
+    _unheld_answers(writer)
+    with writer.transaction(force_rollback=True):
+        _rollup_answers(writer)
+    _pull_runs_plans(writer)
+    _clear_plans(writer)
+    _clear_bounds(writer)
 
 
 @pytest.mark.timing
@@ -213,7 +295,7 @@ def test_every_statement_of_s4_stays_within_100_ms(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     _seed(owner)
-    _seed_checks(owner)
+    _seed_checks(owner, FULL)
     quiet(migrated_db, *SEEDED, *S4_TABLES)
     _store(writer)
     _consumer(writer, MIDDLE_REPO, MIDDLE_SHA, "middle")
@@ -242,11 +324,20 @@ def _advanced_checks(index: int) -> dict[str, Any]:
     return {"seq": RAW - 50 + index, "now": NOW}
 
 
-def _store(writer: psycopg.Connection[Any]) -> None:
+Finds = dict[str, tuple[Any, str]]
+"""Reads, each with its parameters and the index its plan must name."""
+Reads = dict[str, tuple[Any, tuple[str, ...]]]
+"""Reads, each with its parameters and the indexes its plan must name."""
+LATER = NOW + timedelta(days=1)
+
+
+def _store_plans(
+    writer: psycopg.Connection[Any], volume: Volume
+) -> tuple[Finds, dict[str, tuple[Any, ...]], dict[str, tuple[int, str, int]]]:
     """S4's reads and writes, each by GitHub's identifier and the owner, where another owner holds the same IDs, and the
-    projector's position with the switch on."""
-    run_id, digest, later = MIDDLE * 100 + 1, b"\x01" * 32, NOW + timedelta(days=1)
-    finds: dict[str, tuple[Any, str]] = {
+    projector's position with the switch on: the reads, the writes and the cases of `projector.RECORDED`."""
+    run_id, digest, later = MIDDLE * 100 + 1, b"\x01" * 32, LATER
+    finds: Finds = {
         checkstore.FIND_RUN: ((run_id, OWNER), "gh_check_run_pkey"),
         checkstore.FIND_WORKFLOW_RUN: ((MIDDLE, 1, OWNER), "gh_workflow_run_pkey"),
         checkstore.FIND_STATUS: ((MIDDLE * 10 + 1, OWNER), "gh_status_pkey"),
@@ -278,7 +369,7 @@ def _store(writer: psycopg.Connection[Any]) -> None:
         "worst": (1, f"{WORST:040x}", 3),
         "match": (1, MATCH_SHA, 3),
         # among many records of one commit: the last delivery's, and a delivery that left none
-        "many": (1, RECORDS_SHA, RECORDS_FIRST + RECORDS),
+        "many": (1, RECORDS_SHA, RECORDS_FIRST + volume.records),
         "many_absent": (1, RECORDS_SHA, RECORDS_FIRST),
     }
     for params in recorded.values():
@@ -292,10 +383,16 @@ def _store(writer: psycopg.Connection[Any]) -> None:
     indexed = writer.execute("SELECT indexdef FROM pg_indexes WHERE indexname = 'gh_sync_reason_head'").fetchone()
     assert indexed is not None
     assert "(repository_id, head_sha, seq)" in indexed[0]
+    return finds, writes, recorded
+
+
+def _store(writer: psycopg.Connection[Any]) -> None:
+    """The plans of S4's reads and writes, and each of them timed."""
+    finds, writes, recorded = _store_plans(writer, FULL)
     changes: dict[str, Callable[[int], Any]] = {
         # a status no call before inserted, and an open reason of the owner's of another check run on each call
         checkstore.ADD_STATUS: lambda index: (HEADS * 10 + 100 + index, *writes[checkstore.ADD_STATUS][1:]),
-        store.REPLAY_CLOSE: lambda index: (later, 2, "check_run", OPEN_RUNS[index], OWNER, 2),
+        store.REPLAY_CLOSE: lambda index: (LATER, 2, "check_run", OPEN_RUNS[index], OWNER, 2),
     }
     with writer.transaction(force_rollback=True):
         for label, params in recorded.items():
@@ -308,13 +405,13 @@ def _store(writer: psycopg.Connection[Any]) -> None:
         _each_change("projector.ADVANCE_CHECKS", writer, projector.ADVANCE_CHECKS, _advanced_checks)
 
 
-def _consumer(writer: psycopg.Connection[Any], repository_id: int, sha: str, label: str) -> None:
+def _consumer_plans(writer: psycopg.Connection[Any], repository_id: int, sha: str) -> Reads:
     """The consumer's reads of one commit: the projector's state by the primary keys of `gh_position` and
     `github_delivery_raw`, the runs, statuses and workflow runs by the index of the commit, the repository's open
-    reasons of S4's kinds by the partial index of the open reasons, and `ci.head_checks` with its Python rule; each read
-    for `OWNER`, where `OTHER` holds rows of the same IDs and commit."""
+    reasons of S4's kinds by the partial index of the open reasons; each read for `OWNER`, where `OTHER` holds rows of
+    the same IDs and commit."""
     head = (repository_id, sha, OWNER, ci.MAX_ROWS + 1)
-    reads: dict[str, tuple[Any, tuple[str, ...]]] = {
+    reads: Reads = {
         ci.POSITION: ((), ("gh_position_pkey", "github_delivery_raw_pkey")),
         ci.RUNS: (head, ("gh_check_run_head", "gh_sync_reason_open", "gh_workflow_run_suite")),
         ci.STATUSES: (head, ("gh_status_sha", "gh_sync_reason_open")),
@@ -325,6 +422,13 @@ def _consumer(writer: psycopg.Connection[Any], repository_id: int, sha: str, lab
     assert set(ci.STATEMENTS) == set(reads)
     for statement, (params, indexes) in reads.items():
         _uses(writer, statement, params, *indexes)
+    return reads
+
+
+def _consumer(writer: psycopg.Connection[Any], repository_id: int, sha: str, label: str) -> None:
+    """The plans of the consumer's reads of one commit, each of them timed, and `ci.head_checks` with its Python
+    rule."""
+    for statement, (params, _indexes) in _consumer_plans(writer, repository_id, sha).items():
         _each_call(f"{_name(ci, statement)} {label}", functools.partial(_fetch, writer, statement, params))
     checks = functools.partial(ci.head_checks, writer, repository_id, OWNER, sha, NOW, enabled=True)
     _each_call(f"ci.head_checks {label}", checks)
@@ -337,10 +441,10 @@ def _unheld_of(writer: psycopg.Connection[Any], params: tuple[int, str, str]) ->
     return row[0]
 
 
-def _unheld(writer: psycopg.Connection[Any]) -> None:
+def _unheld_answers(writer: psycopg.Connection[Any]) -> dict[str, tuple[int, str, str]]:
     """`ci.UNHELD` on the worst commit, whose thousands of closed reasons of other kinds the partial index leaves out,
     on the commit its one record of kind `delivery` without an owner names, and on the commit only another owner's
-    record names; and the newest attempt of each workflow run of the owner."""
+    record names; and the newest attempt of each workflow run of the owner. The parameters of each case."""
     # labels of their own: `_consumer` measures `ci.UNHELD worst` already
     cases = {
         "closed_reasons": ((1, f"{WORST:040x}", OWNER), False),
@@ -349,42 +453,55 @@ def _unheld(writer: psycopg.Connection[Any]) -> None:
     }
     for label, (params, held) in cases.items():
         _uses(writer, ci.UNHELD, params, "gh_sync_reason_head")
-        assert _unheld_of(writer, params) is held
-        _each_call(f"ci.UNHELD {label}", functools.partial(_fetch, writer, ci.UNHELD, params))
+        assert _unheld_of(writer, params) is held, label
     assert _unheld_of(writer, (1, OTHER_SHA, OTHER)) is True
     newest = writer.execute(ci.WORKFLOW_RUNS, (1, f"{WORST:040x}", OWNER, ci.MAX_ROWS + 1)).fetchall()
     assert len(newest) == ci.MAX_ROWS + 1
     assert {row[1] for row in newest} == {WORST_ATTEMPTS}
+    return {label: params for label, (params, _held) in cases.items()}
+
+
+def _unheld(writer: psycopg.Connection[Any]) -> None:
+    """The answers of `ci.UNHELD`, and each case timed."""
+    for label, params in _unheld_answers(writer).items():
+        _each_call(f"ci.UNHELD {label}", functools.partial(_fetch, writer, ci.UNHELD, params))
+
+
+def _rollup_answers(writer: psycopg.Connection[Any]) -> None:
+    """`ci.head_checks` through the whole rollup on the commits of `ROLLUP`: the projector current and its range whole
+    (S4's events taken with the switch on since the first stored delivery), so no reason answers before the rollup. The
+    caller rolls the position back."""
+    writer.execute(
+        "UPDATE hub.gh_position SET checks_since = 0, checks_through = seq, checks_cleared = true"
+        " WHERE name = 'projector'"
+    )
+    expected = {"distinct": {"success": 2 * ci.MAX_ROWS}, "shared": {"success": 1 + ci.MAX_ROWS}}
+    for shape, sha in ROLLUP.items():
+        found = ci.head_checks(writer, 1, OWNER, sha, CURRENT, enabled=True)
+        assert (found.state, found.reasons, found.counts) == ("success", (), expected[shape]), shape
+        assert len(found.runs) == len(found.statuses) == ci.MAX_ROWS
 
 
 def _rollup(writer: psycopg.Connection[Any]) -> None:
-    """`ci.head_checks` through the whole rollup on the commits of `ROLLUP`: the projector current and its range whole
-    (S4's events taken with the switch on since the first stored delivery), so no reason answers before the rollup."""
+    """The answers of the whole rollup, and `ci.head_checks` timed on each shape."""
     with writer.transaction(force_rollback=True):
-        writer.execute(
-            "UPDATE hub.gh_position SET checks_since = 0, checks_through = seq, checks_cleared = true"
-            " WHERE name = 'projector'"
-        )
-        expected = {"distinct": {"success": 2 * ci.MAX_ROWS}, "shared": {"success": 1 + ci.MAX_ROWS}}
+        _rollup_answers(writer)
         for shape, sha in ROLLUP.items():
-            found = ci.head_checks(writer, 1, OWNER, sha, CURRENT, enabled=True)
-            assert (found.state, found.reasons, found.counts) == ("success", (), expected[shape]), shape
-            assert len(found.runs) == len(found.statuses) == ci.MAX_ROWS
             checks = functools.partial(ci.head_checks, writer, 1, OWNER, sha, CURRENT, enabled=True)
             _each_call(f"ci.head_checks rollup {shape}", checks)
 
 
-def _pull_runs(writer: psycopg.Connection[Any]) -> None:
+def _pull_runs_plans(writer: psycopg.Connection[Any]) -> tuple[Reads, tuple[str, int, str]]:
     """The reads of the hub's own writes of workflow runs (`runs.pull_runs`): the repository by its name, the pull
-    request by its number with its newest event and another pull request of its branch, and the runs of the middle and
-    of the worst commit."""
+    request by its number with its newest event and another pull request of its branch, and the runs of the worst
+    commit; and the pull request read, by its repository's name, its number and its head."""
     row = writer.execute(
         "SELECT r.full_name, p.repository_id, p.number, p.owner, p.head_sha FROM hub.gh_pull p JOIN hub.gh_repo r"
         " ON r.id = p.repository_id AND r.owner = p.owner ORDER BY p.id LIMIT 1"
     ).fetchone()
     assert row is not None
     full_name, repository_id, number, login, sha = row
-    reads: dict[str, tuple[Any, tuple[str, ...]]] = {
+    reads: Reads = {
         runs.REPOSITORY: ((full_name, login), ("gh_repo_full_name",)),
         runs.PULL: ((sha, repository_id, number, login), ("gh_pull_event_once", "gh_pull_head_sha")),
         runs.RUNS: ((1, f"{WORST:040x}", OWNER, ci.MAX_ROWS + 1), ("gh_workflow_run_head",)),
@@ -393,6 +510,14 @@ def _pull_runs(writer: psycopg.Connection[Any]) -> None:
     for statement, (params, indexes) in reads.items():
         _uses(writer, statement, params, *indexes)
         assert writer.execute(statement, params).fetchone() is not None
+    return reads, (full_name, number, sha)
+
+
+def _pull_runs(writer: psycopg.Connection[Any]) -> None:
+    """The plans of the reads of `runs.pull_runs`, each of them timed, also the runs of the middle commit, and the whole
+    call."""
+    reads, (full_name, number, sha) = _pull_runs_plans(writer)
+    for statement, (params, _indexes) in reads.items():
         _each_call(_name(runs, statement), functools.partial(_fetch, writer, statement, params))
     middle = (MIDDLE_REPO, MIDDLE_SHA, OWNER, ci.MAX_ROWS + 1)
     _each_call("runs.RUNS middle", functools.partial(_fetch, writer, runs.RUNS, middle))
@@ -418,16 +543,32 @@ def _each_batch(label: str, writer: psycopg.Connection[Any], statement: str, par
             SLOWEST[label] = max(SLOWEST.get(label, 0.0), took * 1000)
 
 
-def _clear(writer: psycopg.Connection[Any]) -> None:
-    """S4's batches of the rebuild's clearing, forward by the key from the middle of each table, each timed call a
-    whole batch (`_each_batch`)."""
+def _clear_plans(writer: psycopg.Connection[Any]) -> dict[str, tuple[str, dict[str, Any]]]:
+    """S4's batches of the rebuild's clearing, forward by the key from the middle of each table: the statement and the
+    parameters of each, whose answer is a whole batch."""
     after = {"gh_check_run": MIDDLE * 100, "gh_status": MIDDLE * 10, "gh_workflow_run": MIDDLE}
+    batches: dict[str, tuple[str, dict[str, Any]]] = {}
     for table, start in after.items():
         statement, params = rebuild.CLEAR[table], rebuild.clear_params((start, 0, ""), rebuild.BATCH)
         _uses(writer, statement, params, f"{table}_pkey")
+        with writer.transaction(force_rollback=True):
+            found = writer.execute(statement, params).fetchone()
+        assert found is not None, table
+        assert found[0] == rebuild.BATCH, (table, found)
+        batches[table] = (statement, params)
+    return batches
+
+
+def _clear(writer: psycopg.Connection[Any]) -> None:
+    """The plans of S4's batches, each timed call a whole batch (`_each_batch`), and the bounds of a batch."""
+    for table, (statement, params) in _clear_plans(writer).items():
         _each_batch(f"rebuild.CLEAR[{table}]", writer, statement, params)
-    # a batch of the workflow runs deletes at most its bound of rows by the whole key - each attempt of both owners -,
-    # also when its limit ends amid an ID's rows, and the next batch goes on behind the last key it deleted
+    _clear_bounds(writer)
+
+
+def _clear_bounds(writer: psycopg.Connection[Any]) -> None:
+    """A batch of the workflow runs deletes at most its bound of rows by the whole key - each attempt of both owners -,
+    also when its limit ends amid an ID's rows, and the next batch goes on behind the last key it deleted."""
     flows, before = rebuild.CLEAR["gh_workflow_run"], 10_000_000  # the worst commit's runs start behind it
     rows = WORST_ATTEMPTS * 2  # each run of the worst commit: two attempts of `OWNER` and of `OTHER`
     origin = (before, 0, "")

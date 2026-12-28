@@ -281,7 +281,7 @@ refuses such a write without it, so it offers a login only to a device that anno
 (`agent_hub.requests.purposes.can`)."""
 RELEASE_REVIEW = "github.release_review"
 """The runner carries out `github.release_review` (ADR-1821 section 7): it checks a release approval itself and submits
-the approving person's GitHub review of exactly the released commit through that person's own connected account, as a
+the GitHub review of exactly the released commit through the platform's GitHub App in the approving person's name, as a
 central executor only. Every runner of the release announces it; the hub offers the purpose `release_review` only to a
 central executor that announced it and stores the request only for it (`403 device_not_assigned` for any other device,
 `409 peer_outdated` for an executor without it)."""

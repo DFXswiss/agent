@@ -317,8 +317,9 @@ device_capacity_step: metrics | device_id:uuid step:number ts:time cpu_ratio:num
   mem_limit_bytes:number
 fleet_device_step: metrics | device_id:uuid step:number ts:time measurements:number figures:number
   cpu_use_sum:number memory_use_sum:number disk_use_milli_sum:number use_milli_sum:number cores:number
+  free_pct:number free_cpu_pct:number free_memory_pct:number free_disk_pct:number
 fleet_platform_step: metrics | step:number ts:time devices:number measured:number cores:number
-  use_core_milli:number core_seconds:number
+  use_core_milli:number core_seconds:number free_pct:number
 fleet_step_cursor: metrics | id:number computed_through:time backfill_before:time backfill_done:flag
   received_through:time redo_before:time
 fleet_work_mark: metrics | ts:time marks:number done:number
@@ -601,7 +602,7 @@ auto_merge_order: corepulls | id:uuid org_id:uuid wg_id:uuid person_id:uuid repo
 auto_merge_release: corepulls | wg_id:uuid org_id:uuid enabled:flag identity_id:uuid set_by:uuid set_at:time
 auto_merge_state: corepulls | wg_id:uuid epoch:number tag:code state:code reason:code head_key:code facts_key:code
   attempt:uuid refusals:number updated_at:time restarted:flag classed:flag dispatched:code method:code readied:code
-  told_key:code ordered:uuid reason_detail:clear head_sha:code class_reason:code handed:uuid
+  told_key:code ordered:uuid reason_detail:clear head_sha:code class_reason:code handed:uuid untold:clear
 automation_cursor: automations | id:number seq:number at:time paused:flag held_seq:number held_tries:number
 automation_offer: automations | id:uuid rule_id:uuid run_id:uuid org_id:uuid wg_id:uuid task_id:uuid offered_to:uuid
   created_at:time state:code answered_by:uuid answered_at:time
@@ -1070,7 +1071,7 @@ subscription_usage_hour: metrics | credential_id:uuid hour:time user_id:uuid ses
   requests:number input_tokens:number output_tokens:number cache_read_tokens:number cache_write_tokens:number
 subscription_usage_hour_fill: metrics | id:number filled_from:time filled_to:time
 task_combination: tasks | task_id:uuid agent_program:code provider_family:code access_kind:code created_at:time
-  by_hub:flag
+  by_hub:flag access_key:code model_by_default:flag
 task_count: tasks | wg_id:uuid state:code status:code urgency:code category:code reason:code tasks:number
 task_count_by: tasks | wg_id:uuid dim:code value:code state:code status:code urgency:code category:code reason:code
   tasks:number

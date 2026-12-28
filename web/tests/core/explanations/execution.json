@@ -357,6 +357,7 @@
     "merge.reason.unknown_rule": "error",
     "merge.reason.waits_for": "error",
     "merge.reason.writer_unavailable": "error",
+    "merge.reason.workflows_permission_missing": "error",
     "merge.request.read_failed": "error",
     "merge.target.failed": "error",
     "merge.target.loading": "state",
