@@ -16,10 +16,13 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.capacity import starts
 from agent_hub.scheduler import diskroom, sessionroom
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
+from tests.platform.hub.capacity.test_work_start_disk import rollout
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
+from tests.platform.hub.seeding import seeding
 from tests.platform.hub.tasks.support import Desk
 
 GIB = 1024
@@ -258,3 +261,67 @@ def test_a_placement_reads_the_reservations_again_after_the_placement_lock(scene
         after = {item.device_id: item for item in load.refreshed(connection, list(before.values()))}
     assert after[device].reserved.work_mib == START
     assert len(after[device].reserved.pending) == 1  # its own workgroup's placed session counts like every other
+
+
+HISTORY = 500
+"""The deleted VMs of the asked device and the closed tickets, each with a placed run that lives on the other device, in
+`test_the_reservations_and_the_rollout_are_read_by_their_indexes`: enough that an index of the rows a statement asks for
+is cheaper than one that holds them all."""
+_DELETED_VMS = """
+INSERT INTO hub.vm (id, device_id, state, golden_version, cpus, memory_mib, disk_gib, created_at, state_at)
+SELECT 'vm-' || lpad(to_hex(i), 8, '0'), %(asked)s, 'deleted', 'golden-1', 4, 8192, 20, %(now)s, %(now)s
+FROM generate_series(1, %(count)s) i
+"""
+_RUNS_ELSEWHERE = """
+WITH w AS (INSERT INTO hub.work_start (session_id, ticket, caller, kind, cpus, memory_mib, disk_mib, created_at,
+    expires_at, retry_at, closed_at)
+  SELECT %(session)s, lpad(to_hex(i), 15, '0') || 'f', %(other)s, 'work', 1, 2048, 15360, %(now)s, %(now)s, %(now)s,
+    %(now)s FROM generate_series(1, %(count)s) i
+  RETURNING seq, session_id, caller)
+INSERT INTO hub.run_placement (id, work_start, operation_id, session_id, task_id, source, target, cpus, memory_mib,
+  disk_mib, state, created_at, expires_at)
+SELECT gen_random_uuid(), w.seq, gen_random_uuid(), w.session_id, %(task)s, w.caller, w.caller, 1, 2048, 15360,
+  'placed', %(now)s, %(now)s FROM w
+"""
+
+
+def test_the_reservations_and_the_rollout_are_read_by_their_indexes(scene: Moves) -> None:
+    """ADR-1191: every work start reads `diskroom.RESERVED_SQL`, and a waiting one in a rollout `starts.ROLLOUT_SQL`.
+    Neither reads a whole table - the VMs by the partial indexes of the live and of the stopped ones, the sessions
+    without a VM and the live placed runs by theirs, the ticket by its primary key - and the first stays below the cost
+    at which PostgreSQL compiles a plan. The rows and the look share one transaction that is rolled back, so no
+    statistics of them exist and the planner judges the same scene in every run; `enable_seqscan` is off, as it takes
+    that scan for a test's few devices, sessions and placements."""
+    now = scene.now()
+    task, session = scene.task()
+    grant(scene, session, 1, gib=15, granted=None)
+    [(seq,)] = scene.desk.rows("SELECT seq FROM hub.work_start WHERE session_id = %s", session)
+    rollout(scene, scene.short)
+    values = {"asked": scene.short.id, "other": scene.room.id, "session": session, "task": task}
+    params = {
+        "ids": [scene.short.id],
+        "floor": now - diskroom.WINDOW,
+        "pending": now - diskroom.PENDING,
+        "skew": diskroom.SKEW.total_seconds(),
+    }
+    with seeding(scene.desk.hub.pool) as connection, connection.transaction(force_rollback=True):
+        for history in (_DELETED_VMS, _RUNS_ELSEWHERE):
+            connection.execute(history, {**values, "now": now, "count": HISTORY})
+        connection.execute("SET LOCAL enable_seqscan = off")
+
+        def plan(statement: str, sent: Any) -> str:
+            return "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + statement, sent).fetchall())
+
+        reserving = plan(diskroom.RESERVED_SQL, params)
+        ((explained,),) = connection.execute("EXPLAIN (FORMAT JSON) " + diskroom.RESERVED_SQL, params).fetchall()
+        ((jit_above,),) = connection.execute("SELECT current_setting('jit_above_cost')::float8").fetchall()
+        marking = plan(starts.ROLLOUT_SQL, (now - starts.ROLLOUT_MAX, seq))
+        assert starts._rollout(connection, seq, now, now) == ({"rollout": True}, now)
+    for table in ("vm", "work_start", "run_placement"):
+        assert f"Seq Scan on {table} " not in reserving, reserving
+    for index in ("vm_device_counted", "vm_device_stopped", "session_vm_awaited", "run_placement_target"):
+        assert index in reserving, reserving
+    assert "JIT" not in reserving, reserving
+    assert float(explained[0]["Plan"]["Total Cost"]) < jit_above, reserving
+    assert "Seq Scan on work_start " not in marking, marking
+    assert "work_start_pkey" in marking, marking
