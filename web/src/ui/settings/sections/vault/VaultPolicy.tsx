@@ -21,13 +21,7 @@ import { useI18n } from '../../../i18n';
 import { CheckPicker } from '../../../lists/CheckPicker';
 import { useOrgView } from '../../../screens/tasks/hooks';
 import { useAppEnv } from '../../../shell/context';
-import {
-  type UnknownNames,
-  useReleasable,
-  useWorkgroupNames,
-  type WorkgroupFormat,
-  WorkgroupLabel,
-} from '../../ReleaseChoice';
+import { type UnknownNames, useReleasable, useWorkgroupNames, type WorkgroupFormat } from '../../ReleaseChoice';
 import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
 import { useReason } from '../github/reason';
 

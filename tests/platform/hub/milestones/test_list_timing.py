@@ -126,7 +126,7 @@ def seed(board: Board, owner: psycopg.Connection[Any]) -> str:
 def among_unreadable(
     board: Board, owner: psycopg.Connection[Any], migrated_db: HubDatabase, call: Callable[..., dict[str, Any]]
 ) -> dict[str, Callable[[], object]]:
-    """The `HIDDEN` lists for `writer`, after a workgroup this person does not read got `UNREADABLE` ended milestones."""
+    """The `HIDDEN` lists for `writer`, after a workgroup this person does not read got `UNREADABLE` ended ones."""
     writer = board.scene.writer
     readable = {name: call(given, writer) for name, given in HIDDEN.items()}
     ended = call(QUERIES["ended"])["counts"]["ended"]
