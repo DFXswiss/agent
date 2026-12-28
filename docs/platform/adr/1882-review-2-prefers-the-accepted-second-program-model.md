@@ -757,6 +757,8 @@ Build it complete in one go: add, move, move back, list, delete for both program
    *Amended 2026-12-28: a move by domain (`transfer --domain`) compares every match for both programs, also with the other matches, leaves the ones of a known account out and moves the others; a login of the first program names no account, so its address alone decides.*
    *Amended 2026-12-28: a move of one subscription (`transfer --id`, `--program` and the web) compares it for both programs with the same refusal (`same_account`).
    A record that names no address is not compared: it is named in `not_compared` with `no_address`, is never a duplicate and never stops a move.*
+   *A move compares only records that hold a login, as the check after a login does: a logged-out record on either side has no account to compare and uses no quota, also when it keeps an address.
+   So it is no duplicate, is not named in `not_compared`, moves itself, and never keeps a login of the same address from moving.*
    *The hub refuses no transfer for a duplicate account, of neither program: it sees no address, and it knows an account only by the `account_ref` of an upload or a measurement, which a record may lack and which may still be the one of a replaced login.*
    A login learns its account only at the provider, and the device stores the record itself, so the client that started the login compares it once it is stored.
    When another record of the organization, written before this one, is a login of the same account, the client takes the new login back and says so with that record and the place to end the login at the provider (`same_account_login`): a record this login made is removed, and one that existed is logged out and keeps its name and note.

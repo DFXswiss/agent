@@ -99,8 +99,9 @@ function checkRenewal(context: RequestsContext, move: Move, login: OpenedLogin):
 }
 
 /** `same_account` when the organization already holds a login of the account (module comment); else its records of the
- *  provider that were not compared. */
+ *  provider that were not compared. A record that holds no login, on either side, has no account to compare. */
 async function checkAccount(context: RequestsContext, move: Move, login: OpenedLogin): Promise<NotCompared[]> {
+  if (login.body.token === undefined) return [];
   const { org, provider } = move;
   const ours = accountOf(login.body, provider);
   const answer = await orgList(context, org);
@@ -109,14 +110,15 @@ async function checkAccount(context: RequestsContext, move: Move, login: OpenedL
   const keys = await orgKeys(context, org);
   const notCompared: NotCompared[] = [];
   for (const row of rows) {
-    let theirs;
+    let opened;
     try {
-      const held = { owner_id: org, record: row.record };
-      theirs = accountOf((await openSubscription(context, row.id, held, keys, org)).body, provider);
+      opened = await openSubscription(context, row.id, { owner_id: org, record: row.record }, keys, org);
     } catch (error) {
       notCompared.push({ id: row.id, provider, code: requestErrorCode(error) });
       continue;
     }
+    if (opened.body.token === undefined) continue;
+    const theirs = accountOf(opened.body, provider);
     if (ours.email === null || theirs.email === null) notCompared.push({ id: row.id, provider, code: 'no_address' });
     else if (sameAccount(ours, theirs)) throw new RequestError('same_account');
   }

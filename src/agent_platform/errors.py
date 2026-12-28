@@ -316,7 +316,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("invalid_argument", "renewal_due"): (
         "The access token of this login is renewed soon, and a renewal during the move would leave the moved record "
         "with a refresh token the provider has replaced; no job was started: run `agent-platform subscriptions "
-        "transfer --org <org_id> --program` again after `retry_after` (the dry run with `--dry-run` shows when)."
+        "transfer --org <org_id>` with the same `--program` or `--id <subscription_id>` again after `retry_after` (the "
+        "dry run with `--dry-run` shows when)."
     ),
     ("invalid_argument", "renewal_due_job"): (
         "The access token of this login became due for its renewal while the move ran, so its item stays pending in "

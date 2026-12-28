@@ -2817,6 +2817,7 @@ login to another organization - then a new transfer releases it.
 `not_compared` in the answer of a `transfer` to the organization or of a `program login` of it names its subscriptions of
 the compared program that were not compared (`id`, `provider`, and why in `unverifiable`): their records do not open
 here, or for a `transfer` one of the two logins names no address (`no_address`).
+One that is logged out holds no account to compare: it is not named, and it may lie beside a login of its address.
 Whether one of them is of the same account is unknown, so tell your user; the subscription moved or stayed logged in.
 `address_fallback` (`token_unreadable`) in an answer that names, stores or compares a login of that program: its
 token could not be decoded, so the address is the one its record keeps and may be of an earlier account; tell your user.
