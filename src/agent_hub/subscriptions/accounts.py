@@ -212,8 +212,8 @@ def duplicate_owners(connection: Connection, owners: Iterable[UUID] | None = Non
 
 def own_duplicate(connection: Connection, owner: UUID, family: str | None = None, *, lent: bool = False) -> bool:
     """The owner's own subscription of the provider `family` (None: of the program a task without a pin runs) gives way
-    to an organization's of the same account (module docstring). `lent`: the session's device, or one of those asked for,
-    opens a person's released record of a further program; every device opens one of the first."""
+    to an organization's of the same account (module docstring). `lent`: the session's device, or one of those asked
+    for, opens a person's released record of a further program; every device opens one of the first."""
     kind = FIRST if family is None else BY_FAMILY[family].kind
     read = duplicates_read([owner], kind, lent=lent or kind in walk_kinds())
     return bool(kept.rows(connection, read))
