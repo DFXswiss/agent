@@ -14,7 +14,6 @@
 // - `OpenChecks`: the checks a person releases in spite of, named as a warning beside the enabled button that does it.
 // - `LockedApproval`: the locked button, beside the sentence that names its one reason; never where an exception opens it.
 import { type ComponentType, useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { type AddressChanges, addressWith } from '../../core/calm/query';
 import {
   checkUrl,
