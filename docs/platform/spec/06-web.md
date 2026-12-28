@@ -6018,6 +6018,7 @@ The long-task monitor
   Hairlines mark the top and 0; there is no gutter at the left.
   The names of the series with their newest values (with a preview their values at now and its caption) stand below the drawing, each beside its colour.
   A compact card (the platform overview, §7.6) draws its chart 64 px high and names its line with its value at the right of the value range instead.
+  Its two rows stand directly against the drawing, and below 861 px the card keeps 8 px of room above and below instead of 12 px, so the platform overview stays within the height of C2 on a phone (measured in ADR-3670).
   A screen reader hears the drawing's name once: the names with their values, the value range and the time range; the visible rows are hidden from it.
   The line chart `LineChart` spans the content width of its card at 220 px, 180 px below `md`, with its largest value and 0 at the left and the first, middle and last time below it.
   A place inside a card that is narrower than the card (a cell of a table, a column of a grid) gives the chart the width of the card below `md`: the cell of the CI checks that opens the memory and CPU timeline takes a line of its own on a phone (`line` of `ResponsiveTable`).

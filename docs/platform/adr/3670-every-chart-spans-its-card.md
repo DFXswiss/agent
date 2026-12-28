@@ -39,6 +39,7 @@ It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-settin
    A point without a neighbour is a dot, bars, the preview, its dashes, the "now" line and the colours of the theme stay as they were.
 8. The names of the series with their newest values stand below the drawing, each beside its colour.
    A compact card (the platform overview) draws its chart 64 px high and names its line with its value at the right of the value-range row.
+   Below 861 px its rows stand directly against the drawing and it keeps 8 px of room above and below, so the platform overview stays within C2 on a phone (see Measurement).
 9. A screen reader hears the chart once: the drawing's name holds the names with their values, the value range and the time range, and the visible rows are hidden from it.
    The rows carry the test IDs `monitoring.chart.scale.values` and `monitoring.chart.scale.times`.
 10. A place narrower than its card gives the chart the width of the card below `md`.
@@ -60,4 +61,16 @@ It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-settin
 
 ## Measurement
 
-The height of `/platform/fleet` at 390 × 844 px with the compact drawing is recorded here once it is measured in the browser run of this pull request.
+The document height (`scrollHeight`) of `/platform/fleet` at 390 × 844 px on the volume hub, with both charts drawn, against the limit of C2 of 2532 px (2385 px with the small drawings before this ADR):
+
+| Compact card | Drawing 64 px | 72 px | 80 px | 96 px | 128 px |
+| --- | --- | --- | --- | --- | --- |
+| Rows 4 px apart, 12 px room above and below | 2552 | 2568 | 2584 | 2616 | 2680 |
+| Rows against the drawing, 8 px room above and below (this ADR) | 2520 | 2536 | 2552 | 2584 | 2648 |
+
+- Each pixel of drawing adds 2 px to the page, one per card.
+  Even 64 px did not fit with the room of the earlier compact card, so below 861 px the compact card sets its rows directly against the drawing and keeps 8 px of room above and below instead of 12 px; from 861 px it stays as it was.
+- The compact drawing is 64 px high: 2520 px, 12 px below the limit.
+  70 px would reach the limit exactly and 72 px is over it; the 12 px are kept as a reserve for a label that wraps in another language or with other data, so 64 px is the largest height that fits with it.
+- The value page `/o/:org/costs/value` shows no chart at load (2233 px measured, no chart drawn), so it is not changed.
+  The other landing pages with a chart open at load (the Pull Requests page, the subscriptions and the organization start page) are accepted exceptions of C2.
