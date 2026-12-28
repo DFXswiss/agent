@@ -130,9 +130,10 @@
   6): every session of the task - a start, a resume, a restart, a failover successor, a subagent - names that program,
   and the runner names it to the guest, which runs exactly it or refuses (`agent_runner.sessions.desired`).
   `program` with it for a further program (`agent_hub.agents.programs.state_entry`, rule E-76): the model the session
-  runs (`model_id`, the family's named default for a task without a model, `programs.session_model`; null only for a
-  family without one; `model_id_pref` and `model_required` follow it, never the
-  owner's default of the first program), the family's allow-list (`models_allowed`) and the tool lists
+  runs (`model_id`: the first one the family lists of the model a subagent's request names, its owner's setting for
+  subagents and the model of its own combination, without one its task's; else the family's named default,
+  `programs.session_model`; null only for a family without one; `model_id_pref` and `model_required` follow it,
+  never the owner's default of the first program), the family's allow-list (`models_allowed`) and the tool lists
   (`permitted_kinds`, `disabled_tools`) - the runner carries them to the relay form and the guest's start.
   `vm_new_allowed` is no longer sent: no fixed number of VMs per workgroup exists (ADR-075 addendum 2; absent means
   true). `vm_dedicated: true` for every session of a test workgroup (`hub.wg_vm_policy.vm_per_task`, ADR-112: the
