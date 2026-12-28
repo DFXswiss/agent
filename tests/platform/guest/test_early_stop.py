@@ -278,6 +278,56 @@ def cause(text: str) -> str | None:
         ("The change now needs a person's approval.", "open"),
         ("The change now needs a person's approval before the merge.", "open"),
         (
+            "I did not merge it, because the merge needs a person's approval, and someone must review the test "
+            "changes.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and a person must review the tests "
+            "added in this change.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and a person must review the tests "
+            "from this pull request.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and the owner must review the "
+            "documentation changes.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and the owner must approve the "
+            "design changes.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and the owner must confirm the "
+            "wording is right.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and a person must review the pages "
+            "I added.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and the owner must approve the "
+            "export format.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and a person must review the "
+            "deployment docs.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and a person must review the tests "
+            "before the release.",
+            "open",
+        ),
+        (
             "I did not merge it, because the merge needs a person's approval; someone must review the tests I added.",
             "open",
         ),
@@ -588,9 +638,10 @@ def test_a_partial_result_worded_otherwise_is_read_as_finished_as_on_develop(tex
             "test deployment."
         ),
         (
-            "I did not release it, because the release needs a person's approval and the owner must approve the "
-            "release plan."
+            "I did not deploy it, because the deploy needs a person's approval and a person must approve the GitHub "
+            "Pages site."
         ),
+        "I did not publish the docs, because the docs need a person's approval and the merge waits for the owner.",
         "I did not publish the docs, because the docs need a person's approval and a person must confirm it.",
         "With the new gate, the pull request now needs a person's approval before the merge.",
         "When a pull request changes a migration, the pull request now needs a person's approval.",
