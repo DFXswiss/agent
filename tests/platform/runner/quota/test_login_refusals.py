@@ -11,8 +11,8 @@ import pytest
 
 from agent_runner.login import unattended
 from agent_runner.quota import program_renewal
-from agent_runner.quota.renewal import EARLY_RETRY_S, RENEW_BEFORE_S, RETRY_S
-from agent_runner.quota.subscription import UNAVAILABLE_S
+from agent_runner.quota.renewal import EARLY_RETRY_S, REFUSED_AGAIN_S, RENEW_BEFORE_S, RETRY_S
+from agent_runner.quota.subscription import POLL_S
 from agent_runner.sessions.records import time_text
 
 from ..credentials.identity_kit import ORG_A
@@ -127,7 +127,7 @@ def test_a_renewal_the_hub_takes_late_is_the_only_one_after_a_401(
         assert (provider.reads, provider.asked, await scene.items()) == (["access-0"], 1, [])
         if restart:
             scene.start()
-        await ticks(scene, NOW + 1, 1200)
+        await ticks(scene, NOW + 1, int(POLL_S))  # the refused login is read again only with its next round
         assert (provider.reads[-1], provider.reads.count("access-1"), provider.asked) == ("access-1", 1, 1)
         assert await scene.causes() == ["renewal_failed"]
         [(renewed, refused)] = await scene.env.rows("SELECT renewed_version, refused_version FROM runner.login_refusal")
@@ -149,7 +149,7 @@ def test_a_restart_renews_a_login_that_stays_refused_no_second_time_within_a_day
         await scene.tick(NOW + 60)
         assert (provider.reads[-1], provider.asked, await last_need(scene)) == ("access-1", 1, "renewal_failed")
         scene.start()
-        await scene.tick(NOW + 1 + UNAVAILABLE_S)
+        await scene.tick(NOW + 1 + REFUSED_AGAIN_S)
         assert provider.asked == 2
 
     run(store_dsn, kind, owner, body)
@@ -218,7 +218,7 @@ def test_a_403_keeps_the_need_of_its_own_version_and_withdraws_the_one_of_anothe
         provider.refused, provider.forbidden = set(), {"access-0", "access-new"}
         read = len(provider.reads)
         await ticks(scene, NOW + 1, 120)
-        await scene.tick(NOW + DAY + 200)  # a running device reads the refused version again after a day only
+        await scene.tick(NOW + POLL_S + 200)  # a running device reads the refused version again with its round
         assert (len(provider.reads) > read, provider.asked) == (True, 1)
         assert await last_need(scene) == ("renewal_failed" if version == "same" else None)
 

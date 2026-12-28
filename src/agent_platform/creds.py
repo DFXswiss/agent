@@ -94,6 +94,7 @@ from agent_platform.credentials import (
     PRINTABLE_RE,
     SOURCES,
     author_key,
+    is_email,
     put_record,
     revocable,
     valid_body,
@@ -619,11 +620,20 @@ def claude_login(account: Account, args: Any, context: Context) -> dict[str, Any
         return finish(prepared, wait(account, prepared, args.wait, frozenset({"done", "failed"})))
     if args.code:
         raise PlatformError("invalid_argument")
+    body = {"mode": args.mode}
+    if args.email is not None:
+        if not is_email(args.email):
+            raise PlatformError("invalid_argument", reason="email")
+        body["email"] = args.email
+    elif args.mode == "manual":
+        # nothing names the account of the token this login makes, and none is stored without its address
+        # (ADR-1892 section 6e); the automatic login signs in with an address it knows
+        raise PlatformError("invalid_argument", reason="email_required")
     # only a device whose login program is there (`subscription_login`, as the web chooses it), never any device
     # and only one that keeps the record's own fields while it holds any (`loses_unnamed`)
     feature = OWN_RECORDS if loses_unnamed(account, SUBSCRIPTION_KIND) else None
     device, keys, _can = serving_device(account, args.device, SUBSCRIPTION_LOGIN, assign=True, feature=feature)
-    prepared = submit(account, (device, keys), "claude.login", {"mode": args.mode})
+    prepared = submit(account, (device, keys), "claude.login", body)
     found = wait(account, prepared, args.wait, frozenset({"authorize", "done", "failed"}))
     if found["step"] == "authorize":
         show_in_browser(context.environ, found["url"], "authorize the Claude login at")
@@ -985,11 +995,16 @@ def register(tree: Tree) -> None:
         _claude_login,
         "log a device in to the Claude subscription (relay)",
         writes=True,
-        example="agent-platform claude login",
+        example="agent-platform claude login --email me@example.com",
         words="einloggen anmelden gerät abo device subscription sign in",
         then="agent-platform claude login --request <request_id> --code",
     )
     sub.add_argument("--mode", choices=["manual", "automatic"], default="manual")
+    sub.add_argument(
+        "--email",
+        help="the account's e-mail address; required to start a manual login, with --mode automatic the address to "
+        "sign in with (default: the mailbox's)",
+    )
     sub.add_argument("--code", action="store_true", help="send the authorization code from stdin (with --request)")
     _flow_options(sub)
     _register_program(tree)

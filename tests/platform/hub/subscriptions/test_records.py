@@ -22,6 +22,7 @@ from tests.platform.hub.conftest import SignedClient
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.seeding import storing
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.walking import refused, walk
 
 KIND, SECOND = "claude_subscription", "openai_subscription"
@@ -96,6 +97,7 @@ def test_every_record_is_an_equal_one_and_the_form_without_an_id_means_one_of_th
     legacy = desk.record(writer, kind)
     assert desk.put(writer, legacy, 0).status_code == 200
     first, second = _created(desk, writer, kind), _created(desk, writer, kind)
+    seen(desk.hub)
     # `primary` is what older clients read: the record a form without an ID means
     listed = _held(desk.client(desk.scene.device), writer, kind)
     assert [(item["id"], item["primary"]) for item in listed] == [
@@ -251,6 +253,7 @@ def test_the_number_of_subscriptions_is_bounded(desk: Desk, kind: str) -> None:
                 " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, now(), now(), false)",
                 (uuid7(), writer.id, kind, bytes(28), bytes(64)),
             )
+    seen(desk.hub)
     response = _put(writer, _record(desk, writer, kind=kind), 0)
     assert (response.status_code, response.json()) == (400, FULL[kind])
     # the limit is per program: the other one's next record is stored
@@ -286,6 +289,7 @@ def _bulk(desk: Desk, owner: Actor, count: int) -> None:
                 " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, %s, false)",
                 (uuid7(), owner.id, KIND, bytes(28), bytes(64), earlier, earlier),
             )
+    seen(desk.hub)
 
 
 def test_a_user_holds_two_hundred_subscriptions_and_the_next_one_is_refused(desk: Desk) -> None:
@@ -297,6 +301,7 @@ def test_a_user_holds_two_hundred_subscriptions_and_the_next_one_is_refused(desk
     last = _record(desk, writer)
     response = _put(writer, last, 0)
     assert response.status_code == 200, response.text
+    seen(desk.hub)
     listed = writer.browser.get("/v1/me/subscriptions").json()["subscriptions"]
     assert len(listed) == LIMIT
     assert listed[0]["id"] == last["header"]["id"]  # newest change first
@@ -534,6 +539,7 @@ def test_the_own_subscriptions_are_read_by_pages(desk: Desk) -> None:
     assert desk.put(writer, desk.record(writer, KIND), 0).status_code == 200
     for _ in range(3):
         _created(desk, writer)
+    seen(desk.hub)
     whole = writer.browser.get(path).json()
     listed = whole["subscriptions"]
     assert (len(listed), "subscriptions_total" in whole) == (4, False)
@@ -550,6 +556,7 @@ def test_the_own_subscriptions_are_chosen_and_ordered(desk: Desk) -> None:
     writer, path = desk.scene.writer, "/v1/me/subscriptions"
     for _ in range(4):
         _created(desk, writer)
+    seen(desk.hub)
     made = [str(row["id"]) for row in writer.browser.get(path).json()["subscriptions"]]  # newest change first
     newest, idle, renewing, waiting = made
     now = desk.hub.clock()

@@ -77,7 +77,8 @@ sections 4.8 and 6.1), and the subscriptions of other owners that the caller's s
   reads no count: it admits only what the hub orders, and the hub orders nothing of a withheld organization's admin
   organizations.
 
-This module imports nothing of the subscriptions area: `summary`, `usage`, `store` and `accounts` use it.
+This module imports nothing of the subscriptions area but `addresses` and `outcomes`, which import nothing of it:
+`summary`, `usage`, `store` and `accounts` use it.
 """
 
 from __future__ import annotations
@@ -98,6 +99,7 @@ from agent_hub.device import runner_version
 from agent_hub.device.features import ADMIN_PRIVATE, PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.log.platform import PlatformState
 from agent_hub.orgs.logs import member_orgs
+from agent_hub.subscriptions import addresses, outcomes
 
 LOG = logging.getLogger("agent_hub.subscriptions")
 RELAY_RUNNER = "model.relay"
@@ -349,10 +351,21 @@ def usable_by(
         for release in released_in(connection, orgs, platform, kinds=KINDS, jit_off=jit_off)
         if release.owner != user
     ]
-    found = shown(connection, releases)
+    found = listed(connection, shown(connection, releases))
     if len(found) > SHARED_ANSWER:
         LOG.warning("subscriptions_shared_over_answer user=%s count=%d bound=%d", user, len(found), SHARED_ANSWER)
     return found
+
+
+def listed(connection: Connection, found: Sequence[Shared]) -> list[Shared]:
+    """Those of `found` a list shows and a figure counts, in their order (`usable_by` and the figure of an organization,
+    `agent_hub.subscriptions.summary.org_rows`): once the measurement has an outcome (ADR-1892 section 6d), and with the
+    address stored for one of the organizations the subscription is seen through (section 6e)."""
+    waiting = outcomes.pending(connection, [item.id for item in found])
+    measured = [item for item in found if item.id not in waiting]
+    wanted = [addresses.Wanted(item.id, item.workspace()) for item in measured]
+    seen = addresses.shown(connection, wanted) if wanted else set()
+    return [item for item in measured if str(item.id) in seen]
 
 
 def shown(connection: Connection, releases: Sequence[Release]) -> list[Shared]:
@@ -395,9 +408,10 @@ STILL_USABLE = (
     + OWNER_IN_ORG.format(owner="c.owner_id", org="s.org")
     + ") OR (u.pool AND s.org = ANY(%(granted)s::text[]) AND c.owner_id = ANY(%(operators)s::uuid[]))))"
 )
-"""Of the named pairs of a subscription and an organization those `usable_by` lists for the caller: its conditions
+"""Of the named pairs of a subscription and an organization those the caller may still see: the rights `usable_by` asks
 (`RELEASED`, `_releases`), one for both programs, for given pairs, each by its record's primary key and the membership's
-index. A test holds both to the same pairs."""
+index. A test holds both to the same pairs. That a listed record has a measured outcome and a stored address (ADR-1892
+sections 6d and 6e) is no right: the pairs come from an answer that listed them, so it is not asked again."""
 
 
 def usable_names(user: UUID, pairs: Collection[tuple[UUID, str]], platform: PlatformState | None) -> dict[str, Any]:

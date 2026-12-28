@@ -655,6 +655,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("subscription_use", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("subscription_account", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),  # HOT-39, ADR-081 section 8
     TableRule("subscription_need", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),  # SUB-NEED, 05-runner.md 10.6a
+    TableRule("subscription_failure", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),  # ADR-1892 section 6d
     # the transfer jobs of subscriptions between the org's users and the org, with their items (ADR-1892); every item of
     # a job of the org moves a record between the org and one of its users, so the org is its old or its new owner,
     # read from the item itself (no subquery per row and file)

@@ -13,7 +13,8 @@
   `same_login`, which it does not know, and points at the body (`400 request_invalid`, `pointers: [""]`);
 - `GET /v1/subscriptions/{id}`: an own record of either provider, else `404`;
 - `PUT /v1/subscriptions/{id}`: an own record of either provider signed by the caller under the current `CK` epoch
-  (`409 epoch_stale`), at the stored version (`409 version_conflict`), with `use.own` (absent: as it is; `keep`); a hub
+  (`409 epoch_stale`), at the stored version (`409 version_conflict`), a new one only with its `address` (`400
+  request_invalid`, reason `address_required`; ADR-1892 section 6e), with `use.own` (absent: as it is; `keep`); a hub
   before that use refuses it (`400 request_invalid`) and the record without an ID with `403 forbidden`; an `older` hub
   takes no record of the second provider here (`400 header_invalid`);
 - `DELETE /v1/subscriptions/{id}`: an own record, with the kind it removed, else `404`;
@@ -31,9 +32,10 @@
 - `GET /v1/subscriptions/{id}/limits`: the page of `limits` for the record and cursor as it is (SUB-LIMITS), to the
   record's owner only, else `404 not_found`; the record and query of every read in `limits_queries`;
 - `GET /v1/me/devices` lists `features` once `announce` is on: `subscriptions` for every device but those in
-  `outdated` (none) and `cli_missing` (`login.cli_missing`), `subscriptions.parallel` (KOR-73) for the devices in
-  `parallel`, `vnc` for those in `screens`, `login.program` for those in `programs`, `model.own_records` for those in
-  `own_records` and `model.program_personal` for those in `program_personal`.
+  `outdated` (none) and `cli_missing` (`login.cli_missing`), both with `subscriptions.addresses` (ADR-1892 section 6e),
+  `subscriptions.parallel` (KOR-73) for the devices in `parallel`, `vnc` for those in `screens`, `login.program` for
+  those in `programs`, `model.own_records` for those in `own_records` and `model.program_personal` for those in
+  `program_personal`.
 """
 
 from __future__ import annotations
@@ -107,6 +109,10 @@ class Subscriptions:
     """Record IDs the list marks `duplicate` (HOT-39)."""
     needs: dict[str, Json] = field(default_factory=dict)
     """Record ID -> the `need` the list names (SUB-NEED)."""
+    failures: dict[str, Json] = field(default_factory=dict)
+    """Record ID -> the `failure` of a record without a reading (ADR-1892 section 6d)."""
+    own_addresses: list[Json] | None = None
+    """`own_addresses` of `GET /v1/me/subscriptions`, sent as it is; None leaves it out (an older hub)."""
     summary: Json | None = None
     """The answer of `GET /v1/me/subscriptions/summary` (SUB-SUMMARY), sent as it is; None answers no subscription.
     That default is no pair the hub sends beside a list with records: a test that lists records without setting it
@@ -219,6 +225,7 @@ def list_rows(hub: HubFake, user: str) -> list[Json]:
             "created_at": changed,
             "updated_at": changed,
             "reading": reading,
+            "failure": found.failures.get(record["header"]["id"]),
             "duplicate": record["header"]["id"] in found.duplicates,
             "need": found.needs.get(record["header"]["id"]),
             "record": record,
@@ -300,6 +307,8 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         answer: Json = {"subscriptions": [{name: row[name] for name in shape if name in row} for row in found_rows]}
         if found.shared is not None:
             answer["shared"] = found.shared
+        if found.own_addresses is not None:
+            answer["own_addresses"] = found.own_addresses
         return 200, answer
 
     def get(request: Request, body: Any, record_id: str) -> tuple[int, Any]:
@@ -336,6 +345,9 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             return 200, {"version": version}
         if body["expected_version"] != version:
             return 409, {"error": "version_conflict", "detail": {"expected": version}}
+        if version == 0 and (body.get("address") or {}).get("epoch") != checked["epoch"]:
+            detail = {"pointers": ["/address"], "reason": "address_required"}
+            return 400, {"error": "request_invalid", "detail": detail}
         keep(hub, user.id, record, serves)
         return 200, {"version": checked["version"]}
 
@@ -358,6 +370,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         found.kind_puts.append(body)
         if found.older and "same_login" in body:
             return 400, {"error": "request_invalid", "detail": {"pointers": [""]}}
+        hub.address_rule = not found.older
         return original_kind_put(request, body, kind)
 
     original_devices = hub.r_devices
@@ -371,9 +384,9 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
                     row["features"] = (
                         []
                         if device in found.outdated
-                        else ["login.cli_missing"]
+                        else ["login.cli_missing", "subscriptions.addresses"]
                         if device in found.cli_missing
-                        else ["subscriptions"]
+                        else ["subscriptions", "subscriptions.addresses"]
                     )
                     if device in found.parallel and device not in found.cli_missing:
                         row["features"].append("subscriptions.parallel")

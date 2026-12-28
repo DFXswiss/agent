@@ -24,6 +24,7 @@ from agent_hub.models.choice import shared_with
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import accounts, shared, store
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.usage.support import Meter
 from tests.platform.hub.usage.test_subscription_usage import _record, _use
 
@@ -105,6 +106,7 @@ def _other_kind(meter: Meter, owner: Actor, org: str) -> str:
         meter.hub.clock(),
         meter.hub.clock(),
     )
+    seen(meter.hub)
     _use(meter, record, owner, orgs=[org])
     return record
 

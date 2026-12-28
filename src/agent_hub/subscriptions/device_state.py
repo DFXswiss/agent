@@ -1,5 +1,5 @@
 """The section `subscriptions` of `GET /v1/device/state` (03-api.md section 6.1, ADR-090; ADR-027 section 4
-`<area>/device_state.py:SECTION`): `{api: 11, shared, duplicates, usage_unknown,
+`<area>/device_state.py:SECTION`): `{api: 12, shared, duplicates, outcomes, addresses, usage_unknown,
 primary_renewal}`. `api` tells the runner that this hub accepts `quota.subscription_id` and the subscription endpoints
 of section 6.1 (1), `usage.subscription_id` (2, ADR-103),
 `quota.account_ref` (3, HOT-39) and `quota.need` (4, 05-runner.md section 10.6a), so a runner sends them only to such a
@@ -32,6 +32,10 @@ organizations (`accounts.duplicate_owners`, ADR-081 section 8): the hub's walk s
 decides a session's access (`agent_hub.models.access.walk`, `duplicate`; ADR-818 section 2), so their sessions use the
 organization's subscription and no order names the duplicate. Only a runner from before ADR-818, which still chooses
 itself, reads the list and skips it in its own selection.
+`outcomes: true` tells the runner that this hub takes a failed measurement with its cause (`quota.failure`,
+`agent_hub.subscriptions.outcomes`) and the addresses of the records it measures (`GET
+/v1/device/subscription-addresses`); a field of its own and no level of `api`, because it holds for both programs, also
+while `multi_agent` is off.
 `usage_unknown: true` tells the runner that this hub takes `subscription_unknown` of a `usage` item (ADR-103 section 1),
 on every hub since the field, whatever the switches.
 `primary_renewal: true` tells the runner that this hub takes the renewal of a person's own first-program login without a
@@ -61,7 +65,6 @@ from agent_hub.subscriptions.accounts import duplicate_owners, duplicates_read
 from agent_hub.subscriptions.shared import FIRST_PROGRAM, KINDS, released_read
 from agent_hub.subscriptions.store import shared_for
 
-API = 11
 API = 12
 """12: the hub takes the account of a reading of the second program's quota (`quota.family` with `quota.account_ref`,
 `agent_hub.subscriptions.accounts`), so a runner names it only towards such a hub
@@ -110,6 +113,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "api": api_of(request.config.features),
         "shared": shared_for(request.connection, request.device_id, orgs, platform, kinds=kinds, jit_off=True),
         "duplicates": duplicates,
+        "outcomes": True,
+        "addresses": True,
         "usage_unknown": True,
         "primary_renewal": True,
     }

@@ -69,7 +69,7 @@ def stamp(**fields: Any) -> access.Stamp:
         (stamp(record=RECORD), RECORD),  # a login of the second program, the owner's or the organization's
         (stamp(operator=(SHARED, (0, 0, 1, 0))), RECORD),  # a shared subscription of the pool
         (stamp(operator=("sub-x", (0, 0, 1, 0))), served.UNKNOWN),
-        (stamp(operator=("team", (0, 0, 1, 0)), opened=RECORD), served.NONE),  # a token file of the operator
+        (stamp(operator=("team", (0, 0, 1, 0)), opened=RECORD), served.NONE),  # a token file of an earlier runner
         (stamp(opened="own-a"), served.UNKNOWN),
         (stamp(), served.UNKNOWN),
         (stamp(access="api_key", opened=RECORD), served.NONE),
@@ -344,7 +344,7 @@ CREATED = datetime(2025, 1, 1, tzinfo=UTC)
         (order(), OLDER, None, {"subscription_id": OLDER}),
         # the login was replaced after the start: the record the session began on is not known any more
         (order(), NEWER, None, {"subscription_id": None, "subscription_unknown": True}),
-        (on_file("a"), OLDER, None, {"subscription_id": None}),  # a token file of the operator has no record
+        (on_file("a"), OLDER, None, {"subscription_id": None}),  # a token file, ordered by an older hub
         (
             order(),
             OLDER,
@@ -373,8 +373,10 @@ def test_the_first_record_of_a_session_from_before_the_set_was_kept(
 
     async def body(found: FKit) -> None:
         env, sid = found.kit.session_env, session_id()
-        found.set_desired(state(listed(1, given), subscriptions={"api": 6, "shared": [], "usage_unknown": True}))
-        assert (await found.start(1, access=orders.parse(given))).started
+        hub = {"api": 6, "shared": [], "usage_unknown": True}
+        found.set_desired(state(listed(1, order()), subscriptions=hub))
+        assert (await found.start(1, access=orders.parse(order()))).started
+        found.set_desired(state(listed(1, given), subscriptions=hub))
         async with found.env.pool.connection() as conn:
             await conn.execute("UPDATE runner.session SET held_records = NULL, created_at = %s", (CREATED,))
             await conn.execute(

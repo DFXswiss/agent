@@ -19,12 +19,10 @@ sample stored before holds `usable` there. Its figure is 0 % free under both sta
   `agent_hub.models.quotas`, with the limit its measuring device observed last; a limit without a known end keeps it
   used up for an unknown time, so its states name no release, as the list's do once the windows' resets have passed).
   Nothing without a record or a reading; a record of another owner gets no row.
-- `record_family_reading(connection, owner, family)`: after a `quota` item with `family` the sample of the owner's
-  own subscription login of that family (the second agent program) an item without an ID means: its reading and
-  its states by the same rule, under that record's ID - never mixed into a sample of the first program's records. The
-  course shows it as the line of that program.
-- `record_program_reading(connection, owner, family, record)`: the same after a `quota` item that names its record
-  beside the `family`, for exactly that record of the owner.
+- `record_program_reading(connection, owner, family, record)`: after a `quota` item with `family` the sample of the
+  subscription login of that family (the second agent program) it measured: its reading and its states by the same rule,
+  under that record's ID - never mixed into a sample of the first program's records. The course shows it as the line of
+  that program.
 - `record_operator(connection, device, snapshot, at)`: after an `operator_quota` item whose snapshot the hub keeps
   (`agent_hub.models.outbox`; an older snapshot changes no sample) the sample of every token file of the snapshot: its
   snapshot entry with its windows, at its `fetched_at` (the snapshot's `at` for a file never read).
@@ -202,12 +200,6 @@ def record_program_reading(connection: Connection, owner: UUID, family: str, rec
     """The sample of exactly the owner's record `record` of a further program's `family`, after a `quota` item that
     names both (module docstring, `_record`)."""
     _record(connection, owner, FAMILY_KINDS[family], record)
-
-
-def record_family_reading(connection: Connection, owner: UUID, family: str) -> None:
-    """The sample of the owner's subscription login of a further program's `family` that a `quota` item with `family`
-    and no ID means (module docstring, `_record`)."""
-    _record(connection, owner, FAMILY_KINDS[family], None)
 
 
 def _unknown_release(state: dict[str, Any]) -> dict[str, Any]:

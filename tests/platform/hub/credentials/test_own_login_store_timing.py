@@ -28,7 +28,6 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.login_timing import BOUND, TRIES, placed, report, slowest, slowest_sent, status
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.credentials.test_rotate import _rotate, _wraps
-from tests.platform.hub.models.test_program_limits import FAMILY
 from tests.platform.hub.models.test_program_limits_timing import BEFORE
 from tests.platform.hub.models.test_program_limits_timing import SEEDED as VOLUME_SEEDED
 from tests.platform.hub.orgs.support import new_id
@@ -37,8 +36,8 @@ from tests.platform.hub.quiet import quiet
 SEEDED = (*VOLUME_SEEDED, "hub.device_request", "hub.credential_notice", "hub.subscription_account")
 """The tables `placed` and `_NAMINGS` fill, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 
-KINDS = {"claude_subscription": None, "openai_subscription": FAMILY}
-"""The subscription kind of each program -> the family its own key names (`limits.own_key`)."""
+KINDS = ("claude_subscription", "openai_subscription")
+"""The subscription kind of each program."""
 _NAMINGS = """
 INSERT INTO hub.subscription_account (credential_id, owner_id, account_ref, seen_at, source)
 SELECT c.id, c.owner_id, md5(c.id::text) || md5(c.owner_id::text), c.updated_at, 'measured' FROM hub.credential c
@@ -81,19 +80,18 @@ def test_the_route_that_stores_the_own_subscription_answers_within_100_ms_at_pro
     the measure), then the same login again each time, which keeps it - and the decision after the commit decides again
     for the owner's two live sessions (`placed`, the fixture `volume`)."""
     figures: dict[str, float] = {}
-    for kind, family in KINDS.items():
-        figures.update(_stores(desk, kind, limits.own_key(desk.scene.writer.id, family)))
+    for kind in KINDS:
+        figures.update(_stores(desk, kind))
     report(figures)
     assert all(seconds < BOUND for seconds in figures.values()), figures
 
 
-def _stores(desk: Desk, kind: str, key: str) -> dict[str, float]:
+def _stores(desk: Desk, kind: str) -> dict[str, float]:
     """The figures of the uploads and measurements of the writer's own subscription of `kind`."""
     writer = desk.scene.writer
-    [(record_id, version)] = desk.world.rows(
+    [(key, version)] = desk.world.rows(
         "SELECT id::text, version FROM hub.credential WHERE id = hub.subscription_unnamed(%s, %s)", writer.id, kind
     )
-    key = record_id
     stored = [int(version)]
     refs = iter(f"{index:064x}" for index in range(1, 10 * TRIES))
 
@@ -105,7 +103,7 @@ def _stores(desk: Desk, kind: str, key: str) -> dict[str, float]:
 
     def next_version(ref: str) -> tuple[Json, str]:
         mark()
-        return desk.record(writer, kind, version=stored[0] + 1, record_id=record_id), ref
+        return desk.record(writer, kind, version=stored[0] + 1, record_id=key), ref
 
     def upload(prepared: tuple[Json, str]) -> None:
         record, ref = prepared

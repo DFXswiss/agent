@@ -67,6 +67,7 @@ from tests.platform.hub.models.test_review_child_org import (
     _pinned_main,
 )
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.usage.support import window
 
 
@@ -86,6 +87,7 @@ def _further(keys: Keys, org: str | None = None) -> str:
         " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, 'org', %s, false)",
         record, org or _desk(keys).org, KIND, b"ct", bytes(64), T0, T0,
     )  # fmt: skip
+    seen(keys.hub)
     return record
 
 

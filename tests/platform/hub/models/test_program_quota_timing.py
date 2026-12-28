@@ -1,6 +1,6 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 section 6): the statements this change adds for the readings of the second
 agent program's own subscription login answer within 100 ms each at a volume like production's - the write of a
-reading (`agent_hub.subscriptions.store.UPSERT_FAMILY_READING`, through the device's outbox `POST /v1/device/outbox`
+reading (`agent_hub.subscriptions.store.UPSERT_RECORD_READING`, through the device's outbox `POST /v1/device/outbox`
 with a `quota` item that names the family), its read (`store.reading_of`) and the second
 program's own step that now reads it (`access.program_step`), a whole decision of a pinned session, and the push of a
 reading that shows the subscription used up - which ends the streak marks of the family's key (`limits.read` with

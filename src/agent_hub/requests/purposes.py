@@ -67,6 +67,7 @@ import psycopg
 
 from agent_hub.device.features import PROGRAM_LOGIN as PROGRAM_LOGIN_FEATURE
 from agent_hub.device.features import RELEASE_REVIEW as RELEASE_REVIEW_FEATURE
+from agent_hub.device.features import SUBSCRIPTION_ADDRESSES
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.sessions import rows
@@ -130,14 +131,16 @@ READS: dict[str, tuple[str, ...]] = {
 def can(features: list[str] | tuple[str, ...]) -> list[str]:
     """The purposes a device with these announced features can serve, in the order of `CAPABILITIES`."""
     announced = set(features)
-    logins = SUBSCRIPTIONS in announced and LOGIN_CLI_MISSING not in announced
+    # a login is stored only with the address of its account (ADR-1892 section 6e), which an older runner does not send
+    addressed = SUBSCRIPTION_ADDRESSES in announced
+    logins = SUBSCRIPTIONS in announced and LOGIN_CLI_MISSING not in announced and addressed
     served = {
         GITHUB_SIGN_IN: WAYS not in announced or bool(announced & SIGN_IN),
         GITHUB_OAUTH_APP: OAUTH_APP in announced,
         SUBSCRIPTION_LOGIN: logins,
         SUBSCRIPTION_PARALLEL: logins and PARALLEL in announced,
         SUBSCRIPTION_SCREEN: logins and PARALLEL in announced and SCREEN in announced,
-        PROGRAM_LOGIN: PROGRAM_LOGIN_FEATURE in announced,
+        PROGRAM_LOGIN: PROGRAM_LOGIN_FEATURE in announced and addressed,
         RELEASE_REVIEW: RELEASE_REVIEW_FEATURE in announced,
     }
     return [purpose for purpose in CAPABILITIES if served[purpose]]

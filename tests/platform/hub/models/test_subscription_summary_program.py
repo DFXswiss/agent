@@ -41,6 +41,7 @@ from tests.platform.hub.models.test_program_limits import FAMILY
 from tests.platform.hub.models.test_program_quota import announce, as_central
 from tests.platform.hub.models.test_subscription_summary import FIXTURES, PRIMARY, _epoch, _fixture, _limit, _record
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.usage.support import window
 from tests.platform.hub.usage.test_subscription_need import _needs
 
@@ -98,6 +99,7 @@ def _program_record(keys: Keys, *, forged: bool = False, record: str = PROGRAM) 
         keys.hub.clock(),
         record == PROGRAM,
     )
+    seen(keys.hub)
 
 
 def _program_reading(keys: Keys, *windows: Json, unavailable: bool = False) -> str:
@@ -313,7 +315,7 @@ def test_a_further_login_is_a_row_with_the_limit_of_its_own_record(keys: Keys) -
     rows = _rows(_answer(writer))
     assert (rows[FURTHER]["state"], rows[PROGRAM]["state"], rows[PRIMARY]["state"]) == ("exhausted", "usable", "usable")
     keys.execute("UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s", clock, FURTHER)
-    _limit(keys, limits.own_key(writer.id, FAMILY), "blocked", clock - timedelta(minutes=3))
+    _limit(keys, PROGRAM, "blocked", clock - timedelta(minutes=3))
     rows = _rows(_answer(writer))
     assert (rows[FURTHER]["state"], rows[PROGRAM]["state"]) == ("usable", "exhausted")
 
@@ -325,10 +327,16 @@ def test_what_the_measuring_device_reports_a_login_needs_asks_its_owner(
     keys: Keys, record: str, cause: str, one: bool
 ) -> None:
     """The stored need of either program's own record (`hub.subscription_need`) is the need of its row and asks its
-    owner on the page and in the tile, before what the hub concludes from a block, until a report without one."""
+    owner on the page and in the tile, before what the hub concludes from a block, until a report without one. For the
+    first program that report is a refused reading, which the hub names itself since the first refusal (ADR-1892 section
+    6f); the second program's says nothing about a reading."""
     meter = keys.bill.meter
     writer = meter.scene.writer
     _scene(keys)
+    # the reports below are newer than the scene's readings: a refusal older than a reading that worked asks nobody
+    keys.hub.clock.advance(60)
+    meter.desk.online(meter.low)
+    announce(keys, meter.low)
 
     def report(ago: int, need: Json | None) -> str:
         at = str(meter.time(-ago))
@@ -353,9 +361,12 @@ def test_what_the_measuring_device_reports_a_login_needs_asks_its_owner(
     assert shown() == {**wanted, "since": since}
     assert (_answer(writer, one)["owner_requests"], _requests(writer)) == (asked, 1)
     report(20, None)
-    assert shown() is None
-    assert (_answer(writer, one)["owner_requests"]["count"], _requests(writer)) == (0, 0)
-    since = report(10, wanted)
+    left = None if record == PROGRAM else {"cause": "unreadable", "blocker": "manual", "since": since}
+    assert shown() == left
+    asks = 0 if left is None else 1
+    assert (_answer(writer, one)["owner_requests"]["count"], _requests(writer)) == (asks, asks)
+    again = report(10, wanted)
+    since = again if left is None else since
     _limit(keys, record, "blocked", keys.hub.clock() - timedelta(minutes=3))
     assert shown() == {**wanted, "since": since}
     assert (_answer(writer, one)["owner_requests"], _requests(writer)) == (asked, 1)
@@ -363,7 +374,7 @@ def test_what_the_measuring_device_reports_a_login_needs_asks_its_owner(
 
 @ONE
 def test_the_second_programs_row_without_a_reading_and_with_an_unreadable_one(keys: Keys, one: bool) -> None:
-    """Before the first reading the row has no figure and is left out of its headline (`unmeasured`), and nothing
+    """Without a reading the row has no figure and is left out of its headline (`failed`), and nothing
     asks; an unreadable reading (`unavailable`, the usage endpoint refused the token) asks its owner for a login
     since that reading, as a record of the first program does."""
     meter = keys.bill.meter
@@ -374,7 +385,7 @@ def test_the_second_programs_row_without_a_reading_and_with_an_unreadable_one(ke
     assert _need(writer, rows[PROGRAM], one) is None
     [workspace] = _answer(writer, one)["general"]["sections"]
     assert [part for part in workspace["subscriptions"] if part["key"] == PROGRAM] == [
-        {"key": PROGRAM, "provider": FAMILY, "free_percent": None, "left": "unmeasured"}
+        {"key": PROGRAM, "provider": FAMILY, "free_percent": None, "left": "failed"}
     ]
     fetched = _program_reading(keys, unavailable=True)
     answer = _answer(writer, one)
@@ -387,8 +398,9 @@ def test_the_second_programs_row_without_a_reading_and_with_an_unreadable_one(ke
 
 def test_the_course_line_of_the_second_program_carries_its_figure_from_its_own_samples(keys: Keys) -> None:
     """A reading of the second program's login (`quota` with `family`) keeps a sample of it, as the first program's
-    reading does (`history.record_family_reading`): under its own record, with the state of the family's own key, so the
-    course of "My subscriptions" has a line of its provider with its figure - apart from the first program's line."""
+    reading does (`history.record_program_reading`): under its own record, with the state of the family's own key, so
+    the course of "My subscriptions" has a line of its provider with its figure - apart from the first program's
+    line."""
     meter = keys.bill.meter
     writer = meter.scene.writer
     _scene(keys)

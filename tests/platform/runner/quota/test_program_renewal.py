@@ -1016,7 +1016,7 @@ def test_the_need_of_each_record_is_reported_and_cleared_by_its_id(
             "cause": "renewal_failed",
             "blocker": "manual",
         }
-        assert len([need for _record_id, need in sent if need is not None]) == 1
+        assert len([wanted for _record_id, wanted in sent if wanted is not None]) == 1
         assert "refresh_token" not in hub.opened(second)
         version = int(hub.served[second].record["header"]["version"])
         again = org_login("again", later)
@@ -1474,6 +1474,107 @@ def test_nothing_is_read_regularly_from_an_older_hub_or_without_the_organization
         assert await program_records.is_org(env.context, ORG_A)
         await renewer(env, endpoint).tick(FOLLOWS, NOW)
         assert env.hub.requests[before:] == []
+
+    run_org(store_dsn, body)
+
+
+UNKNOWN = {"cause": "address_unknown", "blocker": "manual"}
+INCOMPLETE = {"cause": "login_incomplete", "blocker": "manual", "version": 1}
+DEAD = {"account_id": "acct-1", "kind": "oauth_login", "relogin": renewal.RELOGIN}
+
+
+def addressed(owner: str, api: int | None = None) -> dict[str, Any]:
+    """The state of a hub that takes the need `address_unknown` (ADR-1892 section 6e) and by default every record of
+    `owner` by its ID."""
+    level = OTHERS_API[owner] if api is None else api
+    return {"quota_poll_owners": [owner], "subscriptions": {"api": level, "addresses": True}}
+
+
+@BOTH_OWNERS
+def test_an_unknown_address_of_a_record_is_reported_by_its_id(store_dsn: str, owner: str) -> None:
+    async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
+        await personal(env)
+        first = hub.add(org_login("a", LATER), owner=owner, kind=KIND, primary=True)
+        second = hub.add(org_login("b", LATER), owner=owner, kind=KIND)
+        need.unnamed(env.context)[owner] = {second: 1}
+        found = renewer(env, endpoint)
+        await found.tick(desired(owner, api=OTHERS_API[owner]), NOW)  # a hub that does not take it
+        assert dict(await needs(env, owner)) == {first: None, second: None}
+        await found.tick(addressed(owner), NOW + 1)
+        await found.tick(addressed(owner), NOW + 2)
+        assert (await needs(env, owner))[2:] == [(second, UNKNOWN)]
+        need.unnamed(env.context)[owner] = {}
+        await found.tick(addressed(owner), NOW + 3)
+        assert (await needs(env, owner))[3:] == [(second, None)]
+        assert endpoint.seen == []
+
+    run_org(store_dsn, body)
+
+
+@pytest.mark.parametrize(("dead", "told"), [(False, [None, UNKNOWN]), (True, [RENEWAL_FAILED])])
+def test_the_missing_address_of_a_persons_login_is_reported_unless_its_token_needs_more(
+    store_dsn: str, dead: bool, told: list[dict[str, Any] | None]
+) -> None:
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        add(env, DEAD if dead else login(LATER))
+        need.unnamed(env.context)[ALICE] = {RECORD_ID: 1}
+        found = renewer(env, endpoint)
+        await found.tick(desired(ALICE, api=program_records.API), NOW)  # a hub that does not take the address
+        await found.tick(addressed(ALICE, program_records.API), NOW + 1)
+        await found.tick(addressed(ALICE, program_records.API), NOW + 2)
+        assert await needs(env, ALICE) == [(RECORD_ID, wanted) for wanted in told]
+
+    run(store_dsn, body)
+
+
+@BOTH_OWNERS
+def test_a_refused_login_nobody_names_keeps_its_need_and_its_record(store_dsn: str, owner: str) -> None:
+    async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
+        await personal(env)
+        dead = hub.add(DEAD, owner=owner, kind=KIND, primary=True)
+        need.unnamed(env.context)[owner] = {dead: 1}
+        found = renewer(env, endpoint)
+        await found.tick(desired(owner, api=OTHERS_API[owner]), NOW)
+        await found.tick(addressed(owner), NOW + 1)
+        await found._report(owner, [dead], NOW + 86_400)
+        assert await needs(env, owner) == [(dead, {"cause": "renewal_failed", "blocker": "manual"})]
+
+    run_org(store_dsn, body)
+
+
+@BOTH_OWNERS
+def test_the_version_named_is_the_judged_one(store_dsn: str, owner: str) -> None:
+    """A login stored between the judgement and the report never names its own version."""
+
+    async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
+        await personal(env)
+        record = hub.add({"kind": "oauth_login", "name": "Seat"}, owner=owner, kind=KIND)
+        found = renewer(env, endpoint)
+        await found.tick(addressed(owner), NOW)
+        assert found.facts[record][1].empty
+        hub.add(org_login("new", LATER), owner=owner, kind=KIND, version=2, record_id=record)
+        found.sent.clear()
+        await found._report(owner, [record], NOW + 1)
+        assert (await needs(env, owner))[-1] == (record, INCOMPLETE)
+
+    run_org(store_dsn, body)
+
+
+@BOTH_OWNERS
+def test_a_record_of_the_second_program_waits_for_the_address_round_and_counts_as_unfinished(
+    store_dsn: str, owner: str
+) -> None:
+    async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
+        await personal(env)
+        record = hub.add({"kind": "oauth_login", "name": "Seat"}, owner=owner, kind=KIND)
+        need.judged(env.context)[owner] = {}
+        found = renewer(env, endpoint)
+        await found.tick(addressed(owner), NOW)
+        assert await needs(env, owner) == []
+        need.judged(env.context)[owner] = {record: 1}
+        await found._report(owner, [record], NOW + 1)
+        await found._report(owner, [record], NOW + 2)
+        assert await needs(env, owner) == [(record, INCOMPLETE)]
 
     run_org(store_dsn, body)
 

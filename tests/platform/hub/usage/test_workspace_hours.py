@@ -27,6 +27,7 @@ from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.conftest import switched_off as hub_switched_off
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import usage_body
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import Meter
 
@@ -37,9 +38,9 @@ MIGRATION = Path(tokens.__file__).parent.parent / "db" / "migrations" / "2026121
 
 
 @pytest.fixture
-def hub_config(migrated_db: HubDatabase, budget_value: str, switches: Switches | None) -> HubConfig:
+def hub_config(scene_db: HubDatabase, budget_value: str, switches: Switches | None) -> HubConfig:
     """The usage suites' hub (`conftest.hub_config`) with the switches of `switches` (`switched_off`)."""
-    config = load_config(hub_environ(migrated_db, AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY=budget_value))
+    config = load_config(hub_environ(scene_db, AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY=budget_value))
     return config if switches is None else dataclasses.replace(config, features=switches)
 
 
@@ -60,6 +61,7 @@ def _record(meter: Meter, owner: Actor, *, primary: bool) -> str:
         meter.hub.clock(),
         primary,
     )
+    seen(meter.hub)
     return record
 
 

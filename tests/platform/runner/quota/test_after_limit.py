@@ -1,8 +1,8 @@
 """U-RUN-quota (KOR-50, ADR-081 section 2; KONZEPT E-73, ADR-818 sections 6 and 10): after a `429` of the provider
 on a subscription access this device reads the quota of that access at once and reports it with the items of the
 quota polls - measurement only. It marks nothing, moves no session and touches no order; the read keeps its limits
-(one per access per minute, the wait the usage endpoint demands after its own `429`, no read of a refused token) and
-an unanswered one is asked for again until the endpoint answered or 900 s passed.
+(one per access per minute, the wait the usage endpoint demands after its own `429`) and an
+unanswered one is asked for again until the endpoint answered or 900 s passed.
 """
 
 from __future__ import annotations
@@ -188,14 +188,15 @@ def test_a_429_on_the_own_subscription_is_read_by_the_device_that_polls_the_owne
         assert await found.limits() == 0
         assert await found.pause_row(sid) is None
         assert (await found.stored(sid)).model_access == "subscription"
-        # the usage endpoint refuses the token: the record is not read again, whatever the provider answers
+        # the usage endpoint refuses the token: a refusal holds no later read back (ADR-1892 section 6f), so the next
+        # `429` of a session, which shows that the token works, is followed by a read again
         found.quotas.documents.pop(TOKEN)
         found.wall.now = T0 + 300
         await limited(found, sid)
         assert reads(found, TOKEN) == 3
         found.wall.now = T0 + 400
         await limited(found, sid)
-        assert reads(found, TOKEN) == 3
+        assert reads(found, TOKEN) == 4
         assert TOKEN not in found.log()
 
     run(store_dsn, tmp_path, body)
@@ -334,8 +335,8 @@ def test_a_poller_hastens_only_what_it_measures_and_never_into_a_wait() -> None:
     state.limited_until = 400.0
     assert not state.hasten(399.0)
     assert state.hasten(400.0)
-    state.unavailable_version = 3
-    assert not state.hasten(500.0)
+    state.refused_version = 3  # a refused token holds no read back
+    assert state.hasten(500.0)
     context = bare()
     own = SubscriptionPoller(context=context, url="")
     shared = FurtherPoller(context=context, url="")

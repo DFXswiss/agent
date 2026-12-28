@@ -217,8 +217,8 @@ def test_a_new_name_keeps_the_account_the_last_upload_named(desk: Desk, calls: l
     it named is still the same login and keeps the used-up marks (`accounts.login_kept`); one of another account ends
     them."""
     kind, writer = "openai_subscription", desk.scene.writer
-    key = limits.own_key(writer.id, "openai")
     first = desk.record(writer, kind, body=PROGRAM_LOGIN)
+    key = str(first["header"]["id"])
 
     def write(version: int, **said: Any) -> bool:
         record = first

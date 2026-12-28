@@ -36,6 +36,7 @@ from tests.platform.hub.models.steps_support import filled
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_quotas import _subscription
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import Meter, window
 from tests.platform.hub.walking import refused, walk
@@ -89,6 +90,7 @@ def _record(meter: Meter, owner: Actor, record: str, *, primary: bool = False, f
         meter.hub.clock(),
         primary,
     )
+    seen(meter.hub)
 
 
 def _use(meter: Meter, owner: Actor, record: str, *, pool: bool, orgs: list[str]) -> None:
@@ -379,7 +381,8 @@ def test_a_record_the_provider_refused_asks_its_owner_for_a_login(keys: Keys) ->
     shows its current version works after the block. `GET /v1/me/subscriptions` names that need (cause
     `provider_refused`, blocker `manual`, since the first block that holds) - a further record by its ID, the primary
     record by its owner's key - unless the measuring device stored a need of its own; it is never stored and ends with
-    the block. The tile "Needs a decision" counts it, and the summary names the record behind `held`."""
+    the block. The hub's own need `unreadable` of a refused reading is stored (ADR-1892 section 6f) and gives way to it.
+    The tile "Needs a decision" counts it, and the summary names the record behind `held`."""
     meter = keys.bill.meter
     writer = meter.scene.writer
     query = _scene(keys)
@@ -411,21 +414,21 @@ def test_a_record_the_provider_refused_asks_its_owner_for_a_login(keys: Keys) ->
     body = {"owner_id": writer.id, "subscription_id": POOL, "unavailable": True, "fetched_at": reported, "need": check}
     assert meter.status("quota", body, meter.low) == ("ok", None)
     assert _needs(writer)[POOL] == {**check, "since": reported}
-    # a reading without a need clears it; an unreadable reading of an older device asks for a login since the block
-    unread = meter.time(-1)
-    unreadable = {"owner_id": writer.id, "subscription_id": POOL, "unavailable": True, "fetched_at": unread}
+    # an unreadable reading without a need replaces it by the hub's own one; the block asks for a login before that
+    unreadable = {"owner_id": writer.id, "subscription_id": POOL, "unavailable": True, "fetched_at": meter.time(-1)}
     assert meter.status("quota", unreadable, meter.low) == ("ok", None)
     assert _needs(writer)[POOL] == {**refused, "since": format_time(first)}
-    # a new login is a new version of the record: the block ends, and only the unreadable reading still asks
+    # a new login is a new version of the record: the block ends, and only the unreadable reading still asks, since the
+    # record needed something for the first time
     meter.execute("UPDATE hub.credential SET version = 2 WHERE id = %s", POOL)
-    assert _needs(writer)[POOL] == {"cause": "unreadable", "blocker": "manual", "since": unread}
+    assert _needs(writer)[POOL] == {"cause": "unreadable", "blocker": "manual", "since": reported}
     assert _held(writer, query) == [{"reason": "blocked", "count": 1, "subscriptions": [PRIMARY]}]
-    # the own record's block ends when its owner stores it again (`limits.renewed`); nothing was stored
+    # the own record's block ends when its owner stores it again (`limits.renewed`); no block was stored as a need
     with keys.hub.pool.connection() as connection, connection.transaction():
         limits.renewed(connection, PRIMARY, keys.hub.clock())
     assert _needs(writer)[PRIMARY] is None
     assert (_requests(writer), _held(writer, query)) == (1, [])
-    assert meter.rows("SELECT count(*) FROM hub.subscription_need") == [(0,)]
+    assert meter.rows("SELECT credential_id::text, cause FROM hub.subscription_need") == [(POOL, "unreadable")]
 
 
 def test_the_need_of_a_refused_record_ends_when_a_reading_ends_its_block(keys: Keys) -> None:

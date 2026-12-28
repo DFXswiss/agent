@@ -6,7 +6,7 @@ caller's own subscription login of the second agent program while `multi_agent` 
 joined read of the records, their readings and their needs, the hub's verdict of the record, `verdict.verdicts`, and
 `program_rows` with that verdict and the limits of the family's key). Also the device's push of a reading of the
 second program's login (`POST /v1/device/outbox`, `quota` with `family`, with windows and `unavailable`), which with
-this change keeps a sample of it (`history.record_family_reading`, timed on its own as well), and its push of what a
+this change keeps a sample of it (`history.record_program_reading`, timed on its own as well), and its push of what a
 login of either program needs (`quota` with `subscription_id`, with `need` and without).
 
 The volume is the one of `test_program_limits_timing.volume` (many sessions of many owners, most of them ended, a long
@@ -252,7 +252,7 @@ def _pushes(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> dict[str, list[float
     """`POST /v1/device/outbox` with a `quota` item with `family` from the device that polls the writer, `TRIES` times
     each form - windows, and `unavailable` - through the hub's application; each item a newer reading (`fetched_at`
     one millisecond later, all within the last minute). With this change each push also writes the record's sample
-    (`history.record_family_reading`); the base keeps none. The polling device is a central executor that takes the
+    (`history.record_program_reading`); the base keeps none. The polling device is a central executor that takes the
     measurement, the only device that reports that quota (decision of 2026-12-22, variant B, #2072): its runner
     announces the measurement before each push, outside the measure (`test_program_quota_timing.py` does the same)."""
     meter = keys.bill.meter
@@ -329,7 +329,7 @@ def _after_only(keys: Keys) -> dict[str, list[float]]:
         # the record is signed under the writer's `CK` epoch: the rows the routes read verify it
         [row] = rows[0]
         assert row.verdict == verdict_rule.VERIFIED
-        figures["history.record_family_reading (UPSERT_SAMPLE)"] = _slowest(
-            lambda: history.record_family_reading(connection, writer, FAMILY)
+        figures["history.record_program_reading (UPSERT_SAMPLE)"] = _slowest(
+            lambda: history.record_program_reading(connection, writer, FAMILY, UUID(PROGRAM))
         )
         return figures

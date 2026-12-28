@@ -230,8 +230,8 @@ def quota_read(item: ItemContext, body: QuotaBody) -> None:
     sessions that wait on it.
 
     Nothing follows when the owner holds no such record (`agent_hub.subscriptions.store.record_keys`)."""
-    if binding.family_ignored(body.family):
-        return
+    if binding.family_ignored(body.family) or body.failure is not None:
+        return  # a failed measurement read nothing: no limit ends and no decision follows from it
     # the list the usage area's handler of this item read already (kept on the item context, read once)
     if body.family is not None and binding.family_refused(body.family, item.device, binding.measuring(item)):
         raise HubError("forbidden")  # only a central executor reads that quota, as the usage area's handler says

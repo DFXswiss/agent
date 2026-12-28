@@ -261,6 +261,10 @@ setting), announced only together with `subscriptions` (the login takes the firs
 program's twin of `subscriptions` without `login.cli_missing`. The hub offers the purpose `program_login` only to
 such a device (`agent_hub.requests.purposes`) and stores a `program.login` only for it (`409 peer_outdated` otherwise,
 `agent_hub.requests.store`): every login on another device would end at once."""
+SUBSCRIPTION_ADDRESSES = "subscriptions.addresses"
+"""The runner stores a subscription login together with the sealed address of its account (ADR-1892 section 6e). The hub
+refuses such a write without it, so it offers a login only to a device that announced this
+(`agent_hub.requests.purposes.can`)."""
 RELEASE_REVIEW = "github.release_review"
 """The runner carries out `github.release_review` (ADR-1821 section 7): it checks a release approval itself and submits
 the approving person's GitHub review of exactly the released commit through that person's own connected account, as a
@@ -471,11 +475,12 @@ largest valid announcement is 62 tokens and 64 still leaves room for two. The to
 or 48 cuts it beside the tokens it cut before, only of a fully configured central executor: until that hub is updated it
 places no work VM from or to that device.
 
-68 since `model.own_records` and `model.program_personal` (ADR-1882 as amended on 2026-12-27):
-`agent_runner.sync.ws.FEATURES` holds 47, so the largest valid announcement is 64 tokens, the whole bound of 64 with no
-room left; 68 leaves room for four, at most 2,243 bytes of header value, and `devices[].features` of
-`GET /v1/me/devices` takes as many (`maxItems` 68). Both tokens sort early and stay; a hub of 64 still cuts none, and
-one of 60, 56, 52 or 48 cuts two more tokens each, only of a fully configured central executor
+68 since `model.own_records` and `model.program_personal` (ADR-1882 as amended on 2026-12-27) and
+`subscriptions.addresses` (ADR-1892 section 6e, contracts/changes/SUBSCRIPTION-ADDRESS-REQUIRED.md):
+`agent_runner.sync.ws.FEATURES` holds 48, so the largest valid announcement is 65 tokens, one more than the former
+bound of 64; 68 leaves room for three, at most 2,243 bytes of header value, and `devices[].features` of
+`GET /v1/me/devices` takes as many (`maxItems` 68). A hub of 64 cuts `work.placed` and one of 60, 56, 52 or 48 the last
+tokens in sorted order, only of a fully configured central executor
 (`tests/platform/hub/device/test_features.py` names them)."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 

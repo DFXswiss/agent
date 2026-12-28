@@ -31,6 +31,7 @@ of another, and a caller that names a record ID gets exactly that record:
   (`holding`) and does not renew its records (`quota.program_renewal`): it heals a change whose notice was cleared
   before the device read it. The list clears the notice, and only up to its own time.
 - `store_login(...)`: the login of one record - by its ID, without one the unnamed one.
+  Both writers behind it store no login without its account's address (`addresses`, ADR-1892 section 6e).
   An organization's and a person's record keep their owner's words alike (`kept.kept_fields`), also when the
   request names neither the record nor its words, as an older client's.
 """

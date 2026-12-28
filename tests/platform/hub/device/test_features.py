@@ -197,9 +197,9 @@ def test_a_hub_of_the_bound_of_60_cuts_five_tokens_of_the_largest_announcement(
 ) -> None:
     """Mixed versions of VM-SLOTS, of ML-18, of ADR-1882 and of ADR-1892 section 6e: a hub still on the bound of 60
     keeps every token of a fully configured central executor but the last five sorted ones, `vm.choice`, `vm.cpus`,
-    `vnc`, `wait.self_pull` and `work.placed`: until it is updated it offers no choice or size of a VM and no screen of a login
-    there, sends that device every hint and places no work VM from or to it. `log.capacity` and the tokens of the
-    subscriptions stay."""
+    `vnc`, `wait.self_pull` and `work.placed`: until it is updated it offers no choice or size of a VM and no screen of
+    a login there, sends that device every hint and places no work VM from or to it. `log.capacity` and the tokens of
+    the subscriptions stay."""
     assert len(FULL) == BEFORE_LOG_CAPACITY_MAX + 5
     monkeypatch.setattr(features, "MAX_FEATURES", BEFORE_LOG_CAPACITY_MAX)
     kept = features.parse_features(",".join(FULL))

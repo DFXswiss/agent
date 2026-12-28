@@ -18,6 +18,7 @@ import psycopg
 import pytest
 
 from agent_hub.credentials import jobs, notices, records
+from agent_hub.credentials.given import Given
 from agent_hub.crypto.credential import ORCHESTRATOR_KINDS
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.central.test_renewals import WINDOW, online, polls
@@ -25,6 +26,7 @@ from tests.platform.hub.conftest import SignedClient, switched_off
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.subscription_addresses import SEALED
 
 NO_CONTRACT = {"contract": False}
 
@@ -144,7 +146,9 @@ LOGIN_BODY = {"kind": "openai_subscription"}
 
 
 def program_device(desk: Desk, device: Actor) -> None:
-    """The device's runner announced `login.program`: it runs the second program's login."""
+    """The device's runner announced `login.program`: it runs the second program's login and stores the address of its
+    account with it."""
+    desk.addressing(device)
     desk.world.rows(
         "UPDATE hub.device SET features = array_append(features, 'login.program') WHERE id = %s RETURNING id", device.id
     )
@@ -241,6 +245,7 @@ def test_with_multi_agent_off_a_rotated_record_of_the_second_program_leaves_the_
             author=author,
             now=desk.hub.clock(),
             root_key=root,
+            given=Given(address=(1, SEALED)),
         )
         connection.execute("DELETE FROM hub.credential_notice")
     rotated = desk.record(

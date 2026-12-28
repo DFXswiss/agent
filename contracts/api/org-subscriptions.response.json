@@ -82,6 +82,17 @@
               }
             ]
           },
+          "failure": {
+            "anyOf": [
+              {
+                "$ref": "objects.json#/$defs/subscription_failure"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ADR-1892 section 6d: why the newest measurement of the subscription gave no reading: always set without a reading, beside a reading when a measurement after it failed, else null; absent from an older hub"
+          },
           "state": {
             "anyOf": [
               {
@@ -163,7 +174,7 @@
       "maxItems": 401
     },
     "addresses": {
-      "description": "only with the query records=sealed (ADR-1892 section 6c as amended on 2026-12-23): every subscription record of the organization, at most 200 of the first program and 201 of the second (ADR-1882, amendment of 2026-12-24), with its address sealed for the members and whether one is due (missing, cleared by a login with a new account, or under an older epoch), which an admin's client writes with PUT /v1/subscriptions/{id}/addresses",
+      "description": "only with the query records=sealed (ADR-1892 section 6c as amended on 2026-12-23): every subscription record of the organization, at most 200 of the first program and 201 of the second (ADR-1882, amendment of 2026-12-24), with its address sealed for the members and whether one is due (under an older epoch, or none stored for a record from before ADR-1892 section 6e), which an admin's client writes with PUT /v1/subscriptions/{id}/addresses",
       "type": "array",
       "items": {
         "$ref": "objects.json#/$defs/own_subscription_address"

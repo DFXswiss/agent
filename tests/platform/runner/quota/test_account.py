@@ -86,6 +86,33 @@ def test_a_transport_error_reads_no_reference() -> None:
         raise httpx.ConnectError("down")
 
     assert asyncio.run(account.read_ref(_client(broken), "http://x.test/api/oauth/usage", TOKEN)) is None
+    assert asyncio.run(account.read_address(_client(broken), "http://x.test/api/oauth/usage", TOKEN)) == (False, None)
+
+
+@pytest.mark.parametrize(
+    ("answer", "found"),
+    [
+        (httpx.Response(200, json={"account": {"email": "holder@example.com"}}), (True, "holder@example.com")),
+        (httpx.Response(200, json={"account": {"email": "nobody"}}), (True, None)),
+        (httpx.Response(200, json={"account": None}), (True, None)),
+        (httpx.Response(200, json=[]), (True, None)),
+        (httpx.Response(401), (True, None)),
+        (httpx.Response(403), (True, None)),
+        (httpx.Response(429), (False, None)),
+        (httpx.Response(200, content=b"not json"), (False, None)),
+    ],
+)
+def test_reading_the_address(answer: httpx.Response, found: tuple[bool, str | None]) -> None:
+    """An answer without an address is final for the token; no answer is asked again."""
+    seen: list[str] = []
+
+    def recorded(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return answer
+
+    usage = "https://api.example.test/api/oauth/usage"
+    assert asyncio.run(account.read_address(_client(recorded), usage, TOKEN)) == found
+    assert seen == ["https://api.example.test/api/oauth/profile"]
 
 
 # --- the poller of the form without an ID (a hub below `subscriptions.BY_ID_API`) ---

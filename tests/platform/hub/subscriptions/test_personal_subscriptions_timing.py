@@ -98,7 +98,7 @@ def _volume(studio: Studio, owner: Any, migrated_db: Any, primary: str) -> None:
     window = {"window": "five_hour", "used_percent": 20, "resets_at": resets_at, "severity": None}
     values = {
         "now": now, "org": admin.id, "kinds": [FIRST, SECOND], "device": studio.scene.device.id, "record": primary,
-        "own": limits.own_key(admin.id, "openai"), "windows": Jsonb([window]), "orgs": Jsonb([studio.org]),
+        "own": limits.former_own_key(admin.id, "openai"), "windows": Jsonb([window]), "orgs": Jsonb([studio.org]),
     }  # fmt: skip
     with owner.transaction():
         for statement in (_READINGS, _NEEDS, _USES):

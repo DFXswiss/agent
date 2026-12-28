@@ -235,8 +235,10 @@ _RECORD = {
     "owner_id": "gen_random_uuid()",
     "kind": "(ARRAY['claude_subscription', 'openai_subscription', 'anthropic_api_key', 'openai_api_key'])[1 + i %% 4]",
     "updated_at": "t.updated_at - i * interval '1 second'",
+    "address": "CASE WHEN i %% 4 < 2 THEN t.address END",
+    "address_epoch": "CASE WHEN i %% 4 < 2 THEN t.address_epoch END",
 }
-"""A record of another owner."""
+"""A record of another owner; only a subscription, the first two kinds, has an address (`credential_address`)."""
 _WITHOUT = """
 UPDATE hub.session_access a SET kind = NULL, source = NULL, key = NULL
 FROM hub.session s WHERE s.id = a.session_id AND s.state NOT IN ('stopped', 'failed') AND s.id <> %s

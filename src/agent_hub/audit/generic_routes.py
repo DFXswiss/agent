@@ -12,10 +12,11 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   `PUT /v1/device/contexts/{object}/chunks/{index}` (sealed chunks of a context checkpoint, 128 for one of 32 MiB; the
   commit writes `session.context_saved`, a quota refusal `session.context_refused`, ADR-072; the accepted
   chunks of a window are one generic row that names them all, `agent_hub.audit.pieces`),
-  `PUT /v1/subscriptions/{id}/addresses` (the sealed address of a subscription for the members of its organizations,
-  ADR-1892 section 6c: each write appends its rows to `hub.subscription_address` - its own record, append-only for the
-  writer, with the record, the organization, the epoch, the author and the time -, and every client that opens the
-  record writes it again where it is due),
+  `PUT /v1/subscriptions/{id}/addresses` and `PUT /v1/device/subscriptions/{id}/addresses` (the sealed address of
+  a subscription for the members of its organizations, ADR-1892 section 6c: each write
+  appends its rows to `hub.subscription_address` - its own record, append-only for the writer, with the record, the
+  organization, the epoch, the author and the time -, and the measuring device or a client that opens the record writes
+  it again where it is due),
   `POST /v1/orgs/{org}/credentials/rotations/{id}/records` (one part of the records of a rotation of an organization's
   key, sealed again and kept beside the stored ones; the end of the rotation writes `credential.rotate`, ADR-1882),
   `PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` (sealed chunks of a file attached to a prompt, up to
@@ -124,6 +125,7 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("PUT", "/v1/device/contexts/{object}/chunks/{index}"),
         ("PUT", "/v1/workgroups/{wg}/attachments/{object}/chunks/{index}"),
         ("PUT", "/v1/subscriptions/{id}/addresses"),
+        ("PUT", "/v1/device/subscriptions/{id}/addresses"),
         ("POST", "/v1/orgs/{org}/credentials/rotations/{id}/records"),
         ("POST", "/v1/device/sessions/{session}/browser/live"),
         ("POST", "/v1/device/requests/{id}/picture"),

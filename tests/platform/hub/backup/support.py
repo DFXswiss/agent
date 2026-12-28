@@ -1959,6 +1959,12 @@ class Estate:
                 " updated_at) VALUES (%s, %s, %s, %s, 'done', %s)",
                 (self.transfer, self.org_subscription, writer.id, org, now),
             ),
+            # its measurement without a reading, with the cause (migration 20261227143500_subscription_failure)
+            (
+                "INSERT INTO hub.subscription_failure (credential_id, owner_id, cause, failed_at)"
+                " VALUES (%s, %s, 'no_device', %s)",
+                (self.org_subscription, org, now),
+            ),
             # its address sealed for the org's members (ADR-1892 section 6c)
             (
                 "INSERT INTO hub.subscription_address (record_id, org_id, epoch, sealed, reason, author_id, written_at)"

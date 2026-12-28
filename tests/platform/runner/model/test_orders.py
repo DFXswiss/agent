@@ -905,8 +905,8 @@ def test_an_own_order_of_a_record_its_owner_only_measures_is_refused(store_dsn: 
 def test_a_named_record_of_the_second_program_serves_the_own_sessions_by_the_same_consent(
     store_dsn: str, tmp_path: Path
 ) -> None:
-    """A person holds several subscriptions of the second program as well (ADR-1882, amendment of 2026-12-27): the one an
-    order names opens by its ID, and only while its sealed body serves the owner's own sessions."""
+    """A person holds several subscriptions of the second program as well (ADR-1882, amendment of 2026-12-27): the one
+    an order names opens by its ID, and only while its sealed body serves the owner's own sessions."""
     kind = "openai_subscription"
     cases: list[tuple[dict[str, Any], bool]] = [
         ({"name": "spare", "own_sessions": True}, True),

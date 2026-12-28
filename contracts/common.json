@@ -1929,6 +1929,7 @@
                 "transfer_item_moved",
                 "bot_in_use",
                 "record_outdated",
+                "address_required",
                 "revoked",
                 "expired",
                 "workgroup",

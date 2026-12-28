@@ -138,7 +138,7 @@ _OWN_TEXT_KINDS = (
 )
 """The credential kinds that are the user's own text, no secret: their history keeps the sealed text
 (`credential`)."""
-CREDENTIAL_UPDATES = ("ct,record_digest", _OWN_TEXT_KINDS.replace("'", "").replace(" ", ""))
+CREDENTIAL_UPDATES = ("address,ct,record_digest", _OWN_TEXT_KINDS.replace("'", "").replace(" ", ""))
 """The arguments of `hub.keep_credential_updates()`, the history of every updated credential record of another kind: the
 excluded columns, and the kinds it leaves to `credential_history_rules`. It runs once per statement, since the end of a
 rotation updates up to 422 records in one (ADR-1191, migration `20261227125214_credential_update_history`)."""
@@ -253,6 +253,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "subscription_use": (Kept(OWNER, ("credential_id",)),),
         "subscription_account": (Kept(OWNER, ("credential_id",), watched=("account_ref", "source")),),
         "subscription_need": (Kept(OWNER, ("credential_id",), watched=("cause", "blocker", "device_id")),),
+        "subscription_failure": (Kept(OWNER, ("credential_id",), watched=("cause", "device_id")),),
         # tokens per person and slot: an update only adds to the counters, so it keeps only a changed attribution
         "subscription_usage": (
             Kept(OWNER, ("credential_id", "slot", "user_id", "session_id"), watched=("owner_id", "org_id")),
@@ -354,7 +355,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             Kept(
                 (("owner", "owner_id"),),
                 ("id",),
-                excluded=("ct", "record_digest"),
+                excluded=("address", "ct", "record_digest"),
                 events="DELETE",
                 when=f"OLD.kind NOT IN ({_OWN_TEXT_KINDS})",
                 timing="BEFORE",

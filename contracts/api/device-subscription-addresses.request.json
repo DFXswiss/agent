@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-subscription-addresses.request.json",
+  "title": "PUT /v1/device/subscriptions/{id}/addresses request",
+  "description": "The addresses of a subscription record sealed by the device that measures its owner (ADR-1892 section 6c), in the form of PUT /v1/subscriptions/{id}/addresses: version and sig of the record the device opened (another stored record: 409 version_conflict), each target organization at most once under the current epoch of its scope key. Any other device: 403 forbidden. With address the owner's own one is stored as well (ADR-1892 section 6e); at least one of the two.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "sig": {
+      "$ref": "../common.json#/$defs/b64u_64"
+    },
+    "addresses": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 50,
+      "items": {
+        "$ref": "objects.json#/$defs/written_subscription_address"
+      }
+    },
+    "address": {
+      "$ref": "objects.json#/$defs/owner_subscription_address",
+      "description": "ADR-1892 section 6e: the owner's own address under the current epoch of the owner's credential key, for a record whose owner_due is true"
+    }
+  },
+  "required": [
+    "version",
+    "sig",
+    "addresses"
+  ],
+  "additionalProperties": false
+}

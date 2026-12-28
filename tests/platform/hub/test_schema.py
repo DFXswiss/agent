@@ -278,6 +278,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # migration 20261226203500_subscription_course)
             ("course_changes",),
             ("course_merge",),
+            # a subscription record holds its sealed address (ADR-1892 section 6e, migration
+            # 20261227164000_subscription_owner_address)
+            ("credential_address",),
             # the digest of a record's stored bytes (ADR-1963, migration 20261222135549_credential_digest)
             ("credential_digest",),
             # a deleted record ends its pending transfer items (ADR-1882 amendment, migration

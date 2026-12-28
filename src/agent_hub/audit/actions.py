@@ -122,6 +122,7 @@ AUDIT_ACTIONS = frozenset(
         "read.subscription.limits",
         "read.device.subscription",
         "read.device.subscriptions",
+        "read.device.subscription_addresses",
         "read.me.mailboxes",
         "read.push.key",
         "read.me.push_subscriptions",

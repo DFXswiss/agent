@@ -14,7 +14,10 @@ values in memory only:
   subscriptions of the operator with `use: pool`: the central executor writes each into such a record of the
   operator's account (`credentials.subscriptions.store_login`, the platform's own login of the measuring device), named
   by the secret's ID, with the label as its name (`import_pool`). From then on the hub orders it as a subscription of
-  the organization (`source: shared`, ADR-788) and the relay serves it from that record; no token file is read.
+  the organization (`source: shared`, ADR-788) and the relay serves it from that record; no token file is read. The
+  operator seals the account's address with the token (`email`): a pool token names none itself, and no subscription is
+  stored without it (ADR-1892 section 6e). A secret without it is not written and logged once
+  (`pool_import_refused reason=no_address`); the record it had before stays as it is.
 
 The image builds of the CI controller's loop (ADR-538 section 4c point 1, step P4, question Q3) add two kinds, held
 here for the credential steps of the builds the hub orders:
@@ -50,6 +53,7 @@ from agent_runner.crypto.encoding import P, b64u_decode, canonical
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7
 from agent_runner.crypto.keys import ed25519_verify_b64u
+from agent_runner.crypto.subaddress import is_address
 
 TARGET = "/v1/device/central-secrets"
 LABEL = b"central-secret\x00"
@@ -92,6 +96,8 @@ class Opened:
     """`registry_token`: the host of the registry's token service."""
     app_id: int | None = None
     """`github_app`: the App's numeric ID."""
+    email: str | None = None
+    """`operator_subscription`: the address of the token's account."""
 
     def __repr__(self) -> str:
         return f"Opened(kind={self.kind!r}, name={self.name!r}, version={self.version}, value=<redacted>)"
@@ -143,8 +149,9 @@ def _json(plaintext: bytes) -> object:
         raise Refused(INVALID) from None
 
 
-def _body(kind: str, body: object) -> tuple[str | None, str | None, str | None]:
-    allowed = {"secret", "owner", "expires_at"} if kind == SUBSCRIPTION else {"secret"}
+def _body(kind: str, body: object) -> dict[str, Any]:
+    """The checked `value`, `owner`, `expires_at` and `email` of a body (`Refused("invalid")` out of form)."""
+    allowed = {"secret", "owner", "expires_at", "email"} if kind == SUBSCRIPTION else {"secret"}
     if not isinstance(body, dict) or "secret" not in body or not set(body) <= allowed:
         raise Refused(INVALID)
     secret, owner, expires = body["secret"], body.get("owner"), body.get("expires_at")
@@ -154,7 +161,10 @@ def _body(kind: str, body: object) -> tuple[str | None, str | None, str | None]:
         raise Refused(INVALID)
     if expires is not None and (not isinstance(expires, str) or not TIME_RE.fullmatch(expires)):
         raise Refused(INVALID)
-    return secret, owner, expires
+    email = body.get("email")
+    if email is not None and not is_address(email):
+        raise Refused(INVALID)
+    return {"value": secret, "owner": owner, "expires_at": expires, "email": email}
 
 
 def verify_open(root_public: bytes, device: str, kem: X25519PrivateKey, item: object) -> Opened:
@@ -178,8 +188,8 @@ def verify_open(root_public: bytes, device: str, kem: X25519PrivateKey, item: ob
     body = _json(plaintext)
     if fields["kind"] in BUILD_KINDS:
         return _build_body(fields, body)
-    secret, owner, expires = _body(fields["kind"], body)
-    return Opened(fields["id"], fields["kind"], fields["name"], fields["version"], secret, owner, expires)
+    opened = Opened(fields["id"], fields["kind"], fields["name"], fields["version"], None)
+    return replace(opened, **_body(fields["kind"], body))
 
 
 Store = Callable[[str, str, Mapping[str, object]], Awaitable[int]]
@@ -278,9 +288,14 @@ class CentralSecrets:
         for item in self.pool_tokens():
             if self.imported.get(item.id) == item.version or item.owner is None:
                 continue
+            if item.value is not None and item.email is None:  # never stored without its address (module docstring)
+                if (item.id, item.version) not in self.refused:
+                    self.refused.add((item.id, item.version))
+                    self.log(f"pool_import_refused id={item.id} reason=no_address")
+                continue
             fields: dict[str, object] = {"name": item.name, "use": {"pool": item.value is not None, "orgs": []}}
             if item.value is not None:
-                fields.update({"token": item.value, "kind": "setup_token", "email": None})
+                fields.update({"token": item.value, "kind": "setup_token", "email": item.email})
                 if item.expires_at is not None:
                     fields["expires_at"] = item.expires_at
             try:

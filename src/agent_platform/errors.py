@@ -46,9 +46,12 @@ NEXT: dict[str, str] = {
         "for a new connection; on an account of an agent alone its agent confirms again with "
         "`agent-platform agents confirm`."
     ),
-    "claude_login_missing": "Claude Code is not logged in on this computer; run `agent-platform claude setup-token`.",
+    "claude_login_missing": (
+        "Claude Code is not logged in on this computer; run `agent-platform claude setup-token --email <address>`."
+    ),
     "claude_login_expired": (
-        "Use Claude Code once, then run `agent-platform claude sync`, or run `agent-platform claude setup-token`."
+        "Use Claude Code once, then run `agent-platform claude sync`, or run "
+        "`agent-platform claude setup-token --email <address>`."
     ),
     "claude_cli_missing": "Install Claude Code (the `claude` program) or set AGENT_PLATFORM_CLAUDE.",
     "claude_account_unreadable": (
@@ -68,9 +71,9 @@ NEXT: dict[str, str] = {
         "`printf '%s' \"$TOKEN\" | agent-platform github connect --token -`."
     ),
     "setup_token_failed": (
-        "Run `agent-platform claude setup-token` again and ask the user to authorize in the browser. Without a person: "
-        "`agent-platform claude connect` takes this computer's Claude Code login, or store an API key "
-        "(`agent-platform credentials set-api-key`)."
+        "Run `agent-platform claude setup-token --email <address>` again and ask the user to authorize in the browser. "
+        "Without a person: `agent-platform claude connect` takes this computer's Claude Code login, or store an API "
+        "key (`agent-platform credentials set-api-key`)."
     ),
     "no_org": "Create an organization (`agent-platform org create`) or name an existing one.",
     "no_device": (
@@ -374,6 +377,32 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("invalid_argument", "first_program_only"): (
         "Only a subscription of the first agent program has an own mailbox; this one is of the second program. "
         "`rename`, `note`, `use`, `login`, `logout` and `remove` take it by its ID."
+    ),
+    ("invalid_argument", "email_required"): (
+        "No subscription is stored without its account's e-mail address, and nothing names it here: run the command "
+        "again with `--email <address>`, the address the account signs in with. Nothing was sent."
+    ),
+    ("invalid_argument", "login_unnamed"): (
+        "Neither the provider nor this computer's Claude Code names the e-mail address of its login, and no "
+        "subscription is stored without it: sign Claude Code in again (`claude`, then `/login`), then run the command "
+        "again. Nothing was stored."
+    ),
+    ("invalid_argument", "address_unknown"): (
+        "Nobody names the account of this subscription from before, and the members it is released to see it by its "
+        "e-mail address: log it in once, which stores the address (`agent-platform subscriptions login --id "
+        "<subscription_id>`), then run the command again. Nothing was changed."
+    ),
+    ("hub_refused", "address_required"): (
+        "The hub stores no subscription without its account's e-mail address, and this request brought none for its "
+        "owner or an organization whose members see it. Run the command again with `--email "
+        "<address>` where it has the option, or log the subscription in again; if it stays, update this tool. Nothing "
+        "was stored."
+    ),
+    ("hub_refused", "address_key_missing"): (
+        "The current member key of the organization `org_id` is not here, or its log does not verify, so the "
+        "subscription's e-mail address cannot be sealed for its members, and no subscription is stored without it. "
+        "Another member's client hands the key on: run the command again later. If it stays, an admin rotates the key. "
+        "Nothing was stored."
     ),
     ("hub_refused", "claim_held"): (
         "Another orchestrator of your user (`holder`) runs the passes until `until`: run none now. Take them once the "

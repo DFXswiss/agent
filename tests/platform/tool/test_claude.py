@@ -26,14 +26,23 @@ from agent_platform.state import Home
 from agent_runner.crypto.credential import open_credential
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.log.wraps import CRED, WrapSlot
+from agent_runner.crypto.subaddress import open_owner_address
 from agent_runner.quota import account as accounts
 from agent_runner.quota import reader
 
 from .conftest import Profile, Tool, pair_user
 from .hubfake import HubFake, User
+from .test_credkey import seal
 
 CANARY = "canary-refresh-" + "q" * 40
 TOKEN = "claude-access-" + "a" * 40
+
+
+@pytest.fixture(autouse=True)
+def local_login(tool: Tool) -> Path:
+    """The computer's Claude Code names the account it is signed in with (`LOCAL_ADDRESS`), as every login does; a
+    test of one that names none removes the file."""
+    return _local(tool, _oauth_account())
 
 
 def login(token: str = TOKEN, expires_ms: int | None = None, **extra: object) -> dict[str, Any]:
@@ -48,6 +57,14 @@ def stored_body(hub: HubFake, user: User, kind: str = claude.KIND) -> dict[str, 
     body = parse_json(open_credential(user.cred_keys[epoch], record, user.identity.sig_public()))
     assert isinstance(body, dict)
     return body
+
+
+def _sent_address(hub: HubFake, user: User) -> str:
+    """The address the last write brought for its owner beside the record (ADR-1892 section 6e)."""
+    sent = hub.addresses[(user.id, claude.KIND)]["address"]
+    record_id = hub.credentials[(user.id, claude.KIND)]["record"]["header"]["id"]
+    key = user.cred_keys[sent["epoch"]]
+    return open_owner_address(key, owner_id=user.id, epoch=sent["epoch"], record_id=record_id, sealed=sent["sealed"])
 
 
 def no_canary_anywhere(tool: Tool, hub: HubFake, *outputs: object) -> None:
@@ -65,7 +82,8 @@ def test_connect_from_the_keychain(tool: Tool, hub: HubFake, account: User) -> N
     body = stored_body(hub, account)
     assert body["token"] == TOKEN
     assert body["kind"] == "login_token"
-    assert body["email"] is None
+    assert body["email"] == LOCAL_ADDRESS
+    assert _sent_address(hub, account) == LOCAL_ADDRESS
     assert set(body) == {"token", "email", "kind", "expires_at"}
     assert TOKEN not in json.dumps(document)
     no_canary_anywhere(tool, hub, document)
@@ -144,7 +162,7 @@ def test_sync_stores_only_changes(tool: Tool, hub: HubFake, account: User) -> No
         "reason": "unchanged",
         "kind": "login_token",
         "expires_at": stored_body(hub, account)["expires_at"],
-        "email": None,
+        "email": LOCAL_ADDRESS,
     }
     tool.claude_keychain(login(token=TOKEN + "b"))
     document = tool.run("claude", "sync")[1]
@@ -157,8 +175,8 @@ def test_sync_stores_only_changes(tool: Tool, hub: HubFake, account: User) -> No
 def _setup_record(tool: Tool, hub: HubFake, account: User) -> None:
     opened = Account.open(Home.from_env(tool.env))
     try:
-        body = {"token": "setup-" + "s" * 30, "email": None, "kind": "setup_token"}
-        claude.store(opened, body, tool.env, replace=True)
+        body = {"token": "setup-" + "s" * 30, "email": ADDRESS, "kind": "setup_token"}
+        claude.store(opened, body, tool.env, replace=True, given=ADDRESS)
     finally:
         opened.close()
 
@@ -477,8 +495,8 @@ def test_a_setup_token_copy_of_an_organization_account_is_not_refused(
     profile.answer = lambda request: httpx.Response(403, json={"error": {"type": "permission_error"}})
     opened = Account.open(Home.from_env(tool.env))
     try:
-        body = {"token": "setup-" + "s" * 30, "email": None, "kind": "setup_token"}
-        result = claude.store(opened, body, tool.env, replace=True)
+        body = {"token": "setup-" + "s" * 30, "email": ADDRESS, "kind": "setup_token"}
+        result = claude.store(opened, body, tool.env, replace=True, given=ADDRESS)
     finally:
         opened.close()
     assert result["stored"] is True
@@ -625,31 +643,44 @@ def test_the_local_address_only_for_the_account_the_profile_names(
     profile.answer = _profile_of(ACCOUNT, email=None)
     _local(tool, _oauth_account(uuid=ACCOUNT.upper()))  # the same account, in upper case
     assert tool.run("claude", "connect")[1]["email"] == LOCAL_ADDRESS
-    # a local login of another account names no address for this token
+    # a local login of another account names no address for this token: nothing is stored (ADR-1892 section 6e)
     _local(tool, _oauth_account(uuid=OTHER_ACCOUNT))
     tool.claude_file(login(token=TOKEN + "b"))
-    assert tool.run("claude", "sync")[1]["email"] is None
-    assert stored_body(hub, account)["email"] is None
+    code, refused = tool.run("claude", "sync")
+    assert (code, refused["error"], refused["reason"]) == (1, "invalid_argument", "login_unnamed")
     # a malformed address of the profile is no address
     profile.answer = _profile_of(ACCOUNT, email="not an address")
     _local(tool, {"other": 1})
     tool.claude_file(login(token=TOKEN + "c"))
-    assert tool.run("claude", "sync")[1]["email"] is None
+    assert tool.run("claude", "sync")[1]["reason"] == "login_unnamed"
+    assert (stored_body(hub, account)["token"], stored_body(hub, account)["email"]) == (TOKEN, LOCAL_ADDRESS)
+
+
+def test_a_login_nobody_names_is_never_stored(tool: Tool, hub: HubFake, account: User, local_login: Path) -> None:
+    """ADR-1892 section 6e: neither the provider nor the local login names the address, so nothing is sent."""
+    local_login.unlink()
+    tool.claude_file(login())
+    for command in ("connect", "sync"):
+        code, refused = tool.run("claude", command)
+        assert (code, refused["error"], refused["reason"]) == (1, "invalid_argument", "login_unnamed")
+        assert "Nothing was stored" in refused["next"]
+    assert (account.id, claude.KIND) not in hub.credentials
+
+
+def _record_from_before(hub: HubFake, account: User) -> None:
+    """The record as `claude connect` stored it before 2026-12-15: it names no address."""
+    seal(hub, account, claude.KIND, claude.login_body(TOKEN, int(time.time() * 1000) + 3_600_000))
+    assert stored_body(hub, account)["email"] is None
 
 
 def test_a_record_without_an_address_gets_it_on_the_next_sync(
-    tool: Tool, hub: HubFake, account: User, profile: Profile
+    tool: Tool, hub: HubFake, account: User, *, profile: Profile, local_login: Path
 ) -> None:
     """Records stored before this fix carry no address: the next sync of the same token fills it, once."""
+    local_login.unlink()
     tool.claude_file(login())
     profile.answer = _profile_of(ACCOUNT)
-    opened = Account.open(Home.from_env(tool.env))
-    try:
-        # the record as every `claude connect` stored it before (no address)
-        put_record(opened, claude.KIND, claude.login_body(TOKEN, int(time.time() * 1000) + 3_600_000))
-    finally:
-        opened.close()
-    assert stored_body(hub, account)["email"] is None
+    _record_from_before(hub, account)
     # no address known locally: the same token is not written again (no write in every round)
     assert tool.run("claude", "sync")[1]["reason"] == "unchanged"
     assert profile.requests == []
@@ -668,8 +699,7 @@ def test_the_same_token_is_not_written_again_without_an_address(
     stored, so the same token is not written again in every round."""
     tool.claude_file(login())
     profile.answer = _profile_of(OTHER_ACCOUNT, email=None)
-    assert tool.run("claude", "connect")[1]["email"] is None  # no local address yet: stored without one
-    _local(tool, _oauth_account())
+    _record_from_before(hub, account)
     for _ in range(2):
         assert tool.run("claude", "sync")[1] | {"expires_at": None} == {
             "ok": True,
@@ -680,9 +710,10 @@ def test_the_same_token_is_not_written_again_without_an_address(
             "email": None,
         }
     assert hub.credentials[(account.id, claude.KIND)]["record"]["header"]["version"] == 1
-    # a new token is written as always, also without an address
+    # a new token of that account is refused: no record is written without an address
     tool.claude_file(login(token=TOKEN + "n"))
-    assert tool.run("claude", "sync")[1]["stored"] is True
+    assert tool.run("claude", "sync")[1]["reason"] == "login_unnamed"
+    assert stored_body(hub, account)["token"] == TOKEN
 
 
 def test_a_refused_profile_does_not_refill_and_keeps_the_account(
@@ -691,10 +722,8 @@ def test_a_refused_profile_does_not_refill_and_keeps_the_account(
     """A record stored with its account but without an address is not written again while the profile refuses the
     unchanged token: the write would carry no `account_ref` and drop the hub's naming of the account (HOT-39)."""
     tool.claude_file(login())
-    profile.answer = _profile_of(ACCOUNT, email=None)
-    assert tool.run("claude", "connect")[1]["email"] is None  # no local address yet: stored without one
-    assert hub.account_refs[(account.id, claude.KIND)] == REF
-    _local(tool, _oauth_account())
+    _record_from_before(hub, account)
+    hub.account_refs[(account.id, claude.KIND)] = REF
     profile.answer = lambda request: httpx.Response(401, json={})
     assert tool.run("claude", "sync")[1]["reason"] == "unchanged"
     assert hub.credentials[(account.id, claude.KIND)]["record"]["header"]["version"] == 1
@@ -716,7 +745,7 @@ def test_a_kept_setup_token_names_its_address(tool: Tool, hub: HubFake, account:
         "reason": "setup_token_kept",
         "kind": "login_token",
         "expires_at": None,
-        "email": None,
+        "email": ADDRESS,
     }
 
 
@@ -736,7 +765,8 @@ def test_a_local_account_file_that_names_no_address(tool: Tool, document: object
     assert claude.local_account(tool.env).email is None
 
 
-def test_the_local_account(tool: Tool) -> None:
+def test_the_local_account(tool: Tool, local_login: Path) -> None:
+    local_login.unlink()
     assert claude.local_account(tool.env) == claude.LocalAccount(None, None)  # no file
     _local(tool, _oauth_account(uuid="not-a-uuid"))
     assert claude.local_account(tool.env) == claude.LocalAccount(LOCAL_ADDRESS, None)
@@ -821,40 +851,60 @@ def claude_double(tool: Tool) -> Callable[[str], dict[str, str]]:
 def test_setup_token_with_the_login_double(
     tool: Tool, hub: HubFake, account: User, claude_double: Callable[[str], dict[str, str]]
 ) -> None:
-    code, document = tool.run("claude", "setup-token", env=claude_double("ok"))
+    code, document = tool.run("claude", "setup-token", "--email", ADDRESS, env=claude_double("ok"))
     assert (code, document["kind"], document["stored"]) == (0, "setup_token", True), document
     body = stored_body(hub, account)
-    assert body == {"token": codes.access_token("double", 1), "email": None, "kind": "setup_token"}
+    assert body == {"token": codes.access_token("double", 1), "email": ADDRESS, "kind": "setup_token"}
+    assert _sent_address(hub, account) == ADDRESS
     assert body["token"] not in json.dumps(document)
     # a later login token does not replace it
     tool.claude_keychain(login())
     assert tool.run("claude", "sync")[1]["reason"] == "setup_token_kept"
     # and the next setup token keeps what the owner set meanwhile
     _named_record(tool, hub, account)
-    assert tool.run("claude", "setup-token", env=claude_double("ok"))[1]["stored"] is True
+    again = tool.run("claude", "setup-token", "--email", ADDRESS, env=claude_double("ok"))[1]
+    assert again["stored"] is True, again
     assert _set_by_the_owner(hub, account) == SET_BY_THE_OWNER
+
+
+def test_setup_token_names_its_address_before_the_program_starts(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1892 section 6e: nothing names the account of a setup token, so its address is asked for first."""
+
+    def started(*_args: object) -> str:
+        raise AssertionError("the program was looked for")
+
+    monkeypatch.setattr(claude, "claude_program", started)
+    for argv, reason in (((), "email_required"), (("--email", "nobody"), "email")):
+        code, refused = tool.run("claude", "setup-token", *argv)
+        assert (code, refused["error"], refused["reason"]) == (1, "invalid_argument", reason)
+    assert (account.id, claude.KIND) not in hub.credentials
 
 
 @pytest.mark.parametrize("variant", ["wrong", "exit"])
 def test_setup_token_failures(
     tool: Tool, account: User, claude_double: Callable[[str], dict[str, str]], variant: str
 ) -> None:
-    assert tool.run("claude", "setup-token", env=claude_double(variant))[1]["error"] == "setup_token_failed"
+    failed = tool.run("claude", "setup-token", "--email", ADDRESS, env=claude_double(variant))[1]
+    assert failed["error"] == "setup_token_failed"
 
 
 def test_setup_token_timeout(
     tool: Tool, account: User, claude_double: Callable[[str], dict[str, str]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(claude, "SETUP_TIMEOUT_S", 0.2)
-    assert tool.run("claude", "setup-token", env=claude_double("ok"))[1]["error"] == "setup_token_failed"
+    failed = tool.run("claude", "setup-token", "--email", ADDRESS, env=claude_double("ok"))[1]
+    assert failed["error"] == "setup_token_failed"
 
 
 def test_setup_token_without_the_program(tool: Tool, account: User, tmp_path: Path) -> None:
-    assert tool.run("claude", "setup-token", env={"PATH": str(tmp_path)})[1]["error"] == "claude_cli_missing"
+    argv = ("claude", "setup-token", "--email", ADDRESS)
+    assert tool.run(*argv, env={"PATH": str(tmp_path)})[1]["error"] == "claude_cli_missing"
     garbage = tmp_path / "claude"
     garbage.write_bytes(b"\x00\x01binary")
     garbage.chmod(0o755)
-    result = tool.run("claude", "setup-token", env={"AGENT_PLATFORM_CLAUDE": str(garbage)})[1]
+    result = tool.run(*argv, env={"AGENT_PLATFORM_CLAUDE": str(garbage)})[1]
     assert result["error"] == "claude_cli_missing"
 
 

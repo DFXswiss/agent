@@ -55,6 +55,7 @@ from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.scheduler.test_runner_version_timing import _DEVICES, _PRESENCE
 from tests.platform.hub.seeding import storing
 from tests.platform.hub.subscriptions import test_org_owned as first_program
+from tests.platform.hub.subscriptions.outcome_support import all_measured
 from tests.platform.hub.subscriptions.test_org_owned import _key_epoch, _online
 from tests.platform.hub.subscriptions.test_org_owned_timing import (
     _HOLDER_WRAPS,
@@ -135,6 +136,7 @@ def _volume(studio: Studio, owner: Any, record_id: str) -> None:
     values = {"device": scene.device.id, "org": studio.org, "now": studio.hub.clock(), "record": record_id}
     with owner.transaction():
         owner.execute(_OTHER_RECORDS, {**values, "count": RECORDS})
+        all_measured(owner.execute)  # listed only with an outcome (ADR-1892 section 6d)
         owner.execute(_OTHER_LIMITS, {**values, "count": LIMITS})
         owner.execute(_DEVICES, {**values, "count": HOLDERS})
         owner.execute(_PRESENCE, values)
@@ -143,7 +145,7 @@ def _volume(studio: Studio, owner: Any, record_id: str) -> None:
         owner.execute("UPDATE hub.device SET features = array_append(features, 'login.program')")
     owner.execute(
         "ANALYZE hub.credential, hub.access_limit, hub.device, hub.org_member, hub.wg_device, hub.device_presence,"
-        " hub.key_wrap, hub.subscription_use"
+        " hub.key_wrap, hub.subscription_use, hub.subscription_failure"
     )
 
 
