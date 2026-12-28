@@ -1276,7 +1276,7 @@ machine-id at first boot (cloud-init new instance-id).
     A placed start (ML-18, switch `work_vm_anywhere`) gets `held_back` too: its reason, judged over every eligible device
     of the workgroup (`agent_hub.workplace.store.admit`), is `turn`, `ineligible`, `refused` (only a device that a short
     while ago refused the ticket's placement or let its placement lease expire before the VM started could take it; a
-    running VM that is lost closes its ticket), `disk` or `busy`, with the caller's figures, each
+    running VM that is lost leaves its ticket closed), `disk` or `busy`, with the caller's figures, each
     null where the hub read none; as above, a `refused` keeps a reason the device's own check named (`_hub_held`).
     While such a start waits, the answer `starting` of `workvm_exec` and `workvm_browse` gives the hub's sentence of
     `held_back` in place of "Waiting for central VM assignment" (a hub before ML-16 names none); the hub's first answer

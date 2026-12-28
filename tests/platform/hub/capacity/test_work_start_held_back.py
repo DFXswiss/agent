@@ -202,7 +202,7 @@ PLACED_WHY = {
 """Every reason a placed start waits with (`agent_hub.workplace.store.admit` ends `closed` and `impossible` instead)
 and its sentence, as Review 2 of #3573 asked it true: `busy` names the order of a decision beside the grants, CPU and
 memory, `disk` the reported room, `refused` a placement lease that expired before the start beside a refusal (Review 2
-of #3602: a lost running VM closes its ticket), `ineligible` a caller that takes no part."""
+of #3602: a lost running VM leaves its ticket closed), `ineligible` a caller that takes no part."""
 
 
 @pytest.mark.parametrize("reason", sorted(PLACED_WHY))
