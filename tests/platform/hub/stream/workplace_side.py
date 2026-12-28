@@ -1,4 +1,4 @@
-"""One device of the end-to-end test of placed work VMs (`test_work_placed_end_to_end.py`), run in a process of its own.
+"""One device of the end-to-end tests of placed work VMs (`workplace_scene.py`), run in a process of its own.
 
 As in `runplace_side.py`, each device is a separate process with its own runner home, store of task keys, runner
 database, device keys and fakes of Lima, the job helper, the browser helper and the guest
