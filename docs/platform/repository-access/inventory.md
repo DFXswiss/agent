@@ -588,14 +588,17 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - **Does the description hold?**
   It was not described; it is an addition of this inventory.
 - **Target.**
-  The milestone stays where it is, and its figures count each pull request once and only within the reader's reach.
+  The milestone stays where it is.
+  Its figures and its shown state count each pull request once and only within the reader's reach, so two readers can see different ones.
+  A pull request outside the reach is neither shown nor counted.
+  This changes [ADR-1049](../adr/1049-milestones.md) section 5, by which hidden rows are counted and the state is the same for every reader; ADR-3765 amends it.
 - **Package.**
   RA-07.
 
 #### 22. Review claims, notes, to-dos and repairs
 
 - **Today.**
-  - `hub.review_claim` is unique per workgroup and tag, so two workgroups can review the same head at once.
+  - An open `hub.review_claim` is unique per workgroup, tag, head, run, result and model (`M/20261219191839_review_claim_model.sql:35`), so two workgroups can review the same head at once.
   - `hub.pull_note` shows its facts to every member and seals its text for the author's workgroup (`H/records/notes.py:4-31`).
   - `hub.task_todo_item` belongs to a task and names the repository.
   - `hub.pr_fix*` is one per pull request and has no conflict.
@@ -604,7 +607,9 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   They were not described; they are additions of this inventory.
 - **Target.**
   Notes and to-dos stay with their workgroup, for assigned repositories only.
-  The review claim gets `repository_id` and `number` (section 2.14 of the specification), and an open claim is unique per repository, number, head and run with the two marks of its kind (`defects`, `blocks_merge`).
+  The review claim gets `repository_id` and `number` (section 2.14 of the specification), and they replace workgroup and tag in the unique index of open claims.
+  Everything else of the index stays: `head`, `run`, `defects`, `blocks_merge` and `model`.
+  `model` must stay, because a Review 2 of another model is owed and no repetition (`H/operations/reviews.py:392`, [ADR-1145](../adr/1145-one-review-comment-per-head.md), addendum of 2026-12-19).
 - **Migration.**
   None: a claim lives for one review.
 - **Package.**
@@ -844,6 +849,7 @@ All are in the list above or in this section.
 - The declared right of a route is only a label.
   The check is in the handler (`H/http/routing.py:3-5`, `H/orgs/rights.py`).
 - The tables name every route that reveals a repository, a pull request, a branch, a check or a finding, and every route whose answer or count tells that one exists.
+- The answer of every endpoint in the contract was compared with the tables by its fields for repositories, pull requests, branches, commits, checks and reviews.
 - Paths are written without `/v1`; `{pull}` stands for `{owner}/{name}/{number}`.
   A route with `GET` also answers `HEAD`.
 
@@ -855,7 +861,9 @@ The reader is the person, or for a session the workgroup of its task, also when 
   The answer holds only rows whose repository is in the reader's reach.
   A single object outside the reach gets the same answer as an unknown one, `404 not_found`, also when a write is refused.
 - **Count.**
-  A count, a total and a chart are computed only over the reader's reach.
+  Every shown count, total and chart covers only the reader's reach.
+  The hub computes it in the background for each reach, when the data or the reach changes, and stores it with its revision.
+  A request reads the stored value and adds up nothing ([E-101](../KONZEPT.md#e-101)); section 6 of the specification says how.
 - **Task.**
   The row belongs to a task and stays visible to the readers of its workgroup.
   Facts about a pull request in it are shown only while its repository is assigned to the workgroup of the task.
@@ -867,7 +875,7 @@ The reader is the person, or for a session the workgroup of its task, also when 
   The route serves the operator of the platform or a platform device.
   It keeps its right, and names of repositories are left out where the caller is no admin of the organization.
 
-The filter is applied inside the statement that reads, never on the finished page; it uses the prepared reach while that is current, and the live assignments otherwise (section 3.3 of the specification).
+The filter of rows is applied inside the statement that reads, never on the finished page; it uses the prepared reach while that is current, and the live assignments otherwise (section 3.3 of the specification).
 Otherwise the length of a page or its cursor tells how much was left out.
 Each filtered statement stays within 100 ms ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
 
@@ -918,6 +926,9 @@ RA-07 adds the filter of the repository, except where the table names an item th
 | `GET /orgs/{org}/attention/summary` | `attention/routes.py:126` | counts of open merges and pull requests | Count |
 | `GET /orgs/{org}/boards/{board}/view` | `boards/routes.py:233` | cards with pull request state | Task |
 | `GET /orgs/{org}/boards/{board}/columns/{column}/cards` | `boards/routes.py:268` | the same | Task |
+| `GET /orgs/{org}/boards/{board}/backlog` | `workplan/routes.py:260` | task rows with number of pull requests | Task |
+| `GET /orgs/{org}/boards/{board}/backlog/tasks` | `workplan/routes.py:291` | the same | Task |
+| `GET /orgs/{org}/session-starts` | `sessions/routes.py:130` | task rows with number of pull requests and reasons | Task |
 | `GET /orgs/{org}/main-agents` | `mainagents/routes.py:75` | task rows with number of pull requests | Task |
 | `GET /orgs/{org}/topics/{topic}/timeline` | `dates/routes.py:43` | the same | Task |
 | `GET /orgs/{org}/rules/{rule}/runs` | `automation/routes.py:227` | runs started by an opened or merged pull request | Task |
@@ -1066,6 +1077,30 @@ RA-06 closes them, except where the table names another package.
 | `POST /device/requests/{id}/release-review` | `requests/routes.py:265` | state of a release and its approvers | RA-06 |
 | `POST /device/github-budgets` | `github_budgets/routes.py:215` | owners, to platform devices | none |
 
+These write routes answer with the stored object, which names a repository or shows the state of a pull request:
+
+| Route | Handler in `H/` | Right today | What the answer reveals | Target | Package |
+|---|---|---|---|---|---|
+| `POST /workgroups/{wg}/merge-grants` | `merging/routes.py:132` | merge manager | person, repository, base | Row | RA-06 |
+| `POST /workgroups/{wg}/merge-grants/{grant}/revoke` | `merging/routes.py:147` | merge manager | the same, of a stored grant | Row | RA-06 |
+| `POST /workgroups/{wg}/merge-orders` | `automerge/routes.py:133` | `org:admin` | person, repository, base | Row | RA-06 |
+| `POST /workgroups/{wg}/merge-orders/{order}/end` | `automerge/routes.py:147` | `org:admin` | the same, of a stored order | Row | RA-06 |
+| `POST /workgroups/{wg}/merge-requests/{request}/cancel` | `merging/routes.py:216` | `wg:write` | repository, number, base, head, state | Row | RA-06 |
+| `POST /workgroups/{wg}/release-approvals` | `release/routes.py:148` | `wg:write`, release grant | repository, number, head, merge request | Row | RA-06, RA-09 |
+| `POST /workgroups/{wg}/pr-links` | `contexts/routes.py:860` | `wg:write` | watch state, checks and outcome of a link | Task | RA-06 |
+| `PUT /workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` | `automerge/routes.py:192` | `wg:write` | checks, conditions and merge order | Task | RA-06 |
+| `PUT /workgroups/{wg}/merge-constraints` | `mergepolicy/routes.py:59` | `wg:write` | protected branches, merge criteria | ends with item 7 | RA-10 |
+| `POST /tasks/{task}/todos` | `records/routes.py:282` | `task:write` | repository, number and head | Task | RA-07 |
+| `DELETE /orgs/{org}/github-owners/{owner}` | `ghmirror/routes.py:130` | admin or operator | the owner | none | none |
+| `POST /platform/github-owners/{owner}/confirm` | `ghmirror/routes.py:116` | `platform:operator` | owner and organization | Platform | none |
+| `POST /platform/github-hooks` | `webhooks/routes.py:293` | `platform:operator` | the owner | Platform | none |
+| `POST /platform/image-builds` | `images/routes.py:175` | `root` | commit of the platform's images | Platform | none |
+
+- The first six routes decide on the repository before they write.
+  A stored grant, order or request is judged by its own `repository_id`; outside the caller's reach it is `404 not_found`, as an unknown ID.
+- The two routes of a link show facts about the pull request only while its repository is assigned to the workgroup (item 20).
+- A merge manager who is no admin needs the reach of the repository; an admin reaches every repository.
+- Routes that answer only with an ID or a flag, such as `pulls/ignores/{id}/remove` and the end of a link, reveal no repository.
 - All other writes of a milestone answer with its counts, so they follow the filter Count of their read route.
 - Every write that answers with a task row follows the filter Task: `tasks/{task}/fields`, `/close`, `/handling`, `/placement` and `tasks/rank`.
 - `GET /orgs/{org}/repo-watches` and its two write routes end with item 15.
@@ -1149,7 +1184,7 @@ Each entry names what leaves, who gets it today, the target rule and the package
     Package: RA-07 for the text of the rule.
 15. **Milestones.**
     See item 21: hidden pull requests are counted today.
-    Target: the filter Count.
+    Target: the filter Count, for the figures and the shown state, by the amendment of ADR-1049.
     Package: RA-07.
 16. **Boards, timeline and overview of main agents.**
     They are made of task rows.
@@ -1228,7 +1263,7 @@ Each entry names what leaves, who gets it today, the target rule and the package
 - A count that includes a hidden repository tells that it exists, and its change tells that somebody works there.
 - Today's counts over the whole organization are in `pulls/summary`, `open-counts`, `open-list`, `open-history`, `github/{owner}` and the milestones.
 - `hub.core_pull_open_snapshot` behind `open-history` keeps one total per organization and time, with the names of the counted repositories but no number for each (`M/20261219191842_core_pull_open_history.sql:26-50`).
-  The past cannot be split any more: after the cutover only admins see the old series, and everybody else sees a series that starts with the rows of `hub.core_pull_open_repository` (RA-07).
+  The past cannot be split any more: after the cutover only admins see the old series, and everybody else sees a stored series of their own reach, which the hub computes in the background from `hub.core_pull_open_repository` and which starts with RA-07.
 - A gap in the numbers of tasks or pull requests tells nothing the platform could hide, because GitHub's numbers have gaps for issues too.
 
 ## Decisions this inventory adds
@@ -1244,7 +1279,7 @@ The specification carries them out; where it goes further, its section 12 names 
 6. `passed_verdicts` and `separate_duties` are marked as "the hub stops merging", and RA-05 waits for an admin's choice there.
 7. Watched repositories are retired and not moved.
 8. The rule per pull request replaces the rule per link for auto-merge, and "off" wins.
-9. The open review claim becomes unique per repository, number, head, run and kind.
+9. The open review claim becomes unique per repository, number, head, run, result (`defects`, `blocks_merge`) and `model`.
 10. The runner asks the hub before it mints a token (RA-05), wide tokens are narrowed (RA-11), and the minting on devices ends with RA-12.
 11. The access decision comes before the hub's copy and before the runner's cache.
 12. Support persons see the repositories of the released workgroup in its own views only; that workgroup is the subject, and the prepared reach has no class for them.
