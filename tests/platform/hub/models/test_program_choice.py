@@ -423,8 +423,8 @@ def test_two_own_subscriptions_share_the_tasks(keys: Keys) -> None:
 def test_an_own_login_of_an_account_the_organization_holds_does_not_keep_the_organizations_away(
     keys: Keys, kind: str
 ) -> None:
-    """It serves from the organization, for either program (`accounts.own_duplicate`), so without the crossing it neither
-    decides the program nor bars the organization's better subscription of the other one."""
+    """It serves from the organization, for either program (`accounts.own_duplicate`), so without the crossing it
+    neither decides the program nor bars the organization's better subscription of the other one."""
     own, held = _own(keys, kind, 0), _shared(keys, kind, 60)
     better = _shared(keys, OTHER[kind], 10)
     assert _decided(keys) == (PROGRAM[kind], "subscription")  # of another account it comes first
