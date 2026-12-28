@@ -77,7 +77,7 @@
           },
           "free_pct": {
             "$ref": "#/$defs/pct",
-            "description": "contracts/changes/FLEET-FREE-CAPACITY.md: the free capacity of the device in the step, 100 less load_pct, read as stored with the step; null while load_pct is null, and in a step stored before the hub kept it until its background pass wrote it again; absent from an older hub, as the three below"
+            "description": "contracts/changes/FLEET-FREE-CAPACITY.md: the free capacity of the device in the step, 100 less load_pct, read as stored with the step; null while load_pct is null; absent from an older hub, as the three below"
           },
           "free_cpu_pct": {
             "$ref": "#/$defs/pct",

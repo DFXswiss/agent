@@ -6,7 +6,8 @@ counted but never making the line null, an empty platform, gaps and steps not co
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+import shutil
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -16,6 +17,7 @@ import pytest
 
 import agent_hub.db
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db.migrate import run_migrate
 from agent_hub.device.features import CENTRAL_HOST
 from agent_hub.monitoring import capacity, rollup
 from agent_hub.monitoring import jobs as monitoring_jobs
@@ -482,8 +484,8 @@ def test_a_request_serves_the_stored_free_figures(watch: Watch, migrated_db: Hub
 
 
 def test_the_redo_gives_the_steps_stored_before_their_free_figures(watch: Watch, migrated_db: HubDatabase) -> None:
-    """Migration `20261228174450_fleet_step_free` rewrites no step: its statement asks the pass for a redo, which gives
-    every stored step of both tables and every length its free figures. Until then the request has none to serve."""
+    """Migration `20261228174450_fleet_step_free` asks the pass for a redo, which gives the stored steps its own update
+    left out their free figures, of both tables and every length (here none was filled)."""
     now = floor_to(watch.now(), LONGEST) + timedelta(hours=3, seconds=150)
     own = watch.own.id
     _cores(watch, own, 4)
@@ -513,6 +515,70 @@ def test_the_redo_gives_the_steps_stored_before_their_free_figures(watch: Watch,
         ts = floor_to(old, length)
         assert rows(watch, FREE_DEVICE, own, length, ts) == [(39.0, 60.0, 39.0, 70.0)], length
         assert rows(watch, FREE_PLATFORM, length, ts) == [(39.0,)], length
+
+
+def test_the_migration_fills_every_stored_step_a_range_can_show(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """Review 1 of #3854, point 2: on a database with 92 days of steps of the release before, migration
+    `20261228174450_fleet_step_free` leaves no gap in any range of either chart; a step no range shows waits for the
+    redo. Nothing else in a row changes, and a second run changes nothing."""
+    previous = tmp_path / "previous"
+    previous.mkdir()
+    files = [path for path in sorted(MIGRATIONS.glob("*.sql")) if path.name < FREE_MIGRATION.name]
+    for path in files:
+        shutil.copy(path, previous / path.name)
+    assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"applied {len(files)}", 0)
+    device = UUID("01930014-0000-7000-8000-0000000000aa")
+    now = datetime.now(UTC)
+    fine = floor_to(now, 300)
+    grid = (
+        " FROM (VALUES (300), (1800), (7200), (21600)) l(step) CROSS JOIN LATERAL (SELECT to_timestamp("
+        "floor(extract(epoch FROM %(now)s::timestamptz) / l.step) * l.step - k * l.step) AS ts"
+        " FROM generate_series(0, 92 * 86400 / l.step) k) g WHERE g.ts < %(fine)s"
+    )  # with the running step of the longer lengths, which holds what is computed of it
+    kept = {
+        "fleet_platform_step": "step, ts, devices, measured, cores, use_core_milli, core_seconds",
+        "fleet_device_step": "device_id, step, ts, measurements, figures, cpu_use_sum, memory_use_sum,"
+        " disk_use_milli_sum, use_milli_sum, cores",
+    }
+    platform, own = (f"SELECT {names} FROM hub.{table} ORDER BY step, ts" for table, names in kept.items())
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+        writer.execute(
+            f"INSERT INTO hub.fleet_platform_step ({kept['fleet_platform_step']})"
+            f" SELECT l.step, g.ts, 1, 1, 16, 4520, 7{grid}",
+            {"now": now, "fine": fine},
+        )
+        writer.execute(
+            f"INSERT INTO hub.fleet_device_step ({kept['fleet_device_step']})"
+            f" SELECT %(device)s::uuid, l.step, g.ts, 4, 3, 101, 250, 100, 1850, 8{grid}",
+            {"now": now, "fine": fine, "device": device},
+        )
+        writer.execute(
+            "UPDATE hub.fleet_step_cursor SET computed_through = %s, backfill_before = %s",
+            (fine, floor_to(now - timedelta(days=92), LONGEST)),
+        )
+        before = [writer.execute(sql).fetchall() for sql in (platform, own)]
+    shutil.copy(FREE_MIGRATION, previous / FREE_MIGRATION.name)
+    assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"applied {len(files) + 1}", 0)
+    free = "SELECT free_pct, free_cpu_pct, free_memory_pct, free_disk_pct FROM hub.fleet_device_step"
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as reader:
+        assert [reader.execute(sql).fetchall() for sql in (platform, own)] == before
+        for range_id, (length, step) in capacity.RANGES.items():
+            window = capacity.parse_window(range_id, now)
+            points = [p for p in fleet_series.platform_series(reader, range_id, window)["points"] if p["computed"]]
+            assert len(points) >= length // step - 1, range_id
+            assert {(p["load_pct"], p["free_pct"]) for p in points} == {(28.3, 71.7)}, range_id
+            shown = reader.execute(
+                f"{free} WHERE step = %s AND ts >= %s AND ts < %s", (step, window.start, window.end)
+            ).fetchall()
+            assert len(shown) == len(points), range_id
+            assert set(shown) == {(38.3, 74.7, 37.5, 96.7)}, range_id
+            # the bound of the fill: what lies more than a longest step before the range is left to the redo
+            old = now - timedelta(seconds=length + LONGEST, minutes=5)
+            assert set(reader.execute(f"{free} WHERE step = %s AND ts < %s", (step, old)).fetchall()) == (
+                {(None, None, None, None)} if range_id not in ("1h", "5h") else {(None,) * 4, (38.3, 74.7, 37.5, 96.7)}
+            ), range_id
+        assert reader.execute("SELECT redo_before FROM hub.fleet_step_cursor").fetchone() == (fine,)
+    assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"unchanged {len(files) + 1}", 0)
 
 
 def test_only_platform_admins_read_the_series(watch: Watch) -> None:
@@ -584,10 +650,18 @@ REDO_MIGRATION = MIGRATIONS / "20261227221157_fleet_step_late_and_redo.sql"
 FREE_MIGRATION = MIGRATIONS / "20261228174450_fleet_step_free.sql"
 
 
+def fill_statements() -> list[str]:
+    """The updates of migration `20261228174450_fleet_step_free` that fill the stored steps, read from its file."""
+    found = [part[part.index("UPDATE ") :] for part in FREE_MIGRATION.read_text().split(";") if "SET step = s" in part]
+    assert len(found) == 2
+    return found
+
+
 def redo_statement(migration: Path = REDO_MIGRATION) -> str:
     """The statement of `migration` that sets `redo_before`, read from the file the hub applies (Review 2 of #3523,
     point 6): no copy of it in the test."""
-    (statement,) = [line for line in migration.read_text().splitlines() if line.startswith("UPDATE ")]
+    lines = migration.read_text().splitlines()
+    (statement,) = [line for line in lines if line.startswith("UPDATE hub.fleet_step_cursor ")]
     return statement.rstrip(";")
 
 

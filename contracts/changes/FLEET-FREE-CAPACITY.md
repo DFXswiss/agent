@@ -17,7 +17,7 @@ Additive change (ADR-027 section 3).
 - `api/platform-fleet-device-series.response.json`: every point gains the optional `free_pct`, `free_cpu_pct`, `free_memory_pct` and `free_disk_pct`, 100 less `load_pct`, `cpu_pct`, `memory_pct` and `disk_pct`.
 - The free figures of both series are stored with their step and a request only reads them (KONZEPT E-101, hub migration `20261228174450_fleet_step_free`).
 - Every free figure is null while its figure of the use is null; every figure of the use stays for older clients.
-  In a step stored before that migration the free figures are null until the background pass wrote the step again, backwards by six hours every 300 seconds.
+  The migration fills them in every stored step a range can show, so the charts keep their whole history; the older steps, which no range shows, take theirs from the background pass.
 - The stored answer has the form 3 (`fleet_store.FORM`, entered with LISTS-ADMIN): a hub of a release before it reads the form 2 only, so it never meets a summary with `usable`, from which it cannot subtract a changed device.
   This release reads no answer of the form 2 either: until its start build ends, a reader gets `503 unavailable` with `Retry-After: 1`.
 - Operational data only: percentages, counts and a time.

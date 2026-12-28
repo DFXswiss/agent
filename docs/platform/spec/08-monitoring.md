@@ -1318,7 +1318,7 @@ It recomputes the platform steps of each marked step it computed before that end
 It takes a mark in only up to the count of marks it read, right before it moves its cursor, so a mark set again while it computes stays open; no mark is deleted.
 The pass recomputes the current step with the last hour anyway; `hub.fleet_step_cursor.received_through` is no longer used.
 A step recomputed once more (`redo_before`, set by hub migration `20261227221157_fleet_step_late_and_redo` for the rounded figure) goes one 21600-s step per pass backwards and stays computed meanwhile.
-Hub migration `20261228174450_fleet_step_free` sets it once more, so the steps stored before take their free percentages; until then their free figures are a gap in the charts, for the 24 hours of the default range about 25 minutes.
+Hub migration `20261228174450_fleet_step_free` fills the free percentages of every stored step a range can show, while the hub is stopped, and sets it once more for the older steps, so the charts have no gap after the release.
 That redo recomputes the load alone, from the measurements, which are kept without a bound; a stored step keeps its work and, at every length, exactly the cores it was computed with, also none.
 No pass replaces the work of a step that starts less than 300 s after the start of the rollups' 90 days: its rollups may be pruned completely or in part.
 The central executors' hosts count for neither, also one removed since.

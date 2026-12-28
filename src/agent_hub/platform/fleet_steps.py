@@ -51,12 +51,12 @@ longer read or written.
 
 **Redo.** `redo_before` recomputes the stored steps once more, one longest step per pass backwards down to
 `backfill_before`, then it is NULL (`redo`): migration `20261227221157_fleet_step_late_and_redo` set it so the steps
-stored before take the load figure rounded per measurement, and `20261228174450_fleet_step_free` once more so they take
-their free percentages. It recomputes the load alone: the device steps from the
-measurements (kept without a bound, each stored step of every length with exactly the cores it was computed with, also
-none) and the platform's load from
-them (`PLATFORM_LOAD`); the stored work of a step stays exactly as it is, since the rollups it came from may be pruned
-since. Every step stays computed meanwhile: the reader's bounds are `backfill_before` and `computed_through` alone.
+stored before take the load figure rounded per measurement, and `20261228174450_fleet_step_free` once more so those
+no range shows take their free percentages too (it filled the others itself). It recomputes the load alone: the device
+steps from the measurements (kept without a bound, each stored step of every length with exactly the cores it was
+computed with, also none) and the platform's load from them (`PLATFORM_LOAD`); the stored work of a step stays exactly
+as it is, since the rollups it came from may be pruned since. Every step stays computed
+meanwhile: the reader's bounds are `backfill_before` and `computed_through` alone.
 
 **Retention.** No recomputation replaces the work of a step from rollups that may no longer cover it: `PLATFORM_FILL`
 keeps the stored work of every step that starts before `work_kept` (the rollups' retention plus `WORK_MARGIN`).

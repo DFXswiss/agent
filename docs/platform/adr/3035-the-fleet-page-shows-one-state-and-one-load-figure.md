@@ -127,9 +127,11 @@ The pages of the fleet state what is still free, not how much is in use (contrac
 - The figure is 100 less the platform's load of point 4, read from the newest computed 300-s step (`agent_hub.platform.fleet_series.newest_free`).
   It equals the last computed point of the chart in the ranges with 300-s steps (1h, 5h and the default 24h); the last point of 7d, 30d and 90d averages a longer step and may differ.
 - The free percentages of the platform and of each device are stored with their step as the pages show them, and no request computes one (KONZEPT E-101; Review 2 of #3811, point 1).
-  Triggers of migration `20261228174450_fleet_step_free` write them with every row, so the steps a hub of the release before writes during a rollout have them too.
-  The steps stored before take theirs through the redo of point 6, backwards by one longest step per pass: 24 hours are complete after about 25 minutes, 90 days after about 30 hours, and until then those steps are a gap in the charts.
-  The migration itself rewrites no step: an UPDATE under the lock of its ALTERs would hold the requests for the charts.
+  Triggers of migration `20261228174450_fleet_step_free` write them with every row, so the steps a hub of the release before writes when it runs on this schema again have them too.
+  The migration fills the stored steps the ranges can show (24 hours of 300-s steps, 7 days of 1800-s, 30 days of 7200-s and 90 days of 21600-s steps, each with six hours more), so the charts keep their whole history after the release (Review 1 of #3854, point 2).
+  The hub is stopped while it migrates (ADR-1191 section 9), so no request waits for that update; it writes about 1,432 steps of the platform and of each device.
+  Measured with 50 devices and 92 days of steps on 4 cores (`tr-8a6f6571d265`), it took 6 ms for 1,428 steps of the platform and 390 ms for 71,400 steps of the devices.
+  The older steps, which no range shows, take theirs through the redo of point 6.
 - `summary.usable` is the count of the newest build and is never counted in a request either: after an operator's change the answer leaves it out until the next build.
   The stored count would contradict the rows laid over it ("10 of 9 devices usable" after a retirement).
 - The figure of the platform always shows its one decimal place ("38.0% free"); a device's figure is a whole percent.

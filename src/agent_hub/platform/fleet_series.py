@@ -34,7 +34,8 @@ use its free counterpart, `free_pct` beside `load_pct` in both series and `free_
 `free_disk_pct` in a device's, each 100 less the figure of the use. They lie in the stored steps as the pages show them
 and a request only reads them (KONZEPT E-101): the database writes them with every row (the triggers of migration
 `20261228174450_fleet_step_free`, their one definition). They are null where the figure of the use is null, and in a
-step stored before that migration until the redo of the pass reached it (`fleet_steps`, "Redo"). `pct` rounds the
+step no range shows, stored before that migration, until the redo of the pass reached it (`fleet_steps`, "Redo"): the
+migration itself filled every step the ranges can show. `pct` rounds the
 figures of the use, which no page shows any more, as the database rounds the free ones, so the two add up to 100.
 The platform's free capacity now is the newest computed 300-s step of that same series (`newest_free`): the
 background build of `GET /v1/platform/fleet` reads it (`agent_hub.platform.fleet.overview`), and no request reads
@@ -154,7 +155,7 @@ def platform_series(connection: Connection[Any], range_id: str, window: Window) 
 def newest_free(connection: Connection[Any], now: datetime) -> dict[str, Any] | None:
     """`free` of `GET /v1/platform/fleet`: the platform's free capacity now, the point of the newest computed 300-s step
     of the platform's series (`platform_point`) as `pct` (its `free_pct`), `ts`, `devices`, `measured` and `cores`.
-    `pct` is None while no device was measured in that step (or the step has no stored figure yet); the whole is None
+    `pct` is None while no device was measured in that step; the whole is None
     while no step is computed or the newest one ended more than `FREE_CURRENT` ago (the pass stands still). Two
     statements, the cursor's row and one step by its primary key, run by the background build of the answer alone."""
     through, backfilled = _cursor(connection)

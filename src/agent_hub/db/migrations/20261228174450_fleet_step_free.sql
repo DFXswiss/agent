@@ -14,14 +14,20 @@
 --
 -- The triggers `fleet_platform_step_free` and `fleet_device_step_free` write them with every insert and update of a row,
 -- from the sums of that row: the one definition of these figures, which also holds for the steps the hub of the release
--- before writes during a rollout (it knows none of the columns).
+-- before writes when it runs on this schema again (it knows none of the columns).
 --
--- The steps stored before get theirs from the redo of the pass (`agent_hub.platform.fleet_steps`): `redo_before` is set
--- to `computed_through`, so one longest step per pass is recomputed backwards. No row is rewritten here: an UPDATE of the
--- steps would run under the lock of the ALTERs and hold every request for the charts until this transaction ends. Until
--- the redo reached a step, its free figures are NULL.
+-- Fill: the stored steps the charts can show take their figures here, by an update that changes no other value and so
+-- runs the triggers: the 300-s steps of 24 hours, the 1800-s steps of 7 days, the 7200-s steps of 30 days and the
+-- 21600-s steps of 90 days (`agent_hub.monitoring.capacity.RANGES`), each with one longest step (6 hours) more. The
+-- charts therefore keep their whole history. The hub is stopped while it migrates (runbooks/platform-release.md steps 4
+-- and 5, ADR-1191 section 9), so no request waits for the locks. About 1,432 steps of the platform and of each device
+-- are written, whatever the tables hold. Measured with 50 devices and 92 days of steps (1,619,200 device steps, PostgreSQL
+-- 16, 4 cores, tr-8a6f6571d265): 1,428 steps of the platform in 6 ms and 71,400 of the devices in 390 ms.
 --
--- Additive only: four plain ALTERs of the catalog, no row read or rewritten, and one row of the cursor.
+-- The older steps, which no range shows, take theirs from the redo of the pass (`agent_hub.platform.fleet_steps`):
+-- `redo_before` is set to `computed_through`, so one longest step per pass is recomputed backwards.
+--
+-- Additive only: plain ALTERs of the catalog, the fill, and one row of the cursor; no other value changes.
 
 ALTER TABLE hub.fleet_platform_step ADD COLUMN free_pct double precision NULL;
 ALTER TABLE hub.fleet_device_step
@@ -55,5 +61,15 @@ $$;
 REVOKE ALL ON FUNCTION hub.fleet_device_step_free() FROM PUBLIC;
 CREATE TRIGGER fleet_device_step_free BEFORE INSERT OR UPDATE ON hub.fleet_device_step
   FOR EACH ROW EXECUTE FUNCTION hub.fleet_device_step_free();
+
+UPDATE hub.fleet_platform_step s SET step = s.step
+FROM (VALUES (300, interval '24 hours'), (1800, interval '7 days'), (7200, interval '30 days'),
+  (21600, interval '90 days')) AS shown (step, length)
+WHERE s.step = shown.step AND s.ts >= now() - shown.length - interval '6 hours';
+
+UPDATE hub.fleet_device_step s SET step = s.step
+FROM (VALUES (300, interval '24 hours'), (1800, interval '7 days'), (7200, interval '30 days'),
+  (21600, interval '90 days')) AS shown (step, length)
+WHERE s.step = shown.step AND s.ts >= now() - shown.length - interval '6 hours';
 
 UPDATE hub.fleet_step_cursor SET redo_before = computed_through WHERE id = 1;
