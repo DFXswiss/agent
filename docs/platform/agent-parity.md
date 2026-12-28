@@ -1170,7 +1170,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `platform fleet`
   - State: done
 - Action: platform-fleet-series
-  - Screen: screens/platform-fleet (the charts of the whole platform's load and work on `/platform/fleet` and the CPU, memory, disk and load of one device on `/platform/fleet/:device`, per range; ADR-3035)
+  - Screen: screens/platform-fleet (the charts of the whole platform's free capacity and work on `/platform/fleet` and what is free of one device and of its CPU, memory and disk on `/platform/fleet/:device`, per range; ADR-3035)
   - Command: `platform fleet-series --range --device`
   - State: done
 - Action: platform-github-quota
