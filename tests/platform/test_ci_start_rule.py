@@ -159,7 +159,7 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 """The guard's workflow files this repository removed (ADR-871 section 7, phase 3); the consumer examples
 (`examples/a38-guard.yml`, `examples/a38-pr-event.yml`) stay for the repositories that still run the guard."""
 CONTROL_PINS = {
-    "auto-release-pr.yaml": "c7e46aae29d66c7265166e337df3a483b90478c5b786056c6254665565b39fc3",
+    "auto-release-pr.yaml": "7ec1d878725989afd3473b2df27211d3650b12ee3c914150f12b2f994a792570",
     "platform-release-source.yml": "8b467de2058f75b81628ae9d40d129013808f4a4be89d95a8545cf177d5152ed",
     RELEASE_GATE_FILE: "d1f0f23747926bab8563a5218f63374b7d508a69073093632bb6b98e6646303e",
 }
@@ -170,7 +170,7 @@ CONTROL_SCRIPTS = {
     "scripts/heavy_results_check.py": "ebc3a1e670d23036aac8d3fd2ac62c08482dfc7bf181b28ce94dba8cf71c9da7",
     "scripts/heavy_tests.py": "d74b82d9a50aa4b4917fe19ea4145044f6aa40dede17d17a6d3ef361e79f4b77",
     "scripts/last_test_results.py": "505eb0455b6c008ea03dcee9d33144f47becd0f474fb2bda46a596942a9ab1c4",
-    "scripts/list_entries.py": "e0a535ff2a221928598da8cc8aa5f098cbcfb2b43ef7fec7f087aa538064240d",
+    "scripts/list_entries.py": "26512f3113b5ba3c7129e873885aa490c97a87647035d960338b4ebae027cddb",
     "scripts/measure_response_time.py": "e2b0fea77b1b418610f8cc5fdcec6255e2046bbc77409070cd516ff050ba0a66",
     "scripts/response_times.py": "2e85460fcae9de3700383f860926955c1b7b25c5f6937f57f9a25482c33b7d82",
     "scripts/response_times_check.py": "61ae1e3c4d911c07d3118558f71c592c73cc4558bc0e4a9e0fbabe33c3b16593",

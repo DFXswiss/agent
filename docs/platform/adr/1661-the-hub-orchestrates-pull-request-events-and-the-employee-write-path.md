@@ -124,12 +124,14 @@ The workflow files of the other core repositories are not scanned here; part 5 c
 - `ci_rerun` re-runs a red light check once per head where ADR-1467 allows it; `fix_checks` follows only for a red attempt newer than that re-run, 15 minutes after it was carried out, or at once for a red run that may not be re-run.
 - An unreadable light state asks a person, and Review 2 waits for green light checks, as today.
 - An event that moves the head or changes the base clears the conflict flag, since GitHub has not judged the new pair yet.
-- `ci_recover` dispatches once more when the assessment still reports no light run `CI_WAIT_SECONDS` (600 s) after the dispatch, also when a run of the head was seen and is gone (changed by section 8); the next wait after the recovery was carried out asks a person (`ci_lost`).
+- `ci_recover` dispatches once more when the assessment still reports no light run `CI_WAIT_SECONDS` (600 s) after the dispatch, also when a run of the head was seen and is gone (changed by section 8); the next wait after the recovery was carried out records the question `ci_lost`, which no code sends to a person yet.
   Amended on 2026-12-28 (#3643): the same question follows at once when every attempt of the dispatch or of the recovery was lost (`plan.TRIES`), so no head without light checks ends in silence.
-  It is also recorded for the pull requests whose light checks start without a review (`measured.kept`, `unled.kept`).
+  It is also recorded for the pull requests whose light checks start without a review (`measured.kept`, `unled.kept`), and on the kept facts alone, whatever their age, when every attempt of the dispatch was lost (`plan.record_dispatch`, #3667).
   Amended on 2026-12-24: while the switch `hub_leads_pulls` is on and the records decide, a red head that only the time limit of its light jobs ended gets one `ci_recover` of its own (detail `reason` = `time_limit`), also in DFXswiss/agent, whose other retries stay a person's.
   That start is the head's one retry: a head still red `RERUN_WAIT_SECONDS` after it is fixed without a `ci_rerun`; it is no recovery of a lost one and leads to no `ci_lost`.
   It is sent only on fresh facts of the head, never on the kept ones that may start a head without any light run, and waits without them.
+  Amended on 2026-12-28 ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "Whether the hub leads is a setting of the workgroup"): the switch `hub_leads_pulls` is gone, and the setting `hub_leads` of the workgroup of the pull request's responsible task decides in its place.
+  A pull request without a responsible task counts as not led.
 - `ready` marks a draft ready when the assessment allows it under ADR-1298.
 - `merge_request` hands a Ready pull request whose assessment allows the merge to the executor, which revalidates everything at execution.
 - Every intent has a key of the pull request, the head, the kind and the attempt, so a repeated plan records nothing twice.
@@ -177,6 +179,8 @@ The second review of this ADR's first pull request found seven defects, and the 
 - Draft holds: a recorded hold is repeated no more only until a view of the head showed its draft (`Done.transition_shown`); a person's next Ready click on the same held head is returned to draft again.
 - CI recovery: a light check that the assessment still reports `missing` `CI_WAIT_SECONDS` after the dispatch is recovered once, also when a run of the head was seen and is gone.
 - `Done.recovered` means the recovery was carried out, and `ci_lost` is asked only `CI_WAIT_SECONDS` after that.
+  Amended on 2026-12-28 (#3643): it also comes without a recovery that was carried out, at once when every attempt of the dispatch or of the recovery was lost (section 5).
+  In DFXswiss/agent, which has no recovery, it comes `CI_WAIT_SECONDS` after the dispatch.
 - A pull request reopened on the same head starts a new open cycle (`View.cycle`); `ci_cancel`, `ci_dispatch`, `ci_recover` and the `ci_lost` question carry it in their keys, so the reopened pull request gets new CI.
 - Events: a snapshot of exactly the view's second decides only when its read began (`View.read_at`) after the view's newest pull request event arrived at the hub (`View.arrived_at`, from `Event.received_at`).
 - An earlier or unknown read never changes the state and never clears `tied`: one that agrees with the view is `in_sync` and takes only its conflict flag, and one that differs is `tied` and marks the view `tied`.
@@ -458,7 +462,7 @@ The start of the light checks was refused before any request, counted as carried
   - Every other answer stays as it was: a `403` for a missing permission, an answer that leaves open whether a run began, and a lost one use the start up.
 - "No CI before Review 1" stays as it is: every start is judged anew against the record of exactly its head.
 
-## Addendum: the parity comparison (section 6 step 3, pull requests #3287, #3354, #3400 and #3542)
+## Addendum: the parity comparison (section 6 step 3, pull requests #3287, #3354, #3400, #3542 and #3633)
 
 This addendum gives the means of step 3, not its evidence: no parity is shown until the released comparison has run in production and its result was read.
 DEV and STG cannot give it, since they have no access to the core repositories (ADR-1759 section 0).
@@ -481,12 +485,19 @@ Since #3542 it also lists since when, until when and after which wait the planne
     So a job right before a short close and reopening answers the intent before it, and never one after the return; a review the hub carried over explains one intent of its own stay.
     The time of a write of the hub begins with its claim, as the write itself takes it (`live.TRIED`), so a run somebody started between the record and the claim is not the hub's.
     Such a write belongs to the stay it was claimed in, since the hub looks at the pull request anew right before it.
+    Since #3633 that time has one definition (`parity.Intent.sent`: the claim, else the record), and everything an intent did or could name is judged by it; only the hour it can run counts from the record (`Intent.expires`).
+    A test holds that nothing else reads the time of the record.
   - A run counts for a re-run or a cancel only where the writer's own rule lets the hub name it (`runs.own`, `runs.cancellable`).
     One that belongs to another pull request as well is left alone and asked for nowhere (`run_shared`).
     The mirror keeps of another pull request when it was made and when it last ended, not whether it was open in between; where that decides, or the mirror lacks the run's branch, the case is not judged (`owner_not_kept`).
+    For a cancel those count that were there while the run went, for a re-run those from its intent on, however long after the run that was.
   - Each red run of a re-run is judged by its own ID: one that surely has no further attempt is missing (`partly_followed`), however late the attempt of another one ended.
     Where none is missing and only some are proven, the case is not judged, whether or not the pull request left the head within the hour.
+    It agrees only where the rows prove that at least one run that followed is the pull request's own (#3633).
+    The runs it asks for are those it could select when it was sent: the hub takes those that had ended red by its claim, any other path those that had begun by the record (`parity._selected`).
+  - An attempt that followed one of the same run still going when a cancel was sent began later, so its end answers no such cancel (#3633).
   - The hub's own Ready or hold and the planner's record are one case only in the same stay and with nothing undone between them.
+    A write that ended without being carried out stands only for a record from before its claim (#3633): what the planner recorded after it is a step of its own.
     Only a job of the coordinator may come first, in the same time at the head and after the state it answers began, and only a Review 2 may follow the merge (ADR-1153).
     The state of Review 2 begins with the last of the clean Review 1, the green light checks and the rows of the heavy runs (ADR-3478), that of a fix of red checks with the last of the clean Review 1, the red check and the recorded retry.
   - A Ready, a draft hold or a merge answers no earlier intent once the planner's status refused the step for a pass.
@@ -505,6 +516,7 @@ Since #3542 it also lists since when, until when and after which wait the planne
     For the return to draft, `held` is the very status it answers.
     `waits_for`, `earlier_open` and `not_admin` refuse a Ready and a merge, `summary_missing` a Ready: the assessor allows neither there.
     Such a step is `between_passes` only within a pass after something that can end that very status (`parity.LIFTS`), so a light run that ends at a held head excuses nothing.
+    The two holds are kept apart (#3633): the end of a wait for a person ends `waits_for` alone, and `earlier_open` ends with the last of the named pull requests, never while one of them is open.
   - A fix of red checks waits for `RERUN_WAIT_SECONDS` after every recorded retry, also when the retry is red again already, since no assessor reports `light_red_after_rerun`.
     A fix for missing rows of the heavy runs (`heavy_test_rows`) is a second step of the same kind, without a retry and a wait: neither one answers an intent of the other.
   - A re-run is recorded as soon as one job is red, while other light runs may still go; it asks for each of those that ends red as well (`runs.going`).
@@ -526,15 +538,54 @@ Since #3542 it also lists since when, until when and after which wait the planne
 - A step whose state lasted less than one pass of the planner is not judged either (`between_passes`): the hub often merges within seconds of Ready, and the planner looks once a minute.
   The same holds for a fix ordered on a red job before GitHub ended its run, when the pull request closed within that pass: no row keeps when the job turned red.
   The same holds for an order given before the planner had a pass to record it, when the pull request was then closed or left the head and the planner recorded the step only once it was back.
+  It holds as well where the planner had no assessment of the head from the order until the close, and for a fix right before the close where no light run of the head is kept.
   It is no explained difference, so a day with many of them shows few compared cases instead of parity.
   A Review 2 that follows a merge (ADR-1153) is judged by the same rule: the planner orders it once the light checks are green, so it is a difference only when they were green for a pass before the merge.
 - The result is recorded as audit rows `pr.parity` in the default workgroup of the repository's organization, whose members read the same intents already; so a session of that workgroup reads it with `list_audit`.
-  - Per day and repository: the count of every kind, result and cause, at most 100 unexplained cases with number, head, kind, cause and time, and last the totals (`compared`).
+  - Per day and repository: the count of every kind, result and cause, at most 300 unexplained cases with number, head, kind, cause and time, and last the totals (`compared`).
+    The rows of a day are one statement under the lock of the audit's chain, so they have a bound; every kind and cause has a fair share of it, and `unlisted` counts what has no row of its own (#3633).
   - `no_data` marks a day without a compared case, and `unread` counts the pull requests that were not judged since they have more rows than a statement reads; neither is parity.
   - Any other error records nothing of the day: it stays due, and a later pass compares it whole, up to seven days back.
     The first day of a repository is recorded before it is compared (`begun`), so it stays due like every other one.
+- Since #3633 the causes the first compared day (2026-12-26) showed are read from the kept rows as well:
+  - `coordinator_waited` (`explained`): the coordinator had a reason that by its own code forbids that very order for that pull request and head, without a gap, in every period it drove the pull request while the state of the order stood.
+    A period counts from one pass of the coordinator on, however late it began, and needs its reason from at most one pass after its begin to its end: who drives the pull request again after a pause decides anew.
+    The table `parity_waits.FORBIDS` says of every reason which orders it forbids, and a test asks the coordinator's machine itself for each, so a new reason or another meaning fails it.
+    A gap, a wait that began later than a pass, and a reason that forbids nothing leave the case `unexplained`, whatever another period shows.
+    One task alone drives a pull request at a time, and the one that no longer does writes no row of that; so of several the one with the newest row counts (`parity_waits.together`).
+    Where the same reason stands in two cases of which one lets the order pass, the case is not judged (`reason_not_kept`).
+  - The merge ends no Review 2 (ADR-1153): one the planner ordered before it and nobody gave stays `unexplained`, neither `head_left` nor `coordinator_waited` by a wait that stood until the merge.
+    Only a status that refused it within the hour, or a hand-back before the merge, explains it.
+  - `no_coordinator` is judged per pull request, for all of the time the state of the order stood: no coordinator drove it for a pass then.
+    Before the coordinator's first row, after a hand-back, a close of the pull request or the task, or the end of the mode, nobody orders anything until a later row drives it again.
+    A hand-back ends without a row of its own once the coordinator can drive the pull request (ADR-3398), so it lasts until the first row that can only come from that; while another open pull request of the task has the rows without a number, that can be later than the end itself.
+  - A job counts for an intent up to 60 seconds before the state it answers was recorded (`parity.BEGAN`), since every row of a pass of the coordinator has the time the pass began, and a pass takes at most about its interval.
+    Where the rows do not show every part of that state, the planner's status estimates the rest; a job from before a part they do show answers nothing and is excused by nothing.
+  - Without an intent a stay at a head has one case for each attempt of an order (`parity._attempt`): the fix of a red check, the one for missing rows and the fix of each review are looked at on their own.
+  - `start_repeated` (`explained`): a start whose write ended refused or failed, after which the hub itself carried out a later one of the same head, open cycle and reason within the hour the first one could run.
+    After an attempt of which nothing was carried out and that the hub therefore plans again (`refused:unsent_<code>`, and `refused:limited_<code>` of GitHub's rate limit) that later start explains it however long after it.
+    Without such a start each of these attempts stays `unexplained` (`write_failed`), and a start of another reason explains none of them.
+    What somebody else starts explains none either: a permission the hub lacks would stay invisible as long as people start the light checks by hand.
+    Such a start is of the case of the refused one and no second difference.
+  - `event_not_kept` (`not_judged`): the mirror does not keep the event of runs from before #2801, so nobody knows whether such a run was dispatched; it proves no agreement, no difference and no cancel.
+    A dispatched run is no case of a cancel, whoever ended it.
+  - `send_back_not_kept` (`not_judged`): a return to draft at a held head without an intent; no row keeps whether the pull request was to go back for the hold.
+  - A re-run the hub only records (mode `shadow`) is an order of the coordinator as well, whose session does it: one nothing followed is judged by the coordinator's rows like the others (`coordinator_waited`, `no_coordinator`, `reason_not_kept`).
+    The coordinator's own job `rerun` excuses nothing, since it decided the same and only a further attempt shows that it was done; nor does a wait excuse a re-run the hub sends itself.
+  - A running fix holds more than its own kind (`parity_waits.BESIDE_FIX`), as the machine decides it: the fix of a Review 2 holds the re-run and the fix of a red check, which come before the fix of a Review 1; the fix of a red check holds the re-run, and a Review 1 while the check is red.
+    While the checks are pending again beside that fix, a Review 2 waits for them.
+    Which of them it was is read from the kept reviews and light runs of the head.
+  - The writes the hub ended as done after another one of the same Ready are the first one's case (`parity._again`): several sessions ask for one Ready within seconds.
+  - Who merged is asked before every agreement: a merge a person did or ordered is `person_merge`, with an intent of the hand-over or without, and proves nothing of it; one whose origin no row names is not judged (`actor_not_kept`).
+  - `merged_not_green` (`unexplained`): an ordinary pull request was merged while the kept light runs of its head were red, still going or missing, whoever merged it.
+    It comes before `person_merge` and every agreement, so such a merge never passes unnoticed, and it stays one case with the intent it ended.
+    It is not seen while the mirror is not current, where the platform runs the light checks itself (DFXswiss/backend), for a release step or a pull request on no route, and for a head of which a light run names other pull requests alone.
+    The comparison takes the light workflows the hub knows now, so one that did not exist at the time of the merge reads as missing.
+  - The rows of the coordinator are read by task and time, page by page back to the time in question (the index `audit_org_target_action_newest`), instead of the newest 1,000 of a task; `jobs_cut` remains only where the row that stood then is more than five pages older.
+- The planner orders no Review 1 for a head that adds nothing to its base (#3633), as the coordinator gives none, and its status says `no_change_yet`.
+  The intent has its name from the head alone, so it is recorded in the first pass that sees a change.
 - Limits: the mirror does not keep who started, re-ran or cancelled a run.
-  A start without an intent is therefore a difference only as the first one of an open cycle, where the planner saw the light checks as missing for a pass, with every recorded start before it lost, or GitHub refused the hub's own start before it.
+  A start without an intent is therefore a difference only as the first one of an open cycle, where the planner saw the light checks as missing for a pass, and every recorded start before it was stale; after one that GitHub refused or that failed it is of that one's case (`start_repeated`, `write_failed`).
   Every other start, one before the hub's own intent included, whatever became of that intent, and every re-run without an intent is not judged (`starter_not_kept`).
   A re-run the planner failed to plan is one of them, so the evidence of `ci_rerun` rests on its recorded intents alone.
   The mirror keeps the end of a further attempt, never its beginning, so one that ended after the pull request had left the head decides nothing (`came_late`); the same holds for a review.
@@ -549,7 +600,7 @@ Since #3542 it also lists since when, until when and after which wait the planne
   The hub keeps no end of `not_admin` and `summary_missing`, so a Ready or a merge within a pass after one reads as a difference.
   Nor does it keep when the rows of the heavy runs came, which happens by itself at the same head: a Ready or a merge right after `heavy_test_rows` is not judged.
   The same holds after a status of the light checks where no light run is kept, since they may have turned green right before it.
-  Of a re-run the hub sends itself, the time it was sent is not kept, so the fix of red checks counts as due only after the hour it can be sent in and the wait.
+  The fix of red checks counts as due from the claim of the hub's own re-run and the wait after it; only where no row says that the hub claimed it, after the hour it can be sent in and the wait.
   A pass that takes longer than its minute can leave a state unseen that lasted just over it.
 - The statuses are read for the heads the compared day can name or be judged by (`parity_store.touched`), so the heads a long-lived pull request left earlier do not make it `unread`.
   A bound by time alone would lose the status that stood at the begin of the day, since one stands until the next of its head.
@@ -558,7 +609,10 @@ Since #3542 it also lists since when, until when and after which wait the planne
   Where another path follows every intent, no case is `unexplained`; without one of the intents, nothing agrees in its place.
   Since the second review of #3400 it also plays the hub's own starts, re-runs, cancels and Readies with stale, refused and partly sent ones, closes of seconds, and runs of two pull requests; every intent is one case, a removed intent or fact never leaves an agreement, and the days a history is cut into have together the cases of the whole.
   It also interrupts the planner's statuses, and plays worlds in which nobody carries out one kind of step: there an intent is explained only by a departure or a status that really ended its time.
-  It plays no draft hold by the hub and no recovery of a start; it shows that the comparison follows the planner, not that production does.
+  Since #3633 it also plays the coordinator's own rows for its orders: waits, hand-backs, the end of its mode and its return, orders nobody gives, refused starts after which the hub itself, somebody else or nobody starts the light checks, and runs without a kept event.
+  Its hub claims a write up to ten minutes after the record, its heads are left and returned to, and it waits for a person and for an earlier pull request at once.
+  `test_parity_reference.py` holds the comparison against a judge that knows the truth: in small invented worlds that may go wrong it keeps who did what and why, and says of each intent and of each step without one which results are right.
+  The simulation plays no draft hold by the hub and no recovery of a start; it shows that the comparison follows the planner, not that production does.
 
 ## Consequences
 

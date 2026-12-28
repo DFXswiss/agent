@@ -3,10 +3,10 @@
 // to a node below it means: the upper one started the lower one. Each session shows exactly its model (in words), its
 // start time and, in a read the hub did not cut, how many sessions or tasks it started; a task's main session also its
 // title, a link to the task (whose tab "Sessions" is the tree of that one task, E-61) and, in its menu, the pin and its
-// session page. The header names the time of
-// the data and the number of sessions, in total and per model. Structure only: no prompt, no answer, no tool call.
-// The look is the DFX Work design's: one card per creator (initials, name, how many it started), a row per session
-// with its disclosure, the title, the model as a word, the time and the count in mono, the pin in the row's menu.
+// session page. The header names the time of the data and the number of sessions, in total and per model. Structure
+// only: no prompt, no answer, no tool call. The look is the DFX Work design's: one card per creator (initials, name,
+// how many it started), a row per session with its disclosure, the title, the model as a word, the time and the count
+// in mono, the pin in the row's menu.
 //
 // Data: one read of the hub (`core/sessions/starts.ts`, `loadStarts`), shown as it is with the hub's figures of the
 // head and of each creator's card (owner rule 2026-12-10: nothing is counted here); live: what the store holds that was
@@ -18,10 +18,11 @@
 // what the person may no longer read is not shown: a read or a live channel ended by a final refusal (`DROPPED`) and a
 // workgroup lost in the verified organization state (from the workgroups the person reads or from those released to
 // support, two sets kept apart) drop the tree at once, and the first arrival of that state checks the listed tasks once
-// against the workgroups the person reads; a discarded answer writes nothing. No ID stands on the page or in
-// a tooltip, and nothing only a tooltip carries (the start time is the shared `TimeLabel`); where no link leads to it,
-// an ID is behind a copy control (`NameWithId`). The rows go through `WindowedList` (`starts.tree`), memoized on their
-// content.
+// against the workgroups the person reads; a discarded answer writes nothing. No ID stands on the page or in a tooltip,
+// and nothing only a tooltip carries (the start time is the shared `TimeLabel`); where no link leads to it, an ID is
+// behind a copy control (`NameWithId`). The rows go through `WindowedList` (`starts.tree`), memoized on their content.
+// The page is the list page of the tree, which the hub answers in one read up to its own bounds: nothing stands below
+// it, so it has no limit of ten entries.
 //
 // Below a creator the tasks stand in up to four groups ("Waiting", "Running", "No agent", "Finished"; `startLines`),
 // each a row of the same flat list with the shared toggle of a list row (`DisclosureTrigger`): the hub names each

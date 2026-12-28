@@ -23,8 +23,9 @@
 //   sealed use; one retry after a concurrent write. The user's primary record of the second provider is written by its
 //   kind (`PUT /v1/me/credentials/{kind}`), the one route the hub takes it on, and says there when the edit left the
 //   login alone (`same_login`), so a new name or note never counts as a new login. `renameSubscription`,
-//   `noteSubscription`, `logoutSubscription` (drops the token) and `setSubscriptionUse` (`null` = measure only) build
-//   on it. The primary record of the first provider is never changed here (`invalid_argument`).
+//   `noteSubscription`, `logoutSubscription` (drops the token) and `setSubscriptionUse` (only what the person
+//   changed, onto the use the record holds then) build on it. The primary record of the first provider is never changed
+//   here (`invalid_argument`).
 // - `removeSubscription`: `DELETE /v1/subscriptions/{id}` (`404` counts as done; the user's own login of the second
 //   provider is refused at a hub that cannot remove it by its ID, `removeById`).
 // - KOR-73 (ADR-100): a further subscription may hold its own `mailbox` (the body of `credentials/mailbox.json`,
@@ -168,8 +169,11 @@ export interface Subscription {
   /** The crypto or form code of an `unverifiable` record, or why an `unchecked` one has no verdict. */
   readonly code: string | null;
   /** Why what a login needs is not known although its record opened: `NEED_LOADING` until an older hub's figures are
-   *  there, else their code. Only the verdict is missing (`unchecked`, `code` null); absent for every other one. */
+   *  there, else their code. Only the verdict is missing (`unchecked`, `code` null), or it is the one shown before the
+   *  list was read again (`keptNeed`); absent for every other one. */
   readonly needCode?: string;
+  /** The version of the record whose need an older hub names in its figures alone; absent for every other one. */
+  readonly needVersion?: number;
   readonly name: string | null;
   readonly note: string | null;
   readonly email: string | null;
@@ -447,7 +451,7 @@ export async function entryFrom(
     provider: opened.provider,
     status,
     code: null,
-    ...(unread !== null && { needCode: unread }),
+    ...(unread !== null && { needCode: unread, needVersion: opened.header.version as number }),
     name: textOr(body.name),
     note: textOr(body.note),
     email: emailOf(opened.provider, body),
@@ -467,8 +471,16 @@ function withNeed(item: Subscription, found: NeedFound): Subscription {
   const { needCode, ...rest } = item;
   if (needCode === undefined) return item;
   return 'need_code' in found
-    ? { ...rest, needCode: found.need_code }
+    ? { ...rest, status: 'unchecked', needCode: found.need_code }
     : { ...rest, status: statusOf(listedNeed(found.need)) };
+}
+
+/** `item`, whose need is still to come, with the verdict that `before` (an earlier read) has on the same version of its
+ *  record, so a page that reads again does not lose it for the time the figures take (`keptNeeds` of "My
+ *  subscriptions"). */
+function keptNeed(item: Subscription, before: Subscription | undefined): Subscription {
+  if (item.needCode !== NEED_LOADING || before === undefined || before.status === 'unchecked') return item;
+  return before.needVersion === item.needVersion ? { ...item, status: before.status } : item;
 }
 
 /** Every own subscription (module comment), most room first, the records read side by side (at most `RECORD_READS` at
@@ -476,8 +488,8 @@ function withNeed(item: Subscription, found: NeedFound): Subscription {
  *  of `shown` (an earlier read) for the listed records that are still to come; one that cannot be read is a row of its
  *  own (`unchecked` with the code), only a list or keys that cannot be read fail the whole. What a login needs that an
  *  older hub names in its figures alone (`needIn`) is read beside the records and holds back none: until it is there
- *  that login is opened and without a verdict (`needCode`), and `all` says that every record is read and only such a
- *  need was still to come. The figures are asked for only while `live`. */
+ *  that login is opened and has the verdict of `shown` (`keptNeed`) or none (`needCode`), and `all` says that every
+ *  record is read and only such a need was still to come. The figures are asked for only while `live`. */
 export async function loadSubscriptions(
   context: RequestsContext,
   onPart: (rows: readonly Subscription[], all: boolean) => void = () => undefined,
@@ -493,7 +505,8 @@ export async function loadSubscriptions(
     orgs,
     meOrgs(me.profile).map((item) => item.org_id),
   );
-  const known = new Map(shown.map((item): [string, Subscription | null] => [item.id, item]));
+  const before = new Map(shown.map((item) => [item.id, item]));
+  const known = new Map<string, Subscription | null>(before);
   const rows = () =>
     listed
       .map((meta) => known.get(meta.id) ?? null)
@@ -515,7 +528,8 @@ export async function loadSubscriptions(
   /** Sets the row `id` with the need read for it so far. */
   const keep = (id: string, item: Subscription | null) => {
     const found = needs.get(id);
-    known.set(id, item !== null && found !== undefined ? withNeed(item, found) : item);
+    if (item === null) known.set(id, null);
+    else known.set(id, found === undefined ? keptNeed(item, before.get(id)) : withNeed(item, found));
     onPart(rows(), left === 0 && waiting.length > 0);
   };
   const records = inTurn(listed, RECORD_READS, async (meta) => {
@@ -1028,17 +1042,44 @@ export function setSubscriptionMailbox(
   );
 }
 
-/** The use of a further subscription; `null` or nothing allowed = measure only. */
-export function setSubscriptionUse(context: RequestsContext, id: string, use: SubscriptionUse | null): Promise<void> {
-  const orgs = [...new Set(use?.orgs ?? [])].sort();
-  const wanted = { pool: use?.pool ?? false, orgs };
-  if (!isUse(wanted)) refuse('invalid_argument');
-  return changeSubscription(context, id, (body, provider) => {
+/** The use was changed elsewhere so that the person's choice does not hold any more; `use` is the current one. */
+export class UseChanged extends RequestError {
+  constructor(readonly use: SubscriptionUse) {
+    super('use_changed');
+  }
+}
+
+/** Writes what the person changed of the use of a further subscription onto the one its record holds at the write:
+ *  `seen` is the use the person started from, `wanted` the chosen one, `null` "only measure". An organization or the pool
+ *  the person left alone stays as another device set it meanwhile. "Only measure" with a release the person has not seen
+ *  is refused (`UseChanged`): neither withdrawing it unseen nor leaving it would be what was chosen. A choice both sides
+ *  changed is the same one on both, as each is only on or off. Returns the use the record then holds. */
+export async function setSubscriptionUse(
+  context: RequestsContext,
+  id: string,
+  seen: SubscriptionUse,
+  wanted: SubscriptionUse | null,
+): Promise<SubscriptionUse> {
+  const mine: SubscriptionUse = wanted ?? { pool: false, orgs: [] };
+  if (!isUse({ ...mine, orgs: [...new Set(mine.orgs)] })) refuse('invalid_argument');
+  let written = mine;
+  await changeSubscription(context, id, (body, provider) => {
     // a subscription of the second provider serves its owner's sessions alone
     if (provider === 'openai') refuse('invalid_argument');
+    const now: SubscriptionUse = isUse(body.use) ? body.use : { pool: false, orgs: [] };
+    const unseen = now.orgs.filter((org) => !seen.orgs.includes(org));
+    if (wanted === null && (unseen.length > 0 || (now.pool && !seen.pool))) throw new UseChanged(now);
+    const kept = now.orgs.filter((org) => seen.orgs.includes(org) && mine.orgs.includes(org));
+    const added = mine.orgs.filter((org) => !seen.orgs.includes(org));
+    written = {
+      pool: mine.pool === seen.pool ? now.pool : mine.pool,
+      orgs: [...new Set([...kept, ...unseen, ...added])].sort(),
+    };
+    if (!isUse(written)) refuse('invalid_argument');
     delete body.use;
-    if (wanted.pool || wanted.orgs.length > 0) body.use = wanted;
+    if (written.pool || written.orgs.length > 0) body.use = written;
   });
+  return written;
 }
 
 /** Removes a subscription (`404` counts as done); `second` as `fetchSubscription` has it. */

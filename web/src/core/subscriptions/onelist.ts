@@ -122,14 +122,15 @@ async function ownChanged(context: RequestsContext): Promise<{ readonly updated_
   }
 }
 
-/** `GET /v1/me/subscriptions` with every own subscription in `subscriptions` (module comment). */
+/** `GET /v1/me/subscriptions` with every own subscription in `subscriptions` (module comment). The answer of a hub before
+ *  the one list is marked `older`: its figures may take up to a minute, so no row waits for them. */
 export async function ownList(context: RequestsContext): Promise<unknown> {
   const { body, one } = await asked(context, OWN_LIST);
   if (one || !isRecord(body) || !Array.isArray(body.subscriptions)) return body;
   const record = await fetchRecord(context, PROGRAM_KIND);
-  if (record === null) return body;
+  if (record === null) return { ...body, older: true };
   const second = { ...secondRow({ record, ...(await ownChanged(context)) }), need_code: NEED_LOADING, by_kind: true };
-  return { ...body, subscriptions: newestFirst([...body.subscriptions, second]) };
+  return { ...body, older: true, subscriptions: newestFirst([...body.subscriptions, second]) };
 }
 
 /** `GET /v1/orgs/{org}/subscriptions?records=sealed` with every subscription of the organization in `subscriptions` and

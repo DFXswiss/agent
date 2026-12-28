@@ -379,13 +379,13 @@ class UsageMeter:
 
     def finish(self) -> None:
         """The end of the answer. An ordinary stream's last event counts also without its empty line. A window answer
-        is not passed on (`unread`, fail closed) when it ends in such an event or in a line without its end, when it is
-        a JSON answer behind a byte order mark, or when it does not parse. An answer without any event is refused when
-        the request asked for JSON (empty, or a text such as an error page), and passed on empty when it asked for a
-        stream, whatever else it holds: nothing of it reaches the client, so it cannot make the agent act, and the
-        client asks again without streaming at once, where it only repeats the streaming request after a refusal. A text
-        whose last line has no end, or one or two bytes that begin a byte order mark, are refused for a stream too,
-        because they may be cut off."""
+        is not passed on (`unread`, fail closed) when it ends in such an event or in a line with more than white space
+        that has no end, when it is a JSON answer behind a byte order mark, or when it does not parse. An answer without
+        any event is refused when the request asked for JSON (empty, or a text such as an error page), and passed on
+        empty when it asked for a stream, whatever else it holds: nothing of it reaches the client, so it cannot make
+        the agent act, and the client asks again without streaming at once, where it only repeats the streaming request
+        after a refusal. A text whose last line has no end and holds more than white space, or one or two bytes that
+        begin a byte order mark, are refused for a stream too, because they may be cut off."""
         if self._lost:
             return
         if self._reader.json:

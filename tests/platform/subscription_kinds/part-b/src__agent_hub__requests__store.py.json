@@ -1,0 +1,8 @@
+{
+  "source": "src/agent_hub/requests/store.py",
+  "why": "Requests list the kinds by hand and give one kind a slot of its own.",
+  "found": {
+    "kind": 2,
+    "alias": 3
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_runner/model/usage.py",
+  "why": "Foreign use is told apart by comparing with one provider.",
+  "found": {
+    "provider": 1
+  }
+}

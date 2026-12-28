@@ -7,11 +7,14 @@
 // error code with the device's sentence of a failed operation (it names the one next step, e.g. when a rule of the
 // GitHub account refuses a commit; plain React text from the verified result), and "Duplicate of …" linking the
 // original. Listed issues and pull requests show number (linked), title,
-// state and labels; a read issue shows its text and its page of comments. Text from GitHub is untrusted: it is only
+// state and labels; a read issue shows its text and its comments. A card shows the first ten of them and, with more,
+// "Show all" to their list page (`resultLink`, `screens/task/ResultScreen.tsx`); ten labels of an entry, all of them on
+// that page as well ("All labels"), since not every reader of the task may read the entry at GitHub. The list page lies
+// below the address its reader reads the task at (`task-pages.ts`). Text from GitHub is untrusted: it is only
 // rendered as React text (never as HTML or Markdown), links are https only (`httpsUrl`, and bare URLs in an issue's
 // text and comments through `LinkedText` with `HTTPS_ONLY`). Bare URLs of the subject follow the chat's link rules. Unverifiable parameters or
 // results are shown as such with their code, never as content.
-import { useEffect, useMemo } from 'react';
+import { createContext, useContext, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { LINK_REL } from '../../../core/chat/links';
 import { runFailed, type TestRunResult } from '../../../core/chat/testrun';
@@ -19,6 +22,7 @@ import { ensureOperations, loadOperation } from '../../../core/operations/load';
 import {
   type Fact,
   ISSUE_VALUES,
+  type IssueComment,
   type IssueContent,
   type ListEntry,
   type Listing,
@@ -28,13 +32,16 @@ import {
 } from '../../../core/operations/view';
 import { useStore } from '../../hooks/useStore';
 import { OpenLog } from '../../logs/LogView';
+import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import type { RingKind } from '../../calm/ring';
 import { StateLabel } from '../../calm/StateLabel';
 import { useSummaryText } from '../test.run';
 import { TriggeredBy } from '../../task-tabs/people';
 import { HTTPS_ONLY, LinkedText } from '../../task-tabs/chat/LinkedText';
 import { useI18n } from '../../i18n';
+import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
+import { useTaskPages } from '../../task-pages';
 import { useKeyedText } from '../../work/TaskName';
 import '../../../core/i18n/lazy/operations';
 import '../../../core/i18n/lazy/testrun';
@@ -111,6 +118,14 @@ export function StateBadge({ state }: { readonly state: string }) {
 export const operationLink = (org: string, task: string, operation: string): string =>
   `/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}?tab=operations&op=${encodeURIComponent(operation)}`;
 
+/** The list page of what one operation answered with, below the task's address `pages`: its issues, pull requests or
+ *  comments. */
+export const resultLink = (pages: string, operation: string): string =>
+  `${pages}/operations/${encodeURIComponent(operation)}/result`;
+
+/** The list page of the shown result: a card names it for its entries; on that page it is the page itself (''). */
+export const ResultAddress = createContext('');
+
 export function FactItem({ fact, org }: { readonly fact: Fact; readonly org: string }) {
   const { t } = useI18n();
   const label = t(`operations.fact.${fact.label}`);
@@ -153,7 +168,7 @@ function IssueNumber({ entry }: { readonly entry: ListEntry }) {
   );
 }
 
-/** Number, title, state (closed, draft) and labels of an issue or pull request. */
+/** Number, title, state (closed, draft) and the first ten labels of an issue or pull request. */
 function EntryHead({ entry }: { readonly entry: ListEntry }) {
   const { t } = useI18n();
   return (
@@ -169,37 +184,80 @@ function EntryHead({ entry }: { readonly entry: ListEntry }) {
           {t('operations.draft')}
         </span>
       )}
-      {entry.labels.map((label) => (
-        <span
-          key={label}
-          className="ml-1 rounded bg-indigo-50 px-1 text-xs text-indigo-900"
-          data-testid="operation.entry.label"
-        >
-          {label}
+      {entry.labels.slice(0, OVERVIEW_LIMIT).map((label) => (
+        <span key={label} className="ml-1">
+          <LabelRow item={label} />
         </span>
       ))}
+      <AllLabels entry={entry} className="ml-1 text-xs text-blue-800 underline" />
     </>
   );
 }
 
-function ListingView({ listing }: { readonly listing: Listing }) {
+/** A label of an issue or pull request. */
+export function LabelRow({ item: label }: RowProps<string>) {
+  return (
+    <span className="rounded bg-indigo-50 px-1 text-xs text-indigo-900" data-testid="operation.entry.label">
+      {label}
+    </span>
+  );
+}
+
+/** "All labels" of an entry with more than ten: they stand on the list page of the result (`?labels=<number>`). */
+export function AllLabels({ entry, className }: { readonly entry: ListEntry; readonly className: string }) {
+  const { t } = useI18n();
+  const address = useContext(ResultAddress);
+  if (entry.labels.length <= OVERVIEW_LIMIT) return null;
+  return (
+    <Link
+      className={className}
+      to={`${address}?labels=${entry.number}`}
+      aria-label={t('operations.labels.all-named', { number: entry.number })}
+      data-testid="operation.entry.labels-all"
+    >
+      {t('operations.labels.all')}
+    </Link>
+  );
+}
+
+export const labelKey = (label: string): string => label;
+export const entryKey = (entry: ListEntry): string => String(entry.number);
+export const commentKey = (comment: IssueComment): string => comment.id;
+
+/** A listed issue or pull request. */
+export function EntryRow({ item: entry }: RowProps<ListEntry>) {
+  return (
+    <div className="break-words" data-testid="operation.entry" data-number={entry.number}>
+      <EntryHead entry={entry} />
+      {entry.author !== null && <span className="ml-1 text-xs text-gray-600">{entry.author}</span>}
+    </div>
+  );
+}
+
+/** A comment of a read issue. */
+export function CommentRow({ item: comment }: RowProps<IssueComment>) {
+  return (
+    <div data-testid="operation.issue.comment">
+      <p className="text-xs text-gray-600">
+        {comment.author ?? '?'}
+        {comment.createdAt !== null && (
+          <time className="ml-1" dateTime={comment.createdAt}>
+            {comment.createdAt.slice(0, 10)}
+          </time>
+        )}
+      </p>
+      <p className="whitespace-pre-wrap break-words" data-testid="operation.issue.comment.body">
+        <LinkedText text={comment.body} schemes={HTTPS_ONLY} />
+      </p>
+    </div>
+  );
+}
+
+/** What a listing leaves out: a further page at GitHub, content over the size limit. */
+export function ListingNotes({ listing }: { readonly listing: Listing }) {
   const { t } = useI18n();
   return (
-    <div className="flex flex-col gap-1 text-sm" data-testid="operation.listing" data-kind={listing.kind}>
-      {listing.entries.length === 0 ? (
-        <p className="text-gray-600" data-testid="operation.listing.empty">
-          {t(`operations.listing.empty.${listing.kind}`)}
-        </p>
-      ) : (
-        <ul className="flex max-h-80 flex-col gap-1 overflow-y-auto">
-          {listing.entries.map((entry) => (
-            <li key={entry.number} className="break-words" data-testid="operation.entry" data-number={entry.number}>
-              <EntryHead entry={entry} />
-              {entry.author !== null && <span className="ml-1 text-xs text-gray-600">{entry.author}</span>}
-            </li>
-          ))}
-        </ul>
-      )}
+    <>
       {listing.nextPage !== null && (
         <p className="text-xs text-gray-600" data-testid="operation.listing.next">
           {t('operations.listing.next', { page: listing.nextPage })}
@@ -210,11 +268,61 @@ function ListingView({ listing }: { readonly listing: Listing }) {
           {t('operations.truncated')}
         </p>
       )}
+    </>
+  );
+}
+
+/** What the comments of a read issue leave out, as `ListingNotes`. */
+export function CommentNotes({ issue }: { readonly issue: IssueContent }) {
+  const { t } = useI18n();
+  return (
+    <>
+      {issue.commentsNextPage !== null && (
+        <p className="text-xs text-gray-600" data-testid="operation.issue.next">
+          {t('operations.issue.next', { page: issue.commentsNextPage })}
+        </p>
+      )}
+      {issue.truncated && (
+        <p className="text-xs text-gray-600" data-testid="operation.truncated">
+          {t('operations.truncated')}
+        </p>
+      )}
+    </>
+  );
+}
+
+function ListingView({ listing, all }: { readonly listing: Listing; readonly all: string }) {
+  const { t } = useI18n();
+  return (
+    <div className="flex flex-col gap-1 text-sm" data-testid="operation.listing" data-kind={listing.kind}>
+      {listing.entries.length === 0 ? (
+        <p className="text-gray-600" data-testid="operation.listing.empty">
+          {t(`operations.listing.empty.${listing.kind}`)}
+        </p>
+      ) : (
+        <Overview
+          total={null}
+          more={listing.entries.length > OVERVIEW_LIMIT}
+          allTo={all}
+          testId="operation.listing"
+          inner
+        >
+          <OverviewList<ListEntry>
+            items={listing.entries}
+            getKey={entryKey}
+            Row={EntryRow}
+            label={t(`operations.fact.${listing.kind}`)}
+            framed={false}
+            testId="operation.listing.list"
+          />
+        </Overview>
+      )}
+      <ListingNotes listing={listing} />
     </div>
   );
 }
 
-function IssueView({ issue }: { readonly issue: IssueContent }) {
+function IssueView({ issue, all }: { readonly issue: IssueContent; readonly all: string }) {
   const { t } = useI18n();
   return (
     <div className="flex flex-col gap-1 text-sm" data-testid="operation.issue" data-number={issue.number}>
@@ -246,34 +354,18 @@ function IssueView({ issue }: { readonly issue: IssueContent }) {
         {t('operations.issue.comments', { shown: issue.comments.length, total: issue.commentsTotal ?? '?' })}
       </p>
       {issue.comments.length > 0 && (
-        <ol className="flex max-h-80 flex-col gap-2 overflow-y-auto">
-          {issue.comments.map((comment) => (
-            <li key={comment.id} className="rounded border border-gray-100 p-2" data-testid="operation.issue.comment">
-              <p className="text-xs text-gray-600">
-                {comment.author ?? '?'}
-                {comment.createdAt !== null && (
-                  <time className="ml-1" dateTime={comment.createdAt}>
-                    {comment.createdAt.slice(0, 10)}
-                  </time>
-                )}
-              </p>
-              <p className="whitespace-pre-wrap break-words" data-testid="operation.issue.comment.body">
-                <LinkedText text={comment.body} schemes={HTTPS_ONLY} />
-              </p>
-            </li>
-          ))}
-        </ol>
+        <Overview total={null} more={issue.comments.length > OVERVIEW_LIMIT} allTo={all} testId="operation.issue" inner>
+          <OverviewList<IssueComment>
+            items={issue.comments}
+            getKey={commentKey}
+            Row={CommentRow}
+            label={t('operations.comments.label')}
+            framed={false}
+            testId="operation.issue.comments"
+          />
+        </Overview>
       )}
-      {issue.commentsNextPage !== null && (
-        <p className="text-xs text-gray-600" data-testid="operation.issue.next">
-          {t('operations.issue.next', { page: issue.commentsNextPage })}
-        </p>
-      )}
-      {issue.truncated && (
-        <p className="text-xs text-gray-600" data-testid="operation.truncated">
-          {t('operations.truncated')}
-        </p>
-      )}
+      <CommentNotes issue={issue} />
     </div>
   );
 }
@@ -324,6 +416,7 @@ export function CardBody({
   // the one task a card names - the task a person request captured (ADR-351) - by its key before its title while work
   // management is on and the store holds its row (ADR-906 section 2; WM-06); the subject as before otherwise
   const subject = useKeyedText(capturedTask(view), view.subject ?? '');
+  const all = resultLink(useTaskPages(org, task), view.id);
   return (
     <div
       className="flex flex-col gap-1"
@@ -357,8 +450,10 @@ export function CardBody({
         </ul>
       )}
       {run && view.testRun !== null && <TestRunLine run={view.testRun} wg={wg} task={task} />}
-      {view.listing !== null && <ListingView listing={view.listing} />}
-      {view.issue !== null && <IssueView issue={view.issue} />}
+      <ResultAddress.Provider value={all}>
+        {view.listing !== null && <ListingView listing={view.listing} all={all} />}
+        {view.issue !== null && <IssueView issue={view.issue} all={all} />}
+      </ResultAddress.Provider>
       {view.duplicateOf !== null && (
         <Link
           className="text-sm text-blue-800 underline"

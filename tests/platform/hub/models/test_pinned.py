@@ -725,7 +725,7 @@ def test_a_relayed_family_without_a_record_of_its_kind_fails_with_credential(key
 def test_the_second_program_walks_its_own_record_under_ck_like_the_first(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, body: dict[str, str], kind: str
 ) -> None:
-    """A task pinned to the second program's family walks the one own step of its pinned kind (`program_step`): the
+    """A task pinned to the second program's family walks the one own step of its pinned kind (`own_step`): the
     owner's record `openai_<kind>` in `hub.credential`, which every device holding the owner's `CK` opens. Without it
     `credential`; with it the order names the pinned kind from the own record - no central executor, no relay, no
     record of the central store is asked, and nothing else (a Claude record, the organization's subscription, DFX
@@ -785,25 +785,23 @@ def test_the_second_programs_family_keeps_its_access_once_the_task_read_producti
 
         read = dataclasses.replace(facts, logs=True)
         reader = access_module.Reader(connection, read, hub.config.model_catalog, read.org)
-        kept = access_module._program_order(connection, read, reader)
-        assert kept is not None
+        kept = access_module._walked(connection, read, reader, None, None)
         assert (kept.kind, kept.source) == (body["access_kind"], "own")
         assert not access_module._logs_bar(read)
 
-        def never(*_args: Any) -> Any:
+        def never(*_args: Any, **_names: Any) -> Any:
             raise AssertionError("no record is read once the task has read production logs")
 
-        # a family outside the closed list fails closed exactly as before the amendment
+        # a family outside the closed list fails closed exactly as before the amendment, also for the hosted
+        # orchestrator, whose walk takes the organization's subscriptions alone (`pooled`)
         monkeypatch.setattr(combinations, "LOG_PROVIDERS", frozenset({"claude"}))
-        monkeypatch.setattr(access_module, "program_step", never)
-        monkeypatch.setattr(access_module, "org_program_step", never)
+        monkeypatch.setattr(access_module, "own_step", never)
+        monkeypatch.setattr(access_module, "_program_reads", never)
         reader = access_module.Reader(connection, read, hub.config.model_catalog, read.org)
         assert access_module._logs_bar(read)
-        assert access_module._program_order(connection, read, reader) == Order(reason=access_module.QUOTA)
-        # no step was read (`Reader.program`), so the former access is judged fail closed (`Reader._former_program`)
-        assert reader.program == {}
-        # the first program's session is not this rule's (its walk keeps its own, `walk` with `logs`)
-        assert access_module._program_order(connection, dataclasses.replace(read, pinned=None), reader) is None
+        for hosted in (None, read.org):
+            assert access_module._walked(connection, read, reader, hosted, None) == Order(reason=access_module.QUOTA)
+        assert reader.seen == {}  # no step was read
 
 
 def test_the_second_programs_record_of_the_other_kind_never_counts(keys: Keys) -> None:
@@ -1138,10 +1136,6 @@ def test_effective_and_the_request_rules() -> None:
     assert not pinning.NONE.names_combination
 
 
-GOOGLE_KEY = {"agent_program": "antigravity-cli", "provider_family": "google", "access_kind": "api_key"}
-TERMINAL = pinning.TERMINAL_WINDOW
-
-
 def test_a_captured_task_and_an_analysis_run_the_first_and_the_second_program(keys: Keys) -> None:
     """The owner's decision of 2026-12-14 (ADR-1027): a captured task takes a workgroup default of the second program
     and may name it; the third program it names is refused at `/agent_program`, and a default of the third program
@@ -1174,7 +1168,8 @@ def test_a_captured_task_and_an_analysis_run_the_first_and_the_second_program(ke
     # a task that is started takes the default's program as before
     started = desk.create(writer)
     assert started.json()["task"]["combination"] == {**GOOGLE_KEY, "model_id": None}
-    # an analysis takes the same rule (`limited`, `defaults.within`); a window has a test of its own below
+    # an analysis takes the same rule (`limited`, `defaults.within`); a window, a task handled by an orchestrator
+    # session and the hosted orchestrator: `test_session_types`
     hub, wg, catalog = keys.hub, UUID(desk.wg), keys.hub.config.model_catalog
     named_codex = pinning.Requested(dict(CODEX_KEY), frozenset(CODEX_KEY))
     named_google = pinning.Requested(dict(GOOGLE_KEY), frozenset(GOOGLE_KEY))
@@ -1194,59 +1189,6 @@ def test_a_captured_task_and_an_analysis_run_the_first_and_the_second_program(ke
         assert _put(keys, {**CODEX_KEY, "model_id": None}).status_code == 200
         codex_pin = combinations.find(*CODEX_KEY.values())
         assert defaults.within(connection, wg, user, root, combinations.FULL_PROGRAMS) == (codex_pin, None)
-        assert defaults.within(connection, wg, user, root, pinning.WINDOW_PROGRAMS) == (ALLOWED[0], None)
-        assert _put(keys, {**CLAUDE_KEY, "model_id": None}).status_code == 200
-        assert defaults.within(connection, wg, user, root, pinning.WINDOW_PROGRAMS) == (ALLOWED[1], None)
-
-
-def test_a_window_of_the_agent_tool_runs_only_the_first_program(keys: Keys) -> None:
-    """A window (`start`, E-56, ADR-544: the person types into the first program's terminal): the second and the third
-    program have no terminal frontend - naming one is `409 combination_unavailable` with the reason `terminal_window`,
-    an unknown program `400` at `/agent_program`, and a default of another program gives it the first program."""
-    desk, writer = _desk(keys), keys.bill.scene.writer
-    assert _put(keys, {**CODEX_KEY, "model_id": None}).status_code == 200
-
-    def window(**extra: Any) -> Any:
-        task = new_id()
-        events = desk.task_events(writer, task)[:1]
-        body = {"task_id": task, "wg_id": desk.wg, "events": events, "start": True, **extra}
-        return writer.browser.post("/v1/tasks", json=body)
-
-    opened = window()
-    assert opened.status_code == 200, opened.text
-    # it starts its agent now, so it takes the organization's role model of its handling, which the first program's
-    # combination allows (ADR-1012 section 7 (a) and (c)); a captured task gets none before its first agent
-    assert opened.json()["task"]["combination"] == {**ALLOWED[0].as_json(ROLE_MODEL)}
-    for named in (CODEX_KEY, GOOGLE_KEY):
-        refused = window(**named)
-        assert refused.status_code == 409, refused.text
-        assert (refused.json()["error"], refused.json()["detail"]) == ("combination_unavailable", {"reason": TERMINAL})
-    first = window(**CLAUDE_KEY)
-    assert first.status_code == 200, first.text
-    hub, wg, catalog = keys.hub, UUID(desk.wg), keys.hub.config.model_catalog
-    unknown = pinning.Requested({**CLAUDE_KEY, "agent_program": "x"}, frozenset(CLAUDE_KEY))
-    with hub.pool.connection() as connection, pytest.raises(HubError) as error:
-        pinning.for_new_task(connection, wg, unknown, None, catalog, creator=_creator(keys), window=True)
-    assert (error.value.code, error.value.detail) == ("request_invalid", {"pointers": ["/agent_program"]})
-
-
-def test_a_task_handled_by_an_orchestrator_session_runs_only_the_first_program(keys: Keys) -> None:
-    """The owner's decision of 2026-12-13 (`first_only`, kept with the decision of 2026-12-14): another program such a
-    task names is `400 request_invalid` at `/agent_program` - no `terminal_window`, it is no window - and a default of
-    another program gives it the first program."""
-    assert _put(keys, {**CODEX_KEY, "model_id": None}).status_code == 200
-    hub, wg, catalog, creator = keys.hub, UUID(keys.bill.scene.wg), keys.hub.config.model_catalog, _creator(keys)
-    with hub.pool.connection() as connection:
-        found = pinning.for_new_task(connection, wg, pinning.NONE, None, catalog, creator=creator, first_only=True)
-        assert found[0] == ALLOWED[0]
-        for named in (CODEX_KEY, GOOGLE_KEY):
-            requested = pinning.Requested(dict(named), frozenset(named))
-            with pytest.raises(HubError) as error:
-                pinning.for_new_task(connection, wg, requested, None, catalog, creator=creator, first_only=True)
-            assert (error.value.code, error.value.detail) == ("request_invalid", {"pointers": ["/agent_program"]})
-        claude = pinning.Requested(dict(CLAUDE_KEY), frozenset(CLAUDE_KEY))
-        named_first = pinning.for_new_task(connection, wg, claude, None, catalog, creator=creator, first_only=True)
-        assert named_first[0] == combinations.find(*CLAUDE_KEY.values())
 
 
 @pytest.mark.parametrize(("program", "family"), [("claude-code", "claude"), ("codex-app-server", "openai")])
@@ -1292,19 +1234,10 @@ def test_a_session_of_the_third_program_never_becomes_the_main_orchestrator(keys
     assert (error.value.code, error.value.detail) == ("orchestrator_unavailable", {"reason": "program"})
 
 
-def test_the_hosted_orchestrator_is_never_pinned(keys: Keys) -> None:
-    hub, wg = keys.hub, UUID(keys.bill.scene.wg)
-    catalog = hub.config.model_catalog
-    named = pinning.Requested(dict(CODEX_KEY), frozenset(CODEX_KEY))
-    creator = _creator(keys)
-    with hub.pool.connection() as connection:
-        hosted = pinning.for_new_task(connection, wg, pinning.NONE, None, catalog, creator=creator, orchestrator=True)
-        assert hosted == (None, None)
-        with pytest.raises(HubError) as error:
-            pinning.for_new_task(connection, wg, named, None, catalog, creator=creator, orchestrator=True)
-        assert error.value.detail == {"pointers": ["/agent_program"]}
+def test_a_task_without_a_pin_takes_any_offered_model(keys: Keys) -> None:
+    with keys.hub.pool.connection() as connection:
         assert pinning.of_task(connection, new_id()) is None
-        pinning.check_model(connection, UUID(new_id()), catalog, DEEPSEEK)  # a task without a pin: any model
+        pinning.check_model(connection, UUID(new_id()), keys.hub.config.model_catalog, DEEPSEEK)
     assert isinstance(Combination("a", "b", "c"), Combination)
 
 

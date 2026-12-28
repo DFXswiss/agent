@@ -778,6 +778,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "auto_merge_release": (Kept(WG, ("wg_id",)),),
         "pr_link_auto_merge": (Kept(WG, ("wg_id", "epoch", "tag")),),
         "auto_merge_state": (Kept(WG, ("wg_id", "epoch", "tag")),),
+        # whether the hub leads the pull requests of a workgroup (20261228084800_wg_hub_leads): overwritten by its next
+        # change (coordinator/hubleads.py), switching off keeps the row
+        "wg_hub_leads": (Kept(WG, ("wg_id",)),),
         # the merge orders of a person (ADR-1433, 20261216200512_auto_merge_orders): ended, never deleted
         "auto_merge_order": (Kept(WG, ("id",)),),
         # merge grants, merge requests and the merge freeze (ADR-1660, 20261218170000_merge_requests): a grant is

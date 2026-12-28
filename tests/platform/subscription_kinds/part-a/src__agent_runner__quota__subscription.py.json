@@ -1,0 +1,8 @@
+{
+  "source": "src/agent_runner/quota/subscription.py",
+  "why": "The quota of one kind is measured by a task of its own.",
+  "found": {
+    "kind": 1,
+    "alias": 9
+  }
+}

@@ -13,11 +13,21 @@ the hub included, ends in the whole build as before:
   draft has none -, and everything it says beside the draft and the merge state is what the build of the draft read
   (`digest`), so a change whose delivery is still on its way shows as well.
 - **The build of the draft is the one remembered** (`Drafted`): the same kept build, the same inputs of the hub's own
-  tables and switches and the same proven tip of the base, not older than `hubfacts.REBUILD_S`, without a failed read.
-- **No person holds the draft**, the head is no fork's and no release's (`carriable`): the facts of these depend on more
-  than the draft.
-- **The merge commit says the same**: GitHub may make another merge commit of the same head and base at the Ready; then
-  neither the old nor the new one may have a check or a workflow run of its own.
+  tables and switches, the same proven tips of the base and of the default branch, whose files hold the trusted rules,
+  both settled when the oldest answer about their files the build used was asked (`standing.settled`, `hubfacts.Used`:
+  the builds of a pass share answers), and the same standing answers about the repository and the rules of the base,
+  both of them and asked since the last change of any was said (`standing.stood`, `whole`), not older than
+  `hubfacts.REBUILD_S`, without a failed read. Never a build that judged an ignored row (`ignores.judged`): the task
+  the row names may close, and no delivery says so.
+- **No person holds the draft**, the head is no fork's and no release's, the rows of its heavy runs are judged
+  (`carriable`) and the build asked for nobody's right to write, that of an approver or, while the comments decide, of
+  the poster of a visual review: it may come or go without a delivery (`hubfacts.Used`). The facts of the others depend
+  on more than the draft.
+- **The merge commit has no word of its own**: GitHub may make another merge commit of the same head and base at the
+  Ready. Neither the old nor the new one, also when they are the same, may have a check or a workflow run of its own:
+  one that ended since the build moves nothing of the pull request, whose row knows only the checks of its head. The
+  mirror answers this only once the ledger looked `mirrored.PROVEN_S` beyond the Ready, so right after it GitHub is
+  asked for the check runs, the statuses and the workflow runs of each of the two.
 
 The facts keep the time of their build (`built_at`): nothing but the pull request and its merge state was read again.
 A pull request that goes back to draft is always built: who holds it is another fact.
@@ -37,7 +47,8 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from agent_hub.automerge.rules import draft_hold
+from agent_hub.automerge.rules import checks, draft_hold
+from agent_hub.automerge.standing import Stood
 
 DRAFTED_MAX = 4096
 """The most drafts remembered (`tests/platform/fixed_limits.json`), the least recently built dropped first."""
@@ -67,8 +78,10 @@ class Drafted:
     pull: str
     """GitHub's answer of the pull request (`digest`)."""
     base: str
-    tip: str
-    """The proven tip of `base` (`standing.tips`)."""
+    tips: tuple[tuple[str, str], ...]
+    """The base and the default branch, each with its proven tip (`standing.tips`)."""
+    stood: Stood
+    """The answers about the repository and the rules of `base` (`standing.stood`)."""
     merge: str | None
     """GitHub's merge commit, None when it named none."""
     built_at: datetime
@@ -118,13 +131,14 @@ def _of(value: object, *names: str) -> list[Any]:
 
 def digest(pull: Mapping[str, Any]) -> str:
     """GitHub's answer of a pull request beside its draft, its merge state and its times, hashed: what a rule reads of
-    it, and the counts that show a comment whose delivery has not arrived yet."""
+    it, which branch is the default one, and the counts that show a comment whose delivery has not arrived yet."""
     labels = pull.get("labels")
     said = [
         _of(pull, "state", "merged", "title", "body", "comments", "review_comments"),
         _of(pull, "commits", "changed_files", "additions", "deletions"),
         sorted(str(_of(label, "name")[0]) for label in labels) if isinstance(labels, list) else None,
         *(_of(pull.get(side), "ref", "sha") for side in ("head", "base")),
+        _of(*_of(pull.get("base"), "repo"), "default_branch"),
     ]
     return hashlib.sha256(json.dumps(said, sort_keys=True).encode()).hexdigest()
 
@@ -143,9 +157,12 @@ def kept(connection: Any, key: Key, times: Times, drafted: Drafted, aged: dateti
 
 def carriable(facts: Mapping[str, Any], unread: tuple[str, ...], apart: tuple[str, ...]) -> bool:
     """Whether the draft alone changes these facts at a Ready: nobody holds it, every fact was read (`unread`: the facts
-    that name one that was not) and it is neither a fork's nor a release's (`apart`: the facts only these have)."""
+    that name one that was not), the rows of its heavy runs are judged, no approval counts and it is neither a fork's
+    nor a release's (`apart`: the facts only these have)."""
     hold = facts.get("ready_hold")
     if facts.get("draft_hold") != "none" or not isinstance(hold, Mapping) or draft_hold.hold_for(hold) != "none":
+        return False
+    if checks.rows_state(facts) == "pending" or facts.get("approvals") != 0:
         return False
     return facts.get("fork") is False and not any(name in facts for name in (*unread, *apart))
 

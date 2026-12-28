@@ -3303,7 +3303,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
     A hand-over that other rules cut short makes the conversation get the current ones whole, also when it knew them before.
   - Rules above 24 000 bytes are never handed over: the notice then says that the rules of the instructions may be out of date and names the sections that differ, when they are known and fit.
   - After a compaction (`PostCompact`) a conversation whose system prompt holds other rules gets them again.
-  - The second agent program gets all of them in front of the first prompt after which they fit its limit of 64 KiB.
+  - The second agent program gets all of them in front of the first prompt after which they fit its limit (`codex_stdio.MAX_PROMPT`), which holds the longest prompt of the platform.
     The third one resumes no conversation.
 
 ## 9. Pings (ADR-020)
@@ -3874,7 +3874,7 @@ Otherwise the runner provisions the direct form:
   Checked with the pinned first program 2.1.355: it asks again at once without streaming when it gets such a stream, and the compaction succeeds; after a `502` it only repeats the streaming request, so a compaction would be lost where the provider's streams stay empty.
   An answer without any byte counts as what the request asked for: empty in the window it is passed on for a stream and refused for JSON.
   The same holds in the window for a text that is neither JSON nor holds an event, such as an error page: it is refused for JSON, and for a stream the program gets an empty one and nothing of the text.
-  A text whose last line has no end, or an answer of only the first one or two bytes of a byte order mark, is refused for a stream too, because it may be cut off.
+  A text whose last line has no end and holds more than white space, or an answer of only the first one or two bytes of a byte order mark, is refused for a stream too, because it may be cut off.
   That the provider's endpoint for a subscription login streams without naming one is inferred from reports of other projects, not captured in the platform's own traffic.
   The program then gets `text/event-stream` for an answered request, the form it asked for.
   An answered request whose usage the gateway could not read counts with zero tokens and leaves a line on the guest API's error output, with the answer's media type or that it named none (`content_type=absent`), and nothing else of the answer.
@@ -4246,8 +4246,12 @@ All of this belongs to one version of the record and stays through a restart (`r
 A renewal that was given up, or that a central executor ended other than `written`, leaves no such mark.
 The mark of a renewal holds for 24 h, as the one of a refusal: a login first read again later, because another device measured it meanwhile, gets a renewal of its own after a `401`.
 A `401` renews only the version it was for: a login that replaced it, and that the device meets only when it fetches the record for the renewal, is read first.
+An answer that arrives after another record took the place of the login it was for, also at the same version, says nothing about the new login: that one is neither renewed nor reported because of it, and is read at the next tick.
+The same holds when the login is replaced only while the renewal after its `401` is under way, whatever that renewal ends with; only the wait after a `429` holds on for the owner's login of the first program.
 A waiting renewal counts as written only when the record at the hub holds both its tokens: a provider may rotate the refresh token alone, and then the new one is merged into the record that was edited meanwhile.
+It is never merged into another record that took its place, for both programs: it stays until the owner's list proves its own record gone.
 A document without windows ends no mark, for both programs.
+A failed own login is kept when it ends, not only with the next round.
 The blocker of the platform's last own login and the time of its next try stay through a restart as well.
 One rule for a `403`, for both programs and also after a restart: it keeps the need of a `401` for the same version, and it withdraws the need of another version.
 A renewal that failed for any other reason (a network error, a timeout, `429`, `5xx`, any other answer, a hub that is not reached, a newer login that won) reports nothing, and what was reported before stays (`renewal.Outcome`).
@@ -4537,7 +4541,7 @@ what the runner does: it carries the order out and reports facts.
   The hub derives the state of a subscription from the windows and from its own limits (`hub.access_limit`).
 - No device polls or reports a token file since 2026-12-27 (ADR-538 §5a).
   The outbox item `operator_quota {at, subscriptions: [{name, state, readable, windows, limited_at, until, fetched_at}]}` was the snapshot of a device's token files; the hub accepts it from a runner before then and drops it.
-- `GET /v1/orgs/{org}/quotas` (03-api.md §4.3) says whether the pool is released for the organization: the web shows that in the section "Model access and quotas" of the page "Model access" (ADR-642), the agent tool as `agent-platform quotas --org`.
+- `GET /v1/orgs/{org}/quotas` (03-api.md §4.3) says whether the organization may use the operator's pool (the permission alone, which says nothing of a released subscription): the web shows that in the section "Model access and quotas" of the page "Model access" (ADR-642), the agent tool as `agent-platform quotas --org`.
   The subscriptions themselves are rows of "My subscriptions" (`shared`, ADR-703); no count is made of them here (ADR-091 §3b).
 
 ### 10.9 DFX key on organization devices (ADR-081 section 7, idea 46 case 3)
@@ -4820,7 +4824,7 @@ that is not there).
 Every session of a task can be attached, a subagent's as well as the main session (KONZEPT E-56,
 change of 2026-12-04).
 The session must run on this device with its pane (`agent_starting`, `prompt_delivering`,
-`working`, `idle`) in a VM whose golden has the guest change `ADR-544`; a suspended session is woken first without a
+`working`, `idle`) in a VM whose golden has the guest change `ADR-544`, for a session of the second agent program also `SECOND-PROGRAM-TERMINAL` (its own terminal client in the pane, ADR-544 "Both agent programs"; `terminal.requests._has_pane`), else `failed no_terminal`; a suspended session is woken first without a
 prompt - a main session by the prompt delivery (`prompts.deliver.Deliverer.wake_session`), a subagent by the subagent
 controller with its limits and harness line (`subagents.turns.Turns.wake_child`), both through
 `prompts.resume.Resumer.wake` (a wake to be tried again puts the session back to `suspended`, but only when the runner

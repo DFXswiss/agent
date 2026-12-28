@@ -3,6 +3,12 @@
   "files.summary": "{count} files changed",
   "files.show": "Show files",
   "files.hide": "Hide files",
-  "patch.hide": "Hide changes",
-  "files.first": "Back to the first files"
+  "files.label": "Changed files",
+  "files.page": "Changed files of {task}",
+  "files.search": "Search by path",
+  "files.sort.path": "By path",
+  "files.loading": "Loading the files…",
+  "files.empty": "No file was changed.",
+  "files.failed": "The files could not be loaded: {reason}",
+  "patch.hide": "Hide changes"
 }

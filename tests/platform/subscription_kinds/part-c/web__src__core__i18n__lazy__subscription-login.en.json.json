@@ -1,0 +1,7 @@
+{
+  "source": "web/src/core/i18n/lazy/subscription-login.en.json",
+  "why": "Texts of their own for the first and the second program; #3386 repairs them.",
+  "found": {
+    "term": 2
+  }
+}

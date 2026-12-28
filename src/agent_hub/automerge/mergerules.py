@@ -7,7 +7,7 @@ of 2026-12-26), never a constant of the code.
   `pulls` says for whose pull requests `review1` holds: `all`, or `admins`, those whose creating task belongs to an
   admin of the organization (`agent_hub.automerge.admins`; in doubt it is no admin's). With `both` it is `all`.
   `repair_ignores` (ADR-3374) says whether a test run a pull request ignores must name its repair or its overrun; the
-  build of the facts reads it (`repair_ignores`, `agent_hub.automerge.ignores`). Without a row it is false, and a save
+  build of the facts reads it once (`repairing`, `agent_hub.automerge.ignores`). Without a row it is false, and a save
   that does not name it leaves it as it is. A rule of `main` never has it: a release carries what its source took.
 - For the base `main` a rule is `release_gate` (ADR-1153, amendment of 2026-12-27): the hub merges a release only once
   the status `release gate` passed on its head. The reader takes the rule into the facts (`gated`,
@@ -87,6 +87,10 @@ _GATED: LiteralString = (
     "SELECT base FROM hub.core_merge_rule WHERE org_id = %s AND repo = lower(%s) AND merge_after = 'release_gate'"
     " ORDER BY base LIMIT %s"
 )
+REPAIRING: LiteralString = (
+    "SELECT base FROM hub.core_merge_rule WHERE org_id = %s AND repo = lower(%s) AND repair_ignores"
+    " ORDER BY base LIMIT %s"
+)
 _RULES: LiteralString = (
     "SELECT repo, base, merge_after, pulls, repair_ignores, set_by, set_at, count(*) OVER () FROM hub.core_merge_rule"
     " WHERE org_id = %s ORDER BY repo, base LIMIT %s"
@@ -118,8 +122,6 @@ _CHANGE: LiteralString = (
     "UPDATE hub.core_merge_rule SET merge_after = %s, pulls = %s, repair_ignores = %s, set_by = %s,"
     " set_at = %s WHERE org_id = %s AND repo = %s AND base = %s"
 )
-IGNORES: LiteralString = "SELECT repair_ignores FROM hub.core_merge_rule WHERE org_id = %s AND repo = %s AND base = %s"
-"""Whether the rule of a repository and a base asks for the repair of an ignored test run, by the primary key."""
 
 
 @dataclass(frozen=True)
@@ -145,12 +147,6 @@ def follows(facts: Mapping[str, Any] | None, base: str) -> bool:
     return facts is not None and facts.get(KEY) == base
 
 
-def repair_ignores(connection: Connection, org_id: UUID, repo: str, base: str) -> bool:
-    """Whether a test run that a pull request into `base` of `repo` ignores must name its repair (module docstring)."""
-    row = connection.execute(IGNORES, (org_id, repo.lower(), base)).fetchone()
-    return row is not None and row[0] is True
-
-
 def for_all_read(org_id: UUID | str) -> kept.Read:
     """The read of `for_all`, which the device state sends ahead."""
     return kept.Read(_FOR_ALL, (org_id, RULES_MAX))
@@ -166,6 +162,12 @@ def for_all(connection: Connection, org_id: UUID | str) -> list[tuple[str, str]]
 def gated(connection: Connection, org_id: UUID | str, repo: str) -> tuple[str, ...]:
     """The bases of the repository whose releases wait for the status `release gate` by the setting: `main` or none."""
     return tuple(str(base) for (base,) in connection.execute(_GATED, (org_id, repo, RULES_MAX)).fetchall())
+
+
+def repairing(connection: Connection, org_id: UUID | str, repo: str) -> tuple[str, ...]:
+    """The bases of the repository whose rule asks for the repair of an ignored test run (`repair_ignores`), for a build
+    that does not know its base yet."""
+    return tuple(str(base) for (base,) in connection.execute(REPAIRING, (org_id, repo, RULES_MAX)).fetchall())
 
 
 def answer(connection: Connection, org_id: UUID, limit: int = RULES_MAX) -> dict[str, Any]:

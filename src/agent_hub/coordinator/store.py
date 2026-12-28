@@ -97,7 +97,6 @@ from agent_hub.features import (
     COORDINATOR_LIGHT_ON_PUSH,
     COORDINATOR_REVIEW1_SCOPE,
     COORDINATOR_REVIEW_CARRY,
-    HUB_LEADS_PULLS,
     RECORDS_DECIDE,
     WORK_THROUGH,
     Switches,
@@ -110,7 +109,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task
 from agent_hub.supervision.rules import DELIVERY_BOUND, READ_BOUND
 
-from . import basemerge, light, light_begun, machine, texts, untaken
+from . import basemerge, hubleads, light, light_begun, machine, texts, untaken
 
 LOG = logging.getLogger("agent_hub.coordinator")
 Connection = psycopg.Connection[Any]
@@ -126,6 +125,9 @@ ROW = (
 )
 """The mode's row of a task with its task, taken for one decision (module docstring, `step`); also the carry-over's
 write (`agent_hub.coordinator.carry.keep`)."""
+STEP_ROW = ROW.replace(" FROM hub.task_mode tm", f", {hubleads.on('t.wg_id')} FROM hub.task_mode tm", 1)
+"""`ROW` with whether the hub leads the pull requests of the task's workgroup last (`hubleads`): `step` reads the
+setting once per decision in the statement it runs anyway and passes it to every reader of the step (`leads`)."""
 OTHERS = "others"
 """The key of the driver state that keeps the state of every other pull request of the task, open or `closed`, by
 `key_of`, and every hand-back by `hand_key`."""
@@ -516,26 +518,22 @@ def continuing(connection: Connection, newest: Newest, switches: Switches | None
     return bool(earlystop.pending(connection, [cast(UUID, newest[0])], now))
 
 
-def leads(switches: Switches | None) -> bool:
-    """The hub leads every pull request (the switch `hub_leads_pulls`, addendum of 2026-12-24 of ADR-1417)."""
-    return switches is not None and switches.enabled(HUB_LEADS_PULLS)
-
-
 _LEADING = (
     f"SELECT tm.driver_state, r.full_name, p.number, p.head_sha, {UNCHANGED} FROM hub.task_mode tm"
-    " JOIN hub.core_pull_task ct ON ct.task_id = tm.task_id"
+    " JOIN hub.task lt ON lt.id = tm.task_id JOIN hub.core_pull_task ct ON ct.task_id = tm.task_id"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
-    f" WHERE tm.task_id = %s AND tm.mode = '{MODE}' AND tm.state = 'on' AND p.id = %s AND {_TASK_LINK}{UNHANDED}"
-    f"{SOLE} LIMIT 1"
+    f" WHERE tm.task_id = %s AND tm.mode = '{MODE}' AND tm.state = 'on' AND {hubleads.on('lt.wg_id')} AND p.id = %s"
+    f" AND {_TASK_LINK}{UNHANDED}{SOLE} LIMIT 1"
 )
-"""The task is in the mode and the machine drives exactly this pull request for it: the driver state, the pull
-request's name and head, and whether the machine gives it no conflict job now, since its head has no change
-(`leading`)."""
+"""The hub leads the pull requests of the task's workgroup (`hubleads`), the task is in the mode and the machine drives
+exactly this pull request for it: the driver state, the pull request's name and head, and whether the machine gives it
+no conflict job now, since its head has no change (`leading`)."""
 
 
 def leading(connection: Connection, task_id: UUID, pull_id: UUID) -> bool:
     """Whether auto-fix leaves the conflict of the pull request (`hub.core_pull.id`) to the machine while the hub leads
-    (`_LEADING`, `agent_hub.autofix.store`): the machine orders it for the task, or it was ordered on this head already
+    the pull requests of the task's workgroup (`_LEADING`, `agent_hub.autofix.store`; off, never: one statement that
+    finds no row): the machine orders it for the task, or it was ordered on this head already
     (`machine.conflict_ordered`) - never a second time, whatever the machine's question says since. A head the machine
     gives no conflict job - without a change, or asked about for a reason a conflict does not end (`machine.asks_on`) -
     stays auto-fix's."""
@@ -943,14 +941,21 @@ def candidates(connection: Connection, limit: int, after: UUID = FIRST) -> list[
 
 
 def facts(
-    connection: Connection, task_id: UUID, switches: Switches | None, now: datetime, org: UUID | None = None
+    connection: Connection,
+    task_id: UUID,
+    switches: Switches | None,
+    now: datetime,
+    org: UUID | None = None,
+    *,
+    leads: bool = False,
 ) -> tuple[machine.Facts, UUID | None] | None:
     """The facts of the task's pull request and the device of its newest main session (module docstring); `org` the
-    task's organization, for whether the hub writes for it now (`Facts.hub_writes`, `writes.writes_for`)."""
+    task's organization, for whether the hub writes for it now (`Facts.hub_writes`, `writes.writes_for`); `leads`
+    whether the hub leads the pull requests of the task's workgroup (`hubleads`, read by `step`)."""
     pull = connection.execute(_PULL, (task_id,)).fetchone()
     if pull is None:
         return None
-    return _facts_of(connection, task_id, pull, switches, now, org=org)
+    return _facts_of(connection, task_id, pull, switches, now, org=org, leads=leads)
 
 
 def key_of(repo: str, number: int) -> str:
@@ -959,10 +964,16 @@ def key_of(repo: str, number: int) -> str:
 
 
 def others(
-    connection: Connection, task_id: UUID, switches: Switches | None, now: datetime, newest: machine.Facts
+    connection: Connection,
+    task_id: UUID,
+    switches: Switches | None,
+    now: datetime,
+    newest: machine.Facts,
+    *,
+    leads: bool = False,
 ) -> list[machine.Facts]:
     """The facts of every open pull request of the task besides the newest one (`newest`), the newest first, each once
-    (a pull request the task both opened and names in its title has two links)."""
+    (a pull request the task both opened and names in its title has two links); `leads` as for `facts`."""
     found: list[machine.Facts] = []
     seen = {key_of(newest.repo, newest.number)}
     working: Working | None = None
@@ -970,9 +981,11 @@ def others(
         key = key_of(str(pull[1]), int(pull[2]))
         if key not in seen:
             seen.add(key)
-            if working is None and leads(switches):
+            if working is None and leads:
                 working = working_of(connection, task_id, now)
-            found.append(_facts_of(connection, task_id, pull, switches, now, own=False, working=working)[0])
+            found.append(
+                _facts_of(connection, task_id, pull, switches, now, own=False, working=working, leads=leads)[0]
+            )
     return found
 
 
@@ -1039,8 +1052,11 @@ def _facts_of(
     own: bool = True,
     org: UUID | None = None,
     working: Working | None = None,
+    leads: bool = False,
 ) -> tuple[machine.Facts, UUID | None]:
-    """The facts of one pull request of the task (a row of `_PULLS`) and the device of its newest main session. Only
+    """The facts of one pull request of the task (a row of `_PULLS`) and the device of its newest main session; `leads`
+    whether the hub leads the pull requests of the task's workgroup (`hubleads`; off, every fact is as before the
+    addendum "The hub leads every pull request" of ADR-1417). Only
     the task's newest pull request (`own`) gets new carry-over judgements and scopes: their judges read and write the
     driver state's own head (`carry.TASK_PULL`), so another open pull request gets no carriable runs and no scopable
     Review 1 and never waits `CARRY_WAIT` for a judgement that does not come. The switches still name what its kept
@@ -1102,7 +1118,7 @@ def _facts_of(
     turn_ended = (session in TURN_ENDED and not continuing(connection, newest, switches, now)) or ended
     work, mixed = None, False
     rested = newest[3] if newest is not None and turn_ended else None
-    if leads(switches):
+    if leads:
         working = working_of(connection, task_id, now) if working is None else working
         work = work_on(working, key_of(repo, number), newest)
         mixed = not turn_ended and working.mixed(cast(Any, newest)[0], key_of(repo, number))
@@ -1200,7 +1216,7 @@ def _held(
     from . import finish  # noqa: PLC0415 - the merge area reads the coordinator
 
     hold_read, hold = finish.hold_of(connection, task_id, pull[10], int(pull[2]), str(pull[23]), kept=kept)
-    return replace(found, hold_read=hold_read, hold=hold)
+    return replace(found, hold_read=hold_read, hold=hold, requests=finish.requests_of(kept) if hold_read else None)
 
 
 def _hub_reruns(
@@ -1474,7 +1490,7 @@ def _offered_back(
         recent = any(at is not None and now - at <= waits for at in ends)
         if recent or busy is not None or operating(connection, task_id):
             return state
-    again = replace(order, reoffered=order.reoffered + 1)
+    again = replace(order, reoffered=order.reoffered + 1, leads=True)  # also one ordered before the hub led
     return replace(state, order=machine.repeated(again, now, lambda: UUID(uuid7())), since=now)
 
 
@@ -1485,7 +1501,7 @@ def hand_backs(
     now: datetime,
     main: Newest,
     *,
-    switches: Switches | None = None,
+    leads: bool = False,
 ) -> list[Decision]:
     """The hand-back (the addendum "The hand-back" of ADR-1417): once the task's newest main session has ended its turn
     (`TURN_ENDED`) or is `gone`, every open pull request the task takes part in (`involved`) that the machine does not
@@ -1500,10 +1516,10 @@ def hand_backs(
     link names it - and drops out once its link has an outcome or the hub keeps it closed (`_held_backs` keeps one whose
     job may still run).
 
-    While the hub leads (ADR-3398) a hand-back lasts only as long as the machine cannot drive the pull request: once it
-    can (`_DRIVABLE`: the reader read it, its repository is coordinated or a link ties it), every place of it drops out
-    here, and the next pass drives it as every other one. One that stays is ordered again when nobody works on it
-    (`_offered_back`).
+    While the hub leads the pull requests of the task's workgroup (`leads`, `hubleads`; ADR-3398) a hand-back lasts
+    only as long as the machine cannot drive the pull request: once it can (`_DRIVABLE`: the reader read it, its
+    repository is coordinated or a link ties it), every place of it drops out here, and the next pass drives it as every
+    other one. One that stays is ordered again when nobody works on it (`_offered_back`).
 
     One pull request gets one job, whatever the order its places come in (the task's rows of it may lie under several
     key epochs, each its own place), decided in three steps from one view of the pass:
@@ -1527,8 +1543,7 @@ def hand_backs(
     # a driven pull request no place names in the clear: an unnamed place may be it (its title link has no row)
     unnamed = bool(driven - {place.pull for place in places if place.pull is not None})
     kept, taken = _handed_view(places, handed)
-    led = leads(switches)
-    if led and handed:
+    if leads and handed:
         # what the machine can drive is handed back no longer: its places drop out (`_held_backs` keeps one whose
         # delivered job may still run)
         ending = {(cast(UUID, row[0]), int(row[1])) for row in connection.execute(_DRIVABLE, (task_id,)).fetchall()}
@@ -1540,7 +1555,7 @@ def hand_backs(
         extra = {} if number is None else {"number": number}
         if place.key in kept:
             state = _unconfirmed(kept[place.key], now)
-            if led and ended and not (place.pull is None and unnamed):
+            if leads and ended and not (place.pull is None and unnamed):
                 state = _offered_back(connection, task_id, place, state, now, main=main)
             found.append(Decision(place.key, extra, machine.State.of(handed[place.key]), state))
             continue
@@ -1560,7 +1575,7 @@ def hand_backs(
             # the reader has not read it yet, or cannot read it now: the machine may still drive it; a later place of
             # the same pull request has the same reason and a newer row (`involved` orders by it), so it waits too
             continue
-        state = _handed(place, why, now, leads=led)
+        state = _handed(place, why, now, leads=leads)
         found.append(Decision(place.key, extra, machine.State(), state))
         if name is not None:
             taken[name] = (state, place.key)
@@ -1763,16 +1778,18 @@ def step(
     effects: Effects | None = None,
 ) -> Stepped | None:
     """One decision of the task (module docstring); None when nothing changed or another transaction holds the row.
-    With `online_seconds` and `effects` a job no session can take starts a main session (`wake`)."""
-    row = connection.execute(ROW, (task_id, MODE)).fetchone()
+    With `online_seconds` and `effects` a job no session can take starts a main session (`wake`). Whether the hub leads
+    the pull requests of the task's workgroup is read once, with the mode's row (`STEP_ROW`), and holds for every pull
+    request of the decision."""
+    row = connection.execute(STEP_ROW, (task_id, MODE)).fetchone()
     if row is None:
         return None
     now = in_ms(now)
     stored: dict[str, Any] = dict(row[0] or {})
     stored_others, kept, handed = _others_of(stored)
     before = machine.State.of(stored)
-    read = facts(connection, task_id, switches, now, cast(UUID, row[2]))
-    task = TaskRow(*row[1:])
+    read = facts(connection, task_id, switches, now, cast(UUID, row[2]), leads=(leads := bool(row[7])))
+    task = TaskRow(*row[1:7])
     main = newest_main(connection, task_id)
     stored_keys = set(stored_others)
     before, swapped = _swapped(before, None if read is None else read[0], kept, now)
@@ -1784,7 +1801,7 @@ def step(
     # rows: a start audits its session (`sessions.lifecycle`), so no read follows it (ADR-1191 section 3)
     decisions: list[Decision] = [Decision(None, {}, before, after)]
     # every other open pull request of the task: decided with its own state, its rows naming its number
-    for found in others(connection, task_id, switches, now, read[0]) if read is not None else ():
+    for found in others(connection, task_id, switches, now, read[0], leads=leads) if read is not None else ():
         key = key_of(found.repo, found.number)
         was = machine.State.of(kept.get(key))
         decided: machine.State | None = machine.decide(found, was, now, lambda: UUID(uuid7()))
@@ -1794,7 +1811,7 @@ def step(
             decisions.append(Decision(key, {"number": found.number}, was, decided))
     # every pull request the task takes part in that the machine gives no job for: one hand-back each, after the
     # machine's own decisions, so a job of the machine comes first (`_one_job`)
-    decisions += hand_backs(connection, task_id, handed, now, main, switches=switches)
+    decisions += hand_backs(connection, task_id, handed, now, main, leads=leads)
     open_keys = {item.key for item in decisions}
     # a kept pull request that is no longer open: its own decision `closed`, audited with its number, and kept - but
     # while its delivered job's turn may still run it stays as it was and holds a hand-back (`_one_job`'s rule)
@@ -1814,7 +1831,7 @@ def step(
     ended: list[Decision | None] = [
         Decision(key, {"number": int(key.rpartition("#")[2])}, state, state)
         if key in busy
-        else _closed(connection, task_id, key, kept[key], switches=switches, now=now)
+        else _closed(connection, task_id, key, kept[key], switches=switches, now=now, leads=leads)
         for key, state in left.items()
     ]
     ended += held
@@ -2086,7 +2103,14 @@ _ONE = _PULLS.format(open=" AND r.full_name = %s AND p.number = %s")
 
 
 def _closed(
-    connection: Connection, task_id: UUID, key: str, value: dict[str, Any], *, switches: Switches | None, now: datetime
+    connection: Connection,
+    task_id: UUID,
+    key: str,
+    value: dict[str, Any],
+    *,
+    switches: Switches | None,
+    now: datetime,
+    leads: bool = False,
 ) -> Decision | None:
     """The decision of a kept pull request `key` (`key_of`) that is no pull request of the pass's others (`step`):
     merged or closed, it is decided once with its own facts - the machine's `closed`, its rows naming its number, once
@@ -2102,7 +2126,7 @@ def _closed(
     was = machine.State.of(value)
     if was.step == machine.CLOSED:
         return Decision(key, {"number": int(number)}, was, was)
-    found = _facts_of(connection, task_id, pull, switches, now, own=False)[0]
+    found = _facts_of(connection, task_id, pull, switches, now, own=False, leads=leads)[0]
     return Decision(key, {"number": int(number)}, was, machine.decide(found, was, now, lambda: UUID(uuid7())))
 
 

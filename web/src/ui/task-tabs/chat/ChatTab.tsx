@@ -13,6 +13,7 @@ import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { useOrgView } from '../../screens/tasks/hooks';
 import type { TaskTabProps } from '../../registries/task-tabs';
+import { taskPages } from '../../task-pages';
 import { ChatComposer } from './ChatComposer';
 import { ModelAccessCard } from './ModelAccessCard';
 import { PromptQueue } from './PromptQueue';
@@ -68,6 +69,7 @@ function ChatView({ task }: { readonly task: TaskRow }) {
       <div className="border-t border-gray-200 pt-4">
         <Timeline
           listId="task.chat"
+          pages={taskPages(task.org_id, task.task_id)}
           items={items}
           paging={paging}
           newestFirst
