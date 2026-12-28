@@ -548,6 +548,7 @@ Each is `repository_id`, a reference, `uuid`, NULL, default none, `REFERENCES hu
 | `hub.audit` | `(org_id, repository_id, seq DESC) WHERE repository_id IS NOT NULL` | RA-07; new rows only |
 
 The columns marked RA-06 are added and filled with RA-05 and decide from RA-06 on, so what stays unresolved is seen and settled before it has an effect.
+Those that refer to `hub.core_repo` by `repo_id` are only filled from RA-01 on and decide from RA-06 on too: until then every statement reads by `repo_id` or name as today, and an empty column changes no answer.
 
 **How a stored row gets its `repository_id`.**
 A name alone proves nothing, because a repository can be renamed and another one can take its old name.
@@ -568,13 +569,16 @@ Everything else is **ambiguous**:
   Pure copies of GitHub are replaced instead of resolved (below).
 - **What restricts keeps restricting.**
   An `off` on a link that is not resolved holds every pull request with that number in each repository that bears or bore the name.
-  An ambiguous row of `hub.core_merge_rule` holds in the same way for its base branch.
-- R27 lists the ambiguous rows that would have an effect: open merge grants and merge orders, merge rules, links with a setting, and links and records of a pull request not known as merged or closed.
+- **Of an ambiguous merge rule only the restrictive parts hold**, for its base branch in each repository that bears or bore the name (`hub.core_merge_rule`, `src/agent_hub/automerge/mergerules.py`):
+  - `merge_after` `both` and `release_gate`, and `repair_ignores` true, hold, also beside a looser rule that is bound to the repository.
+  - `merge_after` `review1` grants nothing, because it lifts the condition of Review 2.
+    The default `both` applies until R28 settles the row.
+- R27 lists the ambiguous rows that would have an effect: open merge grants and merge orders, merge rules, links with a setting, and links, records and task links of a pull request not known as merged or closed.
   With R28 an admin says which repository was meant, among those that bore the name; who set the row stays as it was, and the answer is audited.
   One request settles up to 50 rows, because most rows from before RA-05 hold no ID.
   Otherwise the grant is ended or set anew by the people who may do so today; a new row holds the ID.
-- RA-06 is released only when no open merge grant, open merge order or merge rule is ambiguous, and no `off` of a pull request that is not known as merged or closed (section 10.1).
-  So no `off` rests on a name whose earlier owner nobody observed.
+- RA-06 is released only when no open merge grant, open merge order or merge rule is ambiguous, and no `off`, record or task link of a pull request that is not known as merged or closed (section 10.1).
+  So no `off` rests on a name whose earlier owner nobody observed, and no review, to-do or responsible task silently drops out with RA-06.
 
 **`hub.core_repo.repository_id`** says which repository a list entry means now, and nothing about older rows.
 
@@ -589,7 +593,8 @@ Everything else is **ambiguous**:
   - `hub.core_review` only where the row has a `comment_id`; a row with a `record_id` comes from the hub's own record;
   - `hub.core_list` and `hub.core_skip_read`, with the rows of `hub.core_list_row` and `hub.core_skip` that have no `gone_at`.
 
-  What the hub adds to `hub.core_pull` (the responsible task, review counts, blockers and to-dos) is computed again from rows with the same `repository_id` only.
+  What the hub adds to `hub.core_pull` (the responsible task, `claimed`, review counts, blockers and to-dos) is no copy of GitHub.
+  Until RA-06 it is computed by `repo_id` exactly as today, whatever `repository_id` says; from RA-06 on it is computed from rows with the same `repository_id` only.
   A row GitHub no longer returns, or one a delivery or a read changes only in part, stays NULL.
   The reader reads them again in the background from RA-01 on.
 - **Every other row of that time stays ambiguous**, unless its own delivery binds it: a read by today's name or number says nothing about what was decided then.
@@ -598,7 +603,7 @@ Everything else is **ambiguous**:
 
 Further rules of these columns:
 
-- Of the other tables of `20261228123000_person_acts`, `hub.github_right` gets the column as a copy of GitHub (above), and a right without it counts as not read; `hub.github_account` names no repository.
+- Of the other tables of `20261228123000_person_acts`, `hub.github_right` gets the column as a copy of GitHub (above), and from RA-06 on a right without it counts as not read; `hub.github_account` names no repository.
 - `hub.audit` is append-only, so old rows stay without the column; it is a search column outside the hash of the row (`src/agent_hub/audit/chain.py`).
   An old row whose detail names a repository is shown to admins and to its actor only.
 - `hub.task_attention` gains `repository_ids`, a derived list, `uuid[]`, NOT NULL, default `'{}'` (RA-07): the repositories of the pull requests its `category` and `reason` rest on.
@@ -1501,7 +1506,7 @@ Every write is audited in its transaction.
 | R22 | `PUT /v1/deploy-targets/{id}/workgroups/{wg}` | admin in person | `{epoch, sealed}` | the release; replaces a copy with an older epoch (section 2.13), and the same epoch again changes nothing | `404`, `409 not_assigned`, `409 epoch` | RA-09 |
 | R23 | `DELETE /v1/deploy-targets/{id}/workgroups/{wg}` | admin in person | | `{removed_at}` | `404` | RA-09 |
 | R25 | `PUT /v1/deploy-targets/{id}/repository` | admin in person | `{repository_id}` | the target | `404`, `409 named` | RA-09 |
-| R27 | `GET /v1/orgs/{org}/ambiguous-repositories` | `org:admin` | `kind=merge_grant,merge_order,merge_rule,link,record`, list | ambiguous rows with the records that bore the name | `404` | RA-05 |
+| R27 | `GET /v1/orgs/{org}/ambiguous-repositories` | `org:admin` | `kind=merge_grant,merge_order,merge_rule,link,record,task_link`, list | ambiguous rows with the records that bore the name | `404` | RA-05 |
 | R28 | `POST /v1/orgs/{org}/ambiguous-repositories` | admin in person | the rows to settle (below) | the rows | `404`; per item `resolved`, `not_a_candidate` | RA-05 |
 
 The bodies too long for the table:
@@ -1619,7 +1624,7 @@ RA-01 → RA-02 → RA-03 → RA-04 → RA-08 → RA-05 → RA-06 → RA-07 → 
 
 RA-08 comes before RA-05, because a held task needs a request an admin can decide.
 RA-05, RA-06 and RA-07 follow each other in directly following releases; until RA-07 the detours of the read routes stay open as they are today.
-RA-06 waits until the cutover of every workgroup is `done` (section 10.4), and until no open merge grant, no open merge order, no merge rule and no `off` of a pull request that may still be open is ambiguous (section 2.14).
+RA-06 waits until the cutover of every workgroup is `done` (section 10.4), and until no open merge grant, no open merge order, no merge rule, and no `off`, record or task link of a pull request not known as merged or closed is ambiguous (section 2.14).
 
 | Stage | What decides | Open detours |
 |---|---|---|
@@ -1915,6 +1920,7 @@ Tables, columns and types are those of section 2, routes those of section 8.
 - **Acceptance:** a repository created at GitHub appears within 10 seconds by the event and within 5 minutes without it; a rename keeps the ID and resolves both names; a deleted and recreated name gets a new record; a partial list marks nothing as unreachable; a fork in the installation gets its owner's ID and no parent; two organizations with the same repository have two records.
   A listed name that another repository takes over ends its list entry and starts a new one, and no older row moves to it.
   After a full read of the repository, an `off`, a record, an order and a task link from before the entry had its ID still have none, also after a change of the setting; a pull request, check and right read again have it.
+  Responsible task, `claimed`, review counts, blockers, to-dos and every decision about a merge are the same before and after the deployment, with every older row still without an ID.
 - **Depends on:** nothing.
 - **For users on the day:** admins see a new page; nothing else changes.
 
@@ -2071,6 +2077,7 @@ Deployed before RA-05.
   - an assignment removed between order and write stops the write: the question answers `ended`, and `written_at` stays NULL; the same with both transactions running against each other;
   - a grant decides by `repository_id`, also after a rename;
   - an ambiguous grant, order or request lets nothing be merged, and the `off` of an ambiguous link holds the pull requests of its number in every repository that bore the name;
+  - an ambiguous merge rule `review1` lets no pull request merge before Review 2 in any repository that bore the name, while `both`, `release_gate` and `repair_ignores` true of an ambiguous rule hold in each of them;
   - auto-merge follows the rule of the repository, and an `off` set at any place, before or after a link was made, is in the new and in the old table;
   - after the migration a later link of a pull request with an `off` is made without an error, with the same `conditions`, `set_by` and `set_at`;
     the same when its tag was named before the link, when both are written at the same time, and when `repository_id` is filled only afterwards;

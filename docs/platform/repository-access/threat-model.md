@@ -181,6 +181,7 @@ All of these are closed by RA-07 unless another package is named; until then the
 - **T75:** assignments can be removed from RA-02 on, before the proposal of RA-03 exists.
   The removal is kept under the lock for requests, and RA-03 takes it over as an exclusion before the first confirmation is possible (section 2.9 of the specification).
 - **T76:** a row without such an ID grants nothing until an admin names the repository; an "off" on it still holds (section 2.14 of the specification).
+  Of an ambiguous merge rule only what restricts holds; one that lets the hub merge before Review 2 grants nothing, and both reviews are needed until an admin settles it.
   The same name before and after the row is no proof, because another repository can bear it unobserved in between.
   The number and head of a pull request are none either, because two repositories can share both.
   A later read replaces only pure copies of GitHub and resolves no older setting, record, order or rule.
