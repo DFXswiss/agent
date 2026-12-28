@@ -7233,6 +7233,9 @@ It times the visit in the page, to the frame, until the selector is visible, and
 A visit that took longer than its bound, and a request that took longer than 50 ms at the hub, both scaled by the calibrated slowdown of the test device like every time bound of the gate (`speed.ts`), are reported and fail no test ([ADR-3753](../adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)).
 Each visit is printed (`PAGE-BUDGET <project> <page>: in-app <ms> ms (bound <ms>), hub [...]`).
 A time over its bound is also printed as `TIME-OVER-BOUND …` and attached to its test as the annotation `time over bound` (`web/e2e/helpers/time-report.ts`).
+Each visit also prints the line `PAGE-TIME <time> <project> <page> visit=<ms> hub=<ms>` with the visit's time and the slowest hub time of its requests, as measured and not scaled.
+The list of the page times (`docs/platform/measurements/page-times.csv`, `scripts/page_times.py`) takes these lines and judges each held page on each project at the bounds of this section: the visit at 100 ms on the desktop and 400 ms on the phone, the slowest request at 50 ms at the hub.
+The measurement of a single page is the one volume test that opens it, on both projects, its lines fed into that script.
 A page enters `HELD` with the pull request that brings it under the bound, with its numbers before and after; the pages not yet held are measured with the same visit by that pull request.
 A held page reads what it shows at the visit: a visit that reads nothing from the hub, and a request whose answer names no hub time, fail the check, so the hub's time is never measured blindly.
 `/community` is held: a visit of its running client reads `GET /v1/community` and the newest page of messages again, side by side, and the check waits for `data-read` of the screen, set once that read is back (`14-community.md` §6).
