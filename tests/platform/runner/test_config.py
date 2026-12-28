@@ -132,8 +132,9 @@ def test_default_home_expands_user(base: dict[str, str]) -> None:
 def test_every_name_is_listed_once() -> None:
     # VM_DISK_GIB is retired (ADR-1085); WORKVM_DISK_QUOTA_GIB is retired (#1855): the hub allocates the whole usable
     # disk; the 21 settings of MOVED_TO_HUB and the former VM_CPUS, VM_MEMORY_MIB and WORKVM_MAX_SIZE are the hub's
-    # decisions (ADR-820, WP-00)
-    assert len(NAMES) == len(set(NAMES)) == 53
+    # decisions (ADR-820, WP-00); the two settings of the operator's token files are retired (ADR-538, 2026-12-27)
+    assert len(NAMES) == len(set(NAMES)) == 51
+    assert not set(config_module.TOKEN_FILE_NAMES) & set(NAMES)
     assert not set(config_module.MOVED_TO_HUB) & set(NAMES)
     assert len(config_module.MOVED_TO_HUB) == len(set(config_module.MOVED_TO_HUB)) == 24
     assert "LOGIN_CONTAINER_IMAGE" in NAMES  # the login containers of the central executor's host (ADR-538 section 2)
@@ -363,7 +364,7 @@ def test_the_pool_size_is_no_setting() -> None:
     assert not hasattr(config_module, "POOL_SIZE")
     assert "POOL_SIZE" not in NAMES
     assert "POOL_SIZE" not in config_module._INTEGERS
-    assert config_module.RETIRED_NAMES == ("POOL_SIZE", "VM_DISK_GIB")
+    assert ("POOL_SIZE", "VM_DISK_GIB", *config_module.TOKEN_FILE_NAMES) == config_module.RETIRED_NAMES
 
 
 @pytest.mark.parametrize("value", ["20", "40", "abc", ""])
@@ -863,100 +864,42 @@ def test_home_that_cannot_be_inspected_is_refused(base: dict[str, str], tmp_path
         os.chmod(locked, 0o700)
 
 
-# -- operator subscriptions (KOR-23, ADR-052) ----------------------------------------------------------------------
+# -- the settings of the former token files (ADR-538) ----------------------------------------------------------------
 
 ORG_A = "0b9c6a52-4a35-4c1e-9d8e-8f3a0e8d5b11"
-ORG_B = "7f1d2c3b-0000-4000-8000-00000000000b"
 
 
-@pytest.fixture
-def operator_dir(tmp_path: Path) -> Path:
-    directory = tmp_path / "operator"
-    directory.mkdir(mode=0o700)
-    directory.chmod(0o700)
-    return directory
-
-
-@pytest.mark.parametrize("kind", [None, "platform"])
-def test_operator_subscriptions_take_a_directory_and_organizations(
-    kind: str | None, base: dict[str, str], operator_dir: Path
+@pytest.mark.parametrize("kind", [None, "platform", "org"])
+@pytest.mark.parametrize("value", ["", "relative/dir", "/missing/dir", "not-a-uuid"])
+def test_the_settings_of_the_token_files_are_ignored_on_every_device(
+    kind: str | None, value: str, base: dict[str, str]
 ) -> None:
-    assert (load(base).operator_subscription_dir, load(base).operator_subscription_orgs) == (None, frozenset())
-    base["AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR"] = str(operator_dir)
-    base["AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS"] = f" {ORG_A.upper()} ,{ORG_B},{ORG_A}"
+    """ADR-538, amended 2026-12-27: a token file is no subscription. A left-over setting - any value, every device
+    kind - is no config_invalid, is not read and is named once at the start (`Config.ignored`)."""
+    base["AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR"] = value
+    alone = load(base, device_kind=kind)
+    assert alone.ignored == ("OPERATOR_SUBSCRIPTION_DIR",)
+    base["AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS"] = value
     cfg = load(base, device_kind=kind)
-    assert cfg.operator_subscription_dir == operator_dir
-    assert cfg.operator_subscription_orgs == frozenset({ORG_A, ORG_B})
-    env = environment(cfg)
-    assert env["AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR"] == str(operator_dir)
-    assert env["AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS"] == ",".join(sorted({ORG_A, ORG_B}))
-    assert load(env, device_kind=kind) == cfg
+    assert cfg.ignored == config_module.TOKEN_FILE_NAMES
+    assert not hasattr(cfg, "operator_subscription_dir")
+    assert not hasattr(cfg, "operator_subscription_orgs")
+    # the service environment written from this configuration names them no more
+    assert not [name for name in environment(cfg) if "OPERATOR_SUBSCRIPTION" in name]
+    assert load(environment(cfg), device_kind=kind).ignored == ()
 
 
-def test_operator_subscriptions_and_operator_github_together(
-    base: dict[str, str], operator_dir: Path, tmp_path: Path
-) -> None:
-    """KOR-23 and KOR-27 side by side: both pairs load, round-trip through the service environment and are refused
-    together on org devices."""
-    base["AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR"] = str(operator_dir)
+def test_the_token_files_leave_the_operators_github_account_as_it_is(base: dict[str, str], tmp_path: Path) -> None:
+    base["AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR"] = str(tmp_path)
     base["AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS"] = ORG_A
     base["AGENT_RUNNER_OPERATOR_GITHUB_TOKEN_FILE"] = str(tmp_path / "github.token")
     base["AGENT_RUNNER_OPERATOR_GITHUB_USERS"] = USER_A
     cfg = load(base, device_kind="platform")
-    assert (cfg.operator_subscription_dir, cfg.operator_subscription_orgs) == (operator_dir, frozenset({ORG_A}))
     assert (cfg.operator_github_token_file, cfg.operator_github_users) == (
         tmp_path / "github.token",
         frozenset({USER_A}),
     )
-    assert load(environment(cfg), device_kind="platform") == cfg
-    refused(base, "OPERATOR_SUBSCRIPTION_DIR", device_kind="org")
-    del base["AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR"], base["AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS"]
     refused(base, "OPERATOR_GITHUB_TOKEN_FILE", device_kind="org")
-
-
-def test_the_operator_list_needs_the_directory(base: dict[str, str], operator_dir: Path) -> None:
-    """ADR-079: the directory alone is valid (the organizations come from the platform log); the list needs it."""
-    base["AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR"] = str(operator_dir)
-    alone = load(base, device_kind="platform")
-    assert (alone.operator_subscription_dir, alone.operator_subscription_orgs) == (operator_dir, frozenset())
-    base["AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS"] = "  "  # empty is nobody
-    assert load(base, device_kind="platform").operator_subscription_orgs == frozenset()
-    del base["AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR"]
-    base["AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS"] = ORG_A
-    refused(base, "OPERATOR_SUBSCRIPTION_DIR")
-    base["AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS"] = ""
-    assert load(base).operator_subscription_orgs == frozenset()
-
-
-def test_operator_subscriptions_are_refused_on_org_devices(base: dict[str, str], operator_dir: Path) -> None:
-    base["AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR"] = str(operator_dir)
-    base["AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS"] = ORG_A
-    refused(base, "OPERATOR_SUBSCRIPTION_DIR", device_kind="org")
-
-
-@pytest.mark.parametrize("value", ["not-a-uuid", f"{ORG_A},", f"{ORG_A},,{ORG_B}", "1234"])
-def test_operator_organizations_must_be_ids(value: str, base: dict[str, str], operator_dir: Path) -> None:
-    base["AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR"] = str(operator_dir)
-    base["AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS"] = value
-    refused(base, "OPERATOR_SUBSCRIPTION_ORGS")
-
-
-def test_operator_directory_checks(base: dict[str, str], operator_dir: Path, tmp_path: Path) -> None:
-    base["AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS"] = ORG_A
-    for value in ("relative/dir", str(tmp_path / "missing")):
-        base["AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR"] = value
-        refused(base, "OPERATOR_SUBSCRIPTION_DIR")
-    link = tmp_path / "link"
-    link.symlink_to(operator_dir, target_is_directory=True)
-    plain = tmp_path / "plain"
-    plain.write_text("x")
-    plain.chmod(0o600)
-    for path in (link, plain):
-        base["AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR"] = str(path)
-        refused(base, "OPERATOR_SUBSCRIPTION_DIR")
-    operator_dir.chmod(0o750)
-    base["AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR"] = str(operator_dir)
-    refused(base, "OPERATOR_SUBSCRIPTION_DIR")
 
 
 # -- work VMs (KOR-29, ADR-059, spec 11) ---------------------------------------------------------------------------

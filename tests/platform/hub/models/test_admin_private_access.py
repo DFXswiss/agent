@@ -35,7 +35,7 @@ from agent_hub.health import jobs as health_jobs
 from agent_hub.health import subscriptions as health
 from agent_hub.health.subscriptions import StateStore
 from agent_hub.models import access, candidate_rows, choice, explain, occasions
-from agent_hub.models.access import FILE, SHARED, Order
+from agent_hub.models.access import SHARED, Order
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
 from agent_hub.subscriptions import shared, summary
@@ -53,8 +53,6 @@ from tests.platform.hub.models.test_access import (
     _child,
     _current,
     _decide,
-    _file,
-    _files,
     _further,
     _limit,
     _private_org,
@@ -500,7 +498,7 @@ def test_with_the_switch_off_the_routes_and_the_device_state_answer_as_before(ke
     # verified log, which the device state reads)
     subscriptions = keys.bill.meter.state(keys.device)["subscriptions"]
     assert "admin_private" not in subscriptions
-    assert set(subscriptions) == {"api", "shared", "duplicates"}
+    assert set(subscriptions) == {"api", "shared", "duplicates", "usage_unknown", "primary_renewal"}
     private, _record, _session_id = _scene(keys)
     _grant_operator_subscriptions(keys)
     assert not _offered(keys, private)
@@ -512,14 +510,10 @@ def test_with_the_switch_off_the_routes_and_the_device_state_answer_as_before(ke
 @without_the_switch
 def test_with_the_switch_off_the_session_route_explains_without_the_admins_organization(keys: Keys) -> None:
     """`GET /v1/sessions/{session}` reads the switch of the request's configuration (`sessions.routes`): a decision
-    made while the switch was on (the decision's binding, here with every switch) on a token file of the admin's
-    organization is explained without its label while the route's switch is off."""
-    _private, session, _platform = _pool_scene(keys)
-    settings.bind(replace(keys.hub.config, features=Switches("local", frozenset(FEATURES))))
-    try:
-        assert _decide(keys, session, T0) == Order("subscription", FILE, "operator:max-01")
-    finally:
-        settings.unbind()
+    while the token files were subscriptions (before 2026-12-27) on one of the admin's organization is explained
+    without its label while the route's switch is off."""
+    private, session, _platform, _record = _pool_scene(keys)
+    _on_file(keys, session, private)
     response = keys.bill.scene.writer.browser.get(f"/v1/sessions/{session}")
     assert response.status_code == 200, response.text
     chosen = response.json()["subscriptions"]["decision"]["chosen"]
@@ -530,51 +524,71 @@ def test_right_after_a_start_the_routes_read_the_switch_of_their_configuration(k
     """Before anything bound the decision's settings (`agent_hub.scheduler.settings`, as after a restart) the routes
     answer by their own configuration: the model picker, the quotas and the explanation of a decision of
     `GET /v1/sessions/{session}`; the decision itself is made only once bound, and then with the same switch."""
-    private, session, _platform = _pool_scene(keys)
+    private, session, _platform, record = _pool_scene(keys)
     settings.bind(keys.hub.config)
-    assert _decide(keys, session, T0) == Order("subscription", FILE, "operator:max-01")
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, record)
     settings.unbind()
     assert settings.access() is None
     assert _offered(keys, private)
     assert _granted(keys, private)
     response = keys.bill.scene.writer.browser.get(f"/v1/sessions/{session}")
     assert response.status_code == 200, response.text
-    chosen = response.json()["subscriptions"]["decision"]["chosen"]
-    assert chosen["label"] == "max-01"  # the labels of the admin organization's token files, by the request's switch
+    assert response.json()["subscriptions"]["decision"]["source"] == SHARED
+    # a former decision on a token file of the admin's organization: its label, by the request's switch
+    former = _session(keys, keys.device, org_id=private)
+    _task(keys, former, org_id=private)
+    _on_file(keys, former, private)
+    response = keys.bill.scene.writer.browser.get(f"/v1/sessions/{former}")
+    assert response.status_code == 200, response.text
+    assert response.json()["subscriptions"]["decision"]["chosen"]["label"] == "max-01"
     with keys.hub.pool.connection() as connection, connection.transaction():
         assert access.decide_placed(connection, session, T0, trigger=access.START) is None  # unbound: no decision
 
 
-# --- the operator's pool through the admin's organization (`access._files`, the routes) ---
+# --- the operator's pool through the admin's organization (the decision, the routes) ---
 
 
-def _pool_scene(keys: Keys) -> tuple[str, str, Any]:
+def _pool_scene(keys: Keys) -> tuple[str, str, Any, str]:
     """The scene's organization (the writer an active admin of it) is granted the operator's subscriptions in the
-    verified platform log, the private organization is not; the scene's device is a platform device of both, admits
-    such orders and reports the token file `max-01`. `(private organization, a session of it, the verified platform
-    state)`."""
+    verified platform log, the private organization is not; the scene's device is a platform device of both and admits
+    such orders; the reader, an operator, puts a further subscription into the pool. `(private organization, a session
+    of it, the verified platform state, the subscription)`."""
     from agent_hub.orgs.logs import platform_state  # noqa: PLC0415
 
-    writer = keys.bill.scene.writer.id
+    writer, reader = keys.bill.scene.writer.id, keys.bill.scene.reader.id
     _role(keys, keys.org, writer, "admin")
     device = keys.bill.platform(keys.device)
     private = _private_org(keys, device)
     _admits(keys, device)
-    _grant_operator_subscriptions(keys)
-    _files(keys, device, _file("max-01", 10))
+    _grant_operator_subscriptions(keys, reader)
+    record = _further(keys, reader, 10, orgs=[], pool=True)
     session = _session(keys, device, org_id=private)
     _task(keys, session, org_id=private)
     with keys.hub.pool.connection() as connection:
         platform = platform_state(connection, keys.hub.config.platform_root_key)
-    return private, session, platform
+    return private, session, platform, record
+
+
+def _on_file(keys: Keys, session: str, org: str) -> None:
+    """The decision of a session of `org` as the hub logged it before 2026-12-27, on the token file `max-01`."""
+    keys.execute(
+        "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen, wait,"
+        " reason, candidates, applied, decided_at) VALUES (%s, %s, 1, %s, %s, 'start', 'subscription', 'file',"
+        " 'operator:max-01', NULL, NULL, '[]'::jsonb, true, %s)",
+        new_id(),
+        session,
+        org,
+        keys.device.id,
+        T0,
+    )
 
 
 def test_the_operators_pool_of_the_admins_organization_serves_the_private_organization(keys: Keys, bound: None) -> None:
-    private, session, platform = _pool_scene(keys)
+    private, session, platform, record = _pool_scene(keys)
     assert platform is not None
     assert platform.operator_subscribed(keys.org)
     assert not platform.operator_subscribed(private)
-    assert _decide(keys, session, T0) == Order("subscription", FILE, "operator:max-01")
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, record)
     writer = keys.bill.scene.writer.id
     assert _offered(keys, private)
     assert _granted(keys, private)
@@ -582,12 +596,12 @@ def test_the_operators_pool_of_the_admins_organization_serves_the_private_organi
     assert _granted(keys, keys.org, keys.bill.scene.reader)
     # not for a member who is no admin
     _role(keys, keys.org, writer, "member")
-    assert _decide(keys, session, T0 + timedelta(seconds=1)) != Order("subscription", FILE, "operator:max-01")
+    assert _decide(keys, session, T0 + timedelta(seconds=1)) != Order("subscription", SHARED, record)
     assert not _offered(keys, private)
     assert not _granted(keys, private)
     _role(keys, keys.org, writer, "admin")
     settings.bind(replace(keys.hub.config, features=WITHOUT))
-    assert _decide(keys, session, T0 + timedelta(seconds=2)) != Order("subscription", FILE, "operator:max-01")
+    assert _decide(keys, session, T0 + timedelta(seconds=2)) != Order("subscription", SHARED, record)
 
 
 # --- the occasions, the default access kind and the explanation ---
@@ -632,11 +646,13 @@ def test_a_release_of_the_admins_organization_wakes_a_waiting_session_of_the_pri
     assert woken() == (False, False)
 
 
-def test_a_reading_of_a_token_file_wakes_a_waiting_session_of_the_private_organization(keys: Keys, bound: None) -> None:
-    """`occasions.unserved`, its token-file branch: a reading of `operator:<label>` looks at a session of the private
+def test_a_reading_of_the_operators_pool_wakes_a_waiting_session_of_the_private_organization(
+    keys: Keys, bound: None
+) -> None:
+    """`occasions.unserved` for a record of the operator's pool: its reading looks at a session of the private
     organization that has no access while the verified platform log grants the operator's subscriptions to an
     organization its owner is an active admin of (`_asked`), though not to the private organization itself; not for a
-    member who is no admin, and not with the switch off."""
+    member who is no admin, and not with the switch off. The key of a former token file wakes nobody."""
     writer = keys.bill.scene.writer.id
     _role(keys, keys.org, writer, "admin")
     device = keys.bill.platform(keys.device)
@@ -649,13 +665,14 @@ def test_a_reading_of_a_token_file_wakes_a_waiting_session_of_the_private_organi
     waiting = _decide(keys, session, T0)
     assert waiting is not None
     assert waiting.kind is None  # nothing granted yet: no access
-    _grant_operator_subscriptions(keys)
-    _files(keys, device, _file("max-01", 10))
+    reader = keys.bill.scene.reader.id
+    _grant_operator_subscriptions(keys, reader)
+    record = _further(keys, reader, 10, orgs=[], pool=True)
     config = keys.hub.config
 
-    def woken(found_config: Any = config) -> bool:
+    def woken(found_config: Any = config, key: str = record) -> bool:
         with keys.hub.pool.connection() as connection:
-            return UUID(session) in occasions.unserved(connection, ["operator:max-01"], found_config)
+            return UUID(session) in occasions.unserved(connection, [key], found_config)
 
     from agent_hub.orgs.logs import platform_state  # noqa: PLC0415
 
@@ -665,6 +682,7 @@ def test_a_reading_of_a_token_file_wakes_a_waiting_session_of_the_private_organi
     assert platform.operator_subscribed(keys.org)
     assert not platform.operator_subscribed(private)
     assert woken()
+    assert not woken(key="operator:max-01")
     assert not woken(replace(config, features=WITHOUT))
     _role(keys, keys.org, writer, "member")
     assert not woken()
@@ -672,9 +690,9 @@ def test_a_reading_of_a_token_file_wakes_a_waiting_session_of_the_private_organi
 
 def test_the_default_access_kind_and_the_explanation_follow_the_rule(keys: Keys, bound: None) -> None:
     """`agents.defaults._pooled` of the private organization (its owner's tasks start on the organization's
-    subscriptions when an admin's organization releases one) and `explain.shown` (the labels of the token files of an
-    admin's organization whose pool served the decision), each by the switch its caller passes."""
-    private, _session_id, platform = _pool_scene(keys)
+    subscriptions when an admin's organization releases one) and `explain.shown` (the labels of the former token
+    files of an admin's organization whose pool served the decision), each by the switch its caller passes."""
+    private, _session_id, platform, _record = _pool_scene(keys)
     writer, root = UUID(keys.bill.scene.writer.id), keys.hub.config.platform_root_key
     with keys.hub.pool.connection() as connection:
         assert defaults._pooled(connection, UUID(private), writer, root, admin_on=True)
@@ -757,21 +775,21 @@ def test_a_session_of_the_private_organization_is_held_and_released_by_the_figur
     assert _holds(keys, ours) == _holds(keys, theirs) == [("normal", released_at, rule.FIGURE)]
 
 
-def test_a_token_file_of_the_admins_organization_holds_by_that_organizations_figure(
+def test_the_operators_pool_of_the_admins_organization_holds_by_that_organizations_figure(
     keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The operator's token file granted to the admin's organization, nearly used up: its figure holds the private
-    organization's session on it (the private organization is granted nothing, so it has no figure); the hold row
-    carries the private organization. With the file's figure recovered no new hold begins."""
+    """A subscription of the operator's pool, granted to the admin's organization and nearly used up: its figure holds
+    the private organization's session on it (the private organization is granted nothing, so it has no figure); the
+    hold row carries the private organization."""
     kept_as_computed(keys, monkeypatch)
-    private, session, _platform = _pool_scene(keys)
-    _files(keys, keys.device, _file("max-01", 97))
+    private, session, _platform, record = _pool_scene(keys)
+    _used(keys, record, 97)
     keys.execute(
         "UPDATE hub.device SET features = features || %s::text[] WHERE id = %s", [MODEL_ACCESS_ORDER], keys.device.id
     )
     order = _placed(keys, session)
     assert order is not None
-    assert (order.source, order.key, order.reason) == (FILE, "operator:max-01", rule.REASON)
+    assert (order.source, order.key, order.reason) == (SHARED, record, rule.REASON)
     assert keys.rows("SELECT org_id::text FROM hub.urgency_hold WHERE session_id = %s", session) == [(private,)]
 
 

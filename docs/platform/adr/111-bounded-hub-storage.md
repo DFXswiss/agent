@@ -10,6 +10,7 @@ Addendum 2026-12-15 (event contents): the stored event contents of before 2026-1
 hand, each with a placeholder.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the bound of the runner's log (`LOG_MAX_MIB`) is the hub's `log_max_mib` and the checkpoint interval (`CONTEXT_INTERVAL_SECONDS`) the hub's `context.interval_s`, sent in the device state's `decisions`.
 Amended by [ADR-3022](3022-what-the-hub-stops-keeping.md) (2026-12-26): the archive of removed context chunks keeps 72 hours, and `session.hook` and `platform.read` stay 14 days.
+Corrected 2026-12-27 (pull request #3401): the token files of the operator are no subscriptions any more ([ADR-538](538-a-runner-is-only-hardware.md) section 5a), so they add no readings and no samples.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)
 - Deviates from DESIGN.md: no
@@ -379,12 +380,12 @@ Expected growth per day of what is now kept
   - Basis: the watched placement and release columns of `session` (`agent_hub.storage.history.SESSION_PLACEMENT`, `SESSION_RELEASE`) and `moved_at`, `move_after_turn` of `task`
   - Basis for the state reason: the watched column `state_reason` of `session` (`agent_hub.storage.history.SESSION_REASON`)
 - Table (what writes): `row_history`: quota readings
-  - Rows per day: at most 96 per window of a primary record (`five_hour`, `seven_day`, `weekly:<model>`), per further subscription and per platform device
-  - Bytes per day: about 34 KB per window, 58 KB per further subscription, 96 × (0.2 + 0.3 per token file) KB per platform device
-  - Basis: a reading every 900 s (`agent_runner/quota/subscription.py:79`, `agent_runner/quota/operator.py:29`), a row only when a watched value changed; 0.35 KB (one window), 0.6 KB (the windows of a subscription)
+  - Rows per day: at most 96 per window of a primary record (`five_hour`, `seven_day`, `weekly:<model>`) and per further subscription (until 2026-12-27 also per platform device with token files)
+  - Bytes per day: about 34 KB per window, 58 KB per further subscription
+  - Basis: a reading every 900 s (`agent_runner/quota/subscription.py:79`), a row only when a watched value changed; 0.35 KB (one window), 0.6 KB (the windows of a subscription)
 - Table (what writes): `row_history`: `subscription_sample`, `operator_sample`, from day 90
-  - Rows per day: 96 per subscription or token file (at most 288)
-  - Bytes per day: about 86 KB per subscription or file (at most 0.26 MB)
+  - Rows per day: 96 per subscription (at most 288); `operator_sample` gets no new sample since 2026-12-27 and its last ones leave the live table 90 days later
+  - Bytes per day: about 86 KB per subscription (at most 0.26 MB)
   - Basis: one sample per reading (900 s) in a 300 s bucket (`agent_hub/subscriptions/history.py:18-20`, `:65`), leaving the live table after 90 days; 0.9 KB a row (reading, state, `fable_state`)
 - Table (what writes): `row_history`: every other table
   - Rows per day: one per change a person or device makes (sign-in, record, link, setting, mute)

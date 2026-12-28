@@ -691,13 +691,14 @@ def save(file: Path, rows: Rows, now: datetime, tasks: Mapping[str, str] | None 
 
 def renewed(file: Path, old: Rows, rows: Rows) -> Rows:
     """`rows` in which a new run that failed takes the time back its row in `old` has for an overrun: the reason was
-    given for the run before, and another failure would hide behind it."""
-    named = entries.repairs(entries.TESTS, entries.held(file))
+    given for the run before, and another failure would hide behind it. `old` are the rows as the list holds them, not
+    those `refillable` gives: without the time of its run an overrun is not found."""
+    named = entries.reasons(entries.TESTS, entries.held(file), old)
     return {
         name: run._replace(ignored_until="")
         if run.result == "fail"
         and times.bare(run) != times.bare(old.get(name, EMPTY))
-        and entries.overrun(named.get((name, run.ignored_until), ""))
+        and entries.overrun(named.get(name, ""))
         else run
         for name, run in rows.items()
     }
@@ -711,8 +712,8 @@ def enter(file: Path, found: Rows, definition: Any, now: datetime) -> None:
     with times.alone(file):
         names = [run.name for run in definition.runs]
         if file.exists() and file_rows(file):
-            old = refillable(held(file), now)
-            save(file, renewed(file, old, merged(old, found, names, now)), now)
+            old = held(file)
+            save(file, renewed(file, old, merged(refillable(old, now), found, names, now)), now)
         else:
             store(file, merged({}, found, names, now))
 
@@ -740,7 +741,7 @@ def ignore(file: Path, name: str, until: str, now: datetime, task: str = "") -> 
         if name not in rows:
             raise ReportError(f"{file}: no row {name}")
         if task and rows[name].ignored_until == until:
-            named = entries.repairs(entries.TESTS, entries.held(file)).get((name, until), "")
+            named = entries.reasons(entries.TESTS, entries.held(file), {name: rows[name]})[name]
             if named != task:  # the row itself stays, so only a time taken back first gets a line with the new reason
                 save(file, rows | {name: rows[name]._replace(ignored_until="")}, now)
         rows[name] = rows[name]._replace(ignored_until=until)

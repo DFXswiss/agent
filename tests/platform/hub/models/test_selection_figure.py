@@ -1,7 +1,7 @@
 """U-HUB-models (ADR-818 amendment 2026-12-16, the owner's rule): at every selection of a subscription - a main
 session, a child session such as a review, a retry, the end of a wait - the hub takes the eligible subscription with
 the highest product of the share left of its 5-hour window and the share left of its week, across the owner's own
-subscription, the organization's further subscriptions and the operator's token files. No owner, parent, current
+subscription, the organization's further subscriptions and those of the operator's pool. No owner, parent, current
 access, source or placement outweighs a higher figure; ties go by placements, then key; a subscription without a
 reading never outranks a measured one; refused, login-required and used-up ones never compete. Authorization, the
 crossing rules, the pinned combination and the catalog stay as they are, and a running session is never moved for a
@@ -15,7 +15,7 @@ import pytest
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.models import access, limits
-from agent_hub.models.access import FILE, SHARED, Order
+from agent_hub.models.access import SHARED, Order
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
@@ -25,7 +25,6 @@ from tests.platform.hub.models.test_access import (
     _child,
     _current,
     _decide,
-    _files,
     _further,
     _session,
     _settings,
@@ -39,7 +38,7 @@ from tests.platform.hub.models.test_occasions import (
     _wait,
     bound,  # noqa: F401 - the decisions made again need it bound
 )
-from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions, _subscription
+from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.usage.support import window
 
 SUBSCRIPTION = "claude_subscription"
@@ -72,10 +71,6 @@ def _shared(keys: Keys, five: float | None = None, week: float | None = None) ->
     return _further(keys, reader, windows=_windows(five, week, _now(keys)), fetched=_now(keys))
 
 
-def _token_file(name: str, five: float, week: float, now: datetime) -> Json:
-    return _subscription(name, "usable", windows=_windows(five, week, now), fetched_at=format_time(now))
-
-
 def _figure(keys: Keys, session: str, key: str) -> float:
     found = _candidates(keys, session)[key]
     assert found["free"] == found["rank"]  # the log shows the figure the choice compares
@@ -86,20 +81,23 @@ def test_the_highest_product_wins_across_own_shared_and_operator(keys: Keys) -> 
     """80 % x 40 % = 32 % loses to 60 % x 60 % = 36 %, whatever the source; the higher figure always wins."""
     writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
-    _grant_operator_subscriptions(keys)
+    reader = keys.bill.scene.reader.id
+    _grant_operator_subscriptions(keys, reader)
     _settings(keys, "auto", own_to_dfx=True)
     _own(keys, writer, 20, 60)  # 80 % x 40 % = 32 %
     shared = _shared(keys, 40, 40)  # 60 % x 60 % = 36 %
-    _files(keys, device, _token_file("max-01", 30, 50, _now(keys)))  # 70 % x 50 % = 35 %
+    now = _now(keys)
+    # 70 % x 50 % = 35 %
+    pooled = _further(keys, reader, orgs=[], pool=True, windows=_windows(30, 50, now), fetched=now)
     first = _session(keys, device)
     assert _decide(keys, first, _now(keys), applied=True) == Order("subscription", SHARED, shared)
     assert _figure(keys, first, shared) == pytest.approx(36.0)
-    assert _figure(keys, first, "operator:max-01") == pytest.approx(35.0)
+    assert _figure(keys, first, pooled) == pytest.approx(35.0)
     assert _figure(keys, first, access.OWN_CANDIDATE) == pytest.approx(32.0)
-    # the shared one is used further: 35 % for the token file now beats it and the own 32 %
+    # the shared one is used further: 35 % for the pool's one now beats it and the own 32 %
     _shared_reading(keys, shared, 50, 40)  # 50 % x 60 % = 30 %
     second = _session(keys, device)
-    assert _decide(keys, second, _now(keys), applied=True) == Order("subscription", FILE, "operator:max-01")
+    assert _decide(keys, second, _now(keys), applied=True) == Order("subscription", SHARED, pooled)
     # the own subscription is the freest: it wins - no source is preferred or passed over
     _own_week(keys, writer, 0)
     third = _session(keys, device)

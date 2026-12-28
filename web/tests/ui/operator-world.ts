@@ -1,5 +1,5 @@
-// The holder of the platform role `operator` with a granted organization (`operatorOrgs`): the hub's figures of the
-// subscriptions are read with the keys of the names, so only after the list of the subscriptions (`useSummary`).
+// The holder of the platform role `operator` with a granted organization: the pages of the subscriptions
+// read the hub's figures for it as for everyone else, without the list and without a name (`useSummary`).
 import { ed25519KeyPair } from '../../src/core/crypto/keys';
 import { buildPlatformEntries } from '../../src/core/log/entries';
 import { appendPlatform } from '../../src/core/log/platform';

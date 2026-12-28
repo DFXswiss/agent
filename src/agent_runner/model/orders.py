@@ -10,7 +10,7 @@ The hub decides which model access a session runs on; this device carries the or
   when that is used up (`former`, `why`, `former_until` of `cause.former`; ADR-818 section 6: the fields the
   continuation sentence of `model.fallback` is rendered from, and nothing else). `label` is the access label of
   `model.access` (`subscription`, `api_key`, `operator`, `platform`), `entry` the name of the pool entry of a
-  subscription of the organization (`sub-<record ID>` or the file's name).
+  subscription of the organization (`sub-<record ID>`, or the name of a token file an older hub orders).
 - `parse(value)`: the order of a verified hub answer; the hub is untrusted, so every field the runner uses is checked
   and anything else raises `ValueError` (a malformed session entry fails the reconcile step, a malformed registration
   answer is retried). Fields the runner does not use are read past: a later hub may add some.

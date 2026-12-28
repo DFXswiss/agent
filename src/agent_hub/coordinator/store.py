@@ -57,7 +57,8 @@
   or is gone, every open pull request the task takes part in (`involved`, its `hub.pr_involvement` rows in a working
   role) that the machine does not drive for it gets exactly one job `hand_back` naming why, kept in `others` under its
   opaque place (`hand_key`); ADR-1517's guard and the supervision then count the task as a normal one for it
-  (`handed_back`).
+  (`handed_back`). While the hub leads, a hand-back ends once the machine can drive the pull request (`_DRIVABLE`), and
+  one nobody works on is ordered again where no guard does it (`_offered_back`, ADR-3398).
 - A head without change (ADR-1417 addendum of 2026-12-22): the reader's count of the files of the pull request's diff
   against the merge base (`hub.core_pull.changed_files`) is 0 for exactly the current head (`changed_files_head`), so
   the machine orders no job of it (`Facts.unchanged`). Such a pull request is not taken over (`enrol`), and for a task
@@ -521,24 +522,23 @@ def leads(switches: Switches | None) -> bool:
 
 
 _LEADING = (
-    f"SELECT tm.driver_state, r.full_name, p.number, p.head_sha, {UNCHANGED} OR {personwaits.WAITS}"
-    " FROM hub.task_mode tm"
+    f"SELECT tm.driver_state, r.full_name, p.number, p.head_sha, {UNCHANGED} FROM hub.task_mode tm"
     " JOIN hub.core_pull_task ct ON ct.task_id = tm.task_id"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
     f" WHERE tm.task_id = %s AND tm.mode = '{MODE}' AND tm.state = 'on' AND p.id = %s AND {_TASK_LINK}{UNHANDED}"
     f"{SOLE} LIMIT 1"
 )
 """The task is in the mode and the machine drives exactly this pull request for it: the driver state, the pull
-request's name and head, and whether the machine gives it no conflict job now - its head has no change, or it waits for
-a person (`leading`)."""
+request's name and head, and whether the machine gives it no conflict job now, since its head has no change
+(`leading`)."""
 
 
 def leading(connection: Connection, task_id: UUID, pull_id: UUID) -> bool:
     """Whether auto-fix leaves the conflict of the pull request (`hub.core_pull.id`) to the machine while the hub leads
     (`_LEADING`, `agent_hub.autofix.store`): the machine orders it for the task, or it was ordered on this head already
-    (`machine.conflict_ordered`) - never a second time, whatever the wait or the machine's question say since. A head
-    the machine gives no job - held by the wait the hub keeps, without a change, or asked about for a reason a conflict
-    does not end (`machine.asks_on`) - stays auto-fix's."""
+    (`machine.conflict_ordered`) - never a second time, whatever the machine's question says since. A head the machine
+    gives no conflict job - without a change, or asked about for a reason a conflict does not end (`machine.asks_on`) -
+    stays auto-fix's."""
     row = connection.execute(_LEADING, (task_id, pull_id)).fetchone()
     if row is None:
         return False
@@ -1376,7 +1376,9 @@ HAND_BACK_AFTER = READ_BOUND
 """How long after the task's newest involvement row of such a pull request the hand-back waits for the machine: the
 supervision's bound of a pull request the hub has not read (`supervision.rules.READ_BOUND`), reused."""
 _INVOLVED = (
-    "SELECT g.epoch, g.tag, g.at, g.ids, g.roles, c.repo_id, c.number, r.full_name, p.head_sha FROM"
+    "SELECT g.epoch, g.tag, g.at, g.ids, g.roles, c.repo_id, c.number, r.full_name, p.head_sha,"
+    " l.wg_id IS NOT NULL OR (p.id IS NOT NULL AND r.unlisted_at IS NULL),"
+    " p.id IS NOT NULL AND r.unlisted_at IS NULL AND r.coordinated FROM"
     " (SELECT i.wg_id, i.epoch, i.tag, max(i.at) AS at, array_agg(i.id::text ORDER BY i.at, i.id) AS ids,"
     " array_agg(i.role ORDER BY i.at, i.id) AS roles FROM hub.pr_involvement i WHERE i.task_id = %(task)s"
     " AND i.role = ANY(%(roles)s) GROUP BY i.wg_id, i.epoch, i.tag) g"
@@ -1398,6 +1400,9 @@ _DRIVEN = "SELECT p.repo_id, p.number" + _PULLS[_PULLS.index(" FROM hub.core_pul
 ).format(open=" AND p.state = 'open'")
 """The open pull requests of the task's links the machine drives, by repository and number: every one of `_OPEN`, and
 those it drives for another task (`SOLE`), which this task is never told to run itself."""
+_DRIVABLE = _DRIVEN.replace(UNHANDED, "")
+"""The same, also those the task handed back: the pull requests whose hand-back ends while the hub leads (`hand_backs`,
+ADR-3398)."""
 
 
 def hand_key(epoch: int, tag: str) -> str:
@@ -1409,7 +1414,9 @@ def hand_key(epoch: int, tag: str) -> str:
 class Place:
     """An open pull request the task takes part in (`involved`): its key (`hand_key`), the time of the task's newest
     working row of it, the first row of each role, and - where a row of it names it in the clear - its repository's
-    row and number, the repository's name and the head the hub keeps."""
+    row and number, the repository's name and the head the hub keeps. `watched`: the hub learns when the pull request
+    ends, by its link or by its reader; `core`: the reader keeps it in a listed, coordinated repository, so ADR-1517's
+    guard decides it."""
 
     key: str
     at: datetime
@@ -1417,6 +1424,8 @@ class Place:
     pull: tuple[UUID, int] | None
     repo: str | None
     head: str | None
+    watched: bool
+    core: bool
 
 
 def involved(connection: Connection, task_id: UUID) -> list[Place]:
@@ -1425,7 +1434,7 @@ def involved(connection: Connection, task_id: UUID) -> list[Place]:
     from agent_hub.contexts import watch  # noqa: PLC0415 - the contexts area imports the pull request areas
 
     found: list[Place] = []
-    for epoch, tag, at, ids, roles, repo_id, number, repo, head in connection.execute(
+    for epoch, tag, at, ids, roles, repo_id, number, repo, head, watched, core in connection.execute(
         _INVOLVED, {"task": task_id, "roles": list(watch.WORKING_ROLES)}
     ).fetchall():
         first: dict[str, str] = {}
@@ -1433,12 +1442,50 @@ def involved(connection: Connection, task_id: UUID) -> list[Place]:
             first.setdefault(str(role), str(row_id))
         pull = None if repo_id is None else (cast(UUID, repo_id), int(number))
         rows = tuple((row_id, role) for role, row_id in first.items())
-        found.append(Place(hand_key(int(epoch), str(tag)), cast(datetime, at), rows, pull, repo, head))
+        key = hand_key(int(epoch), str(tag))
+        found.append(Place(key, cast(datetime, at), rows, pull, repo, head, bool(watched), bool(core)))
     return found
 
 
+def _offered_back(
+    connection: Connection,
+    task_id: UUID,
+    place: Place,
+    state: machine.State,
+    now: datetime,
+    *,
+    main: Newest,
+) -> machine.State:
+    """While the hub leads, the delivered hand-back of an open pull request ordered again when nobody works on it
+    (ADR-3398, as `machine._rested`): the task's session has ended its turn (the caller), no subagent and no operation
+    of the task runs, and the bound of `machine.growing` passed since the delivery and since the newest change of any
+    session of the task; at the latest `machine.CHECKS_WAIT` after the delivery. Not one ADR-1517's guard decides
+    (`Place.core`), which orders its session every hour, and not one whose end the hub never learns (`Place.watched`):
+    it would come again after the merge."""
+    order = state.order
+    if order is None or order.delivered_at is None or not place.watched or place.core:
+        return state
+    waits = machine.growing(order.reoffered)
+    if now - order.delivered_at <= waits:
+        return state
+    if now - order.delivered_at <= machine.CHECKS_WAIT:
+        busy, quiet = helpers_of(connection, task_id)
+        ends = (quiet, None if main is None else main[3])
+        recent = any(at is not None and now - at <= waits for at in ends)
+        if recent or busy is not None or operating(connection, task_id):
+            return state
+    again = replace(order, reoffered=order.reoffered + 1)
+    return replace(state, order=machine.repeated(again, now, lambda: UUID(uuid7())), since=now)
+
+
 def hand_backs(
-    connection: Connection, task_id: UUID, handed: dict[str, Any], now: datetime, main: Newest
+    connection: Connection,
+    task_id: UUID,
+    handed: dict[str, Any],
+    now: datetime,
+    main: Newest,
+    *,
+    switches: Switches | None = None,
 ) -> list[Decision]:
     """The hand-back (the addendum "The hand-back" of ADR-1417): once the task's newest main session has ended its turn
     (`TURN_ENDED`) or is `gone`, every open pull request the task takes part in (`involved`) that the machine does not
@@ -1452,6 +1499,11 @@ def hand_backs(
     while its pull request is open - the machine gives it no job (`_UNHANDED`), also once the reader reads it or a title
     link names it - and drops out once its link has an outcome or the hub keeps it closed (`_held_backs` keeps one whose
     job may still run).
+
+    While the hub leads (ADR-3398) a hand-back lasts only as long as the machine cannot drive the pull request: once it
+    can (`_DRIVABLE`: the reader read it, its repository is coordinated or a link ties it), every place of it drops out
+    here, and the next pass drives it as every other one. One that stays is ordered again when nobody works on it
+    (`_offered_back`).
 
     One pull request gets one job, whatever the order its places come in (the task's rows of it may lie under several
     key epochs, each its own place), decided in three steps from one view of the pass:
@@ -1475,15 +1527,22 @@ def hand_backs(
     # a driven pull request no place names in the clear: an unnamed place may be it (its title link has no row)
     unnamed = bool(driven - {place.pull for place in places if place.pull is not None})
     kept, taken = _handed_view(places, handed)
+    led = leads(switches)
+    if led and handed:
+        # what the machine can drive is handed back no longer: its places drop out (`_held_backs` keeps one whose
+        # delivered job may still run)
+        ending = {(cast(UUID, row[0]), int(row[1])) for row in connection.execute(_DRIVABLE, (task_id,)).fetchall()}
+        places = [place for place in places if place.pull not in ending]
     # 3. each place decided against that view, the oldest first (`involved`)
     found: list[Decision] = []
     for place in places:
         number = None if place.pull is None else place.pull[1]
         extra = {} if number is None else {"number": number}
         if place.key in kept:
-            found.append(
-                Decision(place.key, extra, machine.State.of(handed[place.key]), _unconfirmed(kept[place.key], now))
-            )
+            state = _unconfirmed(kept[place.key], now)
+            if led and ended and not (place.pull is None and unnamed):
+                state = _offered_back(connection, task_id, place, state, now, main=main)
+            found.append(Decision(place.key, extra, machine.State.of(handed[place.key]), state))
             continue
         # a pull request the machine drives is never a candidate: its waits (`machine.WAITS`, `no_change_yet` among
         # them) are waits for the session or the reader, no outcome without a job
@@ -1501,7 +1560,7 @@ def hand_backs(
             # the reader has not read it yet, or cannot read it now: the machine may still drive it; a later place of
             # the same pull request has the same reason and a newer row (`involved` orders by it), so it waits too
             continue
-        state = _handed(place, why, now)
+        state = _handed(place, why, now, leads=led)
         found.append(Decision(place.key, extra, machine.State(), state))
         if name is not None:
             taken[name] = (state, place.key)
@@ -1567,7 +1626,7 @@ def _held_backs(
     return found
 
 
-def _handed(place: Place, why: machine.Why, now: datetime) -> machine.State:
+def _handed(place: Place, why: machine.Why, now: datetime, *, leads: bool = False) -> machine.State:
     """The state of a new hand-back: the step `handed_back` with its reason (`State.start_reason`, audited after the
     job's row as the reason of `start` is) and the job `hand_back`. It keeps no head, so no carry-over or scope reads
     it as a pull request's state (`carry._CARRIED`)."""
@@ -1579,6 +1638,7 @@ def _handed(place: Place, why: machine.Why, now: datetime) -> machine.State:
         at=now,
         reason=reason,
         involved=place.rows,
+        leads=leads,
     )
     number = None if place.pull is None else place.pull[1]
     return machine.State(
@@ -1734,7 +1794,7 @@ def step(
             decisions.append(Decision(key, {"number": found.number}, was, decided))
     # every pull request the task takes part in that the machine gives no job for: one hand-back each, after the
     # machine's own decisions, so a job of the machine comes first (`_one_job`)
-    decisions += hand_backs(connection, task_id, handed, now, main)
+    decisions += hand_backs(connection, task_id, handed, now, main, switches=switches)
     open_keys = {item.key for item in decisions}
     # a kept pull request that is no longer open: its own decision `closed`, audited with its number, and kept - but
     # while its delivered job's turn may still run it stays as it was and holds a hand-back (`_one_job`'s rule)
@@ -1952,9 +2012,9 @@ def _one_job(
 
 def _behind(item: Decision) -> machine.State:
     """The state of a pull request whose new job waits for another one's (`_one_job`): as it was, with the reason
-    `other_job` while the hub leads."""
+    `other_job` while the hub leads; a kept hand-back names its own reason already."""
     order = item.after.order
-    if order is None or not order.leads or item.before.waiting:
+    if order is None or not order.leads or item.before.waiting or order.kind == machine.HAND_BACK:
         return item.before  # a job of its own that still waits for its delivery is the reason itself
     return replace(item.before, wait_reason=machine.OTHER_JOB, wait_code=None, wait_read=(), silent_since=None)
 
