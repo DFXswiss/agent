@@ -2085,6 +2085,11 @@ describe("the person's own act (ADR-3726)", () => {
     onPage(made);
     const route = `GET /v1/workgroups/${made.t.wg}/release-overview`;
     await waitFor(() => expect(made.t.client.of(route)).toHaveLength(1));
+    made.hub.overview = () => {
+      throw new HubError('unavailable', 503);
+    };
+    await act(async () => vi.advanceTimersByTimeAsync(RIGHT_MS + 1));
+    expect(made.t.client.of(route)).toHaveLength(2);
     made.hub.overview = () => releaseOverview({ own: own() });
     await act(async () => vi.advanceTimersByTimeAsync(RIGHT_MS + 1));
     expect(await give()).toBeEnabled();

@@ -135,7 +135,10 @@ export function useReleaseRight(
         const waits = refusal === 'right_unread' || refusal === 'account_unknown';
         if (live) setFound({ held: refusal === null || refusal === 'request_ordered', code: null, waits });
       },
-      (error: unknown) => live && setFound({ held: false, code: requestErrorCode(error) }),
+      (error: unknown) => {
+        // a failed read ends no wait: the next one may answer
+        if (live) setFound((before) => ({ held: false, code: requestErrorCode(error), waits: before?.waits === true }));
+      },
     );
     return () => {
       live = false;

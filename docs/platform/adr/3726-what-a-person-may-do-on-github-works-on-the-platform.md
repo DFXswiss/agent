@@ -115,7 +115,8 @@ Read in the source at `d4304cc5`, before any change.
 9. **Sessions keep their limits.**
    The browser alone gives such an act: no session, no subagent, no command line and no automatic path does.
    The central executor takes only a request the person's own identity signed.
-   The person signs the pull request's node ID as well, so the hub can name no other draft to mark ready.
+   The person signs the pull request's node ID as well, so the hub can name no other draft to mark ready at the write.
+   The page has that ID from the hub: a wrong one shown there could mark another draft ready, but nothing is merged then, because GitHub's answer must name the pull request of the act.
 
 There is no feature switch.
 
