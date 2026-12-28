@@ -1375,6 +1375,11 @@
               "const": true,
               "description": "contract change USAGE-SERVED-BY, ADR-103 section 1: the hub accepts usage.subscription_unknown; sent by every hub of that change, whatever its switches (api stays 6 while multi_agent is off); absent from an older hub, and the runner then leaves the field out"
             },
+            "primary_renewal": {
+              "type": "boolean",
+              "const": true,
+              "description": "contract change PR-3522: the hub accepts the renewal write of a person's primary claude_subscription without a request (PUT /v1/device/credentials/{owner}/claude_subscription with renewal true) from the device it names for the owner in quota_poll_owners; sent by every hub of that change, whatever its switches (api stays 6 while multi_agent is off); absent from an older hub, and a runner then never renews such a login"
+            },
             "admin_private": {
               "type": "boolean",
               "const": true,

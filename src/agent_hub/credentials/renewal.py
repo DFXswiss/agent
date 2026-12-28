@@ -5,8 +5,8 @@ Every such write follows one rule (`may_renew`), for both agent programs and for
 
 - the further subscriptions, of a user or of an organization (`PUT /v1/device/subscriptions/{id}`,
   `agent_hub.subscriptions.routes`), and
-- the second agent program's primary subscription login (`PUT /v1/device/credentials/{owner}/openai_subscription`
-  with `renewal: true`, `agent_hub.credentials.routes`).
+- the primary subscription login of either program (`PUT /v1/device/credentials/{owner}/{kind}` with
+  `renewal: true`, `agent_hub.credentials.routes.RENEWABLE`).
 
 A device may re-seal or renew the stored record of the owner when
 

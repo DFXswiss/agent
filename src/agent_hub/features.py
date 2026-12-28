@@ -644,8 +644,8 @@ HUB_LEADS_PULLS = "hub_leads_pulls"
 """The hub leads every open pull request of a task in the core repositories from publishing to merge (the owner's order
 of 2026-12-24; addendum "The hub leads every pull request" of ADR-1417, addendum of 2026-12-24 of ADR-098). On,
 `coordinator.sweep` switches the mode `coordinator` on for the responsible task of every such pull request
-(`agent_hub.coordinator.enrol`), and the machine asks for the quick checks before Review 1, orders a conflict at once
-and ahead of other work (auto-fix leaves it to the machine), orders Review 2 while the session's turn still runs, names
+(`agent_hub.coordinator.enrol`), and the machine orders Review 1 of a finished head and a conflict at once
+(auto-fix leaves it to the machine), orders Review 2 while the session's turn still runs, names
 a reason for every wait and an error after two minutes without one (`agent_hub.coordinator.machine`, "The hub leads");
 the flow starts a light run that only its time limit ended once more (`agent_hub.prflow.plan`). Off, a task is led only
 when a person chose the mode, and every decision is as before; the modes the hub switched on stay on until a person

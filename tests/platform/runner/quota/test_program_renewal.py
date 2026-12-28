@@ -1083,7 +1083,7 @@ def test_a_login_the_endpoint_refuses_is_renewed_once_before_it_needs_its_owner(
         assert await record.needs() == [RENEWAL_FAILED, None]
         # no longer this device's: nothing of it is kept
         await record.found.tick(desired(api=program_renewal.READING_API), NOW + 5)
-        assert (record.found.readings, record.found.sent, record.found.forced) == ({}, {}, set())
+        assert (record.found.readings, record.found.sent) == ({}, {})
 
     run_measured(store_dsn, whose, org_login("a", LATER), body)
 
@@ -1121,7 +1121,7 @@ def test_each_cause_is_reported_with_the_reading_that_shows_it(
 
 @WHOSE
 @pytest.mark.parametrize("renewable", [True, False])
-def test_a_403_reports_nothing_and_only_the_monitoring_names_it(store_dsn: str, whose: str, renewable: bool) -> None:
+def test_a_403_names_no_need_and_only_the_monitoring_counts_it(store_dsn: str, whose: str, renewable: bool) -> None:
     first = org_login("a", LATER)
     if not renewable:
         del first["refresh_token"]
@@ -1130,7 +1130,8 @@ def test_a_403_reports_nothing_and_only_the_monitoring_names_it(store_dsn: str, 
         await record.tick(NOW)
         assert await record.settled(NOW, 403) is Outcome.SETTLED
         await record.tick(NOW + 1)
-        assert (await record.needs(), endpoint.seen, record.hub.puts) == ([], [], [])
+        # one item without a need: it withdraws what a daemon before reported for another version (`quota.refusals`)
+        assert (await record.needs(), endpoint.seen, record.hub.puts) == ([None], [], [])
         assert need.unmeasurable(record.env.context) == [(record.id, NOW, need.UNREADABLE)]
         record.found.central = lambda *_args: False  # another installation reads the quota from here on
         await record.tick(NOW + 2)
