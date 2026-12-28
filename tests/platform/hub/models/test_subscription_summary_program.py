@@ -239,9 +239,7 @@ def test_the_one_list_changes_the_source_of_the_row_and_no_figure(keys: Keys) ->
 
 
 @ONE
-def test_a_block_of_the_second_programs_record_holds_its_row_only_and_asks_its_owner(
-    keys: Keys, one: bool
-) -> None:
+def test_a_block_of_the_second_programs_record_holds_its_row_only_and_asks_its_owner(keys: Keys, one: bool) -> None:
     """A block of the second program's record (the provider refused the login, `401`/`403`) makes the second program's
     row not usable without a known end, names its need (a login by its owner, since the block), holds it in the preview
     of its own line and counts it in the tile - the first program's row stays as it is. A block of the first program's

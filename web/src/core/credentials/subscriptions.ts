@@ -224,11 +224,8 @@ export const servesOwn = (meta: { readonly own_use?: unknown; readonly primary?:
 
 /** Whether an older device may log a record in without its ID (module comment): the one the forms without an ID
  *  mean (`unnamed`, the hub's `primary`) while such a login loses nothing of it (`losesWithoutId`). */
-export const loginIsPlain = (
-  unnamed: boolean,
-  body: Readonly<Record<string, unknown>>,
-  provider: Program,
-): boolean => unnamed && !losesWithoutId(kindOfProvider(provider), body);
+export const loginIsPlain = (unnamed: boolean, body: Readonly<Record<string, unknown>>, provider: Program): boolean =>
+  unnamed && !losesWithoutId(kindOfProvider(provider), body);
 
 const numberOr = (value: unknown): number | null => (typeof value === 'number' ? value : null);
 const textOr = (value: unknown): string | null => (typeof value === 'string' ? value : null);
@@ -886,8 +883,7 @@ function keepOwn(
   org: string | undefined,
 ): void {
   const worded = () => OWNER_WORDS.some((key) => Object.hasOwn(body, key));
-  const consented =
-    org === undefined && provider === 'claude' && !Object.hasOwn(body, 'own_sessions') && !worded();
+  const consented = org === undefined && provider === 'claude' && !Object.hasOwn(body, 'own_sessions') && !worded();
   edit(body, provider);
   if (own !== undefined) body.own_sessions = own;
   else if (consented && worded()) body.own_sessions = true;

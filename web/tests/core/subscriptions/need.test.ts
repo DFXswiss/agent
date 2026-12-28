@@ -156,9 +156,7 @@ describe('the need of a subscription', () => {
     expect(startLoginPath({ key: 'p', source: 'record', provider: 'openai' })).toBe(
       `/subscriptions/access?${RENEW_PARAM}=openai#settings-credentials`,
     );
-    expect(startLoginPath({ key: 'a b', source: 'record', provider: 'claude' })).toBe(
-      '/subscriptions/all?login=a%20b',
-    );
+    expect(startLoginPath({ key: 'a b', source: 'record', provider: 'claude' })).toBe('/subscriptions/all?login=a%20b');
   });
 });
 
