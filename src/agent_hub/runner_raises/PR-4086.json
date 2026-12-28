@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "An older runner reports a login that never completed once per start and from its cached copy; from this version it reads the record from the hub before each report, repeats the report while it lasts, and reads a login stored again under the same ID and version at once."}
