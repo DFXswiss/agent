@@ -61,6 +61,8 @@ KINDS = {
     **dict.fromkeys(release_review.UNCLEAR, UNCLEAR),
 }
 """The outcome of GitHub's refusal by its kind (`GitHubError.kind`); every other one is `act_refused`."""
+RULE_HOLDS = frozenset({405})
+"""GitHub answers a merge one of its rules holds with `405`: a refusal, though the client has no kind for it."""
 REASONS = {
     "written": UNCLEAR,
     "account_unknown": NO_ACCESS,
@@ -217,7 +219,7 @@ async def _acted(flow: Flow) -> str | None:
         raise Ended(UNCLEAR) from None
     except GitHubError as error:
         flow.service.line(f"person_act request_id={flow.id} error={error.kind} status={error.status}")
-        raise Ended(KINDS.get(error.kind, REFUSED)) from None
+        raise Ended(REFUSED if error.status in RULE_HOLDS else KINDS.get(error.kind, REFUSED)) from None
 
 
 async def act(flow: Flow) -> None:

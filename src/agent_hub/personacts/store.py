@@ -94,7 +94,7 @@ def _pull(records: bool) -> str:
         "SELECT p.state, p.draft, p.base, p.head, p.head_sha, p.node_id, p.mergeable_current AND"
         " p.mergeable = 'conflict', g.author_id, CASE WHEN f.head_sha = p.head_sha THEN f.facts -> %(word)s END,"
         " CASE WHEN d.head_sha = p.head_sha THEN d.blockers END, COALESCE(z.frozen, false), "
-        + merging.off_at("a", "p.repo_id", "p.number")
+        + merging.off_at("o", "p.repo_id", "p.number")
         + f", {review_source.held(1, records)} AND p.review1_result = 'no_defect',"
         f" {review_source.held(2, records)} AND p.review2_result = 'no_defect'"
         " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"

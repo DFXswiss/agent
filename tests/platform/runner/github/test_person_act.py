@@ -21,7 +21,7 @@ import agent_runner
 from agent_hub.personacts import outcomes
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.github import person_act, ready_shapes
-from agent_runner.github.client import GitHubClient, GitHubOptions, ReadyRefused
+from agent_runner.github.client import GitHubClient, GitHubOptions, RateGate, ReadyRefused
 from agent_runner.model import gateways
 from agent_runner.requests.service import service_for
 from agent_runner.sync.http import HubTransportError
@@ -380,8 +380,15 @@ def test_only_the_act_of_a_person_marks_ready() -> None:
 def test_the_client_refuses_ready_outside_the_act() -> None:
     async def main() -> None:
         github = GitHub()
-        options = GitHubOptions(transport=httpx.MockTransport(github))
-        async with GitHubClient("https://api.github.mock", "t" * 20, options=options) as client:
+        async with GitHubClient(
+            api_url="https://api.github.mock",
+            web_url="https://github.mock",
+            token="t" * 20,
+            wall=lambda: WALL,
+            sleep=asyncio.sleep,
+            gate=RateGate(),
+            transport=httpx.MockTransport(github),
+        ) as client:
             with pytest.raises(ReadyRefused):
                 await client.graphql(ready_shapes.TO_READY, {"id": NODE})
         assert github.calls == []

@@ -42,8 +42,8 @@ def mirrored(
         " head_repository_id, base_ref, base_sha, label_ids, labels, created_at, auto_merge, declared_switches,"
         " text_digest, fact_digest, as_of, written_at, source, author_id, merge_sha) VALUES (%s, 'dfxswiss', %s, %s,"
         " %s, %s, false, 'feature', %s, %s, %s, %s, '{}', '{}', now(), false, '{}', sha256('a'), sha256('b'), now(),"
-        " now(), 'read', %s, %s) ON CONFLICT (id) DO UPDATE SET state = EXCLUDED.state, merged = EXCLUDED.merged,"
-        " merge_sha = EXCLUDED.merge_sha",
+        " now(), 'read', %s, %s) ON CONFLICT (id, owner) DO UPDATE SET state = EXCLUDED.state,"
+        " merged = EXCLUDED.merged, merge_sha = EXCLUDED.merge_sha",
         GITHUB[name] * 10_000 + number,
         GITHUB[name],
         number,

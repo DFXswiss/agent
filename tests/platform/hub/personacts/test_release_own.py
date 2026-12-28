@@ -149,7 +149,7 @@ def _nothing_stored(release: Release) -> None:
 
 
 def _unread(checkpoints: Checkpoints) -> None:
-    checkpoints.outbox.desk.execute("DELETE FROM hub.core_pull_facts")
+    checkpoints.outbox.desk.execute("UPDATE hub.core_pull_facts SET checks_read = false")
 
 
 def _running(checkpoints: Checkpoints) -> None:
@@ -227,7 +227,7 @@ def test_a_check_github_requires_needs_an_administrator(checkpoints: Checkpoints
 @pytest.mark.parametrize(
     ("change", "wanted"),
     [
-        (lambda c: facts(c, parents=None), "merge_unclear"),
+        (lambda c: facts(c, parents=None), "github_unclear"),
         (lambda c: facts(c, head=OTHER), "facts_missing"),
         (lambda c: release_pull(c, state="closed"), "not_merged"),
     ],
