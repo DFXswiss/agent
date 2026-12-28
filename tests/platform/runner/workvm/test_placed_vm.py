@@ -27,7 +27,7 @@ from agent_runner.runplace.source import Keys
 from agent_runner.runplace.target import REPORT_TRIES
 from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal, HubTransportError
-from agent_runner.workvm import calls, hints, jobs, placed_target, reconcile, records, remote
+from agent_runner.workvm import browser_helper, calls, hints, jobs, placed_target, reconcile, records, remote
 from agent_runner.workvm.manager import PLACED_SCOPE, START_WITHIN, WorkVms
 from agent_runner.workvm.placed_target import PlacedTarget
 from agent_runner.workvm.shell import EXIT_REFUSED
@@ -473,6 +473,111 @@ def test_an_idle_vm_stops_starts_at_the_next_call_and_goes_after_its_keep_time(w
 
     world.run(body)
     assert world.events == []
+
+
+def test_the_job_list_of_a_stopped_vm_neither_starts_nor_uses_it(world: World) -> None:
+    """The source's idle pass asks for the job list just when both devices count the VM as unused: a stopped VM answers
+    that no job runs, stays stopped and keeps its last use, so its keep time goes on."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        shell = source_shell(link)
+        world.now += timedelta(seconds=world.settings.idle_seconds + 1)
+        assert await vms.idle_pass() == [vm.id]
+        before = await records.get(vms.deps.db, vm.id)
+        assert before is not None
+        assert before.state == "stopped"
+        world.now += timedelta(seconds=5)
+        answer = await shell(jobs.list_argv(), stdin=None, timeout=10.0, limit=jobs.LIST_LIMIT)
+        assert jobs.parse_list(answer) == []
+        assert await records.get(vms.deps.db, vm.id) == before
+        assert vm.id not in vms.calls
+        await shell.close()
+        target.follow([])
+        await over(target)
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_the_volume_of_a_placed_vm_opens_with_its_own_devices_key(world: World) -> None:
+    """The source's `crypt` brings a key of the source's own VM ID, which does not open the volume the target made (a
+    reboot inside the VM ended every later call in `key_mismatch`): the target opens it with its own key, and the source
+    hears what the helper said."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        shell = source_shell(link)
+        own = world.volumes[-1]
+        opened = len(world.volumes)
+
+        async def crypt() -> int:
+            foreign = bytes(range(64))
+            result = await shell(jobs.crypt_argv(vm.disk_gib), stdin=foreign, timeout=10.0, limit=4096)
+            return result.returncode
+
+        assert await crypt() == 0
+        assert world.volumes[opened:]
+        assert set(world.volumes[opened:]) == {own}
+        world.helper_fail["crypt"] = jobs.ShellResult(3, b"", False)
+        assert await crypt() not in (0, jobs.UNKNOWN_COMMAND)
+        world.helper_fail["crypt"] = jobs.ShellResult(jobs.UNKNOWN_COMMAND, b"", False)  # an older work image
+        assert await crypt() == jobs.UNKNOWN_COMMAND
+        await shell.close()
+        target.follow([])
+        await over(target)
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_a_placed_browser_ends_only_with_its_source(world: World) -> None:
+    """A browser's VM belongs to its browser session, whose idle time the source keeps (`browser.open` takes up to an
+    hour): the target's idle passes leave it, also as a VM that gives way, until the placement ends. A browser that did
+    not start makes no such VM."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        plain, code = vms.deps.shell_for, 1
+
+        def with_browser(found: records.WorkVm) -> Any:
+            async def call(argv: Sequence[str], **kwargs: Any) -> jobs.ShellResult:
+                if argv[2] == browser_helper.HELPER:
+                    return jobs.ShellResult(code, b"{}", False)
+                return await plain(found)(argv, **kwargs)
+
+            return call
+
+        vms.deps.shell_for = with_browser
+        shell = source_shell(link)
+        idle = timedelta(seconds=world.settings.idle_seconds + 1)
+
+        async def selftest() -> int:
+            return (await shell(browser_helper.selftest_argv(), stdin=None, timeout=10.0, limit=4096)).returncode
+
+        assert await selftest() == 1
+        world.now += idle
+        assert [found.id for found in await vms.idle()] == [vm.id]
+        code = 0
+        assert await selftest() == 0
+        world.now += idle
+        assert await vms.idle() == []
+        assert await vms.idle_pass() == []
+        await vms.health_pass()
+        assert vms.placed_browsers == {vm.id}
+        await shell.close()
+        target.follow([])
+        await over(target)
+        await nothing_left(world, target, vm)
+        assert vms.placed_browsers == set()
+
+    world.run(body)
 
 
 def test_a_placed_vm_whose_end_was_not_confirmed_starts_again_at_the_next_call(world: World) -> None:

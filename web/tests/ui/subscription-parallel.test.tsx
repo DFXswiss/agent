@@ -166,6 +166,48 @@ describe('adding one subscription on a parallel device', () => {
     noPassword();
   });
 
+  it('keeps a finished login whose screen was taken over until the person closes it', async () => {
+    const { t, d } = await page();
+    const lists = () => t.client.of('GET /v1/me/subscriptions').length;
+    features(t, [...PARALLEL, 'vnc']);
+    fireEvent.click(await screen.findByTestId('submanage.add'));
+    await screen.findByTestId('subadd.mailbox');
+    type('subadd.name', 'Team');
+    fillMailbox('subadd.mailbox');
+    fireEvent.click(screen.getByTestId('subadd.start'));
+    await screen.findByTestId('claude.waiting');
+    await d.respond(0, { step: 'needs_human', vnc_available: true });
+    fireEvent.click(await screen.findByTestId('browser.takeover.start'));
+    await waitFor(() => expect(d.sent).toHaveLength(2));
+    const before = lists();
+    // the login is done first, the end of the connection is answered only after it
+    await d.respond(0, { step: 'done', email: 'sub@example.com' }, true);
+    expect(await screen.findByTestId('claude.done')).toBeVisible();
+    await d.respond(1, { step: 'done', reason: 'ended' }, true);
+    expect(await screen.findByTestId('browser.takeover.ended')).toHaveTextContent(
+      'Connection ended: the login no longer needs the screen.',
+    );
+    expect(lists()).toBe(before);
+    fireEvent.click(screen.getByTestId('sublogin.close'));
+    await waitFor(() => expect(lists()).toBe(before + 1));
+    expect(screen.queryByTestId('sublogin.flow')).toBeNull();
+  });
+
+  it('closes a finished login by itself when its screen was only offered', async () => {
+    const { t, d } = await page();
+    features(t, [...PARALLEL, 'vnc']);
+    fireEvent.click(await screen.findByTestId('submanage.add'));
+    await screen.findByTestId('subadd.mailbox');
+    type('subadd.name', 'Team');
+    fillMailbox('subadd.mailbox');
+    fireEvent.click(screen.getByTestId('subadd.start'));
+    await screen.findByTestId('claude.waiting');
+    await d.respond(0, { step: 'needs_human', vnc_available: true });
+    await screen.findByTestId('browser.takeover.start');
+    await d.respond(0, { step: 'done', email: 'sub@example.com' }, true);
+    await waitFor(() => expect(screen.queryByTestId('sublogin.flow')).toBeNull());
+  });
+
   it('names each reason of an ended connection and offers the screen again while the check waits', async () => {
     const { t, d } = await page();
     features(t, [...PARALLEL, 'vnc']);
@@ -289,6 +331,9 @@ describe('adding several subscriptions', () => {
     expect(d.sent).toHaveLength(1);
     await waitFor(() => expect(d.sent).toHaveLength(2), { timeout: 3000 });
     await waitFor(() => expect(rows()).toBe(2));
+    // every login of the batch names its provider (SUB-PROVIDER)
+    const named = within(progress).getAllByTestId('subbatch.provider');
+    expect(named.map((found) => found.textContent)).toEqual(['Claude', 'Claude']);
     const bodies = await Promise.all([d.opened(0), d.opened(1)]);
     expect(bodies.map((item) => item.mode).sort()).toEqual(['automatic', 'manual']);
     expect(new Set(d.sent.map((item) => item.posted.slot)).size).toBe(2);

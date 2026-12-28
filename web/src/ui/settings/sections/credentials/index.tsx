@@ -1,14 +1,15 @@
 // Settings section "Credentials" (06-web.md section 8.2, ADR-010, ADR-011): the stored credentials (list with version
-// and "Delete"), the Anthropic API key, the Claude subscription (relay or mailbox automation, `LoginFlow.tsx`) and the
-// mailbox of the automation. For an expired subscription token the one control of the login reads "Log in
-// again"; `?renew=1` (`RENEW_PARAM`) opens the login at once. All records are encrypted and opened in the browser
+// and "Delete"), the API keys, the Claude subscription (relay or mailbox automation, `LoginFlow.tsx`), the ChatGPT
+// subscription (`ProgramSubscription.tsx`) and the mailbox of the automation. For an expired subscription token the one
+// control of the login reads "Log in again"; `?renew=1` (`RENEW_PARAM`) opens the Claude login at once, `?renew=openai`
+// (`RENEW_OPENAI`) the ChatGPT one. All records are encrypted and opened in the browser
 // under the user's `CK` (`core/credentials/records.ts`); only their non-secret summary is shown. GitHub has its own
 // section (WEB-09). While the hub has `org_kas` and `org_subscriptions` on, an active admin also finds the KAS login of each of its
 // organizations here, below the list (`OrgKas.tsx`, ADR-418 and ADR-1892 as amended on 2026-12-23).
 import { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { MULTI_AGENT } from '../../../../core/credentials/central';
-import { RENEW_PARAM } from '../../../../core/subscriptions/subscriptions';
+import { RENEW_OPENAI, RENEW_PARAM } from '../../../../core/subscriptions/subscriptions';
 import { loadCredentials } from '../../../../core/credentials/records';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { featureOn } from '../../../../core/work/features';
@@ -25,6 +26,7 @@ import { ApiKey } from './ApiKey';
 import { CredentialList } from './CredentialList';
 import { BUTTON, PRIMARY } from './DevicePicker';
 import { LoginFlow } from './LoginFlow';
+import { loginLabel, loginState } from './loginState';
 import { Mailbox } from './Mailbox';
 import { ModelAccess } from './ModelAccess';
 import { OrgKasLogins } from './OrgKas';
@@ -76,17 +78,22 @@ export function CredentialsSection() {
   // taken once and the section's anchor stays, so the page keeps the login in view
   const location = useLocation();
   const navigate = useNavigate();
-  const wanted = new URLSearchParams(location.search).has(RENEW_PARAM);
-  const [taken, setTaken] = useState(false);
+  const wanted = new URLSearchParams(location.search).get(RENEW_PARAM);
+  const [taken, setTaken] = useState<string | null>(null);
+  // whether a link asks for the login of the ChatGPT subscription (`RENEW_OPENAI`): kept while the section has nothing
+  // to show it in (a failed load), cleared once that login answered it, so a later load opens nothing again
+  const [asked, setAsked] = useState(false);
+  const answered = useCallback(() => setAsked(false), []);
   if (wanted !== taken) {
     setTaken(wanted);
-    if (wanted) {
+    if (wanted === RENEW_OPENAI) setAsked(true);
+    else if (wanted !== null) {
       setConnected(null);
       setLogging(true);
     }
   }
   useEffect(() => {
-    if (!wanted) return;
+    if (wanted === null) return;
     const next = new URLSearchParams(location.search);
     next.delete(RENEW_PARAM);
     void navigate({ search: next.toString(), hash: location.hash }, { replace: true });
@@ -115,18 +122,8 @@ export function CredentialsSection() {
     );
   if (entries === null) return <p data-testid="credentials.loading">{t('credentials.loading')}</p>;
   const stored = (kind: string) => entries.some((entry) => entry.kind === kind && entry.status === 'verified');
-  // a stored subscription token that has ended: the one control of the login reads "Log in again", the list names why
-  const ended = entries.some(
-    (entry) =>
-      entry.summary?.kind === 'claude_subscription' &&
-      entry.summary.expiresAt !== null &&
-      Date.parse(entry.summary.expiresAt) <= now,
-  );
-  const connectLabel = ended
-    ? t('credentials.claude.renew')
-    : stored('claude_subscription')
-      ? t('credentials.claude.reconnect')
-      : t('credentials.claude.connect');
+  // the login of either provider: one that has ended reads "Log in again" on its one control (`loginLabel`)
+  const login = loginState(entries, 'claude_subscription', now);
   return (
     <div className="flex flex-col gap-6" data-testid="credentials.section">
       {refreshError !== null && (
@@ -163,9 +160,9 @@ export function CredentialsSection() {
               setLogging(true);
             }}
             data-testid="claude.connect"
-            data-renew={ended}
+            data-renew={login.ended}
           >
-            {connectLabel}
+            {t(loginLabel(login))}
           </button>
         )}
         {logging && <LoginFlow automatic={stored('mailbox')} onDone={done} onClose={() => setLogging(false)} />}
@@ -176,7 +173,12 @@ export function CredentialsSection() {
         // the first program's (the owner decision of 2026-12-14, ADR-1027)
         <>
           <ApiKey kind="openai_api_key" stored={stored('openai_api_key')} onSaved={load} />
-          <ProgramSubscription stored={stored('openai_subscription')} onSaved={load} />
+          <ProgramSubscription
+            {...loginState(entries, 'openai_subscription', now)}
+            onSaved={load}
+            asked={asked}
+            onAsked={answered}
+          />
         </>
       )}
       {multiAgent && <ModelAccess />}

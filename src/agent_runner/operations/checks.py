@@ -55,8 +55,8 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    `subagent.stop` names a running child of the session is the subagent area's pre-check
    (`subagents/target_checks.py`).
 8. `human.question` / `human.approval` / `person.request`: the optional `reason` has the form of a reason name (step
-   1, `agent_guest.questions.REASON_RE`); whether it names what only a person can do is the hub's question rule,
-   applied by the rules area's pre-check (`agent_runner.rules.questions`, ADR-2194): no rule of the device judges it.
+   1, `agent_guest.questions.REASON_RE`); whatever it names, the rules area's pre-check
+   (`agent_runner.rules.questions`) and the hub refuse the operation of a session (ADR-2911).
 
 The result is the **effective** parameter set: branch names without `refs/heads/`, and `draft` of a pull request
 taken from the settings' `pr_draft_default` when the session left it out. Checks that need GitHub or the workspace
@@ -1194,16 +1194,12 @@ def _pull_update_check(params: Mapping[str, Any]) -> None:
 
 
 def _notice_check(op_type: str, params: Mapping[str, Any]) -> None:
-    """A `notice` records what the update does (`notice_record.fits`): the close of the pull request, or the person a
-    `waits-for:<login>` label names."""
+    """A `notice` records what the update does (`notice_record.fits`): the close of the pull request."""
     if notice_record.PARAM in params and not notice_record.fits(op_type, params):
         raise CheckFailed(
             "params_invalid",
             pointers=[_pointer(notice_record.PARAM)],
-            message=(
-                "A notice goes with github.update_issue of state closed alone or with github.update_pull_request of a"
-                " label waits-for:<login>."
-            ),
+            message="A notice goes only with github.update_issue of state closed alone.",
         )
 
 

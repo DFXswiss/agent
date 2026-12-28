@@ -1697,6 +1697,7 @@ def test_switched_off_every_failure_of_the_existing_commands_is_the_one_of_befor
     (row,) = incomplete["subscriptions"]
     assert list(row) == [
         "subscription_id",
+        "provider",
         "name",
         "email",
         "mail_login",
@@ -1714,6 +1715,7 @@ def test_switched_off_every_failure_of_the_existing_commands_is_the_one_of_befor
         "subscriptions": [
             {
                 "subscription_id": rid,
+                "provider": "claude",
                 "name": name,
                 "email": "cy@example.org",
                 "mail_login": "m0000003",
@@ -1888,6 +1890,7 @@ def test_a_second_admin_runs_the_dry_run_with_the_organizations_login(
     assert (answer["dry_run"], answer["kas_login"], answer["org_id"]) == (True, KAS_LOGIN, hub.org)
     assert (rows[ada]["result"], rows[ada]["mail_login"]) == ("planned", "m0000001")
     assert (rows[ben]["result"], rows[ben]["reason"]) == ("unchanged", "no_match")
+    assert {row["provider"] for row in rows.values()} == {"claude"}
     assert own not in rows  # the user's own subscription is no candidate of the organization's login
     assert kas_api.passwords == {}
     assert kas_api.actions() == ["KasAuth", "get_mailaccounts"]
@@ -2380,6 +2383,7 @@ def test_an_organizations_subscription_that_is_gone_or_does_not_open_is_listed_s
     assert gone not in rows  # removed between the list and its read
     assert (rows[broken]["result"], rows[broken]["reason"]) == ("unchanged", "unverifiable")
     assert answer["unverifiable"] == [broken]
+    assert answer["unverifiable_subscriptions"] == [{"id": broken, "provider": "claude"}]
 
 
 # --- the tool's error branches of the organization's KAS login ---

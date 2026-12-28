@@ -157,7 +157,7 @@ light check starts only through the CI gate after Review 1 (ADR-902). No route i
 OPEN_PULL_GUARD = "open_pull_guard"
 """No open pull request without a working session (ADR-1517, `agent_hub.openpulls`): the job `openpulls.sweep` wakes
 the responsible task of an open pull request of a core repository whose session ended its turn or ended, unless the pull
-request waits for a named person (its label `waits-for:<login>`), and the device hands the hub's notice of the kind
+request waits for a person (`agent_hub.personwaits`), and the device hands the hub's notice of the kind
 `pull`. Off, the job orders nothing and no notice of the kind is listed. No route is behind it."""
 PULL_PAGE_LINK = "pull_page_link"
 """The address of a pull request's page as the first line of its text (PR-2279, `docs/platform/pull-request-records.md`
@@ -291,11 +291,10 @@ a limit per program" points 5 to 7. The owner lifted the condition of point 7 fo
 section); `features.json` holds the current values. Where it was never on, an organization holds at most 222 records, so
 that volume cannot occur. No route is behind it."""
 FLEET_DEVICE_HARDWARE = "fleet_device_hardware"
-"""The real hardware of every device in the table of the platform overview (contracts/changes/FLEET-HARDWARE.md): the
-column RAM with the physical RAM of the host and the RAM in use measured there, the column disk with the used share and
-the free space of the volume the VMs write to, and the disk sums in the total row. The hub only publishes the switch:
-it serves `disk_free_bytes` and the disk sums of `hardware_total` whatever the switch, and off the web shows the table
-as before. No route is behind it."""
+"""Once the real hardware of every device in the table of the platform overview (contracts/changes/FLEET-HARDWARE.md).
+`GET /v1/config` still names it and `features.json` holds its values, but nothing reads it any more: the hub serves
+the physical RAM of the sample, `disk_free_bytes` and the disk sums of `hardware_total` whatever the switch says, and
+the fleet page shows them whatever it says (06-web.md section 7.6). No route is behind it."""
 HEAD_READ_INSTALLATION = "head_read_installation"
 """An organization authorizes one more installation of the same App, on another GitHub account, for the branch head
 read of the central builds alone (ADR-1778 section 9, `agent_hub.dfx_app.provider`, "Head read installation"): the
@@ -591,15 +590,14 @@ tool and the web client carry this change (ADR-418 as amended) - a tool from bef
 readers, so its rotation of the organization's key is blocked once the admin who stored the record has left."""
 WORK_THROUGH = "work_through"
 """Sessions work their task through to the end (the owner's order of 2026-12-23, ADR-2194): on, the device state names
-the question rule `question_rule` (`agent_hub.sessions.question_rule`), and the runner refuses a `person.request` of a
-main session whose `reason` is not one of the rule's reasons with `question_needs_reason`. That no session asks a
-question (`human.question`, `human.approval`, `AskUserQuestion`; ADR-2911) holds whatever the switch. The
+the question rule `question_rule` (`agent_hub.sessions.question_rule`), which only runners and guests before #3282
+read. That no session turns to a person (`human.question`, `human.approval`, `person.request`, `AskUserQuestion`;
+ADR-2911) holds whatever the switch. The
 continuation of an early stop of a main session (`agent_hub.earlystop`) is behind it as well: the route
 `GET /v1/device/early-stop-rule` (`feature=WORK_THROUGH`), the device-state field `early_stop_rule_version`, the job
 `earlystop.decide` and the notice kind `early_stop` (`agent_hub.notices.early_stop`). Off, the device state names
 `question_rule` null and leaves out `early_stop_rule_version`, the route does not exist (`404`), the job reads and
-writes nothing and no notice of the kind is listed: the reason of a `person.request` is not checked and every turn end
-is left as before."""
+writes nothing and no notice of the kind is listed: every turn end is left as before."""
 CI_START_ACTION = "ci_start_action"
 """The start of the heavy checks of a pull request head as a platform action (docs/platform/pull-request-records.md,
 "The comments end"; `agent_hub.cistart`): on, a member with write rights asks the hub with
@@ -647,8 +645,8 @@ HUB_LEADS_PULLS = "hub_leads_pulls"
 """The hub leads every open pull request of a task in the core repositories from publishing to merge (the owner's order
 of 2026-12-24; addendum "The hub leads every pull request" of ADR-1417, addendum of 2026-12-24 of ADR-098). On,
 `coordinator.sweep` switches the mode `coordinator` on for the responsible task of every such pull request
-(`agent_hub.coordinator.enrol`), and the machine asks for the quick checks before Review 1, orders a conflict at once
-and ahead of other work (auto-fix leaves it to the machine), orders Review 2 while the session's turn still runs, names
+(`agent_hub.coordinator.enrol`), and the machine orders Review 1 of a finished head and a conflict at once
+(auto-fix leaves it to the machine), orders Review 2 while the session's turn still runs, names
 a reason for every wait and an error after two minutes without one (`agent_hub.coordinator.machine`, "The hub leads");
 the flow starts a light run that only its time limit ended once more (`agent_hub.prflow.plan`). Off, a task is led only
 when a person chose the mode, and every decision is as before; the modes the hub switched on stay on until a person

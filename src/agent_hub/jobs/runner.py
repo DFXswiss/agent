@@ -38,7 +38,8 @@ the loops against each other over time as before. Tests that need the first pass
 **Woken by an event** (`Job.wakeable`, `wake`): a wakeable job also begins its next pass at once when the code that
 wrote what it works on calls `wake` with its name after the commit, instead of waiting out its interval; its interval
 stays as the safety net. A wake while its pass runs is kept: the next pass follows right after it, since the pass may
-have read before the write. A wake is memory only and never waits; without a running loop of the job it does nothing.
+have read before the write. A wake also ends the delay before the job's first pass. It is memory only and never waits;
+without a running loop of the job it does nothing.
 """
 
 from __future__ import annotations
@@ -104,16 +105,20 @@ _LOOPS: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Event]] = {}
 _LOOPS_LOCK = threading.Lock()
 
 
-def wake(name: str) -> bool:
-    """Begin the next pass of the wakeable job `name` now (module docstring, "Woken by an event"); on any thread, after
-    the commit of what the pass is to read. Whether a loop of the job runs in this process."""
+def wake(name: str, after: float = 0.0) -> bool:
+    """Begin the next pass of the wakeable job `name` now, or `after` so many seconds (module docstring, "Woken by an
+    event"); on any thread, after the commit of what the pass is to read. Whether a loop of the job runs in this
+    process."""
     with _LOOPS_LOCK:
         found = _LOOPS.get(name)
     if found is None:
         return False
     loop, woken = found
     try:
-        loop.call_soon_threadsafe(woken.set)
+        if after > 0:
+            loop.call_soon_threadsafe(loop.call_later, after, woken.set)
+        else:
+            loop.call_soon_threadsafe(woken.set)
     except RuntimeError:  # the loop closed meanwhile: the process ends
         return False
     return True
@@ -363,23 +368,27 @@ class JobRunner:
         return self._stop.is_set()
 
     async def _loop(self, job: Job) -> None:
-        if await self._wait(job.initial_delay_seconds + self.offsets.get(job.name, 0.0)):
-            return
+        delay = job.initial_delay_seconds + self.offsets.get(job.name, 0.0)
         if job.wakeable:
-            await self._woken_loop(job)
+            await self._woken_loop(job, delay)
+            return
+        if await self._wait(delay):
             return
         while True:
             await self._pass(job, stoppable=True)
             if await self._wait(job.interval_seconds):
                 return
 
-    async def _woken_loop(self, job: Job) -> None:
-        """The loop of a wakeable job: a wake before a pass begins is that pass, one during it is the next."""
+    async def _woken_loop(self, job: Job, delay: float) -> None:
+        """The loop of a wakeable job, its first pass after `delay` or a wake: a wake before a pass begins is that
+        pass, one during it is the next."""
         woken = asyncio.Event()
         mine = (asyncio.get_running_loop(), woken)
         with _LOOPS_LOCK:
             _LOOPS[job.name] = mine
         try:
+            if await self._wait_or_woken(delay, woken):
+                return
             while True:
                 woken.clear()
                 await self._pass(job, stoppable=True)

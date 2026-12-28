@@ -31,10 +31,14 @@ lost answer), any other is `409 conflict` `ended`. What the hub's records decide
 never written (`view`, no job): an open start whose pull request is no longer open reads `not_open`, one whose head
 was pushed over `not_the_head`, one no controller ended within `OPEN_FOR_S` `expired`; the device list no longer names
 it, its end is `409 conflict` with that reason, and a new start of the head may be asked. The hub deletes no row.
+
+The hub orders a start itself when the controller owes a head its light checks (`order`, `agent_hub.cistart.jobs`,
+ADR-3419): such a start has no actor (`actor_id` null) and is taken like any other.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -212,7 +216,7 @@ def view(row: tuple[Any, ...], now: datetime) -> dict[str, Any]:
         "number": number,
         "head_sha": head,
         "checks": list(checks),
-        "actor_id": str(actor),
+        "actor_id": None if actor is None else str(actor),
         "state": state_of(row, now),
         "reason": reason,
         "created_at": format_time(created),
@@ -225,7 +229,7 @@ def _row(
     *,
     now: datetime,
     kind: str,
-    actor: UUID,
+    actor: UUID | None,
     org: UUID,
     wg: UUID,
     target: str,
@@ -341,6 +345,44 @@ def create(
         ),
     )
     return view((*row, found.state, found.head_sha), now)
+
+
+def order(
+    connection: Connection,
+    *,
+    org: UUID,
+    wg: UUID,
+    repo: str,
+    number: int,
+    head_sha: str,
+    checks: Sequence[str],
+    now: datetime,
+) -> bool:
+    """The hub's own start of the light checks `checks` of a head the controller owes them (`agent_hub.cistart.jobs`,
+    whose statement judged the head): stored `open` without an actor and audited `requested` by the hub; False when a
+    start of the head was opened meanwhile."""
+    _lock(connection, org, repo, number)
+    since = now - timedelta(seconds=OPEN_FOR_S)
+    if connection.execute(OPEN_HEAD, (org, repo, number, head_sha, since)).fetchone() is not None:
+        return False
+    ident = UUID(uuid7(int(now.timestamp() * 1000)))
+    connection.execute(INSERT, (ident, org, wg, repo, number, head_sha, sorted(checks), None, now))
+    append_audit(
+        connection,
+        _row(
+            now=now,
+            kind="hub",
+            actor=None,
+            org=org,
+            wg=wg,
+            target=str(ident),
+            event="requested",
+            state="open",
+            reason=None,
+            checks=len(checks),
+        ),
+    )
+    return True
 
 
 def list_starts(

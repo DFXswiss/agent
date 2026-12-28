@@ -246,6 +246,7 @@ NOT_PER_TASK = {
     # 20261214101500_credential_renewal (#1070): keyed by the owner and the record kind, no session or task
     "credential_renewal": "an owner's renewed program login owed to the hub, like subscription_renewal",
     "program_renewal": "a renewed login of the second program owed to the hub, like subscription_renewal",
+    "login_refusal": "what the usage endpoint refused, keyed by the record ID of a login, no session or task",
     # 20261216230556_central_kept: only a central executor writes them, for sessions of other devices
     "central_kept_copy": "a central executor's sealed copy of a result for a session on another device; gone 30"
     " minutes after the hub ended its operation (`central.operations.KEEP_S`)",

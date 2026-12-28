@@ -1,7 +1,8 @@
 // Parity of the message catalogs per area and of the error catalog, and completeness of the error catalog against
-// the closed code lists of contracts/enums/ (06-web.md section 2.5, ADR-027 section 4).
+// the closed code lists of contracts/enums/ (06-web.md section 2.5, ADR-027 section 4); and that the texts treat the
+// subscriptions of both providers the same.
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { LOCALES } from '../../src/core/i18n';
 import { WEB_DIR } from '../helpers';
@@ -57,6 +58,86 @@ describe('lazily added area catalogs', () => {
       }
     },
   );
+});
+
+/** Every text of the translation files of `locale` by its full key; a text of the error catalog as
+ *  `errors.<code>.<part>`. */
+function textsOf(locale: string): [string, string][] {
+  const files = [CATALOG_DIR, join(I18N_DIR, 'lazy')].flatMap((dir) =>
+    readdirSync(dir)
+      .filter((name) => name.endsWith(`.${locale}.json`))
+      .map((name) => join(dir, name)),
+  );
+  const areaTexts = files.flatMap((path) =>
+    Object.entries(readJson(path)).map(([key, text]): [string, string] => [
+      `${basename(path, `.${locale}.json`)}.${key}`,
+      String(text),
+    ]),
+  );
+  const errorTexts = Object.entries(readJson(join(I18N_DIR, `errors.${locale}.json`))).flatMap(([code, parts]) =>
+    Object.entries(parts as object).map(([part, text]): [string, string] => [`errors.${code}.${part}`, String(text)]),
+  );
+  return [...areaTexts, ...errorTexts];
+}
+
+// the owner order of 2026-12-27: the subscriptions of both providers are treated the same, each named by its provider
+describe('the subscriptions of both providers in the texts', () => {
+  const SECOND = /second (agent )?program|program record|zweite\w* (agent\w*-?)?programm|programm-?(datens|eintr)/i;
+  const SUBSCRIPTION = /subscription|\bAbos?\b/i;
+  const CLAUDE = /\bClaude\b|\bAnthropic\b/;
+  const CHATGPT = /\bChatGPT\b|\bOpenAI\b|\bCodex\b/;
+  /** The texts about a subscription that name one provider only, because they are about exactly that one. */
+  const ONE_PROVIDER = [
+    // the name of a stored record, and the login of exactly that provider
+    'credentials-shell.kind.claude_subscription',
+    'credentials-shell.kind.openai_subscription',
+    'credentials.claude.title',
+    'credentials.claude.flow.title',
+    'credentials.program-subscription.title',
+    'credentials.program-login.title',
+    'credentials.model.openai.subscription',
+    // why a token of a Claude record cannot be renewed, shown for that record only
+    'credentials.list.renew.why.login_token',
+    'credentials.list.renew.why.setup_token',
+    // which access serves a model of the family
+    'claude.binding.claude',
+    'claude.binding.openai',
+    // the access preference `subscription`, which the hub reads as the Claude subscription only
+    'model.access.subscription',
+    'model.access.subscription.hint',
+    // the quota a paused task waits for: the figure of the subscriptions of exactly that provider
+    'model.urgency.quota.general',
+    'model.urgency.quota.openai',
+    // the hub refuses this for a Claude account only
+    'errors.subscription_duplicate_account.body',
+  ].sort();
+
+  it.each(LOCALES)('%s calls none of them the second program or a program record', (locale) => {
+    expect(textsOf(locale).filter(([, text]) => SECOND.test(text))).toEqual([]);
+    for (const wrong of [
+      'your own login of the second agent program',
+      'the second program',
+      'a program record',
+      'dein Login des zweiten Agent-Programms',
+      'das zweite Programm',
+      'der Programm-Datensatz',
+    ])
+      expect(wrong).toMatch(SECOND);
+  });
+
+  it.each(LOCALES)('%s names one provider only where a text is about that one', (locale) => {
+    const found = textsOf(locale)
+      .filter(([, text]) => SUBSCRIPTION.test(text) && CLAUDE.test(text) !== CHATGPT.test(text))
+      .map(([key]) => key);
+    // exactly the listed ones: a new text has to be decided, and a changed one leaves the list
+    expect(found.sort()).toEqual(ONE_PROVIDER);
+  });
+
+  it.each(LOCALES)('%s names no program in the failures the sessions of both report', (locale) => {
+    const texts = textsOf(locale).filter(([key]) => /^errors\.agent_(exited|start_failed)\./.test(key));
+    expect(texts).toHaveLength(6);
+    expect(texts.filter(([, text]) => CLAUDE.test(text) || CHATGPT.test(text))).toEqual([]);
+  });
 });
 
 describe('error catalog', () => {

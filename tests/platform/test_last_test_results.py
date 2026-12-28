@@ -704,50 +704,136 @@ def test_the_newer_run_wins_and_the_definition_names_the_rows() -> None:
 UNTIL = "2027-01-10T00:00:00Z"
 
 
+SOON = "2026-12-27T00:00:00Z"
+TASK = "01a2b852-4481-792b-b74a-ad21e12f5c24"
+
+
 def option(root: Path, *options: str) -> int:
     return int(results.main(["--file", str(root / "results.csv"), *options], root, NOW))
 
 
+def listed(root: Path, rows: dict[str, Any]) -> Path:
+    """`results.csv` with these rows and the folder of its entries."""
+    held(root, dict.fromkeys(sorted(RUNS), EMPTY) | rows)
+    (root / "results").mkdir()
+    return root / "results.csv"
+
+
 def test_a_row_is_ignored_and_counts_again_through_the_script(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     failed = Run(AT, "1.000", "4", "fail")
-    held(root, dict.fromkeys(sorted(RUNS), EMPTY) | {OLD: failed})
-    before = (root / "results.csv").read_text(encoding="utf-8")
-    assert option(root, "--ignore", OLD, UNTIL) == 0
-    assert held(root) == {OLD: failed._replace(ignored_until=UNTIL)}
+    file = listed(root, {OLD: failed})
+    assert option(root, "--ignore", OLD, SOON, TASK) == 0
+    assert results.held(file)[OLD] == failed._replace(ignored_until=SOON)
+    held_entries = results.entries.held(file)
+    assert results.entries.repairs(results.entries.TESTS, held_entries) == {(OLD, SOON): TASK}
     assert option(root, "--unignore", OLD) == 0
-    assert (root / "results.csv").read_text(encoding="utf-8") == before
-    assert capsys.readouterr().out == f"{OLD}: ignored until {UNTIL}\n{OLD}: counts again\n"
+    assert results.held(file)[OLD] == failed
+    assert capsys.readouterr().out == f"{OLD}: ignored until {SOON}, repaired by {TASK}\n{OLD}: counts again\n"
 
 
 @pytest.mark.parametrize(
     ("until", "code"),
     [
-        ("2027-01-23T12:00:00Z", 0),  # exactly 30 days
-        ("2027-01-23T12:00:01Z", 1),
+        ("2026-12-27T12:00:00Z", 0),  # exactly 3 days
+        ("2026-12-27T12:00:01Z", 1),
+        ("2027-01-23T12:00:00Z", 1),
         ("2026-12-24T12:00:00Z", 1),
         ("2026-12-24T12:00:01Z", 0),
-        ("2027-01-10", 1),
-        ("2027-01-10T00:00:00+00:00", 1),
+        ("2026-12-26", 1),
+        ("2026-12-26T00:00:00+00:00", 1),
         ("soon", 1),
     ],
 )
-def test_only_a_time_at_most_30_days_ahead_is_set(
+def test_only_a_time_at_most_3_days_ahead_is_set(
     root: Path, capsys: pytest.CaptureFixture[str], until: str, code: int
 ) -> None:
+    file = listed(root, {})
+    assert option(root, "--ignore", OLD, until, TASK) == code
+    assert results.held(file)[OLD] == EMPTY._replace(ignored_until="" if code else until)
+    assert ("is not a time in the future, at most 3 days ahead" in capsys.readouterr().err) == bool(code)
+
+
+@pytest.mark.parametrize("task", ["", "a session", TASK.upper(), TASK.replace("-7", "-4", 1), f"{TASK} "])
+def test_no_time_is_set_without_the_task_that_repairs_the_row(
+    root: Path, capsys: pytest.CaptureFixture[str], task: str
+) -> None:
+    file = listed(root, {})
+    assert option(root, "--ignore", OLD, SOON, task) == 1
+    assert "without the ID of the task that repairs it" in capsys.readouterr().err
+    assert results.held(file)[OLD] == EMPTY
+    assert results.entries.held(file) == {}
+
+
+OVER = "106.2 ms: SELECT 1, 'pulls'"
+
+
+@pytest.mark.parametrize(
+    ("until", "why", "result", "message"),
+    [
+        ("2027-01-23T12:00:00Z", OVER, "fail", ""),  # exactly 30 days
+        ("2027-01-23T12:00:01Z", OVER, "fail", "at most 30 days ahead"),
+        (SOON, "100.001 ms: COMMIT", "fail", ""),
+        (SOON, "100 ms: COMMIT", "fail", "or an overrun of 100 ms"),
+        (SOON, "106.2 ms: ", "fail", "or an overrun of 100 ms"),
+        (SOON, "106.2 ms", "fail", "or an overrun of 100 ms"),
+        (SOON, "106.2 ms: a\nb", "fail", "or an overrun of 100 ms"),
+        (SOON, "too slow", "fail", "or an overrun of 100 ms"),
+        (SOON, OVER, "pass", "its last run is not red"),
+        (SOON, OVER, "", "its last run is not red"),
+    ],
+)
+def test_an_overrun_of_a_red_run_is_ignored_for_30_days_without_a_task(
+    root: Path, capsys: pytest.CaptureFixture[str], *, until: str, why: str, result: str, message: str
+) -> None:
+    run = Run(AT, "1.000", "4", result) if result else EMPTY
+    file = listed(root, {OLD: run})
+    assert option(root, "--ignore", OLD, until, why) == int(bool(message))
+    assert message in capsys.readouterr().err
+    assert results.held(file)[OLD] == run._replace(ignored_until="" if message else until)
+    named = {} if message else {(OLD, until): why}
+    assert results.entries.repairs(results.entries.TESTS, results.entries.held(file)) == named
+
+
+def test_another_reason_for_the_same_time_is_written(root: Path) -> None:
+    """Red on the old state: the script named the new reason and wrote nothing."""
+    file = listed(root, {OLD: Run(AT, "1.000", "4", "fail")})
+    for why in (TASK, TASK.replace("01a2", "01a3"), OVER, TASK):
+        assert option(root, "--ignore", OLD, SOON, why) == 0
+        assert results.held(file)[OLD].ignored_until == SOON
+        assert results.entries.repairs(results.entries.TESTS, results.entries.held(file)) == {(OLD, SOON): why}
+    before = results.entries.held(file)
+    assert option(root, "--ignore", OLD, SOON, TASK) == 0
+    assert results.entries.held(file) == before  # the same reason adds nothing
+
+
+@pytest.mark.parametrize(("why", "until"), [(OVER, ""), (TASK, SOON)])
+def test_a_new_failure_takes_the_time_of_an_overrun_back_and_no_other(root: Path, why: str, until: str) -> None:
+    """The overrun was the reason of the run before; a functional failure would hide behind it."""
+    file = listed(root, {OLD: Run(AT, "1.000", "4", "fail")})
+    assert option(root, "--ignore", OLD, SOON, why) == 0
+    definition = results.heavy_tests.load(root)
+    results.enter(file, {OLD: Run(AT, "1.000", "4", "fail")}, definition, NOW)  # the same run
+    assert results.held(file)[OLD].ignored_until == SOON
+    results.enter(file, {OLD: Run(LATER, "1.000", "4", "fail")}, definition, NOW)
+    assert results.held(file)[OLD] == Run(LATER, "1.000", "4", "fail", until)
+
+
+def test_a_list_that_can_name_no_task_takes_no_time(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     held(root, dict.fromkeys(sorted(RUNS), EMPTY))
-    assert option(root, "--ignore", OLD, until) == code
-    assert held(root) == ({} if code else {OLD: EMPTY._replace(ignored_until=until)})
-    assert ("at most 30 days ahead, such as 2026-12-31T12:00:00Z" in capsys.readouterr().err) == bool(code)
+    assert option(root, "--ignore", OLD, SOON, TASK) == 1
+    assert "has no folder of entries" in capsys.readouterr().err
+    assert held(root) == {}
 
 
 def test_an_option_that_makes_no_sense_is_refused(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    held(root, dict.fromkeys(sorted(RUNS), EMPTY))
-    assert option(root, "--ignore", "gone", UNTIL) == 1
+    listed(root, {})
+    assert option(root, "--ignore", "gone", SOON, TASK) == 1
     assert "no row gone" in capsys.readouterr().err
     for options in (
         ["--ignore", OLD],
-        ["--ignore", OLD, UNTIL, "x.xml", "--resolve"],
-        ["--ignore", OLD, "--unignore", OLD],
+        ["--ignore", OLD, SOON],
+        ["--ignore", OLD, SOON, TASK, "x.xml", "--resolve"],
+        ["--ignore", OLD, SOON, "--unignore", OLD],
         ["--resolve", "x"],
     ):
         with pytest.raises(SystemExit):
@@ -781,13 +867,13 @@ def test_a_file_from_before_the_last_column_keeps_every_other_line(root: Path) -
     text = results.text_of(dict.fromkeys(RUNS, Run(AT, "1.000", "4", "fail")), every=False)
     file.write_text(text, encoding="utf-8")
     assert text.startswith("test,last_run,duration_seconds,cpu_cores,result\n")
-    assert option(root, "--ignore", OLD, UNTIL) == 0
+    results.ignore(file, OLD, UNTIL, NOW)
     row = f"\n{OLD},{AT},1.000,4,fail"
     assert file.read_text(encoding="utf-8") == text.replace(row, f"{row},{UNTIL}")
     assert held(root)[OLD].ignored_until == UNTIL
     assert option(root, "--unignore", OLD) == 0
     assert file.read_text(encoding="utf-8") == text
-    assert option(root, "--ignore", OLD, UNTIL) == 0
+    results.ignore(file, OLD, UNTIL, NOW)
     later = case(start=LATER)
     assert enter(root, later) == 0  # a pass takes the time and with it the column back
     lines = zip(text.splitlines(), file.read_text(encoding="utf-8").splitlines(), strict=True)

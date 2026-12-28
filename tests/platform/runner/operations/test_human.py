@@ -1,9 +1,9 @@
-"""U-RUN-operations: `human.question` and `human.approval` (KOR-39, ADR-076 section 3; 03-api.md section 9) through the
-real pipeline with the contract-checking hub. No session asks a question (ADR-2911): with the registered pre-check a
-main session's is rejected `question_needs_reason` with the sentence that says what to do instead. A question a
-runner before that rule let through still ends as it did: checked, registered without a dedupe slot (idempotency key
-only), the question sealed in the `operation.params` event, `succeeded` with `{}` at once. A subagent's request is
-denied by the hub, and one a hub accepts anyway is never answered `succeeded`."""
+"""U-RUN-operations: `human.question` and `human.approval` (KOR-39, ADR-076 section 3; 03-api.md section 9) through
+the real pipeline with the contract-checking hub. No session turns to a person (ADR-2911): with the registered
+pre-check a main session's, and its `person.request`, is rejected `question_needs_reason` with the sentence that says
+what to do instead. A question a runner before that rule let through still ends as it did: checked, registered without
+a dedupe slot (idempotency key only), the question sealed in the `operation.params` event, `succeeded` with `{}` at
+once. A subagent's request is denied by the hub, and one a hub accepts anyway is never answered `succeeded`."""
 
 from __future__ import annotations
 
@@ -23,9 +23,11 @@ from .kit import run, setup
 
 TYPES = ("human.question", "human.approval")
 QUESTION = "Which database should the service use?\n- PostgreSQL\n- SQLite"
+ASKED = {"question": QUESTION}
+PERSON = "01930000-0000-7000-8000-0000000000aa"
 
 
-@pytest.mark.parametrize("op_type", TYPES)
+@pytest.mark.parametrize("op_type", [*TYPES, "person.request"])
 @pytest.mark.parametrize("extra", [{}, {"reason": "sign_in"}], ids=["plain", "reasoned"])
 def test_a_question_of_a_main_session_is_rejected(rig: Rig, op_type: str, extra: dict[str, str]) -> None:
     """ADR-2911: the registered pre-check refuses it, with a reason as well; the hub books the refusal and the session
@@ -35,12 +37,14 @@ def test_a_question_of_a_main_session_is_rejected(rig: Rig, op_type: str, extra:
         kit_ = await setup(env, executors=EXECUTORS, prechecks=op_prechecks.PRECHECKS)
         sid = await kit_.session()
         kit_.hub.decisions.append({"state": "rejected", "error_code": "question_needs_reason"})
-        op = await kit_.run(sid, op_type, {"question": QUESTION, **extra})
+        asked = {"person": PERSON, "title": "Choose", "text": QUESTION} if op_type == "person.request" else ASKED
+        op = await kit_.run(sid, op_type, {**asked, **extra})
         assert (op.state, op.error_code) == ("rejected", "question_needs_reason")
         error = {"code": "question_needs_reason", "message": guest_rule.REFUSED}
         assert op.answer == {"operation_id": op.id, "status": "rejected", "error": error}
         (registration,) = kit_.hub.requests
         assert (registration["local_check"], registration["error_code"]) == ("rejected", "question_needs_reason")
+        assert "person_request" not in registration  # no task is captured for anybody
         assert "PostgreSQL" not in str(kit_.hub.requests)
 
     run(rig, body)

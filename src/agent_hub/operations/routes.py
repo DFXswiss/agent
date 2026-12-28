@@ -8,7 +8,7 @@
 
 The registration runs in one transaction in a worker thread (run once more when PostgreSQL aborts it as a deadlock
 victim, like the outbox push, and once more when another call stored its params event since the checks, in either order;
-for a `person.request` or `task.capture`, which may capture a task, a second deadlock or a serialization failure is
+for a `task.capture`, which may capture a task, a second deadlock or a serialization failure is
 `409 conflict` with `detail.reason` `hierarchy`, `agent_hub.workitems.store.concurrent`); its frames, hints and signals
 go out after the commit through `agent_hub.stream.publish` and `agent_hub.signals`. The reads answer `404 not_found` for
 unknown, malformed and foreign IDs alike and are read-logged by the pipeline (`read.task.operations`, `read.operation`).
@@ -31,7 +31,7 @@ from agent_hub.http.routing import HubRouter
 from agent_hub.notifications.rules import publish_rows_async
 from agent_hub.operations import read
 from agent_hub.operations.register import Outcome, RegistrationRequest, register
-from agent_hub.operations.types import PERSON_REQUEST, TASK_CAPTURE
+from agent_hub.operations.types import TASK_CAPTURE
 from agent_hub.orgs import rights
 from agent_hub.workgroups.routes import path_id
 from agent_hub.workitems import store as trees
@@ -60,7 +60,7 @@ async def post_operation(context: Context, principal: ActiveDevice, body: Regist
 
     # the registration of a type that may capture a task (ADR-906 section 3, WM-05): a deadlock after the one retry, or
     # a serialization failure, is `409 conflict` (`hierarchy`) like every other inserter of a task
-    guard = trees.concurrent if body.type in {PERSON_REQUEST, TASK_CAPTURE} else nullcontext
+    guard = trees.concurrent if body.type == TASK_CAPTURE else nullcontext
 
     def run() -> Outcome:
         deadlocked = overtaken = False

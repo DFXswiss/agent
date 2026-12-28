@@ -524,6 +524,7 @@ def test_a_vm_the_hub_placed_here_ends_with_its_placement(world: World) -> None:
         with psycopg.connect(world.dsn, autocommit=True) as conn:
             conn.execute("UPDATE runner.workvm SET scope = 'placed', session_id = %s", (SESSION,))
         state(world, "suspended")
+        world.now += timedelta(seconds=world.settings.idle_seconds + 1)  # no sooner: its session is not known here
         assert await vms.stop(vm, reason="idle")
         assert await vms.give_back_pass() == []
 

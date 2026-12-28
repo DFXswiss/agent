@@ -145,7 +145,7 @@
               "type": "null"
             }
           ],
-          "description": "ADR-2194 (the switch work_through, contracts/changes/QUESTION-RULE.md): reasons, the closed list of what only a person can do; the runner refuses a person.request of a main session whose reason is none of them with question_needs_reason, and hands the rule with the start of a main session to a guest of the change WORK-THROUGH; a human.question, a human.approval and AskUserQuestion are refused whatever the rule (ADR-2911); the runner has no rule of its own; null while the switch is off and absent from an older hub, and then the reason of a person.request is not checked; a value the runner cannot read is handed to no start and logged with each start it concerns (runner.rules question_rule_unusable), never applied as a rule of the device's own; such a session is unchecked until its next start"
+          "description": "ADR-2194 (the switch work_through, contracts/changes/QUESTION-RULE.md): reasons, the closed list of what only a person can do; only an older runner checks a person.request by it; the runner hands the rule with the start of a main session to a guest of the change WORK-THROUGH; a human.question, a human.approval, a person.request and AskUserQuestion are refused whatever the rule (ADR-2911); the runner has no rule of its own; null while the switch is off and absent from an older hub; a value the runner cannot read is handed to no start and logged with each start it concerns (runner.rules question_rule_unusable), never applied as a rule of the device's own"
         },
         "run_vm_lifetime": {
           "anyOf": [
@@ -1369,6 +1369,11 @@
               "type": "boolean",
               "const": true,
               "description": "contract change USAGE-SERVED-BY, ADR-103 section 1: the hub accepts usage.subscription_unknown; sent by every hub of that change, whatever its switches (api stays 6 while multi_agent is off); absent from an older hub, and the runner then leaves the field out"
+            },
+            "primary_renewal": {
+              "type": "boolean",
+              "const": true,
+              "description": "contract change PR-3522: the hub accepts the renewal write of a person's primary claude_subscription without a request (PUT /v1/device/credentials/{owner}/claude_subscription with renewal true) from the device it names for the owner in quota_poll_owners; sent by every hub of that change, whatever its switches (api stays 6 while multi_agent is off); absent from an older hub, and a runner then never renews such a login"
             },
             "admin_private": {
               "type": "boolean",

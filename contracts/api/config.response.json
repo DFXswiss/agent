@@ -333,7 +333,7 @@
         },
         "fleet_device_hardware": {
           "type": "boolean",
-          "description": "contracts/changes/FLEET-HARDWARE.md: the table of the platform overview shows the physical RAM in use, the disk with its free space and the disk sums of the total row; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+          "description": "contracts/changes/FLEET-HARDWARE.md: the switch of the real hardware in the fleet's table, its values in src/agent_hub/features.json; nothing reads it any more: the fleet page shows the physical RAM, the free disk and the disk sums whatever the switch says, and the hub serves them whatever it says (06-web.md section 7.6); no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
         "warm_vm_pool": {
           "type": "boolean",
@@ -465,7 +465,7 @@
         },
         "work_through": {
           "type": "boolean",
-          "description": "ADR-2194, the owner's order of 2026-12-23: sessions work their task through to the end - the device state names the question rule question_rule, so a person.request of a main session needs a reason of what only a person can do (sign_in, missing_access, reserved_approval, order_conflict, security; human.question, human.approval and AskUserQuestion are refused whatever the switch, ADR-2911), and the hub continues an early stop of a main session - the route GET /v1/device/early-stop-rule, the device-state fields question_rule and early_stop_rule_version, the job earlystop.decide and the notice kind early_stop are behind it; absent from a hub older than the feature, which a client reads as off"
+          "description": "ADR-2194, the owner's order of 2026-12-23: sessions work their task through to the end - the device state names the question rule question_rule, which only older runners and guests apply (human.question, human.approval, person.request and AskUserQuestion of a session are refused whatever the switch, ADR-2911), and the hub continues an early stop of a main session - the route GET /v1/device/early-stop-rule, the device-state fields question_rule and early_stop_rule_version, the job earlystop.decide and the notice kind early_stop are behind it; absent from a hub older than the feature, which a client reads as off"
         },
         "github_mirror_checks_model": {
           "type": "boolean",
@@ -501,7 +501,7 @@
         },
         "hub_leads_pulls": {
           "type": "boolean",
-          "description": "ADR-1417 addendum of 2026-12-24 (contracts/changes/ADR-1417.md): the hub leads every open pull request of a task in the core repositories - it switches the working mode coordinator on for the responsible task (way hub), asks for the quick checks before Review 1, orders conflicts at once and names a reason for every wait; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+          "description": "ADR-1417 addendum of 2026-12-24 (contracts/changes/ADR-1417.md): the hub leads every open pull request of a task in the core repositories - it switches the working mode coordinator on for the responsible task (way hub), orders Review 1 of a finished head and conflicts at once and names a reason for every wait; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
         "org_kas": {
           "type": "boolean",

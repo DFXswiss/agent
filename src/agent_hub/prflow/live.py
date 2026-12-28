@@ -195,6 +195,10 @@ GATE_SECONDS = 120
 """How long an unmarked `ci_dispatch` waits for the CI gate's own start of the light checks (module docstring)."""
 STATUS_STATE = "success"
 """The only state the hub posts its status `CONTEXT` with until part 6 of ADR-1661 (module docstring)."""
+INTERNAL = frozenset({"waits_for", "not_admin", "release_needs_person"})
+"""The explanations that name a person's part or an account's role instead of a fact of the code (`public_text`)."""
+ON_PLATFORM = "not_merged_yet"
+"""What the status on GitHub says in place of an internal explanation; the reason stands on agent.dfx.swiss alone."""
 SUCCESS = frozenset({"merge_allowed", "ready_allowed", "release_needs_person"})
 """The explanations `state_of` maps to `success`; a hold, a defect, a failure or an off-route pull request maps to
 `failure` (`FAILURE_MARKS`), everything else to `pending`."""
@@ -425,6 +429,12 @@ Call = Callable[[str, str, Mapping[str, Any] | None], tuple[int, Any]]
 method, path below `https://api.github.com`, JSON body; the status and the parsed answer."""
 
 
+def public_text(explanation: str) -> str:
+    """The explanation as GitHub may show it: who waits for whom, who holds a pull request (`held:`) and whose account
+    opened it are internal and stay on agent.dfx.swiss (#3317); every other explanation is about the code."""
+    return ON_PLATFORM if explanation in INTERNAL or explanation.startswith("held:") else explanation
+
+
 def state_of(explanation: str) -> str:
     """The state the hub's explanation is to carry once part 6 of ADR-1661 retires the guard (`SUCCESS`,
     `FAILURE_MARKS`); until then every status is posted with `STATUS_STATE` (module docstring)."""
@@ -540,7 +550,7 @@ class GitHubWriter:
         return handler(write)
 
     def _status(self, write: Write) -> None:
-        explanation = str(write.detail.get("description", ""))
+        explanation = public_text(str(write.detail.get("description", "")))
         body = {"state": STATUS_STATE, "context": CONTEXT, "description": explanation[:DESCRIPTION_MAX]}
         self._ok("POST", f"/repos/{write.repo}/statuses/{write.head_sha}", body)
 
@@ -657,17 +667,19 @@ def _light_files(connection: Any, write: Write, repo_id: UUID) -> tuple[str, ...
 
 def _picked(connection: Any, write: Write, repo_id: UUID, now: datetime, *, mirror: bool) -> Write | str:
     """The write with the runs the kept data names for it (`runs`); `DEFERRED` while the mirror does not answer, holds
-    no run of a head whose runs a re-run or an approval names, or an approval has nothing to decide yet
-    (`runs.awaited`): an approval that names no run is `done` only when the runs of the head were released already."""
+    no run of a head whose runs a re-run or an approval names, a light run a re-run may still need goes (`runs.going`),
+    or an approval has nothing to decide yet (`runs.awaited`): an approval that names no run is `done` only when the
+    runs of the head were released already."""
     found = mirror_runs.pull_runs(connection, write.repo, write.number, write.head_sha, now, enabled=mirror)
     if found is None:
         return DEFERRED
     if write.kind == "ci_cancel":
         going = runs.cancelled(found, write.number, write.workflows)
         return replace(write, runs=going.ids, unproven=going.refused)
-    if not found.runs or (write.kind == "ci_approve" and runs.awaited(found, now)):
+    again = write.kind == "ci_rerun"
+    if not found.runs or (runs.going(found, write.number, write.workflows) if again else runs.awaited(found, now)):
         return DEFERRED
-    if write.kind == "ci_rerun":
+    if again:
         return replace(write, runs=runs.rerun(found, write.number, write.workflows).ids)
     since, apart = connection.execute(LINEAR, (repo_id, write.base)).fetchone() or (None, False)
     target = runs.Target(write.number, write.head_sha, write.head_ref, write.base)
