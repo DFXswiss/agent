@@ -139,7 +139,6 @@ export function SubscriptionManager() {
         >
           <OverviewList
             items={shown}
-            limit={limit}
             getKey={managedKey}
             Row={ManagedRow}
             label={t('subscription-login.list')}

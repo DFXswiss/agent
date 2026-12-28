@@ -215,7 +215,7 @@
         "by_session_truncated": {
           "type": "boolean",
           "const": true,
-          "description": "more than 500 sessions: the oldest uses were cut"
+          "description": "more sessions than the 500 one answer lists, or than the request's `by_session` asked for: the oldest uses were cut"
         }
       },
       "required": [

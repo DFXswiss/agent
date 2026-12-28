@@ -466,6 +466,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/subscriptions/orgs`
   - Screen: the subscriptions of the user's organizations that wait for a login or check, one row each with its login and own mailbox, above them the notices of the organizations; search, "Sort by" and, with several organizations, their filter (§4.0 "My subscriptions", ADR-1892, ADR-796)
   - Right: active admin of an organization, while the hub has `org_subscriptions` on (else the not-found page; a user who is no admin reads that the page is for admins)
+- Route: `/subscriptions/paused`
+  - Screen: every organization of the user that holds a task by its urgency now, the most held first, each the link to its paused tasks (§4.0 "My subscriptions", ADR-1148; feature `urgency_quota_pause`)
+  - Right: user
 - Route: `/subscriptions/limits/:subscription`
   - Screen: the refusals and limits of one own subscription, reached from its third level on the full list: every limit the hub made of it, newest first, with what ended it, 50 at a time while scrolling, search and the filters kind and state (`GET /v1/subscriptions/{id}/limits`, SUB-LIMITS, ADR-796)
   - Right: user
@@ -479,7 +482,10 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the view per subscription, a secondary link: every subscription of the period with search, order and filters (§4.0, ADR-796)
   - Right: user
 - Route: `/subscriptions/usage/:subscription`
-  - Screen: one subscription: its people, their tokens and their sessions (§4.0, ADR-796)
+  - Screen: one subscription: its people, their tokens and their ten latest sessions (§4.0, ADR-796)
+  - Right: user
+- Route: `/subscriptions/usage/:subscription/people/:person`
+  - Screen: every session of one person on one subscription in the period, the latest use first (§4.0, ADR-103)
   - Right: user
 - Route: `/subscriptions/manage`
   - Screen: manage the Claude and ChatGPT subscriptions: add, and the ones that need attention first with their actions – log in, name, use, log out, move to an organization, remove (§8.2)
@@ -1083,7 +1089,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   "Jetzt wegen ihrer Dringlichkeit pausierte Aufgaben in den Arbeitsgruppen, die du liest: DFX: 3 · Labs: 1 – Eine Aufgabe pausiert, solange das freie Abo-Kontingent ihrer Organisation unter 10 % (Dringlichkeit niedrig), 6 % (normal) oder 3 % (hoch) liegt; dringende Aufgaben pausieren nie."
   Without an organization that holds a task the count reads "none" / "keine".
   The organizations stand in the hub's order, the most held first.
-  The line names at most ten organizations (C3 of §12.3c); with more, one link "Show all {n}" / "Alle {n} anzeigen" below it leads to the list page of these organizations, in the same form.
+  The line names at most ten organizations (C3 of §12.3c); with more, one link "Show all {n}" / "Alle {n} anzeigen" below it leads to the list page of these organizations, in the same form (`/subscriptions/paused`, list `subscriptions.paused`, `part=urgency_holds` of the summary).
   Each organization stands once on the page (§12.3b).
   Each count is a link to that organization's start page with the tile "Paused" open (`/o/{org}?show=paused`), the one place of that list (E-61, `one-place.test.tsx`); that tile also holds the tasks that wait for model quota.
   The page shows no total over the organizations (the hub names none, and the client adds nothing up) and no figure of an organization; the counts and the thresholds are the hub's, and every number is formatted by locale.
@@ -1473,7 +1479,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     Only on request, each behind its disclosure: the tokens by kind (input,
     output, cache read, cache write, total) with the number of sessions, of a person and of the total; and the
     person's sessions on the subscription (`subusage.session`, ADR-103 §5; list `subscriptions.usage.sessions`, the first
-    ten with "Show all {n}" to their list page, §12.3c C3, where a line says when the hub listed only the latest 500): the task's title
+    ten with "Show all {n}" to their list page `/subscriptions/usage/:subscription/people/:person`, §12.3c C3, where a line says when the hub listed only the latest 500): the task's title
     where the user reads its workgroup (the titles selected and loaded once for the opened list; "a task you do not
     read", "task no longer known" otherwise) with the session's ID behind the copy control, the last use (relative,
     the exact time on demand) and the first, the four token counts, the total and the requests.
@@ -5786,7 +5792,8 @@ The code is `web/src/core/costs/value.ts` and `web/src/ui/screens/costs/value/`,
   Every other member reads the prices in the tables of the tiers and one line says that an admin sets them.
 - **Counted subscriptions** (`/o/:org/costs/value/subscriptions`, `FullListPage`, list id `value.subscriptions`).
   A record the organization itself holds (`owner_id` is the organization of the page) is named by the organization's name, "Organization" while the name is not known, for either kind of record.
-  The hub's `subscriptions` (`?part=subscriptions`, page by page; the hub refuses it to every other member, so only an admin's page asks for it) are otherwise each named by the owner from the organization's member list (`owner_id`), as "Operator pool" (`pool`), or as "No active member of the organization" while it has neither (`owner_id` null and `pool` false: its owner is no active member, also an operator whose pool no longer reaches the organization).
+  The hub's `subscriptions` (`?part=subscriptions`, page by page; the hub refuses it to every other member, so only an admin's page asks for it) are otherwise each named by the owner from the organization's member list (`owner_id`) or as "Operator pool" (`pool`).
+  One that has neither (`owner_id` null and `pool` false) is named "No active member of the organization": its owner is no active member, also an operator whose pool no longer reaches the organization.
   No part of its ID is shown (C9 of §12.3c): the row's tier and the creation of its record tell two records of one owner apart, and the copy control of `NameWithId` gives the ID on request.
   Each row also shows its provider, its stored tier, when its record was created, its active days, its cost and why it is counted.
   The search filters by that name and the provider.

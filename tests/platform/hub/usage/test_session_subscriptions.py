@@ -321,6 +321,35 @@ def test_a_long_breakdown_is_cut(meter: Meter, monkeypatch: pytest.MonkeyPatch) 
     assert (len(person["by_session"]), person["by_session_truncated"], person["sessions"]) == (1, True, 2)
 
 
+def test_a_page_asks_for_the_first_sessions_of_each_person(meter: Meter) -> None:
+    """LISTS-SUBSCRIPTIONS: `by_session` lists at most that many, the latest use first; no figure changes."""
+    writer = meter.scene.writer
+    primary = _record(meter, writer, primary=True)
+    for at in (-7200, -3600, -60):
+        _task, session = meter.session("subscription")
+        assert _push(meter, session, primary, at=meter.time(at)) == ("ok", None)
+    asked = f"/v1/me/subscriptions/usage?period=week&subscription={primary}"
+    [whole] = _get(writer, asked)["subscriptions"][0]["people"]
+    [first] = _get(writer, f"{asked}&by_session=2")["subscriptions"][0]["people"]
+    assert first["by_session"] == whole["by_session"][:2]
+    assert (first["by_session_truncated"], first["sessions"], first["tokens"]) == (True, 3, whole["tokens"])
+    [every] = _get(writer, f"{asked}&by_session=3")["subscriptions"][0]["people"]
+    assert every == whole
+
+
+@pytest.mark.parametrize("by_session", ["0", "01", "501", "1000", "-1", "x", ""])
+def test_a_malformed_number_of_sessions_is_refused(by_session: str) -> None:
+    with pytest.raises(HubError) as refused:
+        usage.narrowed(None, None, "0190f000-0000-7000-8000-000000000001", by_session)
+    assert (refused.value.code, refused.value.detail) == ("request_invalid", {"pointers": ["/by_session"]})
+
+
+def test_a_number_of_sessions_needs_a_request_that_lists_them() -> None:
+    with pytest.raises(HubError) as refused:
+        usage.narrowed(None, None, None, "10")
+    assert refused.value.detail == {"pointers": ["/by_session"]}
+
+
 def test_the_sessions_are_listed_for_one_subscription_only(meter: Meter) -> None:
     """ADR-103 section 8: without `subscription`, `session` or `task` no session is listed; `subscription` keeps that
     entry alone, whose figures are those of the full answer, with the people over it - also from the sums per hour, and

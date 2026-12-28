@@ -218,11 +218,13 @@ SPA_ROUTES = (
     "/subscriptions/all",
     # the organizations' subscriptions that need an admin (ADR-1892); the web client hides it while the feature is off
     "/subscriptions/orgs",
+    "/subscriptions/paused",
     "/subscriptions/limits/{subscription}",
     "/subscriptions/usage",
     "/subscriptions/usage/people",
     "/subscriptions/usage/all",
     "/subscriptions/usage/{subscription}",
+    "/subscriptions/usage/{subscription}/people/{person}",
     "/subscriptions/manage",
     "/subscriptions/manage/all",
     "/subscriptions/access",

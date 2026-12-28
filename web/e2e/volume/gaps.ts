@@ -27,6 +27,10 @@ export const UNSEEDABLE: Readonly<Record<string, string>> = {
     'the hub takes no session.input since the local session was removed (ADR-484); the volume data set has none',
   'list:home.deploys':
     "the volume data set holds no deploy target (a target needs a device's keys), so no deploy request waits",
+  'list:settings.confirmations':
+    'an open confirmation needs a request of an agent of the member and ends after minutes (ADR-1750), so none waits',
+  'list:subscriptions.paused':
+    'the volume data set has no readings of a quota below a threshold, so no task is held by its urgency (ADR-1148)',
   'list:subscriptions.org-waiting':
     'the volume data set holds no subscription owned by an organization (ADR-1892), so the list of the waiting ones of an organization is empty',
 };

@@ -201,14 +201,13 @@ test('route:/settings/passkeys', async ({ volume }, info) => {
   });
 });
 
-// no agent of the member waits for a confirmation: the page says so
+// no agent of the member waits for a confirmation (`gaps.ts`, `settings.confirmations`): the page says so
 test('route:/settings/confirmations', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/settings/confirmations',
     path: '/settings/confirmations',
     ready: (page) => page.getByTestId('confirmations.none'),
     primary: (page) => page.getByTestId('confirmations.all.back'),
-    also: ['list:settings.confirmations'],
   });
 });
 

@@ -99,10 +99,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the to-dos of origin order a new task takes (at most MAX_ORDER_TODOS = 20, core/tasks/orderTodos.ts)',
   },
-  'src/ui/vm-queue/VmQueue.tsx': {
-    count: 2,
-    reason: 'the three kinds of VM and the waiting starts one device reports (at most 100, VM-QUEUE)',
-  },
   'src/ui/attachments/PromptAttachments.tsx': {
     count: 1,
     reason: 'attachments of one prompt (at most 10, ADR-109)',
@@ -730,7 +726,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/subscriptions/SubscriptionRequests.tsx': {
     count: 1,
     reason:
-      "the user's own subscriptions that need a login or a check for humans (at most 200, subscriptions-list.response.json)",
+      "the first of the user's subscriptions that need a login or a check for humans (at most 3, `REQUESTS_LIMIT` of " +
+      'the page of "Needs a decision"; all of them are the list page `/subscriptions/all?waiting=1`)',
   },
   'src/ui/subscriptions/OrgSubscriptions.tsx': {
     count: 1,
@@ -768,7 +765,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason:
       'the five kinds of a token count (input, output, cache read, cache write, total: a closed set, ADR-103); the ' +
-      'people of a subscription and the sessions of a person are WindowedLists',
+      'people of a subscription and the sessions of a person are list pages, the first ten sessions an OverviewList',
   },
   'src/ui/subscriptions/UsagePersons.tsx': {
     count: 1,
@@ -780,7 +777,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason:
       'the organizations of the user that hold a task by urgency, inline in one line of "My subscriptions" (ADR-1148 ' +
-      'section 7.3): at most ten in the open, the rest behind one disclosure, each once on the page',
+      'section 7.3): the first ten, with the link to their list page',
   },
   // the shared building blocks of calm pages (ADR-796)
   'src/ui/calm/Overview.tsx': {

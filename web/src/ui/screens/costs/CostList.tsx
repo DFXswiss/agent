@@ -40,9 +40,8 @@ export function CostList<T>(props: {
             <ResponsiveTable
               label={props.label}
               columns={props.columns}
-              rows={whole ? rows : props.items}
+              rows={whole ? rows : props.items.slice(0, props.limit)}
               getKey={props.getKey}
-              limit={props.limit}
               {...(whole && { sort, onSort })}
               rowAttributes={props.rowAttributes}
               testId={`${props.testId}.list`}

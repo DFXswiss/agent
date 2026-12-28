@@ -850,6 +850,11 @@ const SUB_PAGES: Readonly<
     landing: '/subscriptions',
     module: 'src/ui/screens/subscriptions/OrgSubscriptionsScreen.tsx',
   },
+  // the organizations that hold a task by its urgency (ADR-1148), from the card "Model availability"
+  '/subscriptions/paused': {
+    landing: '/subscriptions',
+    module: 'src/ui/screens/subscriptions/UrgencyHoldsScreen.tsx',
+  },
   // the refusals and limits of one own subscription (SUB-LIMITS), from its third level on the full list
   '/subscriptions/limits/:subscription': {
     landing: '/subscriptions',
@@ -864,6 +869,11 @@ const SUB_PAGES: Readonly<
     module: 'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
   },
   '/subscriptions/usage/:subscription': {
+    landing: '/subscriptions/usage',
+    module: 'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
+  },
+  // the sessions of one person on one subscription, from the person's row on the page of the subscription
+  '/subscriptions/usage/:subscription/people/:person': {
     landing: '/subscriptions/usage',
     module: 'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
   },

@@ -26,7 +26,8 @@ export const attention = (a: Pick<Subscription, 'status'>, b: Pick<Subscription,
 
 /** The first `room` of `rows` for a short list, in their order. One with an open form (`open`, by ID) stays among them
  *  until it is closed, whatever comes before it now, and the last ones without a form make way. Only where more forms
- *  are open than there is room is `limit`, the rows to show, above `room`. */
+ *  are open than there is room is `limit`, the rows to show, above `room` - never above ten, since a form opens only in
+ *  a row that is shown. */
 export function shortList<T extends { readonly item: Pick<Subscription, 'id'> }>(
   rows: readonly T[],
   open: ReadonlySet<string>,

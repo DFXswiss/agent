@@ -316,8 +316,7 @@ end tracks them.
 ### Borderline items (LOW), handled with their area when it is touched
 
 Stale reading marks and warning levels (`ui/subscriptions/texts.ts:17`, `subscriptions.ts:908`), monitoring staleness
-copy (`overview.ts:357`), context share and cost unit (`overview.ts:381,386`), VM queue groups (`platform/vm-queue.ts:87`,
-no screen uses it), pairing outcome (`agents/pairing.ts:275`), Mac download offer (`org/download.ts:16`), invitation
+copy (`overview.ts:357`), context share and cost unit (`overview.ts:381,386`), pairing outcome (`agents/pairing.ts:275`), Mac download offer (`org/download.ts:16`), invitation
 expiry range (`members/InviteSection.tsx:14`), session hidden-node count (`home/SessionTree.tsx:77`), done window 7 days
 vs 24 h (`attention/load.ts:42`), task "No PR" flag (`TaskItem.tsx:218`), push subscription lookup by endpoint
 (`push/api.ts:114`), the fix-conflicts instruction text kept twice (`pulls/instruction.ts:11`, `cli/pulls.py:95`),

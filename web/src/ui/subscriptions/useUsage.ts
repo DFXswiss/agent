@@ -80,9 +80,9 @@ export interface UsageState {
 }
 
 /** The hub's answer for `period` (and `range` for a chosen span), of one `subscription` with the sessions of its
- *  people, read now and every `REFRESH_MS`; an answer that arrives after the period changed or the page was left is
- *  dropped. */
-export function useUsage(period: UsagePeriod, range: DayRange, subscription?: string): UsageState {
+ *  people (at most `sessions` of each), read now and every `REFRESH_MS`; an answer that arrives after the period
+ *  changed or the page was left is dropped. */
+export function useUsage(period: UsagePeriod, range: DayRange, subscription?: string, sessions?: number): UsageState {
   const { app } = useAppEnv();
   const [answer, setAnswer] = useState<{ key: string; value: UsageAnswer } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -90,7 +90,7 @@ export function useUsage(period: UsagePeriod, range: DayRange, subscription?: st
   const span = period === 'range' ? rangeOf(range.from, range.to) : null;
   const since = span?.since ?? null;
   const until = span?.until ?? null;
-  const key = `${period}:${since ?? ''}:${until ?? ''}:${subscription ?? ''}`;
+  const key = `${period}:${since ?? ''}:${until ?? ''}:${subscription ?? ''}:${sessions ?? ''}`;
   const invalid = period === 'range' && span === null;
   useEffect(() => {
     if (invalid) return;
@@ -102,6 +102,7 @@ export function useUsage(period: UsagePeriod, range: DayRange, subscription?: st
         since === null || until === null ? undefined : { since, until },
         subscription,
         () => live,
+        sessions,
       ).then(
         (value) => {
           if (!live) return;
@@ -116,7 +117,7 @@ export function useUsage(period: UsagePeriod, range: DayRange, subscription?: st
       live = false;
       clearInterval(timer);
     };
-  }, [app, period, since, until, subscription, key, invalid, round]);
+  }, [app, period, since, until, subscription, sessions, key, invalid, round]);
   const reload = useCallback(() => {
     setError(null);
     setRound((value) => value + 1);

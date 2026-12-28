@@ -7,7 +7,8 @@
 //   session, the urgency, the threshold, the variant of the figure, since when, and the figure now with the time of its
 //   reading (null while none is measured) – `urgencyHold`;
 // - on "My subscriptions" (`urgency_holds` of `GET /v1/me/subscriptions/summary`): the thresholds and, per organization
-//   of the caller, how many tasks the rule holds now – `urgencyHolds`.
+//   of the caller, how many tasks the rule holds now – `urgencyHolds`; the list page of these organizations reads them
+//   page by page (`core/subscriptions/paused.ts`).
 //
 // Every number is the hub's; the client computes none (owner rule 2026-12-10). One that does not have this form counts
 // as none.
@@ -92,6 +93,15 @@ export function urgencyHold(value: unknown): UrgencyHold | null {
   };
 }
 
+/** The organizations of a list of the hub, a malformed one and one without a held task left out. */
+export function orgHolds(rows: readonly unknown[]): OrgHolds[] {
+  return rows.flatMap((item): OrgHolds[] =>
+    isRecord(item) && isText(item.org_id) && Number.isInteger(item.held) && (item.held as number) >= 1
+      ? [{ orgId: item.org_id, held: item.held as number }]
+      : [],
+  );
+}
+
 /** The holds of "My subscriptions" (`urgency_holds`), null when the hub names none or malformed thresholds; a malformed
  *  organization is left out, and so is one that holds no task (the hub names only those that hold one, as the agent
  *  tool reads them). */
@@ -99,10 +109,5 @@ export function urgencyHolds(value: unknown): UrgencyHolds | null {
   if (!isRecord(value) || !isRecord(value.thresholds) || !Array.isArray(value.orgs)) return null;
   const { low, normal, high } = value.thresholds;
   if (!isPercent(low) || !isPercent(normal) || !isPercent(high)) return null;
-  const orgs = value.orgs.flatMap((item): OrgHolds[] =>
-    isRecord(item) && isText(item.org_id) && Number.isInteger(item.held) && (item.held as number) >= 1
-      ? [{ orgId: item.org_id, held: item.held as number }]
-      : [],
-  );
-  return { thresholds: { low, normal, high }, orgs };
+  return { thresholds: { low, normal, high }, orgs: orgHolds(value.orgs) };
 }

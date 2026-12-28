@@ -322,7 +322,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # and the workgroups one item of the agent vault may be used in (06-web.md section 8.5); and the repositories of a
     # GitHub owner with how much each ignores (ADR-3234); and the list pages of the administration, the account and the
     # settings (06-web.md section 12.3c)
-    assert len(SPA_ROUTES) == 174
+    assert len(SPA_ROUTES) == 176
     assert {
         "/o/{org}/repos/measuring",
         "/o/{org}/repos/measuring/runs/all",

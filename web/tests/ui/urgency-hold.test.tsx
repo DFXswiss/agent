@@ -20,6 +20,7 @@ import { useAppEnv } from '../../src/ui/shell/context';
 import { Actions } from '../../src/ui/screens/home/Actions';
 import { AgentStateLine } from '../../src/ui/screens/home/AgentStateLine';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
+import { UrgencyHoldsScreen } from '../../src/ui/screens/subscriptions/UrgencyHoldsScreen';
 import { UrgencyHoldLine } from '../../src/ui/screens/task/UrgencyHoldLine';
 import { UrgencyHoldsLine } from '../../src/ui/subscriptions/UrgencyHolds';
 import { record } from '../core/attention/rows';
@@ -296,10 +297,10 @@ describe('the facts of the card "Model availability" of "My subscriptions"', () 
     ]);
     expect(links.map((link) => link.getAttribute('data-held'))).toEqual(['2', '1']);
     // ten organizations and fewer: no way to more
-    expect(screen.queryByTestId('subscriptions.urgency.more')).toBeNull();
+    expect(screen.queryByTestId('subscriptions.urgency.first.show-all')).toBeNull();
   });
 
-  it('names at most ten organizations in the line and the rest on request (calm pages, C3)', async () => {
+  it('names at most ten organizations in the line and leads to the list page of all of them (calm pages, C3)', async () => {
     const t = await taskWorld();
     switched(t, true);
     // eleven and twelve organizations in the hub's order (the most held first)
@@ -327,23 +328,9 @@ describe('the facts of the card "Model availability" of "My subscriptions"', () 
       '4',
       '3',
     ]);
-    const more = screen.getByTestId('subscriptions.urgency.more');
-    expect(screen.getByTestId('subscriptions.urgency.more.toggle')).toHaveTextContent('2 more – show');
-    expect(more).toHaveAttribute('data-open', 'false');
-    expect(within(more).queryAllByTestId('subscriptions.urgency.org')).toEqual([]);
-    fireEvent.click(screen.getByTestId('subscriptions.urgency.more.toggle'));
-    // opened: only the eleventh and twelfth, each organization once on the page (06-web.md section 12.3b)
-    const rest = within(screen.getByTestId('subscriptions.urgency.more.panel')).getAllByTestId(
-      'subscriptions.urgency.org',
-    );
-    expect(rest.map((link) => link.getAttribute('data-org'))).toEqual(
-      orgs(12)
-        .slice(10)
-        .map((org) => org.org_id),
-    );
-    expect(rest[1]).toHaveAttribute('href', `/o/${orgs(12)[11]!.org_id}?show=paused`);
-    const shown = screen.getAllByTestId('subscriptions.urgency.org').map((link) => link.getAttribute('data-org'));
-    expect(shown).toEqual(orgs(12).map((org) => org.org_id));
+    const all = screen.getByTestId('subscriptions.urgency.first.show-all');
+    expect(all).toHaveTextContent('Show all 12');
+    expect(all).toHaveAttribute('href', '/subscriptions/paused');
   });
 
   it('shows the way to the rest from the eleventh organization on', async () => {
@@ -360,7 +347,7 @@ describe('the facts of the card "Model availability" of "My subscriptions"', () 
       '/s',
     );
     expect(screen.getAllByTestId('subscriptions.urgency.org')).toHaveLength(10);
-    expect(screen.queryByTestId('subscriptions.urgency.more')).toBeNull();
+    expect(screen.queryByTestId('subscriptions.urgency.first.show-all')).toBeNull();
     const u = await taskWorld();
     switched(u, true);
     mount(
@@ -369,7 +356,45 @@ describe('the facts of the card "Model availability" of "My subscriptions"', () 
       '/e',
       'de',
     );
-    expect(screen.getByTestId('subscriptions.urgency.more.toggle')).toHaveTextContent('1 weitere – anzeigen');
+    expect(screen.getByTestId('subscriptions.urgency.first.show-all')).toHaveTextContent('Alle 11 anzeigen');
+  });
+
+  it('has a list page that reads the organizations page by page while the feature is on', async () => {
+    const t = await taskWorld();
+    switched(t, true);
+    putEvents(t.store, ORG, [named(ORG, 'Acme')]);
+    const targets: string[] = [];
+    t.client.on('GET /v1/me/subscriptions/summary', (_body, target) => {
+      targets.push(target);
+      return {
+        at: '2026-12-01T09:30:00.000Z',
+        general: null,
+        fable: null,
+        part: 'urgency_holds',
+        entries: [
+          { org_id: ORG, held: 7 },
+          { org_id: OTHER, held: 2 },
+          { org_id: OTHER, held: 0 },
+        ],
+        next_before: null,
+        total: 2,
+      };
+    });
+    mount(t, [{ path: '/subscriptions/paused', element: <UrgencyHoldsScreen /> }], '/subscriptions/paused');
+    const links = await screen.findAllByTestId('subscriptions.urgency.org');
+    expect(links.map((link) => link.getAttribute('data-held'))).toEqual(['7', '2']);
+    expect(links[0]).toHaveTextContent('Acme: 7');
+    expect(links[0]).toHaveAttribute('href', `/o/${ORG}?show=paused`);
+    expect(targets[0]).toBe('/v1/me/subscriptions/summary?part=urgency_holds&limit=100');
+    expect(screen.getByTestId('subscriptions.paused.back')).toHaveAttribute('href', '/subscriptions');
+  });
+
+  it('has no list page and reads nothing while the feature is off', async () => {
+    const t = await taskWorld();
+    switched(t, false);
+    mount(t, [{ path: '/subscriptions/paused', element: <UrgencyHoldsScreen /> }], '/subscriptions/paused');
+    expect(screen.getByTestId('subscriptions.paused.not-available')).toBeInTheDocument();
+    expect(t.client.of('GET /v1/me/subscriptions/summary')).toHaveLength(0);
   });
 
   it('says none when the hub counts no organization, in German too', async () => {

@@ -284,6 +284,7 @@
     "subusage.measured.range": "state",
     "subusage.range.invalid": "error",
     "subusage.session.cut": "state",
+    "subusage.sessions.none": "empty",
     "subusage.workspace.note": "state",
     "value.assumption.active_until_span_end": "content",
     "value.assumption.all_tokens_denominator": "content",

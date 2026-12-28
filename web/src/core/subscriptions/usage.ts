@@ -71,7 +71,7 @@ export interface PersonUsage extends UsageFigures {
   readonly estimatedPercent: number | null;
   /** The person's sessions on the subscription, the latest use first (only when asked for one subscription). */
   readonly bySession: readonly SessionUse[];
-  /** More sessions than the hub lists (500): the oldest uses were cut. */
+  /** More sessions than were asked for, or than the hub lists (500): the oldest uses were cut. */
   readonly bySessionTruncated: boolean;
 }
 
@@ -348,14 +348,17 @@ export function rangeOf(from: string, to: string): { readonly since: number; rea
   return until > since && until - since <= MAX_DAYS * DAY_MS ? { since, until } : null;
 }
 
-/** The request target of a period (`range` needs the span), of one subscription with the sessions of its people. */
+/** The request target of a period (`range` needs the span), of one subscription with the sessions of its people, at most
+ *  `sessions` of each (without it as many as the hub lists). */
 export function usageTarget(
   period: UsagePeriod,
   span?: { readonly since: number; readonly until: number },
   subscription?: string,
+  sessions?: number,
 ): string {
   const params = new URLSearchParams({ period });
   if (subscription !== undefined) params.set('subscription', subscription);
+  if (subscription !== undefined && sessions !== undefined) params.set('by_session', String(sessions));
   if (period === 'range' && span !== undefined) {
     params.set('since', new Date(span.since).toISOString());
     params.set('until', new Date(span.until).toISOString());
@@ -377,8 +380,9 @@ export async function loadUsage(
   span?: { readonly since: number; readonly until: number },
   subscription?: string,
   live: () => boolean = () => true,
+  sessions?: number,
 ): Promise<UsageAnswer> {
-  const target = usageTarget(period, span, subscription);
+  const target = usageTarget(period, span, subscription, sessions);
   const asks: (() => Promise<unknown>)[] = [
     ...(period === 'range' ? [() => ordered(context, target, live, 'new')] : []),
     () => context.client.request('GET', target),

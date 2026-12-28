@@ -22,7 +22,8 @@ Per person also `by_session` (ADR-103 section 5), only when the request asks for
 answer then holds that entry alone, with `people` over it) or with the filter `session` or `task`: the sessions of every
 person on every subscription together do not fit into 100 ms (ADR-1191), and no client shows them at once. They are the
 sessions that used the subscription in the span, the latest use
-first (then the session ID), at most `BY_SESSION_MAX` (`by_session_truncated: true` when more were cut): the session
+first (then the session ID), at most `BY_SESSION_MAX`, or fewer with the parameter `by_session` (LISTS-SUBSCRIPTIONS;
+`by_session_truncated: true` when more were cut): the session
 and task IDs, `readable` (the caller reads the session's workgroup, so its client may open the task's title) with
 that workgroup's `wg_id` and `org_id` (null when not readable), the
 first and the last use (the start of the first and the end of the last five-minute slot) and the person's requests and
@@ -264,6 +265,8 @@ class Narrow:
     session: UUID | None = None
     task: UUID | None = None
     subscription: UUID | None = None
+    most: int | None = None
+    """The most sessions listed per person (`by_session`), None: `BY_SESSION_MAX`."""
 
     @property
     def on(self) -> bool:
@@ -276,15 +279,24 @@ class Narrow:
         return self.on or self.subscription is not None
 
 
-def narrowed(session: str | None, task: str | None, subscription: str | None = None) -> Narrow:
-    """The filter of a request (`400 request_invalid` with the pointer of a value that is no UUID in canonical form)."""
+def narrowed(
+    session: str | None, task: str | None, subscription: str | None = None, by_session: str | None = None
+) -> Narrow:
+    """The filter of a request (`400 request_invalid` with the pointer of a value that is no UUID in canonical form, and
+    of a `by_session` outside 1 to `BY_SESSION_MAX` or in a request that lists no session)."""
     found: dict[str, UUID | None] = {}
     for name, value in (("session", session), ("task", task), ("subscription", subscription)):
         try:
             found[name] = parse_uuid(value)
         except ValueError:
             raise HubError("request_invalid", detail={"pointers": [f"/{name}"]}) from None
-    return Narrow(**found)
+    narrow = Narrow(**found)
+    if by_session is None:
+        return narrow
+    digits = by_session.isascii() and by_session.isdecimal() and not by_session.startswith("0")
+    if not narrow.lists or not digits or len(by_session) > 3 or int(by_session) > BY_SESSION_MAX:
+        raise HubError("request_invalid", detail={"pointers": ["/by_session"]})
+    return replace(narrow, most=int(by_session))
 
 
 @dataclass(frozen=True)
@@ -454,13 +466,14 @@ def subscription_usage(
     caller sees, for `people_of`."""
     listed: list[dict[str, list[tuple[Any, ...]]]] = [{} for _ in wanted]
     readable: set[UUID] = set()
+    most = BY_SESSION_MAX if narrow.most is None else narrow.most
     if narrow.lists:
         listed = _sessions(connection, wanted, spans, caller, narrow)
         if narrow.on:
             # a subscription without such a session is left out: its use is not read
             kept = [at for at, people in enumerate(listed) if people]
             wanted, spans, listed = [wanted[at] for at in kept], [spans[at] for at in kept], [listed[at] for at in kept]
-        named = {row[4] for people in listed for rows in people.values() for row in rows if row[4] is not None}
+        named = {row[4] for people in listed for rows in people.values() for row in rows[:most] if row[4] is not None}
         readable = _opened(connection, caller, named) if named else set()
     uses = _uses(connection, wanted, spans, caller)
     # many sessions share their slots: each time is written once
@@ -493,8 +506,8 @@ def subscription_usage(
         if narrow.lists:
             for person in people:
                 rows = rows_of.get(person["user_id"], [])
-                person["by_session"] = _by_session(rows[:BY_SESSION_MAX], readable, text)
-                if len(rows) > BY_SESSION_MAX:
+                person["by_session"] = _by_session(rows[:most], readable, text)
+                if len(rows) > most:
                     person["by_session_truncated"] = True
         if pairs is not None:
             # only the people this entry keeps: their sessions go with the figures of the same rows

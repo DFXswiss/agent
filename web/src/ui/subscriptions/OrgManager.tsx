@@ -118,7 +118,6 @@ function OrgList({
           {limit > 0 && (
             <OverviewList
               items={shown}
-              limit={limit}
               getKey={managedKey}
               Row={ManagedRow}
               label={t('subscription-login.org.list')}

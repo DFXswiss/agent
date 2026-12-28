@@ -150,6 +150,8 @@ export const LIST_IDS = [
   'subscriptions.manage.org',
   // the refusals and limits of one own subscription, newest first, 50 a page from the hub (SUB-LIMITS)
   'subscriptions.limits',
+  // the organizations that hold a task by its urgency (ADR-1148)
+  'subscriptions.paused',
   // the record of the production log queries of a workgroup (ADR-775 section 3)
   'wg-settings.logs',
   'wg-settings.profiles',

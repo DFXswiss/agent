@@ -262,6 +262,11 @@ describe('periods and days', () => {
     );
     expect(usageTarget('range')).toBe('/v1/me/subscriptions/usage?period=range');
     expect(usageTarget('week', undefined, 'sub')).toBe('/v1/me/subscriptions/usage?period=week&subscription=sub');
+    expect(usageTarget('week', undefined, 'sub', 10)).toBe(
+      '/v1/me/subscriptions/usage?period=week&subscription=sub&by_session=10',
+    );
+    // without a subscription the hub lists no session
+    expect(usageTarget('week', undefined, undefined, 10)).toBe('/v1/me/subscriptions/usage?period=week');
   });
 
   it('asks a hub that refuses the subscription once more without it, and passes every other failure on', async () => {
