@@ -1,0 +1,94 @@
+{
+  "orgs": [
+    {
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "private": false,
+      "owner_id": null
+    },
+    {
+      "org_id": "01930001-0000-7000-8000-000000000002",
+      "private": true,
+      "owner_id": "01930003-0000-7000-8000-000000000001"
+    }
+  ],
+  "built_at": "2026-12-25T11:00:00.000Z",
+  "outdated": false,
+  "part": "vms",
+  "vms": [
+    {
+      "vm_id": "vm-39b49870",
+      "device_id": "01930014-0000-7000-8000-000000000014",
+      "kind": "agent",
+      "state": "running",
+      "broken": false,
+      "size": {
+        "cpus": 4,
+        "memory_bytes": 8589934592,
+        "disk_bytes": 53687091200
+      },
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "wg_id": "01930002-0000-7000-8000-000000000001",
+      "sessions": 22,
+      "session_id": null,
+      "latest": {
+        "ts": "2026-12-01T21:22:00.000Z",
+        "cpu_ratio": 3.9,
+        "mem_used_bytes": 8804682956,
+        "mem_limit_bytes": 8589934592,
+        "disk_used_bytes": 20000000000,
+        "disk_limit_bytes": 53687091200,
+        "net_rx_bytes": 100,
+        "net_tx_bytes": 200,
+        "uptime_seconds": 3600,
+        "reachable": true,
+        "state": "running",
+        "free_mem_bytes": null,
+        "cpus": 4,
+        "guest_mem_total_bytes": 8321499136,
+        "guest_mem_available_bytes": 1073741824,
+        "mem_reserve_bytes": 832569344,
+        "swap_total_bytes": 0,
+        "mem_psi_some_avg10": 0.42,
+        "mem_psi_some_avg60": 0.13,
+        "mem_psi_full_avg10": 0,
+        "mem_psi_full_avg60": 0,
+        "oom_kills": 0,
+        "mem_state": "tight",
+        "mem_alarms": [
+          "pressure"
+        ],
+        "net_rx_rate": null,
+        "net_tx_rate": null,
+        "mem_share": null,
+        "disk_share": 0.3725290298461914,
+        "guest_mem_available_share": 0.12903225806451613,
+        "stale_at": "2026-12-01T21:23:00.000Z"
+      },
+      "stale": false,
+      "memory_share": null,
+      "group": "agent"
+    },
+    {
+      "vm_id": "wvm-0a1b2c3d",
+      "device_id": "01930014-0000-7000-8000-000000000014",
+      "kind": "work",
+      "state": "stopped",
+      "broken": false,
+      "size": {
+        "cpus": 4,
+        "memory_bytes": 8589934592,
+        "disk_bytes": null
+      },
+      "org_id": "01930001-0000-7000-8000-000000000002",
+      "wg_id": "01930002-0000-7000-8000-000000000002",
+      "sessions": null,
+      "session_id": "01a1ee56-5e00-7003-8f1b-340691d99f03",
+      "latest": null,
+      "stale": true,
+      "memory_share": null,
+      "group": "stopped"
+    }
+  ],
+  "next_before": "WzEsMl0",
+  "total": 30
+}

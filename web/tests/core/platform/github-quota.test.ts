@@ -100,6 +100,25 @@ describe('the GitHub quota over time', () => {
     await expect(paged({ '': page, 'account:7': moved }).load()).rejects.toThrow(HubError);
   });
 
+  it('refuses a page with another number of steps that begins at the same time', async () => {
+    const longer = { ...ANSWER, times: [60, 120, 180], lines: [{ ...LINE, values: [null, 0, 0] }] };
+    const { asked, load } = paged({ '': { ...ANSWER, next_after: 'account:7' }, 'account:7': longer });
+    await expect(load()).rejects.toThrow(HubError);
+    expect(asked).toHaveLength(2);
+  });
+
+  it('keeps the order of the pages for lines the order cannot tell apart', async () => {
+    const again = { ...OTHER, values: [50, 40] };
+    const { load } = paged({
+      '': { ...ANSWER, lines: [OTHER], next_after: 'account:7' },
+      'account:7': { ...ANSWER, lines: [again] },
+    });
+    expect((await load()).lines.map((line) => line.values)).toEqual([
+      [100, 0.1],
+      [50, 40],
+    ]);
+  });
+
   it.each([
     ['no object', null],
     ['no end of the window', { ...ANSWER, to: undefined }],
