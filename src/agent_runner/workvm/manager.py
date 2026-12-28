@@ -2004,9 +2004,9 @@ class WorkVms:
         `test.run` sizes itself with its scope `run`) is held to the cap: more cores, from the call's `cpus` or from a
         resource declaration, are `vm_size_invalid` with the sentence that names each source and its cores.
         `any_class`: a placed run (rule E-92, ADR-1776), sized by every class's table and the largest size of all, never
-        by this device's class or cores limit - the hub judges the targets'. The sentences of a test VM (`run`) name the
-        sizes of the class table, those of a work VM only its 1 core (ADR-2054)."""
-        test_vm = scope == RUN_SCOPE
+        by this device's class or cores limit - the hub judges the targets'. The sentences of a VM that is no work VM
+        (`NO_WORK_SCOPES`) name the sizes of the class table, those of a work VM only its 1 core (ADR-2054)."""
+        test_vm = scope in NO_WORK_SCOPES
         try:
             settings = self.deps.settings
             if any_class:
