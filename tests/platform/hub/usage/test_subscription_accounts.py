@@ -136,7 +136,7 @@ def test_a_version_is_named_only_beside_an_account(meter: Meter) -> None:
 
 def test_a_reading_names_the_account_of_the_version_it_measured_alone(meter: Meter) -> None:
     """`quota.record_version`: a reading of a version the record does not have names nothing; one of the current version
-    counts whatever the device's clock says, with the hub's time of the version."""
+    names a record without a naming whatever the device's clock says, with the hub's time of the version."""
     admin = meter.scene.reader
     shared = _further(meter, admin, [meter.desk.org])
     named = "SELECT a.account_ref, a.seen_at = c.updated_at FROM hub.subscription_account a JOIN hub.credential c"

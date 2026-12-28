@@ -445,6 +445,7 @@ The hub never sees a token, so whoever holds one names its account:
   After any other write (a rename, a new login) the record counts again with the next measurement of its new version.
   Until then an own login of the account is stored, and one stored before loses its mark as a duplicate and serves its owner's sessions; both are recognised with that measurement.
   A reading names the record version it measured (`quota.record_version`, towards a hub with `subscriptions.quota_version`), and the hub names the account for exactly that version: neither a late reading of the former token nor a device clock that is ahead names a logged-out record.
+  A login that is removed and stored again starts at version 1 again, so a reading taken before the stored record was created replaces no newer naming.
   The device measures a new version at once, normally within a minute.
   A reading of an older runner names no version: it counts from one minute after the write on, normally within 15 minutes.
 - **Refused at upload**: `PUT /v1/me/credentials/claude_subscription` takes the optional `account_ref`; for a duplicate

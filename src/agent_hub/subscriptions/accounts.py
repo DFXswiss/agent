@@ -116,7 +116,9 @@ NAME = (
     " ELSE c.version = %(version)s::integer END FOR SHARE OF c"
     " ON CONFLICT (credential_id) DO UPDATE SET account_ref = EXCLUDED.account_ref, seen_at = EXCLUDED.seen_at,"
     " source = EXCLUDED.source"
-    " WHERE (%(version)s::integer IS NOT NULL OR hub.subscription_account.seen_at <= EXCLUDED.seen_at)"
+    " WHERE (hub.subscription_account.seen_at <= %(at)s::timestamptz OR (%(version)s::integer IS NOT NULL"
+    " AND EXISTS (SELECT 1 FROM hub.credential made WHERE made.id = EXCLUDED.credential_id"
+    " AND made.created_at <= %(at)s::timestamptz)))"
     " AND NOT (hub.subscription_account.source = 'upload'"
     " AND hub.subscription_account.account_ref IS NOT DISTINCT FROM EXCLUDED.account_ref"
     " AND EXISTS (SELECT 1 FROM hub.credential own WHERE own.id = EXCLUDED.credential_id"
@@ -125,12 +127,18 @@ NAME = (
 """A measurement that names the account an upload named already leaves that naming as it is while the record is a
 person's primary one (`same` reads it); one that names another account replaces it, the newer time winning. A primary
 record that moved to an organization is named by its measurements as every other one (`NAMED_NOW`).
-A reading that names the record version it measured counts for exactly that version, whatever the device's clock says:
-one of another version names nothing, and `seen_at` is the hub's time of the version, so the naming ends with the next
-write that may change the login. Of a reading without it (an older runner) only the device's time is known: for a record
-that can be an organization's subscription it names nothing within `SETTLED` of a new version; the newer one wins.
+A reading that names the record version it measured counts for exactly that version: one of another version names
+nothing, and `seen_at` is the hub's time of the version, so the naming ends with the next write that may change the
+login. A login that is removed and stored again starts at version 1 again, and a reading of a primary one names no
+record: so one taken before the stored record was created replaces no naming, unless it is newer than that naming. A
+device whose clock is behind the hub's therefore replaces the naming of a new record only once its clock has passed the
+record's creation; it sends the account with every reading. Of a reading without the version (an older runner) only the
+device's time is known: for a record that can be an organization's subscription it names nothing within `SETTLED` of a
+new version; the newer one wins.
 The record is held for share, so a reading beside a write of the record waits for it and is judged by the version it
-left. The record's row comes before its naming's row, here and in every write (`hold`)."""
+left. The record's row comes before its naming's row, here and in every write (`hold`). One deletion takes them the
+other way round: that of an unfinished registration (`agent_hub.auth.jobs.USER_ROWS`), which removes the namings of the
+user first and the records after them."""
 
 
 def org_holds(connection: Connection, user: UUID, ref: str, kind: str = FIRST) -> bool:

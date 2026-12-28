@@ -33,7 +33,7 @@ from tests.platform.hub.subscriptions.test_org_rotation_parts import _finish
 from tests.platform.hub.subscriptions.test_org_rotation_parts import _upload as _upload_part
 from tests.platform.kind_cases import KINDS, each_kind
 
-REF, OTHER = "a" * 64, "b" * 64
+REF, OTHER, THIRD = "a" * 64, "b" * 64, "c" * 64
 
 
 def _org_subscription(desk: Desk, owner: Actor, ref: str, kind: str, *, orgs: list[str], pool: bool = False) -> str:
@@ -140,13 +140,21 @@ def test_an_account_is_compared_within_its_own_program_alone(desk: Desk, subscri
 
 
 def _measured(
-    desk: Desk, owner: str, record: str, kind: str, *, version: int | None = None, ahead: float = 0, ref: str = REF
+    desk: Desk,
+    owner: str,
+    record: str | None,
+    kind: str,
+    *,
+    version: int | None = None,
+    ahead: float = 0,
+    ref: str = REF,
 ) -> None:
-    """A device names `ref` as the account behind the record, with the version it measured unless it is an older one,
-    `ahead` seconds after the hub's time."""
+    """A device names `ref` as the account behind the record (None: the owner's primary one), with the version it
+    measured unless it is an older one, `ahead` seconds after the hub's time."""
     at = desk.hub.clock() + timedelta(seconds=ahead)
+    found = None if record is None else UUID(record)
     with storing(desk.hub.pool) as connection:
-        accounts.measured(connection, UUID(owner), UUID(record), ref, at, kind=kind, version=version)
+        accounts.measured(connection, UUID(owner), found, ref, at, kind=kind, version=version)
 
 
 def _duplicates(desk: Desk, kind: str) -> list[UUID]:
@@ -189,7 +197,8 @@ def test_a_logged_out_subscription_of_an_organization_refuses_nobody(desk: Desk,
 @each_kind()
 def test_a_reading_that_names_its_version_counts_for_that_version_alone(desk: Desk, subscription_kind: str) -> None:
     """A last reading of the former token that comes long after the logout, or from a device whose clock is hours ahead,
-    names nothing of the logged-out version; one of the new login counts at once, also from a clock that is behind."""
+    names nothing of the logged-out version; one of the new login counts at once, also from a clock that is behind, but
+    not from one that is behind the record's creation."""
     stage, kind = _measured_record(desk, subscription_kind), subscription_kind
     admin, writer, org = stage.studio.scene.admin, stage.studio.scene.writer, stage.studio.org
     assert stage.put(admin, stage.ours(admin, 2, relogin="logged_out"), 1).status_code == 200
@@ -201,7 +210,55 @@ def test_a_reading_that_names_its_version_counts_for_that_version_alone(desk: De
     assert stage.put(admin, stage.ours(admin, 3), 2).status_code == 200
     assert _duplicates(desk, kind) == []
     _measured(desk, org, stage.record, kind, version=3, ahead=-7200)
+    assert _duplicates(desk, kind) == []
+    _measured(desk, org, stage.record, kind, version=3, ahead=-600)
     assert _duplicates(desk, kind) == [desk.uuid(writer)]
+
+
+@each_kind()
+@pytest.mark.parametrize(("version", "ref"), [(1, OTHER), (1, None), (2, OTHER), (2, None)])
+def test_a_late_reading_of_a_removed_login_names_nothing_of_the_one_stored_after_it(
+    desk: Desk, subscription_kind: str, *, version: int, ref: str | None
+) -> None:
+    """A reading of a primary login names no record, and a login stored after a removal starts at version 1 again: the
+    late one of the same version keeps the new login's naming, another account's as well as none. A reading of the new
+    login replaces it."""
+    writer, kind = desk.scene.writer, subscription_kind
+    for number in range(1, version + 1):
+        assert _upload(desk, writer, REF, kind, version=number).status_code == 200
+    desk.hub.clock.advance(60)
+    taken = desk.hub.clock()
+    desk.hub.clock.advance(60)
+    removed = desk.stored(writer, kind)[0][0]
+    assert writer.browser.delete(f"/v1/me/credentials/{kind}").status_code == 200
+    for number in range(1, version + 1):
+        assert _upload(desk, writer, ref, kind, version=number).status_code == 200
+        desk.hub.clock.advance(1)
+    assert desk.stored(writer, kind)[0][0] != removed
+    late = (taken - desk.hub.clock()).total_seconds()
+    _measured(desk, writer.id, None, kind, version=version, ahead=late)
+    assert _named(desk, writer) == [(ref, "upload")]
+    _measured(desk, writer.id, None, kind, version=version, ref=THIRD)
+    assert _named(desk, writer) == [(THIRD, "measured")]
+
+
+@each_kind()
+def test_a_late_reading_of_a_removed_record_names_nothing_of_one_created_under_its_id(
+    desk: Desk, subscription_kind: str
+) -> None:
+    """The same for a further record, whose reading names its ID: a record may be created again under it."""
+    stage, kind = Stage.of(desk, subscription_kind), subscription_kind
+    admin = stage.studio.scene.admin
+    stage.hold(admin)
+    taken = desk.hub.clock()
+    desk.hub.clock.advance(60)
+    assert admin.browser.delete(f"/v1/subscriptions/{stage.record}").status_code == 200
+    assert stage.put(admin, stage.own(admin), 0).status_code == 200
+    _measured(desk, admin.id, stage.record, kind, version=1, ref=OTHER)
+    desk.hub.clock.advance(60)
+    _measured(desk, admin.id, stage.record, kind, version=1, ahead=(taken - desk.hub.clock()).total_seconds())
+    named = "SELECT account_ref FROM hub.subscription_account WHERE credential_id = %s"
+    assert desk.world.rows(named, stage.record) == [(OTHER,)]
 
 
 @each_kind()
