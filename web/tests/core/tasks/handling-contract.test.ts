@@ -34,8 +34,13 @@ describe("the organization's setting of the contract", () => {
     'reads the valid answer %s',
     (_name, body) => {
       const parsed = parseOrgHandling(body);
-      const wire = body as { settings: { default_handling: string }; stored: boolean; set_at: string | null };
+      const wire = body as {
+        settings: { default_handling: string; default_modes?: string[] };
+        stored: boolean;
+        set_at: string | null;
+      };
       expect(parsed.settings.defaultHandling).toBe(wire.settings.default_handling);
+      expect(parsed.settings.defaultModes).toEqual(wire.settings.default_modes);
       expect(parsed.stored).toBe(wire.stored);
       expect(parsed.setAt).toBe(wire.set_at === null ? null : Date.parse(wire.set_at));
     },
@@ -52,12 +57,13 @@ describe("the organization's setting of the contract", () => {
     const t = await taskWorld();
     const path = `PUT /v1/orgs/${t.org}/task-handling`;
     t.client.on(path, () => read('org-task-handling-put.response/valid/stored.json'));
-    const wire = request as Record<string, string>;
+    const { default_modes: modes, ...wire } = request as Record<string, string> & { default_modes?: string[] };
     await saveOrgHandling(t.context, t.org, {
       orchestratorModel: wire.orchestrator_model!,
       executorModel: wire.executor_model!,
       sessionModel: wire.session_model!,
       defaultHandling: wire.default_handling as Handling,
+      ...(modes !== undefined && { defaultModes: modes }),
     });
     expect(t.client.of(path)[0]!.body).toEqual(request);
   });

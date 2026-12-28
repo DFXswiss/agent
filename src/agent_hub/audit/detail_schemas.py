@@ -2791,6 +2791,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "executor_model": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}],
             "session_model": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}],
             "default_handling": [{"type": "string", "enum": ["todo", "session", "orchestrator"]}],
+            "default_modes": [{"type": "string", "enum": ["none", "coordinator"]}],
         },
         "required": [],
     },

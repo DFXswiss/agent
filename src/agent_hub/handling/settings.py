@@ -1,5 +1,6 @@
-"""The organization's setting of task handling (ADR-1012 section 4): the models of the three roles and the handling the
-clients preselect.
+"""The organization's setting of task handling (ADR-1012 section 4): the models of the three roles, the handling the
+clients preselect, and the working modes they preselect for a new task (`default_modes`, ADR-1417 addendum "The default
+is a setting"). The hub itself switches no mode on by it: a client shows or names it and the person may leave it out.
 
 - `hub.org_task_handling` holds at most one row per organization; without one the hub applies `DEFAULTS`, DFX's own
   setting, which is also what a new organization starts with.
@@ -7,7 +8,8 @@ clients preselect.
 - `put(connection, org, user, values, ...)`: `PUT /v1/orgs/{org}/task-handling` (an admin of the organization): every
   model must be one the catalog allows for some access kind (`400 params_invalid` at the field, the rule of ADR-641
   section 1); an unchanged setting writes nothing; a change writes the row (the trigger keeps the old one in
-  `hub.row_history`, E-66) and the audit row `org.task_handling` with the changed values.
+  `hub.row_history`, E-66) and the audit row `org.task_handling` with the changed values. A request without
+  `default_modes`, as a client of before sends it, keeps the stored modes.
 - `role_model(connection, org, handling)`: the model of a task handled by `session` or `orchestrator` that is started
   without a model the person chose; `child_model(connection, org, parent, requested)`: the model of a subagent - its
   own, else in an orchestrator task the executor model at any depth below the orchestrator session (unless its parent
@@ -22,7 +24,7 @@ clients preselect.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from types import MappingProxyType
 from typing import Any
@@ -58,20 +60,25 @@ DEFAULTS: Mapping[str, str] = MappingProxyType(
 single-session model are the 5.6 Opus model since the rollout (decisions/CLI-355.md decision 9, amendments). A row an
 organization stored keeps its own values, and a task keeps the role model it was stored with
 (`hub.task.model_by_role`)."""
+MODES_FIELD = "default_modes"
+DEFAULT_MODES: tuple[str, ...] = ()
+"""DFX's default of `default_modes`: no working mode is preselected (ADR-1417 addendum "The default is a setting")."""
+NO_MODES = "none"
+"""How the audit row names an empty `default_modes`: its values are flat."""
 ROLE_OF: Mapping[str, str] = MappingProxyType({SESSION: "session_model", ORCHESTRATOR: "orchestrator_model"})
 """The field of the model of a task's main session by its handling."""
 
 
 def _row(connection: Connection, org_id: UUID) -> tuple[Any, ...] | None:
     return connection.execute(
-        "SELECT orchestrator_model, executor_model, session_model, default_handling, set_at"
+        "SELECT orchestrator_model, executor_model, session_model, default_handling, default_modes, set_at"
         " FROM hub.org_task_handling WHERE org_id = %s",
         (org_id,),
     ).fetchone()
 
 
 def current(connection: Connection, org_id: UUID) -> dict[str, str]:
-    """The setting in effect for the organization: its row, else `DEFAULTS`."""
+    """The role models and the preselected handling in effect for the organization: its row, else `DEFAULTS`."""
     row = _row(connection, org_id)
     return dict(DEFAULTS) if row is None else dict(zip(FIELDS, row[:4], strict=True))
 
@@ -79,11 +86,12 @@ def current(connection: Connection, org_id: UUID) -> dict[str, str]:
 def answer(connection: Connection, org_id: UUID) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/task-handling` (module docstring)."""
     row = _row(connection, org_id)
+    defaults = {**DEFAULTS, MODES_FIELD: list(DEFAULT_MODES)}
     return {
-        "settings": dict(DEFAULTS) if row is None else dict(zip(FIELDS, row[:4], strict=True)),
-        "defaults": dict(DEFAULTS),
+        "settings": defaults if row is None else dict(zip((*FIELDS, MODES_FIELD), row[:5], strict=True)),
+        "defaults": defaults,
         "stored": row is not None,
-        "set_at": None if row is None else format_time(row[4]),
+        "set_at": None if row is None else format_time(row[5]),
     }
 
 
@@ -99,32 +107,38 @@ def put(
     org_id: UUID,
     user: UUID,
     values: Mapping[str, str],
+    modes: Sequence[str] | None = None,
     *,
     now: datetime,
     catalog: ModelCatalog,
 ) -> dict[str, Any]:
     """`PUT /v1/orgs/{org}/task-handling` in the caller's transaction, after the caller checked the admin right and the
-    form (module docstring); the answer of `GET`."""
+    form (module docstring); `modes` None keeps the stored `default_modes`; the answer of `GET`."""
     check(catalog, values)
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))  # the audit lock before the row
     row = connection.execute(
-        "SELECT orchestrator_model, executor_model, session_model, default_handling FROM hub.org_task_handling"
-        " WHERE org_id = %s FOR UPDATE",
+        "SELECT orchestrator_model, executor_model, session_model, default_handling, default_modes"
+        " FROM hub.org_task_handling WHERE org_id = %s FOR UPDATE",
         (org_id,),
     ).fetchone()
     # the first row records every value, a change of a row the changed ones
-    before = {} if row is None else dict(zip(FIELDS, row, strict=True))
+    before = {} if row is None else dict(zip(FIELDS, row[:4], strict=True))
     changed = {name: values[name] for name in FIELDS if values[name] != before.get(name)}
+    before_modes = None if row is None else list(row[4])
+    chosen = list(modes) if modes is not None else before_modes or list(DEFAULT_MODES)
+    if chosen != before_modes:
+        changed[MODES_FIELD] = ",".join(chosen) or NO_MODES
     if not changed:
         unchanged()
         return answer(connection, org_id)
     connection.execute(
         "INSERT INTO hub.org_task_handling (org_id, orchestrator_model, executor_model, session_model,"
-        " default_handling, set_by, set_at) VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (org_id) DO UPDATE SET"
+        " default_handling, default_modes, set_by, set_at) VALUES (%s, %s, %s, %s, %s, %s::text[], %s, %s)"
+        " ON CONFLICT (org_id) DO UPDATE SET"
         " orchestrator_model = EXCLUDED.orchestrator_model, executor_model = EXCLUDED.executor_model,"
         " session_model = EXCLUDED.session_model, default_handling = EXCLUDED.default_handling,"
-        " set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at",
-        (org_id, *(values[name] for name in FIELDS), user, now),
+        " default_modes = EXCLUDED.default_modes, set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at",
+        (org_id, *(values[name] for name in FIELDS), chosen, user, now),
     )
     append_audit(
         connection,
