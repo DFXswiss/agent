@@ -119,7 +119,6 @@ from agent_hub.models.quotas import further_state, is_fable, unopened
 from agent_hub.subscriptions import coursepages, history, onelist, orgowned
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import (
-    FIRST_PROGRAM,
     KINDS,
     Shared,
     admin_orgs_of,
@@ -1590,7 +1589,7 @@ def org_rows(
 
         opened = eligible_owners_of(connection, devices, {str(item.owner) for item in usable})
         # a further record of a further program needs a device that keeps those records by ID as well (ADR-1882)
-        by_id = {item.id for item in usable if item.kind not in FIRST_PROGRAM and not item.primary}
+        by_id = {item.id for item in releases if item.family() is not None and not item.primary}
         holders = {str(item.owner) for item in usable if item.id in by_id}
         keeping = eligible_owners_of(connection, records_devices(connection, devices), holders) if holders else set()
         usable = [item for item in usable if UUID(str(item.owner)) in (keeping if item.id in by_id else opened)]

@@ -299,6 +299,18 @@ async def _served(context: Any, owner: str, kind: str) -> bool:
     return False
 
 
+def shared_rows(desired: Mapping[str, Any] | None, kind: str | None) -> list[Any] | None:
+    """The rows of `subscriptions.shared` of the desired state but those of the programs other than `kind` (None: the
+    first one): a row names its `kind` towards a runner that knows both, and one without it is the first program's. None
+    when the desired state has no such list."""
+    section = None if desired is None else desired.get("subscriptions")
+    rows = section.get("shared") if isinstance(section, Mapping) else None
+    if not isinstance(rows, list):
+        return None
+    wanted = kind or KIND
+    return [row for row in rows if not isinstance(row, Mapping) or row.get("kind", KIND) == wanted]
+
+
 async def held_at_hub(context: Any, owner: str, record_id: str, kind: str = KIND) -> str | None:
     """None when the hub provably holds no record `record_id` of `owner` any more (module docstring); else why a pending
     renewal of it stays: `STORED`, the list names it, or `UNPROVEN`, no list was read."""
@@ -313,7 +325,8 @@ async def sync_listed(
 ) -> tuple[dict[str, int], frozenset[str]] | None:
     """`sync_owner`, and what the list named (`_listed`); None when no list was read, or an empty one of a kind the hub
     does not serve (`_served`), which is asked when the list would purge a record or is a `proof`."""
-    query = f"{LIST_TARGET}?owner_id={owner}" + ("" if kind == KIND else f"&kind={kind}")
+    first = kind == KIND
+    query = f"{LIST_TARGET}?owner_id={owner}" + ("" if first else f"&kind={kind}")
     try:
         answer = await cache._sync(context).client.request("GET", query)
         listed, primary = _listed(owner, answer)
@@ -323,12 +336,12 @@ async def sync_listed(
         return None
     async with session(context.pool) as conn:
         held = {found.id: found.version for found in await cached_of(conn, owner, kind)}
-    if kind != KIND and not listed and (held or proof) and not await _served(context, owner, kind):
+    if not first and not listed and (held or proof) and not await _served(context, owner, kind):
         return None
     for record_id in sorted(set(held) - set(listed)):
         await purge(context, record_id, kind)
     for record_id, version in sorted(listed.items()):
-        if kind != KIND and record_id in primary:
+        if not first and record_id in primary:
             if record_id in held:
                 await _delete(context, record_id, kind)  # no purge: the record exists, as the primary one
             continue
@@ -340,7 +353,7 @@ async def sync_listed(
             detail = f" code={exc.code}" if isinstance(exc, (HubRefusal, RecordRefused)) else ""
             _line(context, f"fetch_failed id={record_id} error={type(exc).__name__}{detail}")
             cache.read_failed(context, owner, exc)
-    if kind == KIND and primary and not proof:  # a proof's caller reads the primary record itself (`quota.renewal`)
+    if first and primary and not proof:  # a proof's caller reads the primary record itself (`quota.renewal`)
         await _primary_replaced(context, owner, listed)
     return listed, primary
 

@@ -259,7 +259,7 @@ from agent_hub.subscriptions import shared as shared_rule
 from agent_hub.subscriptions import summary
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.sessions import served_one
-from agent_hub.subscriptions.shared import FIRST_PROGRAM, Shared, released_in
+from agent_hub.subscriptions.shared import Shared, released_in, walk_kinds
 from agent_hub.subscriptions.store import family_reading, reading_of, readings_of
 from agent_hub.urgency import rule as urgency
 from agent_hub.urgency import store as urgency_store
@@ -2161,7 +2161,7 @@ def _served(connection: Connection, facts: Facts, org: UUID) -> bool:
             facts.takes_further and bool(shared_rule.org_further(connection, org, kind))
         )
         return held and org_released(connection, replace(facts, org=org))
-    releases = released_in(connection, [str(org)], facts.platform, kinds=FIRST_PROGRAM)
+    releases = released_in(connection, [str(org)], facts.platform, kinds=walk_kinds())
     return bool(released_owners(connection, facts.device, [release.owner for release in releases]))
 
 
@@ -2746,7 +2746,7 @@ def figure_org(connection: Connection, facts: Facts, reader: Reader, order: Orde
     if _further(facts):
         holder = connection.execute(HOLDER, (order.key, served)).fetchone()
         return reader.org if holder is None else UUID(str(holder[0]))
-    for release in released_in(connection, [str(org) for org in served], facts.platform, kinds=FIRST_PROGRAM):
+    for release in released_in(connection, [str(org) for org in served], facts.platform, kinds=walk_kinds()):
         if str(release.id) != order.key:
             continue
         named = release.orgs()

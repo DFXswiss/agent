@@ -100,8 +100,9 @@ from agent_hub.costs.periods import hour_of
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import Handler, ItemContext, PushContext, moment, session_facts
 from agent_hub.outbox.bodies import QuotaBody, RunUsageBody, UsageBody
+from agent_hub.subscription_kinds import BY_FAMILY
 from agent_hub.subscriptions import accounts, history, need
-from agent_hub.subscriptions.store import FAMILY_KINDS, store_family_reading, store_reading
+from agent_hub.subscriptions.store import store_family_reading, store_reading
 from agent_hub.usage import binding
 from agent_hub.usage.budget import utc_day
 from agent_hub.usage.polling import polls_for, reads_family, subscription_kinds
@@ -287,7 +288,7 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     subscription = None if body.subscription_id is None else UUID(body.subscription_id)
     if body.family is not None:
         if body.account_ref is not None:
-            kind = FAMILY_KINDS[body.family]
+            kind = BY_FAMILY[body.family].kind
             accounts.measured(item.connection, UUID(body.owner_id), subscription, body.account_ref, fetched, kind=kind)
         windows = None if body.unavailable else [entry.model_dump() for entry in body.windows]
         store_family_reading(

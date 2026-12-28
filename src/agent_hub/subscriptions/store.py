@@ -77,7 +77,7 @@ from agent_hub.models import limits
 from agent_hub.models.quotas import further_state, own_usage
 from agent_hub.subscriptions import need
 from agent_hub.subscriptions.accounts import duplicate_owners
-from agent_hub.subscriptions.shared import FIRST_PROGRAM, released_in
+from agent_hub.subscriptions.shared import released_in, walk_kinds
 from agent_hub.usage.routes import quota_rows
 
 Connection = psycopg.Connection[Any]
@@ -510,7 +510,7 @@ def shared_for(
     orgs: list[str],
     platform: PlatformState | None,
     *,
-    kinds: Sequence[str] = FIRST_PROGRAM,
+    kinds: Sequence[str] | None = None,
     jit_off: bool = False,
 ) -> list[dict[str, Any]]:
     """The further subscriptions the device may be asked to use (ADR-788): the rule of `shared.released_in` over the
@@ -519,12 +519,13 @@ def shared_for(
     and only those whose owner's credential key the device holds (a user's `CK`, or an organization's key for a
     subscription the organization owns, ADR-1892; the rule of `eligibility.eligible_owners` for every owner at once);
     ordered by record ID. The runner uses one for a session only when `orgs` names the session's organization and the
-    sealed `use` allows it as well. `kinds`: the programs whose releases the device reads - with those of the second one
-    (a device that announced `model.program_personal`) each row names its `kind`, so the runner opens it as a record of
-    that program; an older runner takes every row for one of the first program and gets no other, in the former form.
-    `jit_off` as in `shared.released_in`."""
-    releases = released_in(connection, orgs, platform, kinds=kinds, jit_off=jit_off)
-    named = tuple(kinds) != FIRST_PROGRAM
+    sealed `use` allows it as well. `kinds`: the programs whose releases the device reads (None:
+    `shared.walk_kinds`) - with those of the second one (a device that announced `model.program_personal`) each row
+    names its `kind`, so the runner opens it as a record of that program; an older runner takes every row for one
+    of the first program and gets no other, in the former form. `jit_off` as in `shared.released_in`."""
+    asked = walk_kinds() if kinds is None else tuple(kinds)
+    releases = released_in(connection, orgs, platform, kinds=asked, jit_off=jit_off)
+    named = asked != walk_kinds()
     owners = {release.owner for release in releases}
     holding = org_key_owners(connection, device, owners) | eligible_users(connection, device) if owners else set()
     found = [

@@ -240,28 +240,29 @@ async def _store_primary(
     sleep: Sleep | None,
 ) -> int:
     """The login of an owner's primary record; with `record_id` only while the primary record is that one."""
+    kind = KIND
 
     async def slot() -> tuple[int, str, Mapping[str, object]]:
         kept: dict[str, object] = {}
         try:
-            record = await cache.fetch(context, owner, KIND)
+            record = await cache.fetch(context, owner, kind)
             if record is None:
                 version, current = 0, uuid7()
             else:
                 version, current = int(record["header"]["version"]), str(record["header"]["id"])
-                previous = await cache.open_record(context, owner, KIND, record)
+                previous = await cache.open_record(context, owner, kind, record)
                 try:
-                    kept = subscriptions.kept_fields(KIND, previous, fields)
+                    kept = subscriptions.kept_fields(kind, previous, fields)
                 finally:
                     previous.clear()
         except (CredentialUnavailable, RecordRefused):
             # it does not verify or open here: the login replaces it, as before (`cache.current_slot`)
-            version, current = await cache.current_slot(context, owner, KIND)
+            version, current = await cache.current_slot(context, owner, kind)
         if record_id is not None and current != record_id:
             raise CredentialUnavailable("refused", "not_found")
         return version, current, {**kept, **fields}
 
-    return await cache.put(context, owner, KIND, fields, request_id, delays=delays, sleep=sleep, slot=slot)
+    return await cache.put(context, owner, kind, fields, request_id, delays=delays, sleep=sleep, slot=slot)
 
 
 async def store_login(

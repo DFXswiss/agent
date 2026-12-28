@@ -37,7 +37,7 @@ the platform log, without a restart. Towards the hub and the web client the acce
   `pool` and the owner holds the platform role `operator` while the organization may use the operator's pool
   (`allows`). The hub names an organization for the pool only while the verified platform log grants it (ADR-788
   section 2 c). A record without a token, with a use out of form or that does not open is no entry. The list names the
-  second program's records too, each with its `kind`: they never enter the pool (`_shared_rows`), and `model.ordered`
+  second program's records too, each with its `kind`: they never enter the pool (`shared_rows`), and `model.ordered`
   checks their release and sealed use by the same two rules. A session bound to an entry that is no longer
   released for its organization (`Pool.ended`: the hub's list no longer names the organization for this device - also
   when the device lost the owner's key eligibility, ADR-788 section 2 h -, or the sealed use no longer allows it)
@@ -417,24 +417,14 @@ def _org_ids(value: object) -> frozenset[str] | None:
     return frozenset(value)
 
 
-def _shared_rows(desired: Mapping[str, Any] | None, kind: str = subscriptions.KIND) -> list[Any] | None:
-    """The rows of `subscriptions.shared` but those of the other program: a row names its `kind` towards a runner that
-    knows both, and one without it is the first program's."""
-    section = None if desired is None else desired.get("subscriptions")
-    rows = section.get("shared") if isinstance(section, Mapping) else None
-    if not isinstance(rows, list):
-        return None
-    return [row for row in rows if not isinstance(row, Mapping) or row.get("kind", subscriptions.KIND) == kind]
-
-
 def listed_shared(
-    desired: Mapping[str, Any] | None, kind: str = subscriptions.KIND
+    desired: Mapping[str, Any] | None, kind: str | None = None
 ) -> list[tuple[str, str, frozenset[str] | None]] | None:
-    """`(record ID, owner, organizations)` of `subscriptions.shared` of the desired state for the program of `kind`,
-    None when the desired state has no such list. Malformed rows are left out (`Pool.partial`); a row without valid
-    `orgs` (a hub before ADR-788) has None for them: the runner never widens a release to organizations the hub did not
-    name (`refresh_shared`)."""
-    rows = _shared_rows(desired, kind)
+    """`(record ID, owner, organizations)` of `subscriptions.shared` of the desired state for the program of `kind`
+    (None: the first one), None when the desired state has no such list. Malformed rows are left out
+    (`Pool.partial`); a row without valid `orgs` (a hub before ADR-788) has None for them: the runner never widens a
+    release to organizations the hub did not name (`refresh_shared`)."""
+    rows = subscriptions.shared_rows(desired, kind)
     if rows is None:
         return None
     found: list[tuple[str, str, frozenset[str] | None]] = []
@@ -644,7 +634,7 @@ async def _refresh(context: Any, pool: Pool) -> None:
     released = {SHARED_PREFIX + record: orgs for record, _owner, orgs in listed if orgs is not None}
     pool.released = None if found is None else released
     # a row left out as unreadable may be the one of a running session: no known end for what the list does not name
-    pool.partial = len(listed) < len(_shared_rows(desired) or [])
+    pool.partial = len(listed) < len(subscriptions.shared_rows(desired, None) or [])
     # a row without `orgs` releases nothing for a new session (`allowed`), but its entry is read, so a session already
     # running on it keeps the former rules (`former`) and has no known end (`ended`)
     pool.unknown = frozenset(SHARED_PREFIX + record for record, _owner, orgs in listed if orgs is None)

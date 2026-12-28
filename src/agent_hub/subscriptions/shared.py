@@ -126,6 +126,15 @@ ORG_PROGRAM_FAMILIES = {"openai_subscription": "openai"}
 area)."""
 KINDS = (*FIRST_PROGRAM, *sorted(ORG_PROGRAM_FAMILIES))
 """The subscription kinds of both programs."""
+
+
+def walk_kinds() -> tuple[str, ...]:
+    """The kinds whose releases the walk of the access decision, the lists that show it and a device that named no
+    others read by the one rule (`released_in`). A person's released record of a further program is not among them yet
+    (ADR-1882, amendment of 2026-12-27, "Not built yet"); this is the one place that says so."""
+    return FIRST_PROGRAM
+
+
 RELEASABLE = "NOT ({c}.is_primary AND {c}.owner_kind = 'user')"
 """SQL over a subscription record `{c}`: every one but a person's primary one, which serves that person's sessions
 alone."""

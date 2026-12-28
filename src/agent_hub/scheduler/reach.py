@@ -292,7 +292,7 @@ def _records(connection: Connection, org: str, admin: Sequence[str], walk: Walk)
     from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach the scheduler
 
     if walk.program is None:
-        releases = shared.released_in(connection, [org, *admin], None, kinds=shared.FIRST_PROGRAM, private=org)
+        releases = shared.released_in(connection, [org, *admin], None, kinds=shared.walk_kinds(), private=org)
         return [_Record(str(item.id), str(item.owner), frozenset(item.orgs())) for item in releases]
     kind = walk.own_kind
 

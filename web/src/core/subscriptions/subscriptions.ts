@@ -57,6 +57,7 @@ import {
   type RowAddress,
   writeAddresses,
 } from './addresses';
+import { SUBSCRIPTIONS } from './kinds';
 import { NEED_LOADING, needIn, ownList, readById } from './onelist';
 
 /** The platform role `operator` (its one definition is `core/platform/admin.ts`). */
@@ -822,7 +823,7 @@ export const RENEW_OPENAI = 'openai';
  *  with `RENEW_PARAM`, so its login opens at once on "Model access" (its way to manage it stays `loginPath`). Of a
  *  provider this version does not know no login is opened, never the first one's. */
 export function startLoginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary' | 'provider'>): string {
-  const known = row.provider === 'claude' || row.provider === 'openai';
+  const known = SUBSCRIPTIONS.some((entry) => entry.family === row.provider);
   if (row.source !== 'record' || !row.primary || !known) return loginPath(row);
   const value = row.provider === 'openai' ? RENEW_OPENAI : '1';
   return `/subscriptions/access?${RENEW_PARAM}=${value}#settings-credentials`;

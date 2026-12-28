@@ -20,7 +20,7 @@
 // Every figure is the hub's (`useSubscriptionsRead`); the rows add what only the owner can read - name, note, use. The
 // figures come first, the records are opened behind them (within 100 ms). An older hub may take up to a minute for them:
 // there the records are opened at once and stand without figures until those are there (`UnfiguredList.tsx`).
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { searchMatches } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
@@ -144,12 +144,39 @@ function useListPage() {
 
 type ListState = ReturnType<typeof useListPage>;
 
+interface LoginProps {
+  readonly login: NonNullable<ListState['login']>;
+  readonly onDone: () => void;
+  readonly onClose: () => void;
+}
+
+/** The login of a subscription of each provider this version knows. */
+const LOGINS: Readonly<Record<string, ((props: LoginProps) => ReactNode) | undefined>> = {
+  claude: ({ login, onDone, onClose }) => (
+    <SubscriptionLogin
+      // a subscription with its own mailbox logs in automatically: a check for humans is shown here at once
+      input={{
+        subscriptionId: login.key,
+        mode: login.mailbox ? 'automatic' : 'manual',
+        ...(login.mailbox && { ownMailbox: true }),
+      }}
+      onDone={onDone}
+      onClose={onClose}
+    />
+  ),
+  // by its ID: the plain login fills the user's primary record
+  openai: ({ login, onDone, onClose }) => (
+    <OrgProgramLogin target={{ subscriptionId: login.key }} onDone={onDone} onClose={onClose} />
+  ),
+};
+
 /** The login that runs on the page: of one subscription at a time, opened by its row or by `?login=<id>`. */
 function LoginSection({ state }: { readonly state: ListState }) {
   const { fullName } = useTexts();
   const { login } = state;
   // no login of a provider this version does not know
-  if (login === null || !['claude', 'openai'].includes(login.provider)) return null;
+  const Login = login === null ? undefined : LOGINS[login.provider];
+  if (login === null || Login === undefined) return null;
   // every click is a new login
   const key = `${login.key}:${state.round}`;
   const done = () => {
@@ -164,23 +191,7 @@ function LoginSection({ state }: { readonly state: ListState }) {
       data-mode={login.mailbox ? 'automatic' : 'manual'}
     >
       <h2 className="font-semibold [overflow-wrap:anywhere]">{fullName(login)}</h2>
-      {login.provider === 'openai' && (
-        // by its ID: the plain login fills the user's primary record
-        <OrgProgramLogin key={key} target={{ subscriptionId: login.key }} onDone={done} onClose={state.closeLogin} />
-      )}
-      {login.provider === 'claude' && (
-        <SubscriptionLogin
-          key={key}
-          // a subscription with its own mailbox logs in automatically: a check for humans is shown here at once
-          input={{
-            subscriptionId: login.key,
-            mode: login.mailbox ? 'automatic' : 'manual',
-            ...(login.mailbox && { ownMailbox: true }),
-          }}
-          onDone={done}
-          onClose={state.closeLogin}
-        />
-      )}
+      <Login key={key} login={login} onDone={done} onClose={state.closeLogin} />
     </section>
   );
 }

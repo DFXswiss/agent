@@ -43,6 +43,9 @@ export const PROGRAM_REVOKE_URL = 'https://chatgpt.com/';
 /** Where a login ends at its provider. */
 export const revokeUrl = (provider: Program): string => (provider === 'openai' ? PROGRAM_REVOKE_URL : REVOKE_URL);
 
+/** Whether a login of the provider names its account, which shows two of one account: the second provider's. */
+const namesAccount = (provider: Program): boolean => provider === 'openai';
+
 /** What tells two logins of one provider apart: the address in lower case and the account the login names. A login of
  *  the first provider names no account and its token no address, so its stored address alone tells. */
 export interface ProgramAccount {
@@ -50,11 +53,11 @@ export interface ProgramAccount {
   readonly account: string | null;
 }
 
-export function accountOf(body: unknown, provider: Program = 'openai'): ProgramAccount {
+export function accountOf(body: unknown, provider: Program): ProgramAccount {
   const found = isRecord(body) ? body : {};
   return {
     email: emailOf(provider, found)?.toLowerCase() ?? null,
-    account: provider === 'openai' && typeof found.account_id === 'string' ? found.account_id : null,
+    account: namesAccount(provider) && typeof found.account_id === 'string' ? found.account_id : null,
   };
 }
 
@@ -118,8 +121,8 @@ export async function loadOrgManaged(context: RequestsContext, org: string): Pro
     const answer = { owner_id: org, record: row.record };
     const { item, body: opened } = await entryFrom(context, row, answer, keys, incomplete, org);
     let sameAs: string | null = null;
-    if (row.provider === 'openai' && opened !== null) {
-      const account = accountOf(opened);
+    if (row.provider !== null && namesAccount(row.provider) && opened !== null) {
+      const account = accountOf(opened, row.provider);
       sameAs = accounts.find((known) => sameAccount(known.account, account))?.title ?? null;
       if (item.email !== null) accounts.push({ title: item.name ?? item.email, account });
     }
@@ -184,7 +187,9 @@ export async function refuseSameAccount(
 ): Promise<AccountCheck> {
   const body = await orgList(context, org);
   if (!isRecord(body) || !Array.isArray(body.subscriptions)) throw new HubError('unavailable', 200);
-  const rows = orgRows(body).filter((row) => row.provider === 'openai');
+  const rows = orgRows(body).flatMap(({ provider, ...row }) =>
+    provider !== null && namesAccount(provider) ? [{ ...row, provider }] : [],
+  );
   const own = rows.find((row) => (id === null ? row.primary : row.id === id));
   const keys = await orgKeys(context, org);
   const logins = [];
@@ -195,12 +200,12 @@ export async function refuseSameAccount(
       opened = await openSubscription(context, row.id, { owner_id: org, record: row.record }, keys, org);
     } catch (error) {
       if (row === own) throw error;
-      notCompared.push({ id: row.id, provider: 'openai', code: requestErrorCode(error) });
+      notCompared.push({ id: row.id, provider: row.provider, code: requestErrorCode(error) });
       continue;
     }
     // one that holds no login has no account to compare
     if (opened.body.token === undefined) continue;
-    const account = accountOf(opened.body);
+    const account = accountOf(opened.body, row.provider);
     const { version, ts } = opened.header as { version: number; ts: string };
     const title = typeof opened.body.name === 'string' ? opened.body.name : account.email;
     logins.push({ row, version, ts, account, title });

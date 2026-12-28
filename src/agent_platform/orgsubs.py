@@ -121,8 +121,8 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.crypto.log.state import DEVICE
 from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers, revoked_agents
+from agent_runner.subscription_kinds import BY_KIND
 
-KIND = subscriptions.KIND
 KAS = sublist.KAS
 ORG = "org"
 DOMAIN_MAX = 253
@@ -149,7 +149,7 @@ def _sealed(
     epoch: int,
     key: bytes,
     body: dict[str, Any],
-    kind: str = KIND,
+    kind: str,
 ) -> dict[str, Any]:
     fields = new_header(
         id=record_id, owner=owner, kind=kind, version=version, epoch=epoch, author=account.actor, ts=_now()
@@ -237,11 +237,11 @@ def has_primary_program(account: Account, org: str) -> bool:
 
 
 def _org_logins(
-    account: Account, org: str, rows: list[dict[str, Any]], kind: str = PROGRAM_KIND
+    account: Account, org: str, rows: list[dict[str, Any]], kind: str
 ) -> Iterator[tuple[str, int, dict[str, Any] | str]]:
-    """`(record ID, version, body)` of each of the organization's subscriptions of `kind` (the second provider's unless
-    named) in `rows` (`_rows`), opened with its key (`_opened`); the code instead of the body of one that does not open.
-    One removed since the list was read is left out."""
+    """`(record ID, version, body)` of each of the organization's subscriptions of `kind` in `rows` (`_rows`), opened
+    with its key (`_opened`); the code instead of the body of one that does not open. One removed since the list was
+    read is left out."""
     wanted = [row for row in rows if row.get("kind") == kind and row["record"] is not None]
     if not wanted:
         return
@@ -262,7 +262,7 @@ address is the stored one (`subaddresses.address_fallback`). A login of the firs
 no address, so its stored address alone tells, which is no fallback."""
 
 
-def _account_of(body: dict[str, Any], kind: str = PROGRAM_KIND) -> Login:
+def _account_of(body: dict[str, Any], kind: str) -> Login:
     """The `Login` of an opened body of `kind`."""
     if kind != PROGRAM_KIND:
         stored = body.get("email")
@@ -366,13 +366,12 @@ NO_ADDRESS = "no_address"
 It is never taken for a login of the same account and never keeps a subscription from moving."""
 
 
-def _not_compared(record_id: str, code: str, kind: str = PROGRAM_KIND) -> dict[str, str]:
+def _not_compared(record_id: str, code: str, kind: str) -> dict[str, str]:
     """An entry of `not_compared`: a subscription of the organization that was not compared, and why (`unverifiable`:
     the code of a record that does not open here, as `subscriptions org` names it, or `NO_ADDRESS`). It may be of the
     compared account. Only subscriptions of the compared `kind` are read, so its provider is known without opening
     it."""
-    provider = sublist.SECOND_PROVIDER if kind == PROGRAM_KIND else subscriptions.FIRST_PROVIDER
-    return {"id": record_id, "provider": provider, "unverifiable": code}
+    return {"id": record_id, "provider": BY_KIND[kind].family, "unverifiable": code}
 
 
 def refuse_same_account(account: Account, org: str, record_id: str) -> dict[str, Any]:
@@ -392,17 +391,18 @@ def refuse_same_account(account: Account, org: str, record_id: str) -> dict[str,
     decided that it is not of an earlier one's account, and `not_compared`, the subscriptions this login was not
     compared with because they do not open here (`_not_compared`). The login's own record is among them when it does not
     open: then it was compared with none."""
+    kind = PROGRAM_KIND
     rows = _rows(account, org)
     written = {str(row.get("id")): str(_header(row).get("ts")) for row in rows}
     found: dict[str, tuple[int, Login]] = {}
     skipped: list[dict[str, str]] = []
     ended = False  # the record holds no login (any more), so there is no account to compare
-    for held, version, opened in _org_logins(account, org, rows):
+    for held, version, opened in _org_logins(account, org, rows, kind):
         if isinstance(opened, str):
-            skipped.append(_not_compared(held, opened))
+            skipped.append(_not_compared(held, opened, kind))
             continue
         if _holds_login(opened):
-            found[held] = (version, _account_of(opened))
+            found[held] = (version, _account_of(opened, kind))
         elif held == record_id:
             ended = True
         opened.clear()
@@ -438,11 +438,11 @@ def _refused_login(body: dict[str, Any]) -> None:
     body.update(kept, relogin="logged_out")
 
 
-def _program_entry(record_id: str, version: int, body: dict[str, Any], now: float) -> dict[str, Any]:
+def _program_entry(record_id: str, kind: str, version: int, body: dict[str, Any], now: float) -> dict[str, Any]:
     """What a dry run and an answer show of the login: its kind, ID and version and whether it may move now - never a
     token."""
     due = _renewal_due(body, now)
-    entry: dict[str, Any] = {"id": record_id, "kind": PROGRAM_KIND, "provider": sublist.SECOND_PROVIDER}
+    entry: dict[str, Any] = {"id": record_id, "kind": kind, "provider": BY_KIND[kind].family}
     entry.update(version=version, renewal_due=due is not None)
     if due is not None:
         entry["retry_after"] = format_time(datetime.fromtimestamp(due, UTC))
@@ -460,12 +460,12 @@ def _program_transfer(account: Account, org: str, record_id: str, *, dry_run: bo
     (`not_compared`), and `address_fallback` as well when a stored address decided that the organization does not hold
     the account (`_compared`)."""
     try:
-        _kind, version, body = _open(account, record_id, None)
+        kind, version, body = _open(account, record_id, None)
     except subscriptions.Unverifiable as error:
         raise unverified(error.code) from None
     try:
-        entry = _program_entry(record_id, version, body, datetime.now(UTC).timestamp())
-        named = _compared(account, org, entry, body, PROGRAM_KIND)
+        entry = _program_entry(record_id, kind, version, body, datetime.now(UTC).timestamp())
+        named = _compared(account, org, entry, body, kind)
     finally:
         body.clear()
     if dry_run:
@@ -473,7 +473,7 @@ def _program_transfer(account: Account, org: str, record_id: str, *, dry_run: bo
     _refuse_held(entry)
     if entry["renewal_due"]:
         raise PlatformError("invalid_argument", reason="renewal_due", retry_after=entry["retry_after"])
-    return _one_job(account, org, record_id, f"program={PROGRAM_KIND}", named)
+    return _one_job(account, org, record_id, f"program={kind}", named)
 
 
 def _started_job(account: Account, org: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -559,7 +559,7 @@ def _shown(
     status; one removed since the list was read is no longer there. A login of the second provider of the account of an
     earlier row of `accounts` names that row (`same_account_as`: both share one quota, `_same_account`), with
     `address_fallback` when the stored address of either login decided it (`_decided_by`)."""
-    record_id, second = str(row.get("id")), row.get("kind") == PROGRAM_KIND
+    record_id, kind = str(row.get("id")), str(row.get("kind"))
     entry: dict[str, Any] = {
         "id": record_id,
         "provider": row.get("provider"),
@@ -574,10 +574,10 @@ def _shown(
         entry["unverifiable"] = error.code
         gone = error.code == "not_found"
         return {**entry, **(subaddresses.missing("gone", record_id) if gone else subaddresses.own_title(entry))}
-    entry.update(name=body.get("name"), note=body.get("note"), email=_address(str(row["kind"]), body))
+    entry.update(name=body.get("name"), note=body.get("note"), email=_address(kind, body))
     entry.update(own_mailbox="mailbox" in body, status="logged_in" if "token" in body else "not_logged_in")
-    if second:
-        ours = _account_of(body)
+    if kind == PROGRAM_KIND:
+        ours = _account_of(body, kind)
         entry.update(subaddresses.fallback_field(ours[2]))
         same = next(((found, other) for found, other in accounts if _same_account(ours, other)), None)
         if same is not None:
@@ -756,7 +756,7 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
         try:
             answer = _put_item(account, url, {"record": record, "expected_version": version, **used})
         except PlatformError as error:
-            if kind == PROGRAM_KIND and not retried and error.fields.get("hub_error") == "version_conflict":
+            if program and not retried and error.fields.get("hub_error") == "version_conflict":
                 retried = True  # a renewal stored a newer version: open it and seal it again, once
                 continue
             subscriptions.explain(error)
@@ -894,7 +894,7 @@ def _transfer_one(
     entry: dict[str, Any] = {"id": record_id, "provider": subscriptions.FIRST_PROVIDER}
     entry.update(name=body.get("name"), email=body.get("email"))
     try:
-        named = _compared(account, org, entry, body, KIND)
+        named = _compared(account, org, entry, body, sublist.kind_of(answer))
     finally:
         body.pop("mailbox", {}).clear()
         body.clear()

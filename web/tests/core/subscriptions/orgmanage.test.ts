@@ -178,7 +178,10 @@ describe("the organization's subscriptions of both providers", () => {
 describe('two logins of one account', () => {
   it('are told by the address and no two different accounts', () => {
     const of = (email?: string, account?: string) =>
-      accountOf({ ...(email !== undefined && { email }), ...(account !== undefined && { account_id: account }) });
+      accountOf(
+        { ...(email !== undefined && { email }), ...(account !== undefined && { account_id: account }) },
+        'openai',
+      );
     expect(sameAccount(of('A@example.com', 'one'), of('a@example.com', 'one'))).toBe(true);
     expect(sameAccount(of('a@example.com'), of('a@example.com', 'one'))).toBe(true);
     expect(sameAccount(of('a@example.com', 'one'), of('a@example.com'))).toBe(true);
