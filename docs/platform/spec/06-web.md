@@ -7664,6 +7664,17 @@ of them (`14-community.md` §4.2).
   agent tool shows and sets the same with `agent-platform wg auto-merge --wg <id> [--on|--off] [--identity <id> |
   --no-identity]`.
 
+### 12.8d The hub leads the pull requests of a workgroup (ADR-1417, addendum of 2026-12-28)
+
+- **Workgroup settings, section "Hub leads pull requests"** next to "Auto-merge" (readers of the workgroup; the switch
+  only for admins of the organization; `ui/screens/wg-settings/HubLeadsSection.tsx`, `core/wg-settings/hubLeads.ts`):
+  whether the hub leads the pull requests of the workgroup, and since when; a setting never set reads off without a
+  time.
+  `GET /v1/workgroups/{wg}/hub-leads` reads `{enabled, set_by, set_at}`; a change sends
+  `PUT /v1/workgroups/{wg}/hub-leads {enabled}` and shows the answer; a refusal is shown in words.
+  Readers see the state without a control.
+  The agent tool shows and sets the same with `agent-platform wg hub-leads --wg <wg_id> [--on|--off]`.
+
 ### 12.9 UI health (early warning, ADR-086 §5)
 
 `core/monitoring/longtasks.ts` counts main-thread blocks over 200 ms (`PerformanceObserver('longtask')`; where the

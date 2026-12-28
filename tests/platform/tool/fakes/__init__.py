@@ -19,6 +19,7 @@ INSTALLERS: tuple[str, ...] = (
     "runlogs",
     "model_access",
     "pulls",
+    "hubleads",
     "stream",
     "subscriptions",
     "main_agents",
