@@ -1074,4 +1074,4 @@ def test_the_recorder_writes_only_successful_answers_in_the_form_the_file_takes(
         logger.handlers[:] = before[1]
     found, skipped = measure.times.newest(log.read_text("utf-8").splitlines())
     assert (sorted(found), skipped) == (["GET /a", "GET /c", "WORK x.y"], 0)
-    assert found["WORK x.y"].duration_ms == "12.50"
+    assert found["WORK x.y"].duration_ms == "12.5"  # unrounded (`measured.py`)

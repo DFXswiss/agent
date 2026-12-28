@@ -152,7 +152,8 @@ export async function inAppVisit(
         )
         .map((entry) => {
           const hub = (entry as PerformanceResourceTiming).serverTiming.find((timing) => timing.name === 'hub');
-          // unrounded: 50.4 ms at the hub is over 50 ms (the list judges the value as measured)
+          // as the hub sends it (one decimal, `Server-Timing` of `agent_hub/http/headers.py`), not rounded further:
+          // 50.4 ms at the hub is over 50 ms (the list judges the value as it arrives)
           return { name: new URL(entry.name).pathname, hubMs: hub === undefined ? null : hub.duration };
         }),
     { from: since, to: until },
