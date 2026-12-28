@@ -246,9 +246,10 @@ def test_the_migrated_default_takes_the_creators_current_access(keys: Keys, monk
     _dfx(keys)
     assert current(writer.id) == platform
     # ... unless the organization's subscriptions serve it (the one rule releases one for it)
-    monkeypatch.setattr(defaults, "released_in", lambda *_args, **_kwargs: ["a release"])
+    released = _further(keys, reader.id, 20)
     assert current(writer.id) == ALLOWED[0]
-    monkeypatch.setattr(defaults, "released_in", lambda *_args, **_kwargs: [])
+    keys.execute("DELETE FROM hub.credential WHERE id = %s", released)
+    assert current(writer.id) == platform
 
     class Granted:
         @staticmethod

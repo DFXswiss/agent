@@ -20,6 +20,7 @@ import pytest
 from agent_hub.agents import choice, combinations, defaults, review2_fallback
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import (
+    ADMIN_PRIVATE,
     CAPACITY_MOVE,
     CHILD_PROGRAM,
     MODEL_ACCESS_ORDER,
@@ -43,6 +44,7 @@ from tests.platform.hub.models.test_access import (
     _files,
     _further,
     _kind,
+    _private_org,
     _read,
     _settings,
     org_further,
@@ -236,6 +238,24 @@ def test_an_unverified_subscription_never_wins_over_a_valid_one_of_the_other_pro
     task, session = _new(keys)
     assert _pin(keys, task) == (PROGRAM[OTHER[kind]], "subscription", True)
     assert _order(keys, session)[:3] == ("subscription", SHARED, valid)
+
+
+@pytest.mark.parametrize("forged", [False, True])
+def test_a_login_of_an_admins_organization_takes_part_only_when_verified(keys: Keys, forged: bool) -> None:
+    """The second program's login of an organization the creator is an admin of serves their private organization
+    (ADR-1907) by the same verdict."""
+    scene = keys.bill.scene
+    promoted = "UPDATE hub.org_member SET role = 'admin' WHERE org_id = %s AND principal_id = %s"
+    keys.execute(promoted, keys.org, scene.writer.id)
+    private = _private_org(keys, keys.device)
+    _features(keys, keys.device, *RUNS, ADMIN_PRIVATE)
+    org_further(keys, scene.admin, 0, SECOND, forged=forged)
+    [(wg,)] = keys.rows("SELECT default_wg FROM hub.org WHERE id = %s", private)
+    root, now = keys.hub.config.platform_root_key, keys.hub.clock()
+    asked = choice.Asked(UUID(scene.writer.id), UUID(private), wg, root, now, admin_on=True)
+    with keys.hub.pool.connection() as connection:
+        found = choice.decide(connection, asked, combinations.FULL_PROGRAMS)
+    assert (found.program, found.kind) == (PROGRAM[FIRST if forged else SECOND], "subscription")
 
 
 def test_equal_subscriptions_of_both_programs_share_the_tasks(keys: Keys) -> None:
