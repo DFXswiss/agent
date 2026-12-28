@@ -3,10 +3,12 @@
 // hub stores an opaque tag and a sealed body only). The state of a pull request comes from the hub alone (ADR-1137,
 // ADR-1316 work package P2): no device is asked; the hub of these tests keeps no core repository for a fresh
 // organization, so the row names that the hub does not keep it (`not_kept`). The fix of a conflict, its instruction and
-// "Conflicts fixed, branch updated" are covered by the unit tests of `core/pulls` and `ui/pulls`.
+// "Conflicts fixed, branch updated" are covered by the unit tests of `core/pulls` and `ui/pulls`. The history of the
+// open pull requests spans its card below 861 px and is drawn by uPlot above it (ADR-3670).
 import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
+import { expectSpansItsCard } from '../helpers/charts.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
@@ -145,4 +147,53 @@ test('the view lists the readable workgroups, offers the form only where the use
   await navigateInApp(page, `/o/${'1'.repeat(8)}-0000-7000-8000-${'0'.repeat(12)}/w/${home}/pulls`);
   await expect(page.getByTestId('notfound.page')).toBeVisible();
   await expect(page.getByTestId('pulls.screen')).toHaveCount(0);
+});
+
+/** A history of 30 days in slots of six hours with a gap and a count between two gaps (the hub of these tests holds no
+ *  snapshot of a fresh organization, so the answer of `GET /v1/orgs/{org}/pulls/open-history` is given here). */
+function history(now: number) {
+  const slot = 6 * 3600;
+  const first = Math.floor(now / 1000 / slot) * slot - 119 * slot;
+  const points = Array.from({ length: 120 }, (_, index) => {
+    const gap = index === 40 || index === 41 || index === 43 || index === 44;
+    return {
+      at: new Date((first + index * slot) * 1000).toISOString(),
+      open: gap ? null : 12 + ((index * 7) % 23),
+      state: gap ? 'missing' : 'complete',
+    };
+  });
+  return {
+    slot_seconds: slot,
+    days: 30,
+    person: null,
+    first_at: points[0]!.at,
+    latest_at: points.at(-1)!.at,
+    points,
+  };
+}
+
+test('the history of the open pull requests spans its card below the wide breakpoint and is the uPlot chart above it', async ({
+  page,
+  baseURL,
+}) => {
+  test.skip(test.info().project.name !== 'devices', 'the test sets the viewport itself');
+  test.setTimeout(120_000);
+  const user = await freshUser(page, baseURL!);
+  await page.route('**/v1/orgs/*/pulls/open-history**', (route) =>
+    route.fulfill({ contentType: 'application/json', body: JSON.stringify(history(Date.now())) }),
+  );
+  await visit(page, `/o/${user.org}/pulls?person=all&age=all`);
+  const chart = page.getByTestId('open-pulls.history');
+  // below 861 px the drawing spans its card with its value range above and its time range below (ADR-3670), on a
+  // phone and on a tablet
+  for (const width of [360, 735]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expectSpansItsCard(chart);
+    await expect(chart.getByTestId('monitoring.chart.scale.values')).toHaveText(/^0.+[0-9]+$/);
+    expect(await layoutProblems(page)).toEqual([]);
+  }
+  // from 861 px uPlot draws it
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(chart.getByTestId('monitoring.chart.sparkline')).toHaveCount(0);
+  await expect(chart.locator('[data-testid="monitoring.chart.canvas"] canvas').first()).toBeVisible();
 });
