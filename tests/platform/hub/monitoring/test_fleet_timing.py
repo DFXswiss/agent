@@ -1,7 +1,7 @@
 """U-HUB-fleet (rule E-87, ADR-1191 sections 2 and 6): `GET /v1/platform/fleet`, every single request and every
-statement behind it, at a fleet far larger than production's (marked `timing`, ADR-3753), and in every test run, on the
-small scene of `test_fleet.py`, that each read runs the same statements, several clients at once get the whole answer
-and the read after a new sample shows it (`test_every_read_runs_the_same_statements_and_shows_the_newest_samples`).
+statement behind it, at a fleet far larger than production's (marked `timing`, ADR-3753). What a read runs and shows is
+tested in every test run by `test_fleet_reads.py`, on a small scene and in a file of its own, because
+`scripts/measure_response_time.py` measures a route by any test of this file that calls it.
 
 The estate (`_fleet`, on top of the estate of `test_runner_version_timing.py`: `DEVICES` online devices, 100,000
 tasks, 500,000 ended and 20,000 resting main sessions): `AGENT_VMS` workgroup VMs with two occupying sessions each,
@@ -32,13 +32,12 @@ from __future__ import annotations
 import inspect
 import multiprocessing
 import os
-import queue
 import threading
 import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -56,8 +55,7 @@ from agent_hub.scheduler.load import OCCUPYING
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.fleet_beat import built
-from tests.platform.hub.monitoring import fleet_clients, test_fleet
-from tests.platform.hub.monitoring.support import Watch
+from tests.platform.hub.monitoring import fleet_clients
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.quiet import quiet
@@ -540,55 +538,6 @@ def _pages(browser: Any) -> None:
     asked += [{"part": "overview", "limit": "10", "state": "restricted"}, {"part": "device", "device": device}]
     for params in asked:
         assert browser.get(ROUTE, params=params).status_code == 200, params
-
-
-def _counted(browser: Any) -> tuple[dict[str, Any], int]:
-    """One read: its answer and the statements the route ran for it."""
-    before = _statement_count()
-    answer = _get(browser)
-    return answer, _statement_count() - before
-
-
-def test_every_read_runs_the_same_statements_and_shows_the_newest_samples(
-    watch: Watch, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # as the served hub: the builder's task stays on the test client's event loop while the clients below read
-    monkeypatch.setattr(fleet_store, "KEEP_SECONDS", SERVED_KEEP)
-    reader = test_fleet.admin(watch)
-    browser, ids = reader.browser, test_fleet.scene(watch)
-    built(browser)
-    _get(browser)  # the first read also stores itself in the read log
-    warm = [_counted(browser)[1] for _ in range(3)]
-    assert warm[0] > 0
-    assert warm == warm[:1] * 3
-    # clients at once over a socket, each checking its requests and answers (`fleet_clients.run`), here on threads
-    ready = [threading.Event() for _ in range(3)]
-    start, results = threading.Event(), queue.Queue[fleet_clients.Report]()
-    with served(watch.hub.app) as url:
-        spec = replace(_spec(watch.hub, reader, url), rounds=2)
-        clients = [threading.Thread(target=fleet_clients.run, args=(spec, event, start, results)) for event in ready]
-        for client in clients:
-            client.start()
-        for event in ready:
-            assert event.wait(60), "a client did not get ready"
-        start.set()  # every client waits for it, so all of them read at once
-        reports = [results.get(timeout=60) for _ in clients]
-        for client in clients:
-            client.join(60)
-    assert [(report.failure, len(report.seconds)) for report in reports] == [(None, 2)] * 3
-    session = ids["session"]
-    written = {
-        ("device", watch.own.id): watch.sample("device", watch.own.id, watch.own, age=1),
-        ("vm", ids["agent"]): watch.sample("vm", ids["agent"], watch.own, age=1),
-        ("workvm", test_fleet.WVM): watch.sample("workvm", test_fleet.WVM, watch.own, age=1, session=session, cpus=4),
-    }
-    built(browser)
-    answer, statements = _counted(browser)
-    # the scene writes no sample of the desk's own two devices and of these two VMs
-    desk = watch.desk.scene
-    unsampled = {("device", desk.device.id), ("device", desk.other_device.id)}
-    _shown(answer, written, unsampled | {("vm", ids["pool"]), ("vm", ids["foreign"])})
-    assert statements == warm[0]  # the newest samples come with no statement more
 
 
 @pytest.mark.timing
