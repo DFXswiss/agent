@@ -246,6 +246,9 @@ def test_the_look_for_the_id_of_a_deleted_record_is_one_probe_of_its_index(
         assert not records.written_before(connection, other, record)
     plan = "\n".join(str(row[0]) for row in rows)
     assert "using audit_account_credential" in plan, plan
+    # by the user and the record: by the user alone it would read every credential write of the user
+    key = f"Index Cond: ((actor_id = '{user}'::uuid) AND (target_id = '{record}'::text))"
+    assert key in plan, plan
     assert "Sort" not in plan, plan
 
 
