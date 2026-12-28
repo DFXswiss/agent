@@ -3440,6 +3440,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     ),
                 }
             ],
+            "outcome": [{"type": "string", "pattern": "^(failed|refused:[a-z0-9_]{1,40})$"}],
             "pulls": [{"type": "integer", "minimum": 0}],
             "unread": [{"type": "integer", "minimum": 0}],
             "agree": [{"type": "integer", "minimum": 0}],
@@ -3523,6 +3524,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     "enum": [
                         "approved",
                         "ordered",
+                        "reviewed",
                         "void",
                         "canary_created",
                         "canary_bound",
@@ -3540,6 +3542,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "state": [{"type": "string", "enum": ["open", "ordered", "void"]}],
             "reason": [{"type": "string", "pattern": "^[a-z0-9_]{1,64}$"}, {"type": "null"}],
             "count": [{"type": "integer", "minimum": 0, "maximum": 16}],
+            "fingerprint": [{"type": "string", "pattern": "^SHA256:[A-Za-z0-9+/]{43}$"}],
+            "written_by": [{"type": "string", "enum": ["app", "person"]}],
         },
         "required": ["event", "pull", "state", "reason", "count"],
     },

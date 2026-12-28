@@ -27,6 +27,7 @@ async function taskPage(
   t: TaskWorld,
   options: {
     session?: Record<string, unknown> | null;
+    transitions?: readonly Record<string, unknown>[];
     task?: Record<string, unknown>;
     search?: string;
     locale?: 'en' | 'de';
@@ -37,7 +38,12 @@ async function taskPage(
     sessions:
       options.session === null
         ? []
-        : [{ session: sessionRow(t, { state: 'working', ...options.session }), transitions: [] }],
+        : [
+            {
+              session: sessionRow(t, { state: 'working', ...options.session }),
+              transitions: options.transitions ?? [],
+            },
+          ],
   }));
   const targets: string[] = [];
   t.client.on(`GET /v1/scopes/${t.wg}/events`, (_body, target) => {
@@ -344,7 +350,7 @@ const geometry = { client: 200 };
 const tops = new WeakMap<Element, number>();
 const heights = new Map<string, number>();
 const isBox = (node: HTMLElement) => node.dataset.testid === 'task.terminal.protocol';
-const itemsOf = (node: Element) => [...node.querySelectorAll<HTMLElement>('[data-key]')];
+const itemsOf = (node: Element) => [...node.querySelectorAll<HTMLElement>('li[data-key]')];
 const heightOf = (item: HTMLElement) => heights.get(item.dataset.key!) ?? LINE;
 const contentHeight = (node: Element) => itemsOf(node).reduce((sum, item) => sum + heightOf(item), LINE);
 const originalRect = HTMLElement.prototype.getBoundingClientRect;
@@ -544,6 +550,145 @@ describe('the protocol opens at its newest line and follows it (pull request #10
     expect(protocol).toHaveAttribute('data-follow', 'away');
   });
 
+  it('keeps the lines in view when the line at the top edge gets its real height, and a line that fills the view', async () => {
+    const t = await taskWorld();
+    await taskPage(t);
+    await screen.findByTestId('terminal.input');
+    const protocol = screen.getByTestId('task.terminal.protocol');
+    act(() => putEvents(t.store, t.wg, outputs(t, 20, 0)));
+    await waitFor(() => expect(atEnd(protocol)).toBe(true));
+    const draw = (text: string, height: number) =>
+      heights.set(within(protocol).getByText(text).closest<HTMLElement>('[data-key]')!.dataset.key!, height);
+    // "Line 5" begins above the top edge, "Line 6" is the first line that begins in view
+    scrollTo(protocol, 300);
+    expect(topOf(protocol, 'Line 5')).toBeLessThan(0);
+    const top = topOf(protocol, 'Line 6');
+    expect(top).toBeGreaterThan(0);
+    // the browser draws "Line 5" lower than its estimated height (no change of the DOM)
+    draw('Line 5', LINE / 4);
+    act(() => resized());
+    expect(topOf(protocol, 'Line 6')).toBe(top);
+    expect(protocol.scrollTop).toBe(300 - LINE * 0.75);
+    // a line higher than the view, of which neither end is in view: it stays when a line above it is drawn
+    draw('Line 5', geometry.client * 3);
+    scrollTo(protocol, protocol.scrollTop + topOf(protocol, 'Line 5') + geometry.client);
+    expect(topOf(protocol, 'Line 5')).toBe(-geometry.client);
+    draw('Line 0', LINE * 2);
+    act(() => resized());
+    expect(topOf(protocol, 'Line 5')).toBe(-geometry.client);
+  });
+
+  it('keeps a line that begins above the view when it changes itself: a part of it opened, its text grown', async () => {
+    const t = await taskWorld();
+    await taskPage(t);
+    await screen.findByTestId('terminal.input');
+    const protocol = screen.getByTestId('task.terminal.protocol');
+    act(() => putEvents(t.store, t.wg, outputs(t, 20, 0)));
+    await waitFor(() => expect(atEnd(protocol)).toBe(true));
+    const line = within(protocol).getByText('Line 5').closest<HTMLElement>('[data-key]')!;
+    const change = (height: number) => {
+      heights.set(line.dataset.key!, height);
+      act(() => resized());
+    };
+    scrollTo(protocol, 300);
+    const top = topOf(protocol, 'Line 5');
+    expect(top).toBeLessThan(0);
+    expect(topOf(protocol, 'Line 6')).toBeGreaterThan(0);
+    // the person opens a part of it (a click changes the size alone, as `<details>` does)
+    fireEvent.click(within(protocol).getByText('Line 5'));
+    change(LINE * 3);
+    expect(topOf(protocol, 'Line 5')).toBe(top);
+    expect(protocol.scrollTop).toBe(300);
+    // the next scroll notes the lines anew; its text grows without a click
+    change(LINE);
+    scrollTo(protocol, 300);
+    heights.set(line.dataset.key!, LINE * 2);
+    within(protocol).getByText('Line 5').append(document.createTextNode(' and more'));
+    await settle();
+    act(() => resized());
+    expect(protocol.scrollTop).toBe(300);
+    // so does a change of a text that stands there already
+    heights.set(line.dataset.key!, LINE);
+    scrollTo(protocol, 300);
+    heights.set(line.dataset.key!, LINE * 2);
+    within(protocol).getByText(/^Line 5/).lastChild!.nodeValue = ' and still more';
+    await settle();
+    expect(protocol.scrollTop).toBe(300);
+    // a click in another line changes nothing about which line is held
+    heights.set(line.dataset.key!, LINE);
+    scrollTo(protocol, 300);
+    fireEvent.click(within(protocol).getByText('Line 7'));
+    const next = topOf(protocol, 'Line 6');
+    change(LINE / 2);
+    expect(topOf(protocol, 'Line 6')).toBe(next);
+    expect(protocol.scrollTop).toBe(300 - LINE / 2);
+  });
+
+  it('takes no link of a task key for a line, and no content built late for a change of the line', async () => {
+    const t = await taskWorld();
+    await taskPage(t);
+    await screen.findByTestId('terminal.input');
+    const protocol = screen.getByTestId('task.terminal.protocol');
+    act(() => putEvents(t.store, t.wg, outputs(t, 20, 0)));
+    await waitFor(() => expect(atEnd(protocol)).toBe(true));
+    // the same task key, a link with a `data-key` (`KeyText`), in a line above the view and in the one over its top edge
+    for (const [text, top] of [
+      ['Line 0', -200],
+      ['Line 5', 10],
+    ] as const) {
+      const link = document.createElement('a');
+      link.textContent = 'PAY-9';
+      link.dataset.key = 'PAY-9';
+      Object.defineProperty(link, 'getBoundingClientRect', { value: () => ({ top, bottom: top + 10 }) as DOMRect });
+      within(protocol).getByText(text).append(link);
+    }
+    await settle();
+    const line = within(protocol).getByText('Line 5').closest<HTMLElement>('li[data-key]')!;
+    // the line over the top edge still shows its placeholder (`Near`)
+    const placeholder = document.createElement('p');
+    placeholder.dataset.testid = 'list.placeholder';
+    line.append(placeholder);
+    await settle();
+    scrollTo(protocol, 300);
+    expect(line.getBoundingClientRect().top).toBeLessThan(0);
+    const next = topOf(protocol, 'Line 6');
+    expect(next).toBeGreaterThan(0);
+    act(() => resized());
+    expect(protocol.scrollTop).toBe(300);
+    // its content takes the place of the placeholder, in two steps as React does it, and is higher
+    heights.set(line.dataset.key!, LINE * 3);
+    placeholder.remove();
+    line.append(document.createElement('p'));
+    await settle();
+    expect(topOf(protocol, 'Line 6')).toBe(next);
+    expect(protocol.scrollTop).toBe(300 + LINE * 2);
+    // a click on the link is one in its line, which is held then
+    scrollTo(protocol, protocol.scrollTop);
+    const top = line.getBoundingClientRect().top;
+    fireEvent.click(within(line).getByText('PAY-9'));
+    heights.set(line.dataset.key!, LINE * 4);
+    act(() => resized());
+    expect(line.getBoundingClientRect().top).toBe(top);
+  });
+
+  it('keeps the lines in view when older ones come in below a header that is wholly in view', async () => {
+    const t = await taskWorld();
+    await taskPage(t);
+    await screen.findByTestId('terminal.input');
+    const protocol = screen.getByTestId('task.terminal.protocol');
+    act(() => putEvents(t.store, t.wg, outputs(t, 20, 0)));
+    await waitFor(() => expect(atEnd(protocol)).toBe(true));
+    scrollTo(protocol, LINE / 2);
+    expect(itemsOf(protocol)[0]!.getBoundingClientRect()).toMatchObject({ top: LINE / 2 });
+    const top = topOf(protocol, 'Line 0');
+    act(() =>
+      putEvents(t.store, t.wg, [verified(t, 'session.output', { text: 'Earlier' }, { session: MAIN, seq: 1 })]),
+    );
+    expect(itemsOf(protocol)[1]).toHaveTextContent('Earlier');
+    await waitFor(() => expect(protocol.scrollTop).toBe(LINE * 1.5));
+    expect(topOf(protocol, 'Line 0')).toBe(top);
+  });
+
   it('keeps the lines in view when older ones come in below a header that is still partly in view', async () => {
     const t = await taskWorld();
     await taskPage(t);
@@ -567,6 +712,79 @@ describe('the protocol opens at its newest line and follows it (pull request #10
     act(() => putEvents(t.store, t.wg, outputs(t, 3, 20)));
     await settle();
     expect(protocol.scrollTop).toBe(LINE * 2.5);
+  });
+
+  it('keeps the lines in view when older ones come in below and between several rows above the loaded lines', async () => {
+    const t = await taskWorld();
+    // the header and two stops of the session stand above the loaded lines, whatever page is loaded
+    const stop = (seq: number, state: string, at: string) => ({ seq, state, reason: null, at, received_at: at });
+    await taskPage(t, {
+      transitions: [stop(1, 'suspended', '2026-11-21T12:00:01.000Z'), stop(2, 'stopped', '2026-11-21T12:00:03.000Z')],
+    });
+    await screen.findByTestId('terminal.input');
+    const protocol = screen.getByTestId('task.terminal.protocol');
+    act(() => putEvents(t.store, t.wg, outputs(t, 20, 0)));
+    await waitFor(() => expect(atEnd(protocol)).toBe(true));
+    expect(itemsOf(protocol)[3]).toHaveTextContent('Line 0');
+    // the header is half in view, both stops and the first line are wholly in view
+    scrollTo(protocol, LINE * 1.5);
+    const top = topOf(protocol, 'Line 0');
+    expect(top).toBe(LINE * 2.5);
+    const earlier = (text: string, seq: number, ts: string) =>
+      verified(t, 'session.output', { text }, { session: MAIN, seq, ts });
+    act(() =>
+      putEvents(t.store, t.wg, [
+        earlier('Between the stops', 1, '2026-11-21T12:00:02.000Z'),
+        earlier('Below the stops', 2, '2026-11-21T12:00:04.000Z'),
+      ]),
+    );
+    expect(itemsOf(protocol)[2]).toHaveTextContent('Between the stops');
+    expect(itemsOf(protocol)[4]).toHaveTextContent('Below the stops');
+    await waitFor(() => expect(protocol.scrollTop).toBe(LINE * 3.5));
+    expect(topOf(protocol, 'Line 0')).toBe(top);
+  });
+
+  it.each([
+    [
+      'an answer above a prompt written during its turn',
+      (t: TaskWorld) => [
+        verified(t, 'session.output', { text: 'First answer', turn: 1 }, { session: MAIN }),
+        verified(t, 'prompt', { text: 'Below it' }),
+      ],
+      (t: TaskWorld) => verified(t, 'session.output', { text: 'Came in', turn: 1 }, { session: MAIN }),
+      'Came in',
+      'Below it',
+    ],
+    [
+      'the line of a finished turn above a later row',
+      (t: TaskWorld) => [
+        verified(t, 'prompt', { text: 'A question' }),
+        verified(t, 'session.output', { text: 'Its answer' }, { session: MAIN }),
+        verified(t, 'session.status', { state: 'failed' }, { session: MAIN }),
+      ],
+      (t: TaskWorld) => verified(t, 'prompt', { text: 'The next question' }),
+      'Worked for',
+      'failed',
+    ],
+  ])('keeps the lines in view when newer ones come in between them: %s', async (_name, rows, next, came, below) => {
+    const t = await taskWorld();
+    await taskPage(t);
+    await screen.findByTestId('terminal.input');
+    const protocol = screen.getByTestId('task.terminal.protocol');
+    act(() => putEvents(t.store, t.wg, [...outputs(t, 20), ...rows(t)]));
+    await waitFor(() => expect(atEnd(protocol)).toBe(true));
+    const last = itemsOf(protocol).length - 1;
+    expect(itemsOf(protocol)[last]).toHaveTextContent(below);
+    // away from the end, and the last row still in view
+    scrollTo(protocol, contentHeight(protocol) - geometry.client - 30);
+    const place = protocol.scrollTop;
+    expect(protocol).toHaveAttribute('data-follow', 'away');
+    expect(itemsOf(protocol)[last]!.getBoundingClientRect().top).toBeLessThan(geometry.client);
+    act(() => putEvents(t.store, t.wg, [next(t)]));
+    await settle();
+    expect(itemsOf(protocol)[last]).toHaveTextContent(came);
+    expect(itemsOf(protocol)[last + 1]).toHaveTextContent(below);
+    expect(protocol.scrollTop).toBe(place);
   });
 
   it('lets go of a line that is no longer shown, and of none when no line is in view', async () => {

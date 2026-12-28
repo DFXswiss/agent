@@ -2725,7 +2725,7 @@ covers that.
   - Verdict: moves
   - Kind: local-state, schedule, threshold
   - Where: `src/agent_runner/operations/drain.py` `hold`, `holding`, `begin`, `end`; `src/agent_runner/operations/cli.py` `cmd_drain`, `cmd_resume`; `src/agent_runner/operations/pipeline.py` `Pipeline._execute` (1104-1114)
-  - Decides: that no executor starts on this device while a marker in its store is younger than 20 minutes; an operator sets and removes it with `agent-runner operations drain|resume` on the device.
+  - Decides: that no executor but that of a new test run starts on this device while a marker in its store is younger than 20 minutes; an operator sets and removes it with `agent-runner operations drain|resume` on the device.
   - Package: WP-08
 - ID: SE-53
   - Risk: medium
@@ -5808,7 +5808,7 @@ covers that.
 - Module: `src/agent_runner/github/repos.py`
   - Items: GB-17, GB-36
 - Module: `src/agent_runner/github/release_review.py`
-  - Items: none - carries out, on the central executor only, the GitHub approval of a release the hub released (ADR-1821 section 7); its checks of the sender, the release text and the passkey signature protect the person's account from a dishonest hub, and the outcomes are facts for the hub, which decides the merge
+  - Items: none - carries out, on the central executor only, the GitHub approval of a release the hub released (ADR-1821 section 7); its checks of the sender, the release text and the passkey signature keep a dishonest hub from an approval of the App that no person ordered, and the outcomes are facts for the hub, which decides the merge
 - Module: `src/agent_runner/github/release_text.py`
   - Items: none - copy of the hub's strict parser of the release text (format)
 - Module: `src/agent_runner/github/requests.py`

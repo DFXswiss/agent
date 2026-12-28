@@ -31,14 +31,13 @@ for (its executor has not joined the owner's organization yet) keeps the electio
 while `central` is empty: without a central executor nothing changes.
 
 The same rule decides which `quota` items the hub accepts (`agent_hub.usage.outbox`) and which device renews a further
-subscription (`agent_hub.subscriptions.routes`): only the polling device may report an owner's windows.
+subscription (`agent_hub.subscriptions.routes`): only the polling device may report an owner's windows. That it could
+not open a record every eligible device may say (`eligible`, below).
 
 **One election for both programs** (ADR-1027 section 2, ADR-1882): the device elected for an owner reads the quota of
-every subscription of the owner, of the first and of the second program (`quota.family`), and renews them. One login is
-excepted: a person's primary full login of `claude_subscription` is renewed only by a central executor (ADR-1882,
-"Built: the need of every login"; 05-runner.md section 10.6), so an elected runner device only reads it. No program has
-an election, a candidate or a refusal of its own; without an eligible central executor both share the election among the
-online devices and leave it together (KONZEPT part D, "E-95").
+every subscription of the owner, of the first and of the second program (`quota.family`), and renews them, primary and
+further ones alike. No program has an election, a candidate or a refusal of its own; without an eligible central
+executor both share the election among the online devices and leave it together (KONZEPT part D, "E-95").
 
 **The newest runner first**: without an eligible central executor the online device with the newest runner
 (`hub.device.runner_version`, an unknown version last) polls, among equals the one with the smallest ID, for every owner
@@ -52,8 +51,10 @@ says so (`quota.unopened`, `hub.quota_unopened`, `opened_failed`). Of the candid
 records of the owner polls, then the newest runner and the smallest ID as before. A failure counts for `UNOPENED_S` and
 only while the record has the version that did not open, so the duty returns with a new version or after that time. It
 changes no candidate: with an eligible central executor only the online central executors are asked, one that fails
-included, and an owner whose candidates all fail keeps the order of before. The renewal stays with one device while the
-duty moves (`agent_hub.credentials.claims`).
+included, and an owner whose candidates all fail keeps the order of before. A round says it of one record after the
+other, and the first word can move the duty: the others count all the same, from every eligible device, else the hub
+would compare one failure of the former device with all of the next one. A device can only speak against itself. The
+renewal stays with one device while the duty moves (`agent_hub.credentials.claims`).
 """
 
 from __future__ import annotations
@@ -166,6 +167,9 @@ _POLL = (
 )
 _POLL_OWNERS = _POLL.format(eligible=_ELIGIBLE_OWNERS.format(owner=OWNERS))
 _POLL_OWNER = _POLL.format(eligible=_ELIGIBLE_OWNERS.format(owner=ONE_OWNER))
+_ELIGIBLE_DEVICE = (
+    f"SELECT 1 FROM ({_ELIGIBLE_OWNERS.format(owner=ONE_OWNER)}) e WHERE e.device_id = %(device)s::uuid LIMIT 1"
+)
 _CENTRAL_OWNER = f"SELECT 1 FROM ({_ELIGIBLE_OWNERS.format(owner=ONE_OWNER)}) e WHERE e.central LIMIT 1"
 
 
@@ -224,6 +228,20 @@ def polls_for(
 ) -> bool:
     """The device is the one that polls the owner's quota now."""
     return bool(poll_owners(connection, device_id, now, window, owner_id, central=central, kinds=kinds))
+
+
+def eligible(
+    connection: Connection,
+    device_id: UUID | str,
+    owner_id: UUID | str,
+    now: datetime,
+    window: int,
+    *,
+    kinds: Sequence[str] = SUBSCRIPTION_KINDS,
+) -> bool:
+    """The device is one of those that can open the owner's subscriptions, elected or not."""
+    params = {**_params(now, window, owner_id, (), kinds), "device": str(UUID(str(device_id)))}
+    return connection.execute(_ELIGIBLE_DEVICE, params).fetchone() is not None
 
 
 def opened_failed(

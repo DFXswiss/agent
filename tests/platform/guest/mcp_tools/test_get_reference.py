@@ -5,9 +5,11 @@ closest types and what to do next, the runner gets the plain error it always got
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import socket
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -18,7 +20,7 @@ import pytest
 from agent_guest import harness, reference, sessions
 from agent_guest import mcp as mcp_core
 from agent_guest.api_routes import mcp as mcp_routes
-from agent_guest.apisock import ApiClient, ApiSockError
+from agent_guest.apisock import ApiClient, ApiSockError, encode
 from agent_guest.control import ControlContext
 from agent_guest.mcp_tools import get_reference, request_operation
 from agent_guest.schema import SchemaError, SchemaSet
@@ -352,16 +354,32 @@ def test_a_control_process_that_is_away_is_answered_within_100_ms(tmp_path: Path
     assert time.perf_counter() - started < 0.1
 
 
-@pytest.mark.timing
 def test_a_control_process_that_does_not_answer_is_not_waited_for(tmp_path: Path) -> None:
-    path = str(tmp_path / "silent.sock")
+    """The control process takes the request and answers only once the call has ended, or after 10 s: a call that waited
+    past its `READER_SECONDS` would get that answer instead of the error."""
+    path, ended = str(tmp_path / "silent.sock"), threading.Event()
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as silent:
         silent.bind(path)
         silent.listen()
-        started = time.perf_counter()
-        with pytest.raises(ApiSockError):
-            ApiClient(path).call("reference.reader", {"session_id": SESSION_ID}, get_reference.READER_SECONDS)
-        assert time.perf_counter() - started < 0.1
+        silent.settimeout(10)
+
+        def answer_late() -> None:
+            with contextlib.suppress(OSError):  # the caller is gone, or never came
+                connection, _ = silent.accept()
+                with connection:
+                    asked = connection.recv(65536)
+                    ended.wait(10)
+                    if asked:
+                        connection.sendall(encode({"id": json.loads(asked)["id"], "ok": True, "result": {}}))
+
+        control = threading.Thread(target=answer_late, daemon=True)
+        control.start()
+        try:
+            with pytest.raises(ApiSockError):
+                ApiClient(path).call("reference.reader", {"session_id": SESSION_ID}, get_reference.READER_SECONDS)
+        finally:
+            ended.set()
+            control.join()
 
 
 def test_a_control_process_that_comes_back_too_late_gets_no_second_limit(tmp_path: Path) -> None:

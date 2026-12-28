@@ -20,7 +20,11 @@ The rows are built before the first timed request by the job (`candidate_rows.re
 (`BOUND`, 0.1 s): strict, every single request, no retry, no percentile, no listed exception. Every statement stays
 within the budget (`statement_budget`). Each request decided over every candidate (`_decided`), and in the warm and
 restarted series no verdict was judged in the request (`_judged`: no signature check of a record, every candidate's
-verdict came from its row)."""
+verdict came from its row).
+
+The bound is judged only by a measuring run (ADR-3753). That each request decides over every candidate and judges no
+verdict and reads no release, also right after a restart, is judged in every test run as well, over the sizes of
+`SMALL` (`test_the_requests_that_decide_an_access_judge_no_verdict_also_after_a_restart`)."""
 
 from __future__ import annotations
 
@@ -51,12 +55,12 @@ from tests.platform.hub.models.test_access import _settings
 from tests.platform.hub.models.test_pinned import _desk, _obeying
 from tests.platform.hub.quiet import quiet
 
-pytestmark = [pytest.mark.timing, pytest.mark.timeout(1200)]
-
 BOUND = 0.1
 """ADR-1191 section 1: every call within 100 ms, each single one."""
 CANDIDATES = 1_000
 TRIES = 20
+SMALL = {"CANDIDATES": 6, "TRIES": 2}
+"""The sizes above for the test that judges no time (`small`)."""
 STATES = ("warm", "after a restart before the job", "after a restart and the job")
 WARM, BEFORE, AFTER = STATES
 SEEDED = (
@@ -95,6 +99,14 @@ def _build(keys: Keys) -> int:
     return candidate_rows.rebuild(
         lambda: transaction(keys.hub.pool), config.platform_root_key, key_of(keys), keys.hub.clock()
     )
+
+
+@pytest.fixture
+def small(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The scene of the test at the sizes of `SMALL`, not quieted, as nothing is measured; requested ahead of the scene
+    (`usefixtures`)."""
+    for name, value in {**SMALL, "quiet": lambda *_: None}.items():
+        monkeypatch.setitem(globals(), name, value)
 
 
 @pytest.fixture(params=[1, 10], ids=["one owner", "ten owners"])
@@ -253,10 +265,10 @@ def test_broken_of_names_every_request_at_the_bound_and_nothing_below() -> None:
     ]
 
 
-@pytest.mark.usefixtures("estate")
-def test_the_requests_that_decide_an_access_answer_within_100_ms_at_a_thousand_candidates(
+def _requests(
     keys: Keys, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
-) -> None:
+) -> dict[tuple[str, str], list[tuple[float, float]]]:
+    """The figures of the three series of each request (module docstring), each request checked by `_timed`."""
     caplog.set_level(logging.INFO, logger=timing.LOGGER)
     desk, ops = _desk(keys), keys.bill.meter.ops
     desk.online(keys.device, ROOM)
@@ -305,5 +317,24 @@ def test_the_requests_that_decide_an_access_answer_within_100_ms_at_a_thousand_c
         )
         + f"\nE-87 job access.candidate_rows (outside any request): ms {[round(ms, 1) for ms in jobs_ms]}"
     )
-    broken = broken_of(figures)
+    return figures
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(1200)
+@pytest.mark.usefixtures("estate")
+def test_the_requests_that_decide_an_access_answer_within_100_ms_at_a_thousand_candidates(
+    keys: Keys, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken = broken_of(_requests(keys, caplog, monkeypatch))
     assert broken == [], f"at 100 ms or more: {broken}"
+
+
+@pytest.mark.parametrize("estate", [2], indirect=True, ids=["two owners"])
+@pytest.mark.usefixtures("small", "estate")
+def test_the_requests_that_decide_an_access_judge_no_verdict_also_after_a_restart(
+    keys: Keys, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`_requests` in every test run: the main session's decision after `POST /v1/tasks` and the child's inside its
+    registration both look at every candidate and take each verdict from its row."""
+    _requests(keys, caplog, monkeypatch)

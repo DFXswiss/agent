@@ -151,15 +151,19 @@ SUBSCRIPTION_LOGINS = frozenset({"claude.login", PROGRAM_LOGIN})
 """The logins whose device stores a subscription record (`_device_rule`), of either program: each writes one record,
 which the hub names (`bound_record`)."""
 RELEASE_REVIEW = "github.release_review"
-"""The GitHub approval of a release of DFXswiss/agent through the approving person's own connected account (ADR-1821
-section 7). Stored only for a valid central executor (`CENTRAL_ONLY`) that announced `github.release_review` (`409
-peer_outdated` otherwise)."""
+"""The GitHub approval of a release of DFXswiss/agent through the platform's GitHub App in the approving person's name
+(ADR-1821 section 7). Stored only for a valid central executor (`CENTRAL_ONLY`) that announced `github.release_review`
+(`409 peer_outdated` otherwise)."""
 PERSON_ACT = "github.person_act"
 """An act of a person on GitHub through their own connected account (ADR-3726). Stored only for a valid central executor
 (`CENTRAL_ONLY`) that announced `github.person_act` (`409 peer_outdated` otherwise)."""
 PERSON_ACT_ONLY = frozenset({PERSON_ACT})
 """The kind `POST /v1/device-requests` never takes either: only the act stores its request, in its own transaction
 (`agent_hub.personacts.store.create` and the release approval)."""
+UNWRITTEN = (
+    " AND NOT EXISTS (SELECT FROM hub.person_act a WHERE a.request_id = device_request.id AND a.written_at IS NOT NULL)"
+)
+"""An act that has its permission may have been written on GitHub: its request stays open for the result."""
 APPROVAL_ONLY = frozenset({RELEASE_REVIEW})
 """The kinds `POST /v1/device-requests` never takes (`400 header_invalid`, as an unknown kind): only the release
 approval that orders a merge stores one, in its own transaction (`agent_hub.release.review.release`)."""
@@ -827,6 +831,8 @@ def create_request(
             where, params = "kind = %s", (TELEGRAM_LINK,)
         else:
             where, params = "device_id = %s AND kind = %s", (device_id, header["kind"])
+        if header["kind"] == PERSON_ACT:
+            where += UNWRITTEN
         for record in connection.execute(
             f"SELECT {_COLUMNS} FROM hub.device_request WHERE user_id = %s AND {where}"
             " AND slot IS NOT DISTINCT FROM %s"

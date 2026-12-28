@@ -10,11 +10,14 @@
 // - `orderAct`: one act with exactly the head the page showed and every condition the person confirmed; the hub refuses a
 //   list that leaves one out (`conditions_changed`), and `openConditions` reads the present ones from that refusal.
 // - `sealAct`: the sealed request alone, for a release, whose approval takes it along (`releaseApproval.send`).
-// - `nameAccount`: tells the hub which GitHub account is the person's, from their own sealed record, so it can read the
-//   account's rights. The name proves nothing: the executor confirms it from the record before every write.
-// - `readAccount`: the account with its login, which the hub never learns, read anew each time; the page names it to the
+// - `readAccount`: the GitHub account the person connected themselves, from their own sealed record, read anew each time.
+//   An account an operator installed for the platform (`source: "operator"`) is not theirs: the executor writes no act
+//   with it, so the page shows neither its right nor an act. The hub never learns the login; the page names it to the
 //   person before an act, and the order carries its number, so another account by then refuses it (`account_changed`).
-// - `nameAccountOnce`: the same at the start of the app, so the right is known before a page asks for it.
+// - `nameAccountId`: tells the hub which GitHub account is the person's, so it can read the account's rights. The name
+//   proves nothing: the executor confirms it from the record before every write.
+// - `nameAccount`: the same at the start of the app, so the right is known before a page asks for it; an account an
+//   operator installed is never named.
 import type { Envelope } from '../crypto/request';
 import { KIND, openGithubBody } from '../github/connection';
 import { isBranch, isSha } from '../merges/model';
@@ -341,7 +344,7 @@ export interface Account {
   readonly login: string;
 }
 
-/** The person's connected GitHub account from their own sealed record, null when none is connected. */
+/** The GitHub account the person connected themselves (module comment), null when there is none. */
 export async function readAccount(context: RequestsContext): Promise<Account | null> {
   let record: unknown;
   try {
@@ -352,30 +355,19 @@ export async function readAccount(context: RequestsContext): Promise<Account | n
     throw error;
   }
   const { body } = await openGithubBody(context, record);
-  return { id: body.user_id, login: body.login };
+  return body.source === 'operator' ? null : { id: body.user_id, login: body.login };
 }
 
-/** Names the person's connected GitHub account to the hub; its number, null when none is connected. */
-export async function nameAccount(context: RequestsContext): Promise<number | null> {
+/** Names the person's own GitHub account to the hub. */
+export async function nameAccountId(context: Client, id: number): Promise<void> {
+  await context.client.request('PUT', '/v1/me/github-account', { body: { account_id: id } });
+}
+
+/** Names the account the person connected themselves to the hub, so it knows the right before the person opens a page
+ *  that needs it; nothing when there is none. */
+export async function nameAccount(context: RequestsContext): Promise<void> {
   const account = await readAccount(context);
-  if (account === null) return null;
-  await context.client.request('PUT', '/v1/me/github-account', { body: { account_id: account.id } });
-  return account.id;
-}
-
-/** The apps that named the account since they started. */
-const named = new WeakSet<object>();
-
-/** Names the account once per running app, so the hub knows the right before the person opens a page that needs it; an
- *  attempt that failed is repeated with the next call. */
-export async function nameAccountOnce(context: RequestsContext): Promise<void> {
-  if (named.has(context)) return;
-  named.add(context);
-  try {
-    await nameAccount(context);
-  } catch {
-    named.delete(context);
-  }
+  if (account !== null) await nameAccountId(context, account.id);
 }
 
 // --- the runs of the branch ---

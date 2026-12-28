@@ -14,6 +14,7 @@ import psycopg
 import pytest
 from psycopg import sql
 
+from agent_hub.audit import walk
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.query import (
     CREDENTIAL_VERSIONS,
@@ -22,9 +23,6 @@ from agent_hub.audit.query import (
     READ_AHEAD,
     SEQ_MAX,
     TARGET_SCAN,
-    TASK_AHEAD,
-    TASK_TAIL,
-    UNSEEN_ROWS,
     Window,
     account_rows_statement,
     account_statement,
@@ -34,12 +32,12 @@ from agent_hub.audit.query import (
     list_account_audit,
     list_audit,
     parse_window,
-    task_edge_statement,
+    task_tail_statement,
     task_window_statement,
 )
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.errors import HubError
-from agent_hub.events import ahead, paging, tally, totals
+from agent_hub.events import ahead, paging, tally
 from agent_hub.http.readlog import ReadLog
 from tests.platform.contracts.audit_details import valid_detail
 from tests.platform.hub.agents.support import stored_agent
@@ -297,6 +295,29 @@ def test_a_history_too_long_to_count_names_no_total(watch: Watch, monkeypatch: p
     assert history(watch, watch.admin, limit="9") == (rows[::-1], 2)
 
 
+LONG_HISTORY = f"""
+INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, wg_id, target_kind, target_id, detail, prev_hash,
+  hash)
+SELECT s.base + n, date_trunc('milliseconds', now()), 'user', '{HISTORY}', 'ok', %(org)s::uuid, %(wg)s::uuid, 'test',
+  '{HISTORY}', '{{}}'::jsonb, repeat('a', 64), repeat('b', 64)
+  FROM (SELECT max(seq) AS base FROM hub.audit) s, generate_series(1, %(rows)s::integer) n
+"""
+"""More rows of the history, after the chain's newest row: the hub records the reads of the test there as well."""
+
+
+def test_the_total_of_a_history_stops_at_a_thousand_and_after_five_thousand_rows(
+    watch: Watch, owner: psycopg.Connection[Any]
+) -> None:
+    """With both bounds as they are: 1,000 rows are counted, one more reads as 1,001 however many there are, and a
+    member who reads 1,000 of them gets that total as long as the newest 5,000 rows hold them all, then none."""
+    wg = watch.mine.default_wg
+    for more, admin, member in ((1000, 1000, 1000), (1, 1001, 1000), (3999, 1001, 1000), (1, 1001, None)):
+        owner.execute(LONG_HISTORY, {"org": watch.mine.id, "wg": wg, "rows": more})
+        assert history(watch, watch.admin, limit="1")[1] == admin
+        assert history(watch, watch.member, limit="1")[1] == member
+        wg = watch.hidden  # the member reads the first thousand alone
+
+
 def test_the_total_of_a_history_reads_its_index_alone(watch: Watch, owner: psycopg.Connection[Any]) -> None:
     """The count never reads a row from the table, whatever the reader and the filters (`history_count`). The history is
     a fifth of the audit: in a table of a few pages that holds nothing else, reading all of it is the cheapest plan."""
@@ -313,10 +334,14 @@ def test_the_total_of_a_history_reads_its_index_alone(watch: Watch, owner: psyco
                     org, member, filters={"action": HISTORY, "target": HISTORY, **extra}, window=window
                 )
                 with watch.hub.pool.connection() as connection:
-                    lines = connection.execute(f"EXPLAIN {statement}", params).fetchall()
+                    lines = connection.execute(f"EXPLAIN (ANALYZE) {statement}", params).fetchall()
                 read = "\n".join(str(line[0]) for line in lines)
                 assert "Index Only Scan using audit_merge_history on audit" in read, read
                 assert read.count(" on audit") == read.count("Index Only Scan using audit_merge_history") == 2, read
+                # both by the organization and the target: by less the count would read other histories too
+                key = f"Index Cond: ((org_id = '{org}'::uuid) AND (target_id = '{HISTORY}'::text)"
+                assert read.count(key) == 2, read
+                assert re.findall(r"Heap Fetches: (\d+)", read) == ["0", "0"], read  # as run, not only as planned
 
 
 def test_from_after_to_is_answered_without_a_query(watch: Watch) -> None:
@@ -964,12 +989,16 @@ def test_the_total_of_a_task_goes_with_the_first_page_of_a_task_alone(watch: Wat
 
 
 OLD_TASK = """
-INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, task_id, detail, prev_hash, hash)
-SELECT 1000000 + n, date_trunc('milliseconds', now()), 'user', 'operation.accepted', 'ok', %(org)s,
-  CASE WHEN n <= 5000 THEN %(task)s::uuid END, '{}'::jsonb, repeat('a', 64), repeat('b', 64)
-  FROM generate_series(1, 60000) n
+INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, wg_id, task_id, detail, prev_hash, hash)
+SELECT 1000000 + n, date_trunc('milliseconds', now()), CASE WHEN n %% 10 = 5 THEN %(member)s::uuid END, 'user',
+  'operation.accepted', 'ok', CASE WHEN n %% 10 < 4 THEN %(other)s::uuid ELSE %(org)s::uuid END,
+  CASE WHEN n %% 10 IN (4, 8) OR n %% 10 < 3 THEN %(wg)s::uuid END,
+  CASE WHEN n <= 5000 AND n %% 10 < 7 THEN %(task)s::uuid END, '{}'::jsonb, repeat('a', 64), repeat('b', 64)
+  FROM generate_series(1, 200000) n
 """
-"""The 5,000 rows of a task, all older than 55,000 others of its organization."""
+"""The rows of a task, all older than 195,000 others: of ten rows four belong to another organization, one to the
+workgroup and two to no workgroup, of which the member wrote the first. In a table a third as long and
+without statistics the planner holds every index for as good as the other."""
 
 
 def _audit_rows(found: dict[str, Any]) -> int:
@@ -982,27 +1011,35 @@ def _audit_rows(found: dict[str, Any]) -> int:
 
 
 def test_the_first_page_of_an_old_task_reads_its_window_alone(watch: Watch, owner: psycopg.Connection[Any]) -> None:
-    """At most `TARGET_SCAN` rows of the audit in each step, before the table has statistics and after, with a plan for
-    the task and with one for every task. Red on the old state: it walked the whole table backwards to the rows of the
-    old task."""
-    org, task = UUID(watch.mine.id), UUID(new_id())
+    """At most `TARGET_SCAN` entries of each range and rows of the task in each step, before the table has statistics
+    and after, with a plan for the task and with one for every task. The task has more rows than that between the ones
+    of the window which the reader may not read: of another organization, and for the member of no workgroup."""
+    org, task, member = UUID(watch.mine.id), UUID(new_id()), UUID(watch.member.id)
+    wg, head = UUID(watch.mine.default_wg), 1200000
     owner.execute("ALTER TABLE hub.audit SET (autovacuum_enabled = false)")
-    owner.execute(OLD_TASK, {"org": org, "task": task})
-    edge = (1005000 - TARGET_SCAN + 1, 1005000)
-    right = ("(actor_id = %s OR wg_id IS NULL)", [UUID(watch.member.id)])  # admits every row, as for a task one reads
-    asked: dict[str, Any] = {"clauses": ["org_id = %s", HIDDEN, "task_id = %s"], "params": [org, task]}
-    window = task_window_statement(org, task, edge, **asked, limit=10)
-    steps = (
-        (ahead.ON, (TASK_TAIL, [task, org, 1060000 - UNSEEN_ROWS]), 0),
-        (totals.PINNED, task_edge_statement(org, task), TARGET_SCAN),
-        (ahead.ON, window, 2 * TARGET_SCAN),  # the entries of the index and their rows, by a bitmap scan
-        (ahead.ON, (TASK_AHEAD, [task, org, *edge]), 2 * TARGET_SCAN),
-        (totals.PINNED, task_edge_statement(org, task, right), TARGET_SCAN),
-        (ahead.ON, task_window_statement(org, task, edge, right, **asked, limit=10), 2 * TARGET_SCAN),
-    )
-    with watch.hub.pool.connection() as connection:
-        assert connection.execute(*task_edge_statement(org, task)).fetchone() == edge
-        assert connection.execute(*task_edge_statement(org, task, right)).fetchone() == edge
+    owner.execute(OLD_TASK, {"org": org, "other": UUID(watch.other.id), "task": task, "wg": wg, "member": member})
+    clauses, params = ["org_id = %s", HIDDEN, "task_id = %s"], [org, task]
+    admin = walk.Asked(org, {"task": task}, None, None, clauses, params)
+    reader = walk.Asked(org, {"task": task}, None, None, clauses, params, (member, frozenset({wg})))
+    steps = list[tuple[str, tuple[str, Any], int]]()
+    for asked, tens in ((admin, (4, 5, 6)), (reader, (4, 5))):  # the last digits of the rows of the task each one reads
+        with watch.hub.pool.connection() as connection:
+            run = walk.task_run(connection, asked)
+            assert run is not None
+            newest = walk.newest_statement(asked, run, head, TARGET_SCAN)
+            found = {seq for *_counted, fitting in connection.execute(*newest).fetchall() for seq in fitting}
+            seqs = sorted(found, reverse=True)[:TARGET_SCAN]
+            readable = [seq for seq in range(1005000, 1000000, -1) if seq % 10 in tens]
+            assert seqs == readable[:TARGET_SCAN]
+            window = task_window_statement(asked, run, seqs[-1], seqs[0], limit=10)
+            records = connection.execute(*window).fetchall()
+        assert [record[3] for record in records] == seqs[:11]
+        assert {record[:3] for record in records} == {(TARGET_SCAN, seqs[-1], TARGET_SCAN)}
+        steps += [
+            (ahead.ON, task_tail_statement(asked, run, head), 0),
+            (walk.PINNED, newest, 2 * TARGET_SCAN),
+            (ahead.ON, window, 2 * TARGET_SCAN),  # the entries of the index and their rows, by a bitmap scan
+        ]
     for analyzed in (False, True):
         if analyzed:
             owner.execute("ANALYZE hub.audit")

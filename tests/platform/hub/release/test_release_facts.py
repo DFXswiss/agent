@@ -42,9 +42,13 @@ class Tokens:
         return None
 
 
-def opinion(account: int | None, *, state: str = "APPROVED", head: str = HEAD, push: bool = True) -> dict[str, Any]:
-    """One node of `latestOpinionatedReviews`; `account` None: a deleted account or a bot."""
-    author = {} if account is None else {"databaseId": account}
+def opinion(
+    account: int | None, *, state: str = "APPROVED", head: str = HEAD, push: bool = True, bot: str | None = None
+) -> dict[str, Any]:
+    """One node of `latestOpinionatedReviews`; `account` None: a deleted account. `bot`: the login of a GitHub App, as
+    GraphQL names it, without `[bot]`."""
+    kind = {"__typename": "User", "login": f"user-{account}"} if bot is None else {"__typename": "Bot", "login": bot}
+    author = None if account is None else {**kind, "databaseId": account}
     return {"state": state, "authorCanPushToRepository": push, "commit": {"oid": head}, "author": author}
 
 
@@ -274,6 +278,16 @@ def test_the_job_keeps_who_approves_exactly_the_head(checkpoints: Checkpoints) -
     assert "latestOpinionatedReviews(first: 100)" in seen[0]["query"]
     facts.read_facts(hub.pool, hub.clock, tokens, reader=reader(tokens, answer(merge=None, reviews=[opinion(102)])))
     assert checkpoints.outbox.desk.rows(kept) == [([102], [])]
+
+
+def test_of_the_bots_only_the_platforms_app_approves_a_release() -> None:
+    """GitHub names no push access for a bot. Red on the old state: the App's review was nobody's, so the central
+    executor never saw it."""
+    ours = opinion(201, push=False, bot="dfx-agent")
+    others = [opinion(202, bot="other-agent"), opinion(203, bot="dfx-agent", head="4" * 40)]
+    impostor = {**opinion(204, push=False), "author": {"__typename": "User", "login": "dfx-agent", "databaseId": 204}}
+    found = facts.parse_answer(answer(reviews=[ours, *others, impostor]))
+    assert (found.approved_by, found.approved_no_access) == ((201,), (204,))
 
 
 def test_the_facts_are_as_old_as_the_begin_of_their_read(checkpoints: Checkpoints) -> None:

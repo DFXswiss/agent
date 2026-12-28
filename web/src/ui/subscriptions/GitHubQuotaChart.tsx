@@ -22,7 +22,7 @@ import {
   scarcestFirst,
 } from '../../core/platform/github-quota';
 import { requestErrorCode } from '../../core/requests/client';
-import { FREE_ROW, FreeShare } from '../calm/FreeShare';
+import { FREE_ROW, FreeShare, freeTone } from '../calm/FreeShare';
 import { Overview, OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
 import { Chart } from '../charts/Chart';
 import type { ChartAxis, SeriesToken } from '../charts/types';
@@ -168,10 +168,10 @@ function Figures({ quota: { free, held } }: { readonly quota: GitHubQuota }) {
 }
 
 /** The bar of a row, as the one beside the large figure (`FreeShare`) but as wide as its cell; the hub's share is always
- *  0 to 100. */
+ *  0 to 100. At 0 it is empty and the figure of the row is red, as the large one. */
 const RowBar = ({ percent }: { readonly percent: number }) => (
   <span className="inline-flex h-1.5 w-full overflow-hidden rounded bg-gray-200" aria-hidden="true">
-    <span className={percent === 0 ? 'bg-red-700' : 'bg-blue-700'} style={{ width: `${percent}%` }} />
+    <span className="bg-blue-700" style={{ width: `${percent}%` }} />
   </span>
 );
 
@@ -199,7 +199,7 @@ export function QuotaRow({ item }: RowProps<QuotaLine>) {
     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,12rem)_6rem_12rem]">
       {name}
       <strong
-        className="text-right font-bold tabular-nums text-gray-900 sm:order-1"
+        className={`text-right font-bold tabular-nums sm:order-1 ${freeTone(now.percent)}`}
         data-testid="subscriptions.github.row.free"
       >
         {t('subscriptions.github.now', { percent: percent(now.percent) })}

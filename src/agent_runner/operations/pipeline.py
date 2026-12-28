@@ -90,7 +90,7 @@
    S2b) ends `timeout` without a retry and says to check that service first. A planned restart avoids that with a drain
    (`drain.py`): while its marker holds, no executor starts - checked in the transaction that would set `executing` -,
    an accepted operation stays `accepted` until the release ends the drain (`drain_held` in the log, once per
-   operation).
+   operation); a new test run starts all the same (`drain.UNHELD`).
 5. **Result** (`_finish`): in **one** transaction the outbox `event` `operation.result` (encrypted `{operation_id,
    status, connection_of?, dedupe_tag?, result|error}`; `result` is the stored form of `contentfree.result`, without
    file contents - the answer to the session keeps the whole result, owner decision of 2026-12-12; a duplicate on
@@ -1310,7 +1310,7 @@ class Pipeline:
         transition = {"operation_id": op.id, "state": "executing", "at": self.env.at()}
         async with self.env.transaction() as conn:
             # a drain and this step serialize on its lock (`drain.py`): held, the operation stays `accepted`
-            held = await drain.hold(conn, self.now())
+            held = await drain.hold(conn, op.type, self.now())
             if not held:
                 await self.env.outbox.enqueue(conn, "operation_transition", transition)
                 await records.update(conn, op.id, state="executing")

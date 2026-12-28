@@ -32,6 +32,7 @@ from agent_hub.capacity import later as later_store
 from agent_hub.device.runner_version import KEPT_DISK_VERSION
 from agent_hub.errors import HubError
 from agent_hub.features import WORK_VM_ANYWHERE, WORK_VM_ONE_CORE_ALL, Switches
+from agent_hub.http import timing
 from agent_hub.runplace import store as runplace
 from agent_hub.scheduler import diskroom, occupancy
 from agent_hub.sessions.taskstate import TaskRow
@@ -1128,6 +1129,64 @@ def test_a_start_that_waited_for_the_disk_past_the_backstop_ends(scene: Moves) -
     assert ticket_of(scene, session)[2] is True
 
 
+def test_a_placement_lets_the_backstop_count_anew(scene: Moves) -> None:
+    """A placement found the disk, so the wait before it is over (`starts.counted`): once its target refused it, a wait
+    for the disk has the whole backstop. Red before: the first poll that found the disk short again ended the start."""
+    _task, session = scene.task(state="working")
+
+    def asked(room: dict[str, int] = FULL) -> Any:
+        scene.desk.online(scene.short, FULL)
+        scene.desk.online(scene.room, room)
+        return poll(scene, session)
+
+    assert waits(asked()) == ("waiting", starts.DISK)
+    scene.desk.hub.clock.advance(int(starts.BACKSTOP.total_seconds()) - 10)
+    placed = asked(ROOMY)
+    assert placed["state"] == "placed"
+    assert store_report(scene, placed["placement_id"], "refused", "no_room") == {"state": "refused"}
+    scene.desk.hub.clock.advance(120)  # past the time the target is held back after its refusal
+    assert waits(asked()) == ("waiting", starts.DISK)
+    scene.desk.hub.clock.advance(int(starts.BACKSTOP.total_seconds()))
+    answer = asked()
+    assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.WAIT)
+
+
+@pytest.mark.parametrize("end", ["ended", "lost", "source_gone"])
+def test_the_backstop_counts_from_the_end_of_a_placement_that_outlived_it(scene: Moves, end: str) -> None:
+    """A placement that lived longer than the backstop before it ended without a start (`_give_back`, `_cancelled`):
+    the wait for the disk after it has the whole backstop. Red before: its first poll ended the start."""
+    _task, session, placement = placed_on_room(scene)
+    assert store_report(scene, placement, "accepted") == {"state": "accepted"}
+    lived = 0
+    while lived <= int(starts.BACKSTOP.total_seconds()):
+        scene.desk.hub.clock.advance(60)
+        lived += 60
+        assert store_report(scene, placement, "alive") == {"state": "accepted"}
+        assert poll(scene, session)["placement_state"] == "accepted"
+    if end == "ended":
+        assert store_report(scene, placement, "ended") == {"state": "ended"}
+    else:
+        scene.desk.hub.clock.advance(int(work.ATTEMPT_LEASE.total_seconds()) + 1)
+        if end == "source_gone":
+            assert store_report(scene, placement, "alive") == {"state": "cancelled"}
+
+    def asked() -> Any:
+        for device in (scene.short, scene.room):
+            scene.desk.online(device, FULL)
+        return poll(scene, session)
+
+    assert waits(asked()) == ("waiting", starts.DISK)
+    [(_target, state, reason)] = placements(scene, session)
+    assert (state, reason) == {
+        "ended": ("ended", None),
+        "lost": ("lost", work.REASON_LOST),
+        "source_gone": ("cancelled", work.SOURCE_GONE),
+    }[end]
+    scene.desk.hub.clock.advance(int(starts.BACKSTOP.total_seconds()))
+    answer = asked()
+    assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.WAIT)
+
+
 def test_a_placed_start_that_waits_during_a_rollout_is_not_ended_and_says_so(scene: Moves) -> None:
     """PR 3021: the wait for the disk of any device counts from the end of the rollout that holds the caller closed."""
     _task, session = scene.task(state="working")
@@ -1221,6 +1280,26 @@ def test_a_suspended_session_keeps_the_waiting_ticket_of_its_test_run(scene: Mov
     assert (answer["state"], answer["device_id"]) == ("placed", scene.room.id)
     again = poll(scene, session)  # a live placement: `unjudged` as well
     assert (again["state"], again["placement_id"]) == ("placed", answer["placement_id"])
+
+
+def test_an_early_poll_of_a_suspended_session_asks_once_for_its_running_test_run(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The poll before the ticket's retry time of a session outside `starts.LIVE` sends `starts.TEST_RUNNING` exactly
+    once, by the hub's own figures (`agent_hub.http.timing`)."""
+    _task, session = scene.task(state="working")
+    started_run(scene, session)
+    scene.desk.online(scene.short, FULL)
+    scene.desk.online(scene.room, FULL)
+    assert waits(poll(scene, session)) == ("waiting", starts.DISK)
+    scene.desk.execute("UPDATE hub.session SET state = 'suspended' WHERE id = %s", session)
+    figures = timing.Timings()
+    with monkeypatch.context() as recording:
+        recording.setattr(timing, "TIMINGS", figures)
+        assert poll(scene, session) == {"state": "waiting"}
+    asked = timing.shape_of(starts.TEST_RUNNING)
+    sent = [item for item in figures.snapshot().statements if item.owner.startswith("POST ")]
+    assert sum(item.count for item in sent if item.shape == asked) == 1, sent
 
 
 @pytest.mark.parametrize("running", [None, "succeeded"], ids=["no-test-run", "test-run-ended"])
