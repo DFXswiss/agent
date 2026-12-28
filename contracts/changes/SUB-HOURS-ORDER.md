@@ -57,5 +57,6 @@ For `GET /v1/me/subscriptions/usage/hours` and `GET /v1/orgs/{org}/usage/hours`:
 - An agent tool from before this change sends neither `partial` nor `order`, so its request cannot be told from the first one of the current clients: it keeps reporting `response_invalid` until it is updated.
 - A made answer is handed out only once the audit rows of the reads that ordered it are on the disk ([ADR-063](../../docs/platform/adr/063-audit-completeness-and-volume.md) §3, amendment of 2026-12-28); until then the answer is the pending one with `state` `working`, which every client of this change already reads.
   The hub knows that from a confirmation of its own, outside every request, and compares no position in the log, so an answer whose read row a crash of the database lost is never handed out: the next request orders the figures anew.
-  A failed order holds no figure, so its failure is answered at once, to one request; the next request orders the figures anew.
+  A failed order holds no figure, so its failure is answered at once, to one request, also of several at the same time; the next request orders the figures anew.
+  The same holds for the summary and for an ordered span of `GET /v1/me/subscriptions/usage` (SUB-USAGE-ORDER).
   A page that names no order and takes a failure orders nothing with it, so its next read orders its span and draws bars with its repetition.

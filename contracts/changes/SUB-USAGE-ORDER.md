@@ -23,6 +23,11 @@ The hub read and computed the use of a chosen span inside `GET /v1/me/subscripti
 - A span without `until` ends when the work of the order begins, at most 92 days after `since`.
 - The span is checked when its order is left and not again when it is asked for, so one of almost 92 days stays valid while its client asks again.
 - An order answers the parameters it was left for: a request that names it with others leaves an order of its own.
+- Since PR-3672 ([ADR-063](../../docs/platform/adr/063-audit-completeness-and-volume.md) §3, amendment of 2026-12-28) a made answer leaves only once the audit rows of the reads that ordered it are on the disk.
+  Until then a request with `order` gets the pending answer with `state` `working`, and a request without `order` for a `range` gets the `429` again; its answer stays kept until it may leave.
+  The answers that hold no figure (the pending answer, that `429`, the failure of the work) commit their audit rows without waiting for the disk; an answer with the figures of a running window commits as before.
+  A failure of the work is the answer of one request; the next one leaves a new order.
+  No field and no status changes, so every client of this change reads these answers already.
 
 ## Clients
 
