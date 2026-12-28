@@ -386,6 +386,8 @@ machine, so only a bridge that holds them up gets there - and the test fails."""
 OWNER_BEATS = 3
 """How often the owner's tab already open asks its site while the bridge is busy before the bridge may go on: more than
 the requests that were on their way when it became busy."""
+SETTLING_WAITS = 2
+"""The settling waits of a `type` with `submit` (`Operation.type`): after the Enter, and before the page is read."""
 
 
 def _within_patience(condition: Callable[[], bool]) -> bool:
@@ -435,11 +437,15 @@ class OwnerAtWork:
         return "new" in tags and tags.count("open") >= OWNER_BEATS
 
 
-def _busy_settling(patch: pytest.MonkeyPatch, owner: OwnerAtWork) -> None:
-    """The first settling wait of a `type` goes on, as the bridge itself waits, until the owner's tabs went on."""
+def _busy_settling(patch: pytest.MonkeyPatch, owner: OwnerAtWork) -> list[float]:
+    """The first settling wait of a `type` goes on, as the bridge itself waits, until the owner's tabs went on. The
+    answer collects every settling wait that goes through `Browser.wait`, the wait that keeps reading."""
     waiting = hostchrome.Browser.wait
+    settled: list[float] = []
 
     def settle(browser: hostchrome.Browser, seconds: float) -> None:
+        if seconds == hostchrome.SETTLE_SECONDS:
+            settled.append(seconds)
         if seconds == hostchrome.SETTLE_SECONDS and not owner.went_on.is_set():
             owner.begin()
             until = time.monotonic() + OWNER_PATIENCE
@@ -449,6 +455,7 @@ def _busy_settling(patch: pytest.MonkeyPatch, owner: OwnerAtWork) -> None:
         waiting(browser, seconds)
 
     patch.setattr(hostchrome.Browser, "wait", settle)
+    return settled
 
 
 def _busy_first_own_lookup(patch: pytest.MonkeyPatch, owner: OwnerAtWork) -> None:
@@ -486,13 +493,16 @@ def test_the_owners_tabs_run_on_while_the_bridge_is_busy_in_the_real_chrome(
     The order of the events shows it, no time: the bridge becomes busy - in the first settling wait, in the lookups of
     the names, in that first lookup - and stays so until the owner's new tab, opened meanwhile, asked its site and the
     open one went on asking its own (`OwnerAtWork`). A bridge that holds them up stays busy until `OWNER_PATIENCE` and
-    fails. The `navigate` gives up all four lookups while they still run, never waiting for one."""
+    fails. The `navigate` gives up all four lookups while they still run, never waiting for one. A `type` with `submit`
+    settles twice, and the owner's tabs go on during one wait: both must go through `Browser.wait`, so a plain sleep in
+    place of either one fails (`SETTLING_WAITS`)."""
     base = str(request.getfixturevalue(kind))
     patch = cast(pytest.MonkeyPatch, request.getfixturevalue("monkeypatch"))
     owner = OwnerAtWork(user_home, base.replace("/start", "/beat?new"))
     answered = threading.Event()
     begun: set[str] = set()
     ended: list[str] = []
+    settled: list[float] = []
 
     def slow(host: str) -> list[str]:
         if host.startswith("slow") and action == "first own lookup":
@@ -521,7 +531,7 @@ def test_the_owners_tabs_run_on_while_the_bridge_is_busy_in_the_real_chrome(
     _open_owner_tab(user_home, base.replace("/start", "/beat?open"))
     assert _within_patience(lambda: "open" in [tag for tag, _at in list(Pages.beats)]), "the open tab asks its site"
     if action == "type":
-        _busy_settling(patch, owner)
+        settled = _busy_settling(patch, owner)
     elif action == "first own lookup":
         _busy_first_own_lookup(patch, owner)
     else:
@@ -534,5 +544,7 @@ def test_the_owners_tabs_run_on_while_the_bridge_is_busy_in_the_real_chrome(
         answered.set()
     assert answer["ok"] is True, answer
     assert owner.went_on.is_set(), "the operation ended before the owner's tabs went on"
+    if action == "type":
+        assert len(settled) == SETTLING_WAITS, "a settling wait did not keep reading the browser's messages"
     if action == "navigate":
         assert still_running == (SLOW_NAMES, [])  # never the four lookups one by one
