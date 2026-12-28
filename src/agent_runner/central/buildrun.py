@@ -12,8 +12,8 @@
   head archive only to the device of a build's current placement and takes the image archive only from it.
 - **The pass** (`builds_step`, reconcile step 74): while this installation acts as a central executor
   (`agent_runner.central.role.acting`), every order of `central.builds` that names a step is carried out once per
-  attempt the hub names (`attempt`) and reported to `POST /v1/device/central-builds/steps`; a step whose image archive
-  is not complete yet waits for it and reports nothing. Then the spool keeps only the files of the builds still
+  state, placement and attempt the hub names (`reported_as`) and reported to `POST /v1/device/central-builds/steps`; a
+  step whose image archive is not complete yet waits for it and reports nothing. Then the spool keeps only the files of the builds still
   ordered, and `seams.keep` forgets the others.
 - **The reads at GitHub** (`AppReads`): an installation token of the rule's App (`github_app` record), narrowed at
   GitHub to the rule's repository and the permission Contents read (`agent_runner.github.app.mint`), kept in memory for
@@ -202,14 +202,26 @@ def registry_of(record: Mapping[str, Any], host: str) -> publish.Publisher:
 RULES = "rules.json"
 """The executor's local store of the verified rule versions (`builds.Rules`), beside the spool."""
 
+Reported = tuple[str, str, str, int, int]
+"""An order the executor reported (`reported_as`): the build, its state, the step, the attempt and the placement."""
+
+
+def reported_as(order: Mapping[str, Any]) -> Reported:
+    """What makes an order of `central.builds` another one than the order reported before. The state belongs to it: the
+    states `upload` and `publish` both order the step `publish` with the same attempt, the first for the archive's
+    `received`, the second for the push. So does the placement: a build whose device was lost during the upload is
+    built again elsewhere and uploads once more with the same attempt."""
+    placement = int(order.get("placement") or 0)
+    return str(order["build_id"]), str(order["state"]), str(order["step"]), int(order["attempt"]), placement
+
 
 @dataclass
 class State:
-    """What the executor keeps between passes: the verified rule versions (also in its local store) and the attempts
-    it reported."""
+    """What the executor keeps between passes: the verified rule versions (also in its local store) and the orders it
+    reported."""
 
     rules: builds.Rules
-    reported: set[tuple[str, str, int]] = field(default_factory=set)
+    reported: set[Reported] = field(default_factory=set)
     images: dict[str, tuple[str, str]] = field(default_factory=dict)
     """Build ID -> the digest and the revision tag an external build published, until its report reached the hub."""
     channel: archive.Channel | None = None
@@ -375,14 +387,14 @@ async def builds_step(run: Run) -> None:
     # writes, cuts or renames a partial file of up to 64 GiB, and the first call starts the channel
     await asyncio.to_thread(serve, context, kept, orders)
     for order in orders:
-        key = (str(order["build_id"]), str(order["step"]), int(order["attempt"]))
-        if order.get("step") is None or key in kept.reported:
+        key, build = reported_as(order), str(order["build_id"])
+        if order["step"] is None or key in kept.reported:
             continue
-        outcome, reason = await steps_of(context, kept, key[0]).run(order)
+        outcome, reason = await steps_of(context, kept, build).run(order)
         if outcome == builds.WAITING:
             continue
-        body = {"build_id": key[0], "step": key[1], "outcome": outcome, "reason": reason}
-        published = kept.images.get(key[0]) if outcome == "published" else None
+        body = {"build_id": build, "step": str(order["step"]), "outcome": outcome, "reason": reason}
+        published = kept.images.get(build) if outcome == "published" else None
         if published is not None:  # an external rule's image: the digest a consumer pins and its revision tag
             body.update({"digest": published[0], "tag": published[1]})
         try:
@@ -390,7 +402,7 @@ async def builds_step(run: Run) -> None:
         except (HubRefusal, HubTransportError):
             continue  # reported again at the next pass
         kept.reported.add(key)
-        kept.images.pop(key[0], None)
+        kept.images.pop(build, None)
     ordered = [str(order["build_id"]) for order in orders]
     await asyncio.to_thread(keep_spool, context, ordered)
     buildseams.keep(context, ordered)

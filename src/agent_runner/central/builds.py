@@ -47,9 +47,6 @@ outcome the executor reports (`POST /v1/device/central-builds/steps`):
 The spool (`Spool`) holds at most one head archive and one image archive per build; both are removed once the build is
 no longer ordered (`Spool.keep`). It is the executor's own directory `<home>/central-builds` (`buildrun.SPOOL`); a
 runner device that builds keeps its files apart in `<home>/central-device-builds` (`agent_runner.ci.central_build`).
-The head archive stays for as long as the build is ordered. So a build that is ordered in the state `upload` without
-its head archive was not ordered for a while (the hub's switch `central_builds` was off): the device dropped its image
-archive as well and uploads nothing any more, and the step ends `error` with `image_missing` instead of waiting.
 """
 
 from __future__ import annotations
@@ -376,9 +373,9 @@ class Steps:
     async def _publish(self, rule: Mapping[str, Any], order: Mapping[str, Any]) -> tuple[str, str | None]:
         archive = self.spool.image(str(order["build_id"]))
         if not archive.is_file():
-            if order["state"] == "upload" and self.spool.head(str(order["build_id"])).is_file():
+            if order["state"] == "upload":
                 return WAITING, None  # the device still uploads it over the archive channel
-            raise Refused("image_missing")  # also an upload whose archives were dropped (module docstring, the spool)
+            raise Refused("image_missing")
         if order["state"] == "upload":
             return "received", None
         try:

@@ -477,11 +477,11 @@ No setting on a host turns the builds on or off.
 
 - Before it is switched on in an environment: the records and rules of section 9 and, for external rules, the socket of section 9a are there, and the archive channel below is set up; all of it can be prepared while the switch is off.
 - Check: `curl -s https://<hub>/v1/config` names `features.central_builds`.
-- Off, the hub orders no build and reads no branch head; the rules stay stored and listed.
-  A build that runs at that moment is cancelled on its device and its VM deleted, and its row stays as it was.
-- On again, the loop goes on from the newest row of every rule.
-  A build whose archives are gone ends `failed` or `error` (`image_missing`); the rule builds its next head, or the current one after a new version of the rule is signed (section 9 step 5).
-- Way back: the switch off by a pull request.
+- Off, the hub orders no new build and reads no branch head; the rules stay stored and listed, and a waiting build stays `waiting`.
+  A build that runs at that moment (`judge` to `publish`) is finished: it is placed, built, uploaded and published, and its reports are taken.
+- Check that nothing runs any more: `SELECT DISTINCT ON (rule_id) label, state FROM hub.central_build ORDER BY rule_id, n DESC` names only `waiting` and ended states.
+- On again, the next pass judges the current head of every rule and starts the waiting builds.
+- Way back: the switch off by a pull request; it stops no build that runs.
 
 Built: the hub's loop, its states, the placement, the desired-state fields and the reports; the executor's steps (`agent_runner.central.builds`); the device's build job (`agent_runner.ci.central_build`) with its `ci.job` rows; the archive channel kinds `ci_head` and `ci_image` of the chunked form.
 Built as well: the CI area's build without a repository (`agent_runner.ci.central_build.build`, pull request #1461): the device builds from the head archive in its spool in a fresh CI VM of scope `ci` of the rule's fixed task, billed to that task's main session and ended by its organization's credit, which the hub's order names (`org_id`, `wg_id`, `session_id`).
@@ -515,18 +515,19 @@ The central secrets are those of develop: records stored before this release kee
 
 Checks after the hub release, each read-only:
 
-1. The job runs: the hub's log shows no error of `centralbuilds.loop`, and while the switch is off or no rule is in force it reads nothing.
+1. The job runs: the hub's log shows no error of `centralbuilds.loop`, and while the switch is off or no rule is in force it reads no branch head.
+   It still reads the rules and their newest builds then; with the switch on it can also refresh what GitHub says of the App's installation.
 2. A rule's branch is read: the hub's log shows `centralbuilds.read label=<label> head=<sha> failure=None ...` once per change of the read, and the audit row `central_build.read` carries the label and the head.
    A failed read shows `head=None`, GitHub's code (`failure=`), HTTP status (`status=`), the App account's quota (`remaining=`, `limit=`, `reset=` in UTC) and GitHub's message (`message=`) in the log line, once until it changes.
    The audit row `central_build.read` carries the same without the message, and `hub.central_build_read` keeps all of it.
    The codes: `not_configured` without the hub's read App, `not_found` for a branch the App cannot see or that does not exist, `rate_limited` or `throttled` while the account's quota is spent until `reset`.
 3. A build's states: the audit rows `central_build.state` with the build's ID, the rule's label, the state and its reason, one per state, and the log line `centralbuilds.loop rows=<n>` of every pass that wrote some.
-4. With the switch on, a build that waits names why by its newest row: `waiting` (no executor that announced `central.builds`, reported its channel and holds the rule's `registry_token` and `github_app` records), `placing` (no runner device of the platform with `ci.central_build` and room for the rule's cores), `error` with `unreachable`, `lost`, `executor_lost` or `no_owner`.
+4. A build that waits names why by its newest row (with the switch off a `waiting` one waits for the switch): `waiting` (no executor that announced `central.builds`, reported its channel and holds the rule's `registry_token` and `github_app` records), `placing` (no runner device of the platform with `ci.central_build` and room for the rule's cores), `error` with `unreachable`, `lost`, `executor_lost` or `no_owner`.
    `no_owner`: the rule's fixed task is gone or has no main session, so nobody would bear the build's VM.
    `placing` with `refused`: a device refused the build's VM before it existed (ADR-1774 section 1.4); the hub places it on another eligible device and keeps the refusing one out for its refusal hold.
    `error` with `refused`: the fourth placement of the build was refused (each earlier one refused or lost); the hub judges the same head again at its next poll.
 
-Way back of the hub part: the switch `central_builds` off; the tables stay, and the hub orders no build any more.
+Way back of the hub part: the switch `central_builds` off; the tables stay, and the hub orders no new build any more and finishes those that run.
 No device changes by it, and the channel tags stay on the last image pushed.
 
 ## 11. Operations of P4: the protocol and the execution (part 6)

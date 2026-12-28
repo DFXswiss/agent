@@ -226,7 +226,6 @@ def test_publish_without_the_socket_publishes_nothing(tmp_path: Path) -> None:
 
 def test_an_upload_in_progress_reads_no_socket(tmp_path: Path) -> None:
     found = steps(tmp_path, Reads(), registry(IMAGE), credentials=socket_refusing(credsocket.UNAVAILABLE))
-    builds.Spool(tmp_path).head(str(order("publish")["build_id"])).write_bytes(b"head")
     assert run(found, order("publish", state="upload")) == (builds.WAITING, None)
 
 
