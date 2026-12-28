@@ -30,6 +30,9 @@ cases. That is proven by its work, not by a time: `EXPLAIN (ANALYZE)` of the cus
 (`_one_page`) shows the index scan return exactly `SCAN_PAGE_LIMIT` rows with no filter beside its index condition. Its
 time stays under the bound of every statement: the first execution after `quiet`'s checkpoint reads about 1,000 buffers
 cold (21 to 30 ms on a 1-core work VM in Review 1 of #1970 at 4b2c88f), the warm ones take 2 to 3 ms.
+
+Every test run (ADR-3753): `test_every_read_of_the_check_reads_by_its_index_in_its_generic_plan` proves the plans, the
+page of undecided cases and the answers with the same assertions on the volume `SMALL`, without a time.
 """
 
 from __future__ import annotations
@@ -51,13 +54,16 @@ from agent_hub.notices import moved_target
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.quiet import quiet
 
-pytestmark = [pytest.mark.timing]
 TASKS = 300_000
 DEVICES = 50
 CASES = 260_000
 """Cases of other sessions: a found and an ordered row each, a delivered row for every second one (650,000 rows)."""
 TRANSITIONS, OPERATIONS = 200_000, 200_000
 LISTED = 30
+FULL = {"tasks": TASKS, "cases": CASES, "transitions": TRANSITIONS, "operations": OPERATIONS}
+SMALL = {"tasks": 3_000, "cases": 8_000, "transitions": 2_000, "operations": 2_000}
+"""The volume of the test every run executes: a ninth of its cases are within `store.SCAN_WINDOW`, still more than the
+`store.SCAN_PAGE_LIMIT` of one read of undecided cases."""
 EXECUTIONS = 16
 """Executions per connection: the first five custom, from the sixth prepared on the server, then generic plans."""
 BOUND_MS = 100.0
@@ -132,20 +138,17 @@ _SEED = (
 )
 
 
-def _seed(database: HubDatabase, now: datetime) -> dict[str, Any]:
-    """`_SEED` at the volume of the module docstring, then a quiet database; the measured IDs."""
+def _seed(database: HubDatabase, now: datetime, volume: dict[str, int]) -> dict[str, Any]:
+    """`_SEED` at `volume` (`FULL`: the module docstring's); the measured IDs."""
     values = {
         "org": str(uuid7()),
         "wg": str(uuid7()),
         "owner": str(uuid7()),
         "device": str(uuid7()),
         "now": now,
-        "tasks": TASKS,
         "devices": DEVICES,
-        "cases": CASES,
-        "transitions": TRANSITIONS,
-        "operations": OPERATIONS,
         "listed": LISTED,
+        **volume,
     }
     with database.admin() as admin:
         for statement in _SEED:
@@ -155,10 +158,9 @@ def _seed(database: HubDatabase, now: datetime) -> dict[str, Any]:
         [(session, task, case)] = admin.execute(
             "SELECT md5('ms0')::uuid, md5('mt0')::uuid, md5('mc0')::uuid"
         ).fetchall()
-    assert events >= 600_000, events
-    assert tasks >= TASKS, tasks
+    assert events >= volume["cases"] * 5 // 2, events  # found and ordered each, every second one delivered
+    assert tasks >= volume["tasks"], tasks
     print(f"\nseeded {events} moved_target_event rows, {tasks} tasks")
-    quiet(database, *_SEEDED)
     return {"device": values["device"], "session": session, "task": task, "case": case}
 
 
@@ -228,6 +230,15 @@ def _plan(connection: psycopg.Connection[Any], statement: str) -> str:
     return "\n".join(row[0] for row in rows)
 
 
+def _plan_by_index(connection: psycopg.Connection[Any], name: str, statement: str) -> str:
+    """The generic plan of `statement`: no sequential scan of a seeded table, and the indexes of `INDEXES` named."""
+    plan = _plan(connection, statement)
+    assert not _SCANNED.search(plan), f"{name}\n{plan}"
+    for index in INDEXES.get(name, ()):
+        assert index in plan, f"{name} does not name {index}\n{plan}"
+    return plan
+
+
 def _timed(connection: psycopg.Connection[Any], statement: str, params: Any) -> tuple[list[float], int]:
     took: list[float] = []
     rows = 0
@@ -271,9 +282,59 @@ def _one_page(connection: psycopg.Connection[Any], statement: str, params: dict[
     assert [line for line in conditions if "Filter" in line] == [], text
 
 
+def _answers(
+    default: psycopg.Connection[Any],
+    forced: psycopg.Connection[Any],
+    name: str,
+    read: tuple[str, Any],
+    plan: str,
+    answered: int,
+) -> None:
+    """The rows two reads of the check answer, and the work of the read of undecided cases: in the custom and in the
+    forced generic plan the index scan is entered at the cursor and returns exactly one page, with no filter beside its
+    index condition (`_one_page`)."""
+    statement, params = read
+    if name == "notices._LISTED":
+        assert answered == LISTED, answered
+        print(plan)
+    if name == "store._UNDECIDED":
+        assert UNDECIDED_COND in plan, plan
+        assert answered == store.SCAN_PAGE_LIMIT, answered
+        _one_page(default, statement, params, generic=False)
+        _one_page(forced, statement, params, generic=True)
+
+
+def test_every_read_of_the_check_reads_by_its_index_in_its_generic_plan(migrated_db: HubDatabase) -> None:
+    """With the statistics of `SMALL`, and with sequential and bitmap scans off, so that a small table names the index a
+    large one is read by: a sequential scan is left only where no index serves the statement. A read answers the same
+    rows with a custom and with its generic plan."""
+    now = datetime.now().astimezone() - timedelta(seconds=1)
+    ids = _seed(migrated_db, now, SMALL)
+    with migrated_db.admin() as admin:
+        admin.execute(f"ANALYZE {', '.join(_SEEDED)}")
+    with (
+        migrated_db.connect(migrated_db.writer_role, autocommit=True) as default,
+        migrated_db.connect(migrated_db.writer_role, autocommit=True) as forced,
+    ):
+        for connection in (default, forced):
+            connection.execute("SET enable_seqscan = off")
+            connection.execute("SET enable_bitmapscan = off")
+        default.execute("SET plan_cache_mode = force_custom_plan")
+        forced.execute("SET plan_cache_mode = force_generic_plan")
+        for name, statement in INSERTS.items():
+            _plan_by_index(forced, name, statement)
+        for name, read in _statements(ids, now).items():
+            plan = _plan_by_index(forced, name, read[0])
+            rows = default.execute(*read).fetchall()
+            assert forced.execute(*read, prepare=True).fetchall() == rows, name
+            _answers(default, forced, name, read, plan, len(rows))
+
+
+@pytest.mark.timing
 def test_every_read_of_the_check_stays_within_the_bound_in_its_generic_plan(migrated_db: HubDatabase) -> None:
     now = datetime.now().astimezone() - timedelta(seconds=1)
-    ids = _seed(migrated_db, now)
+    ids = _seed(migrated_db, now, FULL)
+    quiet(migrated_db, *_SEEDED)
     statements = _statements(ids, now)
     over: list[str] = []
     with (
@@ -282,26 +343,13 @@ def test_every_read_of_the_check_stays_within_the_bound_in_its_generic_plan(migr
     ):
         forced.execute("SET plan_cache_mode = force_generic_plan")
         for name, statement in INSERTS.items():
-            plan = _plan(forced, statement)
-            assert not _SCANNED.search(plan), f"{name}\n{plan}"
+            _plan_by_index(forced, name, statement)
         for name, (statement, params) in statements.items():
-            plan = _plan(forced, statement)
-            assert not _SCANNED.search(plan), f"{name}\n{plan}"
-            for index in INDEXES.get(name, ()):
-                assert index in plan, f"{name} does not name {index}\n{plan}"
+            plan = _plan_by_index(forced, name, statement)
             by_default, answered = _timed(default, statement, params)
             by_force, forced_answered = _timed(forced, statement, params)
             assert answered == forced_answered, name
-            if name == "notices._LISTED":
-                assert answered == LISTED, answered
-                print(plan)
-            if name == "store._UNDECIDED":
-                assert UNDECIDED_COND in plan, plan
-                assert answered == store.SCAN_PAGE_LIMIT, answered
-                # the work, not the time: in the custom and in the forced generic plan the index scan is entered at
-                # the cursor and returns exactly one page, with no filter beside its index condition
-                _one_page(default, statement, params, generic=False)
-                _one_page(forced, statement, params, generic=True)
+            _answers(default, forced, name, (statement, params), plan, answered)
             print(
                 f"{name}: ms max default {max(by_default):.1f}, forced generic {max(by_force):.1f}"
                 f" (median {sorted(by_force)[EXECUTIONS // 2]:.1f})"
