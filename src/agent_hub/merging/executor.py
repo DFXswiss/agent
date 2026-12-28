@@ -217,11 +217,13 @@ the core repositories by `pull_record_pull_key` and `pull_record_outside_review`
 _WORKFLOWS_AT_HEAD = (
     "SELECT f.facts -> 'changes_workflows' FROM hub.core_repo r JOIN hub.core_pull_facts f ON f.repo_id = r.id"
     " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND f.number = %(number)s"
-    " AND f.head_sha = %(head)s AND f.base_ref = %(base)s"
+    " AND r.coordinated AND f.head_sha = %(head)s AND f.base_ref = %(base)s"
 )
 """The kept fact whether exactly the pinned head changes a workflow file (`hubfacts.WORKFLOWS`) against exactly the
 pinned base, of a pull request of the core repositories: by the unique name of a listed `hub.core_repo`
-(`core_repo_listed_name`, `unlisted_at IS NULL`, so an unlisted row of the same name never matches) and the primary key
+(`core_repo_listed_name`, `unlisted_at IS NULL`, so an unlisted row of the same name never matches; a repository read
+only for the overview, `coordinated` false, is for coordination what an unlisted one is, ADR-1516 section 2, so its
+facts never tell either) and the primary key
 of `hub.core_pull_facts`, at most one row; head and base only filter that row."""
 _WORKFLOWS_OUTSIDE = (
     "SELECT p.merge_facts -> 'changes_workflows' FROM hub.pull_record_pull p"

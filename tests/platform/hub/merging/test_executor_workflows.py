@@ -139,6 +139,19 @@ def test_an_unlisted_repository_row_never_tells(checkpoints: Checkpoints) -> Non
     assert executor.scoped(pool, row_of(checkpoints, ident)).workflows is None
 
 
+def test_a_repository_read_only_for_the_overview_never_tells(checkpoints: Checkpoints) -> None:
+    """ADR-1516 section 2: a listed repository the hub reads only for the overview (`coordinated` false) is for
+    coordination what an unlisted one is, so its kept facts are not known to the merge writer."""
+    engine = Engine()
+    ident = queued(checkpoints, 73, engine)
+    kept(checkpoints, 73, {"changes_workflows": False})
+    pool = checkpoints.outbox.hub.pool
+    assert executor.scoped(pool, row_of(checkpoints, ident)).workflows is False
+    desk = checkpoints.outbox.desk
+    desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", repo_id(checkpoints))
+    assert executor.scoped(pool, row_of(checkpoints, ident)).workflows is None
+
+
 def test_a_pull_request_outside_the_core_reads_the_fact_of_its_own_row(checkpoints: Checkpoints) -> None:
     """A request of `requests.OUTSIDE` takes the fact of the build kept on its `hub.pull_record_pull` row, of exactly
     its pinned head (`executor._WORKFLOWS_OUTSIDE`)."""
