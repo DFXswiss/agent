@@ -4732,6 +4732,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     A refusal, or 14 days without a decision, ends that operation and not the task.
   - An admin sees every repository with its workgroups and people, every workgroup with its repositories, and on every admission of a person what that person gains.
     An admin is never locked out: they can make a missing assignment in one step, and a merge they ask for in person needs none ([E-102](#e-102)).
+  - A person's own act through their own GitHub account ([ADR-3726](adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)) needs only that the person reaches the repository; GitHub judges the right.
+    For a repository outside their reach the platform answers as if it did not exist.
   - Every page and every read route shows a repository and what the platform knows about it only to members of a workgroup it is assigned to and to admins.
     A shown count follows the same bound: the hub computes it in the background for each reach and stores it ([E-101](#e-101)).
   - Rules that belong to a repository, such as its protected branches and merge criteria, are kept once per repository, carried over with today's values and, where several workgroups differ, with the strictest.
@@ -4742,13 +4744,14 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   They belong to the people, not to a repository.
   Many small workgroups cost more: each has its own session VM, and a Mac is booked per workgroup ([E-86](#e-86)).
 - **Open for the owner's confirmation** (decided by the coordinating agent, not by the owner; the reasons are in [ADR-3765](adr/3765-the-platform-decides-who-reaches-a-repository.md) section 9):
-  - **Public repositories:** reading the public content needs no assignment, because anybody can read it without the platform; every write, and everything the platform knows about the repository, needs one.
+  - **Public repositories:** reading the public content needs no assignment, because anybody can read it without the platform; every write of a task or of the hub, and everything the platform knows about the repository, needs one.
   - **Deploy targets:** a target belongs to the repository at the level of the organization, with an explicit release per workgroup that may roll out, because an assignment must not by itself allow a rollout.
     Each released workgroup gets a copy sealed with its own key, never one with the key of the organization, which every member can open.
   - **Contents that exist already:** what a workgroup holds in its histories stays readable for its members, because it cannot be taken back.
   - **The default workgroup:** it reaches exactly what is assigned to it, and at the cutover what it reaches today, because a special reach would be a second rule beside the assignment.
     Every member of the organization belongs to it ([§8 Punkt 3](#k-8-b3)), so what is assigned to it is open to the whole organization.
   - **Further organizations:** records, assignments and requests belong to one organization each, private organizations included, and nothing widens across organizations, because that would be a decision of its own.
+  - **A person's own act outside their reach:** the platform does not offer it, also where GitHub would allow it, because offering it would show the repository; the person can act on github.com or ask for access.
 - **What the rebuild cannot undo:** contents a member could read until the cutover may be in task messages, whiteboards, checkpoints, reports or copies outside the platform; taking an assignment away ends new access and takes nothing back.
   Because the rollout restores today's state, a repository with sensitive content that a large workgroup reaches today stays open to it until an admin takes it out.
   Rights a person has at GitHub itself stay there.
@@ -4768,7 +4771,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Narrows [E-60](#e-60) and [E-88](#e-88) in one point: the hub merges and coordinates for a workgroup only in repositories assigned to it.
   Keeps [E-64](#e-64) and [E-72](#e-72): they say which identity acts, and this rule says where.
   Keeps [E-76](#e-76) (the hub decides), [E-87](#e-87) (100 ms: the decision reads only the hub's own database), [E-93](#e-93) and [E-101](#e-101) (pages read what the hub stored) and [E-94](#e-94) (every webhook delivery is stored).
-  Keeps [E-102](#e-102): an admin can make every assignment at once, so nothing GitHub allows the owner is refused for good.
+  Keeps [E-102](#e-102): an admin reaches every repository and can make every assignment at once, so nothing GitHub allows the owner is refused for good.
+  Within a person's reach nothing is added to what GitHub asks of their own act.
 - **Umsetzung:** offen – [ADR-3765](adr/3765-the-platform-decides-who-reaches-a-repository.md) and the packages RA-01 to RA-12 of [repository-access/specification.md](repository-access/specification.md).
   What is built today stands under [Offene Abweichungen](#d-offen).
 

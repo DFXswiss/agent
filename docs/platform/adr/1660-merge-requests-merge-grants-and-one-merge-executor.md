@@ -310,6 +310,7 @@ Nothing of it is built yet; until its packages are deployed, the sections above 
   A request a person makes, whichever link it was opened from, needs one workgroup, not archived, that holds the repository's assignment and in which that same person has write access.
   Reading there is not enough, also not together with write access in another workgroup.
   An admin of the organization passes by role, so an admin's own merge needs no assignment.
+  A person's own act ([ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md)), also the merge request of a release that names one, needs only that the person reaches the repository, no write access.
 - **Carried over**: today's values stay.
   Where several workgroups with a repository differ, the strictest value holds, and admins see each difference before the cutover.
   The verdict profile has no stricter value, so an admin chooses it.

@@ -76,6 +76,7 @@ Read in the code at `develop` 09c2b48; the [inventory](../repository-access/inve
   That is what the person may read.
   To **write**, the person needs one workgroup, not archived, that holds the assignment and in which that same person has write access.
   Reading in the workgroup with the repository and writing in another one allows no write.
+  This holds for what the hub writes for the person; the person's own act through their own GitHub account follows section 6.
 - An **admin** reaches every repository record of the organization, to read and to write, by role.
 - An empty list means nothing.
 - Every session has the reach of its task's workgroup, a subagent included, also when the task owner is an admin and also on the routes of the organization.
@@ -153,6 +154,19 @@ Only what GitHub already received finishes, and a token already minted lives for
   An admin passes by role, so a merge an admin asks for in person needs no assignment.
   So the platform refuses an admin nothing for good that GitHub allows ([E-102](../KONZEPT.md#e-102)).
 
+**A person's own act on GitHub** ([ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md)) is judged differently from a merge request of the hub:
+
+- It needs that the person **reaches** the repository, and nothing more: reading in one workgroup with the assignment is enough, and an admin always reaches it.
+  No write access in a workgroup, no further assignment and no merge grant is asked for.
+  Reason: the person's own account writes, and GitHub judges its right at the write; a second condition would make the platform stricter than GitHub ([E-102](../KONZEPT.md#e-102)).
+- Outside the reach, the page and the order of an act answer exactly as for a repository the hub does not know, before any other reason is named.
+  Reason: the page shows the pull request, its branches, its open conditions and earlier acts, and nobody may get contents of a repository not released to them by a detour (the owner's decision 2).
+- The central executor's question right before the write makes the same decision again, so an act ordered before a withdrawal is not written after it.
+- The right GitHub gives an account (`hub.github_right`) decides only which acts the page offers.
+  It never gives reach, because no right on the platform is derived from GitHub (section 1).
+- What follows for a member with rights at GitHub but without reach: they act on github.com, or ask for the repository (section 5).
+  This takes no right from them, and the owner is an admin and never meets it.
+
 ### 7. What people see
 
 - **Per repository** an admin sees every workgroup it is assigned to and every person who reaches it, with the workgroup the person reaches it through.
@@ -206,7 +220,7 @@ They hold until the owner decides otherwise.
 
 1. **Public repositories.**
    Reading the public content (clone, fetch and public data of GitHub) needs no assignment.
-   Every write needs one, and so does everything the platform knows about the repository: links to tasks, pull request records, reviews, to-dos, check starts and the views.
+   Every write of a task or of the hub needs one, and so does everything the platform knows about the repository: links to tasks, pull request records, reviews, to-dos, check starts and the views.
    A read of an unassigned repository first tries the public content, whatever the hub knows of the name, and with a credential that opens no private content, never with a person's own account; only then is it held.
    So a private repository and a name that does not exist look the same.
    Reason: anybody reads the public content without the platform, and tasks read foreign public repositories all the time; what the platform adds is not public.
@@ -230,6 +244,9 @@ They hold until the owner decides otherwise.
    The hub's provider goes on serving one organization ([ADR-1759](1759-one-github-app-for-dfx-agent.md)) until a decision of its own.
    A private organization has its own records and assignments, also where an admin's private organization uses the organization's subscriptions and model accesses ([ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md)); the organization's GitHub connection serves it only through an assignment of the organization.
    Reason: this decision must widen nothing across organizations.
+6. **A person's own act outside their reach.**
+   The platform does not offer it, also where GitHub would allow it (section 6).
+   Reason: the owner's decision 2 and E-102 meet here, and offering the act would show that the repository exists and what its pull request holds.
 
 ### 10. The rollout restores today's state
 
@@ -314,6 +331,7 @@ So a new workgroup is worth it where the people differ, not where only the repos
 - [ADR-2895](2895-the-overview-page-of-a-github-owner.md), [ADR-2925](2925-notes-about-a-pull-request-stay-on-the-platform.md), [ADR-3368](3368-every-open-pull-request-shows-its-next-step.md): who reads.
 - [ADR-1049](1049-milestones.md): the figures and the shown state of a milestone follow the reader's reach, and hidden pull requests are not counted.
 - [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md): the switch and the opt-out of auto-merge, and the write decision a merge request needs.
+- [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): a person's own act needs the person's reach, no longer only the membership in the organization; everything else of it stays (section 6).
 - [ADR-1145](1145-one-review-comment-per-head.md): the claim of a review is unique per repository, no longer per workgroup.
 - [ADR-1759](1759-one-github-app-for-dfx-agent.md), [ADR-1778](1778-github-access-is-the-organizations-decision.md), [ADR-2842](2842-the-hub-acts-through-further-installations-of-its-app.md): the scope of the organization is the outer bound, and the assignment decides within it.
 
