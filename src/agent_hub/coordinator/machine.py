@@ -1541,11 +1541,11 @@ _CONFLICT_ENDS = (NO_VERDICT, CHECKS_REASON, *SESSION_HOLDS, NOT_MERGED)
 def _cause_over(facts: Facts, state: State) -> bool:
     """While the hub leads, what the job `ask` came for is there by now, without a new head: the checks of the head
     ended, also with rows of the heavy runs still open (`ROWS_OPEN`), or the review run has a valid result. The head's
-    steps go on with it. The job of a finished head is over when something else holds it now, when a check went red, rows
-    of the heavy runs are open or a review found a defect, when another request for changes came, or when the changes a
-    person requested were ordered often enough (`REOFFERS`): then the reviewer's word is missing. After any other reason
-    (`rounds`, `no_push`) the job comes again until there is a new head (`_rested`). A job no session got yet is
-    withdrawn then (`_decide`)."""
+    steps go on with it. The job of a finished head is over when something else holds it now, when a check went red,
+    rows of the heavy runs are open or a review found a defect, when another request for changes came, or when the
+    changes a person requested were ordered often enough (`REOFFERS`): then the reviewer's word is missing. After any
+    other reason (`rounds`, `no_push`) the job comes again until there is a new head (`_rested`). A job no session got
+    yet is withdrawn then (`_decide`)."""
     order = state.order
     if not facts.leads or order is None:
         return False
