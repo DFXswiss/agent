@@ -1280,8 +1280,8 @@ class Seeder:
         }
 
     def work_devices(self, org: Org, device: Actor, task: str, session: str, browser: int) -> None:
-        """Learns once whether the hub takes the events of work VMs and browsers (`workvm`), and stores `browser` entries
-        of the action record of the session's browser where it does."""
+        """Learns once whether the hub takes the events of work VMs and browsers (`workvm`), and stores `browser`
+        entries of the action record of the session's browser where it does."""
         if self.workvm is None:
             self.workvm = self.accepts_workvm(org, task, session)
         if self.workvm:

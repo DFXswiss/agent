@@ -60,7 +60,7 @@ def test_a_member_has_more_passkeys_than_a_page_shows(bill: Bill, seeder: Any, v
     seeder.passkeys(bill.scene.writer.id, volume.COUNTS["founder_passkeys"])
     path = f"/v1/orgs/{bill.org}/access/{bill.scene.writer.id}/entries"
     body = _get(bill.scene.admin, path, kind="passkey", limit="10")
-    assert (len(body["entries"]), body["total"]) == (10, 12)
+    assert (len(body["entries"]), body["total"]) == (10, 13)  # with the one the member signed in with
 
 
 def test_the_joined_user_has_ended_agents_and_push_devices(bill: Bill, seeder: Any, volume: Any) -> None:

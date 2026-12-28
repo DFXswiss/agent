@@ -88,8 +88,8 @@ describe('the calm read state', () => {
       </>,
     );
     const failure = screen.getByRole('alert');
-    expect(failure).toHaveTextContent('The list could not be read: ');
-    expect(failure).not.toHaveTextContent('unavailable');
+    expect(failure).toHaveTextContent('The list could not be read: Service unavailable');
+    expect(failure).toHaveAttribute('data-code', 'unavailable');
     fireEvent.click(screen.getByTestId('probe.failed.retry'));
     expect(reads).toBe(1);
     expect(screen.queryByTestId('probe.fine')).toBeNull();
