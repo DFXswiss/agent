@@ -174,13 +174,25 @@ The review does not change files.
   `LineChart` has one form at every width: across the card body less the card's inset of 16 px left and right, 220 px high and 180 px below `md`, at least 180 px where a caller gives it a `height`;
   its largest value with its unit and 0 stand in a gutter at its left, its first, middle and last x label below it, its accessible name is its title alone, and the table of its figures in a disclosure of the same card is its accessible alternative.
   Below 861 px its container gives it the card's width: a table cell, a grid column or a flex item that shrinks takes a line of its own across the card.
-  From 861 px a chart in a cell of a table spans its cell, and the cell is at least 18 rem (288 px) wide while the chart is open, so the course stays readable without sideways scrolling of the page.
+  From 861 px too, a chart that a row of a table opens takes a row of its own across every column of the table, never a cell beside other cells ("Every chart fills the full width" below), so the course stays readable without sideways scrolling of the page.
   A small drawing beside a label is never the only drawing of a chart that has a card of its own.
   `web/tests/ui/charts-span-their-card.test.ts` reads the text of `web/src` and names what it finds: uPlot or a part of the shared chart imported outside `web/src/ui/charts`, another chart library, a polyline, polygon, `points={…}`, `<rect>` sized from values, `Path2D` or 2D canvas outside the shared charts, and the commands of an SVG path built from values in the forms ADR-3670 point 11 lists.
-  From the parsed tree of each file it also names every `<Chart>` or `<LineChart>` given a lower `height` than above (a number, a constant of the file, an object spread into it or either side of a condition), or standing in an element of the same file with a fixed width or a maximum width below 18 rem in its classes or its style (ADR-3670 point 13);
-  `w-0` beside `flex-1`, `grow` or `flex-grow` of the same variant fills the rest of its line and passes.
-  It cannot see a relative path command alone in its template, bars of `<div>`s sized in a style, a path built by a helper of another name, a narrow wrapper in a component of its own or in another file, or a height or width that comes from a prop or a function or is computed (arithmetic, a call):
-  the review finds those, and what counts as a defect is in [REVIEW.md](REVIEW.md#every-chart-spans-its-card-web-client).
+  From the parsed tree of each file, with every value it may have (a constant of its own scope, both sides of a condition, every object or class string it may be, also returned by an arrow function constant of the file; an expression it cannot judge so is reported),
+  it also names every `<Chart>` or `<LineChart>` given a lower `height` than above, or standing in an element of the same file with a fixed width or a maximum width below 18 rem in one of its class strings or its styles (ADR-3670 point 13);
+  `w-0` beside `flex-1`, `grow` or `flex-grow` of the same variant in the same class string fills the rest of its line and passes.
+  These lists of what it finds are complete and exact; every other form is for the review, among them a relative path command alone in its template, bars of `<div>`s sized in a style, a path built by a helper of another name and the caller's forms ADR-3670 point 13 names (a wrapper in another component, a computed key, a `function` declaration …).
+  What counts as a defect is in [REVIEW.md](REVIEW.md#every-chart-spans-its-card-web-client).
+- **Every chart fills the full width** ([ADR-3757](docs/platform/adr/3757-every-chart-fills-the-full-width.md), [06-web.md section 12.1](docs/platform/spec/06-web.md#121-layout)): at every viewport width every chart of `web/src` fills the full width of its content area, and two charts never stand side by side.
+  A chart is every use of the shared `Chart` (`web/src/ui/charts`) or `LineChart` (`web/src/ui/calm`), every component that renders one, and anything else that draws a series of values.
+  Its content area is the content box of the page's content column, or of the innermost container it stands in that itself spans the full width up to the content column: a card, a section, the panel of a disclosure, a dialog, a drawer, a popover or a row of a table across every column (ADR-3757 point 3).
+  Several charts stand one below the other, each in the full width; two charts whose boxes share any horizontal line of the page at any width stand side by side.
+  Between a chart and the content column there is no grid with more than one column at any breakpoint, no CSS columns, no flex row with other content beside the chart, no table cell or column shared with other content, no fraction or percentage of the width below the full, no maximum width but the page's own, and no width that does not stretch (ADR-3757 point 6).
+  Only horizontal spacing counts, and vertical spacing (`mt-2`, `pb-2`, `gap-y-…`) is allowed.
+  No element between a chart and the content column has a horizontal margin (such as `ml-4 sm:ml-8` of an indented row of a chat), and no plain wrapper inside a container has a horizontal padding; the own horizontal padding of a container (the card's inset, the page's padding, `pl-6` of the panel of `Disclosure`, `md:px-4` of a row of a table) is allowed.
+  The chart's own header line (title, i symbol, value, range switch, switch "Preview", the control of its data table), its legend, its range rows, one row of controls shared by charts one below the other, and text above or below it stay allowed.
+  The heights of "Every chart spans its card" stay as they are.
+  The rule has no exception by page, breakpoint or feature, and it takes precedence over the height of calm-page criterion C2 as ADR-3757 point 9 says.
+  What counts as a defect is in [REVIEW.md](REVIEW.md#every-chart-fills-the-full-width-web-client).
 - Branch from the current head of `develop`; stack on another pull request only as [docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md) ("Draft publication") allows.
   Never push to `develop`, `staging` or `main`.
 - **Three environments, each follows its branch** ([ADR-758](docs/platform/adr/758-three-environments-each-follows-its-branch.md)): `develop` → DEV, `staging` → STG, `main` → production.
@@ -436,7 +448,7 @@ The review does not change files.
   [ADR-1468](docs/platform/adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md) amends this rule for the working mode `coordinator`.
   For a task in the working mode `coordinator`, a carry-over record the hub wrote while its switch `coordinator_review_carry` was on counts as that run's comment of the merged head: the hub proved the task's own diff unchanged against the head of a clean review (the same tree on the same merge base, or the same patch-id of the own diff against the merge base).
   `github.merge`, auto-merge and the Ready rule still need comments of the head itself (ADR-1468 section 6); a person's merge of such a head leaves no obligation for a carried run.
-  A review of an older head counts only where the A38 rule keeps it: every file changed after it ends with `.md` (point 2 of "Ready for review").
+  In a repository whose reviews are comments, a review comment of an older head counts only where the A38 rule keeps it: every file changed after it ends with `.md` (point 2 of "Ready for review").
   In a repository whose reviews are records, as here, the hub carries both review records over to a head that only takes the base branch in and leaves the pull request's own change as it was reviewed, also when the merge conflicted in nothing but Markdown and CSV files ([docs/a38.md](docs/a38.md#review-records), "A head that only takes the base branch in").
   A CSV file is no change, so a head whose own commits change nothing but CSV files, such as the rows of a test run or a measurement, keeps both records as well ([ADR-3588](docs/platform/adr/3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
   A Markdown file changed without a conflict is a change and needs its reviews.
@@ -712,8 +724,9 @@ coverage erase && coverage run -m pytest -m "not timing" && coverage combine && 
 pytest -m timing
 ```
 
-The test marked `volume` (`tests/platform/hub/volume`) meets the requirement of ADR-1191 section 7 in part: every call of its table at a volume like production's, judged by the hub's own recording of each request and statement (`agent_hub.http.timing`) against 100 ms.
-Missing for the whole requirement: a workflow that runs it in CI on a dedicated runner, the other routes (it measures 10 of the inventory's 519 route rows), a failure for the listed calls (`KNOWN_OVER` decides no verdict), cold cells with an empty page cache, and the tables its scene leaves empty.
+The test marked `volume` (`tests/platform/hub/volume`) measures every call of its table at a volume like production's, judged by the hub's own recording of each request and statement (`agent_hub.http.timing`) against 100 ms; under ADR-3753 it is a test that fails for a slow request, so it is an open deviation of this repository until its check moves into the measurement of the response times.
+A run of this test in CI on a dedicated runner is no longer owed: under ADR-3753 the separate measurement of the response times takes the place of the CI test of ADR-1191 section 7.
+The separate measurement must also cover routes outside the test's table, calls listed in `KNOWN_OVER`, cold cells with an empty page cache and the tables the test leaves empty.
 A call that is not in its list of known violations (`KNOWN_OVER`) fails it with one request or statement over 100 ms: strict, no retry, no percentile, no threshold above 100 ms.
 A listed call never decides the verdict: every run measures it with 370 warm requests (a call over 100 ms in one request of 80 is then seen with probability 0.99) and reports it at the end of the output and in the JSON report (`AGENT_HUB_VOLUME_REPORT`), "over in this run: k of n" with the worst request and its statements, or "held in this run: 0 of n".
 The reason: its violations are rare stalls of single statements, and under the earlier rule "a listed call that holds fails" the same head was red in one run and green in the next.
@@ -733,7 +746,7 @@ It starts PostgreSQL 16 as `platform-web-e2e.yml` does and keeps the JSON report
 A second dispatch from the same branch cancels a run of it that is still going (its concurrency group is the workflow and the branch, as the start rule demands).
 Give the branch as `ref`: its job then waits in the queue of that branch's heavy jobs, while a commit gets a queue of its own.
 The job runs at most 360 minutes, the limit of GitHub's hosted runner, which may end a full run before every test file of `tests/platform/hub/volume` finished.
-What it is not: a hosted runner is shared with other work, so a red run of it names the code or the machine, and it is not the dedicated runner ADR-1191 section 7 asks for.
+What it is not: a hosted runner is shared with other work, so a red run of it names the code or the machine.
 A person runs the test, with `make platform-volume` or this workflow, before a merge that changes a call of its table.
 
 ## Heavy test suites (manual start only)
@@ -1024,8 +1037,9 @@ Ready for review requires all of:
 
 1. Signed commits on a branch in this repository or a fork of it, based on `develop`.
 2. The first review run is required.
-   A later commit keeps that review when the current head still contains the reviewed commit, that commit is after the pull request base, and every file changed between it and the current head ends with `.md`.
-   It also keeps both review runs when it only takes the base branch in and the hub proved that the pull request's own change is as it was reviewed ([ADR-2930](docs/platform/adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)).
+   Where the reviews are comments, a later commit keeps that review when the current head still contains the reviewed commit, that commit is after the pull request base, and every file changed between it and the current head ends with `.md`.
+   Where they are records, as here, a Markdown file changed without a conflict needs its reviews again, and a later commit keeps both review runs only in the cases below.
+   It keeps them when it only takes the base branch in and the hub proved that the pull request's own change is as it was reviewed ([ADR-2930](docs/platform/adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)).
    The same holds when the merge conflicted in nothing but Markdown and CSV files, and when the later commits change nothing but CSV files ([ADR-3588](docs/platform/adr/3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
    It also keeps both review runs when every file changed after the reviewed commit is an approved screenshot baseline and a visual review of exactly the current head approved each ([docs/a38.md](docs/a38.md#visual-review-of-screenshot-baselines), ADR-1525).
    Quality/conformance reads this file and `REVIEW.md` first.
@@ -1045,7 +1059,7 @@ Ready for review requires all of:
 4. Zero findings only after an explicit complete pass.
    Empty, partial, timeout, or unavailable output is not zero findings.
    Iterate until the first review run is approved.
-   A later commit keeps that review when the current head still contains the reviewed commit, that commit is after the pull request base, and every file changed between it and the current head ends with `.md`.
+   A later commit keeps that review only as point 2 says.
    Two review runs are required.
    The first review run is required, and so is the second.
    One review is enough only when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch.
@@ -1077,7 +1091,8 @@ Ready for review requires all of:
    An entry that exists only on the pull request head does not count.
    That one-review rule is for Ready only: `one_review_authors` does not waive Review 2 for a merge (point 8, [ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)).
    Then one comment whose lanes are the first review run, and a later comment whose lanes are the second review run.
-   That first comment stays valid for a later commit that still contains its head when that head is after the pull request base and every file changed between it and the current head ends with `.md`.
+   Where the reviews are comments, that first comment stays valid for a later commit that still contains its head when that head is after the pull request base and every file changed between it and the current head ends with `.md`.
+   A review record stays valid for a later commit only as point 2 says.
    Then mark the GitHub pull request ready for review (`isDraft=false`).
    The platform never takes that step without both reviews ([ADR-1298](docs/platform/adr/1298-no-ready-before-review-1-and-review-2.md)): `github.update_pull_request` with `draft` false, every path of the platform and `web.request` are refused with `rights_denied` and `ready_rule=<code>` unless a valid Review 1 and a clean Review 2 comment of exactly the current head exist.
    A Review 1 and a Review 2 of a head the visual baseline carry keeps for the current head, or that the hub carried over to it, count as such (ADR-1525 and ADR-2930, point 2).

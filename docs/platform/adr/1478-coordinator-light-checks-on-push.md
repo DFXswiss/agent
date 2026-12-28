@@ -105,6 +105,7 @@ The hub's own records count what the measurement script of the phase-2 task read
 - What stays of this ADR: only the hub's check H4c decides on a session's light dispatch, the light checks stay marked in `$defs/light` of `contracts/workflow-dispatch.json`, no fork's branch is ever dispatched, the gate reuses a matching dispatch (section 3), and heavy suites start only by hand.
   On a pull request they wait for green light checks of the head ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
 - The code of the start on push stays behind the switch; its removal is a change of its own.
+- Since 2026-12-28 the text of the job follows that order as well: its last step names the dispatch only once Review 1 of the head reported no defect, never in parallel with the review.
 
 ## Later
 

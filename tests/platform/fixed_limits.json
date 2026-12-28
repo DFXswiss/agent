@@ -2807,6 +2807,8 @@
    "MAX_CHAIN": "external",
    "MAX_COST": "external",
    "MAX_EDITS": "rate",
+   "MAX_LINES": "size",
+   "MAX_TOTAL_WORK": "rate",
    "MAX_WORK": "rate"
   },
   "src/agent_hub/pulls/review_carry.py": {
