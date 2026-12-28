@@ -232,16 +232,17 @@ def _judged(connection: Connection, now: datetime, items: Sequence[Access]) -> l
 
 def _state(item: Access, marks: Sequence[limits.Limit], now: datetime) -> tuple[str | None, datetime | None]:
     """Why the subscription is no candidate now and when it is one again (None: unknown), by the limits `marks` and its
-    newest reading; `(None, None)` while it is free."""
+    newest reading; `(None, None)` while it is free. One that is blocked or used up is that first, also while the runner
+    of every device refused it, as for the access decision (`access.candidates`)."""
     if any(limit.kind == limits.BLOCKED for limit in marks):
         return REFUSED, None
-    if item.devices and all(limits.refused_by(marks, {device}, now) is not None for device in item.devices):
-        return UNUSABLE, None
     windows = [] if item.reading is None else list(item.reading["windows"])
     ends = [limit.until for limit in marks if limit.kind == limits.EXHAUSTED]
     release = quotas.subscription_state(windows, now, limited=bool(ends), until=_last(ends))
     if release is not None:
         return limits.EXHAUSTED, release if release > now else None
+    if item.devices and all(limits.refused_by(marks, {device}, now) is not None for device in item.devices):
+        return UNUSABLE, None
     ends = [limit.until for limit in marks if limit.kind == limits.DEFERRED]
     return (limits.DEFERRED, _last(ends)) if ends else (None, None)
 

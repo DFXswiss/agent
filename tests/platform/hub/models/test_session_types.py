@@ -295,8 +295,8 @@ def test_while_no_subscription_is_free_the_one_released_first_serves_a_hosted_or
     keys: Keys, second: bool
 ) -> None:
     """The release is the one the platform names for a subscription (`quotas.subscription_state`): the last of its
-    used-up windows and of its limit. An unknown one comes after every known one; with equal ones, and with nothing to
-    wait for, the first program stays."""
+    used-up windows and of its limit, also while the runner of every device refused it. An unknown one comes after every
+    known one; with equal ones, and with nothing to wait for, the first program stays."""
     sooner = _subscription(keys, second, 100, T0 + timedelta(hours=1))
     later = _subscription(keys, not second, 100, T0 + timedelta(hours=2))
     assert _hosted(keys) == CHOSEN[second]
@@ -304,6 +304,9 @@ def test_while_no_subscription_is_free_the_one_released_first_serves_a_hosted_or
     _limit(keys, sooner, "exhausted", session, until=T0 + timedelta(hours=3))
     assert _hosted(keys) == CHOSEN[not second]
     keys.execute("UPDATE hub.access_limit SET ended_at = at")
+    assert _hosted(keys) == CHOSEN[second]
+    for device in (keys.device, keys.issuer):
+        _limit(keys, sooner, "runner_refused", session, until=LATER, device_id=device.id)
     assert _hosted(keys) == CHOSEN[second]
     keys.execute(
         "UPDATE hub.subscription_quota SET windows = %s WHERE credential_id = %s",
