@@ -523,21 +523,30 @@ def _org_login(connection: Any, owner: UUID, kind: str, owner_kind: str) -> reco
 
 
 def _continued(
-    connection: Any, effects: Effects, owner: tuple[UUID, str], *, kind: str, written: datetime, login: bool
+    connection: Any,
+    effects: Effects,
+    owner: tuple[UUID, str],
+    *,
+    record: UUID,
+    kind: str,
+    written: datetime,
+    login: bool,
 ) -> None:
-    """What a device's write of the owner's primary record (the owner with its kind) continues; `login`: a subscription
-    login on a device (ADR-011) stored it."""
+    """What a device's write of the owner's primary record `record` (the owner with its kind) continues; `login`: a
+    subscription login on a device (ADR-011) stored it. It is also the occasion to decide the access of live sessions
+    again (ADR-818 section 6), right after the answer (`agent_hub.models.pending`), at the time of the write: a
+    person's for the owner's sessions, an organization's for the sessions on it and those that wait where it is
+    released, as every other way to store one (`agent_hub.subscriptions.routes._decide_again`)."""
     owner_id, owner_kind = owner
     if owner_kind == records.USER:
         # the same continuation as after the owner's own write (ADR-079); the renewal of a stored login is no login and
         # starts nothing, as a rotation, nor does a repeat of the stored bytes
         if login:
             model_retry.after_credential(connection, owner_id, kind, written, effects)
-        # and the same occasion to decide the access of the owner's live sessions again (ADR-818 section 6), right
-        # after the answer (`agent_hub.models.pending`), at the time of the write; an organization's record is read by
-        # the next decision of its sessions (the periodic job, `agent_hub.models.occasions`)
         pending.credential(connection, effects, owner_id, kind, written)
-    elif login:
+        return
+    pending.credential(connection, effects, owner_id, kind, written, record=record)
+    if login:
         # the hosted orchestrators of its members run on the organization's subscriptions: the same continuation
         model_retry.after_org_credential(connection, owner_id, kind, written, effects)
 
@@ -671,7 +680,8 @@ async def put_device_credential(
                 connection, renewed.id, version=renewed.version, stored_at=renewed.updated_at, now=written
             )
         login = body.renewal is None and change.stored
-        _continued(connection, effects, (owner_id, owner_kind), kind=kind, written=written, login=login)
+        stored, owner_of = UUID(str(body.record["header"]["id"])), (owner_id, owner_kind)
+        _continued(connection, effects, owner_of, record=stored, kind=kind, written=written, login=login)
         return change, effects
 
     change, effects = await _in_transaction(context, work, once_more=True)

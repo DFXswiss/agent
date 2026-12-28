@@ -59,6 +59,9 @@ from tests.platform.hub.scheduler.test_reach import WALKS, by_default, features
 from tests.platform.hub.scheduler.test_reach_admin_private import admin_org, as_private
 from tests.platform.hub.scheduler.test_reach_timing import _ADMIN_RELEASES, _RECORDS, RECORDS
 
+pytestmark = pytest.mark.usefixtures("unsigned_records")
+"""The records of these tests are inserted by SQL, without a signature."""
+
 CALLS, WARM = 100, 10
 REQUESTS, FACTS = 20_000, 5_000
 VOLUME = f"""

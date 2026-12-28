@@ -356,7 +356,6 @@ This amendment follows that rule for the organization's record of the second pro
 
 ### Not covered
 
-- After the device stores the organization's record, the open decisions of the organization's waiting sessions are made again by the periodic job (`agent_hub.models.occasions`), not at once in the write's transaction as for an owner's own record.
 - A deleted organization record is withdrawn from a running session by the hub's next order, not by the runner's purge listener, which names the owner's sessions only.
 - There is no logout or removal route of the organization's record yet; a new login over it replaces the login.
 

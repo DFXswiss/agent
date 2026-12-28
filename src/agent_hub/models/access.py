@@ -464,6 +464,10 @@ class Step:
     """A `refused` own subscription the session's device could not use besides - it cannot open the record, or its
     runner refused it - is tried again there at this time: with nothing else free the session waits for it (`walk`) and
     does not keep an order the device cannot carry out (`_holds`). None for every other access."""
+    again: datetime | None = None
+    """Beside a `used_up` subscription of the organization with the known release `until` another one is used up for a
+    time nobody knows: the session looks again at this time, the next try of that one (`pool`, `recheck`), and still
+    waits on the one with the release. None for every other access."""
     rank: float | None = None
     """The selection figure of a free subscription (`product`, in percent, unrounded), None without a measured one:
     the walk compares the owner's own subscription with the organization's by it (`walk`)."""
@@ -496,6 +500,7 @@ def _take(out: Outcome, step: str, found: Step) -> bool:
         out.found = (step, found)
     elif found.until is not None:
         out.releases.append((found.until, step, found if found.state == USED_UP else None))
+        out.releases += [] if found.again is None else [(found.again, step, None)]
     return found.state == USED_UP
 
 
@@ -1410,11 +1415,13 @@ def pool(connection: Connection, scope: Scope, *, locked: bool = True) -> tuple[
     the chosen candidate, else the one with the earliest known release - a used-up one, one that refuses the
     session's model until the refusal's time has passed (ADR-081 section 4 point 8: the session keeps its model and
     waits), or a deferred one until its deferral ends (`WAITED`) -, else one that is held for a time nobody knows
-    (`HELD`) until the time of its next try, else none; and every candidate for the log. The
-    lock of the
-    audit chain is taken first: the transactions that place a session write audit rows before and after the decision,
-    so the two locks are taken in one order everywhere and no two placements can wait for each other. Without
-    `locked` nothing is locked: a look that records no placement (`changes`) holds up no other decision."""
+    (`HELD`) until the time of its next try, else none; and every candidate for the log. While one waits for a known
+    release and another one is used up without one, the session looks again at the next try of that one (`Step.again`),
+    as it does between the steps of the walk (`order_of`).
+
+    The lock of the audit chain is taken first: the transactions that place a session write audit rows before and after
+    the decision, so the two locks are taken in one order everywhere and no two placements can wait for each other.
+    Without `locked` nothing is locked: a look that records no placement (`changes`) holds up no other decision."""
     if locked:
         _lock_placements(connection, scope.shared)
     found = candidates(connection, scope)
@@ -1443,7 +1450,10 @@ def pool(connection: Connection, scope: Scope, *, locked: bool = True) -> tuple[
         return Step(USED_UP, first.source, first.key, retry, probe=True), found
     until, key = min(waiting)
     first = next(item for item in found if item.key == key)
-    return Step(USED_UP, first.source, first.key, until), found
+    # the known release names the access; another one used up for a time nobody knows is tried again before it
+    unknown = any(item.reason == USED_UP and item.until is None for item in found)
+    again = recheck(scope.now, limits.PROBE, scope.waiting) if unknown else None
+    return Step(USED_UP, first.source, first.key, until, again=again), found
 
 
 # --- what the hub knows of a session ---
@@ -1976,10 +1986,19 @@ def orchestrator_orgs(
     `org` there, by ID: the one rule of the decision (`pool_org`, for its one device) and of the placement
     (`agent_hub.scheduler.reach`, for every candidate). Empty unless `org` is the private organization of `owner`; a
     device that acts in no such organization is left out."""
-    names = {"owner": owner, "org": org, "devices": [str(device) for device in devices]}
-    private = connection.execute(ORCHESTRATOR_ORG, names).fetchone()
+    private = connection.execute(ORCHESTRATOR_ORG, {"owner": owner, "org": org}).fetchone()
     if private is None or not private[0]:
         return {}
+    return acting_orgs(connection, org, owner, devices)
+
+
+def acting_orgs(
+    connection: Connection, org: UUID | str, owner: UUID | str, devices: Iterable[UUID | str]
+) -> dict[str, list[UUID]]:
+    """By device of `devices`, the organizations other than `org` the owner is an active user member of in which it
+    acts, by ID (`OWNER_ORGS`); a device that acts in none is left out. The choice of a new hosted orchestrator's
+    program asks it as well (`agent_hub.agents.hosted_choice`)."""
+    names = {"owner": owner, "org": org, "devices": [str(device) for device in devices]}
     found: dict[str, list[UUID]] = {}
     for device, serving in connection.execute(OWNER_ORGS, names).fetchall():
         found.setdefault(str(device), []).append(UUID(str(serving)))

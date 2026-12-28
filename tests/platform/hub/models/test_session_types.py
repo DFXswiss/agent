@@ -465,6 +465,29 @@ def test_the_operators_pool_brings_its_program_only_with_a_platform_device(keys:
     assert _hosted(keys) == CHOSEN[second]
 
 
+@EITHER
+def test_an_organization_brings_its_program_only_on_the_devices_that_act_in_it(keys: Keys, second: bool) -> None:
+    """The freer subscription is of an organization only the first device acts in, as the walk asks for
+    (`access.acting_orgs`). While that device is away, the other one opens the record's key and still serves nothing
+    of that organization, so the other program's subscription, of the organization it acts in, decides."""
+    host = _Orchestrator(keys, CLAUDE_LOGIN)
+    keys.execute("UPDATE hub.org SET private = false WHERE id = %s", host.later)
+    _subscription(keys, not second, 60)
+    windows = [window("five_hour", 0, format_time(LATER)), window("seven_day", 0, format_time(LATER))]
+    if second:
+        record = org_credential(keys, host.later, "openai_subscription", primary=True)
+        _read(keys, record, host.later, windows, T0)
+        _wrap(keys, keys.issuer, org=host.later)
+    else:
+        _further(keys, host.writer, windows=windows, orgs=[host.later])
+    announced = [MODEL_ACCESS_ORDER, AGENT_CODEX, PROGRAM_SESSIONS]
+    for device in host.devices:
+        keys.execute("UPDATE hub.device SET features = %s WHERE id = %s", announced, device.id)
+    assert _hosted(keys) == CHOSEN[second]
+    _desk(keys).offline(keys.device)
+    assert _hosted(keys) == CHOSEN[not second]
+
+
 @BOTH
 def test_the_hosted_orchestrator_walks_its_programs_subscriptions_of_an_organization_of_its_owner(
     keys: Keys, bound: None, named: dict[str, str]
@@ -780,6 +803,38 @@ def test_the_placement_of_the_hosted_orchestrator_takes_what_its_decision_takes_
     found, lacking = host.placed()
     assert found.served == {device.id: frozenset({first}), other.id: frozenset({first})}
     assert (found.hosted, found.own, lacking) == (frozenset({device.id, other.id}), None, set())
+
+
+@BOTH
+def test_an_ordinary_session_is_placed_by_the_verified_records_of_its_organization(
+    keys: Keys, bound: None, named: dict[str, str]
+) -> None:
+    """The decision excludes a record another key signed (`access.NOT_ELIGIBLE`), so no device counts as one that opens
+    a subscription because of it; one the hub verifies counts, for either program."""
+    second, writer = named is CODEX_LOGIN, keys.bill.scene.writer.id
+    pinned = combinations.find(*named.values())
+    assert pinned is not None
+    walk, devices = reach.Walk(pinned.kind, pinned), [keys.device.id, keys.issuer.id]
+    _holds_key(keys)
+
+    def held(*, forged: bool) -> str:
+        if second:
+            return org_credential(keys, keys.org, "openai_subscription", primary=not forged, forged=forged)
+        return _further(keys, writer, 20, forged=forged)
+
+    def found() -> tuple[list[str], list[str]]:
+        """The records that count for the candidates, and for a view that knows no device."""
+        now = keys.hub.clock()
+        with keys.hub.pool.connection() as connection:
+            placed = reach.subscriptions(connection, keys.org, writer, walk, devices, now=now)
+            viewed = reach.subscriptions(connection, keys.org, writer, walk, now=now)
+        return [record for record, _owner in placed.released], [record for record, _owner in viewed.released]
+
+    keys.execute("UPDATE hub.device SET features = features || %s::text[]", [PROGRAM_RECORDS])
+    held(forged=True)
+    assert found() == ([], [])
+    record = held(forged=False)
+    assert found() == ([record], [record])
 
 
 @BOTH
