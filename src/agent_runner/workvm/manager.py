@@ -6363,12 +6363,15 @@ class WorkVms:
         a running or stopped VM is kept as it is; the slot pass settles it once Lima answers. A placed VM that still
         runs is stopped here: what ran in it was known to the former daemon only, so nothing goes on in it. The restart
         is the last use of one that ran, which tells it from one the device had stopped before
-        (`placed_target.PlacedTarget._stopped_before`). While that stop fails its row keeps `stopped_at`, so its keep
-        time counts from here."""
+        (`placed_target.PlacedTarget._kept_disk`), also while its slot cannot be read. While that stop fails its row
+        keeps `stopped_at`, so its keep time counts from here."""
         if not self._adoptable(vm):
             return False
-        self.placed_left |= vm.scope == PLACED_SCOPE
+        placed = self._placed_stop(vm)
+        self.placed_left |= bool(placed)
         if statuses is None:
+            if placed:
+                await records.update(self.deps.db, vm.id, expect=(vm.state,), **placed)
             self.deps.log(f"runner.workvm adopted workvm_id={vm.id} state={vm.state} instance=unknown")
             return True
         status = statuses.get(vm.lima_name)
@@ -6384,10 +6387,8 @@ class WorkVms:
         # the restart, instead of holding it for another `decisions.idle.workvm_s` while every waiting request comes
         # back at once (owner, 2026-12-03: the queue of up to six minutes after the restart of release 48)
         fields: dict[str, Any] = {"state": state}
-        if vm.scope == PLACED_SCOPE:
-            fields["stopped_at"] = vm.stopped_at or self.deps.now()
-            if vm.state == "running" and vm.stopped_at is None:
-                fields["last_used_at"] = fields["stopped_at"]
+        if placed:
+            fields |= placed
         elif state == "stopped" and vm.state != "stopped":
             fields["stopped_at"] = self.deps.now()
         elif state == "running":
@@ -6399,9 +6400,18 @@ class WorkVms:
             self.deps.log(f"runner.workvm adopted workvm_id={vm.id} state=changed")
             return True
         self.deps.log(f"runner.workvm adopted workvm_id={vm.id} state={state}")
-        if vm.scope == PLACED_SCOPE and state == "running":
+        if placed and state == "running":
             await self.stop(changed, reason="restart")
         return True
+
+    def _placed_stop(self, vm: WorkVm) -> dict[str, Any]:
+        """What a restart writes into the row of a placed VM (`_adopt`), nothing for any other: the time of its stop,
+        and for one that ran the same time as its last use."""
+        if vm.scope != PLACED_SCOPE:
+            return {}
+        stop = vm.stopped_at or self.deps.now()
+        ran = vm.state == "running" and vm.stopped_at is None
+        return {"stopped_at": stop, "last_used_at": stop} if ran else {"stopped_at": stop}
 
     async def _instances(self, slot: int, lima: Lima) -> tuple[list[Instance] | None, LimaError | None]:
         """The slot's instances, or None (logged) when they cannot be listed, so one broken slot never stops the

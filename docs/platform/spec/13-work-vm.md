@@ -165,7 +165,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   A lost runner leaves a bounded lease.
   A hub that does not answer one poll costs only that poll: the runner keeps polling the same ticket until `decisions.queue.workvm_s`, then answers `timeout` (`retryable:true`).
   A CI check is judged only on its controller device: online, the offered size, no other open grant there (or room beside the open ones, as above) and its room.
-  The kind `run` exists only while the feature switch `placed_test_runs` is on (off in `dev`, `stg` and `prd`; off, a start of the kind `run` is `request_invalid` and the runner runs its test run on the session's device as before).
+  The kind `run` exists only while the feature switch `placed_test_runs` is on (its environments in `src/agent_hub/features.json`; off, a start of the kind `run` is `request_invalid` and the runner runs its test run on the session's device as before).
   A test run (`test.run`, the kind `run`, ADR-1776) is never granted on its caller and needs no session release: the hub places its VM alone on the least loaded eligible device whose class holds the command's declaration, the session's own device judged by the same path, and answers `placed` with the attempt.
   While no device may take it, the run waits with the reason `ineligible` (bounded by `starts.BACKSTOP`) or `refused` (a device held back for 60 s after it refused or lost the run, not bounded by the backstop); the sentences above on the caller's own grant and the session release are about work and CI requests.
   Commands and workspace data stay on runners.
@@ -1779,7 +1779,7 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   ended run_id= state= exit_code= output_bytes=`.
 
 ### 12.2a The hub places a run's VM (rule E-92, ADR-1776)
-Only while the feature `placed_test_runs` is on (it ships off in `dev`, `stg` and `prd`; off, the hub sends no
+Only while the feature `placed_test_runs` is on (its environments in `src/agent_hub/features.json`; off, the hub sends no
 `run_placements` and the runner runs the `test.run` on the session's device as before, ADR-1776 section 9),
 the hub places a `test.run`'s VM by itself on the least loaded eligible device of the task's workgroup - the session's
 own device judged like every other and reached by the same path (03-api.md WORK-START with the kind `run`); the
@@ -1929,9 +1929,12 @@ Example, two parts and their combination:
     Its row names the placement (`runner.workvm.placement`, set before `accepted`), and the new runner deletes every disk no listed placement keeps, also when the list is empty.
   - A resume is handed over once the hub answered `started` with `running`; until then the row of the VM is `running` with `stopped_at` still set.
     A runner that ends in between served no call in it, so the new one stops that VM and keeps its disk, and the placement starts it again.
-  - Only the hub's `not_found` or a named end ends a placement on the target.
+  - Of the hub's answers to a resume only `not_found` or a named end ends the placement on the target.
     When the hub refuses `accepted` or `started` of a resume otherwise (401 or 403, for example), or the resume fails unexpectedly before it was handed over, the VM stops, its disk stays, and the next list decides.
     When the hub counted that resume all the same, its list says `running`; the target then reports `stopped`, and the disk stays.
+  - A placement the hub lists `running` whose VM is to stop with its disk (an idle stop a restart cut off, a resume only the hub counted) may have a VM Lima cannot end now.
+    The target then reports neither `stopped` nor `ended`: it keeps the disk and the lease (`alive`), serves no call, and asks for the end again with every list.
+    That is over once the end is confirmed (`stopped`), once the hub lists the placement no more, or once the device's own keep time since the stop has passed: then the placement ends with the reason `restart`, and the disk goes.
 
 ### 12.2e Model access of a run (ADR-2970)
 - `model`: `{models, max_tokens}`, 1 to 4 model IDs the access of the session covers and 1 to 20,000,000 tokens.

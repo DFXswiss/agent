@@ -128,7 +128,7 @@ Verified on a work VM (PostgreSQL 16), no production device involved:
 
 Required and not verified here: a run between two physical devices with real VMs through a deployed hub, and the platform's own CI on the pull request.
 
-The switch `placed_test_runs` (`agent_hub.features.PLACED_TEST_RUNS`, the owner's decision A of 2026-12-22) holds all of this: it ships off in `dev`, `stg` and `prd` (`src/agent_hub/features.json`).
+The switch `placed_test_runs` (`agent_hub.features.PLACED_TEST_RUNS`, the owner's decision A of 2026-12-22) holds all of this; its environments are in `src/agent_hub/features.json`.
 Off, nothing of the placement runs and the hub behaves as before this decision: `GET /v1/device/state` names no `run_placements`, so every runner keeps its test runs on its own path; a work start of the kind `run` is `request_invalid` (a close is still answered).
 The report and the cancel are no route, and the device socket admits no end of a run's stream (`tests/platform/hub/capacity/test_run_placement_switch.py`).
 Four reads keep their clause of placed runs, on no rows while the switch is off, the first two of them the disk reservations' subquery of live attempts and the work start's filter of placed run tickets.
