@@ -30,7 +30,7 @@ from tests.platform.hub.quiet import quiet
 
 MINUTE = timedelta(minutes=1)
 HOUR = machine.HUB_WAIT
-DONE = State(step="done", repo=REPO, number=7, head=HEAD, since=NOW, closed_head=True, quick=True)
+DONE = State(step="done", repo=REPO, number=7, head=HEAD, since=NOW, closed_head=True)
 
 
 @pytest.fixture

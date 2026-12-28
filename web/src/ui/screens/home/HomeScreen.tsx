@@ -397,7 +397,7 @@ function SituationPage({ org }: { readonly org: string }) {
   // loaded for "Needs a decision" (the subscriptions that need their owner): the own records and, from the hub's
   // summary, the token files of an operator (`withFiles`)
   const subscriptions = useSubscriptions();
-  const summary = useSummary(subscriptions.rows, null, null, true, subscriptions.error);
+  const summary = useSummary(subscriptions.rows, null, null, subscriptions.error);
   const owned = useMemo(
     () => (subscriptions.rows === null ? null : withFiles(subscriptions.rows, summary.summary)),
     [subscriptions.rows, summary.summary],

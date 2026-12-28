@@ -107,9 +107,7 @@ def finished(ops: Ops, *, admin: bool = True, draft: bool = False, **changes: An
         _set(ops, repo, **{f"review{run}_on_head": True, f"review{run}_result": "no_defect"})
     _session(ops, session, "idle")
     build(ops, repo, draft=draft, **changes)
-    state = machine.State(
-        step=machine.DONE, repo=REPO, number=NUMBER, head=HEAD, since=now, closed_head=True, quick=True
-    )
+    state = machine.State(step=machine.DONE, repo=REPO, number=NUMBER, head=HEAD, since=now, closed_head=True)
     ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(state.json(now)), task)
     return task, session, repo
 

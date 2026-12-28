@@ -65,7 +65,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import binascii
 import re
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
@@ -246,10 +245,20 @@ class Later(Exception):
 def _file(item: object) -> own_change.File:
     """A file of GitHub's comparison."""
     found = item if isinstance(item, dict) else {}
-    name, status, previous, patch = (found.get(key) for key in ("filename", "status", "previous_filename", "patch"))
+    name, status, previous = (found.get(key) for key in ("filename", "status", "previous_filename"))
     if not isinstance(name, str) or not isinstance(status, str) or not isinstance(previous, str | None):
         raise Unproven(UNREADABLE)
-    return own_change.File(name, status, previous, patch if isinstance(patch, str) else None)
+    return own_change.File(name, status, previous, _patch(found))
+
+
+def _patch(found: dict[str, Any]) -> str | None:
+    """The patch of a file of GitHub's comparison, None without one and for one that does not hold every added and
+    removed line the answer counts for the file: a cut patch says nothing of what follows."""
+    patch = found.get("patch")
+    if not isinstance(patch, str):
+        return None
+    signs = [line[:1] for line in patch.split("\n")]
+    return patch if (signs.count("+"), signs.count("-")) == (found.get("additions"), found.get("deletions")) else None
 
 
 class Reads:
@@ -369,54 +378,46 @@ class Reads:
                 found[file.name] = (one, two, three, four)
         return found
 
-    async def _contents(self, path: str, ref: str) -> object:
-        """GitHub's answer for a path at a commit, None where it is absent."""
-        address = f"/repos/{self.item.repo}/contents/{quote(path, safe='/')}"
-        try:
-            found: object = (await self.app.rest(address, {"ref": ref}, keep=False)).data
-        except GitHubAppError as error:
-            if error.code == "not_found":
-                return None
-            raise
-        if found is None:
-            raise Unproven(UNREADABLE)
-        return found
-
-    async def text(self, path: str, ref: str) -> str | None:
-        """The text of a file at a commit, None where it is absent; an empty file is there."""
-        found = await self._contents(path, ref)
-        if found is None:
+    async def text(self, path: str, ref: str, entry: own_change.Entry | None) -> str | None:
+        """The text of a file at a commit, None where its `entry` there says that it is absent; an empty file is there.
+        GitHub has to answer with the blob of that entry: another one, or none, proves nothing."""
+        if entry is None:
             return None
-        if not isinstance(found, dict):  # a directory
+        address = f"/repos/{self.item.repo}/contents/{quote(path, safe='/')}"
+        found = (await self.app.rest(address, {"ref": ref}, keep=False)).data
+        if not isinstance(found, dict) or found.get("sha") != entry[1]:  # a directory is a list
             raise Unproven(UNREADABLE)
         if found.get("encoding") == "none":  # over 1 MB: this answer names the blob only
-            return await self._blob(found.get("sha"), found.get("size"))
-        content = found.get("content")
-        if found.get("encoding") != "base64" or not isinstance(content, str):
+            return await self._blob(entry[1], found.get("size"))
+        if found.get("encoding") != "base64" or not isinstance(found.get("content"), str):
             raise Unproven(TOO_LARGE)
-        try:
-            return base64.b64decode(content).decode()
-        except (binascii.Error, UnicodeDecodeError):
-            raise Unproven(UNREADABLE) from None
+        return _whole(found.get("content"), found.get("size"))
 
-    async def _blob(self, sha: object, size: object) -> str:
-        """The text of the blob of a file over 1 MB, of at most `MAX_TEXT_BYTES`: whole, of the size GitHub names for
-        the file, else it proves nothing. Nothing of the answer is kept."""
-        if not isinstance(sha, str) or SHA.fullmatch(sha) is None or type(size) is not int:
+    async def _blob(self, sha: str, size: object) -> str:
+        """The text of the blob of a file over 1 MB, of at most `MAX_TEXT_BYTES`, of the size GitHub names for the
+        file. Nothing of the answer is kept."""
+        if type(size) is not int:
             raise Unproven(UNREADABLE)
         if size > MAX_TEXT_BYTES:
             raise Unproven(TOO_LARGE)
         found = (await self.app.rest(f"/repos/{self.item.repo}/git/blobs/{sha}", keep=False)).data
         if not isinstance(found, dict) or found.get("sha") != sha or found.get("encoding") != "base64":
             raise Unproven(UNREADABLE)
-        content = found.get("content")
-        try:
-            data = base64.b64decode("".join(content.split()), validate=True) if isinstance(content, str) else b""
-            if len(data) != size:  # cut
-                raise Unproven(UNREADABLE)
-            return data.decode()
-        except ValueError:  # no base64 or no UTF-8
-            raise Unproven(UNREADABLE) from None
+        return _whole(found.get("content"), size)
+
+
+def _whole(content: object, size: object) -> str:
+    """The text of a file GitHub answered in base64: whole, of the size it names for the file, else it proves
+    nothing."""
+    if not isinstance(content, str) or type(size) is not int:
+        raise Unproven(UNREADABLE)
+    try:
+        data = base64.b64decode("".join(content.split()), validate=True)
+        if len(data) != size:  # cut
+            raise Unproven(UNREADABLE)
+        return data.decode()
+    except ValueError:  # no base64 or no UTF-8
+        raise Unproven(UNREADABLE) from None
 
 
 def _absent(file: own_change.File, at: int) -> bool:
@@ -486,11 +487,13 @@ async def _walk(reads: Reads) -> tuple[str | None, bool]:
     return None if commit == reads.item.reviewed else TOO_MANY, own
 
 
-async def _resolved(reads: Reads, file: own_change.File, places: tuple[str, str, str, str]) -> str | None:
+async def _resolved(
+    reads: Reads, file: own_change.File, places: tuple[str, str, str, str], entries: own_change.Entries
+) -> str | None:
     """What proves that a file both sides changed is no change of the pull request's own (`own_change.resolved`), judged
     off the loop."""
     names = (file.base_name, file.name, file.base_name, file.name)
-    texts = [await reads.text(name, place) for name, place in zip(names, places, strict=True)]
+    texts = [await reads.text(*asked) for asked in zip(names, places, entries, strict=True)]
     proof = await asyncio.to_thread(own_change.resolved, file, texts)
     if proof is None or texts[0] is None or texts[2] is not None:
         return proof
@@ -514,14 +517,15 @@ async def judge(app: GitHubApp, item: Due) -> Judged:
         open_files = list(found.markdown + found.merged)
         for file in found.moved if same else ():
             # both patches have the same lines, so one stands for both
-            old_base, new_base = [await reads.text(file.base_name, base) or "" for base in (before.base, after.base)]
+            entries = shared[file.name]
+            old_base, new_base = [await reads.text(file.base_name, places[at], entries[at]) or "" for at in (0, 2)]
             # off the loop: a large file takes longer than a request may wait
-            if not await asyncio.to_thread(own_change.placed, file, old_base, new_base):
+            if not await asyncio.to_thread(own_change.certain, file, old_base, new_base, entries):
                 open_files.append(file)
         proofs: set[str | None] = set()
         for file in open_files if same else ():
             if None not in proofs:
-                proofs.add(await _resolved(reads, file, places))
+                proofs.add(await _resolved(reads, file, places, shared[file.name]))
         same = same and None not in proofs
         if await reads.retargeted():
             return Judged(None, RETARGETED, before.base, after.base)

@@ -20,7 +20,7 @@ Beside them `bpftrace` reports each step that took over `--trace-ms`:
 - `disk`: a request of the virtual disk from its issue to its completion - the time below the VM.
 - `layer`: the same of a device the VM makes itself, such as the loop device of the task volume - time inside the VM,
   which holds the time of the requests of the virtual disk it waits for.
-- `queue`: a request before its issue - the time in the VM's own queue.
+- `queue`: a request before its last issue - the time in the VM's own queue, also of one the device had refused.
 - `journal`: a commit of a file system's journal.
 - `sync`: a file's `fsync` in ext4, with the process that called it (the loop device's worker is `kworker` or `loop`).
 
@@ -81,16 +81,22 @@ rawtracepoint:block_rq_issue
 {
   $rq = (struct request *)arg0;
   $disk = $rq->q->disk;
-  if (@issue[arg0]) { @lost[$disk->major, $disk->first_minor] = count(); }
+  if (@issue[arg0]) {
+    @lost[$disk->major, $disk->first_minor] = count();
+    delete(@wait[arg0]);
+  }
   @issue[arg0] = nsecs;
-  $queued = @insert[arg0];
-  if ($queued && nsecs - $queued > LIMIT) {
+  // a request the device refuses is issued again and has waited since its first insert or issue
+  if (!@wait[arg0]) { @wait[arg0] = @insert[arg0] ? @insert[arg0] : nsecs; }
+  $queued = @wait[arg0];
+  if (nsecs - $queued > LIMIT) {
     printf("queue %lld %lld %d:%d %d %d %s\n", $queued, nsecs, $disk->major, $disk->first_minor, $rq->cmd_flags,
       $rq->__data_len, comm);
   }
   delete(@insert[arg0]);
 }
-rawtracepoint:block_rq_complete /@issue[arg0]/
+// a device may answer a request in parts: `arg2` bytes now, and it ends with the last of them
+rawtracepoint:block_rq_complete /@issue[arg0] && arg2 >= ((struct request *)arg0)->__data_len/
 {
   $rq = (struct request *)arg0;
   $disk = $rq->q->disk;
@@ -100,6 +106,7 @@ rawtracepoint:block_rq_complete /@issue[arg0]/
   }
   @requests[$disk->major, $disk->first_minor, $rq->cmd_flags & 0xff] = count();
   delete(@issue[arg0]);
+  delete(@wait[arg0]);
 }
 tracepoint:jbd2:jbd2_start_commit { @commit[args->dev] = nsecs; }
 tracepoint:jbd2:jbd2_end_commit /@commit[args->dev]/
@@ -118,7 +125,7 @@ kretprobe:ext4_sync_file /@sync[tid]/
   delete(@sync[tid]);
 }
 kprobe:ksys_sync { printf("syncall %lld %lld - - 0 %s\n", nsecs, nsecs, comm); }
-END { clear(@insert); clear(@issue); clear(@commit); clear(@sync); }
+END { clear(@insert); clear(@issue); clear(@wait); clear(@commit); clear(@sync); }
 """
 
 
@@ -280,6 +287,23 @@ def explained(value: tuple[int, int], events: list[dict[str, Any]]) -> list[str]
     ]
 
 
+@contextlib.contextmanager
+def held() -> Iterator[None]:
+    """SIGTERM and SIGINT wait for the end of the body: a program killed in the middle of making or stopping a cluster
+    would leave a part of it behind."""
+    came: list[int] = []
+    before = {number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGINT)}
+    for number in before:
+        signal.signal(number, lambda number, _: came.append(number))
+    try:
+        yield
+    finally:
+        for number, handler in before.items():
+            signal.signal(number, handler)
+        if came:
+            signal.raise_signal(came[0])
+
+
 class Cluster:
     """A cluster with PostgreSQL's defaults, as the test setup makes it, in a new directory of its own below
     `directory`. PostgreSQL refuses root, so root runs it as `postgres`."""
@@ -299,15 +323,10 @@ class Cluster:
 
     def __enter__(self) -> Cluster:
         self.directory.mkdir(parents=True, exist_ok=True)
-        self.data = Path(tempfile.mkdtemp(prefix="disk-measure-pg-", dir=self.directory))
         try:
-            self.own(self.data)
-            self.run(str(POSTGRES / "initdb"), "-D", f"{self.data}/data", "-U", "postgres", "-A", "trust", "-E", "UTF8",
-                     "--locale=C")  # fmt: skip
-            options = f"-p 55999 -k {self.data} -c listen_addresses="
-            self.run(str(POSTGRES / "pg_ctl"), "-w", "-D", f"{self.data}/data", "-l", f"{self.data}/log", "-o", options,
-                     "start")  # fmt: skip
-            self.sql("CREATE TABLE t (id bigserial PRIMARY KEY, v text)")
+            with held():
+                self.data = Path(tempfile.mkdtemp(prefix="disk-measure-pg-", dir=self.directory))
+                self.start()
         except BaseException:
             # nothing may be left, and the first failure is the one to report: a cluster that never ran cannot stop
             with contextlib.suppress(subprocess.CalledProcessError, OSError):
@@ -315,11 +334,23 @@ class Cluster:
             raise
         return self
 
+    def start(self) -> None:
+        self.own(self.data)
+        self.run(str(POSTGRES / "initdb"), "-D", f"{self.data}/data", "-U", "postgres", "-A", "trust", "-E", "UTF8",
+                 "--locale=C")  # fmt: skip
+        options = f"-p 55999 -k {self.data} -c listen_addresses="
+        self.run(str(POSTGRES / "pg_ctl"), "-w", "-D", f"{self.data}/data", "-l", f"{self.data}/log", "-o", options,
+                 "start")  # fmt: skip
+        self.sql("CREATE TABLE t (id bigserial PRIMARY KEY, v text)")
+
     def __exit__(self, *_: object) -> None:
-        try:
-            self.run(str(POSTGRES / "pg_ctl"), "-w", "-m", "fast", "-D", f"{self.data}/data", "stop")
-        finally:
-            shutil.rmtree(self.data, ignore_errors=True)
+        if self.data == self.directory:
+            return  # no directory of its own was made, and the one given is not this program's to remove
+        with held():
+            try:
+                self.run(str(POSTGRES / "pg_ctl"), "-w", "-m", "fast", "-D", f"{self.data}/data", "stop")
+            finally:
+                shutil.rmtree(self.data, ignore_errors=True)
 
     def client(self, program: str, *argv: str) -> str:
         return self.run(str(POSTGRES / program), "-h", str(self.data), "-p", "55999", "-U", "postgres", *argv)
@@ -481,8 +512,8 @@ def main() -> int:
         parser.error("--load must not be under 0")
     if options.no_idle and not options.database:
         parser.error("--no-idle without --database measures nothing")
-    if options.database and options.seconds < 1:
-        parser.error("--database needs --seconds of 1 or more")
+    if options.database and (options.seconds < 1 or options.seconds % 1):
+        parser.error("--database needs whole --seconds of 1 or more")
     targets = {"volume": options.volume, "root": options.root, "boot": options.boot}
     slow = 0
     try:

@@ -59,14 +59,15 @@ def test_the_order_repairs_the_conflict_at_once() -> None:
     assert list(steps) == [str(number) for number in range(10)]
     assert "yourself, at once; never leave the merge to a subagent whose turn still runs" in steps["1"]
     assert "workspace_dirty, neither wait nor discard anything" in steps["3"]
-    assert "start a new subagent (subagent.request) at once, whose empty workspace takes steps 1 to 6" in steps["3"]
+    assert "start a new subagent (subagent.request) at once, whose empty workspace takes steps 1 to 5" in steps["3"]
     assert "github.commit with merge: true" in steps["5"]
     assert "github.push of that commit to the same branch, both at once and before any test" in steps["5"]
-    assert "steps 1 to 6 under the rules of step 8." in steps["3"]
+    assert "under the rules of step 8 and which then ends its turn with the pushed SHA as its answer." in steps["3"]
     assert steps["8"].startswith("8. Never merge, close or force-push the pull request;")
     assert "tell a subagent that works on this branch that the branch moved" in steps["5"]
-    assert "the new subagent of step 3 reports the pushed SHA to the session that started it" in steps["5"]
+    assert "for the new subagent of step 3 the session that started it does this" in steps["5"]
     assert steps["6"].startswith("6. After the push run the targeted tests of the files the merge changed")
+    assert "the subagent of step 3 does this only as the next instruction of the session that started it" in steps["6"]
     assert [number for number, line in steps.items() if "targeted tests" in line] == ["6"]
 
 

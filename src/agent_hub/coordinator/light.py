@@ -43,23 +43,12 @@ def manual_retry(repo: str) -> bool:
     return repo.lower() == "dfxswiss/agent"
 
 
-QUICK_TESTS: Mapping[str, tuple[str, ...]] = MappingProxyType(
-    {"dfxswiss/agent": ("tests/platform/test_ci_plan.py",)},
-)
-"""The tests that belong to the quick checks before Review 1 besides lint, format and types, per repository (lower case;
-the owner's order of 2026-12-24): fast ones that fail on what a changed tree mostly misses, for DFXswiss/agent a test
-file without its place in the CI plan."""
-
-
-def quick_tests(repo: str) -> tuple[str, ...]:
-    """The test files of `QUICK_TESTS` of `repo`, its name in any case."""
-    return QUICK_TESTS.get(repo.lower(), ())
-
-
 PLATFORM: Mapping[str, tuple[str, ...]] = MappingProxyType({"dfxswiss/backend": ("checks", "format")})
-"""The repositories whose light checks the platform runs itself (lower case) and the names of those checks: the light
-checks of `.agent/ci.json` on the base (for DFXswiss/backend the statuses `agent/format`, `agent/checks` and their
-aggregate `agent/ci`), by which the hub orders a start the controller owes (`agent_hub.cistart.jobs`). The CI controller
+"""The repositories whose light checks the platform runs itself (lower case) and the names of those checks as the hub
+knows them (for DFXswiss/backend the statuses `agent/format`, `agent/checks` and their aggregate `agent/ci`). The names
+are only what the hub's own start shows in the Agent API (`agent_hub.cistart.jobs`) and decide nothing: the hub keeps no
+content of a file, so it does not know `.agent/ci.json` of the base, and the CI controller starts for such a start the
+light checks that definition names (`agent_runner.ci.controller.ALL_LIGHT`), never a heavy one. The CI controller
 holds until the clean Review 1 record of the head and then starts (`agent_runner.ci.controller`, `_review1` answers
 `BY_RECORD`). No runner takes the GitHub Actions jobs of DFXswiss/backend any more, so the light workflows its trusted
 `.github/pr-guard.json` names would only queue: the hub dispatches, recovers and re-runs no GitHub workflow of such a

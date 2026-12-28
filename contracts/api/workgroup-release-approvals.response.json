@@ -14,7 +14,7 @@
     },
     "canary": {
       "type": "object",
-      "description": "ADR-1821 section 13 (absent from an older hub): whether a canary task the caller creates now has a model access to run on, by the caller's access setting; it says nothing of a limit used up right now or of one device; and `created`: the answered requests that have their canary task, whatever became of it",
+      "description": "ADR-1821 section 13 (absent from an older hub): whether a canary task the caller creates now has a model access to run on, for the agent program and access kind such a task gets (the workgroup's default, else the caller's current access); it says nothing of a limit used up right now or of one device; and `created`: the answered requests that have their canary task, whatever became of it",
       "properties": {
         "model_access": {
           "type": "boolean"
