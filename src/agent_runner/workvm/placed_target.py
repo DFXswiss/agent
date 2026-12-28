@@ -23,7 +23,8 @@ state - for sessions of other devices and of this one, by the same path -, and t
    hub lists the placement `placed` again, with `kept_until`, when its session needs the VM: the kept disk starts, by
    the same physical check as every stopped VM of the device (`_again`), never a new one. A start that fails is
    `refused` and the disk stays; a disk that is gone is `ended`. It goes when the list no longer names the placement,
-   and at the latest after the device's own keep time (`WorkVms.idle_pass`), also when the hub is never reached.
+   and at the latest after the device's own keep time (`WorkVms.idle_pass`), also when the hub is never reached. That
+   time counts from the stop, and a resume that fails does not renew it, as at the hub (`_stop_with_disk`).
    Every start of the disk is an attempt of its own, which the order names (`resumed_at`) and every report repeats
    (`attempts`). To a report of an older attempt the hub answers `stopped`: the session stopped the VM and may need it
    again already, so it stops, and the newer attempt starts from the disk (`_kept`). A VM that still runs when an
@@ -74,10 +75,12 @@ import functools
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, BinaryIO
 
 from agent_runner import bulkio, spawner
+from agent_runner.crypto.encoding import parse_time
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.runplace import wiring
 from agent_runner.runplace.stream import channel_for
@@ -358,7 +361,9 @@ class PlacedTarget:
     async def _stop_with_disk(self, placement: str, *, ran: bool) -> bool:
         """End the VM of the placement with its disk kept; False when it is no longer here. One that still runs or whose
         end is not confirmed is left to the next list. `ran`: it served until now, so its keep time begins now, also
-        when it was idle and stopped before the hub said so."""
+        when it was idle and stopped before the hub said so. A resume that was not handed over keeps the time of the
+        stop before it, as at the hub, also while the hub is away; where the hub counted it all the same (its answer
+        was lost), the list names a later end of the kept disk, and the disk stays until then."""
         workvms = self.workvms
         vm = await records.at_placement(workvms.deps.db, placement)
         try:
@@ -373,7 +378,21 @@ class PlacedTarget:
         elif ran:
             now = workvms.deps.now()
             await records.update(workvms.deps.db, vm.id, expect=(STOPPED,), stopped_at=now)
+        await self._keep_as_long(placement, vm.id)
         return True
+
+    async def _keep_as_long(self, placement: str, workvm_id: str) -> None:
+        """The device keeps the disk of a placement listed `stopped` at least until the hub's `kept_until`: that is the
+        stop plus this device's own keep time, which gives the time of the stop. It only moves on, and never past
+        now."""
+        order, workvms = self.listed.get(placement, {}), self.workvms
+        if order.get("state") != STOPPED or KEPT not in order:
+            return
+        keep = timedelta(seconds=workvms.deps.settings.keep_stopped_seconds)
+        since = min(parse_time(order[KEPT]) - keep, workvms.deps.now())
+        vm = await records.get(workvms.deps.db, workvm_id)
+        if vm is not None and vm.stopped_at is not None and vm.stopped_at < since:
+            await records.update(workvms.deps.db, workvm_id, expect=(STOPPED,), stopped_at=since)
 
     def _unmark(self, vm: WorkVm) -> None:
         """The stop ends what the placement's calls started in the VM: no job and no browser of theirs marks it any

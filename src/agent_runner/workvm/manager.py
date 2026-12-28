@@ -4487,8 +4487,9 @@ class WorkVms:
         any is given back while its session is suspended (`give_back_pass`). When Lima fails to stop it, a VM that may
         hold unsaved work is ended by force (`_halted`) and stays stopped with its disk; one that still runs then is
         `running` again and the next stop tries again. Only a VM with nothing unsaved, or one of `OWNED_SCOPES`, is
-        deleted (`failed`); one the boundary guard ended during its stop stays with its disk all the same. A VM on
-        another device is stopped by the hub and keeps its disk there (`_stop_placed`)."""
+        deleted (`failed`); one the boundary guard ended during its stop stays with its disk all the same. A placed VM
+        whose resume was not handed over keeps the time of its stop before that (`placed_resumes`). A VM on another
+        device is stopped by the hub and keeps its disk there (`_stop_placed`)."""
         if vm.remote_placement is not None:
             return await self._stop_placed(vm, reason=reason, unless_busy=unless_busy or reason == "idle")
         async with self._lock(vm.id):
@@ -4520,7 +4521,8 @@ class WorkVms:
                 cause = kept_for or ("boundary" if asked.over() else None)
                 if not await self._forced(current, cause, open_runs):
                     return False
-            stopped = await records.update(self.deps.db, vm.id, state="stopped", stopped_at=self.deps.now())
+            stopped_at = current.stopped_at or self.deps.now()
+            stopped = await records.update(self.deps.db, vm.id, state="stopped", stopped_at=stopped_at)
             assert stopped is not None
             if kept_for is None:
                 self.nothing_unsaved.add(vm.id)
@@ -5289,8 +5291,9 @@ class WorkVms:
                 await records.update(self.deps.db, vm.id, expect=(vm.state,), state="stopping")
                 return vm.state != "stopping"
             await self._settle_runs(vm, ended=Ended(vm.id, vm.task_id, "stopped", "instance_not_running"))
+            stopped_at = current.stopped_at or self.deps.now()  # a start that failed renews no keep time
             stopped = await records.update(
-                self.deps.db, vm.id, expect=(vm.state,), state="stopped", stopped_at=self.deps.now()
+                self.deps.db, vm.id, expect=(vm.state,), state="stopped", stopped_at=stopped_at
             )
         if stopped is None:
             return False

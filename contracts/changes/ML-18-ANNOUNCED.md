@@ -25,4 +25,6 @@ Spec: `docs/platform/runner-host-inventory.md` (package ML-18), `docs/platform/s
   A raised minimum would instead take all work from every older device, which today's path serves correctly.
 - A target whose runner ends after it started a kept disk again and before the hub answered its `started` keeps that disk: the new runner stops the VM, and the placement starts it again.
   Until now the new runner deleted it as a VM that had served, while the hub still counted the disk as kept.
+- A resume that fails on the target leaves the time of the stop there as it was, as the hub does with `kept_until`.
+  Until now the target counted its keep time anew, so one that could not reach the hub kept the disk for longer.
 - A target whose end of the stream the hub refuses `busy` opens it again every 2 s for as long as the source's end waits for it (60 s), where the source heard `unpaired` before and began a new stream.

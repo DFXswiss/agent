@@ -9,19 +9,22 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
+from agent_runner.crypto.encoding import format_time
+from agent_runner.runplace.target import REPORT_TRIES
 from agent_runner.workvm import reconcile, records
+from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.placed_target import PlacedTarget
 from agent_runner.workvm.records import WorkVm
 
 from .kit import World
-from .test_placed_vm import OTHER, Reports, carrier, nothing_left, order, over, started, until, world
+from .test_placed_vm import AWAY, OTHER, Reports, carrier, nothing_left, order, over, started, until, world
 from .test_remote_calls_stream import ORG, PLACEMENT
 
 __all__ = ["world"]
@@ -367,6 +370,92 @@ def test_the_disk_goes_after_the_keep_time_of_the_device_without_the_hub(world: 
         await told(target, kept())
         assert reports.life()[-1] == ("ended", "disk_gone")
         await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def until_then(vms: WorkVms, stop: datetime) -> str:
+    """The hub's `kept_until` of a VM stopped at `stop`."""
+    return format_time(stop + timedelta(seconds=vms.deps.settings.keep_stopped_seconds))
+
+
+@pytest.mark.parametrize("failed", ["volume", "accepted", "started", "restart"])
+def test_a_resume_that_fails_leaves_the_keep_time_as_it_was(
+    world: World, monkeypatch: pytest.MonkeyPatch, failed: str
+) -> None:
+    """One minute before its end the disk starts again, and the handover fails after the local boot; from then on the
+    hub is not reachable. The disk goes at the end the hub counts, not a whole keep time later."""
+
+    async def body(vms: WorkVms) -> None:
+        reports = Reports()
+        target, vm = await stopped(vms, reports)
+        first, end = world.now, until_then(vms, world.now)
+        world.now += timedelta(seconds=vms.deps.settings.keep_stopped_seconds - 60)
+        reports.script["refused"] = [AWAY] * REPORT_TRIES
+        if failed in ("accepted", "started"):
+            reports.script[failed] = ["stopped"]
+        else:
+
+            async def closed(*_: Any) -> None:
+                if failed == "restart":
+                    await asyncio.Event().wait()
+                raise WorkVmError("workvm_unavailable")
+
+            monkeypatch.setattr(vms, "volume_ready", closed)
+        resume = {**kept("placed", FIRST), "kept_until": end}
+        if failed == "restart":
+            target.follow([resume])
+            async with asyncio.timeout(10):
+                while (await row(vms, vm)).state != "running":
+                    await asyncio.sleep(0.005)
+            vms = WorkVms(world.deps(vms.deps.db))
+            await vms.reconcile()
+        else:
+            await told(target, resume)
+        assert [name for name, _ in world.calls].count("start") == 2
+        found = await row(vms, vm)
+        assert (found.state, found.stopped_at) == ("stopped", first)
+        world.now += timedelta(seconds=59)
+        assert await vms.idle_pass() == []
+        world.now += timedelta(seconds=1)
+        assert await vms.idle_pass() == [vm.id]
+        assert world.instances == {}
+
+    world.run(body)
+
+
+def test_a_start_whose_end_was_not_confirmed_renews_no_keep_time(world: World) -> None:
+    """The start failed and Lima could not end the VM; the slot pass finds it ended later."""
+
+    async def body(vms: WorkVms) -> None:
+        _target, vm = await stopped(vms, Reports())
+        first = world.now
+        await records.update(vms.deps.db, vm.id, state="stopping")
+        world.now += timedelta(hours=1)
+        assert await vms.slot_pass() == [vm.id]
+        found = await row(vms, vm)
+        assert (found.state, found.stopped_at) == ("stopped", first)
+
+    world.run(body)
+
+
+def test_the_disk_stays_as_long_as_the_hub_says(world: World) -> None:
+    """The hub counted a resume whose answer was lost here, and its session stopped the VM again: the list names the
+    later end. An earlier one changes nothing, and none moves the stop past now."""
+
+    async def body(vms: WorkVms) -> None:
+        target, vm = await stopped(vms, Reports())
+        first = world.now
+        world.now += timedelta(hours=2)
+        later = first + timedelta(hours=1)
+        for stop, expected in (
+            (first - timedelta(hours=1), first),
+            (later, later),
+            (first, later),
+            (world.now + timedelta(hours=1), world.now),
+        ):
+            await told(target, {**kept(attempt=FIRST), "kept_until": until_then(vms, stop)})
+            assert (await row(vms, vm)).stopped_at == expected
 
     world.run(body)
 
