@@ -2338,8 +2338,8 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    a followed head posts a new status on the same commit and context, when GitHub refuses it for good - `not_found`,
    `unprocessable`, `gone` -, after 1 h, the oldest beyond 200 waiting, and all of them when the controller restarts,
    which keeps them in memory only), so it does not stay `pending`.
-   Where another followed head already reports that context on the same commit (a new turn after a restart with a changed
-   definition, or another pull request), no last word is posted: that head posts its own current status again.
+   Where the same pull request is followed again on the same commit after a restart with a changed definition and reports
+   that context itself, its earlier turn posts no last word there: the newer status stays.
    Its link is the head's page, as for
    every status of a check.
    A check may not be named `ci` (`definition.RESERVED`).

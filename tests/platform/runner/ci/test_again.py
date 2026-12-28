@@ -906,6 +906,41 @@ def test_the_last_status_of_a_heavy_check_survives_a_turn_that_does_not_post_it(
     assert _of(github, SHA, "agent/unit")[-1][0] == "failure"
 
 
+def test_the_success_of_another_pull_request_never_hides_a_failure_on_the_same_commit(tmp_path: Path) -> None:
+    """Review 2 of #4134: pull requests 7 and 8 share a commit on two bases, and `unit` passed for 8. For 7 it is heavy
+    and failed, GitHub refused that `failure`, and the base of 7 changes its definition, so nothing runs `unit` for 7
+    again. The `failure` is still posted and stays the newest result, by which the merge gate refuses 7
+    (`merge.failed_earlier`); 8 does not post its older `success` again."""
+    control, link, github, clock, _logs = _controller(tmp_path, repositories=[_statuses_entry("checks")])
+    github.files |= {"develop": ONE_HEAVY, "main": DEFINITION}
+    github.open = [Pull(7, SHA, "develop"), Pull(8, SHA, "main")]
+
+    async def commands(repository: Repository) -> Commands:
+        return Commands((Order(1, 7, SHA, ("unit",), 2_000_000.0),))
+
+    control.commands = commands
+    _tick(control)
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    for run in control.heads[(REPO, 8)].runs:
+        link.finish(str(run.check_id))
+    _tick(control, poll=False)
+    assert _of(github, SHA, "agent/unit")[-1][0] == "success"
+    [failed] = [run for run in control.heads[(REPO, 7)].runs if run.check.name == "unit"]
+    link.finish(str(failed.check_id), "failed")
+    github.fail["status"] = ["server_error"]
+    _tick(control, poll=False)
+    github.files["develop"] = ONE_HEAVY + b"\n"
+    github.fail["status"] = ["server_error"]
+    asyncio.run(control.poll())
+    assert [(item.context, item.state) for item in control.leftovers] == [("agent/unit", "failure")]
+    for _ in range(2):
+        _tick(control)
+    assert control.leftovers == []
+    results = [state for state, _text in _of(github, SHA, "agent/unit") if state in ("success", "failure")]
+    assert results == ["success", "failure"]
+
+
 def test_a_new_command_runs_a_check_that_ended_in_an_error_again(tmp_path: Path) -> None:
     control, link, github, clock, orders = _ordered(tmp_path)
     link.finish("ck-000000000001", "error", reason="vm_lost", duration_ms=0, summary=None)
