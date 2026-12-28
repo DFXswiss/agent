@@ -968,15 +968,16 @@ def startable(
 OWN_DEVICES = "SELECT dv.id FROM hub.device dv WHERE dv.id = ANY(%s::uuid[]) AND " + TAKES_OWN.format(dv="dv")
 """Those of some devices a session can run on a record of the own sessions on (`takes_own`)."""
 OWN_DEVICE_IN = (
-    "SELECT o.id FROM unnest(%(orgs)s::uuid[]) o(id) WHERE EXISTS (SELECT 1 FROM hub.org_member fd"
+    "SELECT o.id FROM unnest(%(orgs)s::uuid[]) o(id) CROSS JOIN LATERAL (SELECT 1 FROM hub.org_member fd"
     " JOIN hub.device dv ON dv.id = fd.principal_id AND dv.state = 'active'"
     " AND " + TAKES_OWN.format(dv="dv") + " WHERE fd.org_id = o.id AND fd.kind = 'device' AND fd.removed_seq IS NULL"
     + RUNS_SESSIONS
     + ASSIGNED_IN.format(w="ow", g="og", org="fd.org_id")
-    + ")"
+    + " LIMIT 1) x"
 )
 """Those of some organizations with such a device that runs their sessions (as `TAKES_FURTHER`): for each its device
-members by the index of `hub.org_member` and each of those by its primary key, until the first one."""
+members, each by the primary key of `hub.device`, until the first one. The lateral join with its `LIMIT` keeps it so: as
+a plain `EXISTS` the planner read every device of the hub once for all of them."""
 
 
 def takes_own(connection: Connection, devices: Iterable[UUID | str]) -> set[str]:
