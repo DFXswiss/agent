@@ -334,20 +334,10 @@ export function LoginFlow({
   };
   const retry = () => setPhase({ kind: 'pick' });
   return (
-    <section
-      className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4"
-      data-testid={`${id}${flow.section}`}
-    >
-      <h4 className="font-semibold">
-        {t(flow.title)}
-      </h4>
+    <section className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4" data-testid={`${id}${flow.section}`}>
+      <h4 className="font-semibold">{t(flow.title)}</h4>
       {phase.kind === 'pick' && (
-        <DevicePicker
-          testId={id}
-          startLabel={t(flow.start)}
-          onPick={(device) => void start(device)}
-          load={load}
-        >
+        <DevicePicker testId={id} startLabel={t(flow.start)} onPick={(device) => void start(device)} load={load}>
           <fieldset className="flex flex-col gap-1" data-testid={`${id}.mode`}>
             <legend>{t('credentials.claude.mode.label')}</legend>
             <label className="flex min-h-11 items-center gap-2">
@@ -385,7 +375,9 @@ export function LoginFlow({
           </button>
         </>
       )}
-      {phase.kind === 'request' && <LoginRequest program={program} prepared={phase.prepared} onDone={onDone} onRetry={retry} />}
+      {phase.kind === 'request' && (
+        <LoginRequest program={program} prepared={phase.prepared} onDone={onDone} onRetry={retry} />
+      )}
       <button type="button" className={BUTTON} onClick={onClose} data-testid={`${id}.close`}>
         {t('credentials.close')}
       </button>

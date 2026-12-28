@@ -165,7 +165,9 @@ export function CredentialsSection() {
             {t(loginLabel(login))}
           </button>
         )}
-        {logging && <LoginFlow program="claude" automatic={stored('mailbox')} onDone={done} onClose={() => setLogging(false)} />}
+        {logging && (
+          <LoginFlow program="claude" automatic={stored('mailbox')} onDone={done} onClose={() => setLogging(false)} />
+        )}
       </div>
       <Mailbox stored={stored('mailbox')} onSaved={load} />
       {multiAgent && (

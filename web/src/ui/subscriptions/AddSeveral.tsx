@@ -145,7 +145,9 @@ function Started({
           </button>
         </>
       )}
-      {prepared !== null && <LoginRequest program={entry.program} prepared={prepared} onDone={finished} onRetry={() => void again()} />}
+      {prepared !== null && (
+        <LoginRequest program={entry.program} prepared={prepared} onDone={finished} onRetry={() => void again()} />
+      )}
       {unfinished !== null && (
         <>
           <p role="alert" data-testid="subbatch.unfinished" data-code={unfinished}>
@@ -307,7 +309,7 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
             className={BUTTON}
             disabled={rows.length >= MAX_BATCH}
             onClick={() =>
-              setRows([...rows, emptyRow(Math.max(...rows.map((row) => row.key)) + 1, rows.at(-1)?.program)])
+              setRows([...rows, emptyRow(Math.max(...rows.map((row) => row.key)) + 1, rows.at(-1)?.program ?? chosen)])
             }
             data-testid="subbatch.add-row"
           >

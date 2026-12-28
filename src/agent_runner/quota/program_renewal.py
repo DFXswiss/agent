@@ -504,13 +504,14 @@ class ProgramRenewer(OwnLogins):
             if known is None or record is None:
                 continue
             await self.restore(record)
-            await self.ended(record, now)
+            # after a login that worked, `known` may still be the version before it: no second login in this round
+            renewed = await self.ended(record, now) and record_id not in self.failed
             version, found = known
             read = self.readings.get(record_id)
             settled = read is not None and read[0] == version
             refused = read == (version, True)
             wanted = await self._need(record, found, now, refused=refused)
-            if wanted is not None and wanted.blocker != unattended.MAILBOX_MISSING:
+            if wanted is not None and wanted.blocker != unattended.MAILBOX_MISSING and not renewed:
                 self.start(record, now)
             unread = self.unread.get(record_id) if found.token else None
             measured = found.token and not refused and unread is None

@@ -20,7 +20,7 @@
 // Every figure is the hub's (`useSubscriptionsRead`); the rows add what only the owner can read - name, note, use. The
 // figures come first, the records are opened behind them (within 100 ms). An older hub may take up to a minute for them:
 // there the records are opened at once and stand without figures until those are there (`UnfiguredList.tsx`).
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { searchMatches } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';

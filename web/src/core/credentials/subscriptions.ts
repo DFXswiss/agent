@@ -823,11 +823,11 @@ async function startSecondLogin(
 }
 
 /** What is left once a login of `input` is done: the use of a new subscription of the second program, whose record its
- *  device stored just now (the first program's was written with it). A repetition changes nothing. */
+ *  device stored just now without one (the first program's was written with it). A repetition changes nothing. */
 export async function finishLogin(context: RequestsContext, input: LoginInput): Promise<void> {
   const orgs = input.create?.orgs ?? [];
   if (input.program === 'openai' && orgs.length > 0)
-    await setSubscriptionUse(context, input.subscriptionId, { pool: false, orgs });
+    await setSubscriptionUse(context, input.subscriptionId, { pool: false, orgs: [] }, { pool: false, orgs });
 }
 
 function accountBody(account: Account): Record<string, unknown> {

@@ -237,11 +237,7 @@ export function SubscriptionLogin({
         <LoginRequest program={input.program} prepared={phase.prepared} onDone={done} onRetry={retry} />
       )}
       {check !== null && (
-        <AccountCheck
-          check={check}
-          program={input.program}
-          onCheck={() => setCheck({ kind: 'checking' })}
-        />
+        <AccountCheck check={check} program={input.program} onCheck={() => setCheck({ kind: 'checking' })} />
       )}
       {phase.kind === 'unfinished' && (
         <>
