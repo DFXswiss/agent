@@ -1779,11 +1779,16 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "each identity's newest hour with a word of GitHub or a held request, only moved forward by the trigger"
             " github_budget_hour_kept; every hour is in github_budget_hour (20261227150750_github_quota_shares)",
         ),
+        "github_quota_row": (
+            "3c",
+            "each identity's current share of a GitHub quota left with its name and its place in the order, computed"
+            " anew from the kept words by the job github_budgets.quota (20261228173500_github_quota_rows)",
+        ),
         "github_quota_scarcest": (
             "3c",
             "the identity with the smallest current share of a GitHub quota left and the free share of all of them,"
             " computed anew from the kept words by the job github_budgets.quota (20261227150750_github_quota_shares,"
-            " 20261228161000_github_quota_free)",
+            " 20261228161000_github_quota_free, 20261228173500_github_quota_rows)",
         ),
         "github_budget_window": ("additive", "an update only adds sessions (20261212160512_github_budgets)"),
         "github_budget_hour": (

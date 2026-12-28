@@ -1,0 +1,29 @@
+{
+  "columns": [
+    ["resource", "text"],
+    ["identity", "text"],
+    ["last_hour", "timestamp with time zone"],
+    ["app", "text"],
+    ["account", "text"],
+    ["place", "text"],
+    ["rate_limit", "integer"],
+    ["remaining", "integer"],
+    ["free_percent", "double precision"],
+    ["reset_at", "timestamp with time zone"],
+    ["scarcity", "double precision"]
+  ],
+  "primary_key": ["resource", "identity"],
+  "indexes": ["(resource, place)", "(resource, scarcity, identity)"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "each GitHub identity's name, current share left and places in the order (ADR-1914, 20261228173500_github_quota_rows)"
+    ],
+    "primary_key": [
+      "ADR-1914"
+    ],
+    "indexes": [
+      "the pages by what is left and by name (ADR-1914)"
+    ]
+  }
+}

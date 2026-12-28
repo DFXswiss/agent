@@ -1,14 +1,15 @@
-// U-WEB-platform (GitHub quota, the owner's order of 2026-12-27): the target of `GET /v1/platform/github-quota`, the
-// hub's answer line by line with its zeros and gaps, the free share of all identities and the scarcest one as the hub
-// names them, the rows with the scarcest first, one series per identity, and a malformed answer as `unavailable`.
+// U-WEB-platform (GitHub quota, the owner's order of 2026-12-27): the targets of `GET /v1/platform/github-quota` and of
+// its identities, the hub's answer line by line with its zeros and gaps, the free share of all identities and whether it
+// is the current one as the hub names them, lines and rows in the order the hub gives them and in no other (E-101), one
+// series per identity, and a malformed answer as `unavailable`.
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
   loadGitHubQuota,
+  loadQuotaIdentities,
   parseGitHubQuota,
+  parseQuotaIdentities,
   quotaChart,
-  type QuotaLine,
-  scarcestFirst,
 } from '../../../src/core/platform/github-quota';
 import type { RequestsContext } from '../../../src/core/requests/client';
 
@@ -24,15 +25,26 @@ const LINE = {
 const OTHER = { ...LINE, identity: 'account:7', kind: 'account', app: null, now: null, held: 0, values: [100, 0.1] };
 const TO = '2026-12-27T11:00:00.000Z';
 const FREE = { limit: 18_500, remaining: 6450, percent: 34.9, usable: 1, live: 3, reset_at: TO };
+const KEPT = { state: 'current', as_of: '2026-12-27T10:59:50.000Z' };
+const row = (identity: string, percent: number | null = null) => ({
+  identity,
+  kind: identity.split(':')[0],
+  app: null,
+  account: null,
+  now: percent === null ? null : { limit: 1000, remaining: percent * 10, percent, reset_at: TO },
+});
 const ANSWER = {
   to: TO,
   times: [60, 120],
   lines: [LINE, OTHER],
   free: FREE,
+  kept: KEPT,
+  overview: { identities: [row('installation:31', 0), row('account:7')], more: false },
   held: 12,
   scarcest: 'installation:31',
   next_after: null,
 };
+const NOT_CURRENT = { ...ANSWER, free: null, scarcest: null };
 
 describe('the GitHub quota over time', () => {
   it('keeps the figures of the hub: a zero stays a zero and a gap a gap', () => {
@@ -41,9 +53,9 @@ describe('the GitHub quota over time', () => {
       [null, 0],
       [100, 0.1],
     ]);
-    expect(found.lines[0]?.now).toEqual({ percent: 0, resetAt: Date.parse('2026-12-27T11:00:00.000Z') });
-    expect([found.held, found.scarcest, found.after]).toEqual([12, 'installation:31', null]);
-    expect(quotaChart({ ...found, scarcest: null })).toEqual({
+    expect(found.overview.identities.map((item) => item.now)).toEqual([{ percent: 0, resetAt: Date.parse(TO) }, null]);
+    expect([found.held, found.overview.more, found.after]).toEqual([12, false, null]);
+    expect(quotaChart(found)).toEqual({
       x: [60, 120],
       series: [
         { metric: 'installation:31', values: [null, 0] },
@@ -55,23 +67,18 @@ describe('the GitHub quota over time', () => {
   it("keeps the hub's free share of all identities, and none while the hub names none", () => {
     const free = { percent: 34.9, usable: 1, live: 3, resetAt: Date.parse(TO) };
     expect(parseGitHubQuota(ANSWER).free).toEqual(free);
-    expect(parseGitHubQuota({ ...ANSWER, free: null }).free).toBeNull();
+    expect(parseGitHubQuota({ ...NOT_CURRENT, kept: { ...KEPT, state: 'none' } }).free).toBeNull();
+    // all live identities are usable: as many as there are, not more
+    expect(parseGitHubQuota({ ...ANSWER, free: { ...FREE, usable: 3 } }).free?.usable).toBe(3);
   });
 
-  it("puts the scarcest row first, of equal ones the hub's scarcest, and those without a live window last", () => {
-    const at = (identity: string, percent: number | null): QuotaLine => ({
-      identity,
-      kind: 'account',
-      app: null,
-      account: null,
-      now: percent === null ? null : { percent, resetAt: 1 },
-      values: [],
-    });
-    const lines = [at('none', null), at('full', 100), at('one', 0.1), at('scarcest', 0.1), at('also-none', null)];
-    const order = (scarcest: QuotaLine | null) => scarcestFirst({ lines, scarcest }).map((line) => line.identity);
-    expect(order(lines[3]!)).toEqual(['scarcest', 'one', 'full', 'none', 'also-none']);
-    expect(order(null)).toEqual(['one', 'scarcest', 'full', 'none', 'also-none']);
-    expect(lines[0]!.identity).toBe('none');
+  it('tells a kept figure that is not the current one from the word that no identity has a live window', () => {
+    const asOf = Date.parse(KEPT.as_of);
+    for (const state of ['none', 'renewing', 'behind'])
+      expect(parseGitHubQuota({ ...NOT_CURRENT, kept: { ...KEPT, state } }).kept).toEqual({ state, asOf });
+    // a job that never ran has no time
+    const never = parseGitHubQuota({ ...NOT_CURRENT, kept: { state: 'behind', as_of: null } });
+    expect([never.kept, never.free]).toEqual([{ state: 'behind', asOf: null }, null]);
   });
 
   it('asks the hub for the period', async () => {
@@ -100,28 +107,31 @@ describe('the GitHub quota over time', () => {
     return { asked, load: () => loadGitHubQuota({ client } as unknown as RequestsContext, '1h') };
   };
 
-  it('names the scarcest identity of the hub, none while none has a running window', async () => {
-    expect((await paged({ '': ANSWER }).load()).scarcest?.identity).toBe('installation:31');
-    expect((await paged({ '': { ...ANSWER, scarcest: null } }).load()).scarcest).toBeNull();
-  });
-
-  it("shows the lines of every page in the window of the first, with the hub's figures of all", async () => {
-    const last = { ...LINE, identity: 'installation:32', now: null, values: [20, 10] };
+  it("shows the lines of every page in the hub's order and the window of the first, with its figures of all", async () => {
+    // an order no sort by a name, a kind or a share would give: the browser keeps what it gets (E-101)
+    const last = { ...LINE, identity: 'installation:32', values: [20, 10] };
+    const moved = { ...NOT_CURRENT, kept: { ...KEPT, state: 'renewing' } };
     const { asked, load } = paged({
-      // the scarcest identity is on the next page
       '': { ...ANSWER, lines: [OTHER], next_after: 'account:7' },
       // a pass of the hub's job between two pages: the figures stay those of the first one
-      'account:7': { ...ANSWER, to: 'x', lines: [LINE], free: null, next_after: 'installation:31' },
-      'installation:31': { ...ANSWER, lines: [last] },
+      'account:7': { ...moved, to: 'x', lines: [last], next_after: 'installation:32' },
+      'installation:32': { ...ANSWER, lines: [LINE] },
     });
     const found = await load();
-    expect(asked).toEqual([' ', `account:7 ${TO}`, `installation:31 ${TO}`]);
+    expect(asked).toEqual([' ', `account:7 ${TO}`, `installation:32 ${TO}`]);
     expect(found.lines.map((line) => [line.identity, line.values])).toEqual([
-      ['installation:31', [null, 0]],
-      ['installation:32', [20, 10]],
       ['account:7', [100, 0.1]],
+      ['installation:32', [20, 10]],
+      ['installation:31', [null, 0]],
     ]);
-    expect([found.held, found.scarcest?.identity, found.free?.percent]).toEqual([12, 'installation:31', 34.9]);
+    expect([found.held, found.kept.state, found.free?.percent]).toEqual([12, 'current', 34.9]);
+  });
+
+  it("keeps the rows in the hub's order, also where another one would look right", () => {
+    const identities = [row('account:9', 80), row('account:1'), row('installation:3', 0), row('account:2', 80)];
+    const found = parseGitHubQuota({ ...ANSWER, overview: { identities, more: true } });
+    expect(found.overview.identities.map((item) => item.identity)).toEqual(identities.map((item) => item.identity));
+    expect(found.overview.more).toBe(true);
   });
 
   it('refuses a page that leads back to itself and one of another window', async () => {
@@ -138,18 +148,6 @@ describe('the GitHub quota over time', () => {
     expect(asked).toHaveLength(2);
   });
 
-  it('keeps the order of the pages for lines the order cannot tell apart', async () => {
-    const again = { ...OTHER, values: [50, 40] };
-    const { load } = paged({
-      '': { ...ANSWER, lines: [OTHER], next_after: 'account:7' },
-      'account:7': { ...ANSWER, lines: [again] },
-    });
-    expect((await load()).lines.map((line) => line.values)).toEqual([
-      [100, 0.1],
-      [50, 40],
-    ]);
-  });
-
   it.each([
     ['no object', null],
     ['no end of the window', { ...ANSWER, to: undefined }],
@@ -158,12 +156,12 @@ describe('the GitHub quota over time', () => {
     ['no lines', { ...ANSWER, lines: null }],
     ['no count of held requests', { ...ANSWER, held: 1.5 }],
     ['a next page that is no text', { ...ANSWER, next_after: undefined }],
-    ['a scarcest identity that is no text', { ...ANSWER, scarcest: 7 }],
     ['no word on the free share', { ...ANSWER, free: undefined }],
     ['a free share above 100', { ...ANSWER, free: { ...FREE, percent: 101 } }],
     ['a free share without its reset', { ...ANSWER, free: { ...FREE, reset_at: null } }],
     ['no count of usable identities', { ...ANSWER, free: { ...FREE, usable: undefined } }],
     ['no count of live identities', { ...ANSWER, free: { ...FREE, live: -1 } }],
+    ['a free share of no live identity', { ...ANSWER, free: { ...FREE, usable: 0, live: 0 } }],
     ['more usable identities than live ones', { ...ANSWER, free: { ...FREE, usable: 4 } }],
     ['a line that is no object', { ...ANSWER, lines: [1] }],
     ['a line without an identity', { ...ANSWER, lines: [{ ...LINE, identity: 1 }] }],
@@ -173,11 +171,92 @@ describe('the GitHub quota over time', () => {
     ['no values', { ...ANSWER, lines: [{ ...LINE, values: 'x' }] }],
     ['a value too few', { ...ANSWER, lines: [{ ...LINE, values: [0] }] }],
     ['a value above 100', { ...ANSWER, lines: [{ ...LINE, values: [0, 101] }] }],
-    ['a current figure that is no object', { ...ANSWER, lines: [{ ...LINE, now: 1 }] }],
-    ['a current share below 0', { ...ANSWER, lines: [{ ...LINE, now: { ...LINE.now, percent: -1 } }] }],
-    ['a reset that is no text', { ...ANSWER, lines: [{ ...LINE, now: { ...LINE.now, reset_at: 1 } }] }],
-    ['a reset that is no time', { ...ANSWER, lines: [{ ...LINE, now: { ...LINE.now, reset_at: 'x' } }] }],
+    ['no word on whether the figures are the current ones', { ...ANSWER, kept: undefined }],
+    ['an unknown word on it', { ...ANSWER, kept: { ...KEPT, state: 'stale' } }],
+    ['current figures without their time', { ...ANSWER, kept: { ...KEPT, as_of: null } }],
+    ['a time that is none', { ...ANSWER, kept: { ...KEPT, as_of: 'x' } }],
+    ['no free share beside "current"', { ...ANSWER, free: null }],
+    ['a free share the hub no longer keeps', { ...ANSWER, kept: { ...KEPT, state: 'behind' } }],
+    ['no rows', { ...ANSWER, overview: undefined }],
+    ['rows that are no list', { ...ANSWER, overview: { identities: 1, more: false } }],
+    ['no word on further rows', { ...ANSWER, overview: { identities: [] } }],
   ])('refuses %s', (_name, body) => {
     expect(() => parseGitHubQuota(body)).toThrow(HubError);
+  });
+
+  it.each([
+    ['a row that is no object', 1],
+    ['a current figure that is no object', { ...row('account:7'), now: 1 }],
+    ['no word on the current figure', { ...row('account:7'), now: undefined }],
+    ['a current share below 0', { ...row('account:7'), now: { ...LINE.now, percent: -1 } }],
+    ['a reset that is no text', { ...row('account:7'), now: { ...LINE.now, reset_at: 1 } }],
+    ['a reset that is no time', { ...row('account:7'), now: { ...LINE.now, reset_at: 'x' } }],
+  ])('refuses %s, in the overview and in the full list', (_name, item) => {
+    const identities = [item];
+    expect(() => parseGitHubQuota({ ...ANSWER, overview: { identities, more: false } })).toThrow(HubError);
+    expect(() => parseQuotaIdentities({ kept: KEPT, identities, next_after: null })).toThrow(HubError);
+  });
+});
+
+describe('every GitHub identity of a period', () => {
+  /** A hub that answers the n-th request with the n-th page, the last one again after that. */
+  const hub = (...pages: unknown[]) => {
+    const asked: string[] = [];
+    const client = {
+      request: (method: string, target: string) => {
+        asked.push(`${method} ${target}`);
+        return Promise.resolve(pages[Math.min(asked.length, pages.length) - 1]);
+      },
+    };
+    const load = (sort: 'scarcest' | 'name') =>
+      loadQuotaIdentities({ client } as unknown as RequestsContext, '7d', sort);
+    return { asked, load };
+  };
+  const page = (identities: readonly unknown[], after: string | null, asOf = KEPT.as_of) => ({
+    kept: { ...KEPT, as_of: asOf },
+    identities,
+    next_after: after,
+  });
+  const LATER = '2026-12-27T11:00:00.000Z';
+  const TARGET = 'GET /v1/platform/github-quota/identities?range=7d';
+
+  it("reads page after page in the hub's order, which it asks for and keeps", async () => {
+    const { asked, load } = hub(
+      page([row('key:0', 90), row('account:7')], 'account:7'),
+      page([row('app:3', 0), row('account:2', 90)], null),
+    );
+    const found = await load('name');
+    expect(found.identities.map((item) => item.identity)).toEqual(['key:0', 'account:7', 'app:3', 'account:2']);
+    expect(found.kept).toEqual({ state: 'current', asOf: Date.parse(KEPT.as_of) });
+    expect(asked).toEqual([`${TARGET}&sort=name`, `${TARGET}&sort=name&after=account%3A7`]);
+  });
+
+  it('starts again when the hub worked its order out anew between two pages', async () => {
+    const { asked, load } = hub(
+      page([row('account:1', 1)], 'account:1'),
+      page([row('account:1', 9)], null, LATER),
+      page([row('account:2', 2)], 'account:2', LATER),
+      page([row('account:1', 9)], null, LATER),
+    );
+    expect((await load('scarcest')).identities.map((item) => item.identity)).toEqual(['account:2', 'account:1']);
+    expect(asked).toHaveLength(4);
+  });
+
+  it('gives up on a list that never holds still, that names one identity twice or that leads back to itself', async () => {
+    const twice = hub(page([row('account:1', 1), row('account:1', 1)], null));
+    await expect(twice.load('scarcest')).rejects.toThrow(HubError);
+    expect(twice.asked).toHaveLength(3);
+    const endless = hub(page([row('account:1', 1)], 'account:1'));
+    await expect(endless.load('scarcest')).rejects.toThrow(HubError);
+    expect(endless.asked).toHaveLength(2);
+  });
+
+  it.each([
+    ['no object', null],
+    ['no list', { kept: KEPT, identities: null, next_after: null }],
+    ['a next page that is no text', { kept: KEPT, identities: [], next_after: 1 }],
+    ['no word on the kept order', { identities: [], next_after: null }],
+  ])('refuses %s', (_name, body) => {
+    expect(() => parseQuotaIdentities(body)).toThrow(HubError);
   });
 });

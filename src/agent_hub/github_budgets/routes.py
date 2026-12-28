@@ -7,6 +7,7 @@
 | `GET /v1/platform/github-capacity` | `platform:admin`: each budget's use per hour against its limit (ADR-1914) |
 | `GET /v1/platform/github-capacity/breakdown` | `platform:admin`: one budget by endpoint, caller and task per hour |
 | `GET /v1/platform/github-quota` | `platform:admin`: the share of the `core` quota left over time per identity |
+| `GET /v1/platform/github-quota/identities` | `platform:admin`: every identity of it with its current share, in order |
 
 **A report** (`POST /v1/device/github-budgets`, `contracts/api/device-github-budgets.request.json`): a central
 executor's budgets - per identity and resource GitHub's last word to it and what it counted and held per lane since
@@ -41,8 +42,13 @@ to send them. The agent tool's `github capacity --identity <id>` prints it.
 
 **The quota over time** (`GET /v1/platform/github-quota?range=<1h|5h|24h|7d|30d|90d>`, default `24h`): per identity with
 its name the lowest share of the hourly `core` quota left in each step, the current figure and the held requests, and
-for all identities together the free share now (`quota` module docstring). The section "GitHub quota" of the
-organization's page and the agent tool's `github quota` show it.
+for all identities together the free share now, the ten scarcest identities (`overview`) and whether these figures are
+the current ones (`kept`, `quota` module docstring). The section "GitHub quota" of the organization's page and the agent
+tool's `github quota` show it.
+
+**Its identities** (`GET /v1/platform/github-quota/identities?range=<as above>&sort=<scarcest|name>&after=<identity>`,
+defaults `24h` and `scarcest`): every identity of the period with its name and its current figure, in pages of
+`quota.ROWS` in the order the job `github_budgets.quota` kept. The full list behind that section shows it.
 """
 
 from __future__ import annotations
@@ -412,8 +418,8 @@ async def get_capacity(
     return await _in_transaction(context, work)
 
 
-def line_shown(found: quota.Line) -> dict[str, Any]:
-    """One identity of the quota over time (`contracts/api/platform-github-quota.response.json`)."""
+def row_shown(found: quota.Row) -> dict[str, Any]:
+    """One identity with its name and its current figure (`contracts/api/platform-github-quota.response.json`)."""
     current = found.now
     return {
         "identity": found.identity,
@@ -428,9 +434,17 @@ def line_shown(found: quota.Line) -> dict[str, Any]:
             "percent": current.percent,
             "reset_at": format_time(current.reset),
         },
-        "held": found.held,
-        "values": found.values,
     }
+
+
+def line_shown(found: quota.Line) -> dict[str, Any]:
+    """One identity of the quota over time (`contracts/api/platform-github-quota.response.json`)."""
+    return {**row_shown(found.row), "held": found.held, "values": found.values}
+
+
+def kept_shown(found: quota.Kept) -> dict[str, Any]:
+    """Whether the kept figures are the current ones, and when they were kept."""
+    return {"state": found.state, "as_of": None if found.as_of is None else format_time(found.as_of)}
 
 
 def free_shown(found: quota.Free | None) -> dict[str, Any] | None:
@@ -447,11 +461,14 @@ def free_shown(found: quota.Free | None) -> dict[str, Any] | None:
     }
 
 
+QuotaRange = Annotated[Literal["1h", "5h", "24h", "7d", "30d", "90d"], Query(alias="range")]
+
+
 @router.get("/v1/platform/github-quota", auth="browser", right="platform:admin", read_resource="platform.github_quota")
 async def get_quota(
     context: Context,
     principal: CurrentPrincipal,
-    range_id: Annotated[Literal["1h", "5h", "24h", "7d", "30d", "90d"], Query(alias="range")] = "24h",
+    range_id: QuotaRange = "24h",
     after: Annotated[str | None, Query(pattern=IDENTITY_PATTERN)] = None,
     to: Annotated[str | None, Query(max_length=24)] = None,
 ) -> dict[str, Any]:
@@ -467,7 +484,9 @@ async def get_quota(
 
     def work(connection: Any) -> dict[str, Any]:
         require_admin(connection, user)
-        found = quota.read(connection, window, now, after or "")
+        found = quota.read(connection, window, now, after)
+        if found is None:
+            raise HubError("request_invalid", detail={"pointers": ["/after"]})
         return {
             "range": range_id,
             "from": format_time(found.start),
@@ -477,9 +496,48 @@ async def get_quota(
             "held": found.held,
             "scarcest": found.scarcest,
             "free": free_shown(found.free),
+            "kept": kept_shown(found.overview.kept),
+            "overview": {
+                "identities": [row_shown(row) for row in found.overview.rows],
+                "more": found.overview.more,
+            },
             "times": found.times,
             "lines": [line_shown(line) for line in found.lines],
             "next_after": found.next_after,
+        }
+
+    return await _in_transaction(context, work)
+
+
+@router.get(
+    "/v1/platform/github-quota/identities",
+    auth="browser",
+    right="platform:admin",
+    read_resource="platform.github_quota_identities",
+)
+async def get_quota_identities(
+    context: Context,
+    principal: CurrentPrincipal,
+    range_id: QuotaRange = "24h",
+    sort: Annotated[quota.Sort, Query()] = "scarcest",
+    after: Annotated[str | None, Query(pattern=IDENTITY_PATTERN)] = None,
+) -> dict[str, Any]:
+    """Every GitHub identity of the period with its current figure in the kept order, a page of them after `after`
+    (`quota` module docstring)."""
+    user, now = cast(UUID, principal.principal_id), context.clock()
+
+    def work(connection: Any) -> dict[str, Any]:
+        require_admin(connection, user)
+        found = quota.identities(connection, range_id, now, sort, after)
+        if found is None:
+            raise HubError("request_invalid", detail={"pointers": ["/after"]})
+        return {
+            "range": range_id,
+            "sort": sort,
+            "resource": quota.RESOURCE,
+            "kept": kept_shown(found.kept),
+            "identities": [row_shown(row) for row in found.rows],
+            "next_after": found.rows[-1].identity if found.more else None,
         }
 
     return await _in_transaction(context, work)

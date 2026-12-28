@@ -7,6 +7,14 @@
   "held": 0,
   "scarcest": null,
   "free": null,
+  "kept": {
+    "state": "none",
+    "as_of": "2026-12-27T09:59:58.000Z"
+  },
+  "overview": {
+    "identities": [],
+    "more": false
+  },
   "times": [
     1798362000,
     1798365600

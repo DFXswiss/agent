@@ -32,6 +32,7 @@ from tests.platform.hub.monitoring.test_github_capacity import report
 from tests.platform.hub.monitoring.test_github_webhooks import bind
 
 QUOTA = "/v1/platform/github-quota"
+IDENTITIES = "/v1/platform/github-quota/identities"
 DIGEST = b"\x00" * 32
 STEPS = {"1h": (60, 60), "5h": (300, 60), "24h": (300, 288), "7d": (3600, 168), "30d": (7200, 360), "90d": (21600, 360)}
 
@@ -53,6 +54,17 @@ def _read(watch: Watch, range_id: str | None = None, **page: str) -> dict[str, A
     answer = admin(watch).browser.get(QUOTA, params=params)
     assert answer.status_code == 200, answer.text
     return dict(answer.json())
+
+
+def _identities(watch: Watch, **params: str) -> dict[str, Any]:
+    """A read of the full list as the hub holds it, without a pass of the job."""
+    answer = admin(watch).browser.get(IDENTITIES, params=params)
+    assert answer.status_code == 200, answer.text
+    return dict(answer.json())
+
+
+def _order(rows: list[dict[str, Any]]) -> list[str]:
+    return [str(row["identity"]) for row in rows]
 
 
 def _line(found: dict[str, Any], identity: str = "installation:31") -> dict[str, Any]:
@@ -82,11 +94,12 @@ def _hour(
     )
 
 
-def test_only_platform_admins_read_it_and_the_range_is_one_of_six(watch: Watch) -> None:
-    assert watch.world.user().browser.get(QUOTA).status_code == 403
-    assert watch.admin.browser.get(QUOTA).status_code == 403  # an org admin is no platform admin
-    assert watch.hub.anon.get(QUOTA).status_code == 401
-    refused = admin(watch).browser.get(QUOTA, params={"range": "2h"}, extensions={"contract": False})
+@pytest.mark.parametrize("path", [QUOTA, IDENTITIES])
+def test_only_platform_admins_read_it_and_the_range_is_one_of_six(watch: Watch, path: str) -> None:
+    assert watch.world.user().browser.get(path).status_code == 403
+    assert watch.admin.browser.get(path).status_code == 403  # an org admin is no platform admin
+    assert watch.hub.anon.get(path).status_code == 401
+    refused = admin(watch).browser.get(path, params={"range": "2h"}, extensions={"contract": False})
     assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
 
 
@@ -100,6 +113,11 @@ def test_an_empty_period_has_its_steps_and_no_line(watch: Watch, range_id: str) 
     assert found["times"][-1] <= now.timestamp() < found["times"][-1] + step  # the last step holds the hub's clock
     assert (found["lines"], found["held"], found["scarcest"], found["next_after"]) == ([], 0, None, None)
     assert found["free"] is None  # no word from GitHub: no figure, never 0
+    # a pass confirms it: no identity has a live window
+    assert (found["kept"], found["overview"]) == (
+        {"state": "none", "as_of": format_time(watch.now())},
+        {"identities": [], "more": False},
+    )
     assert count <= quota.MAX_STEPS
 
 
@@ -206,44 +224,50 @@ def test_an_hour_from_before_the_share_counts_with_its_kept_word(watch: Watch) -
 
 
 def test_every_identity_is_on_a_page(watch: Watch) -> None:
-    """However many others are at zero, a line and its holds are on the next page (Review 2 of 833161d6)."""
+    """However many others are at zero, a line and its holds are on the next page (Review 2 of 833161d6), and the pages
+    follow each other in the one order by name."""
     now = _at(watch, 30)
-    for number in range(10, 10 + quota.PAGE):
-        _hour(watch, f"account:{number}", now, 0)
+    others = [f"account:{number}" for number in range(10, 10 + quota.PAGE)]
+    for identity in others:
+        _hour(watch, identity, now, 0)
     _hour(watch, "account:9", now, 5000, live=False)  # neither a word nor a hold: no place on a page
     report(watch, watch.shared, item(watch, 675, held={"read": 5}))
     for range_id in STEPS:
         first = _read(watch, range_id)
-        assert (len(first["lines"]), first["held"], first["next_after"]) == (quota.PAGE, 5, f"account:{9 + quota.PAGE}")
+        assert _order(first["lines"]) == ["installation:31", *others[:-1]]
+        assert (first["held"], first["next_after"]) == (5, others[-2])
         second = _read(watch, range_id, after=first["next_after"], to=first["to"])
-        assert [line["identity"] for line in second["lines"]] == ["installation:31"], range_id
-        assert (second["held"], second["scarcest"], second["next_after"]) == (5, "installation:31", None)
-        assert first["scarcest"] == "installation:31"  # the figures of all, also from another page
-        assert second["lines"][0]["values"][-1] == 10
+        assert (_order(second["lines"]), second["next_after"]) == (others[-1:], None), range_id
+        # the figures of all, also from another page
+        for name, value in (("held", 5), ("scarcest", "installation:31"), ("overview", first["overview"])):
+            assert (first[name], second[name]) == (value, value), name
+        assert _line(first)["values"][-1] == 10
 
 
 def test_a_step_that_begins_between_two_pages_moves_no_page(watch: Watch) -> None:
     """The second page has the window of the first, its zero and its holds (Review 2 of 94e62fb3)."""
     now = _at(watch, 20)
     for number in range(10, 10 + quota.PAGE):
-        _hour(watch, f"account:{number}", now, 5000)
-    report(watch, watch.shared, item(watch, 0, held={"read": 5}))
+        _hour(watch, f"app:{number}", now, 5000)
+    report(watch, watch.shared, item(watch, 0, identity="account:7", held={"read": 5}))
     _at(watch, 19, hours=1)
     first = _read(watch, "1h")
     assert (first["times"][0], first["held"]) == (int(now.timestamp()) // 60 * 60, 5)  # the zero is in its first minute
     _at(watch, 20)
-    report(watch, watch.shared, item(watch, 3000, held={"read": 2}))
+    report(watch, watch.shared, item(watch, 3000, identity="account:7", held={"read": 2}))
     second = _read(watch, "1h", after=first["next_after"], to=first["to"])
     assert (second["times"], second["held"]) == (first["times"], 5)
-    line = _line(second)
+    line = _line(second, "account:7")
     assert (line["values"][0], line["values"][-1], line["held"]) == (0, None, 5)
-    assert _line(_read(watch, "1h", after=first["next_after"]))["values"][0] is None  # a window of its own has moved
+    moved = _read(watch, "1h", after=first["next_after"])  # a window of its own has moved
+    assert _line(moved, "account:7")["values"][0] is None
 
 
 def test_a_page_that_follows_none_is_refused(watch: Watch) -> None:
     to = _read(watch, "1h")["to"]
     for query in (
         {"after": "Bob"},
+        {"after": "account:404"},  # no identity the hub knows
         {"to": "now"},
         {"to": to.replace(":00.000Z", ":00.001Z")},
         {"to": format_time(parse_time(to) - timedelta(seconds=30))},
@@ -252,6 +276,9 @@ def test_a_page_that_follows_none_is_refused(watch: Watch) -> None:
         {"to": "0001-01-01T00:00:00.000Z"},
     ):
         refused = admin(watch).browser.get(QUOTA, params={"range": "1h", **query}, extensions={"contract": False})
+        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid"), query
+    for query in ({"after": "account:404"}, {"sort": "used"}):
+        refused = admin(watch).browser.get(IDENTITIES, params=query, extensions={"contract": False})
         assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid"), query
 
 
@@ -271,10 +298,10 @@ def test_identities_whose_figures_lie_before_the_window_push_none_out(watch: Wat
     gone = [item(watch, 0, identity=f"account:{number}", reset_in=600) for number in range(10, 10 + quota.PAGE)]
     report(watch, watch.shared, *gone)
     _at(watch, 30, hours=1)
-    report(watch, watch.shared, item(watch, 0))
+    report(watch, watch.shared, item(watch, 0, identity="key:" + "a" * 32))
     first = _read(watch, "1h")  # begins in the hour whose only minute is before it
     second = _read(watch, "1h", after=first["next_after"])
-    assert (first["lines"], [line["identity"] for line in second["lines"]]) == ([], ["installation:31"])
+    assert (first["lines"], _order(second["lines"])) == ([], ["key:" + "a" * 32])
     assert second["lines"][0]["values"][-1] == 0
 
 
@@ -401,9 +428,10 @@ def test_the_lower_share_of_an_ended_window_is_not_carried(watch: Watch) -> None
     assert watch.desk.rows("SELECT share_min FROM hub.github_budget_hour") == [(0.5,)]
 
 
-def test_no_request_computes_a_figure_of_all_identities(watch: Watch) -> None:
-    """The held requests and the scarcest identity are kept (Review 2 of d05e1ddc): the request answers what the job and
-    the totals hold, and reads the hours and words of its page alone."""
+def test_no_request_computes_a_figure_or_an_order_of_the_identities(watch: Watch) -> None:
+    """The held requests, the scarcest identity, each identity's current figure and the order are kept (Review 2 of
+    d05e1ddc and of #3813): the request answers what the job and the totals hold, and reads the hours of its page
+    alone."""
     _at(watch, 20)
     report(watch, watch.shared, item(watch, 675, held={"read": 5}))
     assert _read(watch, "24h")["scarcest"] == "installation:31"
@@ -412,10 +440,25 @@ def test_no_request_computes_a_figure_of_all_identities(watch: Watch) -> None:
     for range_id, held in (("24h", 105), ("7d", 105)):
         found = admin(watch).browser.get(QUOTA, params={"range": range_id}).json()
         assert (found["held"], found["scarcest"], _line(found)["held"]) == (held, "account:7", 5)
+    _hour(watch, "account:8", watch.now(), 0)
+    assert _order(_read(watch, "24h")["overview"]["identities"]) == ["installation:31", "account:8"]
+    watch.desk.execute("UPDATE hub.github_budget_word SET remaining = 5")
+    watch.desk.execute("UPDATE hub.github_quota_row SET account = 'kept'")
+    watch.desk.execute(
+        "UPDATE hub.github_quota_row SET rate_limit = 9, remaining = 1, reset_at = %s, free_percent = k.percent,"
+        " scarcity = k.scarcity FROM (VALUES ('account:8', 45.6, 0.1), ('installation:31', 12.3, 0.9))"
+        " AS k(identity, percent, scarcity) WHERE github_quota_row.identity = k.identity",
+        watch.now() + timedelta(minutes=5),
+    )
+    found = admin(watch).browser.get(QUOTA).json()
+    rows = [(row["identity"], row["account"], row["now"]["percent"]) for row in found["overview"]["identities"]]
+    assert rows == [("account:8", "kept", 45.6), ("installation:31", "kept", 12.3)]
+    assert (_line(found)["now"]["percent"], _line(found)["account"]) == (12.3, "kept")
+    assert _identities(watch)["identities"] == found["overview"]["identities"]
 
 
 def test_the_scarcest_identity_lasts_until_its_reset(watch: Watch) -> None:
-    kept = "SELECT identity, reset_at IS NULL FROM hub.github_quota_scarcest"
+    kept = "SELECT identity, reset_at IS NULL, first_reset_at IS NULL FROM hub.github_quota_scarcest"
     _at(watch, 5)
     report(watch, watch.shared, item(watch, 0, reset_in=60), item(watch, 6000, identity="account:7", reset_in=300))
     assert _read(watch, "1h")["scarcest"] == "installation:31"
@@ -425,7 +468,90 @@ def test_the_scarcest_identity_lasts_until_its_reset(watch: Watch) -> None:
     assert _read(watch, "1h")["scarcest"] == "account:7"
     watch.hub.clock.advance(300)
     assert _read(watch, "1h")["scarcest"] is None
-    assert watch.desk.rows(kept) == [(None, True)]
+    assert watch.desk.rows(kept) == [(None, True, True)]
+
+
+def test_the_rows_come_scarcest_first_and_those_without_a_live_window_last(watch: Watch) -> None:
+    """The order of the overview and of the full list is the database's: the share before its rounding, of equal ones
+    the first identity, which is also the hub's `scarcest`; by name on request."""
+    now = _at(watch, 20)
+    _hour(watch, "account:1", now, 0)  # an hour at zero, but no live window: no share now
+    _hour(watch, "account:2", now, 2500)
+    report(
+        watch,
+        watch.shared,
+        item(watch, 6000, identity="account:30"),
+        item(watch, 2, identity="account:7"),
+        item(watch, 1, identity="account:8"),
+        item(watch, 6000, identity="account:3"),
+        item(watch, 6750),
+    )
+    expected = ["account:8", "account:7", "account:3", "account:30", "installation:31", "account:1", "account:2"]
+    found = _read(watch, "1h")
+    assert (_order(found["overview"]["identities"]), found["overview"]["more"]) == (expected, False)
+    assert (found["scarcest"], found["kept"]["state"]) == ("account:8", "current")
+    every = _identities(watch, range="1h")
+    assert (every["sort"], every["identities"]) == ("scarcest", found["overview"]["identities"])
+    assert (every["kept"], every["next_after"]) == (found["kept"], None)
+    assert [row["now"] is None for row in every["identities"]] == [False] * 5 + [True] * 2
+    # by name, as the chart's lines
+    named = _identities(watch, range="1h", sort="name")
+    assert _order(named["identities"]) == _order(found["lines"])
+    assert named["identities"] == [{key: line[key] for key in named["identities"][0]} for line in found["lines"]]
+
+
+def test_the_overview_has_ten_rows_and_the_full_list_every_one(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Over the pages of the full list no identity is missing or twice, in either order, and a page tells of which pass
+    its order is."""
+    _at(watch, 20)
+    numbers = range(10, 10 + quota.OVERVIEW + 5)
+    report(watch, watch.shared, *(item(watch, 6750 - n % 4, identity=f"account:{n}") for n in numbers))
+    monkeypatch.setattr(quota, "ROWS", 4)
+    scarce = sorted((f"account:{n}" for n in numbers), key=lambda name: (-(int(name[8:]) % 4), name))
+    found = _read(watch, "24h")
+    assert (_order(found["overview"]["identities"]), found["overview"]["more"]) == (scarce[: quota.OVERVIEW], True)
+    for sort, expected in (("scarcest", scarce), ("name", sorted(scarce))):
+        pages = [_identities(watch, sort=sort)]
+        while pages[-1]["next_after"] is not None:
+            pages.append(_identities(watch, sort=sort, after=pages[-1]["next_after"]))
+        assert [len(page["identities"]) for page in pages] == [4, 4, 4, 3]
+        assert [name for page in pages for name in _order(page["identities"])] == expected
+        assert all(page["kept"] == found["kept"] for page in pages)
+
+
+def test_the_rows_are_those_of_the_period(watch: Watch) -> None:
+    now = _at(watch, 20)
+    _hour(watch, "account:7", now - timedelta(days=3), 0)
+    _hour(watch, "account:8", now - timedelta(days=95), 0)
+    _hour(watch, "account:9", now, 5000)
+    assert _order(_read(watch, "24h")["overview"]["identities"]) == ["account:9"]
+    assert _order(_identities(watch)["identities"]) == ["account:9"]  # the last day is the default
+    for range_id in ("7d", "30d", "90d"):
+        assert _order(_identities(watch, range=range_id)["identities"]) == ["account:7", "account:9"], range_id
+
+
+def test_a_pass_writes_only_the_rows_that_changed(watch: Watch) -> None:
+    _at(watch, 20)
+    report(watch, watch.shared, item(watch, 6000, identity="account:7"), item(watch, 6000, identity="account:8"))
+    jobs.keep_quota(watch.hub)
+    versions = "SELECT identity, xmin::text FROM hub.github_quota_row ORDER BY identity"
+    before = watch.desk.rows(versions)
+    watch.hub.clock.advance(10)
+    jobs.keep_quota(watch.hub)
+    assert watch.desk.rows(versions) == before
+    report(watch, watch.shared, item(watch, 3375, identity="account:8"))
+    jobs.keep_quota(watch.hub)
+    after = watch.desk.rows(versions)
+    assert (after[0], after[1] == before[1]) == (before[0], False)
+
+
+def test_a_pass_goes_through_every_identity_in_chunks(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    _at(watch, 20)
+    monkeypatch.setattr(quota, "CHUNK", 2)
+    report(watch, watch.shared, *(item(watch, 675 * n, identity=f"account:{n}") for n in range(1, 6)))
+    found = _read(watch, "1h")
+    assert (found["free"]["live"], found["free"]["percent"], found["scarcest"]) == (5, 30, "account:1")
+    assert _order(found["overview"]["identities"]) == [f"account:{n}" for n in range(1, 6)]
 
 
 def test_the_free_share_is_what_is_left_of_all_live_windows_together(watch: Watch) -> None:
@@ -486,23 +612,55 @@ def test_the_free_share_is_kept_for_every_page_and_never_computed_by_a_request(w
         assert found["free"] == {**first["free"], "percent": 77.7}
 
 
-def test_the_free_share_lasts_over_a_reset_and_goes_when_no_pass_keeps_it(watch: Watch) -> None:
-    """One window of many that ends leaves the headline until the next pass; a job that stands still does not leave an
-    old figure as the current one."""
-    _at(watch, 20)
+def test_a_kept_figure_whose_window_ended_is_not_the_current_one(watch: Watch) -> None:
+    """One window of many that ends takes the headline away until the next pass, and the answer says that this is no
+    word on whether an identity has a live window: one here still has. The row of the ended window has no figure at
+    once."""
+    now = _at(watch, 20)
     report(watch, watch.shared, item(watch, 0, reset_in=30), item(watch, 6750, identity="account:7"))
-    assert _read(watch, "1h")["free"]["percent"] == 50
-    watch.hub.clock.advance(35)
+    before = _read(watch, "1h")
+    assert (before["free"]["percent"], before["kept"]["state"]) == (50, "current")
+    watch.hub.clock.advance(29)
+    assert admin(watch).browser.get(QUOTA).json()["kept"]["state"] == "current"
+    watch.hub.clock.advance(1)  # the reset itself, half a minute after the pass
     found = admin(watch).browser.get(QUOTA).json()
-    assert (found["scarcest"], found["free"]["percent"]) == (None, 50)
+    assert (found["scarcest"], found["free"]) == (None, None)
+    assert found["kept"] == {"state": "renewing", "as_of": format_time(now)}
+    rows = [(row["identity"], row["now"] is None) for row in found["overview"]["identities"]]
+    assert rows == [("installation:31", True), ("account:7", False)]
+    assert (_line(found)["now"], _identities(watch)["kept"]) == (None, found["kept"])
+    after = _read(watch, "1h")
+    assert (after["free"]["percent"], after["kept"]["state"]) == (100, "current")
+    assert _order(after["overview"]["identities"]) == ["account:7", "installation:31"]
+
+
+def test_a_job_that_stands_still_is_told_from_no_live_window(watch: Watch) -> None:
+    now = _at(watch, 20)
+    never = admin(watch).browser.get(QUOTA).json()
+    assert (never["free"], never["kept"]) == (None, {"state": "behind", "as_of": None})  # no pass at all yet
+    report(watch, watch.shared, item(watch, 6750))
+    assert _read(watch, "1h")["kept"]["state"] == "current"
     watch.hub.clock.advance(quota.KEPT_FOR.total_seconds())
-    assert admin(watch).browser.get(QUOTA).json()["free"] is None
-    # the next pass writes it again, also where the scarcest identity stayed the same
-    report(watch, watch.shared, item(watch, 6750, identity="account:7"))
+    assert admin(watch).browser.get(QUOTA).json()["kept"]["state"] == "current"
+    watch.hub.clock.advance(1)
+    found = admin(watch).browser.get(QUOTA).json()
+    assert (found["scarcest"], found["free"]) == (None, None)
+    assert found["kept"] == {"state": "behind", "as_of": format_time(now)}
+    assert _line(found)["now"]["percent"] == 100  # its window still runs: the row keeps the word the hub has
+    assert _identities(watch)["kept"] == found["kept"]
+    # hours later every window has ended and still no pass has said so
+    watch.hub.clock.advance(7200)
+    found = admin(watch).browser.get(QUOTA).json()
+    assert (found["free"], found["kept"]["state"], _line(found)["now"]) == (None, "behind", None)
+    # the next pass confirms that none has a live window
+    assert (_read(watch, "24h")["free"], _read(watch, "24h")["kept"]["state"]) == (None, "none")
+    # and writes the figure again, also where the scarcest identity stayed the same
+    report(watch, watch.shared, item(watch, 6750))
     assert _read(watch, "1h")["free"]["percent"] == 100
 
 
-def test_a_row_of_the_hub_before_the_free_share_names_none(watch: Watch) -> None:
+def test_a_row_of_the_hub_before_this_one_names_no_current_figure(watch: Watch) -> None:
+    """Neither one from before the free share nor one that does not say when its first window ends."""
     now = _at(watch, 20)
     watch.desk.execute(
         "INSERT INTO hub.github_quota_scarcest (resource, identity, reset_at, written_at)"
@@ -510,13 +668,20 @@ def test_a_row_of_the_hub_before_the_free_share_names_none(watch: Watch) -> None
         now + timedelta(minutes=5),
         now,
     )
+    expected = (None, None, {"state": "renewing", "as_of": format_time(now)})
     found = admin(watch).browser.get(QUOTA).json()
-    assert (found["scarcest"], found["free"]) == ("account:7", None)
+    assert (found["scarcest"], found["free"], found["kept"]) == expected
+    watch.desk.execute(
+        "UPDATE hub.github_quota_scarcest SET rate_limit = 10, remaining = 5, free_percent = 50, usable = 1, live = 1"
+    )
+    found = admin(watch).browser.get(QUOTA).json()
+    assert (found["scarcest"], found["free"], found["kept"]) == expected
 
 
 STEM = "20261227150750_github_quota_shares"
 FREE_STEM = "20261228161000_github_quota_free"
-"""It alters a table of `STEM`, so a hub before that migration has neither."""
+ROWS_STEM = "20261228173500_github_quota_rows"
+"""Both alter a table of `STEM`, so a hub before that migration has none of the three."""
 
 
 def test_the_migration_fills_the_kept_figures_from_the_rows_before_it(hub_db: HubDatabase, tmp_path: Path) -> None:
@@ -526,10 +691,10 @@ def test_the_migration_fills_the_kept_figures_from_the_rows_before_it(hub_db: Hu
     before = tmp_path / "before"
     before.mkdir()
     for path in source.glob("*.sql"):
-        if path.stem not in (STEM, FREE_STEM):
+        if path.stem not in (STEM, FREE_STEM, ROWS_STEM):
             shutil.copy(path, before / path.name)
     count = len(migrate.load_migrations())
-    assert migrate.run_migrate(hub_db.migrate_env(), directory=before) == (f"applied {count - 2}", 0)
+    assert migrate.run_migrate(hub_db.migrate_env(), directory=before) == (f"applied {count - 3}", 0)
     hours = (
         "INSERT INTO hub.github_budget_hour (identity, resource, hour, rate_limit, remaining_min, held_read,"
         " held_write, limit_live) SELECT i, 'core', date_trunc('hour', now(), 'UTC') - make_interval(hours => h),"
@@ -558,6 +723,12 @@ def test_the_migration_fills_the_kept_figures_from_the_rows_before_it(hub_db: Hu
     with hub_db.admin() as connection:
         assert connection.execute(totals).fetchall() == [(60, 2, 5), (3600, 2, 6)]
         assert connection.execute(newest).fetchall() == [("account:7", 2), ("account:8", 2)]
+        # a row of each before the first pass of the job, without a name and without a live window
+        rows = "SELECT identity, place, scarcity, reset_at FROM hub.github_quota_row ORDER BY identity"
+        assert connection.execute(rows).fetchall() == [
+            (identity, quota.place(identity, quota.Name("account")), quota.NO_WINDOW, None)
+            for identity in ("account:7", "account:8")
+        ]
         connection.execute("UPDATE hub.github_budget_hour SET held_read = held_read + 4 WHERE identity = 'account:8'")
         connection.execute("UPDATE hub.github_budget_hour SET limit_live = true WHERE identity = 'account:7'")
         assert connection.execute(totals).fetchall() == [(60, 2, 5), (3600, 2, 10)]
@@ -851,6 +1022,7 @@ def test_every_identity_is_named_by_what_the_hub_knows(watch: Watch) -> None:
         ("account:99999999999999999999", "account", None, None),
         (key, "key", None, None),
     ]
+    assert _order(_identities(watch, range="7d", sort="name")["identities"]) == _order(lines)
 
 
 def test_a_token_alone_asks_for_no_name(watch: Watch) -> None:
@@ -873,8 +1045,10 @@ def test_no_request_reads_the_file_of_the_own_app(watch: Watch, monkeypatch: pyt
 def test_the_read_is_audited_as_a_read(watch: Watch) -> None:
     reader = admin(watch)
     assert reader.browser.get(QUOTA).status_code == 200
+    assert reader.browser.get(IDENTITIES).status_code == 200
     rows = watch.desk.rows(
-        "SELECT result FROM hub.audit WHERE action = 'read.platform.github_quota' AND actor_id = %s",
+        "SELECT action, result FROM hub.audit WHERE action LIKE 'read.platform.github_quota%%' AND actor_id = %s"
+        " ORDER BY seq",
         UUID(str(reader.id)),
     )
-    assert rows == [("ok",)]
+    assert rows == [("read.platform.github_quota", "ok"), ("read.platform.github_quota_identities", "ok")]

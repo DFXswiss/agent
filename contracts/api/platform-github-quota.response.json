@@ -36,7 +36,7 @@
       "minimum": 0
     },
     "scarcest": {
-      "description": "The identity with the smallest current share of all, also when it is on another page, as of the last ten seconds; null while none has a live window.",
+      "description": "The identity with the smallest current share of all, also when it is on another page; null unless `kept.state` is `current`.",
       "anyOf": [
         {
           "type": "null"
@@ -48,7 +48,7 @@
       ]
     },
     "free": {
-      "description": "What is left now of the live windows of all identities together, those of the other pages included, as of the last ten seconds; null while none has a live window or the hub no longer keeps the figure.",
+      "description": "What is left now of the live windows of all identities together, those of the other pages included; null exactly when `kept.state` is not `current`.",
       "anyOf": [
         {
           "type": "null"
@@ -57,6 +57,31 @@
           "$ref": "#/$defs/free"
         }
       ]
+    },
+    "kept": {
+      "$ref": "#/$defs/kept"
+    },
+    "overview": {
+      "description": "The first ten identities of the period, the scarcest first and those without a live window last, the same on every page.",
+      "type": "object",
+      "properties": {
+        "identities": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "$ref": "#/$defs/row"
+          }
+        },
+        "more": {
+          "description": "Whether more identities follow them (`GET /v1/platform/github-quota/identities`).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "identities",
+        "more"
+      ],
+      "additionalProperties": false
     },
     "times": {
       "description": "The start of every step in Unix seconds, oldest first.",
@@ -97,6 +122,8 @@
     "held",
     "scarcest",
     "free",
+    "kept",
+    "overview",
     "times",
     "lines",
     "next_after"
@@ -126,7 +153,7 @@
           "$ref": "#/$defs/percent"
         },
         "usable": {
-          "description": "The identities of `live` with something left that the platform holds no read back for.",
+          "description": "The identities of `live` with something left that the platform holds no read back for, so never more than `live`.",
           "type": "integer",
           "minimum": 0
         },
@@ -215,7 +242,7 @@
           ]
         },
         "now": {
-          "description": "GitHub's word on the live window; null while neither an executor nor the hub's own clients have one.",
+          "description": "The live window as the hub last kept it, which it does every ten seconds; null while neither an executor nor the hub's own clients have one, and from its reset on.",
           "anyOf": [
             {
               "type": "null"
@@ -254,6 +281,97 @@
         "now",
         "held",
         "values"
+      ],
+      "additionalProperties": false
+    },
+    "kept": {
+      "description": "Whether the kept figures of all identities (`free`, `scarcest` and the order of the rows) are the current ones.",
+      "type": "object",
+      "properties": {
+        "state": {
+          "description": "`current`: they are; `none`: no identity has a live window; `renewing`: a window they count has ended, the next pass seconds later works them out again; `behind`: the hub has not worked them out for a minute.",
+          "type": "string",
+          "enum": [
+            "current",
+            "none",
+            "renewing",
+            "behind"
+          ]
+        },
+        "as_of": {
+          "description": "When the hub last worked them out; null while it never did.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "../common.json#/$defs/time"
+            }
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "as_of"
+      ],
+      "additionalProperties": false
+    },
+    "row": {
+      "type": "object",
+      "properties": {
+        "identity": {
+          "type": "string",
+          "pattern": "^((account|installation|app):[0-9]{1,20}|key:[0-9a-f]{32})$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "installation",
+            "app",
+            "account",
+            "key"
+          ]
+        },
+        "app": {
+          "description": "The slug of the GitHub App; null for an account, a token or an App the hub does not know.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "account": {
+          "description": "The login of the GitHub account: the one the App is installed on, or the account itself; null when the hub does not know it.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "now": {
+          "description": "The live window as the hub last kept it, which it does every ten seconds; null while neither an executor nor the hub's own clients have one, and from its reset on.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/now"
+            }
+          ]
+        }
+      },
+      "required": [
+        "identity",
+        "kind",
+        "app",
+        "account",
+        "now"
       ],
       "additionalProperties": false
     }

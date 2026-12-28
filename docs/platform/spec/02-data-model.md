@@ -2175,10 +2175,16 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `github_quota_identity`
   - Columns: (`resource`, `identity`) PK, `last_hour`
   - Notes: each identity's newest hour with a live word or a held request, moved forward by the trigger `github_budget_hour_kept` alone (the writer only reads it; class `cursor`, same migration): a page of the quota chart lists its identities from it; not exported
+- Table: `github_quota_row`
+  - Columns: (`resource`, `identity`) PK, `last_hour`, `app`, `account` NULL, `place`, `rate_limit`, `remaining` integer NULL, `free_percent` double precision NULL, `reset_at` NULL, `scarcity` double precision; indexes (`resource`, `scarcity`, `identity`) and (`resource`, `place`)
+  - Notes: each identity's current figure, name and place in both orders of the quota's rows, computed from the kept words by the job `github_budgets.quota` every ten seconds and written where it changed (`quota.keep_scarcest`; class `3c`; ADR-1914, hub migration `20261228173500_github_quota_rows`); not exported.
+    `scarcity` is the share left before its rounding (0 to 1), and 2 without a live window, whose four figures are then NULL; `place` is the kind, the account, the App and the identity, compared byte by byte.
+    So a request reads the rows of its page by an index and computes neither a figure nor an order
 - Table: `github_quota_scarcest`
-  - Columns: `resource` PK, `identity` NULL, `reset_at` NULL, `written_at`, `rate_limit`, `remaining` bigint NULL, `free_percent` double precision NULL, `usable`, `live` integer NULL
+  - Columns: `resource` PK, `identity` NULL, `reset_at` NULL, `written_at`, `rate_limit`, `remaining` bigint NULL, `free_percent` double precision NULL, `usable`, `live` integer NULL, `first_reset_at` NULL
   - Notes: the identity with the smallest current share of the quota left and the reset of its window, computed from the kept words by the job `github_budgets.quota` every ten seconds (`quota.keep_scarcest`; class `3c`, same migration); both NULL while no identity has a live word; not exported.
-    Beside them the free share of all identities with a live word together: the sums of their limits and of what is left, its percentage, and how many are usable of how many (hub migration `20261228161000_github_quota_free`); all five NULL while none has one, or in a row from before that migration
+    Beside them the free share of all identities with a live word together: the sums of their limits and of what is left, its percentage, and how many are usable of how many (hub migration `20261228161000_github_quota_free`); all five NULL while none has one, or in a row from before that migration.
+    `first_reset_at` is the earliest reset of the windows they count (hub migration `20261228173500_github_quota_rows`): from then on the figures are no longer the current ones
 - Table: `github_budget_hour`
   - Columns: (`identity`, `resource`, `hour`) PK, `rate_limit`, `remaining_min`, `counted_*`, `held_*` bigint, `longest_*` (per lane `write`, `read`, `background`), `limit_live` boolean, `share_min`, `hub_share_min` double precision NULL (0 to 1); index (`hour`)
   - Notes: the executors' reports and the passes of the hub's own meter (`hub_meter`, ADR-1914 section 2a) added up per hour as `github_budget_count` per minute (class `additive`; ADR-1914, hub migration `20261221151506_github_capacity`, starts empty); the capacity view `GET /v1/platform/github-capacity`; not exported.

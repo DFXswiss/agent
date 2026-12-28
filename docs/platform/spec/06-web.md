@@ -204,7 +204,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the full list of the open main agents of one person, newest activity first or by title, 50 a page from the hub while scrolling, with search over the titles (§4.0a, ADR-796)
   - Right: org:member
 - Route: `/o/:org/github-quota`
-  - Screen: the full list behind the section "GitHub quota" of "Model availability": every GitHub identity of the period (`?range=`) with its free share and its reset, the scarcest first or by name, with search over the names (§4.0, ADR-796)
+  - Screen: the full list behind the section "GitHub quota" of "Model availability": every GitHub identity of the period (`?range=`) with its free share and the time until its reset, in the order of the hub, the scarcest first or by name (`GET /v1/platform/github-quota/identities`), with search over the names (§4.0, ADR-796)
   - Right: platform:admin
 - Route: `/o/:org/tasks`
   - Screen: the tasks of the readable workgroups: the summary and the ten newest tasks (§5.1a, KOR-32, ADR-796)
@@ -1681,14 +1681,16 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   Below its two charts a platform admin also sees the section "GitHub quota" (`GitHubQuotaChart.tsx`, the owner's orders of 2026-12-27 and 2026-12-28), from `GET /v1/platform/github-quota`; every figure in it is a free share, never a used one.
   At its top left stands the large figure of "Model availability" (`FreeShare`): "34.9% free", the share of the hourly requests of all identities together that is free now (`free.percent`), with its bar.
   Beside it stand how many of the identities with a live window are usable, when the scarcest one is full again and how many requests were held back in the period; the (i) of the heading says what counts.
-  While no identity has a live window the sentence `subscriptions.github.none` stands in place of the figure, never 0 %.
-  Below it stands one row per identity with its name, its free share as a bar and a number and its reset, the scarcest first; an identity without a live window says so in words and stands last.
+  While no identity has a live window (`kept.state` `none`) the sentence `subscriptions.github.none` stands in place of the figure, never 0 %.
+  Where the kept figure is not the current one, a sentence of its own says so in that place: `subscriptions.github.renewing` while the hub works it out again (`renewing`; the section then reads again after ten seconds) and `subscriptions.github.behind` with the time of the last pass when its job stands still (`behind`).
+  The full list says the same above its rows.
+  Below it stands one row per identity with its name, its free share as a bar and a number and the time until its reset (the exact time on demand, C7), the scarcest first; an identity without a live window says so in words and stands last.
   Ten rows stand here; while there are more, "Show all" leads to `/o/:org/github-quota` with the chosen period (C3), without a number, because the hub names none.
   Below the rows stands the chart "Free GitHub quota over time": the free share over the chosen period, one line per App installation and account with its name.
   It follows the period of the section and its time axis and writes 0 % as a line on the ground of the axis, never as a gap.
   More than four lines take the eight colours of `QUOTA_PALETTE`; from the ninth on they are dashed, dotted, then in dashes and dots, with the same look beside the name, with one dot more for each further round of the colours, so no two lines look alike.
   The hub answers in pages (`next_after`), all of one window (`to`), and the section shows the lines of all of them.
-  The free share, the usable identities, the scarcest one and the held requests are the hub's figures of all identities; the browser adds nothing and only puts the rows in the order of the hub's shares.
+  The free share, the usable identities, the scarcest one and the held requests are the hub's figures of all identities; the rows come in the hub's order (`overview`), the lines in the order of its pages, and the browser adds, sorts and compares nothing (E-101).
   A failed read takes the figures away and shows its reason with "Reload", so no old figure stands as the current one.
   Nobody else sees it or asks for it, because the route's right is `platform:admin`; it has no feature switch.
   One range switch and one switch "Preview" hold for both charts; the milestones "When free again" stay on "My subscriptions", and the controls "Data table" are out of sight until they have the keyboard focus.

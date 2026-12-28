@@ -1,7 +1,8 @@
 // Every GitHub identity of the platform with its free share on the sub-page `/o/:org/github-quota`
 // (`GitHubQuotaScreen.tsx`, 06-web.md section 4.0): the full list behind the ten rows of the section "GitHub quota", the
-// scarcest first or by name, found by its name, for the period of the address; its loading, failed and empty states; and
-// the neutral "not available" page, without a request, for a reader who is no platform admin.
+// scarcest first or by name as the hub orders them (E-101), found by its name, for the period of the address; that the
+// hub's order is not the current one; its loading, failed and empty states; and the neutral "not available" page,
+// without a request, for a reader who is no platform admin.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { VerifiedPlatformLog } from '../../src/core/log/platform';
@@ -12,30 +13,26 @@ import { GitHubQuotaScreen } from '../../src/ui/screens/home/GitHubQuotaScreen';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 
-const GET = 'GET /v1/platform/github-quota';
+const GET = 'GET /v1/platform/github-quota/identities';
+const TARGET = '/v1/platform/github-quota/identities';
 const NOW = Date.parse('2026-12-28T10:00:00.000Z');
 const RESET = '2026-12-28T10:20:00.000Z';
 const at = [{ path: '/o/:org/github-quota', element: <GitHubQuotaScreen /> }];
 
-const line = (login: string, percent: number | null) => ({
+const row = (login: string, percent: number | null) => ({
   identity: `account:${login.length}${login.charCodeAt(0)}`,
   kind: 'account',
   app: null,
   account: login,
   now: percent === null ? null : { limit: 1000, remaining: percent * 10, percent, reset_at: RESET },
-  held: 0,
-  values: [percent],
 });
-const answer = (lines: readonly unknown[]) => ({
-  to: '2026-12-28T10:05:00.000Z',
-  times: [NOW / 1000],
-  lines,
-  scarcest: null,
-  free: null,
-  held: 0,
-  next_after: null,
-});
-const LINES = [line('Alpha', 80), line('Bravo', null), line('Charlie', 2.5)];
+const CURRENT = { state: 'current', as_of: '2026-12-28T09:59:55.000Z' };
+const answer = (identities: readonly unknown[], kept: unknown = CURRENT) => ({ kept, identities, next_after: null });
+/** The orders of the hub, neither of which a sort in the browser would give: by name it puts "Bravo" last here. */
+const SCARCEST = [row('Charlie', 2.5), row('Alpha', 80), row('Bravo', null)];
+const BY_NAME = [row('Charlie', 2.5), row('Bravo', null), row('Alpha', 80)];
+const ordered = (_body: unknown, target: string) =>
+  answer(new URL(target, 'https://hub.test').searchParams.get('sort') === 'name' ? BY_NAME : SCARCEST);
 
 async function world(admin = true): Promise<TaskWorld> {
   const t = await taskWorld();
@@ -53,32 +50,64 @@ beforeEach(() => vi.useFakeTimers({ now: NOW, toFake: ['Date'] }));
 afterEach(() => vi.useRealTimers());
 
 describe('the sub-page of every GitHub identity', () => {
-  it('lists them with their free share and reset, the scarcest first and those without a word last, in German', async () => {
+  it("lists them with their free share and the time to their reset in the hub's order, in German", async () => {
     const t = await world();
-    t.client.on(GET, () => answer(LINES));
+    t.client.on(GET, ordered);
     open(t, '?range=7d', 'de');
     await waitFor(() => expect(names()).toEqual(['Konto Charlie', 'Konto Alpha', 'Konto Bravo']));
-    expect(t.client.of(GET).map((call) => call.target)).toEqual(['/v1/platform/github-quota?range=7d']);
+    expect(t.client.of(GET).map((call) => call.target)).toEqual([`${TARGET}?range=7d&sort=scarcest`]);
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Alle GitHub-Zugänge');
     expect(screen.getByTestId('home.github-quota.page.back')).toHaveAttribute('href', `/o/${t.org}`);
     const rows = screen.getByTestId('home.github-quota.page.rows');
     expect(within(rows).getAllByTestId('subscriptions.github.row.free')[0]).toHaveTextContent(/^2,5\s%\sfrei$/);
-    expect(within(rows).getAllByTestId('subscriptions.github.row.reset')[0]).toHaveTextContent(
-      /^wieder voll um \d\d:\d\d$/,
-    );
+    const reset = within(rows).getAllByTestId('subscriptions.github.row.reset')[0]!;
+    expect(reset).toHaveTextContent(/^wieder voll in 20\sMin\.$/);
+    // the exact time on demand, by keyboard and touch (C7)
+    fireEvent.click(within(reset).getByRole('button'));
+    expect(within(reset).getByTestId('subscriptions.github.row.reset.time.exact')).toHaveTextContent(/\d\d:\d\d/);
+    expect(screen.queryByTestId('subscriptions.github.outdated')).toBeNull();
     expect(within(rows).getAllByTestId('subscriptions.github.row.none')).toHaveLength(1);
   });
 
-  it('orders by name and finds one by its name; an unknown period is the last 24 hours', async () => {
+  it('asks the hub for the order by name and finds one by its name; an unknown period is the last 24 hours', async () => {
     const t = await world();
-    t.client.on(GET, () => answer(LINES));
+    t.client.on(GET, ordered);
     const { router } = open(t, '?range=x');
     await waitFor(() => expect(names()).toHaveLength(3));
-    expect(t.client.of(GET)[0]!.target).toBe('/v1/platform/github-quota?range=24h');
+    expect(t.client.of(GET)[0]!.target).toBe(`${TARGET}?range=24h&sort=scarcest`);
     await act(() => router.navigate(`/o/${t.org}/github-quota?range=x&sort=name`));
-    await waitFor(() => expect(names()).toEqual(['Account Alpha', 'Account Bravo', 'Account Charlie']));
+    await waitFor(() => expect(names()).toEqual(['Account Charlie', 'Account Bravo', 'Account Alpha']));
+    expect(t.client.of(GET).at(-1)!.target).toBe(`${TARGET}?range=24h&sort=name`);
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search GitHub accesses' }), { target: { value: 'brav' } });
     await waitFor(() => expect(names()).toEqual(['Account Bravo']));
+  });
+
+  it('keeps the list while it reads the other order', async () => {
+    const t = await world();
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((done) => (release = done));
+    t.client.on(GET, async (body, target) => {
+      if (target.endsWith('sort=name')) await held;
+      return ordered(body, target);
+    });
+    const { router } = open(t);
+    await waitFor(() => expect(names()).toHaveLength(3));
+    await act(() => router.navigate(`/o/${t.org}/github-quota?sort=name`));
+    expect(names()).toEqual(['Account Charlie', 'Account Alpha', 'Account Bravo']);
+    expect(screen.queryByTestId('home.github-quota.loading')).toBeNull();
+    await act(async () => release());
+    await waitFor(() => expect(names()).toEqual(['Account Charlie', 'Account Bravo', 'Account Alpha']));
+  });
+
+  it("says above the list that the hub's order is not the current one, in German", async () => {
+    const t = await world();
+    const kept = { state: 'behind', as_of: '2026-12-28T09:55:00.000Z' };
+    t.client.on(GET, () => answer(SCARCEST, kept));
+    open(t, '', 'de');
+    expect(await screen.findByTestId('subscriptions.github.outdated')).toHaveTextContent(
+      /^Der freie Anteil ist nicht aktuell \(zuletzt berechnet vor 5\sMin\.\)\.$/,
+    );
+    expect(names()).toHaveLength(3);
   });
 
   it('says that it loads, that the read failed with "Reload", and that a period has none', async () => {
@@ -105,7 +134,7 @@ describe('the sub-page of every GitHub identity', () => {
 
   it('is not available to anybody but a platform admin, and asks for nothing', async () => {
     const t = await world(false);
-    t.client.on(GET, () => answer(LINES));
+    t.client.on(GET, ordered);
     open(t);
     expect(await screen.findByTestId('home.github-quota.forbidden')).toBeInTheDocument();
     expect(names()).toEqual([]);

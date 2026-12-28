@@ -1,0 +1,5 @@
+{
+  "range": "7d",
+  "sort": "name",
+  "after": "installation:31"
+}

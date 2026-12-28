@@ -14,6 +14,14 @@
     "live": 0,
     "reset_at": "2026-12-27T10:12:00.000Z"
   },
+  "kept": {
+    "state": "current",
+    "as_of": "2026-12-27T09:59:58.000Z"
+  },
+  "overview": {
+    "identities": [],
+    "more": false
+  },
   "times": [
     1798362000,
     1798365600

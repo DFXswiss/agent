@@ -1,5 +1,5 @@
-"""E-87 / ADR-1191 for `GET /v1/platform/github-quota` (ADR-1914): every single request of every period holds the bound
-of 100 ms at a volume above production's.
+"""E-87 / ADR-1191 for `GET /v1/platform/github-quota` and `GET /v1/platform/github-quota/identities` (ADR-1914): every
+single request of every period holds the bound of 100 ms at a volume above production's.
 
 `hub.github_budget_hour` holds a year of hours of `BUDGETS` identities and `hub.github_budget_count` 30 days of minutes
 of `COUNT_BUDGETS` of them (`github_capacity_volume`), the last day of all of them, both also of a second resource,
@@ -11,7 +11,11 @@ bound. The figures are printed (`pytest -s`).
 
 The figures of all identities are kept: `KEPT` fills them as the migration does, for the rows this test writes and
 renames in bulk, and the pass of the job that keeps the scarcest identity and the free share holds the bound as well,
-with a live word of every identity (`WORDS`).
+with a live word of every identity (`WORDS`), also of `MORE_WORDS` further ones.
+
+A request reads the rows of its page by an index, so `MORE_ROWS` further kept identities, more than the platform will
+ever use, stand beside them while the requests are measured: the overview, the pages by name and those of the full list
+in both orders, from the start and from their middle.
 """
 
 from __future__ import annotations
@@ -30,10 +34,13 @@ from tests.platform.hub.monitoring.test_fleet import admin
 from tests.platform.hub.quiet import quiet
 
 QUOTA = "/v1/platform/github-quota"
+IDENTITIES = "/v1/platform/github-quota/identities"
 PULLS = 20_000
 LISTED = quota.PAGE
 RUNS = 30
-"""The requests of each of the two pages of each period."""
+"""The requests of each measured page."""
+MORE_WORDS = 200
+MORE_ROWS = 20_000
 
 SECOND_RESOURCE = """
 INSERT INTO {0} SELECT (jsonb_populate_record(b, '{{"resource": "graphql"}}')).* FROM {0} b
@@ -64,6 +71,19 @@ SELECT identity, resource, 6750, 3375, %(now)s::timestamptz + interval '30 minut
 FROM hub.github_quota_identity WHERE resource = 'core'
 """
 """A live word of every identity, so a pass of the job adds up all of them and the free share is on every page."""
+MORE_IDENTITIES = """
+INSERT INTO hub.github_quota_identity (resource, identity, last_hour)
+SELECT 'core', 'account:' || 1000 + n, date_trunc('hour', %(now)s::timestamptz) FROM generate_series(1, %(count)s) n
+"""
+"""Accounts whose logins the job looks for among the pull requests, each with a live word (`WORDS`) in a first run."""
+KEPT_ROWS = """
+INSERT INTO hub.github_quota_row (resource, identity, last_hour, place, rate_limit, remaining, free_percent, reset_at,
+  scarcity)
+SELECT 'core', 'key:' || lpad(to_hex(n), 32, '0'), date_trunc('hour', %(now)s::timestamptz),
+  '3 ~ ~ key:' || lpad(to_hex(n), 32, '0'), 1000, n %% 1000, (n %% 1000) / 10.0,
+  %(now)s::timestamptz + interval '1 hour', (n %% 1000) / 1000.0
+FROM generate_series(1, %(count)s) n
+"""
 ACCOUNTS = (
     # half of the identities are accounts, so the read looks for their logins
     "UPDATE {0} SET identity = 'account:' || split_part(identity, ':', 2)"
@@ -80,15 +100,18 @@ FROM generate_series(1, %s) n
 """
 
 
+MEASURED = (("GET", QUOTA), ("GET", IDENTITIES))
+
+
 class HubTime:
-    """ADR-1191 section 2 at the hub for `GET QUOTA` (as `test_github_capacity_read_timing.HubTime`)."""
+    """ADR-1191 section 2 at the hub for both routes (as `test_github_capacity_read_timing.HubTime`)."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
         self.seconds: list[float] = []
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or (scope["method"], scope["path"]) != ("GET", QUOTA):
+        if scope["type"] != "http" or (scope["method"], scope["path"]) not in MEASURED:
             await self.app(scope, receive, send)
             return
         begun = time.perf_counter()
@@ -99,6 +122,17 @@ class HubTime:
                 self.seconds.append(time.perf_counter() - begun)
 
         await self.app(scope, receive, timed_send)
+
+
+def _passes(watch: Watch, name: str) -> None:
+    """`RUNS` whole passes of the job, each within the bound."""
+    passes = []
+    for _run in range(RUNS):
+        begun = time.perf_counter()
+        jobs.keep_quota(watch.hub)
+        passes.append(time.perf_counter() - begun)
+    volume.figures(name, passes)
+    assert not volume.over(passes)
 
 
 @pytest.mark.timing
@@ -116,15 +150,17 @@ def test_every_request_of_every_period_holds_the_bound(
         connection.execute(SEED_PULLS, (PULLS,))
         for statement in KEPT:
             connection.execute(statement)
+        connection.execute(MORE_IDENTITIES, {"now": watch.now(), "count": MORE_WORDS})
         connection.execute(WORDS, {"now": watch.now()})
     quiet(migrated_db, *tables, "hub.gh_pull", "hub.github_held_total", "hub.github_quota_identity")
-    passes = []
-    for _run in range(RUNS):
-        begun = time.perf_counter()
-        jobs.keep_quota(watch.hub)
-        passes.append(time.perf_counter() - begun)
-    volume.figures("job github_budgets.quota", passes)
-    assert not volume.over(passes)
+    _passes(watch, f"job github_budgets.quota, {volume.BUDGETS + MORE_WORDS} identities")
+    with migrated_db.admin() as connection:
+        for table in ("hub.github_quota_identity", "hub.github_hub_word", "hub.github_quota_row"):
+            connection.execute(f"DELETE FROM {table} WHERE split_part(identity, ':', 2)::int > 1000")
+    _passes(watch, f"job github_budgets.quota, {volume.BUDGETS} identities")
+    with migrated_db.admin() as connection:
+        connection.execute(KEPT_ROWS, {"now": watch.now(), "count": MORE_ROWS})
+    quiet(migrated_db, "hub.github_quota_row")
     stack = watch.hub.app.middleware_stack
     assert stack is not None
     hub_time = HubTime(stack)
@@ -142,15 +178,30 @@ def test_every_request_of_every_period_holds_the_bound(
             assert (len(found["lines"]), found["next_after"] is None) == (LISTED, False)
             assert any(value is not None for value in found["lines"][0]["values"])
             assert (found["free"]["percent"], found["free"]["live"]) == (50, volume.BUDGETS)
+            assert (len(found["overview"]["identities"]), found["overview"]["more"]) == (quota.OVERVIEW, True)
         first = list(hub_time.seconds)
         hub_time.seconds.clear()
         following = {"range": range_id, "after": found["next_after"], "to": found["to"]}
         for _run in range(RUNS):
             rest = reader.get(QUOTA, params=following, extensions={"contract": False}).json()
-            assert (len(rest["lines"]), rest["next_after"]) == (volume.BUDGETS - LISTED, None)
+            # the others, and after them kept identities without an hour, so without a line
+            assert (len(rest["lines"]), rest["next_after"] is None) == (volume.BUDGETS - LISTED, False)
             assert (rest["held"], rest["scarcest"]) == (found["held"], found["scarcest"])
         for page, seconds in (("first", first), ("second", list(hub_time.seconds))):
             volume.figures(f"GET {QUOTA}?range={range_id} {page} page", seconds)
             assert len(seconds) == RUNS
             over = volume.over(seconds)
             assert not over, f"GET {QUOTA}?range={range_id} {page} page: {len(over)} requests over 100 ms: {over}"
+    places: dict[str, dict[str, str]] = {"first": {}, "middle": {"after": f"key:{MORE_ROWS // 2:032x}"}}
+    for sort in ("scarcest", "name"):
+        for place, begins in places.items():
+            hub_time.seconds.clear()
+            for run in range(RUNS):
+                extensions = {} if run == 0 else {"contract": False}
+                answer = reader.get(IDENTITIES, params={"range": "90d", "sort": sort, **begins}, extensions=extensions)
+                assert answer.status_code == 200, answer.text
+                assert (len(answer.json()["identities"]), answer.json()["next_after"] is None) == (quota.ROWS, False)
+            volume.figures(f"GET {IDENTITIES}?sort={sort} {place} page", hub_time.seconds)
+            assert len(hub_time.seconds) == RUNS
+            over = volume.over(hub_time.seconds)
+            assert not over, f"GET {IDENTITIES}?sort={sort} {place} page: {len(over)} requests over 100 ms: {over}"

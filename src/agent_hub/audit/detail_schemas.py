@@ -3832,6 +3832,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.platform.github_hooks": {"properties": {}, "required": []},
     "read.platform.github_mirror": {"properties": {}, "required": []},
     "read.platform.github_quota": {"properties": {}, "required": []},
+    "read.platform.github_quota_identities": {"properties": {}, "required": []},
     "read.platform.images": {"properties": {}, "required": []},
     "read.platform.invites": {"properties": {}, "required": []},
     "read.platform.key": {"properties": {}, "required": []},

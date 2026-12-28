@@ -1,0 +1,11 @@
+{
+  "range": "24h",
+  "sort": "name",
+  "resource": "core",
+  "kept": {
+    "state": "behind",
+    "as_of": null
+  },
+  "identities": [],
+  "next_after": null
+}
