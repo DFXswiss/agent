@@ -133,8 +133,9 @@ def test_a_pull_request_outside_the_core_reads_the_fact_of_its_own_row(checkpoin
         ({"changes_workflows": False}, "d" * 40, True),  # the build of another head
     ):
         desk.execute(
-            "UPDATE hub.pull_record_pull SET merge_head = %s, merge_facts = %s WHERE id = %s",
+            "UPDATE hub.pull_record_pull SET merge_head = %s, merge_base = %s, merge_facts = %s WHERE id = %s",
             head,
+            "develop",
             Jsonb(facts),
             pull_id,
         )
