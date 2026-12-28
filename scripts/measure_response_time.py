@@ -22,7 +22,22 @@ One run measures one endpoint and depends on no other run:
 A value over 100 ms is entered and named. When the deciding test fails, for example because its bound is broken, the
 value is entered as well, since the answer was real; no other test is tried in its place. Every test that failed on the
 way is named and the run ends with 1, so none hides it. Exit code: 0 measured, 1 measured and a test failed, 2 not
-measured, with the reason; the file is unchanged then. `--dry-run` only names the tests.
+measured, with the reason; the file is unchanged then. `--dry-run` only names the tests. The scenes of `VOLUME` are
+never among the tests of one endpoint: they need the machine alone and run only as follows.
+
+    python scripts/measure_response_time.py --volume [<file or test of tests/platform/hub/volume> ...] [--dry-run]
+
+measures at a volume like production's (ADR-1191 section 6, ADR-3753): it runs the scenes of `VOLUME` (all of them
+without a path) as one measuring run (`-m volume`, the recorder loaded) on a PostgreSQL server of its own, and enters
+every route they answered with success with the slowest of its requests, never the newest alone (`response_times.py`,
+`update`). Like `--keep-production`, a row of a production value over the bound stays unless the scene was slower.
+Being a measuring run, a scene fails for every statement over 100 ms, of a request or of a job
+(`tests/platform/hub/statement_budget.py`, `JUDGES`), and for every request, statement, step of a job or lock hold
+that its own report names over its bound (`tests/platform/hub/volume/overrun.py`); the run then ends with 1 and names
+each of them, after the rows were entered. Standard output ends with the line of each route's slowest request, which
+`python3 scripts/response_times.py --keep-production` enters in a checkout that keeps no file of the run. A scene builds
+millions of rows: run it only where the repository's rules let a run have the machine alone (CONTRIBUTING.md, the test
+marked `volume`).
 """
 
 from __future__ import annotations
@@ -45,6 +60,10 @@ ROOT = Path(__file__).resolve().parents[1]
 TESTS = Path("tests", "platform", "hub")
 LINES = TESTS / "calls" / "lines.py"
 CALLS = f"{TESTS / 'calls' / 'test_calls.py'}::"
+VOLUME = TESTS / "volume"
+"""The scenes at a volume like production's, measured with `--volume` alone."""
+VOLUME_OPTIONS = ("-m", "volume", "-n", "0")
+"""What a measuring run of the scenes adds: the tests marked `volume`, one after the other (`make platform-volume`)."""
 POSTGRES = "AGENT_HUB_TEST_POSTGRES"
 RECORDER = "response_times_recorder"
 BOUND_MS = 100.0
@@ -154,6 +173,8 @@ def candidates(endpoint: str, root: Path = ROOT) -> list[str]:
     start = path.partition("{")[0]
     ranked = []
     for file in sorted((root / TESTS).rglob("test_*.py")):
+        if root / VOLUME in file.parents:  # a scene needs the machine alone (`--volume`)
+            continue
         source = file.read_text(encoding="utf-8")
         if start not in source:
             continue
@@ -217,11 +238,13 @@ def server() -> Iterator[str]:
                 print(f"the server was not stopped: {error}", file=sys.stderr)
 
 
-def run_test(test: str, postgres: str, log: Path) -> int:
-    """Run one test alone, its request lines recorded in `log`; pytest's exit code."""
+def run_test(test: str | Sequence[str], postgres: str, log: Path, options: Sequence[str] = ()) -> int:
+    """Run one test alone, or the scenes of a sequence `test` with `options`, its request lines recorded in `log`;
+    pytest's exit code."""
+    targets = [test] if isinstance(test, str) else list(test)
     command = [
         *(sys.executable, "-m", "pytest", "-c", "tests/platform/pytest.ini", "--confcutdir=tests/platform"),
-        *("-q", "-p", "no:cacheprovider", "-p", RECORDER, test),
+        *("-q", "-p", "no:cacheprovider", "-p", RECORDER, *options, *targets),
     ]
     paths = [str(ROOT / "scripts"), *filter(None, [os.environ.get("PYTHONPATH")])]
     env = {**os.environ, POSTGRES: postgres, "AGENT_RESPONSE_TIMES_LOG": str(log), "PYTHONPATH": os.pathsep.join(paths)}
@@ -258,12 +281,50 @@ def measure(endpoint: str, tests: Sequence[str], file: Path) -> int:
     raise Unmeasured(f"no successful answer in the {len(tests)} tests that name it: add a line to {LINES}")
 
 
+def slowest(lines: Sequence[str]) -> list[str]:
+    """The line of the slowest request of every endpoint in `lines`, sorted by endpoint; of two as slow the first."""
+    found: dict[str, tuple[float, str]] = {}
+    for line in lines:
+        row = times.measurement(line)
+        if row is not None and (row.endpoint not in found or float(row.duration_ms) > found[row.endpoint][0]):
+            found[row.endpoint] = (float(row.duration_ms), line)
+    return [found[name][1] for name in sorted(found)]
+
+
+def measure_volume(scenes: Sequence[str], file: Path) -> int:
+    """Run the scenes as one measuring run and enter the slowest request of every route they answered (module
+    docstring); 0, or 1 when a scene failed, which a request, a statement or a step of a job over 100 ms does there."""
+    with server() as postgres, times.scratch("response-time-log-") as directory:
+        log = Path(directory, "volume.log")
+        code = run_test(scenes, postgres, log, VOLUME_OPTIONS)
+        lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    if not lines:
+        raise Unmeasured(f"the scenes answered no request with success (pytest ended with {code})")
+    replaced, added, skipped, foreign, over = times.update(file, lines, times.endpoints(), keep=True)
+    print(f"{file}: {replaced} rows replaced, {added} added, {skipped} hub.request lines skipped", file=sys.stderr)
+    for name in foreign:
+        print(f"left out, no route of the hub: {name}", file=sys.stderr)
+    for text in over:
+        print(f"over {BOUND_MS:.0f} ms: {text}", file=sys.stderr)
+    if code:
+        print(f"the scenes failed (pytest ended with {code}): their output names why and each overrun", file=sys.stderr)
+    print("\n".join(slowest(lines)))
+    return 1 if code else 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Measure one endpoint of the hub alone and enter its row.")
-    parser.add_argument("endpoint", help='the endpoint as the file names it, for example "GET /v1/tasks/{task}"')
+    parser.add_argument("endpoint", nargs="?", help='the endpoint as the file names it, for example "GET /v1/x/{y}"')
     parser.add_argument("--file", type=Path, default=times.FILE, help="the response-time file (default: %(default)s)")
     parser.add_argument("--dry-run", action="store_true", help="only name the tests, in their order")
+    parser.add_argument(
+        "--volume", nargs="*", metavar="SCENE", help=f"measure the scenes of {VOLUME} (all without a SCENE) instead"
+    )
     args = parser.parse_args(argv)
+    if (args.endpoint is None) == (args.volume is None):
+        parser.error("name one endpoint or --volume")
+    if args.volume is not None:
+        return volume(args.volume or [str(VOLUME)], args.file, args.dry_run)
     try:
         if args.endpoint not in times.endpoints():
             raise Unmeasured("no endpoint of the hub (docs/platform/hub-call-inventory/routes/)")
@@ -276,6 +337,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         return measure(args.endpoint, tests, args.file)
     except (Unmeasured, OSError, ValueError, LookupError) as error:  # another form of the file, no user postgres
         print(f"{args.endpoint}: not measured: {error}", file=sys.stderr)
+        return 2
+
+
+def volume(scenes: Sequence[str], file: Path, dry_run: bool) -> int:
+    """`--volume`: the scenes, each a path or a test of `VOLUME` below the root of the checkout, named with `dry_run`,
+    else measured."""
+    try:
+        place = (ROOT / VOLUME).resolve()
+        outside = [scene for scene in scenes if not (ROOT / scene.partition("::")[0]).resolve().is_relative_to(place)]
+        if outside:
+            raise Unmeasured(f"no scene of {VOLUME}: {', '.join(outside)}")
+        if dry_run:
+            print("\n".join(scenes))
+            return 0
+        return measure_volume(scenes, file)
+    except (Unmeasured, OSError, ValueError, LookupError) as error:
+        print(f"the volume scenes: not measured: {error}", file=sys.stderr)
         return 2
 
 

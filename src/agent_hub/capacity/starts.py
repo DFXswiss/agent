@@ -157,6 +157,7 @@ from agent_hub.auth.fields import ModelId
 from agent_hub.capacity import disk, marks, rebalance, room
 from agent_hub.capacity.held import held_back
 from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.ids import is_uuid7
 from agent_hub.device.features import CAPACITY_MOVE, announced
 from agent_hub.errors import HubError
 from agent_hub.features import PLACED_TEST_RUNS, Switches
@@ -303,6 +304,15 @@ class Request(BaseModel):
         if self.unready is None or self.kind != "work" or self.action != "poll":
             raise ValueError("unready is given with the poll of a work start and names a reason, never null")
         return self
+
+    @field_validator("vault", mode="before")
+    @classmethod
+    def _items_as_ids(cls, value: object) -> object:
+        """As the contract: each ID is a UUIDv7 in its one lower-case form (`crypto.ids`), checked as it came, because
+        `UUID` also takes the other versions and spellings."""
+        if isinstance(value, list) and not all(is_uuid7(item) for item in value):
+            raise ValueError("each item is a lower-case UUIDv7")
+        return value
 
     @field_validator("vault")
     @classmethod
@@ -1253,15 +1263,15 @@ def there(db: room.Connection, key: tuple[Any, ...]) -> bool:
 
 
 CLOSING_SQL = (
-    "SELECT seq, operation_id FROM hub.work_start WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s"
-    " FOR UPDATE SKIP LOCKED"
+    "SELECT seq, operation_id, vault_items FROM hub.work_start"
+    " WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s FOR UPDATE SKIP LOCKED"
 )
 
 
 def _closing(db: room.Connection, key: tuple[Any, ...]) -> tuple[Any, ...] | None:
-    """The `seq` and the operation of the ticket `key`, its row taken by a statement of its own, so the statements after
-    it see all that the last holder of the row wrote; None when there is no such ticket. `Held` while another
-    transaction holds the row or is opening the ticket (`opened`) and may grant it before its commit."""
+    """The `seq`, the operation and the vault items of the ticket `key`, its row taken by a statement of its own, so
+    the statements after it see all that the last holder of the row wrote; None when there is no such ticket. `Held`
+    while another transaction holds the row or is opening the ticket (`opened`) and may grant it before its commit."""
     row = ticket(db, CLOSING_SQL, key)
     if row is None:
         _none_opens(db, key)
@@ -1269,17 +1279,30 @@ def _closing(db: room.Connection, key: tuple[Any, ...]) -> tuple[Any, ...] | Non
     return row
 
 
-def _bound(key: tuple[Any, ...], bound: UUID | None, operation: UUID | None) -> None:
-    """`409 id_conflict` when the run ticket `key` is bound to another operation than the one its `close` names."""
-    if key[3] == "run" and (operation is None or str(bound) != str(operation)):
+def _bound(
+    key: tuple[Any, ...],
+    bound: UUID | None,
+    held: list[UUID] | None,
+    *,
+    operation: UUID | None,
+    items: list[UUID] | None,
+) -> None:
+    """`409 id_conflict` when the run ticket `key` is bound to another operation (`bound`) than the one its `close`
+    names, or named other vault items (`held`) than it (`items`). A `close` that names none is taken: a runner that
+    gives a run up after its restart names only the start (`agent_runner.runplace.source.start_of`), and a refusal
+    would leave the attempt running. So is one that names items its ticket does not have, as in `same`."""
+    if key[3] == "run" and (
+        operation is None or str(bound) != str(operation) or (held is not None and items is not None and held != items)
+    ):
         raise HubError("id_conflict")
 
 
 CLOSED_SQL = (
-    "SELECT operation_id, closed_at IS NOT NULL FROM hub.work_start"
+    "SELECT operation_id, vault_items, closed_at IS NOT NULL FROM hub.work_start"
     " WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s"
 )
-"""What a `close` reads before it takes the ticket's row: the operation it is bound to and whether it is closed."""
+"""What a `close` reads before it takes the ticket's row: the operation and the vault items it is bound to and whether
+it is closed."""
 
 
 def _close(
@@ -1288,17 +1311,18 @@ def _close(
     now: datetime,
     *,
     operation: UUID | None = None,
+    items: list[UUID] | None = None,
 ) -> dict[str, Any]:
     """End the caller's own open ticket `key` (session, ticket, caller, kind) and its grant; a run ticket only with the
-    operation it is bound to (`409 id_conflict` otherwise, `_dispatch_run`). A ticket of the kind `work` also ends its
-    placement that has not started (`work.close`), whether the switch `work_vm_anywhere` is on or off, so a placement
-    made while it was on is never left live behind a closed ticket. It never waits: `Held` while another transaction
-    judges, reports or opens the ticket (`_closing`), and nothing is written then.
+    operation it is bound to and never with other vault items (`409 id_conflict` otherwise, `_bound`). A ticket of the
+    kind `work` also ends its placement that has not started (`work.close`), whether the switch `work_vm_anywhere` is on
+    or off, so a placement made while it was on is never left live behind a closed ticket. It never waits: `Held` while
+    another transaction judges, reports or opens the ticket (`_closing`), and nothing is written then.
 
-    The operation is checked on the locked row, before anything is written: another operation's first poll may commit
-    right before the lock. The read without a lock before it refuses a wrong `close` also while the row is held, so it
-    is never left to the worker, where it would take the place of the ticket's own poll (`later.queue`); a ticket's
-    operation never changes, so what it reads holds.
+    Both are checked on the locked row, before anything is written: another operation's first poll may commit right
+    before the lock. The read without a lock before it refuses a wrong `close` also while the row is held, so it is
+    never left to the worker, where it would take the place of the ticket's own poll (`later.queue`); a ticket's
+    operation and vault items never change, so what it reads holds.
 
     The same read ends a repeated `close` of a ticket that is closed already (every `impossible` closes its ticket, and
     the runner closes it again): it never opens again, so nothing is left to write, and a row lock alone would make the
@@ -1306,14 +1330,14 @@ def _close(
     kind `run`: a closed run ticket may still have its running attempt, which this `close` ends."""
     seen = db.execute(CLOSED_SQL, key).fetchone()
     if seen is not None:
-        _bound(key, seen[0], operation)
-        if seen[1] and key[3] != "run":
+        _bound(key, seen[0], seen[1], operation=operation, items=items)
+        if seen[2] and key[3] != "run":
             return {"state": "closed"}
     row = _closing(db, key)
     if row is None:
         return {"state": "closed"}
-    seq, bound = row
-    _bound(key, bound, operation)
+    seq, bound, held = row
+    _bound(key, bound, held, operation=operation, items=items)
     if key[3] == "work":
         work.close(db, seq, now)
         return {"state": "closed"}
@@ -1328,11 +1352,16 @@ def _close(
 
 
 def close_ended(
-    db: room.Connection, key: tuple[Any, ...], now: datetime, *, operation: UUID | None = None
+    db: room.Connection,
+    key: tuple[Any, ...],
+    now: datetime,
+    *,
+    operation: UUID | None = None,
+    items: list[UUID] | None = None,
 ) -> dict[str, Any]:
     """`_close` of a poll without the placement lock whose session or task is over; `Ended` for its `Held`."""
     try:
-        return _close(db, key, now, operation=operation)
+        return _close(db, key, now, operation=operation, items=items)
     except Held as met:
         raise Ended from met
 
@@ -1346,7 +1375,7 @@ def close_or_leave(
     from agent_hub.capacity import later  # noqa: PLC0415 - later calls this module for its judgement
 
     try:
-        return _close(db, key, now, operation=req.operation_id)
+        return _close(db, key, now, operation=req.operation_id, items=req.vault)
     except Held:
         if not leave:
             raise
@@ -1698,7 +1727,7 @@ def _unjudged_run(  # noqa: PLR0911 - a new, due, ended, answered and held ticke
             task, session = _lock_owner(db, device, req, task_id)
             _task_id, state, task_state, _depth, _moved, _held = session
             if state in runplace.SESSION_ENDED or task_state == "closed":
-                return close_ended(db, key, now, operation=req.operation_id)
+                return close_ended(db, key, now, operation=req.operation_id, items=req.vault)
             try:
                 return _dispatch_run(db, device, req, now, online, task=task, key=key, judge=False)
             except Held as met:  # the ticket's row, tried before any write, or that of the ticket that carries it
@@ -1823,7 +1852,7 @@ def _under_lock(
     task, session = _lock_owner(db, device, req, task_id)
     _task_id, state, task_state, _depth, _moved, _held = session
     if over(db, device, req, task_id=task_id, state=state, task_state=task_state):
-        return _close(db, key, now, operation=req.operation_id)
+        return _close(db, key, now, operation=req.operation_id, items=req.vault)
     if placed:
         # the session's device is one candidate among the others: no `stay()`, no move of the task, a subagent's start
         # included (`pinned` holds only the kind `ci` on this path, until ML-20)

@@ -180,4 +180,5 @@ function Run({ item }: ChatItemProps) {
   return <RunView run={run} at={at} log={log} memory={memory} />;
 }
 
-export const chatItem: ChatItem = { kind: 'workvm.run', Component: Run };
+// its memory timeline is a chart: the row is never indented (`ChatItem.charts`)
+export const chatItem: ChatItem = { kind: 'workvm.run', Component: Run, charts: true };

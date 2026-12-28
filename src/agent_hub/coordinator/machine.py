@@ -1214,6 +1214,10 @@ class State:
     """The review run whose first job waits for a review that runs already (`_first_review`), beside the reason
     `review_running`: the step may still be the one of Review 1, whose delivered job has the same reason (`_BY_STEP`).
     Any other reason clears it (`_waiting`)."""
+    wait_until: datetime | None = None
+    """Until when the wait lasts at the latest while the facts stay as they are, for a wait whose end the rest of the
+    state does not tell. It decides nothing: `nextstep` shows it (ADR-3368). Every decision starts without it,
+    so an end never outlives the wait it was named for (`decide`)."""
 
     @property
     def waiting(self) -> bool:
@@ -1261,6 +1265,7 @@ class State:
             **({"changes": list(self.changes)} if self.changes else {}),
             **({"fork_wait": True} if self.fork_wait else {}),
             **({"held_run": self.held_run} if self.held_run is not None else {}),
+            **({"wait_until": format_time(self.wait_until)} if self.wait_until is not None else {}),
             **({} if self.taken is None else {"taken": [str(self.taken[0]), format_time(self.taken[1])]}),
             "step": self.step,
             "at": format_time(now),
@@ -1334,6 +1339,7 @@ class State:
             fork_wait=value.get("fork_wait") is True
             or (value["step"] == CHECKS and value.get("wait_reason") == FORK_HEAD),
             held_run=value.get("held_run"),
+            wait_until=None if value.get("wait_until") is None else parse_time(value["wait_until"]),
             step=value["step"],
             repo=value["repo"],
             number=value["number"],
@@ -1378,6 +1384,7 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, wh
     or code is a new start, a changed failed read alone only updates `State.start_read`. While the hub leads, a wait
     of an open pull request always names its reason (`_named`), and a late start is an error (`_lateness`); every other
     decision ends that error, so it never stays after the hub stopped leading the head."""
+    state = replace(state, wait_until=None)  # this decision names it again while it still holds
     if state.waiting and cast(Order, state.order).kind == QUICK:
         state = _anew(_withdrawn(state), now)  # ordered before ADR-3486: Review 1 waits for no quick checks
     if facts is not None and facts.rested is not None and state.taken is not None and facts.rested > state.taken[1]:
@@ -1470,7 +1477,7 @@ def _decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, w
         state = _interrupted(facts, state, now, make_id)
     if not facts.turn_ended and state.wait_reason is not None:
         # a wait without a job whose session's turn runs: nothing is decided now, so the reason before may not hold
-        state = _waiting(state, (TURN_OPEN, None, ()))
+        state = _waiting(state, (TURN_OPEN, None, ()), _turn_until(facts, state))
     if state.waiting and _overtakes(facts, state):
         return _head(facts, _withdrawn(state), now, make_id)  # the conflict never waits behind the head's own job
     if state.waiting or not (facts.turn_ended or _urgent(facts, state)):
@@ -1503,6 +1510,7 @@ def _closed(state: State, now: datetime) -> State:
         wait_reason=None,
         wait_code=None,
         wait_read=(),
+        wait_until=None,
         held_run=None,
     )
 
@@ -1713,25 +1721,29 @@ def _named(facts: Facts, state: State, now: datetime) -> State:
         return replace(state, silent_since=None)
     reason = _reason(facts, state, now)
     if reason is not None:
-        return replace(_waiting(state, (reason, None, ())), silent_since=None)
+        until = _turn_until(facts, state) if reason == TURN_OPEN else None
+        return replace(_waiting(state, (reason, None, ()), until), silent_since=None)
     since = state.silent_since or now
     silent = (SILENT, None, ()) if now - since > SILENT_AFTER else NO_WHY
     return replace(_waiting(state, silent), silent_since=since)
 
 
+def _turn_until(facts: Facts, state: State) -> datetime | None:
+    """`State.wait_until` of the open turn of the author of a head without a Review 1 (`_finished_in_turn`); None for
+    every other turn, which no time ends."""
+    own = facts.leads and facts.review1 is None and state.step in (OBSERVE, QUICK) and not facts.unchanged
+    return cast(datetime, state.since) + AUTHOR_WAIT if own else None
+
+
 def _reason(facts: Facts, state: State, now: datetime) -> str | None:
-    """The reason of a wait the decision named none for (`_named`); None when there is none, which is an error."""
+    """The reason of a wait the decision named none for (`_named`); None when there is none, which is an error. The
+    waits before a review for something the hub is to know are named where they are decided (`_awaiting`)."""
     if not facts.turn_ended:
         return TURN_OPEN
     if state.step == DONE:
         return _done_reason(facts)
     if state.step == OBSERVE and _without_change(facts, state, now):
         return NO_CHANGE_YET if facts.unchanged else CHANGE_UNREAD
-    reviewed = facts.review2 is None and _awaits_reviewed(facts, state, {1: facts.review1, 2: None}, now)
-    if reviewed or any(_awaits_carry(facts, state, run, now) for run in (1, 2)):  # the carry only in `observe`
-        return CARRY_PENDING
-    if facts.review2_unread and facts.review2 is None and state.step not in HELD_STEPS:
-        return REVIEW2_UNREAD
     return _BY_STEP.get(state.step)
 
 
@@ -1824,7 +1836,7 @@ def _interrupted(facts: Facts, state: State, now: datetime, make_id: MakeId) -> 
 def _offered(facts: Facts, state: State, order: Order, now: datetime, make_id: MakeId) -> State:
     """The state with its delivered job `order` offered again as a new, undelivered one (`_interrupted`, `_rested`)."""
     again = repeated(_renewed(facts, order), now, make_id)
-    return replace(state, order=again, since=now, wait_reason=None, wait_code=None, wait_read=(), held_run=None)
+    return replace(_waiting(state, NO_WHY), order=again, since=now, held_run=None)
 
 
 def repeated(order: Order, now: datetime, make_id: MakeId) -> Order:
@@ -1941,7 +1953,7 @@ def _reviewed(facts: Facts, state: State, now: datetime, make_id: MakeId, review
         unread = run == 2 and facts.review2_unread and not _unread_long(state, now)
         awaited = _awaits_carry(facts, state, run, now) or _awaits_reviewed(facts, state, reviews, now)
         if review is None and (unread or awaited):
-            return state
+            return _awaiting(facts, state, run, now, reviews, unread=unread) if facts.leads else state
         if run == 2 and (review is None or review.result == INVALID) and _light_open(facts, state, reviews):
             return _checking(facts, state, now, make_id)
         if review is None or review.result == INVALID:
@@ -1952,6 +1964,25 @@ def _reviewed(facts: Facts, state: State, now: datetime, make_id: MakeId, review
             records = facts.records  # the findings are those of the review record, not of a comment
             return _round(state, FIX_REVIEW, now, make_id, run=run, comment_id=review.comment_id, records=records)
     return _checks(facts, state, now, make_id, reviews)
+
+
+def _awaiting(
+    facts: Facts, state: State, run: int, now: datetime, reviews: dict[int, Review | None], *, unread: bool
+) -> State:
+    """While the hub leads, the wait of review run `run` for something the hub itself is to know (`_reviewed`), with its
+    end: the judgement of an earlier review (`_awaits_carry`, `_awaits_reviewed`), or the model of an unread Review 2
+    (`_unread_long`), after which the machine still waits for that run's own job (`_review`)."""
+    since, first = cast(datetime, state.since), reviews[1]
+    ends = [since + CARRY_WAIT] if _awaits_carry(facts, state, run, now) else []
+    if _awaits_reviewed(facts, state, reviews, now):
+        ends.append((since if first is None else first.at) + CARRY_WAIT)
+    reason = CARRY_PENDING if ends else REVIEW2_UNREAD
+    if unread:
+        ends.append((state.unread_since or now) + FIX_WAIT)
+        began = _began(state) if state.step == REVIEW_2 else state.running_since if state.running == run else None
+        if began is not None:
+            ends.append(_run_until(facts, began))
+    return _waiting(state, (reason, None, ()), max(ends))
 
 
 def _unread_long(state: State, now: datetime) -> bool:
@@ -2052,9 +2083,9 @@ def _repaired(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
     if not facts.fix_open:
         return None
     if state.step != CONFLICT:
-        return _waiting(_step(state, CONFLICT, now), (AUTO_FIX, None, ()))
+        state = _step(state, CONFLICT, now)
     if now - _began(state) <= FIX_WAIT:
-        return _waiting(state, (AUTO_FIX, None, ()))
+        return _waiting(state, (AUTO_FIX, None, ()), _pushed_until(facts, state))
     late = _unpushed(facts, state, now, make_id)
     return replace(late, conflict_given=True) if late.step == ASKED else late
 
@@ -2079,7 +2110,7 @@ def _conflict_given(facts: Facts, state: State, now: datetime, make_id: MakeId) 
     also works on the conflict the wait names `AUTO_FIX` (Review 1 of #1944), bounded the same (test (a), gap 6). While
     the hub leads, auto-fix leaves the conflict to the machine, and the job comes again instead (`_rested`)."""
     if facts.fixer and not facts.leads and now - _began(state) <= FIX_WAIT:
-        return _waiting(state, (AUTO_FIX, None, ()))
+        return _waiting(state, (AUTO_FIX, None, ()), _pushed_until(facts, state))
     return _unpushed(facts, state, now, make_id)
 
 
@@ -2101,6 +2132,7 @@ def _review(
             wait_reason=None,  # a new step: the reason of the wait before (`rerun_pending`) is gone
             wait_code=None,
             wait_read=(),
+            wait_until=None,
             held_run=None,
         )
     if state.step != kind:
@@ -2131,6 +2163,13 @@ def _run_ended(facts: Facts, began: datetime, now: datetime) -> bool:
     return now > review_again_at(began, facts.helper_quiet_since)
 
 
+def _run_until(facts: Facts, began: datetime) -> datetime:
+    """Until when `_review` waits for the run of a job delivered at `began` while the facts stay as they are."""
+    if not facts.helpers_read or facts.helper_busy_since is not None or facts.operating:
+        return began + REVIEW_WAIT
+    return review_again_at(began, facts.helper_quiet_since)
+
+
 def _review_running(facts: Facts, state: State, now: datetime) -> bool:
     """A review of the head may run already (module docstring, "A review that runs or ended"): a subagent of the task
     created since the step began still runs, within `REVIEW_WAIT` of the step's start - so the first job of a run does
@@ -2154,7 +2193,7 @@ def _first_review(
     if _review_running(facts, state, now):
         return replace(_waiting(state, (REVIEW_RUNNING, None, ())), held_run=run)
     if run == 1 and _authored(facts, state, now):
-        return _waiting(state, (WORK_RUNNING, None, ()))
+        return _waiting(state, (WORK_RUNNING, None, ()), cast(datetime, state.since) + AUTHOR_WAIT)
     first = _review_facts(facts, state, run, reviews)
     if run == 1 and facts.light and not state.lit:
         # ADR-1478: the first Review 1 job of the head names the dispatch of its light checks, so they run in
@@ -2207,8 +2246,9 @@ def _merge_unknown(facts: Facts, state: State, now: datetime, make_id: MakeId) -
     if not conflicts and state.order is not None:
         return None
     since = state.merge_since or now
-    if now - since <= (FIX_WAIT if facts.fix_open else MERGE_WAIT):
-        return replace(_waiting(state, (MERGE_UNKNOWN, None, ())), merge_since=since)
+    until = since + (FIX_WAIT if facts.fix_open else MERGE_WAIT)
+    if now <= until:
+        return replace(_waiting(state, (MERGE_UNKNOWN, None, ()), until), merge_since=since)
     return _round(state, CONFLICT, now, make_id, reason=MERGE_UNKNOWN) if conflicts else None
 
 
@@ -2293,6 +2333,7 @@ def _given_back(facts: Facts, state: State, now: datetime, make_id: MakeId) -> S
         wait_reason=None,
         wait_code=None,
         wait_read=(),
+        wait_until=None,
         held_run=None,
     )
 
@@ -2398,7 +2439,7 @@ def _checking(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
     job meanwhile, so the same red check gives no second one; after that limit its own wait goes on (`_unpushed`)."""
     if state.step == FIXING and state.order is not None and state.order.kind == FIX_CHECKS:
         if now - _began(state) <= CHECKS_WAIT:
-            return _waiting(state, facts.wait)
+            return _waiting(state, facts.wait, _checked_until(facts, state))
         return _unpushed(facts, state, now, make_id)
     entered = state.step != CHECKS
     if entered:
@@ -2409,7 +2450,17 @@ def _checking(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
         state = replace(state, fork_wait=False, since=now)  # a run appeared: the wait for the checks starts now
     elif not (entered or state.fork_wait):
         state = _waited(state, now, CHECKS_WAIT, CHECKS_REASON, make_id)
-    return _waiting(state, facts.wait) if state.step == CHECKS else state
+    if state.step != CHECKS:
+        return state
+    return _waiting(state, facts.wait, _checked_until(facts, state))
+
+
+def _checked_until(facts: Facts, state: State) -> datetime | None:
+    """`State.wait_until` of the wait for the checks (`_checking`): only for one the reader could not read, whose reason
+    alone names no end. A fork's head waits without one."""
+    if state.fork_wait or facts.wait[0] in (None, CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING, FORK_HEAD):
+        return None
+    return _began(state) + CHECKS_WAIT
 
 
 def _finished(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
@@ -2473,7 +2524,8 @@ def _red(
         return replace(rerun, reran=facts.rerun, running=running, running_since=since)
     if set(facts.rerun) & set(_awaited(state)) and now - _rerun_began(facts, state) <= RERUN_WAIT:
         # the re-run has not shown yet: the attempts the job named, or the hub re-runs itself, are still the red ones
-        return _waiting(state, (RERUN_PENDING, None, ()))
+        until = None if state.rerun_since is None else _rerun_began(facts, state) + RERUN_WAIT  # the hub's own claim
+        return _waiting(state, (RERUN_PENDING, None, ()), until)
     if review and running == 1:
         running, since = None, None  # the fix job ends Review 1 (`texts.STOP_REVIEW`)
     run, records = 1 if review else None, facts.records
@@ -2531,18 +2583,20 @@ def _step(state: State, step: str, now: datetime) -> State:
         wait_reason=None,
         wait_code=None,
         wait_read=(),
+        wait_until=None,
         held_run=None,
         merge_since=None,
     )
 
 
-def _waiting(state: State, why: tuple[str | None, str | None, ReadFacts]) -> State:
+def _waiting(state: State, why: tuple[str | None, str | None, ReadFacts], until: datetime | None = None) -> State:
     """The machine waits in its step without a job, for `why` (module docstring, "Silent waits"): a new reason or code
-    is a new state, which `store.step` audits once; a changed failed read alone only updates `State.wait_read`."""
+    is a new state, which `store.step` audits once; a changed failed read or end `until` (`State.wait_until`) alone is
+    only kept. The end is cut to the milliseconds the kept state has, so the same end is no change in the next pass."""
     reason, code, read = why
-    if (state.wait_reason, state.wait_code) == (reason, code):
-        return state if state.wait_read == read else replace(state, wait_read=read)
-    return replace(state, wait_reason=reason, wait_code=code, wait_read=read, held_run=None)
+    ends = None if until is None else until.replace(microsecond=until.microsecond // 1000 * 1000)
+    held = state.held_run if (state.wait_reason, state.wait_code) == (reason, code) else None
+    return replace(state, wait_reason=reason, wait_code=code, wait_read=read, wait_until=ends, held_run=held)
 
 
 def _began(state: State) -> datetime:
@@ -2587,15 +2641,34 @@ def _unpushed(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
         return again
     waits = now - _began(state)
     if waits > FIX_WAIT and waits <= CHECKS_WAIT:
-        working = facts.operating or facts.helping or facts.helper_busy_since is not None
-        if facts.checking and not working:
+        if facts.checking and not _worked(facts):
             return _waiting(state, (CHECKS_PENDING, None, ()))
         ends = [at for at in (facts.operated_at, facts.checked_at) if at is not None]
-        if working or (ends and now - max(ends) <= DELIVERY_BOUND):
-            return _waiting(state, (WORK_RUNNING, None, ()))
+        if _worked(facts) or (ends and now - max(ends) <= DELIVERY_BOUND):
+            # the step's own job comes again earlier (`again_at`), which the field works out itself
+            until = None if _rests(facts, state) else _pushed_until(facts, state)
+            return _waiting(state, (WORK_RUNNING, None, ()), until)
     if _rests(facts, state):
         return _waiting(state, NO_WHY)
-    return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
+    if waits > FIX_WAIT:
+        return _ask(state, now, make_id, NO_PUSH)
+    until = _pushed_until(facts, state)
+    return _waiting(state, NO_WHY, until if until > _began(state) + FIX_WAIT else None)  # else the job tells the end
+
+
+def _worked(facts: Facts) -> bool:
+    """Work of the task goes on that may push the new head of a fix job (`_unpushed`)."""
+    return facts.operating or facts.helping or facts.helper_busy_since is not None
+
+
+def _pushed_until(facts: Facts, state: State) -> datetime:
+    """Until when `_unpushed` waits for the new head while the facts stay as they are: for work or a check run until
+    `CHECKS_WAIT` after the step began, else until `FIX_WAIT` after it and `DELIVERY_BOUND` after the newest end."""
+    began = _began(state)
+    if _worked(facts) or facts.checking:
+        return began + CHECKS_WAIT
+    ends = [at + DELIVERY_BOUND for at in (facts.operated_at, facts.checked_at) if at is not None]
+    return min(max(began + FIX_WAIT, *ends), began + CHECKS_WAIT) if ends else began + FIX_WAIT
 
 
 def _round(state: State, kind: str, now: datetime, make_id: MakeId, **params: Any) -> State:
@@ -2623,6 +2696,7 @@ def _order(state: State, now: datetime, make_id: MakeId, kind: str, *, tries: in
         wait_reason=None,
         wait_code=None,
         wait_read=(),
+        wait_until=None,
         held_run=None,
         merge_since=None,
     )

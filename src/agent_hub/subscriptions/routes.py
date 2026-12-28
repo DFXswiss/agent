@@ -280,10 +280,10 @@ def _programs_on(context: HubContext) -> bool:
 def _moved_use(connection: Any, moved: records.Identity, use: UseBody | None, now: datetime) -> None:
     """The mirror of the sealed use of a record a transfer stored under its new owner: what the client names. A client
     from before names none: the mirror moved with the record (`orgowned.MIRRORS`), and one of the second program that
-    moved to an organization without any serves that organization (the trigger `credential_org_use`). The mirror of a
-    record of either program that came back to a person from such a client ends: the hub cannot tell whether the body
-    still holds the use it stands for, and a mirror without one releases what every runner refuses. The person names
-    whom it serves again."""
+    moved to an organization without any serves that organization (the trigger `credential_org_use_move`). The mirror
+    of a record of either program that came back to a person from such a client ends: the hub cannot tell whether the
+    body still holds the use it stands for, and a mirror without one releases what every runner refuses. The person
+    names whom it serves again."""
     if use is not None:
         store.set_use(connection, moved.id, moved.owner.id, pool=use.pool, orgs=list(use.orgs), now=now)
     elif moved.owner.kind == records.USER:

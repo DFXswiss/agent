@@ -15,7 +15,7 @@ import { openCredential } from '../../../src/core/crypto/credential';
 import type { Secret } from '../../../src/core/crypto/secret';
 import type { Sealed } from '../../../src/core/crypto/signed';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { PROGRAM_KIND } from '../../../src/core/subscriptions/addresses';
+import { AUTH_CLAIM, PROFILE_CLAIM, PROGRAM_KIND } from '../../../src/core/subscriptions/addresses';
 import { setConfig } from '../../../src/core/store/slices/config';
 import { sealed } from '../github/identity-hub';
 import type { Actor } from '../log/world';
@@ -41,6 +41,13 @@ export const programBody = (extra: Record<string, unknown> = {}) => ({
   kind: 'oauth_login',
   ...extra,
 });
+
+/** An access token of the second program that names its address and its account in its claims, as one pasted by hand;
+ *  its signature is not read. */
+export const pastedToken = (email: string, account: unknown): string => {
+  const claims = { [PROFILE_CLAIM]: { email }, [AUTH_CLAIM]: { chatgpt_account_id: account } };
+  return `x.${btoa(JSON.stringify(claims)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}.x`;
+};
 
 interface Job {
   readonly id: string;

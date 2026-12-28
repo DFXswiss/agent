@@ -124,6 +124,16 @@ def wire(world: World, vms: WorkVms, hub: HubSide, party: Party | None = None) -
     return placed
 
 
+def party_knowing(own: bool | None) -> Party:
+    """This device with the keys of the target `B` for the organization `ORG`: an own device of it, a platform device,
+    or (None) a device its verified logs do not know."""
+
+    def peer_keys(device: str, org: str) -> Keys | None:
+        return None if own is None or (device, org) != (B, ORG) else Keys(b"k" * 32, b"s" * 32, own=own)
+
+    return Party(device=A, client=None, peer_keys=peer_keys, signing=Ed25519PrivateKey.generate())
+
+
 def placed_vm(**changes: Any) -> WorkVm:
     row = WorkVm(
         id=ID,

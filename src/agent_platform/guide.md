@@ -2845,6 +2845,10 @@ makes the checks right after the answer, so list again to see whether one of the
 `@<domain>` to the organization without a new login: the tool seals each one again under the organization's key, one
 request per subscription, and the hub shows the job to every admin (`--dry-run` first; `--job` goes on after an
 interruption; `--back --job` moves them back to you).
+More than 200 of them move in several jobs one after another: `transfers` names every job, and `--job` and
+`--back --job` take one each.
+When one of them stops, `transfer_id` names it and `transfers` the ones before it: go on with `--job`, then run the same
+command again for the rest.
 It compares each of them, for both agent programs, with the organization's subscriptions and with each other before it
 starts: one of an account that is there already stays yours (`same_account_as`), and so does one whose renewal is due
 (`renewal_due`, move it after `retry_after`); the others move.

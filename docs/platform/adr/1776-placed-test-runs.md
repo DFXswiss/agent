@@ -192,6 +192,7 @@ Decision:
 
 1. The source names the IDs of the run's items, never a value, with its ticket (`vault` of `POST /v1/device/work-start`), as it names the model access (ADR-2970): the hub cannot read the sealed parameters of the operation.
    The first ticket binds them to the operation (`hub.work_start.vault_items`).
+   A `close` that names other items than its ticket is `409` and ends nothing; one that names none is taken, because a runner that gives a run up after its restart names only the start, and a refusal would leave the attempt running.
 2. The hub places a run with items on own devices of the task's organization only.
    A platform device never opens a credential (rule [E-62](../KONZEPT.md#e-62), [ADR-538](538-a-runner-is-only-hardware.md) sections 4 and 6), so it is no eligible target; that is a boundary of eligibility as [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md) section 1 names them, not a binding to the session's device.
 3. The hub answers the target of the attempt like the session's device, with the tools of a test run, while the attempt is `running`, its lease holds and its operation is open, for exactly the items of the ticket (`agent_hub.runplace.store.opens_item`).
@@ -202,3 +203,4 @@ Rejected: keeping such a run on the session's device, because rule E-92 allows n
 
 Deploy order: the hub first.
 A source of before this change names no items, so the hub places its runs as before and their items stay refused on another device.
+When a ticket of such a source ended before its start and the updated runner tries the operation again with a new ticket that names items, the hub answers `409` (`agent_hub.runplace.store.check_bound`): no command runs and no item is opened.
