@@ -588,6 +588,12 @@ loopback (the key compiled into the web build) or `--platform-root-key`; respons
 pairing.
 Texts it prints (`reason`, `next`) come from fixed lists in the tool, never from the hub.
 
+A request without an answer fails with one of two codes (`agent_platform.hub.no_answer`).
+`hub_timeout`: the request went out and no complete answer came in time (the read timeout, or the deadline of the attempt after the request began to go out); the hub was reached, so the next step names a defect of the hub and not the network.
+`hub_unreachable`: there was no connection, none was free on this computer, the request did not go out completely, or the connection broke.
+In session mode every failure of the relay is `hub_unreachable`, because the tool cannot tell whether the request reached the hub.
+Both leave the outcome of a write open, and every retry, wait and lookup of the tool treats them alike (`errors.unanswered`).
+
 The limit of the agent's key (`429 rate_limited`, 600 a minute for every command of one agent together, 03-api.md §1)
 is waited out (`agent_platform.hub`): a request the hub refuses for the rate was not processed, so the tool sends the
 same body again, signed anew, after `Retry-After` (1 s without one), while its waits stay within 30 s per request; only
@@ -1229,6 +1235,7 @@ Commands whose output grows with the data take `--limit N` and `--fields a,b` (`
 result's lists keep at most N items (the last ones for `task show` and `session terminal`, whose text keeps its
 last N lines), their objects only the named keys; a cut list is named under `limited`, and `next_after` of
 `task follow` moves behind the last event returned.
+`audit` asks the hub for no more rows than `--limit` names (at most 100, also without the option), so nothing is cut and its `next_before` goes on behind the last row read; the cursor is kept for a page with fewer rows than asked for, even none, because more may follow.
 Without the options the output is unchanged.
 
 No command holds the whole chat of a long task (HOT-29): `task show` reads only the newest chat events from the end
@@ -1410,7 +1417,7 @@ In `task search` the list function `watchedBy(<person>)` - a person by name or
 ID, or `currentUser()` - selects after `IN` and `NOT IN` of `task` the tasks a person watches; the hub evaluates it,
 so a client part that holds it is `not_evaluable` (03-api.md §4.6).
 
-Codes (closed list in `agent_platform/errors.py`): `not_paired`, `agent_revoked`, `hub_unreachable`, `hub_refused`,
+Codes (closed list in `agent_platform/errors.py`): `not_paired`, `agent_revoked`, `hub_unreachable`, `hub_timeout`, `hub_refused`,
 `pairing_timeout`, `pairing_failed`, `claude_login_missing`, `claude_login_expired`, `claude_cli_missing`,
 `setup_token_failed`, `no_org`, `no_device`, `not_admin`, `invalid_argument`, `state_damaged`, `internal`, `no_write_access`, `not_inviter`,
 `device_request_failed`, `hub_too_old`, `pairing_pending`, `no_pending_pairing`, `pairing_busy`, `already_paired` (ADR-082 §9.14), `last_admin`, `not_found`, `credentials_blocked`,
