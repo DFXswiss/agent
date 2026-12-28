@@ -8,7 +8,8 @@ verifies the identity binding (`DfxAppProvider.verify`) in the background, so no
 and no Agent API request waits for GitHub or for the socket (ADR-1191). The key is taken once per process: a new key
 takes effect with the next start of the hub. Without the App's settings the job does nothing. Its lines name the App,
 the installation, the key's fingerprint or a refusal's code; never a key or a token. A pass that finds a new grant of
-the permission `workflows` has auto-merge decide again its refusals for the lack of it (`_granted`, `automerge.granted`).
+the permission `workflows` has auto-merge decide again its refusals for the lack of it (`_granted`,
+`automerge.granted`).
 """
 
 from __future__ import annotations
@@ -31,7 +32,8 @@ GRANTED = "write"
 """The level of `WORKFLOWS` that lets the App change a workflow file."""
 _PENDING: dict[str, datetime] = {}
 """The accounts whose grant of `WORKFLOWS` is new and whose refusals were not decided again yet, with the time of the
-pass that found the grant (`_granted`): kept until the statement passed, so a failed one is repeated at the next pass."""
+pass that found the grant (`_granted`): kept until the statement passed, so a failed one is repeated at the next
+pass."""
 
 
 def verify(context: Any) -> int:

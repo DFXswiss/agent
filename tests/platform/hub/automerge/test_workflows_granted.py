@@ -1,8 +1,8 @@
 """U-HUB-automerge (ADR-1759 section 3; finding 4 of Review 2 of #3831, finding 1 of Review 1 of #4101): a head the
 executor's request ended refused for the missing permission `workflows` keeps its facts, so the same facts order nothing
-again; once the job `dfx_app.verify` finds that the installation grants `workflows`, exactly that refusal is decided again
-once (`automerge.granted`), and the hub orders the head again with the same head and the same kept facts, without a
-person and without a read of GitHub. No facts key of any head depends on the grant, so nothing else moves: no other
+again; once the job `dfx_app.verify` finds that the installation grants `workflows`, exactly that refusal is decided
+again once (`automerge.granted`), and the hub orders the head again with the same head and the same kept facts, without
+a person and without a read of GitHub. No facts key of any head depends on the grant, so nothing else moves: no other
 refusal, no attempt handed over, no stopped link, no request of the merge coordinator. The ended request stays.
 
 Red on the state of #3831: the facts key held a known lack, so states keyed before it and attempts handed over before
@@ -53,7 +53,9 @@ def at(checkpoints: Checkpoints, minutes: float) -> datetime:
 def ended(checkpoints: Checkpoints, reason: str, when: datetime) -> None:
     """The executor ends the link's open request refused with `reason` at `when` (`merging.executor._record`)."""
     checkpoints.outbox.desk.execute(
-        "UPDATE hub.merge_request SET state = 'refused', reason = %s, ended_at = %s WHERE state = 'queued'", reason, when
+        "UPDATE hub.merge_request SET state = 'refused', reason = %s, ended_at = %s WHERE state = 'queued'",
+        reason,
+        when,
     )
 
 
@@ -81,7 +83,7 @@ def kept_facts(checkpoints: Checkpoints) -> str:
 
 
 def ordered(checkpoints: Checkpoints, workflows: bool | None = True) -> None:
-    """The finished link of a head that changes a workflow file (`workflows`: the kept fact) is handed to the executor."""
+    """The finished link of a head that changes a workflow file (`workflows`: the kept fact) goes to the executor."""
     ready(checkpoints)
     core_repo(checkpoints)
     finished(checkpoints, facts(**{hubfacts.WORKFLOWS: workflows}))
@@ -224,7 +226,7 @@ def test_a_failed_statement_is_repeated_at_the_next_pass(checkpoints: Checkpoint
     broken = SimpleNamespace(pool=None, clock=lambda: at(checkpoints, 2))
     with pytest.raises(AttributeError):
         verify_jobs._granted(broken, {ACCOUNT: None}, {ACCOUNT: "write"})
-    assert verify_jobs._PENDING == {ACCOUNT: at(checkpoints, 2)}
+    assert {ACCOUNT: at(checkpoints, 2)} == verify_jobs._PENDING
     assert fresh_memory == []
     verified(checkpoints, "write", "write", at(checkpoints, 3))
     assert (verify_jobs._PENDING, fresh_memory) == ({}, [hubdecide.JOB])

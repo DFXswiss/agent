@@ -1,9 +1,9 @@
-"""U-HUB-automerge (timing, ADR-1759 section 3, ADR-1191): the statement that decides again auto-merge's refusals for the
-missing permission `workflows` after a new grant (`automerge.granted._REFUSED`) runs within 100 ms on every single call,
-also the first cold one after the seed, on a real PostgreSQL, over the volume of the hub decision's own timing test
-(`test_hubdecide_timing.py`: 50 repositories with 1,000 open pull requests each and about 303,000 task links), with an
-auto-merge state for every link, every 25th of them waiting `refused` (about 12,000, far more than ever wait at once) and
-the hub's refused request of each, half of them for the missing permission.
+"""U-HUB-automerge (timing, ADR-1759 section 3, ADR-1191): the statement that decides again auto-merge's refusals for
+the missing permission `workflows` after a new grant (`automerge.granted._REFUSED`) runs within 100 ms on every single
+call, also the first cold one after the seed, on a real PostgreSQL, over the volume of the hub decision's own timing
+test (`test_hubdecide_timing.py`: 50 repositories with 1,000 open pull requests each and about 303,000 task links), with
+an auto-merge state for every link, every 25th of them waiting `refused` (about 12,000, far more than ever wait at once)
+and the hub's refused request of each, half of them for the missing permission.
 
 Timed around the hub's own call: the statement that changes `PER_STATEMENT` states, rolled back each time so every call
 finds as many; the statement for an account without a refusal; and then the job's real run (`granted.decide_again`),
@@ -23,8 +23,8 @@ import pytest
 
 from agent_hub.automerge import granted
 from agent_hub.merging.policy import WORKFLOWS_REFUSED
-from tests.platform.hub.automerge.test_hubdecide_timing import FINISHED, SEEDED
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, figures
+from tests.platform.hub.automerge.test_hubdecide_timing import FINISHED, SEEDED
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import SEED

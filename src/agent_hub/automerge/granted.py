@@ -8,12 +8,13 @@ refusal of the head (`store.HEAD_REFUSALS`), so it orders again only on new fact
 fact of the pull request: without this module such a link would wait with the same head and facts until a person acts.
 
 The job `dfx_app.verify` reads the grant of every installation it verifies from memory (`DfxAppProvider.granted_levels`,
-no call to GitHub) and calls `decide_again` once for each account whose level became `write`. That clears the facts key of
-exactly the states that wait `refused` after their own last attempt (`State.ordered`) whose request the executor refused
-with `workflows_permission_missing` before the grant, in a repository of that account - the effect an `outdated` attempt
-has (`store._outcome`): the next decision of the link orders again on the same facts. Nothing else is touched: no other
-refusal, no attempt that is open or handed over (its request stays in the queue), no stopped link, no facts key of any
-other state, no request a person made (origin `api`) and no request of the merge coordinator (origin `coordinator`).
+no call to GitHub) and calls `decide_again` once for each account whose level became `write`. That clears the facts key
+of exactly the states that wait `refused` after their own last attempt (`State.ordered`) whose request the executor
+refused with `workflows_permission_missing` before the grant, in a repository of that account - the effect an
+`outdated` attempt has (`store._outcome`): the next decision of the link orders again on the same facts. Nothing else is
+touched: no other refusal, no attempt that is open or handed over (its request stays in the queue), no stopped link, no
+facts key of any other state, no request a person made (origin `api`) and no request of the merge coordinator (origin
+`coordinator`).
 The refusals stay counted (`State.refusals`): a new refusal of the ordered attempt counts towards `store.MAX_REFUSALS`.
 
 Exactly once per grant: a refusal after the grant ended after it and is not decided again, and a cleared state no longer
