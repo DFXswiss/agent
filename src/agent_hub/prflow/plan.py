@@ -41,9 +41,10 @@ them:
   head (its workflow files would run with this repository's secrets) and never for a head of the chain.
 - `ci_recover`: the assessment still reports no light check run (`missing`) `CI_WAIT_SECONDS` after the dispatch was
   carried out: one dispatch more, also when a run of the head was seen before and is gone (cancelled or deleted). A
-  second wait of `CI_WAIT_SECONDS` after the recovery was carried out asks a person (`ask`, `ci_lost`) instead of
+  second wait of `CI_WAIT_SECONDS` after the recovery was carried out records the question `ci_lost` (`ask`) instead of
   dispatching again; a recovery that is recorded but not carried out yet is waited for, never asked about. The same
-  question follows at once when every attempt of the dispatch or of the recovery was lost (`TRIES`).
+  question follows at once when every attempt of the dispatch or of the recovery was lost (`TRIES`). An `ask` is a
+  record alone: no code sends it to a person.
   While the hub leads every pull request (`Done.leads`, switch `hub_leads_pulls`) and the records decide, a red head
   that only the time limit of its light jobs ended (`Assessment.light_timed_out`) gets one `ci_recover` of its own, with
   the detail `reason` = `TIME_LIMIT`, also in a repository whose other retries are a person's (`light.manual_retry`);
@@ -71,7 +72,7 @@ them:
   runs is not (`Assessment.heavy_rows_open`, ADR-3478), `fix_checks` with the attempt `HEAVY_ROWS` follows at once and
   without a re-run, never Review 2 or Ready: the session runs the heavy tests, and their rows make a new head. While
   nobody judged those rows (`Assessment.heavy_rows_unjudged`), the light checks count as `pending`, so nothing follows.
-  An unreadable light state asks a person (`ask`, `light_unreadable`).
+  An unreadable light state records the question `light_unreadable` (`ask`).
 - None of `ci_dispatch`, `ci_recover`, its `ask` of `ci_lost` and `ci_rerun` for a repository whose light checks the
   platform runs itself (`coordinator.light.PLATFORM`, DFXswiss/backend): the CI controller starts its own checks of
   `.agent/ci.json` on the clean Review 1 record, no runner takes that repository's GitHub workflows, and a red check of
@@ -169,8 +170,9 @@ WRITES: frozenset[IntentKind] = frozenset(
 CARRIED: frozenset[IntentKind] = WRITES - {"ready"}
 """The writes `prflow.live` carries out (`live.KINDS`)."""
 TRIES = 24
-"""The most attempts of one write that expired or were `stale` (`Done.lost` without `Done.unsent`): a day of attempts
-that expired. Not for a `status` or a `draft_hold` (module docstring)."""
+"""The most attempts of one write that expired or were `stale`: a day of attempts that expired. Those of `Done.lost`
+that never left the hub (`Done.unsent`) or that GitHub's rate limit refused (`Done.rate_refused`, `LIMITED_TRIES`) are
+not counted. Not for a `status` or a `draft_hold` (module docstring)."""
 RERUN_TRIES = 3
 """As `TRIES` for a re-run, after which the planner orders the fix instead."""
 AGAIN_TRIES = 3

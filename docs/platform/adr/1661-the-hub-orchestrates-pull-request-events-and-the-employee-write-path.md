@@ -124,7 +124,7 @@ The workflow files of the other core repositories are not scanned here; part 5 c
 - `ci_rerun` re-runs a red light check once per head where ADR-1467 allows it; `fix_checks` follows only for a red attempt newer than that re-run, 15 minutes after it was carried out, or at once for a red run that may not be re-run.
 - An unreadable light state asks a person, and Review 2 waits for green light checks, as today.
 - An event that moves the head or changes the base clears the conflict flag, since GitHub has not judged the new pair yet.
-- `ci_recover` dispatches once more when the assessment still reports no light run `CI_WAIT_SECONDS` (600 s) after the dispatch, also when a run of the head was seen and is gone (changed by section 8); the next wait after the recovery was carried out asks a person (`ci_lost`).
+- `ci_recover` dispatches once more when the assessment still reports no light run `CI_WAIT_SECONDS` (600 s) after the dispatch, also when a run of the head was seen and is gone (changed by section 8); the next wait after the recovery was carried out records the question `ci_lost`, which no code sends to a person yet.
   Amended on 2026-12-28 (#3643): the same question follows at once when every attempt of the dispatch or of the recovery was lost (`plan.TRIES`), so no head without light checks ends in silence.
   It is also recorded for the pull requests whose light checks start without a review (`measured.kept`, `unled.kept`).
   Amended on 2026-12-24: while the switch `hub_leads_pulls` is on and the records decide, a red head that only the time limit of its light jobs ended gets one `ci_recover` of its own (detail `reason` = `time_limit`), also in DFXswiss/agent, whose other retries stay a person's.

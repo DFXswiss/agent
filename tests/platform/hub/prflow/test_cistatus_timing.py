@@ -4,10 +4,10 @@ single call, on a real PostgreSQL, at a volume above the core repositories' real
 Seeded: `PULLS` open pull requests with their kept facts, a stored entry, `STARTS` recorded starts each with a claim and
 an outcome, `RUNS` runs of the mirror, two review records on every head and two tasks, one in the mode `coordinator`
 that keeps the state of `OTHERS` more pull requests and as many hand-backs; `CLOSED` closed ones alike but
-for the tasks, one a minute, of each ten one with an entry that still waits for a run, one that ended without any and
-one that ended without that of one workflow; `KEPT` entries of heads left behind, of which `LEFT` still say that they
-run. The newest start of every second open one is the last of more refusals by the rate limit than its budget, that of
-the others was never sent, so both looks of `Start.last` are read.
+for the tasks, one a minute, of each ten one with an entry that still waits for a run, one that ended without any, one
+that ended without that of one workflow and one whose last write failed; `KEPT` entries of heads left behind, of which
+`LEFT` still say that they run. The newest start of every second open one is the last of more refusals by the rate limit
+than its budget, that of the others was never sent, so both looks of `Start.last` are read.
 
 Measured, each call and never an average: a page of the
 heads (`_HEADS`) from the start and from the middle, who leads a page (`_LEADS`), the heads left behind (`_LEFT`), the
@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -160,6 +160,12 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
         " AND number %% 10 IN (1, 2)",
         (f"{cistatus.MISSING}ci.yml", cistatus.UNRUN, PULLS, PULLS + CLOSED),
     )
+    # and as many whose last write failed
+    owner.execute(
+        "UPDATE hub.core_head_light SET state = 'failure', tries = 1, failure = 'held:unreachable'"
+        " WHERE number > %s AND number <= %s AND number %% 10 = 3",
+        (PULLS, PULLS + CLOSED),
+    )
     # the newest starts of the open ones: more than the rate limit's budget on the even ones, one never sent on the odd
     newest = "'c' || n || '-' || k"
     owner.execute(
@@ -216,6 +222,32 @@ def _each_call(label: str, call: Callable[[], object]) -> None:
     print(f"slowest {slowest * 1000:6.1f} ms  {label}")
 
 
+def _heads_behind(
+    writer: psycopg.Connection[Any], fetched: Callable[[str, dict[str, Any]], list[Any]], now: datetime
+) -> None:
+    """`_LEFT` from the start and from its second page, and `_ENDED` over the whole day at once."""
+    since = now - cistatus.FOLLOW
+    left = {"since": since, "at": since, "limit": cistatus.PAGE, "skew": cistatus.SKEW}
+    left |= {"repo": store.FIRST[0], "number": store.FIRST[1], "head": ""}
+    page = fetched(cistatus._LEFT, left)
+    assert len(page) == cistatus.PAGE
+    plan = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + cistatus._LEFT, left).fetchall())
+    assert "core_head_light_running" in plan
+    second = {**left, "at": page[-1][14], "repo": page[-1][1], "head": page[-1][4]}
+    assert fetched(cistatus._LEFT, second)[0][4] > page[-1][4]
+    _each_call("heads left behind, first page", lambda: fetched(cistatus._LEFT, left))
+    _each_call("heads left behind, second page", lambda: fetched(cistatus._LEFT, second))
+
+    ended = {**left, "until": now - cistatus.NO_RUN, "limit": 1_000}  # beyond the page, so the whole day is read
+    ended |= {"missing": cistatus.MISSING}
+    rows = fetched(cistatus._ENDED, ended)
+    assert 560 <= len(rows) <= 576
+    # each with its own newest start and with one of another head, which ran on that head
+    assert all(row[16] is not None and row[17] is not None for row in rows)
+    assert all((sorted(row[18]), row[19]) == (["claimed", "done"], [".github/workflows/ci.yml"]) for row in rows)
+    _each_call("heads that ended without a run", lambda: fetched(cistatus._ENDED, ended))
+
+
 @pytest.mark.timing
 def test_every_statement_of_the_job_stays_within_100_ms(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
@@ -246,16 +278,7 @@ def test_every_statement_of_the_job_stays_within_100_ms(
     assert all(row[3:8] == (True, "on", f"{row[1]:040x}", machine.OBSERVE, machine.WORK_RUNNING) for row in rows)
     _each_call("who leads a page", lambda: fetched(cistatus._LEADS, leads))
 
-    left = {"since": now - cistatus.FOLLOW, "limit": cistatus.PAGE}
-    assert len(fetched(cistatus._LEFT, left)) == cistatus.PAGE
-    plan = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + cistatus._LEFT, left).fetchall())
-    assert "core_head_light_running" in plan
-    _each_call("heads left behind", lambda: fetched(cistatus._LEFT, left))
-
-    ended = {**left, "until": now - cistatus.NO_RUN, "limit": 1_000}  # beyond the page, so the whole day is read
-    ended |= {"repo": store.FIRST[0], "number": store.FIRST[1], "missing": cistatus.MISSING}
-    assert 420 <= len(fetched(cistatus._ENDED, ended)) <= 432
-    _each_call("heads that ended without a run", lambda: fetched(cistatus._ENDED, ended))
+    _heads_behind(writer, fetched, now)
 
     heads = [f"{number:040x}" for number in range(1, cistatus.PAGE + 1)]
     runs = {
