@@ -5231,7 +5231,9 @@ offers only "Remove"; one whose author the logs do not name while a log of the u
 log one of them needs, is missing is "Noch nicht geprüft" and offers nothing until it is checked (ADR-091 §1, ADR-082
 §9.14).
 A subscription of the second provider logs in with its link and code, or automatically with its own mailbox, a further one by its ID; a further one offers "Use" like one of the first provider.
-A login by hand of a record whose own mailbox is stored or cannot be read goes only to a device that keeps it (`can` `program_parallel`), else it is refused with `no_device_available` and nothing is sent.
+A login by hand of a record that holds its own mailbox, or that does not open here, goes only to a device that keeps the mailbox (`can` `program_parallel`), else it is refused with `no_device_available` and nothing is sent.
+The primary login of the credentials section offers and preselects such a device then (`primaryProgramDevices`).
+A record or a key that cannot be read ends the login with that error, never with `no_device_available`.
 Its own mailbox and its automatic login are those of the first provider, and "Add a subscription" asks for the provider while the hub has the second one.
 "Add a subscription" and "Add several" are on this page only; "Add subscription" of the page "My
 subscriptions" (KOR-68) leads here (ADR-642), and its "Log in now" of a further subscription that is not logged in or

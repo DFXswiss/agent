@@ -969,6 +969,14 @@ describe('the second agent program’s login on a device', () => {
     credentialsPage(t);
     await screen.findByTestId('credentials.item.openai_subscription');
     fireEvent.click(screen.getByTestId('openai-login.connect'));
+    if (own) {
+      // the world's device would store the login without that mailbox: it is not offered, one that keeps it is
+      const failed = await screen.findByTestId('openai-login.devices.failed');
+      expect(failed).toHaveAttribute('data-code', 'device_outdated');
+      const features = [...PROGRAM_ONLY, 'login.program_options'];
+      t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, features)] }));
+      fireEvent.click(screen.getByTestId('openai-login.devices.retry'));
+    }
     const automatic = await screen.findByTestId('openai-login.mode.automatic');
     if (own) expect(automatic).toBeEnabled();
     else expect(automatic).toBeDisabled();

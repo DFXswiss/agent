@@ -363,14 +363,15 @@ def test_a_login_is_stored_as_the_named_record(
     assert body["account_id"]
 
 
+@pytest.mark.parametrize("named", [True, False])
 @pytest.mark.parametrize("ended", [True, False])
-@pytest.mark.parametrize(("address", "stays"), [("Team@example.test", True), ("other@example.test", False)])
-def test_a_program_that_ends_although_its_page_failed_is_the_automations_login(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ended: bool, address: str, stays: bool
+@pytest.mark.parametrize("address", ["Team@example.test", "other@example.test"])
+def test_a_program_that_ends_although_its_page_failed_is_checked_like_the_automations_login(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, named: bool, ended: bool, address: str
 ) -> None:
-    """The confirmation went through, but the page after it could not be read: the login is checked like every one of
-    the automation, against the address it signed in with and the account of the record. Only while the program still
-    waits the person is asked, who may choose the account."""
+    """The confirmation went through, but the page after it could not be read. While the program still waits the person
+    is asked, and the program may end just then: whoever confirmed, the login is only of the address the request names,
+    or without one of the record's account (`same_account`, compared where it is stored)."""
     from agent_runner.login import requests  # noqa: PLC0415
 
     choices: list[bool] = []
@@ -391,15 +392,19 @@ def test_a_program_that_ends_although_its_page_failed_is_the_automations_login(
     monkeypatch.setattr(requests, "_automate", automate)
     monkeypatch.setattr(program_records, "store_login", store)
     token = jwt({"exp": EXP, "https://api.openai.com/profile": {"email": address}})
-    body = {"kind": "openai_subscription", "mode": "automatic", "extended": True}
+    body: dict[str, Any] = {"kind": "openai_subscription", "mode": "automatic", "extended": True}
+    if named:
+        body["email"] = "team@example.test"
     flow = Flow(tmp_path, program(tmp_path, tokens=tokens(access_token=token)), body)
     run(flow)
     asked = {"step": "authorize", "url": URL, "user_code": CODE, "automation": "failed", "reason": "unknown_page"}
-    last: dict[str, Any] = {"step": "done"}
-    if ended:
-        last = {**last, "email": "team@example.test"} if stays else {"step": "failed", "code": "token_invalid"}
+    last: dict[str, Any] = {"step": "done", **({"email": "team@example.test"} if ended else {})}
+    # without a named address the login after the answer reaches the store, which compares it with the record
+    stored = address.casefold() == "team@example.test" or not (ended or named)
+    if not stored:
+        last = {"step": "failed", "code": "token_invalid"}
     assert flow.answers == [*([] if ended else [(asked, False)]), (last, True)]
-    assert choices == ([ended] if stays or not ended else [])
+    assert choices == ([not named] if stored else [])
 
 
 @pytest.mark.parametrize(

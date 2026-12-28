@@ -9,13 +9,14 @@ export interface LoginState {
   readonly ended: boolean;
 }
 
-/** The state of the own login of `kind` at `now` (Unix ms). */
+/** The state of the own login of `kind` at `now` (Unix ms); `mailbox`: its opened record holds a mailbox of its own. */
 export function loginState(
   entries: readonly CredentialEntry[],
   kind: 'claude_subscription' | 'openai_subscription',
   now: number,
-): LoginState {
+): LoginState & { readonly mailbox: boolean } {
   return {
+    mailbox: entries.some(({ summary }) => summary?.kind === kind && 'mailbox' in summary && summary.mailbox === true),
     stored: entries.some((entry) => entry.kind === kind && entry.status === 'verified'),
     ended: entries.some(({ summary }) => {
       if (summary?.kind !== 'claude_subscription' && summary?.kind !== 'openai_subscription') return false;

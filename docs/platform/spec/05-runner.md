@@ -3911,6 +3911,7 @@ Otherwise the runner provisions the direct form:
   The body takes the options of `claude.login` (§11.2, §11.3; ADR-1882 as amended on 2026-12-27): `mode` (`manual` without it), `email`, `account`, `extended`, `vnc`, `mailbox` (only `automatic` with `subscription_id`; kept in the record) and the follow-ups `{click}` and `{relay: true}`.
   With `mode: "automatic"` the automation of §11.3 confirms at the address in the person's place, enters the one-time code and consents until the program ends; where it cannot, the answer is `authorize {url, user_code, automation: "failed", reason?}` and the person confirms.
   A login the automation finished is stored only for the address it signed in with (`token_invalid` otherwise) and ends with `done {email}`.
+  Every automatic login, also one that ends only after that answer, is stored only for the address the request names, and without one only over a login of the same account (`token_invalid` otherwise).
   Every runner of the release announces `login.program_options`; the hub offers `program_parallel` and `program_screen` only for a device that announced it and `login.program`.
 - **Check.**
   `credential.check {kind: "openai_subscription"}` checks the owner's primary record with one `GET` of the usage endpoint (§10.6) and answers as for the first program's subscription (ADR-1882 as amended on 2026-12-27): 2xx `done {valid: true}`, a refusal of the login `done {valid: false}`, anything else `failed`.

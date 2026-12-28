@@ -735,11 +735,12 @@ def loses_mailbox(account: Account, org: str | None) -> bool:
 
     if org is not None:
         return orgsubs.primary_holds_mailbox(account, org)
-    record = fetch_record(account, PROGRAM_KIND)
+    kind = PROGRAM_KIND
+    record = fetch_record(account, kind)
     if record is None:
         return False
     try:
-        _version, _header, body = opened_body(account, PROGRAM_KIND, record)
+        _version, _header, body = opened_body(account, kind, record)
     except Unverifiable:
         return True
     held = "mailbox" in body
