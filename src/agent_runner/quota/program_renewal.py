@@ -204,24 +204,18 @@ def accepted(desired: Mapping[str, Any] | None) -> bool:
 
 async def pending(context: Any, owner: str) -> Pending | None:
     """The pending renewal of the owner's primary record."""
-    async with store_session(context.pool) as conn:
-        cur = await conn.execute(
-            "SELECT base_version, base_record, record FROM runner.credential_renewal WHERE owner_id = %s AND kind = %s",
-            (owner, KIND),
-        )
-        row = await cur.fetchone()
-    return None if row is None else Pending(Slot(owner), int(row[0]), row[1], row[2])
+    return next(iter(await pending_primaries(context, owner)), None)
 
 
-async def pending_primaries(context: Any) -> list[Pending]:
-    """The pending renewals of the primary records of every owner, the oldest first."""
+async def pending_primaries(context: Any, owner: str | None = None) -> list[Pending]:
+    """The pending renewals of the primary records of every owner (of one owner), the oldest first."""
+    query = "SELECT owner_id::text, base_version, base_record, record FROM runner.credential_renewal WHERE kind = %s"
+    params: tuple[object, ...] = (KIND,)
+    if owner is not None:
+        query, params = query + " AND owner_id = %s", (*params, owner)
     async with store_session(context.pool) as conn:
-        cur = await conn.execute(
-            "SELECT owner_id::text, base_version, base_record, record FROM runner.credential_renewal WHERE kind = %s"
-            " ORDER BY created_at, owner_id",
-            (KIND,),
-        )
-        return [Pending(Slot(row[0]), int(row[1]), row[2], row[3]) for row in await cur.fetchall()]
+        rows = await (await conn.execute(query + " ORDER BY created_at, owner_id", params)).fetchall()
+    return [Pending(Slot(row[0]), int(row[1]), row[2], row[3]) for row in rows]
 
 
 async def pending_further(context: Any) -> list[Pending]:

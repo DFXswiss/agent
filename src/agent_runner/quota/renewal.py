@@ -182,25 +182,20 @@ async def pending(context: Any, record_id: str | None = None) -> list[Pending]:
 
 async def pending_primary(context: Any, owner: str) -> Pending | None:
     """The not yet confirmed renewal of the owner's primary record."""
-    async with store_session(context.pool) as conn:
-        cur = await conn.execute(
-            "SELECT record->'header'->>'id', base_version, base_record, record FROM runner.credential_renewal"
-            " WHERE owner_id = %s AND kind = %s",
-            (owner, subscriptions.KIND),
-        )
-        row = await cur.fetchone()
-    return None if row is None else Pending(str(row[0]), owner, int(row[1]), row[2], row[3], primary=True)
+    return next(iter(await pending_primaries(context, owner)), None)
 
 
-async def pending_primaries(context: Any) -> list[Pending]:
-    """The not yet confirmed renewals of the primary records of every owner, the oldest first."""
+async def pending_primaries(context: Any, owner: str | None = None) -> list[Pending]:
+    """The not yet confirmed renewals of the primary records of every owner (of one owner), the oldest first."""
+    query = (
+        "SELECT record->'header'->>'id', owner_id::text, base_version, base_record, record"
+        " FROM runner.credential_renewal WHERE kind = %s"
+    )
+    params: tuple[object, ...] = (subscriptions.KIND,)
+    if owner is not None:
+        query, params = query + " AND owner_id = %s", (*params, owner)
     async with store_session(context.pool) as conn:
-        cur = await conn.execute(
-            "SELECT record->'header'->>'id', owner_id::text, base_version, base_record, record"
-            " FROM runner.credential_renewal WHERE kind = %s ORDER BY created_at, owner_id",
-            (subscriptions.KIND,),
-        )
-        rows = await cur.fetchall()
+        rows = await (await conn.execute(query + " ORDER BY created_at, owner_id", params)).fetchall()
     return [Pending(str(row[0]), str(row[1]), int(row[2]), row[3], row[4], primary=True) for row in rows]
 
 
