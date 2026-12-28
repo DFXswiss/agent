@@ -214,6 +214,26 @@ def test_hundreds_of_people_with_thousands_of_main_agents(
     _complete_and_by_index(situation, large_estate, LARGE, _timed)
 
 
+def _by_index(situation: Situation, owners: list[str]) -> None:
+    """Both reads use a partial index of the open tasks."""
+    reader, org = situation.scene.reader, situation.desk.org
+    with situation.hub.pool.connection() as connection:
+        values = read.people_values(connection, UUID(org), UUID(reader.id), UUID(owners[1]))
+        statement, arguments = read.main_agents_query(
+            connection, UUID(org), UUID(reader.id), owner=UUID(owners[2]), before=None, limit=read.LIST_MAX
+        )
+    for condition, indexes in ((read.OWN, (INDEX,)), (read.OTHERS, OPEN_INDEXES), (read.OTHERS_AFTER, OPEN_INDEXES)):
+        plan = _plan(situation, read.people_statement(condition), {**values, "limit": read.LIST_MAX + 1})
+        assert any(index in plan for index in indexes), plan
+    plan = _plan(situation, statement, arguments)
+    assert INDEX in plan, plan
+    # the name of a task is found by the task, without walking its event history or the names of every task
+    lines = plan.splitlines()
+    probes = [lines[place + 1] for place, line in enumerate(lines[:-1]) if NAME_INDEX in line]
+    assert probes, plan
+    assert all("Index Cond: (task_id = " in line for line in probes), plan
+
+
 def _complete_and_by_index(situation: Situation, estate: tuple[list[str], list[str]], size: Size, page: Page) -> None:
     """Every page of both reads and their plans, as the module docstring says."""
     wgs, owners = estate
@@ -253,22 +273,7 @@ def _complete_and_by_index(situation: Situation, estate: tuple[list[str], list[s
         listed = next(row for row in found if row["owner_id"] == owner)
         assert len(items) == listed["agents"]
         assert all(item["attention"] is not None for item in items)
-    # both reads use a partial index of the open tasks
-    with situation.hub.pool.connection() as connection:
-        values = read.people_values(connection, UUID(org), UUID(reader.id), UUID(owners[1]))
-        statement, arguments = read.main_agents_query(
-            connection, UUID(org), UUID(reader.id), owner=UUID(owners[2]), before=None, limit=read.LIST_MAX
-        )
-    for condition, indexes in ((read.OWN, (INDEX,)), (read.OTHERS, OPEN_INDEXES), (read.OTHERS_AFTER, OPEN_INDEXES)):
-        plan = _plan(situation, read.people_statement(condition), {**values, "limit": read.LIST_MAX + 1})
-        assert any(index in plan for index in indexes), plan
-    plan = _plan(situation, statement, arguments)
-    assert INDEX in plan, plan
-    # the name of a task is found by the task, without walking its event history or the names of every task
-    lines = plan.splitlines()
-    probes = [lines[place + 1] for place, line in enumerate(lines[:-1]) if NAME_INDEX in line]
-    assert probes, plan
-    assert all("Index Cond: (task_id = " in line for line in probes), plan
+    _by_index(situation, owners)
     # the busy person's main agents name their (oldest) name event
     busy = page(reader, f"/v1/orgs/{org}/main-agents", {"owner": owners[2], "limit": str(read.LIST_MAX)})
     names = situation.desk.rows(
