@@ -1469,7 +1469,7 @@ async def _check_facts(
             both = both[0], checks.without_rows(both[1])
         still_open = checks.lifecycle_open(workflows, names, runs, runs=both[0], statuses=both[1])
         unread = bool(workflows) and runs is None
-        light_missing = runs is not None and any(all(run["path"] != path for run in runs) for path in workflows)
+        light_missing = runs is not None and bool(checks.not_run(workflows, runs))
         required, required_workflows = _required(workflows, names, runs, *both)
         ignored = _ignored_suites(ignored_names, runs)
         if ignored is not None:
