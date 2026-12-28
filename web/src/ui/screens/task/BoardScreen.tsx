@@ -1,7 +1,7 @@
 // The whiteboard of a task on pages of its own (06-web.md section 6.1; calm pages C4), sub-pages of the task page:
-// `/o/:org/t/:task/whiteboard`, every entry with the form of the board, a search over text and
-// author and the order newest or oldest first (the shell's, applied by the board, which holds the entries), behind "Show all {n}" of the tab "Whiteboard",
-// which shows the ten newest (`task-tabs/whiteboard/WhiteboardTab.tsx`); and
+// `/o/:org/t/:task/whiteboard`, every entry with the form of the board, a search over text and author and the order
+// newest or oldest first (the shell's, applied by the board, which holds the entries), behind "Show all {n}" of the
+// tab "Whiteboard", which shows the ten newest (`task-tabs/whiteboard/WhiteboardTab.tsx`); and
 // `/o/:org/t/:task/whiteboard/:entry/history`, every version of an entry, behind "Show all" of the dialog of its
 // history.
 import { useCallback, useMemo } from 'react';

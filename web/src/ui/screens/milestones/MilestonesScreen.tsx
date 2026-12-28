@@ -1,9 +1,10 @@
 // The milestones of an organization (ADR-1049 section 9, a calm page of ADR-796):
 //
 // - `/o/:org/milestones` (`MilestonesScreen`), the one place of the milestone list, as the prototype's page: the head
-//   with "Create" and "Every milestone", the filter card (search over the titles shown, the hub's workgroup), the hub's counts of the open milestones (open, at risk, overdue) as ring tiles in one card -
-//   a tile shows only the milestones of its state (`?state=`, cleared with the filter card's "Reset") -, then the card of the open milestones by target as the hub orders them, at most ten (one
-//   read of ten), each with its title, its state in words, its target (relative, the exact time on request), the hub's
+//   with "Create" and "Every milestone", the filter card (search over the titles shown, the hub's workgroup), the hub's
+//   counts of the open milestones (open, at risk, overdue) as ring tiles in one card - a tile shows only the milestones
+//   of its state (`?state=`, cleared with the filter card's "Reset") -, then the card of the open milestones by target
+//   as the hub orders them, at most ten (one read of ten), each with its title, its state in words, its target (relative, the exact time on request), the hub's
 //   figures as a sentence and the responsible person; "Show all {n}" with the hub's `counts.live`, or its count of the
 //   state a tile chose (C3), the reached and cancelled ones as a line of their own with the hub's `counts.ended`, and
 //   "Create" for whoever may create one (section 5).
