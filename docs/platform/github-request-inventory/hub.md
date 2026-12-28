@@ -550,7 +550,7 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-57 to H-60 | ≤ 120 passes per hour × ≤ 5 tasks × (2 per run head + 1; 3 for the scope) |
 | H-61 | 120 per hour × open release pulls |
 | H-62, H-63 | 60 per hour × enqueued merge requests, plus 1 to 3 per merge attempt (H-63 at most 2 of them, note 10) |
-| H-64, H-65 | Per merge request ≤ 3 attempts × ≤ 2 each: the write and at most one more with WORKFLOWS after GitHub's refusal naming `workflows` (note 10) |
+| H-64, H-65 | ≤ 3 attempts per merge request × ≤ 2 each: the write and one more after a refusal naming `workflows` (note 10) |
 | H-66 | One per stopped enqueued request |
 | H-71, H-73, H-75 to H-77, H-82 | One per intent, workflow file or run; ≤ 100 intents per pass of 30 s (note 11) |
 | H-72, H-74, H-78 to H-81 | 0 (removed by #2801) |
