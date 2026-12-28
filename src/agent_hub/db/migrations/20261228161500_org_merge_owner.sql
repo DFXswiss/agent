@@ -14,8 +14,9 @@
 -- who created it, while that person is an active admin of it. No person is named here.
 --
 -- `hub.merge_request.origin` also admits `owner`, the hub's merge of such a person's pull request that no task links
--- (`agent_hub.automerge.unlinked`), ordered in the organization's default workgroup, at most once per head: the unique
--- index `merge_request_owner_head` keeps a second request of the same head out in any state. No row of that origin
+-- (`agent_hub.automerge.unlinked`), ordered in the organization's default workgroup. A head gets a new request only
+-- after a refusal whose reason passes, at most three per head, each with the key of its attempt
+-- (`merge_request_key_hub`); the index `merge_request_owner_head` finds the requests of a head. No row of that origin
 -- exists yet, and the table is locked by the change of its check above, so the index is built in this transaction.
 --
 -- The check of `hub.audit_read_wait` also admits the setting's audit row and the write log's rows of its route, which
@@ -46,7 +47,7 @@ ON CONFLICT (org_id, person_id) DO NOTHING;
 ALTER TABLE hub.merge_request DROP CONSTRAINT merge_request_origin_check;
 ALTER TABLE hub.merge_request ADD CONSTRAINT merge_request_origin_check
   CHECK (origin IN ('api', 'auto_merge', 'merge_order', 'coordinator', 'release', 'records_outside', 'owner'));
-CREATE UNIQUE INDEX merge_request_owner_head ON hub.merge_request (org_id, repo, number, head_sha)
+CREATE INDEX merge_request_owner_head ON hub.merge_request (org_id, repo, number, head_sha)
   WHERE origin = 'owner';
 
 ALTER TABLE hub.audit_read_wait DROP CONSTRAINT audit_read_wait_action_check;

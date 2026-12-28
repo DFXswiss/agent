@@ -7,8 +7,8 @@ Finished means, on exactly the current head: the reviews hold (topic `reviews`),
 conflict, and no pull request it is stacked on is still open.
 The repository's `CONTRIBUTING.md` may set its own rule for what Ready and the merge need; it wins.
 What the platform refuses to you or leaves to a person you never wait for: name it in your last answer, with why.
-A merge owner's pull request (`repo merge-owner`, ADR-695), from their task or their own account, the hub merges as
-soon as it is finished, also without a task or class; their off, draft hold, `waits_for` and the freeze still hold it.
+A merge owner's pull request (`repo merge-owner`, ADR-695) the hub merges once finished, also without class or, in a
+core repository, a task, unless another person's task pushed to it; off, draft hold, `waits_for`, freeze hold it.
 
 <!-- switch: hub_self_merge -->
 ## Into `develop` of a core repository

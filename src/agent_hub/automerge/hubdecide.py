@@ -49,9 +49,10 @@ Now the hub also decides a link whose pull request may be finished by its own re
 - **Audit**: the rows `pr.auto_merge` of such a decision name the actor `hub`, no device and no session.
 - **Without a link** (the owner's decision of 2026-12-28, `agent_hub.automerge.unlinked`): after the links, each pass
   also takes the finished pull requests of a person whose pull requests the hub merges at once that no link auto-merge
-  would take decides and of whose head no request exists (`_UNLINKED_PULLS`, and while the switch `hub_self_merge` is
-  on `_UNLINKED_DRAFTS` and `_UNLINKED_REVIEWED`), and decides them with the same facts and conditions in the
-  organization's default workgroup, once per head.
+  would take decides and whose head needs a request (`_UNLINKED_PULLS`, and while the switch `hub_self_merge` is on
+  `_UNLINKED_DRAFTS` and `_UNLINKED_REVIEWED`), and decides them with the same facts and conditions in the
+  organization's default workgroup (`unlinked.head_asked`); what that path decided without an order on the same build
+  is left out before the limit (`unlinked.LEFT`).
 """
 
 from __future__ import annotations
@@ -166,12 +167,14 @@ planner from joining the other way round): as a plain join it walked the fresh f
 at `ASKED_LIMIT` hits, and read all fresh ones whenever fewer pull requests qualify (#3304). `+ interval '0'` keeps the
 index on `built_at` out of that read: while the statistics are older than the facts, the planner takes hardly any for
 fresh and read all fresh ones by it for every single pull request (#3323)."""
-_UNLINKED_PULLS = _FINISHED.replace("{whose}", unlinked.WHOSE, 1)
+_UNLINKED_WHOSE = unlinked.LEFT_OUT + " AND " + unlinked.WHOSE
+_UNLINKED_PULLS = _FINISHED.replace("{whose}", _UNLINKED_WHOSE, 1)
 _UNLINKED_DRAFTS = _UNLINKED_PULLS.replace("NOT p.draft", "p.draft", 1)
-_UNLINKED_REVIEWED = _REVIEWED.replace("{whose}", unlinked.WHOSE, 1)
+_UNLINKED_REVIEWED = _REVIEWED.replace("{whose}", _UNLINKED_WHOSE, 1)
 """The same three selections for the pull requests of a person whose pull requests the hub merges at once that no link
-auto-merge would take decides, and of whose head no request exists yet (`unlinked.WHOSE`): decided by
-`agent_hub.automerge.unlinked`, at most `SCAN_LIMIT` each."""
+auto-merge would take decides, and whose head needs a request (`unlinked.WHOSE`): decided by
+`agent_hub.automerge.unlinked`, at most `SCAN_LIMIT` each. What that path left alone on the same build
+(`unlinked.LEFT_OUT`) is left out first, before the limit."""
 _LINKS_OF = (
     "SELECT i.wg_id, i.epoch, i.tag, max(d.built) AS built"
     " FROM unnest(%(repos)s::uuid[], %(numbers)s::int[], %(builts)s::timestamptz[]) d(repo, number, built)"
@@ -311,8 +314,10 @@ def _unlinked(
     connection: Connection, now: datetime, pulls: Collection[tuple[UUID, int]] | None
 ) -> list[tuple[UUID, int]]:
     """The pull requests of `agent_hub.automerge.unlinked` (`_UNLINKED_PULLS`, and while the switch `hub_self_merge` is
-    on `_UNLINKED_DRAFTS` and `_UNLINKED_REVIEWED`), the newest build first; with `pulls` only those."""
+    on `_UNLINKED_DRAFTS` and `_UNLINKED_REVIEWED`), the newest build first; with `pulls` only those, else without
+    those left alone on the same build (`unlinked.LEFT`)."""
     params: dict[str, Any] = {"fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S), "limit": SCAN_LIMIT}
+    params.update(unlinked.left_alone(now if pulls is None else None))
     if pulls is not None:
         wanted = sorted(set(pulls), key=lambda pull: (str(pull[0]), pull[1]))
         params["repos"] = [repo for repo, _number in wanted]

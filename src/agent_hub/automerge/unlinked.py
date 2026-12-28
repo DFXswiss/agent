@@ -9,8 +9,8 @@ account, or whose task ended, has no link auto-merge would still take and so was
   coordinated repository, finished by the hub's own records as a link's is (`hubdecide._FINISHED_PULLS`, and while the
   switch `hub_self_merge` is on the drafts and the pull requests whose Review 2 follows the merge), with fresh facts of
   its head, that comes from a person whose pull requests the hub merges at once (`owners.CORE`), that no task links in a
-  way auto-merge would still take (`merging.requests.OPEN_LINK`, of every workgroup) and for whose head no merge request
-  of any origin exists yet (`merge_request_newest`).
+  way auto-merge would still take (`merging.requests.OPEN_LINK`, of every workgroup) and whose head needs a request
+  (`head_asked`, "Once per head").
 - **The same decision** (`_decide_one`, one transaction per pull request): the kept facts of the head with the facts of
   every decision (`holds.FACTS`: `from_owner`, the wait for a person, an earlier pull request, the setting of the
   merge), the conditions of a link that names none of its own (`conditions.Conditions` with `self_merge` and
@@ -20,9 +20,16 @@ account, or whose task ended, has no link auto-merge would still take and so was
   (`agent_hub.operations.readying.ordered`, once per head key); a head that misses nothing is handed to the merge
   executor (`merging.requests.enqueue_automatic`, origin `requests.OWNER`, in the default workgroup, key `KEY` of the
   head), which revalidates and assesses it as every request (the switch, `off`, freeze, facts, head, assessment).
-- **Once per head**: the unique index `merge_request_owner_head` keeps a second request of the head out in any state,
-  and a link's decision orders nothing for a head this path asked for (`store._HELD`), also when a link appears later.
-  A head the executor refused is merged by a person or after a new push.
+- **Once per head** (`head_asked`): while a request of the head waits or runs, after it merged, after a person's cancel
+  and after a refusal of exactly the head (`LASTING`, `store.HEAD_REFUSALS`, the distinction a link's decision makes)
+  this path asks nothing more for it, and a link's decision orders nothing for it either (`store._HELD`), also when a
+  link appears later; such a head is merged by a person or after a new push. A refusal whose reason passes (a new
+  policy version, an assessment that was unavailable or failed, a switch that was off) lets the next pass ask again,
+  with the key of the next attempt (`key_of`), at most `store.MAX_REFUSALS` requests per head, so nothing loops.
+- **Left alone** (`LEFT`, `LEFT_OUT`): a pull request decided without an order is left out of the selections of
+  `hubdecide` on the same build of its facts for `LEFT_SECONDS`, before their limit, so pull requests that wait take no
+  place of a finished older one and are not decided again under the audit lock with every pass (as `hubdecide.TRIED`
+  does for links, kept apart from it).
 - **Why it waits**: audited `pr.merge_held` on the pull request (`target_kind` `pull`) with the reason and who can merge
   it, once per head and reason in this process (`TOLD`, memory only: a restart audits a standing reason once more).
 - **Bounds**: the hubdecide statements read at most `hubdecide.SCAN_LIMIT` pull requests each; at most `PER_PASS` are
@@ -35,7 +42,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, LiteralString, cast
 from uuid import UUID
 
@@ -65,18 +72,69 @@ TOLD: dict[tuple[str, int, str], str] = {}
 """The reason last audited per pull request and head of this process (`_told`)."""
 _TOLD_LOCK = threading.Lock()
 
+LASTING: LiteralString = (
+    "('github_refused', 'stale_head', 'base_mismatch', 'not_open', 'branch_protected', 'checks_not_green',"
+    " 'approvals_missing')"
+)
+"""The ends of a request that refuse exactly the head (`store.HEAD_REFUSALS`, the same set as SQL): after one of them,
+or a person's cancel, this path asks nothing more for the head. Every other end passes (`policy_changed`,
+`assessment_unavailable`, `assessment_failed`, a switch that was off): the next pass asks again, at most
+`store.MAX_REFUSALS` times per head, as a link's decision counts its unclear ends."""
+_REFUSALS: LiteralString = "3"
+"""`store.MAX_REFUSALS` as SQL (a test keeps them equal)."""
+
+
+def head_asked(repo: LiteralString) -> LiteralString:
+    """The head of the pull request `p` (with `org_id`, `number` and `head_sha`; `repo` its full name) needs no request
+    of this path (module docstring, "Once per head"): a request of another origin exists, or one of this path waits,
+    runs, merged, was cancelled or refused for a lasting reason (`LASTING`), or `store.MAX_REFUSALS` of this path
+    ended. One range of `merge_request_newest` each."""
+    of_head: LiteralString = (
+        "FROM hub.merge_request m WHERE m.org_id = p.org_id AND m.repo = lower(" + repo + ") AND m.number = p.number"
+        " AND m.head_sha = p.head_sha"
+    )
+    return (
+        "(EXISTS (SELECT 1 "
+        + of_head
+        + " AND (m.origin <> 'owner' OR m.state IN ('queued', 'running', 'merged', 'cancelled') OR m.reason IN "
+        + LASTING
+        + ")) OR (SELECT count(*) "
+        + of_head
+        + " AND m.origin = 'owner') >= "
+        + _REFUSALS
+        + ")"
+    )
+
+
+LEFT_SECONDS = 60.0
+"""How long the hub's pass leaves a pull request it decided without asking the executor on the same build of its facts
+(`LEFT`), as `hubdecide.TRIED_SECONDS` leaves a link."""
+LEFT_MAX = 20_000
+"""The memory bound of `LEFT`: at the bound it is emptied, which costs only a decision more."""
+LEFT: dict[tuple[UUID, int], tuple[datetime, datetime]] = {}
+"""The pull requests this path decided without an order, with the build they were decided on and until when they are
+left alone (`decide`, `left_alone`). Memory only, kept apart from `hubdecide.TRIED`; a miss costs one decision."""
+_LEFT_LOCK = threading.Lock()
+LEFT_OUT: LiteralString = (
+    "NOT EXISTS (SELECT 1 FROM unnest(%(left_repos)s::uuid[], %(left_numbers)s::int[],"
+    " %(left_builts)s::timestamptz[]) t(repo, number, built)"
+    " WHERE t.repo = p.repo_id AND t.number = p.number AND t.built = p.built_at)"
+)
+"""The pull request `p` (with `repo_id`, `number` and `built_at`) is not left alone on its build (`LEFT`): the
+selections of `hubdecide` leave it out before their limit, so pull requests that wait take no place of a finished
+one."""
 WHOSE: LiteralString = (
-    "NOT EXISTS (SELECT 1 FROM hub.merge_request m WHERE m.org_id = p.org_id AND m.repo = lower(p.full_name)"
-    " AND m.number = p.number AND m.head_sha = p.head_sha)"
-    " AND "
+    "NOT "
+    + head_asked("p.full_name")
+    + " AND "
     + owners.CORE
     + " AND NOT EXISTS (SELECT 1 FROM "
     + merge_requests.OPEN_LINK.format(repo="p.repo_id", number="p.number")
     + ")"
 )
 """The pull request `p` (with `org_id`, `repo_id`, `number`, `head_sha` and `full_name`) is one of this path (module
-docstring, "Which"): no request of its head yet (one range of `merge_request_newest`), an owner's (`owners.CORE`), and
-no link auto-merge would still take (`merging.requests.OPEN_LINK`, by `core_pull_task_pull`)."""
+docstring, "Which"): its head needs a request (`head_asked`), an owner's (`owners.CORE`), and no link auto-merge would
+still take (`merging.requests.OPEN_LINK`, by `core_pull_task_pull`)."""
 
 ROW: LiteralString = (
     "SELECT p.org_id, o.default_wg, r.full_name, p.base, p.head_sha, p.id, f.head_sha, "
@@ -92,10 +150,12 @@ ROW: LiteralString = (
     + merge_requests.off_at("q", "p.repo_id", "p.number")
     + ", EXISTS (SELECT 1 FROM "
     + merge_requests.OPEN_LINK.format(repo="p.repo_id", number="p.number")
-    + "), EXISTS (SELECT 1 FROM hub.merge_request m WHERE m.org_id = p.org_id AND m.repo = lower(r.full_name)"
-    " AND m.number = p.number AND m.head_sha = p.head_sha), "
-    + owners.CORE
+    + "), "
+    + head_asked("r.full_name")
     + ", "
+    + owners.CORE
+    + ", (SELECT count(*) FROM hub.merge_request m WHERE m.org_id = p.org_id AND m.repo = lower(r.full_name)"
+    " AND m.number = p.number AND m.head_sha = p.head_sha AND m.origin = 'owner'), "
     + review_columns.NAMED
     + " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id AND r.unlisted_at IS NULL AND r.coordinated"
     " JOIN hub.org o ON o.id = p.org_id"
@@ -105,9 +165,10 @@ ROW: LiteralString = (
 )
 """Everything one decision reads (module docstring, "The same decision"), by the keys of the pull request: its kept
 facts with `holds.FACTS` and the check runs of its head (as `hubfacts._KEPT_MANY`), the default workgroup's switch and
-merge account (as `merging.requests.COORDINATOR_HOLD`), an `off` of any of its links, an open link, a request of its
-head, whether it is an owner's and its review columns (`review_columns.NAMED`)."""
-_COLUMNS = 23
+merge account (as `merging.requests.COORDINATOR_HOLD`), an `off` of any of its links, an open link, whether its head
+needs no request (`head_asked`), whether it is an owner's, the requests of this path its head had and its review
+columns (`review_columns.NAMED`)."""
+_COLUMNS = 24
 """The columns of `ROW` before its review columns."""
 
 
@@ -116,9 +177,10 @@ def released(base: str) -> bool:
     return base.lower() in RELEASE or is_release(base)
 
 
-def key_of(head_sha: str) -> str:
-    """The idempotency key of the request of a head (`merging.requests.enqueue_automatic`)."""
-    return "owner-" + head_sha
+def key_of(head_sha: str, attempt: int = 1) -> str:
+    """The idempotency key of the `attempt`-th request of a head (`merging.requests.enqueue_automatic`): two passes
+    that ask for the same attempt meet in the one request of the key."""
+    return f"owner-{head_sha}-{attempt}"
 
 
 def _told(connection: Connection, row: tuple[Any, ...], number: int, reason: str, now: datetime) -> None:
@@ -156,8 +218,9 @@ person's step (an `off`, a draft hold, the switch, a missing merge account, a re
 defect)."""
 
 
-def _hand_over(connection: Connection, row: tuple[Any, ...], number: int, now: datetime) -> str | None:
-    """Ask the merge executor for the head (module docstring); None when it was asked, else why not."""
+def _hand_over(connection: Connection, row: tuple[Any, ...], number: int, now: datetime, attempt: int) -> str | None:
+    """Ask the merge executor for the head (module docstring), its `attempt`-th request; None when it was asked, else
+    why not."""
     org, wg, repo, base, head = row[0], cast(UUID, row[1]), str(row[2]), str(row[3]), str(row[4])
     orgs = merging_policy.hand_over_orgs()
     if orgs is not None and str(org).lower() not in orgs:
@@ -176,7 +239,7 @@ def _hand_over(connection: Connection, row: tuple[Any, ...], number: int, now: d
                 number=number,
                 base=base,
                 head_sha=head,
-                key=key_of(head),
+                key=key_of(head, attempt),
                 now=now,
             )
             connection.execute("SELECT set_config('lock_timeout', %s, true)", (previous,))
@@ -187,29 +250,30 @@ def _hand_over(connection: Connection, row: tuple[Any, ...], number: int, now: d
     return None
 
 
-def _decide_one(connection: Connection, repo_id: UUID, number: int, now: datetime) -> bool:
-    """Decide one pull request (module docstring), inside the caller's transaction; True when it was handed to the
-    merge executor."""
+def _decide_one(connection: Connection, repo_id: UUID, number: int, now: datetime) -> tuple[bool, datetime | None]:
+    """Decide one pull request (module docstring), inside the caller's transaction: whether it was handed to the
+    merge executor, and the build of the facts it was decided on (None when nothing was decided)."""
     from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
 
     try_audit_lock(connection)
     found = connection.execute(ROW, {"repo": repo_id, "number": number}).fetchone()
     if found is None:
-        return False
+        return False, None
     row = tuple(found)
     (_org, _wg, repo, base, head, _pull, built_head, facts, checks_read, failure, built_at, source_at, changed_at,
      reader, read_error, read_failure, checks, enabled, account, off, linked, asked,
-     owned) = row[:_COLUMNS]  # fmt: skip
+     owned, attempts) = row[:_COLUMNS]  # fmt: skip
     records = review_columns.records()
     read = (head, built_head, facts, failure, built_at, source_at, changed_at, reader, read_error, read_failure)
     if owned is not True or linked or asked or not hubfacts.decidable(read, now, records=records):
-        # a link decides it, the head was asked for already, it is no owner's (any more), or the reader builds fresh
-        # facts of the head first
-        return False
+        # a link decides it, the head needs no request, it is no owner's (any more), or the reader builds fresh facts of
+        # the head first
+        return False, None
+    built = cast(datetime | None, built_at)
     held = "off" if off else "release_base" if released(str(base)) else None
     if held is not None:
         _told(connection, row, number, held, now)
-        return False
+        return False, built
     kept = hubfacts.Kept(
         repo_id,
         number,
@@ -220,7 +284,7 @@ def _decide_one(connection: Connection, repo_id: UUID, number: int, now: datetim
         str(repo),
         str(base),
         True,
-        cast(datetime | None, built_at),
+        built,
         tuple(row[_COLUMNS : _COLUMNS + review_columns.COUNT]) if records else None,
     )
     conditions = Conditions(self_merge=selfmerge.on(), review2_after=selfmerge.review2_after(facts, str(base)))
@@ -232,18 +296,43 @@ def _decide_one(connection: Connection, repo_id: UUID, number: int, now: datetim
             if outcome == readying.HELD:
                 missing = "draft_hold"
         _told(connection, row, number, missing, now)
-        return False
-    reason = _hand_over(connection, row, number, now)
+        return False, built
+    reason = _hand_over(connection, row, number, now, int(attempts) + 1)
     if reason is not None:
         _told(connection, row, number, reason, now)
-        return False
-    return True
+        return False, built
+    return True, built
+
+
+def _leave(pull: tuple[UUID, int], built: datetime, now: datetime) -> None:
+    with _LEFT_LOCK:
+        if len(LEFT) >= LEFT_MAX and pull not in LEFT:
+            LEFT.clear()
+        LEFT[pull] = (built, now + timedelta(seconds=LEFT_SECONDS))
+
+
+def left_alone(now: datetime | None) -> dict[str, list[Any]]:
+    """The parameters of `LEFT_OUT`: the pull requests left alone at `now` with the build they were decided on (none
+    without `now`: pull requests a facts build named are decided whatever was decided before); the expired ones are
+    dropped, so at most those decided in the last `LEFT_SECONDS` remain."""
+    left: list[tuple[tuple[UUID, int], datetime]] = []
+    if now is not None:
+        with _LEFT_LOCK:
+            for pull in [pull for pull, (_built, until) in LEFT.items() if until <= now]:
+                del LEFT[pull]
+            left = [(pull, built) for pull, (built, _until) in LEFT.items()]
+    return {
+        "left_repos": [pull[0] for pull, _built in left],
+        "left_numbers": [pull[1] for pull, _built in left],
+        "left_builts": [built for _pull, built in left],
+    }
 
 
 def decide(pool: Any, now: datetime, pulls: list[tuple[UUID, int]]) -> int:
     """Decide the pull requests `pulls` the statements of `hubdecide` with `WHOSE` named, at most `PER_PASS`, each in a
-    transaction of its own; the number handed to the merge executor. The pass ends while another transaction holds the
-    audit lock (`AuditHeld`)."""
+    transaction of its own; the number handed to the merge executor. A pull request decided without an order is left
+    alone on the same build for `LEFT_SECONDS` (`LEFT`). The pass ends while another transaction holds the audit lock
+    (`AuditHeld`)."""
     from agent_hub.audit.chain import AuditHeld  # noqa: PLC0415 - kept beside its one use
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the hub's pool helper, as `hubdecide`
 
@@ -251,11 +340,15 @@ def decide(pool: Any, now: datetime, pulls: list[tuple[UUID, int]]) -> int:
     for repo_id, number in list(dict.fromkeys(pulls))[:PER_PASS]:
         try:
             with transaction(pool) as connection:
-                handed += _decide_one(connection, repo_id, number, now)
+                ordered, built = _decide_one(connection, repo_id, number, now)
         except (AuditHeld, psycopg.errors.LockNotAvailable):
             break  # the next sweep decides it and the rest of this pass
         except Exception:  # one pull request never stops the pass
             LOG.exception("automerge.unlinked repo=%s number=%s failed", repo_id, number)
+            continue
+        handed += ordered
+        if not ordered and built is not None:
+            _leave((repo_id, number), built, now)
     if handed:
         LOG.info("automerge.unlinked handed=%d", handed)
     return handed

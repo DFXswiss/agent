@@ -1407,12 +1407,14 @@ _HELD = (
     " AND state IN ('queued', 'running')"
     " AND (repo, number) IN (SELECT * FROM unnest(%(repos)s::text[], %(numbers)s::int[]))"
     " UNION ALL SELECT repo, number, wg_id, idempotency_key FROM hub.merge_request WHERE org_id = %(org)s"
-    " AND origin = 'owner'"
+    " AND origin = 'owner' AND (state IN ('merged', 'cancelled') OR reason = ANY(%(lasting)s::text[]))"
     " AND (repo, number, head_sha) IN (SELECT * FROM unnest(%(repos)s::text[], %(numbers)s::int[], %(heads)s::text[]))"
 )
 """The live requests (`merge_request_live`) of an organization on the pull requests of one report (`_held`), and the
 hub's request of an owner's pull request that no task linked (`agent_hub.automerge.unlinked`) of exactly the head the
-report has, in any state (`merge_request_owner_head`): the hub asks once per head, also when a link appears later."""
+report has that merged, was cancelled or was refused for exactly the head (`HEAD_REFUSALS`, by
+`merge_request_owner_head`): then a link that appears later orders nothing for that head; a refusal that passes holds
+no link."""
 
 
 def _held(connection: Connection, link: Link, found: hubfacts.Kept, key: str, memo: Prefetched) -> bool:
@@ -1430,6 +1432,7 @@ def _held(connection: Connection, link: Link, found: hubfacts.Kept, key: str, me
                 "repos": [repo for repo, _number, _head in pulls],
                 "numbers": [number for _repo, number, _head in pulls],
                 "heads": [head for _repo, _number, head in pulls],
+                "lasting": sorted(HEAD_REFUSALS),
             },
         ).fetchall()
         live = {}

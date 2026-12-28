@@ -1927,9 +1927,9 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: PK (`org_id`, `person_id`), `set_by`, `set_at`, `ended_at` timestamptz NULL (NULL or equal to `set_at`)
   - Notes: a person whose finished pull requests the hub merges at once (ADR-695 addendum of 2026-12-28, hub migration `20261228161500_org_merge_owner`, `agent_hub.automerge.owners`), without the holds `not_admin`, `not_eligible` and `protected_path`.
     A row counts only while it is not ended and its person is an active admin of the organization; an admin names and ends one, never a session; at most 100 per organization.
-    The migration names the creator of every organization that is not private while that person is an active admin.
+    The migration names the creator of every organization that is not private while that person is an active admin; those rows have no `set_by` and no audit row.
     Never deleted (rule E-66), every update kept in `row_history`.
-    `merge_request.origin` gains `owner`: the hub's own order of such a pull request without a link to a task, one per head (unique partial index `merge_request_owner_head` on (`org_id`, `repo`, `number`, `head_sha`) WHERE `origin` = 'owner')
+    `merge_request.origin` gains `owner`: the hub's own order of such a pull request of a core repository without a link to a task, once per head and again only after a refusal whose reason passes, at most three per head, each with the key of its attempt (partial index `merge_request_owner_head` on (`org_id`, `repo`, `number`, `head_sha`) WHERE `origin` = 'owner')
 - Table: `step_confirmation`
   - Columns: `id` PK, `user_id`, `agent_id`, `method`, `route`, `target`, `request_sha256` bytea (32 bytes), `fields` jsonb (an object, default empty), `created_at`, `expires_at`, `decided_at` NULL, `outcome` NULL (`confirmed` or `declined`, with `decided_at`), `proven_by` NULL (the confirming passkey), `used_at` NULL;
     partial index of the gate (`user_id`, `agent_id`, `method`, `target`, `request_sha256`) WHERE `used_at` IS NULL, partial index of the open list (`user_id`, `expires_at` DESC, `id` DESC) WHERE `outcome` IS NULL

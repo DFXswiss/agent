@@ -2,26 +2,32 @@
 hub merges a finished pull request of a merge owner of the organization at once - from a task the owner started or,
 without a task, from the owner's own confirmed GitHub account - without the holds `not_admin`, `not_eligible` and
 `protected_path`; everything else still holds it, and everybody else, another admin too, keeps the rules of before. A
-pull request of an owner that no task links is ordered once per head by the hub's own pass, and why it waits is
-audited. The setting is read by every member and changed by an admin, never by a session.
+pull request of an owner that no task links is ordered by the hub's own pass, again only after a refusal that passes,
+and why it waits is audited. A push of anybody else's task makes a pull request nobody's. The setting is read by every
+member and changed by an admin, never by a session.
 
 Red on the old state: no setting, no fact `from_owner`; an admin's pull request that changed a protected path waited for
 a person, and a pull request without a link was never decided by itself (#3810, #3790, #3772, #3755)."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import psycopg
 import pytest
 
-from agent_hub.automerge import conditions, hubdecide, owners, unlinked
+import agent_hub
+from agent_hub.automerge import conditions, hubdecide, owners, store, unlinked
 from agent_hub.automerge.conditions import Conditions, Facts, first_missing
 from agent_hub.crypto.ids import uuid7
-from tests.platform.hub.automerge.support import NUMBER, sha_of
+from agent_hub.mergepolicy import engine
+from agent_hub.merging.policy import Pinned
+from tests.platform.hub.automerge.support import NUMBER, creation, sha_of
 from tests.platform.hub.automerge.test_decision import HEAD, facts, setting
 from tests.platform.hub.automerge.test_executor_handover import request_of
 from tests.platform.hub.automerge.test_hubdecide import hub_pass, requests
@@ -31,6 +37,7 @@ from tests.platform.hub.automerge.test_selfmerge import (
     UNCLASSED,
     fresh_memory,
     members,
+    other_task,
     pull_of,
     recorded,
     switched,
@@ -49,8 +56,10 @@ ACCOUNT = 4711
 @pytest.fixture(autouse=True)
 def fresh_told() -> Iterator[None]:
     unlinked.TOLD.clear()
+    unlinked.LEFT.clear()
     yield
     unlinked.TOLD.clear()
+    unlinked.LEFT.clear()
 
 
 def creator(checkpoints: Checkpoints) -> str:
@@ -80,6 +89,7 @@ def again() -> None:
     """A new process, as after the release: the sweep's memory is empty."""
     hubdecide.TRIED.clear()
     unlinked.TOLD.clear()
+    unlinked.LEFT.clear()
 
 
 # ------------------------------------------------------------------ the conditions (no database)
@@ -143,6 +153,7 @@ def test_an_owner_lifts_exactly_the_three_holds() -> None:
         ({"fork": True}, "fork"),
         ({"base_release": True}, "release_base"),
         ({"base_default": True, "base_listed": False}, "release_base"),
+        ({"base_default": False, "base_listed": False}, "base_not_allowed"),  # a stacked pull request: never lifted
         ({"draft_hold": "held"}, "draft_hold"),
         ({"guard": "failure"}, "guard"),
         ({"review1": "missing"}, "review1"),
@@ -203,10 +214,22 @@ def test_a_named_member_merges_nothing(checkpoints: Checkpoints) -> None:
 
 @pytest.mark.parametrize(
     "held",
-    ["off", "frozen", "conflict", "review2", "review2_missing", "checks", "changes_requested", "fork", "release"],
+    [
+        "off",
+        "frozen",
+        "conflict",
+        "review2",
+        "review2_missing",
+        "checks",
+        "changes_requested",
+        "fork",
+        "release",
+        "base_not_allowed",
+    ],
 )
 def test_everything_else_still_holds_the_merge(checkpoints: Checkpoints, held: str) -> None:
     changes: dict[str, dict[str, Any]] = {
+        "base_not_allowed": {"base_listed": False, "base_default": False},
         "conflict": {"mergeable": False},
         "review2": {"review2": "defects"},
         "review2_missing": {"review2": "missing"},
@@ -248,6 +271,84 @@ def test_a_persons_draft_hold_stands_for_an_owner(checkpoints: Checkpoints, reco
     named(checkpoints, creator(checkpoints))
     assert hub_pass(checkpoints) == 0
     assert recorded == []
+
+
+# ------------------------------------------------------------------ written by somebody else (Review 1 of #3829)
+
+
+def worker(checkpoints: Checkpoints, who: str) -> str:
+    """A second task: of a member, of another admin, or of the owner (whose task created the pull request)."""
+    task = other_task(checkpoints, admin=who != "member")
+    if who == "owner":
+        checkpoints.outbox.desk.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", creator(checkpoints), task)
+    return task
+
+
+@pytest.mark.parametrize(
+    ("who", "role", "merged"),
+    [
+        ("member", "pushed", 0),
+        ("member", "rebased", 0),
+        ("member", "resolved_conflicts", 0),
+        ("another admin", "pushed", 0),
+        ("owner", "pushed", 1),  # the owner's own second task
+        ("member", "reviewed", 1),  # no writing role: it wrote nothing to the branch
+        ("member", "commented", 1),
+    ],
+)
+def test_a_push_of_somebody_else_makes_it_nobodys(checkpoints: Checkpoints, who: str, role: str, merged: int) -> None:
+    """A pull request counts as the owner's only while no row of a writing role names a task of anybody else: a member's
+    or another admin's push brings back the protected path (red on the state of Review 1: only `created` was read)."""
+    switched(checkpoints, facts(**PROTECTED))
+    named(checkpoints, creator(checkpoints))
+    repo, _number = pull_of(checkpoints)
+    creation(checkpoints, str(repo), worker(checkpoints, who), role=role)
+    assert hub_pass(checkpoints) == merged
+    assert requests(checkpoints) == merged
+
+
+@pytest.mark.parametrize(("who", "merged"), [("member", 0), ("owner", 1)])
+def test_of_several_creating_tasks_one_of_anybody_else_makes_it_nobodys(
+    checkpoints: Checkpoints, who: str, merged: int
+) -> None:
+    switched(checkpoints, facts(**PROTECTED))
+    named(checkpoints, creator(checkpoints))
+    repo, _number = pull_of(checkpoints)
+    creation(checkpoints, str(repo), worker(checkpoints, who))
+    assert hub_pass(checkpoints) == merged
+
+
+def assessed(checkpoints: Checkpoints) -> tuple[bool, str | None]:
+    """What the merge executor reads for its own last check of the one request (`engine._ROW`, live `holds.FACTS`), and
+    the first condition its inputs miss (`engine.inputs_of`, the facts and conditions of the assessment)."""
+    desk = checkpoints.outbox.desk
+    ident = request_of(checkpoints)[0]
+    with desk.hub.pool.connection() as connection:
+        row = connection.execute(engine._ROW, (ident,)).fetchone()
+    assert row is not None
+    pinned = Pinned(str(ident), OTHER, NUMBER, "develop", sha_of(HEAD), engine.VERSION, 0)
+    inputs, _origin = engine.inputs_of(tuple(row), pinned, desk.hub.clock())
+    assert inputs.facts is not None
+    found = first_missing(inputs.facts, inputs.conditions, desk.hub.clock(), enabled=True, account=True)
+    return row[5].get(owners.FROM_OWNER) is True, found
+
+
+@pytest.mark.parametrize("change", ["a members push", "the owner demoted"])
+def test_a_change_between_the_hand_over_and_the_write_holds_the_request(checkpoints: Checkpoints, change: str) -> None:
+    """The executor's own last check reads whose it is live: a member's push, or the owner's demotion, after the hub
+    handed the head over makes the assessment refuse it."""
+    switched(checkpoints, facts(**PROTECTED))
+    named(checkpoints, creator(checkpoints))
+    assert hub_pass(checkpoints) == 1
+    assert assessed(checkpoints) == (True, None)
+    if change == "a members push":
+        repo, _number = pull_of(checkpoints)
+        creation(checkpoints, str(repo), worker(checkpoints, "member"), role="pushed")
+    else:
+        checkpoints.outbox.desk.execute(
+            "UPDATE hub.org_member SET role = 'member' WHERE principal_id = %s", creator(checkpoints)
+        )
+    assert assessed(checkpoints) == (False, "protected_path" if change == "a members push" else "not_admin")
 
 
 # ------------------------------------------------------------------ the owner's own account (b)
@@ -304,6 +405,40 @@ def test_an_owners_own_account_counts_only_confirmed_alone_and_without_a_task(
     assert requests(checkpoints) == merged
 
 
+@pytest.mark.parametrize("admin", [False, True], ids=["a member", "another admin"])
+def test_a_push_of_somebody_else_to_the_owners_own_pull_request_makes_it_nobodys(
+    checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], admin: bool
+) -> None:
+    """The account way (b) as the task way: a member's or another admin's task that pushed to it holds it."""
+    switched(checkpoints, facts(**PROTECTED), repo=OTHER)
+    authored(checkpoints, owner_role, "confirmed")
+    repo, _number = pull_of(checkpoints)
+    pusher = other_task(checkpoints, admin=admin)
+    if admin:  # the scene's admin is the owner here: another admin pushes
+        person = str(uuid7())
+        desk = checkpoints.outbox.desk
+        desk.execute(
+            "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
+            " VALUES (%s, %s, 'user', 'admin', 0)",
+            desk.org,
+            person,
+        )
+        desk.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", person, pusher)
+    creation(checkpoints, str(repo), pusher, role="pushed")
+    assert hub_pass(checkpoints) == 0
+    assert requests(checkpoints) == 0
+
+
+def test_the_owners_own_task_that_pushed_to_their_own_pull_request_keeps_it_theirs(
+    checkpoints: Checkpoints, owner_role: psycopg.Connection[Any]
+) -> None:
+    switched(checkpoints, facts(**PROTECTED), repo=OTHER)
+    authored(checkpoints, owner_role, "confirmed")
+    repo, _number = pull_of(checkpoints)
+    creation(checkpoints, str(repo), other_task(checkpoints, admin=True), role="pushed")  # the scene's admin's task
+    assert hub_pass(checkpoints) == 1
+
+
 @pytest.fixture
 def owner_role(owner: psycopg.Connection[Any]) -> psycopg.Connection[Any]:
     """The owner's connection to the database (`owner` is a helper of the merge orders here)."""
@@ -341,13 +476,144 @@ def test_an_owners_pull_request_without_a_link_is_ordered_once_per_head(checkpoi
     unlink(checkpoints)
     assert hub_pass(checkpoints) == 1
     _ident, origin, _kind, _state, key, repo, number, base = request_of(checkpoints)
-    assert (origin, key, repo, number, base) == ("owner", unlinked.key_of(sha_of(HEAD)), OTHER, NUMBER, "develop")
+    assert (origin, key, repo, number, base) == ("owner", unlinked.key_of(sha_of(HEAD), 1), OTHER, NUMBER, "develop")
     again()
     assert hub_pass(checkpoints) == 0  # the head was asked for
     unlink(checkpoints, closed=False)  # a link appears later: it orders nothing for the same head
     again()
     assert hub_pass(checkpoints) == 0
     assert requests(checkpoints) == 1
+
+
+def owner_requests(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
+    rows = checkpoints.outbox.desk.rows(
+        "SELECT origin, idempotency_key, state FROM hub.merge_request ORDER BY idempotency_key"
+    )
+    return [tuple(row) for row in rows]
+
+
+def ended(checkpoints: Checkpoints, state: str, reason: str) -> None:
+    """The executor ended the live request of the head with `reason`."""
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.merge_request SET state = %s, reason = %s, ended_at = now(), updated_at = now()"
+        " WHERE state IN ('queued', 'running')",
+        state,
+        reason,
+    )
+
+
+def test_the_sql_of_the_refusals_is_the_link_paths() -> None:
+    lasting = {word.strip(" '") for word in unlinked.LASTING.strip("()").split(",")}
+    assert lasting == set(store.HEAD_REFUSALS)
+    assert int(unlinked._REFUSALS) == store.MAX_REFUSALS
+
+
+@pytest.mark.parametrize("reason", ["policy_changed", "assessment_unavailable", "assessment_failed", "switch_off"])
+def test_a_refusal_that_passes_lets_a_new_request_follow_at_most_three_times(
+    checkpoints: Checkpoints, reason: str
+) -> None:
+    """Red on the state of Review 1: one refusal of any reason stopped the head for good (the unique index)."""
+    switched(checkpoints, facts(**PROTECTED))
+    named(checkpoints, creator(checkpoints))
+    unlink(checkpoints)
+    head = sha_of(HEAD)
+    for attempt in range(1, store.MAX_REFUSALS + 1):
+        again()
+        assert hub_pass(checkpoints) == 1
+        assert owner_requests(checkpoints)[-1] == ("owner", unlinked.key_of(head, attempt), "queued")
+        ended(checkpoints, "refused", reason)
+    again()
+    assert hub_pass(checkpoints) == 0  # bounded: no loop
+    assert len(owner_requests(checkpoints)) == store.MAX_REFUSALS
+
+
+@pytest.mark.parametrize(
+    ("state", "reason"),
+    [
+        ("refused", "stale_head"),
+        ("refused", "github_refused"),
+        ("refused", "checks_not_green"),
+        ("cancelled", "cancelled"),
+    ],
+)
+def test_a_lasting_refusal_stops_the_head(checkpoints: Checkpoints, state: str, reason: str) -> None:
+    switched(checkpoints, facts(**PROTECTED))
+    named(checkpoints, creator(checkpoints))
+    unlink(checkpoints)
+    assert hub_pass(checkpoints) == 1
+    ended(checkpoints, state, reason)
+    again()
+    assert hub_pass(checkpoints) == 0
+    unlink(checkpoints, closed=False)  # a link appearing later orders nothing for that head either
+    again()
+    assert hub_pass(checkpoints) == 0
+    assert len(owner_requests(checkpoints)) == 1
+
+
+def test_a_link_after_a_refusal_that_passes_orders_the_head(checkpoints: Checkpoints) -> None:
+    switched(checkpoints, facts(**PROTECTED))
+    named(checkpoints, creator(checkpoints))
+    unlink(checkpoints)
+    assert hub_pass(checkpoints) == 1
+    ended(checkpoints, "refused", "policy_changed")
+    unlink(checkpoints, closed=False)
+    again()
+    assert hub_pass(checkpoints) == 1
+    assert sorted(origin for origin, _key, _state in owner_requests(checkpoints)) == ["auto_merge", "owner"]
+
+
+WAITING = 11
+"""More pull requests that wait than one pass decides (`unlinked.PER_PASS`)."""
+
+
+def copies(checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], count: int) -> None:
+    """`count` more open pull requests of the owner without a link, each built after the scene's one and each held by
+    a failed check; the scene's own one is finished and built first."""
+    repo, _number = pull_of(checkpoints)
+    owner_role.execute(
+        "UPDATE hub.core_pull_facts SET built_at = built_at - interval '1 second' WHERE repo_id = %s AND number = %s",
+        (str(repo), NUMBER),
+    )
+    owner_role.execute("ALTER TABLE hub.core_pull DISABLE TRIGGER USER")
+    owner_role.execute("ALTER TABLE hub.core_pull_task DISABLE TRIGGER USER")
+    for n in range(1, count + 1):
+        values = {"repo": str(repo), "number": NUMBER, "n": n, "id": str(uuid7()), "task": str(uuid7())}
+        owner_role.execute(
+            "INSERT INTO hub.core_pull SELECT (jsonb_populate_record(NULL::hub.core_pull, to_jsonb(p)"
+            " || jsonb_build_object('id', %(id)s::uuid, 'number', p.number + %(n)s))).* FROM hub.core_pull p"
+            " WHERE p.repo_id = %(repo)s AND p.number = %(number)s",
+            values,
+        )
+        owner_role.execute(
+            "INSERT INTO hub.core_pull_facts SELECT (jsonb_populate_record(NULL::hub.core_pull_facts, to_jsonb(f)"
+            " || jsonb_build_object('number', f.number + %(n)s, 'built_at', f.built_at + interval '1 ms' * %(n)s,"
+            " 'facts', f.facts || '{\"checks\": \"failure\"}'::jsonb))).* FROM hub.core_pull_facts f"
+            " WHERE f.repo_id = %(repo)s AND f.number = %(number)s",
+            values,
+        )
+        owner_role.execute(
+            "INSERT INTO hub.core_pull_task SELECT (jsonb_populate_record(NULL::hub.core_pull_task, to_jsonb(t)"
+            " || jsonb_build_object('id', %(task)s::uuid, 'number', t.number + %(n)s))).* FROM hub.core_pull_task t"
+            " WHERE t.repo_id = %(repo)s AND t.number = %(number)s AND t.role = 'created'",
+            values,
+        )
+    owner_role.execute("ALTER TABLE hub.core_pull ENABLE TRIGGER USER")
+    owner_role.execute("ALTER TABLE hub.core_pull_task ENABLE TRIGGER USER")
+
+
+def test_pull_requests_that_wait_hide_no_finished_older_one(
+    checkpoints: Checkpoints, owner_role: psycopg.Connection[Any]
+) -> None:
+    """Red on the state of Review 1: each pass took the newest `PER_PASS` and decided the same waiting ones again under
+    the audit lock, so the finished older one was never reached."""
+    switched(checkpoints, facts(**PROTECTED))
+    named(checkpoints, creator(checkpoints))
+    unlink(checkpoints)
+    copies(checkpoints, owner_role, WAITING)
+    assert hub_pass(checkpoints) == 0  # the ten newest wait for their checks
+    assert len(unlinked.LEFT) == unlinked.PER_PASS
+    assert hub_pass(checkpoints) == 1  # those are left alone on the same build: the older finished one is reached
+    assert owner_requests(checkpoints) == [("owner", unlinked.key_of(sha_of(HEAD), 1), "queued")]
 
 
 def test_why_a_head_without_a_link_waits_is_audited_once(checkpoints: Checkpoints) -> None:
@@ -425,3 +691,35 @@ def test_a_session_changes_no_owner(checkpoints: Checkpoints) -> None:
 
 def test_an_unknown_uuid_is_no_person(checkpoints: Checkpoints) -> None:
     assert put(checkpoints, str(uuid7()), True)[0] == 400
+
+
+MIGRATION = Path(agent_hub.__file__).parent / "db/migrations/20261228161500_org_merge_owner.sql"
+
+
+def seed() -> str:
+    """The migration's seed statement, as it stands in the file."""
+    found = re.search(r"INSERT INTO hub\.org_merge_owner .*?DO NOTHING;", MIGRATION.read_text(), re.DOTALL)
+    assert found is not None
+    return found.group(0)
+
+
+@pytest.mark.parametrize(("case", "seeded"), [("an admin", 1), ("private", 0), ("a member", 0), ("removed", 0)])
+def test_the_seed_names_the_creator_of_an_organization_that_is_not_private_while_an_admin(
+    checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], case: str, seeded: int
+) -> None:
+    """The migration's seed: the creator of each organization that is not private, while an active admin of it; a seed
+    row has no `set_by` and no audit row."""
+    desk, admin = checkpoints.outbox.desk, checkpoints.scene.admin.id
+    owner_role.execute(
+        "UPDATE hub.org SET created_by = %s, private = %s WHERE id = %s", (admin, case == "private", desk.org)
+    )
+    changed = {"a member": "role = 'member'", "removed": "removed_seq = 999"}.get(case)
+    if changed is not None:
+        owner_role.execute(
+            "UPDATE hub.org_member SET " + changed + " WHERE org_id = %s AND principal_id = %s", (desk.org, admin)
+        )
+    owner_role.execute("DELETE FROM hub.org_merge_owner")
+    owner_role.execute(seed())
+    rows = desk.rows("SELECT person_id::text, set_by FROM hub.org_merge_owner WHERE org_id = %s", desk.org)
+    assert [tuple(row) for row in rows] == [(admin, None)] * seeded
+    assert desk.rows("SELECT count(*) FROM hub.audit WHERE action = %s", owners.AUDIT)[0][0] == 0

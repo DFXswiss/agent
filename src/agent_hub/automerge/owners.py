@@ -19,13 +19,23 @@ organization that is not private the person who created it, while that person is
   person's own sealed record). An account the person's client only named proves nothing, and an account another person
   confirmed as well is in doubt and counts for nobody. So a pull request the owner opened from their own account on
   github.com, without a task, is theirs.
+- **Written by somebody else**: in both ways no row of a writing role (`WRITES`: created, adopted, pushed, rebased,
+  resolved_conflicts) may name a task whose owner is not such a person. A member's or another admin's session that
+  pushed to, rebased or fixed the owner's pull request makes it nobody's, so the pull request keeps today's rules
+  (`admins`, protected paths); a second task of the owner does not. The hub's own acts write no row and never count.
+  The rows cannot see a push that a person with write access makes directly on GitHub, outside the platform: such a
+  commit still counts as the owner's (ADR-695, addendum of 2026-12-28).
 - **Outside the core repositories** only (a) counts, through the names of the links (`OUTSIDE`, as `admins.OUTSIDE`).
+  A pull request there that no platform task created has no row of the hub at all, so the hub cannot decide it and
+  never merges it at once, even when the owner opened it on github.com.
 - In doubt it is nobody's: the fact is false wherever nobody read it (`conditions.Facts.from_owner`).
 
 **What falls away** for such a pull request (`agent_hub.automerge.conditions`): `not_admin`, `not_eligible` (the class)
 and `protected_path` (the built-in list and the repository's `auto_merge.protected_paths`). Everything else stays: the
 reviews as the setting of the repository asks them (`mergerules`), the checks, no conflict, no requested change, the
-text, the merge method, the workgroup's criteria and switch, never `staging` or `main`, a fork (decision D3 of ADR-695:
+text, the merge method, the workgroup's criteria and switch, never `staging` or `main`, the bases the hub merges into by
+itself (`base_not_allowed`: the list says where the hub merges at all; without it a stacked pull request would be merged
+into its parent's branch and void the parent's review), a fork (decision D3 of ADR-695:
 the light checks cannot start on a fork's branch), and every other instruction of the person: `off` on any link, a draft
 hold, `waits_for`, `earlier_open`, a link's conditions and the merge freeze.
 
@@ -82,28 +92,58 @@ _ACCOUNT: LiteralString = (
 """The author of the core pull request `p` is the confirmed own account of such a person and of nobody else: the
 repository by its key, the mirror's row by its unique key `(repository_id, number, owner)`, the accounts by
 `github_account_number`, the setting and the membership by their keys."""
+WRITES: LiteralString = "('created', 'adopted', 'pushed', 'rebased', 'resolved_conflicts')"
+"""The roles of a task that wrote to the pull request's branch (ADR-650: `github.create_pull_request`, `github.push`,
+`github.rebase`, `github.merge_base`). A row of one of them that names a task of anybody else makes the pull request
+nobody's (module docstring, "Written by somebody else"). The hub's own acts for a pull request (its merge of the base,
+its merge) write no row (`agent_hub.pulls.tasks`: only a device's operation and a title write one, a title's without a
+role), so they never count against it."""
+_BY_TASK: LiteralString = (
+    "(SELECT x.task_id, bool_or(x.role = 'created') AS created FROM hub.core_pull_task x"
+    " WHERE x.repo_id = p.repo_id AND x.number = p.number AND x.role IN " + WRITES + " GROUP BY x.task_id) by"
+)
+"""The tasks that wrote to the core pull request `p`, once each, and whether one of its rows created it: one range of
+`core_pull_task_pull`."""
+_WROTE: LiteralString = "COALESCE(bool_and(" + _TASK + "), true)"
+"""No task of anybody else wrote to it."""
 CORE: LiteralString = (
-    "(SELECT CASE WHEN count(*) = 0 THEN " + _ACCOUNT + " ELSE bool_and(" + _TASK + ") END"
-    " FROM hub.core_pull_task by WHERE by.repo_id = p.repo_id AND by.number = p.number AND by.role = 'created')"
+    "(SELECT CASE WHEN COALESCE(bool_or(by.created), false) THEN bool_and("
+    + _TASK
+    + ") ELSE "
+    + _ACCOUNT
+    + " AND "
+    + _WROTE
+    + " END FROM "
+    + _BY_TASK
+    + ")"
 )
 """Whether the core pull request `p` (its row of `hub.core_pull`) is such a person's (module docstring, (a) and (b)):
-one probe of the partial index `core_pull_task_created`, then the keys above."""
+every task that wrote to it is such a person's, and a task created it or the author is such a person's account; the
+range of `_BY_TASK`, then the keys above."""
 ADMIN_OR_OWNER: LiteralString = (
-    "(SELECT CASE WHEN count(*) = 0 THEN " + _ACCOUNT + " ELSE bool_and(" + admins.TASK + ") END"
-    " FROM hub.core_pull_task by WHERE by.repo_id = p.repo_id AND by.number = p.number AND by.role = 'created')"
+    "(SELECT CASE WHEN COALESCE(bool_or(by.created), false) THEN bool_and("
+    + admins.TASK
+    + ") FILTER (WHERE by.created) ELSE "
+    + _ACCOUNT
+    + " AND "
+    + _WROTE
+    + " END FROM "
+    + _BY_TASK
+    + ")"
 )
-"""`admins.CORE OR CORE` in one read of the `created` rows, for the statements that only choose whom the hub may merge
+"""`admins.CORE OR CORE` in one read of the writing rows, for the statements that only choose whom the hub may merge
 by itself (`hubdecide.BY_ADMIN`, `mergerules.FACT`, `reads`, `prflow.ready`): a task of such a person is always an
-admin's (a row counts only while its person is an admin), so with `created` rows it is `admins.CORE`, and without one
-it is the author's account (b). A member's pull request costs no more than `admins.CORE` alone."""
+admin's (a row counts only while its person is an admin), so with `created` rows it is `admins.CORE`, which a push of
+somebody else never changed, and without one it is (b). A member's pull request costs one range of `_BY_TASK`."""
 OUTSIDE: LiteralString = (
-    "(SELECT COALESCE(bool_and(" + _TASK + ") AND bool_or(ln.source = 'device'), false)"
+    "(SELECT COALESCE(bool_and(" + _TASK + ") AND bool_or(by.role = 'created' AND ln.source = 'device'), false)"
     " FROM hub.pr_link_pull ln JOIN hub.pr_involvement by"
     " ON by.wg_id = ln.wg_id AND by.epoch = ln.epoch AND by.tag = ln.tag"
-    " WHERE ln.repo = p.repo AND ln.number = p.number AND ln.org_id = p.org_id AND by.role = 'created')"
+    " WHERE ln.repo = p.repo AND ln.number = p.number AND ln.org_id = p.org_id AND by.role IN " + WRITES + ")"
 )
 """The same of a pull request outside the core repositories (`p` its row of `hub.pull_record_pull`), through the names
-of its links as `admins.OUTSIDE` reads them; (b) does not apply there, the hub mirrors no author outside them."""
+of its links as `admins.OUTSIDE` reads them: a device named a creation of such a person, and every task that wrote to it
+through a named link is such a person's; (b) does not apply there, the hub mirrors no author outside them."""
 
 _LIST: LiteralString = (
     "SELECT mo.person_id, mo.ended_at IS NULL, mo.ended_at IS NULL AND COALESCE(om.kind = 'user' AND om.role = 'admin'"

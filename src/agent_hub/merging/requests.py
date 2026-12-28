@@ -81,7 +81,8 @@ its assessor reads no link, so the executor checks what a link asks for (`coordi
 OWNER = "owner"
 """The origin of the hub's merge of a finished pull request of a person whose pull requests it merges at once and that
 no task links (`agent_hub.automerge.unlinked`, the owner's decision of 2026-12-28): pinned to the organization's default
-workgroup, which stands for the link (`OWNER_PULL`), at most once per head (`merge_request_owner_head`)."""
+workgroup, which stands for the link (`OWNER_PULL`); a head is asked again only after a refusal whose reason passes, at
+most three times (`agent_hub.automerge.unlinked.head_asked`, `merge_request_owner_head`)."""
 AUTOMATIC = frozenset({"auto_merge", "merge_order", COORDINATOR, OUTSIDE, OWNER})
 LIVE_SHOWN = 500
 """The newest live requests `list_requests` answers; `cut` says when older live ones were left out."""

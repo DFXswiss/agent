@@ -2893,6 +2893,7 @@
    "OWNERS_MAX": "setting"
   },
   "src/agent_hub/automerge/unlinked.py": {
+   "LEFT_MAX": "size",
    "TOLD_MAX": "size"
   },
   "src/agent_hub/coordinator/carry.py": {

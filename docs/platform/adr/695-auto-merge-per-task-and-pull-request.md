@@ -777,12 +777,22 @@ The migration `20261228161500_org_merge_owner` names, for every organization tha
 - A task created it: every creating task (`hub.core_pull_task`, role `created`) is such a person's.
 - No task created it: the author GitHub names is the account such a person confirmed as their own (`hub.github_account.confirmed_at`, the central executor opened the person's own sealed record), and no other person confirmed the same account.
 - A task of a member that created the pull request through a shared account is the member's creating task, so it never counts; an account only named, not confirmed, proves nothing.
-- Outside the core repositories only the creating task counts, by the rows its session wrote, as for an admin.
+- Written by somebody else: in both ways no row of a writing role (`created`, `adopted`, `pushed`, `rebased`, `resolved_conflicts`) may name a task whose person is not such a person.
+  A member's or another admin's session that pushed to, rebased or fixed the owner's pull request makes it nobody's, and it keeps the rules of the addenda before this one; a second task of the same owner does not.
+  This holds in the live facts of every decision, the kept facts read with them and the merge executor's own last check (`engine._ROW` reads `holds.FACTS`), so a push between the hand-over and the write holds the request too.
+- The hub's own acts for the pull request (its merge of the base, its merge) write no row of `hub.core_pull_task` (only a device's operation and a title write one, a title's without a role), so they never count against it.
+- What the rows cannot see: a push that a person with write access makes directly on GitHub, outside the platform, writes no row, so such a commit still counts as the owner's.
+  The reviews of the head and its checks still stand before the merge.
+- Outside the core repositories only the creating task counts, by the rows its session wrote, as for an admin; a writing row of another person's task through a named link makes it nobody's there too.
+- Outside the core repositories, a pull request that no platform task created and that no link names has no row of the hub at all.
+  The hub cannot decide it and does not merge it at once, also when the owner opened it on github.com; a person merges it.
 
 **What falls away for such a pull request** (`conditions.CHECKS`): `not_admin`, `not_eligible` (the class) and `protected_path`, the built-in list and the repository's `auto_merge.protected_paths` alike.
 This supersedes decision D2 of §9 and the protected paths of §4 for these pull requests.
 
-**What stays**: the reviews as the merge rule of the repository and base asks them (ADR-1153), the checks, no conflict, no change request, the text, the merge method, the workgroup's switch, merge account and criteria, never `staging` or `main` (§2), and every other instruction of the person: `off` on any link, a person's draft hold, `waits_for`, an open earlier pull request, a link's conditions and the merge freeze.
+**What stays**: the reviews as the merge rule of the repository and base asks them (ADR-1153), the checks, no conflict, no change request, the text, the merge method, the workgroup's switch, merge account and criteria, never `staging` or `main` (§2), and the list of bases the hub merges into by itself (`base_not_allowed`, `auto_merge.bases`).
+Every other instruction of the person stays as well: `off` on any link, a person's draft hold, `waits_for`, an open earlier pull request, a link's conditions and the merge freeze.
+`base_not_allowed` stays on purpose: the owner's sentence on the guard's configuration is about pull requests that change those files, while the list of bases says where the hub merges by itself at all, as the rule for `staging` and `main` does; without it a stacked pull request would be merged into its parent's branch and void the parent's review.
 A pull request from a fork stays with a person (decision D3): the light checks cannot start on a fork's branch, so its checks are never the platform's.
 Other persons, other admins included, keep the rules of the addenda before this one.
 
@@ -790,14 +800,18 @@ Other persons, other admins included, keep the rules of the addenda before this 
 The release into `staging` and `main` stays a person's.
 
 **Without a link** (`agent_hub.automerge.unlinked`).
-A pull request such a person opened on github.com, or whose task ended, has no link auto-merge would take.
-The hub's own pass (`automerge.hub_decide`) takes it with the same facts, conditions and Ready, in the organization's default workgroup, and hands it to the merge executor with the origin `owner`, at most once per head (the unique index `merge_request_owner_head`; a link that appears later orders nothing for that head).
+A pull request of a core repository such a person opened on github.com, or whose task ended, has no link auto-merge would take.
+The hub's own pass (`automerge.hub_decide`) takes it with the same facts, conditions and Ready, in the organization's default workgroup, and hands it to the merge executor with the origin `owner`.
+A head is asked once: after a merge, a person's cancel or a refusal of exactly the head (`store.HEAD_REFUSALS`, the distinction a link's decision makes) the hub asks nothing more for it, and a link that appears later orders nothing for it either.
+A refusal whose reason passes (a new policy version, an assessment that was unavailable or failed, a switch that was off) lets the next pass ask again with the key of the next attempt, at most three requests per head (`store.MAX_REFUSALS`), so nothing loops.
+A pull request the pass decided without an order is left out of its selections on the same build for 60 seconds (`unlinked.LEFT`, as `TRIED` for links), before their limit, so pull requests that wait hide no finished older one.
 Why such a head waits is audited `pr.merge_held` on the pull request, once per head and reason.
+This path covers the core repositories only: outside them, a pull request without a platform task has no row of the hub (see "Whose pull request").
 
 **After the release**: a link that waits `protected_path`, `not_admin` or `not_eligible` today is decided again by the hub's sweep with the new fact, without a new event.
 
 Reads: index probes on the rows of one pull request in the statements that decide already, and per pass the statements of `hubdecide` with the bound `SCAN_LIMIT` (ADR-1191).
-Data: hub migration `20261228161500_org_merge_owner`.
+Data: hub migration `20261228161500_org_merge_owner`; its seed takes the creator of each organization that is not private while that person is an active admin of it (a private organization and a creator who is no longer an active admin are skipped), and its rows have no `set_by` and no audit row.
 There is no new feature switch, since the owner asked for none; there is no web page in this order, the routes and the agent tool carry the setting.
 
 ## Consequences

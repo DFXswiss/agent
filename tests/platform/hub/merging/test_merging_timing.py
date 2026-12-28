@@ -444,6 +444,7 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
                 "repos": ["dfxswiss/wallet-api"] * 100,
                 "numbers": list(range(451, 551)),
                 "heads": ["a" * 40] * 100,
+                "lasting": sorted(automerge_store.HEAD_REFUSALS),
             },
         ),
     }
