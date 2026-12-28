@@ -1,6 +1,6 @@
 # Repository access owned by the platform: threat model
 
-Status: plan of 2026-12-28; nothing of it is built.
+It belongs to the binding specification of the decided rule; a detour is open until the package named beside it is deployed.
 Rule: E-103 in `docs/platform/KONZEPT.md`; decision record: `docs/platform/adr/3765-the-platform-decides-who-reaches-a-repository.md`.
 The packages RA-01 to RA-12 and the section numbers are those of `docs/platform/repository-access/specification.md`.
 
@@ -46,10 +46,10 @@ The word "closed" means: after the named package the platform refuses it, and a 
 | T23 | A pull request link reports news of it | RA-06; the repository watches read GitHub no more and end |
 | T24 | A deploy target of another workgroup rolls it out or shows its environment | RA-09; an assignment alone allows no rollout, and a target is sealed for each released workgroup, never with the key of the organization, which every member holds |
 | T25 | A release page shows it | RA-06, RA-07 |
-| T26 | Raw webhook deliveries, stored in the clear (`hub.github_delivery_raw`) | no route gives them to members; RA-07 filters `/device/github-events`; operators and backups: section 6 |
+| T26 | Raw webhook deliveries, stored in the clear (`hub.github_delivery_raw`) | no route gives them to members; `/device/github-events` goes to platform devices only, sealed; no export carries them; operators: section 6 |
 | T27 | A notice the hub writes into another task names it, also a note to the responsible task of another workgroup | RA-06: the notice is built after the decision for the receiving task's workgroup |
 | T28 | The responsible task of a pull request belongs to a workgroup without the assignment and steers auto-fix and check starts | RA-06: chosen only among assigned workgroups |
-| T29 | The export of one organization holds the audit rows of all | RA-07: only the hashes of foreign rows; until then an export goes to operators only |
+| T29 | The export of one organization holds the audit rows of all | RA-07: only the hashes of foreign rows, and the chain stays provable (section 6.3 of the specification); until then an export goes to operators only |
 
 ## 4. Existence and contents through what people see
 
@@ -66,7 +66,7 @@ All of these are closed by RA-07 unless another package is named; until then the
 | T36 | A Telegram group or a shared mailbox with people who do not reach the repository | the decision is made for the linked person; **cannot be closed** for other readers of the same chat or mailbox |
 | T37 | Search, suggestions and names completed in a form | the same filter |
 | T38 | Reports and exports | the same filter when they are made; sealed reports of a workgroup stay with it |
-| T39 | Audit views whose detail names a repository | the row without its detail |
+| T39 | Audit views whose detail names a repository | the row is left out; an old row without the record's ID goes to admins and its actor only |
 | T40 | Review records, notes, to-dos, results of auto-fix, CI logs and check names | reach of the repository |
 | T41 | Lists of test runs and response times of a repository | reach of the repository |
 | T42 | Merge grants, freezes, managers, ignored entries and other settings that name repositories | entries within the reach |
@@ -84,7 +84,7 @@ All of these are closed by RA-07 unless another package is named; until then the
 
 | No. | Case | What holds |
 |---|---|---|
-| T50 | An assignment is removed while a task runs | from the commit on no new access; a request already at GitHub finishes, and a token already minted lives at most one hour (section 4.6 of the specification) |
+| T50 | An assignment is removed while a task runs | the decision reads the live assignment, and a registration under way excludes the removal (section 3.5 of the specification), so from the commit on no new access; a request already at GitHub finishes, and a token already minted lives at most one hour (section 4.6 of the specification) |
 | T51 | A person leaves a workgroup, or the organization | the prepared reach is not trusted from the commit on (RA-02), so the next request is refused |
 | T52 | A repository is renamed or transferred | the record keeps its ID, assignments and rules (RA-01) |
 | T53 | A repository is deleted, and another one takes its name | new ID, new record, no assignment (RA-01) |
@@ -136,6 +136,7 @@ Each line is a test of the named package, beside its acceptance criteria.
 
 - RA-02: a random sequence of memberships and assignments with requests in between; never an answer from an older state.
 - RA-05: a member of another workgroup, with a personal account that reaches the private repository, tries every `github.*` type with its name, its old name, its name in capitals, as `upstream` and as the head of a pull request; no request with an able credential leaves the device.
+- RA-05: an assignment is removed at every point between the decision and the commit of a registration; no registration commits after the removal.
 - RA-05: a device registers an operation without `repositories`, with a wrong list, with a foreign session and with a foreign ID.
 - RA-06: the assignment is removed between every two steps of a merge.
 - RA-07: two databases that differ only in one hidden private repository; every answer of every route, every notification and every frame for a member is the same in both.

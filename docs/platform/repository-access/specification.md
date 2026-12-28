@@ -1,10 +1,11 @@
 # Repository access owned by the platform: implementation specification
 
-Status: plan of 2026-12-28; nothing of it is built.
+This is the binding specification of the decided rule: what each package builds, and in which order the packages are safe.
+It records decisions and names no dates; until a package is deployed, the documents it changes describe the built state.
 Rule: E-103 in `docs/platform/KONZEPT.md`; decision record: `docs/platform/adr/3765-the-platform-decides-who-reaches-a-repository.md`.
 What exists today and where: `docs/platform/repository-access/inventory.md`.
 Which detour is closed by which package: `docs/platform/repository-access/threat-model.md`.
-Statements about today were read in the code of `develop` on 2026-12-28 and name their file.
+Statements about today were read in the code of `develop` at the commit `inventory.md` names, and name their file.
 Statements that could not be checked there are marked **to verify** with the package that has to do it.
 
 ## 1. Terms and the rules that hold everywhere
@@ -30,6 +31,7 @@ Rules for every package:
 6. There is no feature switch.
    Each package is active wherever it is deployed.
 7. Nothing is deleted: a removed assignment, a decided request and a changed rule stay readable (E-66, ADR-111).
+8. A removed assignment, a removed membership and a removed admin role end the access from the commit of the removal; no prepared row can prolong it (section 3.5).
 
 ## 2. Data model
 
@@ -144,9 +146,11 @@ Triggers do it, not the callers, so no writer can forget it.
 | `revision` | version | `bigint` | NOT NULL | none | the revision it was built from |
 | `built_at` | time | `timestamptz` | NOT NULL | none | |
 
+- The reach serves lists and counts; the decision about one repository reads the live assignment (section 3.2).
 - A row is trusted only while its `revision` equals the organization's; the statement that reads it compares both in one snapshot.
-- Otherwise the same statement judges from `hub.wg_access` and `hub.workgroup_repository`.
-  So a withdrawal holds from its own commit, not from the next rebuild.
+  A missing row, or a missing revision, counts as stale.
+- For a stale row the same statement judges from `hub.org_member` (also whether the person is an admin), `hub.wg_access` and `hub.workgroup_repository`.
+  So a withdrawal holds from its own commit, not from the next rebuild (section 3.5).
 - For a person, rows of `hub.wg_access` with `inherited = true` count nothing: they exist only for admins, who have `everything`.
 - Rebuild: signal `repositories.reach` after the commit, handled by the notification worker, and the job `repositories.reach` at start and every minute, as `access.candidate_rows` (ADR-1963, `src/agent_hub/models/jobs.py`).
   One transaction in `REPEATABLE READ` reads revision and sources together and writes at most 500 subjects.
@@ -233,7 +237,7 @@ History: `hub.keep_row('wg','wg_id','wg_id','','','')`.
 | `merge_identity_id` | rule, the merge account | `uuid` | NULL | none | plain ID of `hub.credential`; NULL: none, so nothing merges by itself |
 | `fixed_task_id` | rule | `uuid` | NULL | none | plain ID of `hub.task`; the task belongs to a workgroup the repository is assigned to, and the end of that assignment empties the column |
 | `differences` | what the cutover carried over | `jsonb` | NOT NULL | `'[]'` | list of `{wg_id, rule, value, stops_merging}` |
-| `undecided` | rules an admin has to choose | `text[]` | NOT NULL | `'{}'` | `CHECK (undecided <@ ARRAY['verdict_profile','fixed_task_id','merge_identity_id','protected_branches'])` |
+| `undecided` | rules an admin has to choose | `text[]` | NOT NULL | `'{}'` | `CHECK (undecided <@ ARRAY['verdict_profile','fixed_task_id','merge_identity_id','protected_branches','passed_verdicts','separate_duties'])` |
 | `effective_at` | state | `timestamptz` | NULL | none | NULL: a proposal that decides nothing |
 | `set_by` | person | `uuid` | NULL | none | NULL: computed by the hub |
 | `set_at` | time | `timestamptz` | NOT NULL | none | |
@@ -256,7 +260,12 @@ Strictness, where several workgroups differ:
   `verdict_profile` is undecided only where `passed_verdicts` is above 0.
 - A union above 100 branch patterns is not cut: `protected_branches` is undecided, and until an admin shortens it every branch of the repository counts as protected.
 - The hub's merge executor refuses every merge while `passed_verdicts` is above 0 or `separate_duties` is on, because it cannot judge either (`src/agent_hub/mergepolicy/constraints.py`).
-  Where the strictest value would bring this to a repository that another workgroup merges through the hub today, the entry in `differences` has `stops_merging`, and the proposal says so in plain words.
+  "The strictest wins" would therefore stop the hub's merges for every workgroup of a shared repository as soon as one of them has such a value.
+  - Where the values differ and at least one workgroup has neither rule, `passed_verdicts` or `separate_duties` is `undecided`, its entry in `differences` has `stops_merging`, and the proposal says: "With this value the hub merges nothing in this repository any more, for no workgroup."
+  - An admin chooses: keep the strict value, or set the value that lets the hub merge.
+    The row holds the strict value until then, and the cutover waits for the choice (section 10.2).
+  - Where all workgroups of the repository have such a value already, the hub merges nothing there today, and the value is carried over without a question.
+  - An admin who sets one of the two rules later sees the same sentence before saving.
 
 ### 2.11 `hub.repository_access_request` (RA-08)
 
@@ -351,6 +360,16 @@ Each is `repository_id`, a reference, `uuid`, NULL, default none, `REFERENCES hu
 - `hub.core_pull_overview` keeps its names and is resolved when it is read.
 - `hub.github_delivery` and `hub.github_delivery_raw` are append-only and stay as they are.
 
+**`repo` gives way to `repository_id` in `hub.merge_grant`** (the same for `hub.merge_request` and `hub.auto_merge_order`):
+
+- `20261218170000_merge_requests` allowed a fixed list of eight repositories in `merge_grant_repo_check`; `20261219110644_merge_repo_scope` already replaced the list by a check of the form `owner/name`.
+  No list is left in the schema, and none is added: the foreign key of `repository_id` says which repository is meant, and the reach says who may use the grant.
+- RA-06 adds the column, a job fills it from the name in batches, and the same package makes every writer set it and every reader decide by it alone.
+  `repo` stays filled as the name at the time of the grant, for the history; its form check stays and decides nothing.
+- An open grant whose name finds no record has no effect and is listed to the admins.
+- Where one person holds several open grants with the same repository, base and `release`, the one with the latest end stays (no end is the latest), and the others are revoked by the hub with an audit row each.
+- RA-10 drops NOT NULL of `repo`, so new rows need no name.
+
 NULL stays allowed: a row whose name cannot be resolved is shown to organization admins only.
 `hub.release_request` names no repository today, because a release is always one of `DFXswiss/agent` (ADR-1821); its rows get that record.
 Release facts, approvals and exceptions follow their release request.
@@ -431,25 +450,25 @@ WITH named AS (
   WHERE n.org_id = %(org)s AND n.name = %(name)s
   ORDER BY n.until DESC NULLS FIRST LIMIT 1
 )
-SELECT r.id, r.github_id, r.full_name, r.private,
-  CASE WHEN c.revision = v.revision THEN r.id = ANY (c.repository_ids)
-       ELSE EXISTS (SELECT 1 FROM hub.workgroup_repository a
-                    WHERE a.wg_id = %(wg)s AND a.repository_id = r.id AND a.removed_at IS NULL) END
+SELECT r.id, r.github_id, r.full_name, r.private, w.archived_seq IS NOT NULL
 FROM named JOIN hub.org_repository r ON r.id = named.repository_id AND r.gone_at IS NULL
 JOIN hub.wg w ON w.id = %(wg)s AND w.org_id = r.org_id
-JOIN hub.repository_revision v ON v.org_id = r.org_id
-LEFT JOIN hub.repository_reach c
-  ON c.org_id = r.org_id AND c.subject_kind = 'workgroup' AND c.subject_id = %(wg)s
+JOIN hub.workgroup_repository a
+  ON a.wg_id = w.id AND a.repository_id = r.id AND a.removed_at IS NULL
 ```
 
-It reads at most one row of each table by key, plus one array of at most 1,000 IDs (`MAX_INSTALLED` in `src/agent_hub/github_access.py`).
+It reads at most one row of each table by key and joins the live assignment, so it needs no prepared row and cannot be stale.
+A caller that writes on the strength of the answer (registration, order of a token, taking of a merge request, start of a check, end of a hold) adds `FOR SHARE OF a`.
+No row means `not_released`, whatever the reason was.
+
+For a person the same statement joins `hub.org_member` and, unless the role is `admin`, `hub.wg_access` (active, not `inherited`) with the assignment.
 
 ### 3.3 Statement S2: the reach of a person, for a list
 
 Every filtered list starts with this common table expression `reach(repository_id)`:
 
 - a person whose row is current: `unnest(repository_ids)`;
-- `everything`: the list is not joined at all, and the route takes the statement without the filter;
+- `everything` of a current row, or for a stale one the live role `admin`: every record of the organization, tested as one condition in the same statement;
 - a stale or missing row: `SELECT DISTINCT a.repository_id FROM hub.wg_access x JOIN hub.workgroup_repository a ON a.wg_id = x.wg_id WHERE x.user_id = … AND x.revoked_seq IS NULL AND NOT x.inherited AND a.removed_at IS NULL`, with the active membership and the organization joined.
 
 It uses `wg_access_user` and the unique index of the assignments.
@@ -469,10 +488,27 @@ That also serves a support person (ADR-096): while the release lasts, they see t
 | merge, auto-merge, release, check start, watch, link (section 5) | section 5 | write or read |
 | every read route and every way out (section 6) | the person, or the session's workgroup | read |
 
-### 3.5 How it stays within 100 ms
+### 3.5 A removal holds from its commit
 
-S1 and S2 are index reads of prepared rows in the transaction of the request; nothing waits for GitHub, for a device or for the rebuild.
-RA-02 measures both forms, current and stale, at 1,000 records, 200 workgroups and 500 people, each statement for itself, and enters the figures as ADR-1191 asks.
+| Removed | Why nothing gets through afterwards |
+|---|---|
+| an assignment | S1 joins the live row, so every later decision finds none; S2 finds a higher revision and leaves the prepared row aside |
+| a membership or an access to a workgroup | the trigger raises the revision in the transaction of the removal; S1 for a person and S2 then read `hub.org_member` and `hub.wg_access`; the right of the route is checked on the same tables, as today |
+| the role admin | the same: `everything` is trusted only at the current revision |
+| a workgroup is archived | S1 returns it, and a write is refused |
+
+- **Between decision and commit.**
+  `FOR SHARE` on the assignment and the update that removes it exclude each other: the removal waits the milliseconds until a registration that already decided has committed, or the registration waits for the removal and then finds no row.
+  So no registration commits after a removal on the strength of an older answer.
+- **While a row is rebuilt.**
+  The rebuild reads revision and sources in one snapshot.
+  A removal that commits meanwhile raises the revision, so the row it writes carries the older one and is not trusted.
+- **What was allowed before** and is already at GitHub is described in section 4.6.
+
+### 3.6 How it stays within 100 ms
+
+S1 is a read by key of live rows, and S2 one of prepared rows, both in the transaction of the request; nothing waits for GitHub, for a device or for the rebuild.
+RA-02 measures S1 and both forms of S2, current and stale, at 1,000 records, 200 workgroups and 500 people, each statement for itself, and enters the figures as ADR-1191 asks.
 The lock on `hub.repository_revision` serializes only changes of members and assignments of one organization, never reads.
 
 ## 4. Enforcement for tasks
@@ -584,16 +620,18 @@ Work for a workgroup, a task or a person passes the decision before it starts an
 
 ### 5.2 Merge requests, merge grants, auto-merge, release
 
-- A merge request of a session or a member is judged for its workgroup, with `write`.
-- A merge an organization admin asks for in person is judged by the admin's reach, so it needs no assignment (E-102).
+- A merge request a session makes belongs to its task and is judged for the task's workgroup, with `write`.
+- A merge request a person makes has no task in this sense, whichever link it was opened from, and is judged by the person's reach; an admin reaches every repository, so an admin's own merge needs no assignment (E-102).
+  The grant or the role the request needs today stays a second condition.
 - A merge grant and a merge order name person, repository and base; the workgroup column stays as the place of origin and no longer decides.
   They have effect only while the person reaches the repository.
   Every open one is kept: the same person, repository and base in two workgroups become one with the later end, and the proposal names each whose effect gets wider.
   Who may set a grant stays as it is: a merge manager, not every admin (`src/agent_hub/merging/managers.py`).
-- Auto-merge of one pull request has one setting and one state per pull request (`hub.repository_pull_merge`).
+- Auto-merge of one pull request has one setting and one state per pull request (`hub.repository_pull_merge`); the setting per task (ADR-695) stays with the task.
+- Auto-merge takes a pull request only while at least one of its links belongs to a workgroup the repository is assigned to; a link of another workgroup neither starts nor holds it.
 - The responsible task of a pull request is chosen among the tasks of workgroups the repository is assigned to; when that assignment ends, the next linked task becomes responsible, or none.
 - Auto-merge reads `auto_merge`, its merge account and the merge criteria from `hub.org_repository_rule`.
-- The merge executor (ADR-1660) decides once more in the transaction that takes the merge request, because the assignment may have been removed since.
+- The merge executor (ADR-1660) decides once more in the transaction that takes the merge request, and again right before its write to GitHub, because the assignment may have been removed since.
 - Release requests, approvals and exceptions are shown by the reach of their repository; the passkeys and the people who may approve stay as they are.
 
 ### 5.3 Check starts and workflow dispatch
@@ -661,26 +699,59 @@ The groups in short:
 |---|---|---|
 | `/v1/orgs/{org}/pulls`, `/pulls/summary`, `/pulls/changes`, `/pulls/open-counts`, `/pulls/open-list`, `/pulls/open-all`, `/pulls/open-history`, `/pulls/auto-fix` | `org:member` | lists and counts over the reach |
 | `/v1/orgs/{org}/pulls/{owner}/{name}/{number}` with `/records`, `/todos`, `/notes`, `/auto-fix` | `org:member` | `404` without reach |
-| `/v1/orgs/{org}/github/{owner}`, `/entries`; `/github-owners/{owner}` | `org:member` | repositories, tests, endpoints and counts over the reach; an owner without a visible repository is `404` |
+| `/v1/orgs/{org}/github/{owner}`, `/entries`; `/github-owners/{owner}` | `org:member` | repositories, tests, endpoints and counts over the reach; an owner without a visible repository is `404`; `missing.repos` for admins only |
 | `/v1/orgs/{org}/pull-overview`, `/pulls/ignores`, `/measuring-runs`, `/merge-rules`, `/pr-intents`, `/workflow-runs`, `/repairs/…`, `/records/{record}/findings`, `/release-reviews`, `/deploy-attention`, `/merge-freeze`, `/merge-managers` | organization or workgroup right | entries over the reach; an admin's list with hidden entries is shortened for a member |
 | `/v1/workgroups/{wg}/…` with a repository in the path or the answer | workgroup right | the workgroup's assignments |
 | `/v1/device/core-repos`, `/device/core-pulls/…`, `/device/github-mirror/…`, `/device/github-events` | device right | the workgroups of the device; for an operation its workgroup |
 | `/v1/tasks/{task}/glance` and other task views | `task:read` | the task's workgroup; links to repositories not released any more keep number and state "not released" |
 | task lists, boards, attention, milestones, main agents and their counts | as today | filter Task and Count; a milestone counts each pull request once |
-| audit: `/v1/orgs/{org}/audit`, `/v1/me/audit`, `/device/workgroups/{wg}/audit` | as today | a row whose detail names a repository out of reach is shown without its detail |
+| audit: `/v1/orgs/{org}/audit`, `/v1/me/audit`, `/device/workgroups/{wg}/audit` | as today | a row that names a repository out of reach is left out; an old row without `repository_id` as in section 2.14 |
 | notifications, mail, web push, Telegram bridge | recipient's kind | the decision at the time of sending, for each recipient; the text is built after it |
-| search and suggestions, reports, exports, support views | as today | the same filter in their statement |
+| the suggestions for a task's repository (ADR-107) | the connected accounts and the list | the assignments of the task's workgroup; free input stays |
+| search, reports, exports, support views | as today | the same filter in their statement |
 | `/v1/platform/…` about GitHub (hooks, quota, capacity, mirror) | platform operators | stays for operators; without repository names for a non-admin of the organization |
 
 Three exits need more than a filter:
 
 - **The hub's process log** names the record's ID instead of repository and number, because its readers are not checked against the reach.
 - **Audit rows about all coordinated repositories** (`pr.parity`) are booked to the organization, no longer to the default workgroup, whose members all read them.
-- **The export of one organization** holds the audit rows of all organizations today, because the audit is one chain (`src/agent_hub/backup/tables.py`).
-  A row of another organization is exported with `seq`, `prev_hash` and `hash` only.
-  The verification of such a file checks the links of every row and the content of the organization's own rows; the file of all organizations stays complete.
+- **The export of one organization** holds the audit rows of all organizations today, because the audit is one chain (`src/agent_hub/backup/tables.py`); section 6.3 says what it holds instead.
 
 A new route that returns a repository must name its filter: a test walks the route table and fails for a route whose answer schema holds a repository field and which is not entered in `src/agent_hub/repoaccess/filtered.py`, with the filter or with the reason it needs none.
+
+### 6.3 The audit chain stays provable
+
+The hash of an audit row covers its `seq`, all its fields and the hash of the row before it (`src/agent_hub/audit/chain.py`), so a chain with rows taken out cannot be recomputed from the rest alone.
+
+**Answers of the hub.**
+Filtering changes no row: it leaves rows out of an answer.
+The rows of the audit routes carry no hash (`contracts/api/org-audit.response.json`), so an answer never claims to be a whole chain, and `GET /v1/orgs/{org}/audit/verify` goes on answering from the hub's verification of the complete chain.
+Gaps in `seq` tell a reader nothing new, because the chain holds the rows of all organizations.
+
+**The export of one organization** (`agent-hub export --org`, RA-07) gets a new format version:
+
+1. The tables of the whole hub (`HUB_WIDE` in `src/agent_hub/backup/tables.py`, the audit first of all) are not in the file any more, as the organization files of a split backup leave them out today.
+2. The organization's own audit rows (`org_id` is the organization) are in it completely.
+3. Every other audit row is one line with `seq` and `hash` only.
+   A row without an organization is such a line too.
+4. The audit anchor and the signed checkpoints are in it; they hold numbers, hashes and signatures.
+5. The header names the head of the chain, and the hub's signature in the trailer covers every byte, as today.
+
+| Claim | How a reader of the file proves it |
+|---|---|
+| no own row was changed | its hash is recomputed from its fields and the hash of the line before it, whichever kind that line is |
+| no line was added, removed or moved | `seq` has no gap from the anchor or from 1 up to the head of the header |
+| the hash of a foreign row is the one the hub had | an own row right after it only fits that hash; every line named by a signed checkpoint, and the head, must equal it |
+| the content of a foreign row | not provable from this file, and meant so: it needs the file of the whole hub |
+
+A foreign line between two checkpoints without an own row after it is covered by the hub's signature of the file alone.
+The hub could also declare an own row foreign; the file of the whole hub, which operators keep, shows that.
+
+**Restore.**
+A file of one organization is restored only together with the hub-wide file of the same snapshot, by the rule split backups have today; alone it is refused with a text that names the missing file.
+The hub-wide file and the complete backup keep every row and are for operators only.
+
+**Tests:** a changed own row, a changed foreign hash before an own row and at a checkpoint, a missing and a swapped line are each found; the file holds no `target_id` and no detail of a foreign row, and no row of `hub.row_history` that names a repository of another organization; the split backup restores to the same head.
 
 ## 7. Discovery, requests and admin views
 
@@ -717,8 +788,8 @@ The admin assigns it to one or more workgroups or puts it aside; a request for i
 - **Per repository:** its workgroups with who assigned it and when, and every person who reaches it with each workgroup they reach it through; organization admins are named as one group "admins of the organization".
 - **Per workgroup:** its repositories and its people.
 - **Before an admission:** the repositories the person gains, computed for the workgroups and the role chosen in the form, minus what the person already reaches.
-  It covers the direct admission, the invitation, a new access to a workgroup and the role admin ("every repository of the organization").
-  The default workgroup is always part of it, because every member has write access there.
+  It covers the direct admission, the invitation into the organization, a new access to a workgroup and the role admin ("every repository of the organization").
+  The default workgroup is always part of it, also for an invitation that names no workgroup, because every member has write access there.
   An invitation shows the gain as of its creation and once more when the person accepts, to the inviting admin in the notification.
 - **Assigning to the default workgroup** says in plain words that every member of the organization reaches the repository from then on.
 
@@ -807,7 +878,7 @@ Every route and body gets its entry in `contracts/` (changed in the source the c
 
 | Statement | Routes | Reads | Index |
 |---|---|---|---|
-| S1 decision | R20, registration, executors | 1 row per table | unique open name; keys |
+| S1 decision | R20, registration, executors | 1 row per table; for a person their workgroups | names, keys, unique assignment, `wg_access_user` |
 | S2 reach of a person | every filtered list | 1 row, or the person's workgroups | `wg_access_user`, unique assignment |
 | S3 list of records | R1 | one page | `(org_id, first_seen_at DESC, id DESC)`; `q` is a prefix on the open name index |
 | S4 workgroups of a page of records | R1, R2 | at most 100 records | `(repository_id) WHERE removed_at IS NULL` |
@@ -893,7 +964,7 @@ RA-05, RA-06 and RA-07 follow each other in the same release or in directly foll
 The condition for releasing RA-05 to an environment is a query with the result 0 there, the sum of:
 
 - not archived workgroups whose list state is `unknown` or `disputed`;
-- rule rows of a proposed repository with an entry in `undecided`, or with `stops_merging` in `differences`, that no admin has set (`set_by IS NULL`), because either could interrupt somebody's work;
+- rule rows of a proposed repository with an entry in `undecided`, because a missing choice or stopped merges would interrupt somebody's work (R13 empties `undecided`, because it sets every rule);
 - devices that served a session in the last 7 days without the runner release.
 
 ### 10.3 The migration of the cutover
@@ -960,7 +1031,7 @@ Tables, columns and types are those of section 2, routes those of section 8.
 - **Routes and rights:** R2 to R5, R7, R8, R20 with `enforced: false`; `repositories` in the registration, recorded only.
 - **Command line and web:** `repos show`, `assign`, `unassign`; the page of a repository; the gain on every admission.
 - **Migration and backfill:** tables and triggers; the uses from the clear names of section 2.7.
-- **Acceptance:** for random histories of memberships and assignments the prepared answer equals the one computed from the sources, also between a change and its rebuild; a withdrawn membership is refused in the next request; the preview equals the reach after the admission; an operation runs unchanged when the ask fails, because nothing is enforced yet.
+- **Acceptance:** for random histories of memberships and assignments the prepared answer equals the one computed from the sources, also between a change and its rebuild; a removed assignment, membership or admin role is refused in the next request while the rebuild is stopped; the preview equals the reach after the admission; an operation runs unchanged when the ask fails, because nothing is enforced yet.
 - **Depends on:** RA-01.
 - **For users on the day:** admins see who reaches what and what a person gains; an assignment has no effect yet, and the page says so.
 
@@ -985,7 +1056,7 @@ Tables, columns and types are those of section 2, routes those of section 8.
 - **Command line and web:** `repos rules`; rules on the page of a repository; differences on the page of the cutover.
 - **Migration and backfill:** the table; the proposal job computes rows with `effective_at` NULL from `hub.wg_merge_constraints`, `hub.wg_repository_list` and `hub.auto_merge_release`, and recomputes them until an admin sets one.
   Readers take an effective row and otherwise the workgroup's value, so nothing changes before RA-05.
-- **Acceptance:** one workgroup gives identical values; each row of the strictness table has a test; every difference is named; an admin's value is never recomputed.
+- **Acceptance:** one workgroup gives identical values; each row of the strictness table has a test; every difference is named; a value that would stop the hub's merges for another workgroup is undecided until an admin sets the rules; an admin's value is never recomputed.
 - **Depends on:** RA-03.
 - **For users on the day:** nothing.
 
@@ -1024,20 +1095,20 @@ Deployed before RA-05.
 - **Command line and web:** grants and orders move to the page of the repository.
 - **Migration and backfill:** `repository_id` from the clear names, in batches by a job; unresolved rows stay NULL.
   A merge grant keeps its effect: it already names person, repository and base.
-- **Acceptance:** an assignment removed between request and merge stops the merge; an admin's own merge needs no assignment; auto-merge follows the rule of the repository; a test lists every caller of a GitHub client and requires a decision or a reason.
+- **Acceptance:** an assignment removed between request and merge stops the merge; a session's request is judged by its task's workgroup, a person's by their reach, so an admin's own merge needs no assignment; a grant decides by `repository_id`, also after a rename; auto-merge follows the rule of the repository; a test lists every caller of a GitHub client and requires a decision or a reason.
 - **Depends on:** RA-05.
 - **For users on the day:** a merge grant is valid in every workgroup of its person that reaches the repository.
 
 ### RA-07 The read routes and every other way out
 
 - **Goal:** nobody learns of a repository they do not reach.
-- **Modules:** `pulls/`, `prflow/`, `measuring/`, `reports/`, `audit/`, `notifications/`, `telegram/`, `outbox/`, `glance/`, `ghmirror/`, `stream/`, `repoaccess/filtered.py`.
+- **Modules:** `pulls/`, `prflow/`, `measuring/`, `reports/`, `audit/`, `notifications/`, `telegram/`, `outbox/`, `glance/`, `ghmirror/`, `stream/`, `backup/`, `repoaccess/filtered.py`.
 - **Tables:** `hub.core_pull_open_repository`, `hub.audit.repository_id`.
   Any further stored figure that stands for the whole organization gets a table per repository of the same form.
 - **Routes and rights:** section 6.2.
 - **Command line and web:** no change of form.
 - **Migration and backfill:** figures per repository are rebuilt from the rows they count, before the readers change.
-- **Acceptance:** for every route of the inventory: a member without reach, a member with reach, an admin and a session; the answer without reach equals the answer in a database without the repository, compared as bytes, counts, cursors and ETags included; the walk over the route table of section 6.2.
+- **Acceptance:** for every route of the inventory: a member without reach, a member with reach, an admin and a session; the answer without reach equals the answer in a database without the repository, compared as bytes, counts, cursors and ETags included; the walk over the route table of section 6.2; the tests of the export of section 6.3.
 - **Depends on:** RA-05; for links and grants RA-06.
 - **For users on the day:** members see only their repositories, and smaller numbers.
 
@@ -1062,7 +1133,7 @@ Deployed before RA-05.
 - **Migration and backfill:** none.
   A `settings.workgroup` event that still holds the retired keys is accepted and the keys are ignored.
 - **Acceptance:** no code reads the retired fields; an old event does not fail closed.
-- **Depends on:** RA-05 to RA-09, and at least 30 days in production without a revert.
+- **Depends on:** RA-05 to RA-09, and a cutover verified in production by section 10.4 with no defect of it open, because after RA-10 there is no way back.
 - **For users on the day:** nothing.
 
 ### RA-11 Narrow the wide tokens (added)
@@ -1101,4 +1172,5 @@ They complete the frame of ADR-3765 and are not the owner's decisions.
 11. A fork the platform writes through is allowed when its parent (`parent_github_id`) is assigned and the fork belongs to the acting account; every other fork is a repository of its own.
 12. The minting of tokens on devices ends with RA-12, not with RA-05 (section 4.4).
 13. A second workgroup gets a deploy target as a copy sealed with its own key, not with the key of the organization, which every member can open.
-14. An organization's export holds only the hashes of other organizations' audit rows.
+14. An organization's export holds only the hashes of other organizations' audit rows, and is restored only with the hub-wide file.
+15. The decision about one repository reads the live assignment; the prepared reach serves lists and counts.

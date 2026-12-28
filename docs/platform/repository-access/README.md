@@ -4,7 +4,8 @@ The platform gets its own rights management for repositories.
 Today a sealed list per workgroup says which repositories its tasks may use, only the device checks it, an empty list allows everything, and every member of the organization sees the pull requests of every repository the hub keeps.
 After the rebuild an organization admin assigns repositories to workgroups, the hub enforces it before every access, and nobody sees a repository that is not released to them.
 
-Status: plan of 2026-12-28; nothing of it is built, and these documents change no behaviour.
+These documents are the binding specification of a decided rule, with the list of the packages that build it.
+They change no behaviour, and until a package is deployed the documents it changes describe the built state.
 
 ## The owner's decisions
 
@@ -25,9 +26,10 @@ What still waits for the owner's confirmation is in section 9 of the decision re
 - **Assignment:** a workgroup and a record, made by an organization admin.
 - **Reach of a task:** the repositories assigned to its workgroup, whoever owns the task and whichever GitHub account it uses.
 - **Reach of a person:** the repositories of all their workgroups; an admin reaches every one.
-- **Decision:** the hub answers it from prepared rows of its own database, before GitHub is asked.
+- **Decision:** the hub answers it from its own database, before GitHub is asked; a removed assignment or membership ends the access from the commit of the removal.
 - **Not released:** a task waits and goes on by itself after the assignment; a view answers as if the repository did not exist.
 - **Rules of a repository** (protected branches, merge criteria, auto-merge and others) exist once per repository, no longer once per workgroup.
+- **What stays with the workgroup:** whether the hub leads its pull requests, its release of the GitHub record, its agent default and its pull request links.
 
 ## Documents
 
@@ -52,7 +54,7 @@ The number is a name, not the place in the order: RA-08 is deployed before RA-05
 | 7 | RA-06 The hub's own readers and executors | RA-05 | merge grants count per repository |
 | 8 | RA-07 The read routes and every other way out | RA-05, RA-06 | members see only their repositories |
 | 9 | RA-09 Deploy targets at repository level | RA-05 | admins make new targets |
-| 10 | RA-10 Clean-up | RA-05 to RA-09, 30 days in production | nothing |
+| 10 | RA-10 Clean-up | RA-05 to RA-09, and a cutover verified in production | nothing |
 | 11 | RA-11 Narrow the wide tokens | RA-01; may run earlier | nothing |
 | 12 | RA-12 The decision at the source of tokens | RA-05, ADR-538 P4 to P6 | nothing |
 
