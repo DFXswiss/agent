@@ -25,8 +25,8 @@ name: Auto Release PR
 # On a push to develop the job then posts the commit status `light checks of develop` as `pending` on the pushed commit
 # and on the tip of develop, the head of the release pull request develop -> staging (ADR-957, addendum "Every head of
 # develop gets its light result"). The run of platform-pr-check.yml for that commit replaces it, by `running` at its
-# start and by its result at its end, so a light run that is missing, waiting or cancelled shows there as not passed
-# instead of not at all. No ruleset requires it.
+# start and by its result at its end, so a head without a finished light run shows there as not passed instead of not
+# at all; that addendum names the exceptions under "Limits". No ruleset requires it.
 on:
   push:
     branches: [develop, staging]
