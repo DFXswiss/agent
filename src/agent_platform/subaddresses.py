@@ -420,18 +420,21 @@ def _own_emails(account: Any) -> tuple[list[dict[str, Any]], Opened]:
 def _org_emails(account: Any, org: str) -> tuple[list[dict[str, Any]], Opened]:
     """The organization's address entries and the `Read` of each of its records, of either provider, all from one answer
     and opened with the organization's credential key (`subscriptions.open_own` checks the signed owner and kind, the
-    author and the body): also of a record the list does not name yet for want of its address (ADR-1892 section 6e). A
-    record that does not open, or whose body its contract does not allow exactly, is left out: it is never taken for one
-    without an address."""
+    author and the body), as the kind its address entry names: a record signed as another kind is not opened. Also of a
+    record the list does not name yet for want of its address (ADR-1892 section 6e). A record that does not open, or
+    whose body its contract does not allow exactly, is left out: it is never taken for one without an address."""
     from agent_platform import sublist, subscriptions  # noqa: PLC0415 - both name subscriptions by this module
 
     answer = sublist.of_org(account, org, sealed=True)
     entries = _entries(answer, "addresses")
     keys = account.org_cred_keys(org)
+    named = {str(entry["id"]): entry.get("kind") for entry in entries}
     emails: Opened = {}
     for record_id, record in sublist.records_by_id(answer).items():
         found = {"owner_id": org, "record": record}
-        kind = sublist.kind_of(found)
+        kind = named.get(record_id, "")
+        if kind not in KINDS:  # no entry, or a kind this version does not know
+            kind = sublist.kind_of(found)
         try:
             header, body = subscriptions.open_own(account, record_id, found, keys, org=org, kind=kind)
         except subscriptions.Unverifiable:

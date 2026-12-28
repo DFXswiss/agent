@@ -37,7 +37,7 @@ from tests.platform.hub.models.steps_support import filled
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_quotas import _subscription
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
-from tests.platform.hub.subscriptions.outcome_support import all_measured
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import Meter, window
 
@@ -90,7 +90,7 @@ def _record(meter: Meter, owner: Actor, record: str, *, primary: bool = False, f
         meter.hub.clock(),
         primary,
     )
-    all_measured(meter.execute)
+    seen(meter.hub)
 
 
 def _use(meter: Meter, owner: Actor, record: str, *, pool: bool, orgs: list[str]) -> None:

@@ -21,7 +21,7 @@ from agent_hub.subscriptions import usage
 from agent_hub.subscriptions.outbox import slot_of
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import usage_body
-from tests.platform.hub.subscriptions.outcome_support import all_measured
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.usage.support import Meter, window
 
 COUNTS = {"input_tokens": 100, "output_tokens": 20, "cache_read_tokens": 1000, "cache_write_tokens": 30}
@@ -50,7 +50,7 @@ def _second(meter: Meter, owner: str, *, primary: bool = True, organization: boo
         meter.hub.clock(),
         primary,
     )
-    all_measured(meter.execute)
+    seen(meter.hub)
     return record
 
 
@@ -68,7 +68,7 @@ def _record(meter: Meter, owner: Actor, *, primary: bool, kind: str = "claude_su
         meter.hub.clock(),
         primary,
     )
-    all_measured(meter.execute)
+    seen(meter.hub)
     return record
 
 

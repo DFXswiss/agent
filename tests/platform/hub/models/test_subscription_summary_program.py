@@ -41,7 +41,7 @@ from tests.platform.hub.models.test_program_limits import FAMILY
 from tests.platform.hub.models.test_program_quota import announce, as_central
 from tests.platform.hub.models.test_subscription_summary import FIXTURES, PRIMARY, _epoch, _fixture, _limit, _record
 from tests.platform.hub.orgs.support import Actor
-from tests.platform.hub.subscriptions.outcome_support import all_measured
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.usage.support import window
 from tests.platform.hub.usage.test_subscription_need import _needs
 
@@ -95,7 +95,7 @@ def _program_record(keys: Keys, *, forged: bool = False) -> None:
         keys.hub.clock(),
         keys.hub.clock(),
     )
-    all_measured(keys.execute)
+    seen(keys.hub)
 
 
 def _program_reading(keys: Keys, *windows: Json, unavailable: bool = False) -> str:

@@ -12,7 +12,7 @@ import pytest
 from agent_hub.subscriptions import need
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
-from tests.platform.hub.subscriptions.outcome_support import all_measured
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.usage.support import Meter, window
 from tests.platform.hub.usage.test_subscription_quotas import _further
 
@@ -192,7 +192,7 @@ def test_the_need_of_every_record_is_kept_by_its_id(meter: Meter, holder: str, k
             " VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, %s, %s)",
             record, owner, kind, b"ct", bytes(64), now, owner_kind, now, record == first,
         )  # fmt: skip
-    all_measured(meter.execute)
+    seen(meter.hub)
     assert meter.poll_owners(meter.low) == [owner]
 
     def report(record: str, at: str, need_: dict[str, Any] | None) -> object:

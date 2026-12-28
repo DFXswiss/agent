@@ -197,7 +197,7 @@ describe('a subscription whose reading the provider refused', () => {
     mount(t, PAGES, '/subscriptions/all');
     await listed();
     const found = within(row(PROGRAM));
-    expect(found.getByTestId('subscriptions.account.none')).toHaveTextContent(/^not verifiable$/);
+    expect(found.getByTestId('subscriptions.account.none')).toHaveTextContent(/^not verifiable \([a-z_]+\)$/);
     expect(found.queryByTestId('subscriptions.account.old')).toBeNull();
     expect(found.queryByTestId('subscriptions.need')).toBeNull();
   });

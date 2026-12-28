@@ -455,7 +455,7 @@ def test_a_record_from_before_whose_account_nobody_names_is_not_moved(account: A
     fields = new_header(id=rid, owner=account.user_id, kind=KIND, version=1, epoch=1, author=account.actor, ts=TS)
     account.hub.records[rid] = seal_credential(account.ck[1], fields, body_json(body), account.signer.sig)
     account.hub.owners[rid] = account.user_id
-    failed = {"id": rid, "state": "failed", "reason": "address_unknown"}
+    failed = {"id": rid, "provider": None, "state": "failed", "reason": "address_unknown"}
     assert orgsubs.transfer(account, _one_args(account, rid), None)["moved"] == [failed]  # type: ignore[arg-type]
     assert account.hub.owners == {rid: account.user_id}
     login = _login()
@@ -1253,9 +1253,11 @@ def test_an_own_login_that_does_not_open_is_unverifiable_before_any_job(
     `org-rotate` answers them), never as an internal error; no job is started and nothing of the login is printed."""
     monkeypatch.setattr(subscriptions, "device_keys", lambda _account, _author: None)  # `bob` is no device
     _with_key(account)
+    # the first provider's contract requires the field `email` of every record, the second provider's does not
+    unnamed = {name: value for name, value in _login().items() if name != "email"}
     made: dict[str, Callable[[], Json]] = {
         "other owner": lambda: _sealed_own(account, owner=v.pid("bob")),
-        "other kind": lambda: _sealed_own(account, kind=KIND),
+        "other kind": lambda: _sealed_own(account, kind=KIND, plain=body_json(unnamed)),
         "no header": lambda: {"header": None},
         "member": lambda: _sealed_own(account, author="bob"),
         "old epoch": lambda: _sealed_own(account, epoch=7),

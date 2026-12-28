@@ -225,9 +225,9 @@ describe('the parallel login', () => {
 
   it('names the device that offers the screen of a check for humans', async () => {
     const { t } = await world();
-    devices(t, ['subscriptions', 'subscriptions.parallel']);
+    devices(t, ['subscriptions', 'subscriptions.addresses', 'subscriptions.parallel']);
     expect((await subscriptionDevices(t.context)).screen).toBe(false);
-    devices(t, ['subscriptions', 'subscriptions.parallel', 'vnc']);
+    devices(t, ['subscriptions', 'subscriptions.addresses', 'subscriptions.parallel', 'vnc']);
     expect((await subscriptionDevices(t.context)).screen).toBe(true);
   });
 

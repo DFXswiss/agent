@@ -27,7 +27,7 @@ from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.conftest import switched_off as hub_switched_off
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import usage_body
-from tests.platform.hub.subscriptions.outcome_support import all_measured
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import Meter
 
@@ -61,7 +61,7 @@ def _record(meter: Meter, owner: Actor, *, primary: bool) -> str:
         meter.hub.clock(),
         primary,
     )
-    all_measured(meter.execute)
+    seen(meter.hub)
     return record
 
 

@@ -34,7 +34,7 @@ import { nameOrgs } from '../../src/ui/subscriptions/useUsage';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
 import { account, answer as summaryAnswer, SUMMARY, variant } from '../core/subscriptions/answer';
-import { addresses, sealedAddress, strangeAddress } from './addresses-world';
+import { addresses, strangeAddress } from './addresses-world';
 import { mount } from './chat-world';
 import { infoTexts } from './explained';
 import { names } from './org-world';
@@ -577,18 +577,18 @@ describe('who used how much: the landing page', () => {
 
   it('shows the loading state and the own login of the second provider in the detail of a person', async () => {
     const t = await world();
-    let release: (value: unknown) => void = () => undefined;
-    onUsage(t, () => new Promise((resolve) => (release = resolve)));
-    open(t);
-    expect(await screen.findByTestId('subusage.loading')).toHaveTextContent('Loading usage');
-    const alone = entry(t, { subscription_id: sub(8), people: [person(t.me.id, 10, 1, 40)] });
-    // it is in the one list like every other own one and named by its address, once its record is read
+    // it is in the one list like every other own one and named by its address
     const login = { token: 'not-real', kind: 'oauth_login', email: 'program@example.com' };
     const record = await storedRecord(t, 'openai_subscription', login, { id: sub(8) });
     const list = (await t.client.request('GET', '/v1/me/subscriptions')) as { subscriptions: object[] };
     const own = { ...list.subscriptions[0]!, id: sub(8), provider: 'openai', primary: true };
     t.client.on('GET /v1/me/subscriptions', () => ({ ...list, subscriptions: [own, ...list.subscriptions] }));
     t.client.on(`GET /v1/subscriptions/${sub(8)}`, () => ({ owner_id: t.me.id, primary: true, record }));
+    let release: (value: unknown) => void = () => undefined;
+    onUsage(t, () => new Promise((resolve) => (release = resolve)));
+    open(t);
+    expect(await screen.findByTestId('subusage.loading')).toHaveTextContent('Loading usage');
+    const alone = entry(t, { subscription_id: sub(8), people: [person(t.me.id, 10, 1, 40)] });
     const me = overall(t.me.id, 40, 1, 10, [[sub(8), 10, 1, 40]]);
     await act(async () => release(answer('five_hour', [alone], [me])));
     fireEvent.click(within(persons()[0]!).getByTestId('subusage.people.detail.toggle'));
@@ -1072,8 +1072,11 @@ describe('who used how much: one subscription', () => {
     // ADR-896: another owner's subscription the user's sessions may use through an organization of the user
     const t = await world();
     const team = '0190f000-0000-7000-8000-0000000000b1';
-    // the address sealed for the members of the organization the subscription is shared through
-    const teamAddress = await sealedAddress(t.store, team, POOL, 'pool-team@example.com');
+    // the addresses sealed for the members of the organization each subscription is or was shared through
+    const sealed = await addresses(t.store, team, {
+      [POOL]: 'pool-team@example.com',
+      [OTHER]: 'owners-own@example.com',
+    });
     t.client.on('GET /v1/me/subscriptions', () => ({
       subscriptions: [
         {
@@ -1093,7 +1096,7 @@ describe('who used how much: one subscription', () => {
           via: { pool: false, orgs: [team] },
           owner_id: OWNER,
           reading: null,
-          address: teamAddress,
+          address: sealed[POOL],
         },
       ],
     }));
@@ -1116,7 +1119,9 @@ describe('who used how much: one subscription', () => {
         [OTHER, 950, 1, null],
       ]),
     ];
-    onUsage(t, () => answer('week', [workspace, foreign(t)], across));
+    // one the list does not hold is shown by the address its entry carries (ADR-1892 section 6e)
+    const outside = { ...foreign(t), address: sealed[OTHER] };
+    onUsage(t, () => answer('week', [workspace, outside], across));
     open(t, '/subscriptions/usage?period=week');
     await waitFor(() => expect(persons()).toHaveLength(2));
     // every person of the organizations by the name of the organization the subscription is shared through

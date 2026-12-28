@@ -37,7 +37,7 @@ from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.seeding import storing
-from tests.platform.hub.subscriptions.outcome_support import all_measured, seen
+from tests.platform.hub.subscriptions.outcome_support import seen
 
 KIND = "claude_subscription"
 MAILBOX = {
@@ -468,7 +468,7 @@ def test_switched_off_the_elected_device_still_writes_its_renewal(desk: Any) -> 
         b64u_decode(record["ct"]),
         b64u_decode(record["sig"]),
     )
-    all_measured(studio.execute)
+    seen(studio.hub)
     _online(studio, device)
     key = studio.org_key(1)
     renewed = studio.desk.record(
@@ -1146,7 +1146,7 @@ def test_a_transfer_never_takes_the_new_owner_beyond_its_bound(desk: Any) -> Non
                 " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, 'org', %s, false)",
                 (uuid7(), studio.org, KIND, b"x" * 28, b"s" * 64, now, now),
             )
-        all_measured(connection.execute)
+    seen(studio.hub)
     url = f"/v1/orgs/{studio.org}/subscription-transfers/{job}/items/{record_id}"
     refused = admin.browser.put(url, json={"record": _org_record(studio, record_id, 2, admin), "expected_version": 1})
     assert refused.json() == {"error": "size_exceeded", "detail": {"reason": "first_program_full"}}

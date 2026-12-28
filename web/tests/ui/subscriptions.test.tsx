@@ -2161,10 +2161,10 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(within(account('operator:night-file')).getByTestId('subscriptions.need.why')).toHaveTextContent(
       /^the provider does not show the quota · /,
     );
-    // the one never read has no need, so its status stands in place of its figure
+    // the one never read has no need: its measurement failed, and that stands in place of its figure (section 6d)
     expect(within(account('operator:new-file')).queryByTestId('subscriptions.need')).toBeNull();
     expect(within(account('operator:new-file')).getByTestId('subscriptions.account.none')).toHaveTextContent(
-      /^Login needed$/,
+      /^measurement failed$/,
     );
     cleanup();
     mount(t, ALL, '/subscriptions');

@@ -43,8 +43,8 @@ test hub (`scripts/hub_test_server.py` starts it on `--port` with the hub's writ
   (`scripts/hub_test_requests.py`, WEB-09).
 - `POST /devices/<id>/{vms,metrics,usage,rollups}`: VMs, metric samples, usage and rollups of the monitoring screen
   (`scripts/hub_test_metrics.py`, WEB-12).
-- `POST|GET /volume/seed`, `POST /volume/{invite,joined,subscriptions,live}`: the data set of the volume gate
-  (`scripts/hub_test_volume.py`, KOR-35), cached in a lane of the volume gate (`scripts/hub_test_volume_cache.py`,
+- `POST|GET /volume/seed`, `POST /volume/{invite,joined,subscriptions,measured,live}`: the data set of the volume
+  gate (`scripts/hub_test_volume.py`, KOR-35), cached in a lane of the volume gate (`scripts/hub_test_volume_cache.py`,
   HOT-21).
 - `POST /sessions/<id>/orchestrator {"pairing_id", "pub", "pop", "fp", "forged"?}`: the keys of a main orchestrator
   session registered by the session's device (`scripts/hub_test_orchestrator.py`, ADR-082 section 6); `GET` of the
@@ -710,6 +710,8 @@ def handler(director: Director) -> type[BaseHTTPRequestHandler]:
                 return dict(volume.joined(str(body["user_id"])))
             if self.path == "/volume/subscriptions":
                 return dict(volume.subscriptions(str(body["user_id"])))
+            if self.path == "/volume/measured":
+                return dict(volume.measured(str(body["owner_id"])))
             if self.path == "/volume/live":
                 return dict(volume.live_load(float(body.get("seconds", 10)), int(body.get("rate", 200))))
             return None

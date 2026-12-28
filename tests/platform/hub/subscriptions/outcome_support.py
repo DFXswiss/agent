@@ -6,6 +6,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from tests.platform.hub.seeding import seeding
+
 FAILED = (
     "INSERT INTO hub.subscription_failure (credential_id, owner_id, cause, failed_at)"
     " SELECT id, owner_id, 'no_device', '2020-01-01Z'::timestamptz FROM hub.credential"
@@ -27,6 +29,7 @@ def all_measured(execute: Callable[[str], Any]) -> None:
 
 
 def seen(hub: Any) -> None:
-    """`all_measured` for records a client stored through the API of `hub`."""
-    with hub.pool.connection() as connection:
+    """`all_measured` for every record of `hub`, stored through its API or by a test that committed it: outside the
+    hub's pool, whose statements the guard times (`tests.platform.hub.seeding`) - this one reads every record."""
+    with seeding(hub.pool) as connection:
         all_measured(connection.execute)

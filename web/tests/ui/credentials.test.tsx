@@ -479,6 +479,9 @@ describe('credentials list', () => {
         [{ path: '/settings', element: <CredentialsSection /> }],
         `/settings?renew=${renew}#settings-credentials`,
       );
+      // the login by link and code of the first provider names no address: its owner does (ADR-1892 section 6e)
+      if (opened === 'claude')
+        fireEvent.change(await screen.findByTestId('claude.email'), { target: { value: 'claude@example.com' } });
       fireEvent.click(await screen.findByTestId(`${opened}.start`));
       expect(await screen.findByTestId(`${opened}.waiting`)).toBeVisible();
       await waitFor(() => expect(router.state.location.search).toBe(''));

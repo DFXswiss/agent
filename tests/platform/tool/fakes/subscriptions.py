@@ -322,6 +322,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         found.kind_puts.append(body)
         if found.older and "same_login" in body:
             return 400, {"error": "request_invalid", "detail": {"pointers": [""]}}
+        hub.address_rule = not found.older
         return original_kind_put(request, body, kind)
 
     original_devices = hub.r_devices

@@ -198,6 +198,8 @@ class HubFake:
         """The `account_ref` the last write of a record named (HOT-39)."""
         self.addresses: dict[tuple[str, str], Json] = {}
         """The sealed addresses the last write of a subscription's record brought (`address`, `addresses`)."""
+        self.address_rule = True
+        """Whether the hub knows the rule of the address (ADR-1892 section 6e); an older one does not."""
         self.invites: dict[str, Json] = {}
         self.devices: dict[str, list[Any]] = {}
         self.candidates: dict[str, list[Any]] = {}
@@ -823,8 +825,10 @@ class HubFake:
         named = (header["owner"], header["kind"], header["epoch"], header["version"])
         if named != (user.id, kind, user.cred_epoch, body["expected_version"] + 1):
             return 400, {"error": "request_invalid"}
-        if kind in ("claude_subscription", "openai_subscription"):
-            # no subscription is stored without its address (ADR-1892 section 6e), under the epoch of the record
+        words_only = body.get("same_login") is True or not self.address_rule
+        if kind in ("claude_subscription", "openai_subscription") and ("address" in body or not words_only):
+            # no subscription is stored without its address (ADR-1892 section 6e), under the epoch of the record; a
+            # version that changes the owner's words alone keeps the stored one
             if (body.get("address") or {}).get("epoch") != header["epoch"]:
                 detail = {"pointers": ["/address"], "reason": "address_required"}
                 return 400, {"error": "request_invalid", "detail": detail}

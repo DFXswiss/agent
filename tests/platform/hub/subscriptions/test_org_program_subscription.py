@@ -498,7 +498,7 @@ def test_a_pending_move_of_the_login_takes_no_place_of_the_further_subscriptions
                 " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, 'org', %s, false)",
                 (uuid7(), studio.org, "claude_subscription", b"x" * 28, b"s" * 64, now, now),
             )
-        all_measured(connection.execute)
+    seen(studio.hub)
     further = []
     for _ in range(2):
         record_id = uuid7()
@@ -2084,7 +2084,7 @@ def _further_program(studio: Studio) -> str:
             " updated_at, created_at, is_primary) VALUES (%s, %s, 'org', %s, 1, 1, 'h', %s, %s, now(), now(), false)",
             (UUID(header["id"]), UUID(studio.org), KIND, b"ct", bytes(64)),
         )
-        all_measured(connection.execute)
+    seen(studio.hub)
     return str(header["id"])
 
 

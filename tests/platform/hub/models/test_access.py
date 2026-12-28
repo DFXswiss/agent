@@ -34,7 +34,7 @@ from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions, _subscription
 from tests.platform.hub.orgs.support import REGISTERED, Actor, new_id
-from tests.platform.hub.subscriptions.outcome_support import all_measured
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.usage.support import window
 
 CATALOG = json.loads(TEST_MODEL_CATALOG.read_text(encoding="utf-8"))
@@ -456,7 +456,7 @@ def _further(
         keys.hub.clock(),
         keys.hub.clock(),
     )
-    all_measured(keys.execute)
+    seen(keys.hub)
     keys.execute(
         "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, %s, %s, %s)",
         record,
@@ -1092,7 +1092,7 @@ def org_further(
         T0,
         primary,
     )
-    all_measured(keys.execute)
+    seen(keys.hub)
     if kind == "claude_subscription":
         keys.execute(
             "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"

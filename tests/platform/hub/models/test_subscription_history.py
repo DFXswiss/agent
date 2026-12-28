@@ -27,7 +27,7 @@ from tests.platform.hub.models.steps_support import drained
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions, _subscription
 from tests.platform.hub.orgs.support import Actor, new_id
-from tests.platform.hub.subscriptions.outcome_support import all_measured
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.usage.support import Meter, window
 
 
@@ -43,7 +43,7 @@ def _further(meter: Meter, owner: Actor) -> str:
         meter.hub.clock(),
         meter.hub.clock(),
     )
-    all_measured(meter.execute)
+    seen(meter.hub)
     return record
 
 

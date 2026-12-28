@@ -42,7 +42,7 @@ from tests.platform.hub.quiet import quiet
 from tests.platform.hub.seeding import storing
 from tests.platform.hub.subscriptions import test_org_kas as kas
 from tests.platform.hub.subscriptions import test_org_owned as first_program
-from tests.platform.hub.subscriptions.outcome_support import all_measured
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.subscriptions.test_org_owned import _key_epoch, _online
 from tests.platform.hub.subscriptions.test_org_owned_timing import (
     AtHub,
@@ -183,7 +183,7 @@ def _further(studio: Studio, kind: str, count: int) -> list[str]:
                 " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, %s, %s, %s, %s, 'org', %s, false)",
                 (ids[-1], studio.org, kind, _header_text(record), _raw(record["ct"]), _raw(record["sig"]), now, now),
             )
-        all_measured(connection.execute)
+    seen(studio.hub)
     return ids
 
 

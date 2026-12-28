@@ -78,7 +78,7 @@ from tests.platform.hub.models.test_access_urgency import (
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.models.test_review_child import ASTRA, _accepted
 from tests.platform.hub.orgs.support import Actor, new_id
-from tests.platform.hub.subscriptions.outcome_support import all_measured
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.urgency.support import kept_as_computed
 
 WITHOUT = Switches("local", frozenset(FEATURES) - {ADMIN_PRIVATE_ACCESSES})
@@ -1149,7 +1149,7 @@ def _program_record(keys: Keys, org: str, owner_kind: str = "org") -> str:
         " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, %s, true)",
         record, org, PROGRAM_KIND, b"ct", bytes(64), T0, owner_kind, T0,
     )  # fmt: skip
-    all_measured(keys.execute)
+    seen(keys.hub)
     return record
 
 
@@ -1786,7 +1786,7 @@ def _fillers(keys: Keys, count: int, org: str | None = None) -> list[str]:
         found,
         model,
     )
-    all_measured(keys.execute)
+    seen(keys.hub)
     keys.execute(
         "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) SELECT x, u.owner_id, u.pool,"
         " u.orgs, u.set_at FROM hub.subscription_use u, unnest(%s::uuid[]) x WHERE u.credential_id = %s",

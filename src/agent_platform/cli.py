@@ -728,8 +728,7 @@ def _credential_commands(tree: Tree) -> None:
         "set-subscription",
         writing(cmd_set_program_subscription),
         "store the token of the second agent program's subscription login (stdin)",
-        example="printf '%s' \"$TOKEN\" | agent-platform credentials set-subscription --family openai "
-        "--email me@example.com",
+        example="printf '%s' \"$TOKEN\" | agent-platform credentials set-subscription --family openai",
         words="abo anmeldung login token hinterlegen speichern store openai codex chatgpt",
     )
     sub.add_argument("--family", choices=["openai"], required=True, help="the provider family of the login")

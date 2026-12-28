@@ -13,7 +13,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.subscriptions import store
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
-from tests.platform.hub.subscriptions.outcome_support import all_measured
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.usage.support import Meter, window
 
 
@@ -29,7 +29,7 @@ def _further(meter: Meter, owner: Actor) -> str:
         meter.hub.clock(),
         meter.hub.clock(),
     )
-    all_measured(meter.execute)
+    seen(meter.hub)
     return record
 
 

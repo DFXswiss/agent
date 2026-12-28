@@ -5,9 +5,11 @@ told once, and the first reading that works ends it. The same for both agent pro
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 import pytest
 
+from agent_hub.central import store as central_store
 from agent_hub.subscriptions import need
 from tests.platform.hub.usage.support import Meter, window
 from tests.platform.hub.usage.test_subscription_need import _notices
@@ -29,6 +31,12 @@ def _report(meter: Meter, record: str | None, at: str, *, family: str | None = N
     assert meter.status("quota", {**body, **named, **of}, meter.low) == ("ok", None)
 
 
+def _central(meter: Meter, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The measuring device is a central executor that takes the measurement: it alone reports the second program's
+    quota (ADR-1027), every other device gets `forbidden`."""
+    monkeypatch.setattr(central_store, "measuring", lambda _connection, _root: [UUID(meter.low.id)])
+
+
 def _kept(meter: Meter, record: str) -> list[tuple[Any, ...]]:
     return meter.rows("SELECT cause, blocker FROM hub.subscription_need WHERE credential_id = %s", record)
 
@@ -37,8 +45,10 @@ def _kept(meter: Meter, record: str) -> list[tuple[Any, ...]]:
     ("kind", "primary", "family"), [(CLAUDE, False, None), (CLAUDE, True, None), (PROGRAM, True, "openai")]
 )
 def test_a_refused_reading_is_a_need_since_the_first_refusal(
-    meter: Meter, kind: str, primary: bool, family: str | None
+    meter: Meter, monkeypatch: pytest.MonkeyPatch, kind: str, primary: bool, family: str | None
 ) -> None:
+    if family is not None:
+        _central(meter, monkeypatch)
     writer = meter.scene.writer
     record = _record(meter, writer, kind, primary=primary)
     named = None if primary and kind == CLAUDE else record
@@ -96,9 +106,12 @@ def test_a_need_the_device_names_stands_before_the_hubs_own(meter: Meter) -> Non
     assert _listed(writer)[record]["need"] == {**REFUSED, "since": first}
 
 
-def test_a_renewal_of_the_second_program_says_nothing_about_a_refused_reading(meter: Meter) -> None:
+def test_a_renewal_of_the_second_program_says_nothing_about_a_refused_reading(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The device that renews a login of the second program reports `unavailable` without a need when the renewal
     worked: it ends the need of the renewal, never the one of the reading."""
+    _central(meter, monkeypatch)
     writer = meter.scene.writer
     record = _record(meter, writer, PROGRAM)
     # nor about a measurement that failed: the record would else have no outcome and leave every list
