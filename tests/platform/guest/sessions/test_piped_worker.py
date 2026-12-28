@@ -214,11 +214,11 @@ def test_a_turn_is_run_only_for_an_accepted_prompt_and_fails_the_session_on_a_pr
     registry = PromptRegistry
 
     class Refusing(registry):  # type: ignore[misc,valid-type]
-        def decide(self, session_id: str, text: str, prompt_id: str | None = None) -> Any:
+        def decide(self, session_id: str, text: str, prompt_id: str | None = None, stage: Any = None) -> Any:
             return False, None
 
     class Broken(registry):  # type: ignore[misc,valid-type]
-        def decide(self, session_id: str, text: str, prompt_id: str | None = None) -> Any:
+        def decide(self, session_id: str, text: str, prompt_id: str | None = None, stage: Any = None) -> Any:
             raise StateError("not_found")
 
     for double in (Refusing, Broken):
@@ -231,7 +231,7 @@ def test_a_turn_is_run_only_for_an_accepted_prompt_and_fails_the_session_on_a_pr
         assert state_of(context) == "working"
 
     class Accepting(registry):  # type: ignore[misc,valid-type]
-        def decide(self, session_id: str, text: str, prompt_id: str | None = None) -> Any:
+        def decide(self, session_id: str, text: str, prompt_id: str | None = None, stage: Any = None) -> Any:
             return True, None
 
     monkeypatch.setattr(sessions, "PromptRegistry", Accepting)
