@@ -26,9 +26,9 @@ verifies, no row waits any more, and the reader's list holds the setting's repos
 Every figure is printed before it is checked, so a run of the code before the fix shows its figures too.
 
 The test of every run (ADR-3753) walks the same phases with `PLANNED_CALLS` saves each and judges no time: each lock is
-held from before the first save of its phase until the last is answered, however long that takes (`PhaseHolder`). The
-holder lets go before only when a transaction waits for the lock, and says so: no hold has ended when the last save of
-the phase is answered."""
+held from before the first save of its phase until the last is answered, by no clock of its own (`PhaseHolder`). The
+holder lets go before only when a transaction waits for the lock or its look for one fails, and counts it: no hold has
+ended when the last save of the phase is answered."""
 
 from __future__ import annotations
 
@@ -102,8 +102,10 @@ class Holder:
                     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (self.key,))
                     self.holds += 1
                     self.holding.set()
-                    self._hold(connection)
-                    self.ends += 1
+                    try:
+                        self._hold(connection)
+                    finally:  # a hold that ends by an error ends too, and counts
+                        self.ends += 1
                 time.sleep(GAP_SECONDS)
 
     def _hold(self, _connection: psycopg.Connection[Any]) -> None:
@@ -114,18 +116,20 @@ class Holder:
     def holds_running(self) -> Iterator[None]:
         self.running.set()
         self.thread.start()
-        assert self.holding.wait(10), "the holder never took the lock"
         try:
+            assert self.holding.wait(10), "the holder never took the lock"
             yield
         finally:
             self.running.clear()
             self.stopped.set()
             self.thread.join(30)
+            assert not self.thread.is_alive(), "the holder's thread did not end"
 
 
 class PhaseHolder(Holder):
     """A holder whose hold ends with the block, without a clock, so a slow save ends none. Only when another transaction
-    waits for the lock does it end before: a save that waits is then answered, not stuck for ever, and `ends` tells."""
+    waits for the lock does it end before: a save that waits is then answered and `ends` tells, instead of the test
+    running into the time limit of every test (`tests/platform/pytest.ini`)."""
 
     def _hold(self, connection: psycopg.Connection[Any]) -> None:
         while not self.stopped.wait(LOOK_SECONDS):
