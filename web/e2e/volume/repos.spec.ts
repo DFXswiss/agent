@@ -2,7 +2,7 @@
 // keep it). The lane runs no GitHub reader; the seed writes the one core repository of the volume org, `dfxswiss/agent`,
 // with the pull requests of the big task (`core_pulls` of `scripts/hub_test_volume.py`, TASK-GLANCE), as the pull
 // reader of ADR-1137 writes them: the landing page and the full list show it beside the org's membership, workgroups
-// and devices at volume, the page of one repository shows its first ten open pull requests, and their list page shows
+// and devices at volume, the page of one repository shows its first five open pull requests, and their list page shows
 // all of them (`list:repos.pulls`).
 // The tests run in this order in the project's one worker.
 import { orgPath, test } from './fixtures.ts';

@@ -113,7 +113,8 @@ async function scenario(page: Page, baseURL: string, label: string): Promise<voi
   const agents = page.getByTestId('home.person.rows');
   const agentRows = agents.getByTestId('agents.item');
   await expect(agentRows.first()).toBeVisible({ timeout: 60_000 });
-  expect(await number(agents, 'total')).toBe(WINDOW);
+  // the ten agents of the preview stand first, until the page's own first read replaces them
+  await expect.poll(() => number(agents, 'total'), { timeout: 60_000 }).toBe(WINDOW);
   // the page reads the hub's further pages while scrolling, with a bounded number of rows in the DOM
   for (let steps = 0; steps < 80 && (await number(agents, 'total')) < 5 * WINDOW; steps += 1) {
     await scrollToListEnd(page.locator('body'), 'home.person.rows', 'older');

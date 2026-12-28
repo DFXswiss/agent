@@ -82,19 +82,23 @@ export function ReleaseSignScreen() {
   return <Page key={key} place={releasePlace(place)} />;
 }
 
-/** The page of one release; `place` null: the address names none. Only a person with a live release grant approves. */
+/** The page of one release; `place` null: the address names none. Only a person with a live release grant approves; a
+ *  read of the grant or of the pull request that failed is said as such, with its code and "Try again". */
 function Page({ place }: { readonly place: PullPlace | null }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const on = useStore(mergeRequestsOn, app.store);
   const { pull, org, wg } = place ?? NONE;
   const asked = on && place !== null;
-  const held = useReleaseGrant(wg, asked);
-  const release = useReleasePull(org, pull.repo, pull.number, held === true);
+  const grant = useReleaseGrant(wg, asked);
+  const { held } = grant;
+  const found = useReleasePull(org, pull.repo, pull.number, held === true);
+  const { release } = found;
   if (place !== null && on && held === true && release !== null && release !== undefined)
     return <Signing place={place} open={release.open} />;
   const name = place === null ? '' : pullLabel(pull);
   const loading = held === null || (held && release === undefined);
+  const failed = [grant, found].find((read) => read.code !== null);
   return (
     <FullListPage<Line>
       title={t('release.sign.title', { name })}
@@ -115,7 +119,11 @@ function Page({ place }: { readonly place: PullPlace | null }) {
         ) : (
           <ListState
             on={on}
-            read={{ status: loading ? 'loading' : 'ready', code: null }}
+            read={
+              failed === undefined
+                ? { status: loading ? 'loading' : 'ready', code: null }
+                : { status: 'failed', code: failed.code, reload: failed.reload }
+            }
             words={{
               loading: 'release.approve.loading',
               failed: 'release.approve.failed',

@@ -403,7 +403,7 @@ describe('a repository', () => {
     mount(t, `/o/${t.org}/repos/DFXswiss/Backend`);
     const rows = await screen.findAllByTestId('repos.pull');
     expect(rows.map((row) => row.getAttribute('data-number'))).toEqual(['1', '2']);
-    expect(queries[0]!.toString()).toBe('repo=DFXswiss%2FBackend&limit=10&total=true');
+    expect(queries[0]!.toString()).toBe('repo=DFXswiss%2FBackend&limit=5&total=true');
     expect(within(rows[0]!).getByRole('link', { name: /#1 Change 1/ })).toHaveAttribute(
       'href',
       'https://github.com/dfxswiss/backend/pull/1',
@@ -425,18 +425,18 @@ describe('a repository', () => {
     expect(queries).toHaveLength(1);
   });
 
-  it('shows ten pull requests and leads with the number of the hub and the filters to all of them', async () => {
+  it('shows five pull requests and leads with the number of the hub and the filters to all of them', async () => {
     const t = await taskWorld();
     serveSummary(t);
     const queries: string[] = [];
     let total: number | undefined = 1000;
     t.client.on(`GET /v1/orgs/${t.org}/pulls`, (_body, target) => {
       queries.push(target.split('?')[1] ?? '');
-      const pulls = Array.from({ length: 10 }, (_, index) => pullRow(index + 1));
-      return { pulls, more: true, next: pulls[9]!.id, total };
+      const pulls = Array.from({ length: 5 }, (_, index) => pullRow(index + 1));
+      return { pulls, more: true, next: pulls[4]!.id, total };
     });
     mount(t, `/o/${t.org}/repos/dfxswiss/backend?class=draft&author=other&release=1`);
-    expect(await screen.findAllByTestId('repos.pull')).toHaveLength(10);
+    expect(await screen.findAllByTestId('repos.pull')).toHaveLength(5);
     const all = screen.getByTestId('repos.repo.show-all');
     expect(all).toHaveTextContent('Show all 1,000');
     expect(all).toHaveAttribute('href', `/o/${t.org}/repos/dfxswiss/backend/pulls?class=draft&author=other&release=1`);
@@ -446,12 +446,12 @@ describe('a repository', () => {
     await waitFor(() =>
       expect(screen.getByTestId('repos.repo.show-all')).toHaveTextContent('Show all, more than 1,000'),
     );
-    // a hub that names no number: ten of more are never shown as all of them
+    // a hub that names no number: five of more are never shown as all of them
     total = undefined;
     act(() => frames.pulls(t.store, { org_id: t.org }));
     await waitFor(() => expect(screen.getByTestId('repos.repo.show-all')).toHaveTextContent(/^Show all$/));
     expect(queries).toEqual(
-      Array(3).fill('repo=dfxswiss%2Fbackend&class=draft&author=other&release=1&limit=10&total=true'),
+      Array(3).fill('repo=dfxswiss%2Fbackend&class=draft&author=other&release=1&limit=5&total=true'),
     );
   });
 
@@ -556,7 +556,7 @@ describe('a repository', () => {
     mount(t, `/o/${t.org}/repos/dfxswiss/backend?class=draft&author=other&task=none`);
     await screen.findAllByTestId('repos.pull');
     expect(queries[0]!.toString()).toBe(
-      'repo=dfxswiss%2Fbackend&class=draft&author=other&task=none&limit=10&total=true',
+      'repo=dfxswiss%2Fbackend&class=draft&author=other&task=none&limit=5&total=true',
     );
     fireEvent.click(screen.getByTestId('repos.repo.release'));
     await waitFor(() =>
@@ -594,7 +594,7 @@ describe('a repository', () => {
     const queries = servePulls(t);
     mount(t, `/o/${t.org}/repos/dfxswiss/backend?counted=review&release=1`);
     await screen.findAllByTestId('repos.pull');
-    expect(queries[0]!.toString()).toBe('repo=dfxswiss%2Fbackend&counted_as=review&limit=10&total=true');
+    expect(queries[0]!.toString()).toBe('repo=dfxswiss%2Fbackend&counted_as=review&limit=5&total=true');
     const filter = screen.getByTestId('calm.filter.chip');
     expect(filter).toHaveTextContent('Counts on the GitHub overview as: in review');
     for (const id of ['release', 'ignored']) expect(screen.queryByTestId(`repos.repo.${id}`)).toBeNull();

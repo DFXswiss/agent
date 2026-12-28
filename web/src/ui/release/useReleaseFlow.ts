@@ -37,6 +37,7 @@ import { requestErrorCode } from '../../core/requests/client';
 import { useStore } from '../hooks/useStore';
 import { useAppEnv } from '../shell/context';
 import { useCanary } from './CanaryStep';
+import { type ReleaseRead } from './ReleaseCard';
 import { type OverviewState, useReleaseOverview } from './ReleaseOverview';
 
 /** The list page the approval is given on, and the key of its steps in the address (`ReleaseSign.tsx`). */
@@ -58,27 +59,36 @@ const PASSING: readonly string[] = [
 ];
 
 /** The release pull request `staging` -> `main` as the hub's reader names it, with whether it is open; undefined until
- *  known, null for any other pull request and on failure. */
+ *  known, null for any other pull request and on failure, which `code` names. */
 export function useReleasePull(
   org: string,
   repo: string,
   number: number,
   on: boolean,
-): { readonly open: boolean } | null | undefined {
+): ReleaseRead & { readonly release: { readonly open: boolean } | null | undefined } {
   const { app } = useAppEnv();
-  const [found, setFound] = useState<{ readonly open: boolean } | null | undefined>(undefined);
+  const [found, setFound] = useState<{
+    readonly release: { readonly open: boolean } | null;
+    readonly code: string | null;
+  } | null>(null);
+  const [round, setRound] = useState(0);
   useEffect(() => {
     if (!on) return undefined;
     let live = true;
     loadReleasePull(app.tasks, org, repo, number).then(
-      (pull) => live && setFound(isReleasePull(pull) ? { open: pull.state === 'open' } : null),
-      () => live && setFound(null),
+      (pull) => live && setFound({ release: isReleasePull(pull) ? { open: pull.state === 'open' } : null, code: null }),
+      (error: unknown) => live && setFound({ release: null, code: requestErrorCode(error) }),
     );
     return () => {
       live = false;
     };
-  }, [app, org, repo, number, on]);
-  return on ? found : undefined;
+  }, [app, org, repo, number, on, round]);
+  const reload = useCallback(() => {
+    setFound(null);
+    setRound((before) => before + 1);
+  }, []);
+  const known = on ? found : null;
+  return { release: known?.release, code: known?.code ?? null, reload };
 }
 
 /** What the page knows of the request it offers. */

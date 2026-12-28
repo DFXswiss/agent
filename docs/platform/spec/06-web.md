@@ -3612,7 +3612,7 @@ counts (§5.6c), the ones the user ignores included; the switches for release an
 nor is the number of open ones in the facts, which leaves the ignored ones out.
 When a filter changes, the rows of the filter before go at once: the list says that it reads until the hub answered.
 The author is typed by name, because the page reads only a part of the pull requests and so cannot offer every author to choose from.
-The page shows the first ten of them (`limit=10`), and "Show all {n}" with the hub's `total` leads to their list page `/o/:org/repos/:owner/:name/pulls` (§12.3c C3), which keeps the filters and reads the hub's pages of 50 after `next` while scrolling.
+The page shows the first five of them (`limit=5`), since more rows below the facts and the filters exceed the height of C2, and "Show all {n}" with the hub's `total` leads to their list page `/o/:org/repos/:owner/:name/pulls` (§12.3c C3), which keeps the filters and reads the hub's pages of 50 after `next` while scrolling.
 Its orders are the newest number first (the hub's), the oldest first and the last change first (`?sort=oldest`, `?sort=updated`).
 The hub counts up to 1,000; above that the link says "Show all, more than 1,000".
 A live frame reads the pages the list holds again and shows them at once, so the reader keeps the place.

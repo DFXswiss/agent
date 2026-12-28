@@ -103,8 +103,8 @@ function ReleaseSection({
   readonly number: number;
 }) {
   const { t } = useI18n();
-  const held = useReleaseGrant(wg, true);
-  const release = useReleasePull(org, repo, number, held === true);
+  const { held } = useReleaseGrant(wg, true);
+  const { release } = useReleasePull(org, repo, number, held === true);
   if (release === undefined || release === null) return null;
   return (
     <section

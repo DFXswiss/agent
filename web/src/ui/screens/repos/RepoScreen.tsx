@@ -1,5 +1,5 @@
 // One core repository (ADR-1035 section 7 as ADR-1137 section 9 keeps it): `/o/:org/repos/:owner/:name` - the hub's
-// figures of the repository from the summary, its CI of develop / staging / main and its first ten open pull requests
+// figures of the repository from the summary, its CI of develop / staging / main and its first five open pull requests
 // of `GET /v1/orgs/{org}/pulls?repo=owner/name` with number, title, author, head and base branch, CI, review, the time
 // of the last change and the task where the hub names one. No more are read (06-web.md section 12.3c, C3): with more,
 // one link names the hub's number of all of them and leads to their list page (`RepoListScreen`) with the filters.
@@ -15,7 +15,7 @@ import { formatNumber } from '../../../core/i18n';
 import { PULLS_COUNTED, type RepoRow } from '../../../core/repos/overview';
 import { Card } from '../../calm/Card';
 import { FilterBar } from '../../calm/FilterBar';
-import { OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
+import { OverviewList } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
 import { useI18n } from '../../i18n';
 import { BUTTON } from '../members/ActionDialog';
@@ -23,6 +23,9 @@ import { usePulls, useSummary } from './hooks';
 import { BlockedNote, Branches, ReaderNote, ReadState, repoLabel, repoPath, repoPullsPath, Status } from './parts';
 import { type Item, PullLine, Switches, useRepoFilters } from './repoPulls';
 
+/** How many of the open pull requests the page shows: below the facts and the filters of the repository, more rows make
+ *  it taller than criterion C2 allows a landing page (06-web.md section 12.3c). */
+const PULLS_SHOWN = 5;
 const MORE_LINK = 'inline-flex min-h-11 items-center text-sm font-medium text-blue-800 hover:underline md:min-h-8';
 
 /** What the summary says about the repository: the notes, the link to GitHub, the figures, the CI and the read. */
@@ -75,7 +78,7 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
   const { values, query, filters, custom, set, reset } = useRepoFilters(repo);
   // only this repository's row of the summary
   const summary = useSummary(org, { repo, limit: 1 });
-  const { status } = usePulls(org, { ...query, limit: OVERVIEW_LIMIT, total: true });
+  const { status } = usePulls(org, { ...query, limit: PULLS_SHOWN, total: true });
   const row =
     summary.kind === 'ready'
       ? (summary.summary.repos.find((item) => item.repo?.toLowerCase() === repo.toLowerCase()) ?? null)
@@ -83,7 +86,7 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
   const items: readonly Item[] = status.kind === 'ready' ? status.pulls.map((item) => ({ ...item, org })) : [];
   // a hub that names no number: the link stands while it has more than it answered, and names none
   const total = status.kind === 'ready' ? status.total : 0;
-  const more = total === null ? status.kind === 'ready' && status.next !== null : total > OVERVIEW_LIMIT;
+  const more = total === null ? status.kind === 'ready' && status.next !== null : total > PULLS_SHOWN;
   return (
     <Page
       head={

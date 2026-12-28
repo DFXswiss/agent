@@ -79,6 +79,11 @@ export const C2_ACCEPTED: Readonly<Record<string, string>> = {
   // its lists with at most ten entries (C3 applies to it)
   'route:/o/:org/pulls':
     'ADR-1516 section 12: the one page holds every view of the pull requests, each list with its first ten entries',
+  // the two former addresses that lead to that page
+  'route:/o/:org/open-pulls':
+    'ADR-1516 section 12: the one page holds every view of the pull requests, each list with its first ten entries',
+  'route:/o/:org/w/:wg/pulls':
+    'ADR-1516 section 12: the one page holds every view of the pull requests, each list with its first ten entries',
   // the start page of net free (`NetFreeScreen`, shown while `start_net_free` is on; `home.spec.ts` measures it under
   // this id; its other form, Home, below). The hubs of the volume suite have every feature on, so it shows the device capacity of ADR-1291 section
   // 1 (its charts open) below the cards of Home. The sub-page of the situations

@@ -303,6 +303,43 @@ describe('the release action', () => {
     expect(made.t.client.of('GET /v1/me/approval-passkeys')).toHaveLength(0);
   });
 
+  it('says a failed read of the grant with its code, never as a missing grant, and reads again', async () => {
+    const made = await setup();
+    await made.propose();
+    const grants = `GET /v1/workgroups/${made.t.wg}/merge-grants`;
+    let calls = 0;
+    const answer = made.t.client.routes.get(grants)!;
+    made.t.client.on(grants, (...given) => {
+      calls += 1;
+      if (calls === 1) throw new HubError('unavailable', 503);
+      return answer(...given);
+    });
+    onPage(made);
+    const failed = await screen.findByTestId('release.sign.failed');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(failed).not.toHaveTextContent('live release grant');
+    expect(screen.queryByTestId('release.sign.empty')).toBeNull();
+    fireEvent.click(screen.getByTestId('release.sign.retry'));
+    expect((await screen.findAllByTestId('release.approve.line')).length).toBeGreaterThan(0);
+    expect(calls).toBe(2);
+  });
+
+  it('says a failed read of the pull request with its code, never as a missing grant, and reads again', async () => {
+    const made = await setup();
+    await made.propose();
+    made.t.client.on(`GET /v1/orgs/${made.t.org}/pulls/DFXswiss/agent/2274`, () => {
+      throw new HubError('rate_limited', 429);
+    });
+    onPage(made);
+    const failed = await screen.findByTestId('release.sign.failed');
+    expect(failed).toHaveAttribute('data-code', 'rate_limited');
+    expect(failed).not.toHaveTextContent('live release grant');
+    made.pull();
+    fireEvent.click(screen.getByTestId('release.sign.retry'));
+    expect((await screen.findAllByTestId('release.approve.line')).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('release.sign.failed')).toBeNull();
+  });
+
   it('leads a person without a key back to the key step, and says a failed read', async () => {
     const made = await setup({ keys: 0 });
     onPage(made);

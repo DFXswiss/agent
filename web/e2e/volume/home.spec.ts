@@ -2,7 +2,10 @@
 // of the organization card), the sub-page of the situations with every task of one situation and the page of every
 // person (calm pages, ADR-796); and the start page of net free (ADR-1189) of the volume user with its own
 // subscriptions, which the route shows while the hub has `start_net_free` on. The addresses of the situation view of
-// before (`?show=`, `?by=person`) only lead to those sub-pages, measured under their own routes.
+// before (`?show=`, `?by=person`) only lead to those sub-pages, measured under their own routes. The page of the user's
+// other organizations in a situation lists the user's own organization, where the spec captures a task first (sealed
+// with the user's keys, so the seed cannot write it).
+import { PageUser } from '../helpers/user.ts';
 import { orgPath, test } from './fixtures.ts';
 import { openView } from './views.ts';
 
@@ -83,10 +86,15 @@ test('route:/o/:org/people/:person', async ({ volume }, info) => {
 });
 
 test('route:/o/:org/situation/organizations', async ({ volume }, info) => {
+  // a task to do in the user's own organization: without one the page has no organization to list
+  await volume.open('/settings');
+  const user = await PageUser.open(volume.page, volume.recoveryCode);
+  const { state } = await user.log(volume.ownOrg);
+  await user.captureTasks(volume.ownOrg, state.defaultWg, ['Task of the own organization']);
   await openView(volume, info, {
     id: 'route:/o/:org/situation/organizations',
     path: orgPath(volume.data, '/situation/organizations?show=todo'),
-    ready: (page) => page.getByTestId('home.elsewhere.of'),
+    ready: (page) => page.getByTestId('home.elsewhere.rows').locator('a').first(),
     primary: (page) => page.getByTestId('home.elsewhere.back'),
     also: ['list:home.situation.organizations'],
   });
