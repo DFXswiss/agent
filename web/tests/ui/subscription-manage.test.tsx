@@ -367,6 +367,67 @@ describe('Manage subscriptions: while the list is read', () => {
     expect(figure('logged_in')).toHaveTextContent(/2$/);
   });
 
+  /** A further subscription of either provider as the row `id(0)`, beside one of the first provider, `id(1)`. */
+  const further = (provider: string, week = 1) => async (hub: SubHub) => {
+    const login = { token: 'not-real', kind: 'oauth_login', name: 'Open', email: 'open@example.com' };
+    await hub.add(id(0), provider === 'claude' ? body({ name: 'Open' }) : login, {
+      reading: reading(week),
+      ...(provider === 'openai' && { kind: 'openai_subscription' }),
+    });
+    await hub.add(id(1), body({ name: 'Beside' }), { reading: reading(2) });
+  };
+  const PROVIDERS = [{ provider: 'claude' }, { provider: 'openai' }];
+
+  it.each(PROVIDERS)('closes the form "Use" when the record cannot be read again ($provider)', async ({ provider }) => {
+    const { hub } = await page('/subscriptions/manage', further(provider));
+    await screen.findByTestId('submanage.list');
+    await counted(2);
+    const card = choose(0, 'use');
+    expect(card.getByTestId('subuse')).toBeVisible();
+    hub.failGet.set(id(0), new HubError('unavailable', 503));
+    fireEvent.click(choose(1, 'edit').getByTestId('subcard.save'));
+    await waitFor(() => expect(card.getByTestId('subcard.state')).toHaveTextContent(/^Not checked yet$/));
+    expect(card.queryByTestId('subuse')).toBeNull();
+    hub.failGet.clear();
+    fireEvent.click(await screen.findByTestId('submanage.retry'));
+    // its actions are there, and the form does not come back by itself
+    expect(await card.findByTestId('subcard.actions')).toBeVisible();
+    expect(card.queryByTestId('subuse')).toBeNull();
+  });
+
+  it.each(PROVIDERS)('keeps an open card in the filtered full list ($provider)', async ({ provider }) => {
+    const { hub } = await page('/subscriptions/manage/all?state=logged_in&use=measure', further(provider));
+    await waitFor(() => expect(screen.getByTestId('submanage.all.count')).toHaveTextContent(/^2 of 2 entries$/));
+    const open = choose(0, 'edit');
+    fireEvent.change(open.getByTestId('subcard.name'), { target: { value: 'Half typed' } });
+    // without its record neither its state nor its use is known
+    hub.failGet.set(id(0), new HubError('unavailable', 503));
+    fireEvent.click(choose(1, 'edit').getByTestId('subcard.save'));
+    await waitFor(() => expect(open.getByTestId('subcard.state')).toHaveTextContent(/^Not checked yet$/));
+    expect(open.getByTestId('subcard.name')).toHaveValue('Half typed');
+    fireEvent.click(open.getByTestId('subcard.cancel'));
+    await waitFor(() => expect(cards('submanage.all.rows')).toEqual([id(1)]));
+  });
+
+  it.each(PROVIDERS)('keeps an open card that falls behind the first fifty ($provider)', async ({ provider }) => {
+    const { hub } = await page('/subscriptions/manage/all', async (hub) => {
+      await further(provider)(hub);
+      for (let index = 2; index < 52; index += 1)
+        await hub.add(id(index), body({ name: `Seat ${index}` }), { reading: reading(3) });
+    });
+    const shown = () => screen.getByTestId('submanage.all.rows');
+    await waitFor(() => expect(screen.getByTestId('submanage.all.count')).toHaveTextContent(/^52 entries$/));
+    expect(shown()).toHaveAttribute('data-shown', '50');
+    const open = choose(0, 'edit');
+    fireEvent.change(open.getByTestId('subcard.name'), { target: { value: 'Half typed' } });
+    // the next read puts it last
+    hub.rows.get(id(0))!.reading = reading(99);
+    fireEvent.click(choose(1, 'edit').getByTestId('subcard.save'));
+    await waitFor(() => expect(cards('submanage.all.rows').at(-1)).toBe(id(0)));
+    expect(cards('submanage.all.rows')).toHaveLength(52);
+    expect(open.getByTestId('subcard.name')).toHaveValue('Half typed');
+  });
+
   it('shows an own login that does not verify as "Not verifiable", also while the hub names its need', async () => {
     await page('/subscriptions/manage', async (hub) => {
       await ownSessions('openai', true)(hub);

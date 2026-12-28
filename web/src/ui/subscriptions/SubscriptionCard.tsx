@@ -12,7 +12,7 @@
 // as its active admin manages it: no use (an organization's subscription serves its own sessions) and "Move back to
 // me"; an own one offers "Move to an organization" to an admin of one (`MoveSubscription.tsx`). Every card names its
 // provider beside the state; a mailbox is the first provider's only until #3379 builds the second one's automatic login.
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   type Program,
@@ -43,6 +43,12 @@ import { UseEditor } from './UseEditor';
 import '../../core/i18n/lazy/subscription-login';
 
 type Open = 'none' | 'login' | 'edit' | 'use' | 'mailbox' | 'move' | 'remove';
+
+/** What the form "Name and note" edits, '' for none. */
+interface Labels {
+  readonly name: string;
+  readonly note: string;
+}
 
 /** Whether the subscription `id` has an open form now. */
 export type OnOpen = (id: string, open: boolean) => void;
@@ -141,7 +147,7 @@ export function SubscriptionCard({
   readonly onChanged: () => void;
   /** After a move, which changes the own list and the organization's (default `onChanged`). */
   readonly onMoved?: () => void;
-  /** Told when a form of the card opens and when it closes, for a short list that keeps an open card. */
+  /** Told when a form of the card opens and when it closes, for a list that keeps an open card. */
   readonly onOpen?: OnOpen;
 }) {
   const { app } = useAppEnv();
@@ -160,11 +166,26 @@ export function SubscriptionCard({
   }, [busy, id, onOpen]);
   // the labels the edit form opened with: only a field changed against what the person saw there is written, also when
   // the record is read again below the open form
-  const [seen, setSeen] = useState({ name: '', note: '' });
+  const [seen, setSeen] = useState<Labels>({ name: '', note: '' });
   const [name, setName] = useState('');
   const [note, setNote] = useState('');
+  // what was written since the record shown here (`over`) was read: the form opens with it until the next one arrives
+  const [written, setWritten] = useState<{ readonly over: Subscription; readonly labels: Partial<Labels> } | null>(
+    null,
+  );
+  const latest = useRef(item);
+  useEffect(() => {
+    latest.current = item;
+  }, [item]);
+  const wrote = (labels: Partial<Labels>) => {
+    const over = latest.current;
+    setSeen((before) => ({ ...before, ...labels }));
+    setWritten((before) => ({ over, labels: { ...(before?.over === over && before.labels), ...labels } }));
+  };
+  // a record that could not be read again has no use to change: the form goes, so the card has its actions
+  if (open === 'use' && item.use === null) setOpen('none');
   const edit = () => {
-    const labels = { name: item.name ?? '', note: item.note ?? '' };
+    const labels = { name: item.name ?? '', note: item.note ?? '', ...(written?.over === item && written.labels) };
     setSeen(labels);
     setName(labels.name);
     setNote(labels.note);
@@ -185,8 +206,20 @@ export function SubscriptionCard({
   const saveLabels = (event: FormEvent) => {
     event.preventDefault();
     void run(async () => {
-      if (name.trim() !== seen.name) await renameManaged(app.tasks, item, name);
-      if (note.trim() !== seen.note) await noteManaged(app.tasks, item, note);
+      const renamed = name.trim() !== seen.name;
+      if (renamed) {
+        await renameManaged(app.tasks, item, name);
+        wrote({ name: name.trim() });
+      }
+      if (note.trim() === seen.note) return;
+      try {
+        await noteManaged(app.tasks, item, note);
+      } catch (error) {
+        // the new name is written all the same, so the list is read again below the open form
+        if (renamed) onChanged();
+        throw error;
+      }
+      wrote({ note: note.trim() });
     });
   };
   // a name is asked for; a subscription that has none (titled by its address) may stay without

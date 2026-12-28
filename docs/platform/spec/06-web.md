@@ -4789,6 +4789,7 @@ The records are read side by side and each row appears as soon as it is read, so
 When the list itself cannot be read again, the rows shown before stay below "Not all subscriptions could be loaded" with "Try again".
 Until every row is read, and after such a failure, the figures read "–" and the full list states no number.
 The same holds while the list is read again after a change: its rows stay, and the numbers come back when that read has ended.
+All of this holds for the list of an organization as well: its rows stay while it is read again and beside a failure, and no number of it is stated until it is read.
 A subscription is one line: its name and address, its provider, its state in one word
 with a tone (the long explanation, the code of a record that does not verify, the note and the own mailbox are a
 detail that opens below the line on request) and its use in one word (own sessions, shared with sessions, only
@@ -4802,7 +4803,10 @@ The Claude one is changed there only, so its link reads "Log in now" and opens t
 Every form opens below the line and works
 as before; while one is open the actions are away.
 A subscription with an open form stays among the rows of the landing page until the form is closed, also when others come before it meanwhile; the last row without an open form makes way.
-"Name and note" opens with what the record holds now, and saving writes only the field the person changed there.
+In the full list it stays as well when a read changes its state, its use or its place in the order: it passes the filters "State" and "Use", and while a form is open the list shows every row.
+"Name and note" opens with what the record holds now, or with what was just written until the record is read again, and saving writes only the field the person changed there.
+A name that was written stays written when the note could not be saved; the form then compares with that name.
+The form "Use" closes when the record cannot be read again, so the row has its actions.
 German addresses the person as "du" and says "Session".
 
 - Preference (`auto`, `subscription`, `api_key`, `platform`) and model choice (`PUT /v1/me/settings`).
