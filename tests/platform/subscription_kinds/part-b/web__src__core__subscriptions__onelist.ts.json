@@ -1,0 +1,9 @@
+{
+  "source": "web/src/core/subscriptions/onelist.ts",
+  "why": "The one list is put together from rows of its own for each program.",
+  "found": {
+    "alias": 5,
+    "value": 1,
+    "term": 2
+  }
+}

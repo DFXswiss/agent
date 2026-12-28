@@ -1,0 +1,8 @@
+{
+  "source": "src/agent_hub/subscriptions/summary.py",
+  "why": "A row without a family is one of the first provider.",
+  "found": {
+    "alias": 1,
+    "value": 2
+  }
+}

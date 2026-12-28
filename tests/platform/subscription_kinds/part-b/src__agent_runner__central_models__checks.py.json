@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_runner/central_models/checks.py",
+  "why": "The central check takes only the subscriptions of one kind.",
+  "found": {
+    "alias": 1
+  }
+}

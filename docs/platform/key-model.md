@@ -1461,6 +1461,11 @@ bearing on keys).
     No new key, no new key holder.
   - Status: none
   - Section: –
+- Concept: [E-100](KONZEPT.md#e-100)
+  - Bearing on the key model: The subscriptions of all agent programs are treated the same: a rule on how the platform treats a record, not on who holds its key.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried
