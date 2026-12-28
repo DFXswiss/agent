@@ -159,7 +159,7 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 """The guard's workflow files this repository removed (ADR-871 section 7, phase 3); the consumer examples
 (`examples/a38-guard.yml`, `examples/a38-pr-event.yml`) stay for the repositories that still run the guard."""
 CONTROL_PINS = {
-    "auto-release-pr.yaml": "dfa26c60b13560f732b1cb335d1d40c19e22aaf1bd6748064353bc4cbc770783",
+    "auto-release-pr.yaml": "59ea5ce86a7d59f95442b3a47333e5c2477b2b5aaf883d0a0c8e6ffaa822f478",
     "platform-release-source.yml": "8b467de2058f75b81628ae9d40d129013808f4a4be89d95a8545cf177d5152ed",
     RELEASE_GATE_FILE: "6dbda8cf365bc5686a3571fd497476dc8ad0f9aaa79659f7821ed7779efc300c",
 }

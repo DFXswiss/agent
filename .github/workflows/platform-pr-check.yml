@@ -355,9 +355,9 @@ jobs:
           fi
           echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
           exit 1
-      # A head of develop is open from the start of each run (ADR-957, addendum "Every head of develop gets its light
-      # result"), so a re-run that is cut off never leaves the result of the run before it. The job `check` posts the
-      # result; runs of one head wait for each other, so the run that started last always decides.
+      # A head of develop is open from this step of each run on (ADR-957, addendum "Every head of develop gets its light
+      # result"), so a re-run that is cut off after it never leaves the result of the run before it. The job `check`
+      # posts the result; runs of one head wait for each other, so the run that posted last always decides.
       - name: Open the light result of this head of develop
         if: github.ref == 'refs/heads/develop' && (github.event_name == 'push' || inputs.head == github.sha)
         env:

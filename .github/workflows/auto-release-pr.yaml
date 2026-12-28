@@ -162,7 +162,8 @@ jobs:
 
       # After the release pull requests, so they still open within seconds, and also when that step failed. The runs of
       # platform-pr-check.yml for the commit post `running` and their result; the newest of those always stands on top:
-      # the step posts nothing where one is there, and one that came between its read and its post it posts again.
+      # the step posts nothing where one is there, and one that came between its read and its post it posts again, with
+      # `#shown-again` at its link: so the step knows a post of its own also when GitHub's answer to it was lost.
       # It also opens the tip of develop: a run of this workflow for an older commit may have replaced the waiting one
       # of the tip, since GitHub keeps one waiting run per group.
       - name: Show the light checks of this head of develop as open
@@ -176,20 +177,21 @@ jobs:
           set -euo pipefail
           page="$GITHUB_SERVER_URL/$REPO/actions/workflows/platform-pr-check.yml"
           tab=$'\t'
+          again="#shown-again"
           open="pending${tab}no finished run of platform-pr-check for this commit yet${tab}${page}"
           show() {
-            local sha="$1" mine=" " try list top other value id state text url
+            local sha="$1" try list top other value state text url
             for try in 1 2 3 4 5 6; do
               if [ "$try" -gt 1 ]; then sleep 1; fi
-              # newest first; the link tells a light run's status from the open one of this step
+              # newest first; the link tells a light run's own status from the posts of this step
               list=$(gh api --paginate "repos/$REPO/commits/$sha/statuses?per_page=100" \
-                --jq '.[] | select(.context == env.CONTEXT) | [.id, .state, .description, .target_url] | @tsv') || continue
+                --jq '.[] | select(.context == env.CONTEXT) | [.state, .description, .target_url] | @tsv') || continue
               top="" other=""
-              while IFS="$tab" read -r id state text url; do
-                if [ -z "$id" ]; then continue; fi
-                value="${state}${tab}${text}${tab}${url}"
+              while IFS="$tab" read -r state text url; do
+                if [ -z "$state" ]; then continue; fi
+                value="${state}${tab}${text}${tab}${url%"$again"}"
                 if [ -z "$top" ]; then top="$value"; fi
-                if [ "$url" != "$page" ] && [[ "$mine" != *" $id "* ]]; then
+                if [ "$url" != "$page" ] && [[ "$url" != *"$again" ]]; then
                   other="$value"
                   break
                 fi
@@ -199,9 +201,9 @@ jobs:
                 return 0
               fi
               IFS="$tab" read -r state text url <<< "${other:-$open}"
-              id=$(gh api -X POST "repos/$REPO/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
-                -f description="$text" -f target_url="$url" --jq .id) || continue
-              mine="$mine$id "
+              if [ -n "$other" ]; then url="$url$again"; fi
+              gh api -X POST "repos/$REPO/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
+                -f description="$text" -f target_url="$url" > /dev/null || continue
             done
             echo "::error::the commit status '$CONTEXT' was not confirmed on $sha"
             return 1
