@@ -11,6 +11,7 @@ import itertools
 import json
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
@@ -20,7 +21,7 @@ from websockets.sync.client import connect
 from agent_platform import hostchrome
 from agent_platform.state import Home
 
-from .support import NAMES, NO_PROXY, Json, Pages, operate, ref_of
+from .support import NAMES, NO_PROXY, SLOW_NAMES, Json, Pages, operate, ref_of
 
 
 @pytest.mark.parametrize("kind", ["real_chrome", "windowed_chrome"])
@@ -379,71 +380,93 @@ def test_a_page_takes_no_fullscreen_and_no_lock_in_a_windowed_chrome(
     assert _window_state(user_home, target) == "normal"
 
 
-OWNER_MARGIN = 0.75
-"""How much later than the same page opened with nothing paused (measured in the same test) an owner's tab opened
-while an operation runs may ask its site first (Review 2 of #1044 at 3ffb8b6, defect 1; Review 1 pass 22 at b6b1699:
-relative, since the page's own load time depends on the machine). It covers the bridge's own work for a new tab
-(attach, resume, the paused request) on a slow runner under coverage - 0.29 s on a hosted runner (platform-runner run
-49291998056), where 0.1 failed - and stays well below every stall it guards against: a bridge that does not read while
-it waits holds the tab for most of `OWNER_SETTLE` (`type`), 3 s (`first own lookup`) or 12 s (`navigate`)."""
-OWNER_SETTLE = 2.0
-"""The settling waits of a `type` in this test, longer than `hostchrome.SETTLE_SECONDS` (0.5 s), so a bridge that
-sleeps through them would hold the owner's new tab far longer than `OWNER_MARGIN` instead of about as long."""
-OWNER_OPEN = 1.0
-"""When the owner's new tab opens into a `type` of this test: inside its first settling wait (`OWNER_SETTLE`), not
-0.15 s into it, before that wait - then a sleeping bridge held it only about `STILL_SECONDS` and escaped the margin in
-some runs (Review 2 of #1171 at 002ab9b)."""
-OWNER_GAP = 0.75
-"""The longest pause an owner's tab already open may make in asking its site every 50 ms while an operation runs. It
-covers the delays a slow runner under coverage and extra load adds by itself - gaps of 0.52 to 0.63 s in a `navigate`
-(Reviews 1 and 2 of #1171), where 0.3 was the next likely failure - and stays well below the pauses it guards against:
-at 3ffb8b6 the open tab stood still about as long as the new one, about a second in a `type` and about 12 s in a
-`navigate`. A bridge that sleeps through its waits or resolves names in place holds up the new tab (`OWNER_MARGIN`) and
-the `navigate` (its bound below), not the open one: its gap stayed below 0.1 s in both simulations (#1177)."""
+OWNER_PATIENCE = 20.0
+"""How long the test below keeps the bridge busy for the owner's tabs at most: far more than a page needs on a slow
+machine, so only a bridge that holds them up gets there - and the test fails."""
+OWNER_BEATS = 3
+"""How often the owner's tab already open asks its site while the bridge is busy before the bridge may go on: more than
+the requests that were on their way when it became busy."""
 
 
-def _first_beat(user_home: Path, url: str, tag: str) -> float:
-    """Open an owner's page that asks its site (`BEAT`) and wait for its first request (tagged `tag`): how long after
-    it was asked for."""
-    asked = _open_owner_tab(user_home, url)
-    until = time.monotonic() + 10
-    while True:
-        beats = [at for found, at in list(Pages.beats) if found == tag]
-        if beats:
-            return beats[0] - asked
-        assert time.monotonic() < until, f"the owner's page {tag} never asked its site"
+def _within_patience(condition: Callable[[], bool]) -> bool:
+    """Whether `condition` came true, waited for at most `OWNER_PATIENCE`."""
+    until = time.monotonic() + OWNER_PATIENCE
+    while not condition():
+        if time.monotonic() > until:
+            return False
         time.sleep(0.005)
+    return True
 
 
-def _open_owner_tab(user_home: Path, url: str) -> float:
+def _open_owner_tab(user_home: Path, url: str) -> None:
     """Open a page of the owner's in the real Chromium at `url`, in a window of its own so it stays shown (a hidden
     tab's timers are slowed by the browser itself), through a connection of its own to the browser's endpoint as
-    another program of the owner's would: when it was asked for."""
+    another program of the owner's would."""
     port, path = (user_home / hostchrome.ACTIVE_PORT).read_text().split("\n")[:2]
-    asked = time.monotonic()
     with connect(f"ws://127.0.0.1:{port}{path}", origin=None, **NO_PROXY) as owner:
         made = {"id": 1, "method": "Target.createTarget", "params": {"url": url, "newWindow": True}}
         owner.send(json.dumps(made))
         assert "targetId" in json.loads(owner.recv(timeout=5.0))["result"]
-    return asked
 
 
-def _slow_first_own_lookup(patch: pytest.MonkeyPatch) -> float:
-    """This computer's own addresses never found yet, and their lookup takes 3 s (Review 1 pass 21 of #1044 at
-    0cb6abb); the owner's tab opens 0.5 s into the operation (answered)."""
+class OwnerAtWork:
+    """The owner while the bridge is busy: `begin` opens a new tab at `url` (tagged `new`) in a thread of its own, once;
+    `went_on` is set when that tab asked its site and the one already open (tagged `open`) asked its own `OWNER_BEATS`
+    times, both since `begin`."""
+
+    def __init__(self, user_home: Path, url: str) -> None:
+        self.went_on = threading.Event()
+        self.before = 0
+        self.calls = itertools.count()
+        self.thread = threading.Thread(target=self._work, args=(user_home, url), daemon=True)
+
+    def begin(self) -> None:
+        if next(self.calls) == 0:
+            self.before = len(Pages.beats)
+            self.thread.start()
+
+    def _work(self, user_home: Path, url: str) -> None:
+        _open_owner_tab(user_home, url)
+        if _within_patience(self._asked):
+            self.went_on.set()
+
+    def _asked(self) -> bool:
+        tags = [tag for tag, _at in Pages.beats[self.before :]]
+        return "new" in tags and tags.count("open") >= OWNER_BEATS
+
+
+def _busy_settling(patch: pytest.MonkeyPatch, owner: OwnerAtWork) -> None:
+    """The first settling wait of a `type` goes on, as the bridge itself waits, until the owner's tabs went on."""
+    waiting = hostchrome.Browser.wait
+
+    def settle(browser: hostchrome.Browser, seconds: float) -> None:
+        if seconds == hostchrome.SETTLE_SECONDS and not owner.went_on.is_set():
+            owner.begin()
+            until = time.monotonic() + OWNER_PATIENCE
+            while not owner.went_on.is_set() and time.monotonic() < until:
+                waiting(browser, seconds)
+            assert owner.went_on.is_set(), "the owner's tabs stood still while the bridge settled"
+        waiting(browser, seconds)
+
+    patch.setattr(hostchrome.Browser, "wait", settle)
+
+
+def _busy_first_own_lookup(patch: pytest.MonkeyPatch, owner: OwnerAtWork) -> None:
+    """This computer's own addresses never found yet, and their lookup ends only once the owner's tabs went on (Review
+    1 pass 21 of #1044 at 0cb6abb)."""
     finding = hostchrome._find_own
 
     def slowly() -> None:
-        time.sleep(3.0)
+        owner.begin()
+        assert owner.went_on.wait(OWNER_PATIENCE), "the owner's tabs stood still during the lookup"
         finding()
 
     patch.setattr(hostchrome, "_find_own", slowly)
+    patch.setattr(hostchrome, "OWN_FIRST_SECONDS", 2 * OWNER_PATIENCE)
     patch.setitem(hostchrome._own, "at", -hostchrome.OWN_SECONDS)
     patch.setitem(hostchrome._own, "asking", None)
-    return 0.5
 
 
-@pytest.mark.timing  # wall-clock bounds (CONTRIBUTING: `timing`)
 @pytest.mark.parametrize("kind", ["real_chrome", "windowed_chrome"])
 @pytest.mark.parametrize("action", ["type", "navigate", "first own lookup"])
 def test_the_owners_tabs_run_on_while_the_bridge_is_busy_in_the_real_chrome(
@@ -452,64 +475,64 @@ def test_the_owners_tabs_run_on_while_the_bridge_is_busy_in_the_real_chrome(
     """Review 2 of #1044 at 3ffb8b6, defect 1, in a headless and a windowed Chromium: while an operation runs, every new
     page of the browser and every request of the browser passes the bridge first; the owner's go on only when the
     bridge reads the browser's messages. At 3ffb8b6 the bridge did not read while it slept (a click's or a typed
-    Enter's settling) or while the system resolved a name of its tab's requests: an owner's tab opened 0.15 s into a
-    `type` with `submit` stood still for about a second, one opened during a `navigate` to a page with images of four
-    names whose lookups take 3 s each for about 12 s, and a tab already open paused as long. Now the bridge keeps
-    reading while it waits and resolves names in threads of its own, at most `RESOLVE_SECONDS` each (a name not resolved
-    by then fails its request): the new tab asks its site within `OWNER_MARGIN` of the same page opened with nothing
-    paused (measured just before; in the `type` it opens `OWNER_OPEN` into it, inside the first of its settling waits,
-    which are lengthened to `OWNER_SETTLE`), the open one never
-    pauses longer than `OWNER_GAP`, and the `navigate` ends without waiting for the four lookups. Review 1 pass 21 at
-    0cb6abb: the first lookup of this computer's own addresses (`first own lookup`: 3 s, reached when the four names
-    resolve to a public address at once) ran in place while the requests were paused - an owner's tab opened 0.5 s into
-    that first operation waited for it; now the operation finds them before it pauses anything."""
+    Enter's settling) or while the system resolved a name of its tab's requests: an owner's tab opened into a `type`
+    with `submit` stood still for about a second, one opened during a `navigate` to a page with images of four names
+    whose lookups take 3 s each for about 12 s, and a tab already open paused as long. Now the bridge keeps reading
+    while it waits and resolves names in threads of its own, at most `RESOLVE_SECONDS` each (a name not resolved by then
+    fails its request). Review 1 pass 21 at 0cb6abb: the first lookup of this computer's own addresses (`first own
+    lookup`, reached when the four names resolve to a public address at once) ran in place while the requests were
+    paused; now the operation finds them before it pauses anything.
+
+    The order of the events shows it, no time: the bridge becomes busy - in the first settling wait, in the lookups of
+    the names, in that first lookup - and stays so until the owner's new tab, opened meanwhile, asked its site and the
+    open one went on asking its own (`OwnerAtWork`). A bridge that holds them up stays busy until `OWNER_PATIENCE` and
+    fails. The `navigate` gives up all four lookups while they still run, never waiting for one."""
     base = str(request.getfixturevalue(kind))
     patch = cast(pytest.MonkeyPatch, request.getfixturevalue("monkeypatch"))
+    owner = OwnerAtWork(user_home, base.replace("/start", "/beat?new"))
+    answered = threading.Event()
+    begun: set[str] = set()
+    ended: list[str] = []
 
     def slow(host: str) -> list[str]:
         if host.startswith("slow") and action == "first own lookup":
             return ["203.0.113.40"]
         if host.startswith("slow"):
-            time.sleep(3.0)
+            begun.add(host)
+            owner.begin()
+            answered.wait(OWNER_PATIENCE)
+            ended.append(host)
         return list(NAMES.get(host, []))
 
+    def give_up() -> None:
+        """The time of the lookups is over once the owner's tabs went on and all four of them run."""
+        if _within_patience(lambda: owner.went_on.is_set() and len(begun) == SLOW_NAMES):
+            patch.setattr(hostchrome, "RESOLVE_SECONDS", 0.0)
+
     patch.setattr(hostchrome, "resolve", slow)
-    delay = _slow_first_own_lookup(patch) if action == "first own lookup" else 0.15
     if action == "type":
         page = operate(home, user_home, "host.browser.navigate", {"url": base.replace("/start", "/handled")})
         params: Json = {"target": ref_of(page["snapshot"], '- textbox "Alpha"'), "text": "x", "submit": True}
         op_type = "host.browser.type"
-        patch.setattr(hostchrome, "SETTLE_SECONDS", OWNER_SETTLE)  # a stall far above `OWNER_MARGIN`
-        delay = OWNER_OPEN  # inside the first settling wait, not before it
     else:
         params = {"url": base.replace("/start", "/names-of-slow-lookups"), "snapshot": False}
         op_type = "host.browser.navigate"
     Pages.beats.clear()  # also the beats of an earlier test's pages
-    _first_beat(user_home, base.replace("/start", "/beat?open"), "open")
-    baseline = _first_beat(user_home, base.replace("/start", "/beat?base"), "base")  # nothing paused
-    opened: list[float] = []
-    fresh = base.replace("/start", "/beat?new")
-    later = threading.Timer(delay, lambda: opened.append(_open_owner_tab(user_home, fresh)))
-    Pages.beats.clear()
-    started = time.monotonic()
-    later.start()
-    answer = operate(home, user_home, op_type, params)
-    ended = time.monotonic()
-    later.join()
-    time.sleep(0.5)
-    beats = list(Pages.beats)
-    new = [at for tag, at in beats if tag == "new"]
-    open_beats = [started, *(at for tag, at in beats if tag == "open" and started <= at <= ended), ended]
-    first = new[0] - opened[0] if new and opened else float("inf")
-    gap = max(after - before for before, after in itertools.pairwise(open_beats))
-    took = ended - started
-    measured = (
-        f"{kind} {action}: operation {took:.2f} s, new tab first {first:.3f} s"
-        f" (nothing paused {baseline:.3f} s), open tab gap {gap:.3f} s"
-    )
-    print("MEASURED", measured)
+    _open_owner_tab(user_home, base.replace("/start", "/beat?open"))
+    assert _within_patience(lambda: "open" in [tag for tag, _at in list(Pages.beats)]), "the open tab asks its site"
+    if action == "type":
+        _busy_settling(patch, owner)
+    elif action == "first own lookup":
+        _busy_first_own_lookup(patch, owner)
+    else:
+        patch.setattr(hostchrome, "RESOLVE_SECONDS", 2 * OWNER_PATIENCE)
+        threading.Thread(target=give_up, daemon=True).start()
+    try:
+        answer = operate(home, user_home, op_type, params)
+        still_running = (len(begun), list(ended))
+    finally:
+        answered.set()
     assert answer["ok"] is True, answer
-    assert first < baseline + OWNER_MARGIN, measured
-    assert gap < OWNER_GAP, measured
+    assert owner.went_on.is_set(), "the operation ended before the owner's tabs went on"
     if action == "navigate":
-        assert ended - started < hostchrome.RESOLVE_SECONDS + 3.0, measured  # never the four lookups one by one
+        assert still_running == (SLOW_NAMES, [])  # never the four lookups one by one
