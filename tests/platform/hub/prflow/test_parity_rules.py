@@ -2299,6 +2299,7 @@ def test_a_stale_write_stands_for_no_record_that_could_not_run_any_more(
 LONG_GREEN: list[tuple[Rows, tuple[str, str]]] = [
     ({"runs": _both(-60, -50)}, NOTHING),  # green for all of the time the order was owed
     ({"runs": _both(-60, 20)}, NOTHING),  # for more than an hour of it
+    ({"runs": (*_both(-60, -50), *_both(70, 80, first=11))}, NOTHING),  # and they ran again only after it
     ({"runs": _both(-60, 40)}, WAITED),  # not long enough to be sure the coordinator read it
     ({"runs": _both(-60, 95)}, WAITED),
     ({"runs": (*_both(-60, -50), *_both(20, 50, first=11))}, WAITED),  # they ran again in between
@@ -2317,10 +2318,64 @@ def test_checks_pending_explains_no_review_2_of_a_head_that_is_green_for_long(
     assert _judged("review_2", replace(history, runs=None)) == [WAITED]
 
 
+def _again(name: str, history: History, seen: float) -> list[tuple[str, str]]:
+    kinds = parity.STARTS if name in parity.STARTS else (name,)
+    span = (AT - timedelta(days=30), AT + timedelta(days=30))
+    return [(c.result, c.cause) for c in parity.judge_again(history, *span, _at(seen)) if c.kind in kinds]
+
+
+@pytest.mark.parametrize("name", KINDS)
+def test_what_came_after_the_first_comparison_takes_no_difference_away(name: str) -> None:
+    """The fact was kept only after it: the later comparison does not judge the case, and one that saw it does."""
+    history = _history(name, _intent(name), KINDS[name].fact(5, A))
+    old = {run.id for run in _history(name, _intent(name)).runs or ()}
+    runs = tuple(r if r.id in old and r.ended < AT else replace(r, written=_at(6)) for r in history.runs or ())
+    history = replace(history, runs=runs)
+    assert _judged(name, history) == [("agree", "matched")]
+    assert _again(name, history, 5000) == [("agree", "matched")]
+    assert _again(name, history, 4) == [("not_judged", "seen_later")]
+
+
+def test_a_difference_stays_one_when_it_is_compared_again() -> None:
+    history = _history("review_1", _intent("review_1"), LEFT)
+    for seen in (5, 5000):
+        assert _again("review_1", history, seen) == _judged("review_1", history) == [NOTHING]
+
+
+def test_a_run_whose_state_is_newer_counts_as_one_that_still_went() -> None:
+    """The mirror kept only its newest state: it may have gone on when the first comparison saw it."""
+    history = _history("ci_cancel", _intent("ci_cancel"), KINDS["ci_cancel"].fact(5, A))
+    late = replace(history, runs=tuple(replace(run, written=_at(700)) for run in history.runs or ()))
+    assert _judged("ci_cancel", late) == [("agree", "matched")]
+    assert _again("ci_cancel", late, 600) == [("not_judged", "seen_later")]
+
+
+def test_what_no_row_dates_explains_nothing_once_the_pull_request_changed() -> None:
+    """Its route, and the measured results its head holds, may be newer than the first comparison."""
+    history = _history("review_1", _job("review_1")(5, A), updated=_at(600))
+    assert _judged("review_1", history) == [("unexplained", "no_intent")]
+    for held in (replace(history, route="release"), replace(history, measured=True)):
+        explained = _judged("review_1", held)
+        assert [result for result, _ in explained] == ["explained"]
+        assert _again("review_1", held, 700) == explained
+        assert _again("review_1", held, 500) == [("not_judged", "seen_later")]
+    unknown = replace(history, route=None)
+    assert _again("review_1", unknown, 500) == _judged("review_1", unknown) == [("not_judged", "route_not_kept")]
+
+
+def test_a_day_led_in_part_is_judged_for_that_part() -> None:
+    """The order stood from 10:00 to 11:30, and the hub led until 10:40."""
+    led = ((_at(-600), _at(40)),)
+    waits = _history("review_1", _intent("review_1"), LEFT, drives=(_drive(TURN),), led=led)
+    assert _judged("review_1", waits) == [("not_judged", "reason_not_kept")]
+    assert _judged("review_1", replace(waits, drives=(DRIVEN,))) == [NOTHING]
+    assert _judged("review_1", replace(waits, led=((_at(-600), _at(90)),))) == [WAITED]
+
+
 def test_no_kept_reason_explains_an_order_while_the_hub_does_not_lead() -> None:
     history = _history("review_1", _intent("review_1"), LEFT, drives=(_drive(TURN),))
     assert _judged("review_1", history) == [WAITED]
-    unled = replace(history, leads=False)
+    unled = replace(history, led=())
     assert _judged("review_1", unled) == [("not_judged", "reason_not_kept")]
     assert _judged("review_1", replace(unled, jobs=(("review_1", A, _at(50)),))) == [("agree", "matched")]
     # a job the session got stands until a row of its end

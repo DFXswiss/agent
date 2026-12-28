@@ -17,9 +17,9 @@ from typing import Any, NamedTuple
 import pytest
 
 from agent_hub.audit.detail_schemas import DETAIL_SCHEMAS
-from agent_hub.coordinator import jobs, machine
+from agent_hub.coordinator import jobs, machine, store
 from agent_hub.coordinator.machine import Order, Review, State
-from agent_hub.prflow import parity, parity_waits
+from agent_hub.prflow import parity, parity_led, parity_waits
 from agent_hub.prflow.parity_waits import (
     FORBIDS,
     LIGHT_RED,
@@ -214,7 +214,65 @@ def test_while_the_hub_does_not_lead_only_a_job_holds_an_order_and_nothing_is_fr
     assert Standing(NOW, "observe", "turn_open").held("review_1", HEAD, leads=False) is None
     drive = _of((0, "observe", {"reason": "turn_open"}))
     assert drive.waited("review_1", HEAD, NOW, None) is True
-    assert drive.waited("review_1", HEAD, NOW, None, leads=False) is None
+    assert drive.waited("review_1", HEAD, NOW, None, led=()) is None
+
+
+def _reasons(before: State, shows: dict[str, Any], later: timedelta, *, leads: bool) -> set[str]:
+    """The reasons of the rows the hub writes of the decision."""
+    after = step(facts(leads=leads, **shows), before, later)
+    return {row["reason"] for row in store._rows(before, after, extra={}, started=False)[0] if "reason" in row}
+
+
+def test_only_a_hub_that_leads_names_a_reason_that_proves_it() -> None:
+    """Also one that ceased to lead and still holds a state with such a reason names none in a new row."""
+    undecided = {machine.QUICK_RUNNING, machine.WORK_RUNNING, machine.OTHER_JOB}
+    assert set(machine.NAMED) - undecided == parity_led.PROOFS
+    named, unled = set(), set()
+    finished: dict[str, Any] = {"review1": clean(1), "review2": clean(2), "ci": "success"}
+    done = step(led(**finished), delivered(step(led(**finished), State())), MINUTE)
+    ended: list[dict[str, Any]] = [{"held": True}, {"hold": "not_admin"}, {"hold": machine.EARLIER_OPEN}]
+    ended += [{"draft": True}, {"draft": False}]
+    waits = [(state, {**WANTS[kind], **holds}, later) for state, holds, later, kinds in WAITS for kind in kinds]
+    waits += [(done, {**finished, **shows}, MINUTE) for shows in ended]
+    waits += [(done, shows, MINUTE) for shows in WANTS.values()]
+    for state, shows, later in waits:
+        for before in (state, replace(state, wait_reason=None)):
+            named |= _reasons(before, shows, later, leads=True)
+        for reason in (state.wait_reason, *sorted(parity_led.PROOFS)):
+            unled |= _reasons(replace(state, wait_reason=reason), shows, later, leads=False)
+    assert not unled & parity_led.PROOFS
+    assert named >= parity_led.PROOFS - {machine.SILENT}  # an error of the machine itself
+
+
+PARTS: list[tuple[parity_waits.Led, float, float | None, list[tuple[float, float | None, bool]]]] = [
+    (parity_waits.ALWAYS, 0, None, [(0, None, True)]),
+    ((), 0, None, [(0, None, False)]),
+    (((NOW, NOW + 9 * MINUTE),), 0, 9, [(0, 9, True)]),
+    (((NOW, NOW + 9 * MINUTE),), 3, 4, [(3, 4, True)]),  # shorter than a pass by itself
+    (((NOW, NOW + 9 * MINUTE),), 8, 20, [(8, 20, False)]),  # by the cut
+    (((NOW, NOW + 9 * MINUTE),), 5, 20, [(5, 9, True), (9, 20, False)]),
+    (((NOW + 5 * MINUTE, None),), 0, 20, [(0, 5, False), (5, 20, True)]),
+    (((NOW + 5 * MINUTE, None),), 0, None, [(0, 5, False), (5, None, True)]),
+    (((NOW, NOW + 4 * MINUTE), (NOW + 8 * MINUTE, None)), 1, 20, [(1, 4, True), (4, 8, False), (8, 20, True)]),
+    (((NOW, NOW + 4 * MINUTE), (NOW + 8 * MINUTE, None)), 5, 7, [(5, 7, False)]),
+]
+
+
+@pytest.mark.parametrize(("led", "since", "until", "expected"), PARTS)
+def test_a_time_the_hub_led_in_part_is_cut_where_that_changed(
+    led: parity_waits.Led, since: float, until: float | None, expected: list[tuple[float, float | None, bool]]
+) -> None:
+    found = parity_waits._parts(led, NOW + since * MINUTE, None if until is None else NOW + until * MINUTE)
+    assert [((a - NOW) / MINUTE, None if b is None else (b - NOW) / MINUTE, leads) for a, b, leads in found] == expected
+
+
+def test_a_wait_counts_for_the_part_of_its_time_the_hub_led() -> None:
+    turn = _of((0, "observe", {"reason": "turn_open"}))
+    free = _of((0, "observe", {}))
+    end = NOW + 60 * MINUTE
+    whole, first = ((NOW, end),), ((NOW, NOW + 30 * MINUTE),)
+    said = [d.waited("review_1", HEAD, NOW, end, led=led) for d in (turn, free) for led in (whole, first, ())]
+    assert said == [True, None, None, False, False, None]
 
 
 @pytest.mark.parametrize("kind", WANTS)

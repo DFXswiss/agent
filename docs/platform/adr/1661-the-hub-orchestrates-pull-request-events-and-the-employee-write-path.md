@@ -545,6 +545,13 @@ Since #3542 it also lists since when, until when and after which wait the planne
   - `no_data` marks a day without a compared case, and `unread` counts the pull requests that were not judged since they have more rows than a statement reads; neither is parity.
   - Any other error records nothing of the day: it stays due, and a later pass compares it whole, up to seven days back.
     The first day of a repository is recorded before it is compared (`begun`), so it stays due like every other one.
+  - Since #3690 a day is compared again once the rules changed.
+    `parity_store.RULES` is their number, and every row `compared` names the one it was compared by (`rules`).
+    When no new day is due, a pass takes the newest of the last seven days whose newest result has an older number, or none, and appends another result.
+    The audit keeps the earlier one; whoever reads a day takes its newest `compared` row and the rows right before it.
+    A later comparison sees what came after the first one, and of a run, a pull request and its facts the mirror keeps the newest state alone.
+    So a case that is a difference by what the hub had kept at the first comparison, and none any more by what came later, is not judged (`seen_later`): a later value never takes a difference away.
+    The light workflows of a repository are taken as they are now.
 - Since #3633 the causes the first compared day (2026-12-26) showed are read from the kept rows as well:
   - `coordinator_waited` (`explained`): the coordinator had a reason that by its own code forbids that very order for that pull request and head, without a gap, in every period it drove the pull request while the state of the order stood.
     A period counts from one pass of the coordinator on, however late it began, and needs its reason from at most one pass after its begin to its end: who drives the pull request again after a pause decides anew.
@@ -554,9 +561,11 @@ Since #3542 it also lists since when, until when and after which wait the planne
     Since #3690 the coordinator is judged by what was so at that time, as the next lines say.
     From the link of another task with the mode on no row keeps which of them was the one, so nobody takes today's responsible task for that time: a row without a number that can be of either pull request counts for neither (`jobs_cut`), and the time before that link stays with the task that had it.
     `checks_pending` explains no Review 2 once the kept light runs of the head were green for longer than an hour.
-    A day explains or accuses by a reason only when the hub led every pull request all of it (`hub_leads_pulls`, kept as `leads_since` in the rows `compared`).
+    A reason explains or accuses only for the time the hub is proven to have led every pull request (`hub_leads_pulls`); a day led in part is judged for that part.
     While it does not lead, an ended reason writes no row and an open turn names none, so only a job says something, and every other order nothing followed is `reason_not_kept`: such a day is no evidence of parity for the orders of the coordinator.
-    The switch changes with a deployment and no row keeps when, so one that was off for less than the time between two comparisons is not seen.
+    No row keeps the switch, but it comes with the image and is the same for all of a process, and two kinds of rows prove it (`parity_led`): the start and the orderly stop of each process (`hub.hub_start`), and the reasons of a wait only a hub that leads writes (`parity_led.PROOFS`, held against the coordinator's machine by a test).
+    A process with a stop led from its start to its stop where such a reason lies between them; one that crashed only between its first and its last one; the running one from its first one on, where its own switch is on.
+    Whatever no such row proves counts as not led, and `led_seconds` of a row `compared` says how much of the day is proven.
     Where the same reason stands in two cases of which one lets the order pass, the case is not judged (`reason_not_kept`).
   - The merge ends no Review 2 (ADR-1153): one the planner ordered before it and nobody gave stays `unexplained`, neither `head_left` nor `coordinator_waited` by a wait that stood until the merge.
     Only a status that refused it within the hour, or a hand-back before the merge, explains it.

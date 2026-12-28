@@ -10,7 +10,8 @@ every state of the mirror that gives no runs, the end of the coordinator's drive
 another task, its rows read page by page back to the day, a day without data, a pull request that does not read whole
 and one that does although the heads it left long ago have more statuses than a statement reads, an error that leaves
 the day due - the first one of a repository as well -, more rows than one page, the days a pass goes back, a
-result recorded once, and the switch.
+result recorded once for each number of the rules, what came after a first comparison, when the hub led, and the
+switch.
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ from agent_hub.analysis import reads
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import inputs
-from agent_hub.prflow import jobs, parity, parity_store, plan, routes, store
+from agent_hub.prflow import jobs, parity, parity_led, parity_store, parity_waits, plan, routes, store
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
@@ -442,9 +443,9 @@ def _chains(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def _led(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The hub led long before the first compared day, but in the test of that itself."""
-    if request.function is not test_a_day_is_led_only_after_a_comparison_before_it_found_it_so:
-        monkeypatch.setattr(parity_store, "_leads_since", lambda *_, **__: AT - timedelta(days=99))
+    """The hub always led, but in the test of that itself."""
+    if request.function is not test_the_starts_of_the_hub_and_its_reasons_say_when_it_led:
+        monkeypatch.setattr(parity_led, "led", lambda *_, **__: parity_waits.ALWAYS)
 
 
 @pytest.fixture
@@ -2367,7 +2368,8 @@ def test_a_day_is_recorded_once_and_missed_days_follow_one_by_one(
     _pass(hub_pool, now)
     assert _pass(hub_pool, now) == {}
     repo = parity_store.Repo(found.repo, found.org, OWN, OWN, found.wg)
-    assert parity_store.compare(hub_pool, repo, DAY, now, mirrored=True, known=jobs.chains()) == {}
+    given: dict[str, Any] = {"mirrored": True, "known": jobs.chains(), "leads": True}
+    assert parity_store.compare(hub_pool, repo, parity_store.Due(DAY), now, **given) == {}
     for _ in range(3):
         _pass(hub_pool, now + timedelta(days=2))
     assert [d["day"] for d in found.details()] == ["2026-11-20", "2026-11-21", "2026-11-22"]
@@ -2417,20 +2419,74 @@ def test_a_head_the_branch_returned_to_and_a_reopened_pull_request() -> None:
     assert parity._stay(history, C, _at(9)) is None
 
 
-def test_a_day_is_led_only_after_a_comparison_before_it_found_it_so(
-    scene: Callable[[str], Scene], hub_pool: Pool, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+def _starts(scene: Scene, *rows: tuple[str, float]) -> None:
+    """The starts and the stops of the hub, in minutes of the day."""
+    for kind, minutes in rows:
+        scene.owner.execute(
+            "INSERT INTO hub.hub_start (id, kind, at, version, commit_sha) VALUES (%s, %s, %s, '1', 'unknown')",
+            (uuid7(), kind, _at(minutes)),
+        )
+
+
+@pytest.mark.parametrize("rows", [1, parity_led.ROWS])
+def test_the_starts_of_the_hub_and_its_reasons_say_when_it_led(
+    scene: Callable[[str], Scene], hub_pool: Pool, clock: FixedClock, monkeypatch: pytest.MonkeyPatch, rows: int
 ) -> None:
-    """Nobody knows it of the first day, nor of one after a comparison that found the switch off."""
-    scene(OWN).pull()
-    asked: list[bool] = []
+    """The first process led and stopped, the second did not, the third crashed between its last proof and the start of
+    the fourth, which still runs."""
+    monkeypatch.setattr(parity_led, "ROWS", rows)
+    found = scene(OWN)
+    found.pull()
+    _starts(found, ("start", -700), ("stop", 10), ("start", 11), ("stop", 100), ("start", 101), ("start", 300))
+    for minutes, reason in ((-650, "turn_open"), (5, "fix_running"), (50, "work_running"), (110, "merge_pending")):
+        found.job(None, _at(minutes), reason=reason)
+    found.job(None, _at(200), reason="fix_running")
+    found.job(None, _at(310), reason="silent")
+    asked: list[parity_waits.Led] = []
     whole = parity_store.read
 
-    def read(*given: Any, leads: bool, **more: Any) -> parity.History:
-        asked.append(leads)
-        return whole(*given, leads=leads, **more)
+    def read(*given: Any, led: parity_waits.Led, **more: Any) -> parity.History:
+        asked.append(led)
+        return whole(*given, led=led, **more)
 
     monkeypatch.setattr(parity_store, "read", read)
-    on, now = SWITCHES | {features.HUB_LEADS_PULLS}, clock()
-    for days, enabled in enumerate((on, on, on, SWITCHES, on, on, on)):
-        _pass(hub_pool, now + timedelta(days=days), enabled)
-    assert asked == [False, False, True, False, False, False, True]
+    _pass(hub_pool, clock(), SWITCHES | {features.HUB_LEADS_PULLS})
+    first, crashed = (_at(-698), _at(10)), (_at(112), _at(200))
+    assert asked == [(first, crashed, (_at(312), None))]
+    # the day began at -600 and ended at 840
+    assert found.details()[-1]["led_seconds"] == 60 * (610 + 88 + 528)
+    _pass(hub_pool, clock() + timedelta(days=1), SWITCHES)  # the hub that runs then does not lead
+    assert found.details()[-1]["led_seconds"] == 0
+
+
+def test_a_day_is_compared_again_by_new_rules_after_every_new_day(
+    scene: Callable[[str], Scene], hub_pool: Pool, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The review came after the first comparison and takes no difference away; the earlier result stays."""
+    found = scene(OWN)
+    found.pull()
+    found.job(None, _at(-5))
+    found.intent("review_1")
+    now = clock()
+    _pass(hub_pool, now)
+    assert ("review_1", "unexplained", "nothing_followed") in _cases(found.details())
+    first = found.details()
+    found.review(1, now + timedelta(hours=1))
+    repo = parity_store.Repo(found.repo, found.org, OWN, OWN, found.wg)
+    later = now + timedelta(days=1)
+    monkeypatch.setattr(parity_store, "RULES", parity_store.RULES + 1)
+    given: dict[str, Any] = {"mirrored": True, "known": jobs.chains(), "leads": True}
+    _pass(hub_pool, later)
+    assert found.details()[-1]["day"] == "2026-11-21"  # the new day comes first
+    _pass(hub_pool, later)
+    again = found.details()
+    assert again[: len(first)] == first
+    assert (again[-1]["day"], again[-1]["rules"]) == (DAY.isoformat(), parity_store.RULES)
+    last = [detail for detail in again[len(first) :] if detail["day"] == DAY.isoformat()]
+    assert _cases(last) == {("review_1", "not_judged", "seen_later")}
+    assert _pass(hub_pool, later) == {}
+    # another process that chose the same day before this one recorded it
+    assert parity_store.compare(hub_pool, repo, parity_store.Due(DAY, now, 1), later, **given) == {}
+    assert found.details() == again
+    _pass(hub_pool, later + timedelta(days=1))
+    assert found.details()[-1]["day"] == "2026-11-22"  # a repeated day never moves the next one back

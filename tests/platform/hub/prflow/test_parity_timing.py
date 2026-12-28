@@ -7,8 +7,8 @@ ended and as many earlier pull requests as its text can name, and one pull reque
 statement reads (`parity_store.ROWS`): intents of the hub with their runs beside its statuses, changes, reviews with
 their records, auto-fix orders, GitHub's events, and `HEADS` heads with their workflow runs; a task with more rows of
 the coordinator than are read at once, as many ends of its mode and a link to each of `parity_store.ROWS` pull requests,
-each of which `RIVALS` other tasks with the mode created as well, among `AUDIT` audit rows; and a repository with a long
-record of comparisons.
+each of which `RIVALS` other tasks with the mode created as well, among `AUDIT` audit rows; a repository with a long
+record of comparisons; and more starts and stops of the hub than are read at once.
 Measured: each of `parity_store.STATEMENTS`, the mirror's position and repository and the trusted workflows the job
 reads as well, and the insert of a day's rows with every list full - every call, never an average.
 """
@@ -30,7 +30,7 @@ from agent_hub.automerge import holds
 from agent_hub.crypto.ids import uuid7
 from agent_hub.ghmirror import ci
 from agent_hub.ghmirror import runs as mirror_runs
-from agent_hub.prflow import dispatch, parity, parity_store
+from agent_hub.prflow import dispatch, parity, parity_led, parity_store
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.quiet import quiet
 
@@ -68,6 +68,7 @@ SEEDED = (
     "hub.pr_fix",
     "hub.audit",
     "hub.task_transition",
+    "hub.hub_start",
 )
 DIGEST = "decode(repeat('00', 32), 'hex')"
 
@@ -252,6 +253,12 @@ def _seed(database: HubDatabase, clock: FixedClock) -> UUID:
             f" 'invented-' || n, 'merged', {_sha('n')}, %s, %s, %s FROM generate_series(1, %s::integer) n",
             (ORG, WG, REPO, ROWS, NUMBER, HEADS, now, now, now, 10 * ROWS),
         )
+        run(
+            "INSERT INTO hub.hub_start (id, kind, at, version, commit_sha) SELECT gen_random_uuid(),"
+            " CASE WHEN n %% 2 = 0 THEN 'start' ELSE 'stop' END, %s::timestamptz - n * interval '1 minute', '1',"
+            " 'unknown' FROM generate_series(1, %s::integer) n",
+            (now, 50 * parity_led.STARTS_MOST),
+        )
         # the coordinator's rows of the task, the repository's earlier results, and the rest of the audit
         run(
             "INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, wg_id, target_kind, target_id, detail,"
@@ -298,10 +305,20 @@ def test_every_statement_of_the_comparison_stays_within_100_ms(
     page = parity_store.PAGE
     jobs = parity_store.JOB_ROWS
     further = -writer.execute(parity_store.JOBS, (-parity_store.MOST, jobs, TASK)).fetchall()[-1][0]
+    results, starts = parity_store.RESULTS, parity_led.STARTS_MOST + 1
+    old = -writer.execute("SELECT max(seq) FROM hub.audit").fetchall()[0][0]
+    led, long = (back, now, sorted(parity_led.PROOFS), WG), now - timedelta(days=30)
     # each statement with its parameters and the rows it must find, so none is measured on an empty read
     timed: tuple[tuple[str, str, tuple[Any, ...], int], ...] = (
         ("repositories", parity_store.REPOS, (), 1),
-        ("newest day", parity_store.NEWEST, (ORG, str(repo)), 1),
+        ("earlier results", parity_store.EARLIER, (ORG, str(repo), -parity_store.MOST, 0, results), results),
+        ("results of long ago", parity_store.EARLIER, (ORG, str(repo), old + AUDIT // 2, 0, results), results),
+        ("newer results", parity_store.EARLIER, (ORG, str(repo), -parity_store.MOST, old, results), 0),
+        ("starts and stops", parity_led.PROCESSES, (now, now, starts), 2),
+        ("starts and stops of long", parity_led.PROCESSES, (long, long, starts), starts),
+        ("position", parity_led.POSITION, (ORG, now), 1),
+        ("newest proof", parity_led.NEWEST_PROOF, (*led, parity_store.MOST, parity_led.ROWS), 1),
+        ("oldest proof", parity_led.OLDEST_PROOF, (*led, 0, parity_led.ROWS), 1),
         ("open pull requests", parity_store.OPEN, (repo, 0, now, page), page),
         ("ended pull requests", parity_store.ENDED, (*[back] * 4, parity.EVER, repo, 0, repo, now, page), page),
         ("newly ended pull requests", parity_store.ENDED, (*[back] * 4, back, repo, 0, repo, now, page), page),

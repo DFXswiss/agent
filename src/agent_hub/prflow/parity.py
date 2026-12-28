@@ -145,7 +145,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from functools import partial
 from typing import NamedTuple
@@ -270,6 +270,7 @@ NOT_JUDGED: Mapping[str, str] = {
     "event_not_kept": "The mirror does not keep the event of a run, so nobody knows whether it was dispatched.",
     "send_back_not_kept": "No row keeps whether the held pull request was to go back (`Assessment.send_back`).",
     "actor_not_kept": "The mirror is current, but no event it keeps names who did it.",
+    "seen_later": "Compared again, the day lost a difference only by what the hub kept after the first comparison.",
 }
 """Why a case is not judged (module docstring)."""
 NO_FACT: Mapping[str, str] = {
@@ -401,6 +402,9 @@ class Intent:
         """Until when it can still run: the hour counts from the record, whenever it is claimed."""
         return self.recorded + LEFT_WITHIN
 
+    def recorded_by(self, at: datetime) -> bool:
+        return self.recorded <= at
+
     def case(self, result: str, cause: str) -> Case:
         return Case(self.kind, self.head, self.recorded, result, cause)
 
@@ -423,6 +427,8 @@ class Run:
     """The hub's re-run may name the run (`runs.own`); None while the kept rows do not say it."""
     cancellable: bool | None = True
     """The hub's cancel may name it (`runs.cancellable`); None while the kept rows do not say it."""
+    written: datetime = EVER
+    """When the mirror wrote its newest state."""
     rerunnable_at: tuple[tuple[datetime, bool | None], ...] = ()
     """`rerunnable` when each re-run of the head was sent: other pull requests of its branch come and go."""
 
@@ -468,8 +474,8 @@ class History:
     reviews: tuple[Review, ...] = ()
     jobs: tuple[tuple[str, str, datetime], ...] = ()
     """The kind of intent, the head and the time of each job of the coordinator and each auto-fix order."""
-    leads: bool = True
-    """The hub led every pull request all of the compared day (`parity_store._leads_since`)."""
+    led: parity_waits.Led = parity_waits.ALWAYS
+    """The times the hub is proven to have led every pull request (`parity_led.led`)."""
     drives: tuple[Drive, ...] = ()
     """What the coordinator of each task of the pull request did with it."""
     runs: tuple[Run, ...] | None = None
@@ -496,6 +502,8 @@ class History:
     merged_by: str | None = None
     requests: tuple[tuple[str, str], ...] = ()
     """The origin and the head of each merge request of the executor that merged."""
+    updated: datetime = EVER
+    """When GitHub last changed the pull request."""
     lifted: tuple[tuple[str, datetime], ...] = ()
     """The holds that ended, each with when: a wait for a person (`PERSON`), and the last of the earlier pull requests
     its text names (`EARLIER`), none while one of them is open."""
@@ -1017,7 +1025,7 @@ def _held_back(history: History, intent: Intent, drove: Driven) -> tuple[str, st
             return UNEXPLAINED, NOTHING_FOLLOWED
     drive = drove.drive.cleared(c.at for c in history.changes if c.kind == "mergeable" and c.new != "conflict")
     shown = partial(_shown, history, intent.head)
-    said = {drive.waited(intent.kind, intent.head, *span, shown, leads=history.leads) for span in drove.stood}
+    said = {drive.waited(intent.kind, intent.head, *span, shown, led=history.led) for span in drove.stood}
     if False in said:
         return UNEXPLAINED, NOTHING_FOLLOWED
     if drove.cut:
@@ -1951,6 +1959,45 @@ def judge(history: History, since: datetime, until: datetime) -> list[Case]:
         Case(kind, head, at, NOT_JUDGED_RESULT, NO_FACT[kind]) for kind, head, at in history.jobs if kind in NO_FACT
     ]
     return sorted((c for c in cases if since <= c.at < until), key=lambda c: (c.at, c.kind, c.head))
+
+
+def judge_again(history: History, since: datetime, until: datetime, seen: datetime) -> list[Case]:
+    """`judge` for a day that was compared before, the first time at `seen`. A case that is a difference by what the hub
+    had kept by then, but none any more by what came later, is not judged (`seen_later`): what is newer than the first
+    comparison never takes a difference away. A run whose state is newer counts then as not kept and as one that still
+    went, since the mirror overwrites the state it had."""
+    late = [run for run in history.runs or () if run.written > seen]
+    going = tuple(replace(run, status="in_progress", conclusion=None, ended=_began(run)) for run in late)
+    differed: set[tuple[str, str, datetime]] = set()
+    for runs in ((), going) if late else ((),):
+        kept = (*(run for run in history.runs or () if run.written <= seen), *runs)
+        before = _by(replace(history, runs=None if history.runs is None else kept), seen)
+        differed |= {(c.kind, c.head, c.at) for c in judge(before, since, until) if c.result == UNEXPLAINED}
+    return [
+        replace(case, result=NOT_JUDGED_RESULT, cause="seen_later")
+        if case.result in (AGREE, EXPLAINED_RESULT) and (case.kind, case.head, case.at) in differed
+        else case
+        for case in judge(history, since, until)
+    ]
+
+
+def _by(history: History, seen: datetime) -> History:
+    """`history` but for its runs without what happened after `seen`. Where no row says since when something of the pull
+    request is so (its route, the results its head holds), it is taken for what explains nothing if it changed since."""
+    moved = head_at(history, seen) != history.head
+    return replace(
+        history,
+        head=head_at(history, seen),
+        intents=tuple(i for i in history.intents if i.recorded_by(seen)),
+        changes=tuple(c for c in history.changes if c.at <= seen),
+        reviews=tuple(r for r in history.reviews if r.at <= seen),
+        jobs=tuple(job for job in history.jobs if job[2] <= seen),
+        drives=tuple(replace(d, stood=tuple(one for one in d.stood if one.at <= seen)) for d in history.drives),
+        actors=None if history.actors is None else tuple(a for a in history.actors if a[1] <= seen),
+        lifted=tuple(hold for hold in history.lifted if hold[1] <= seen),
+        route="ordinary" if history.updated > seen and history.route is not None else history.route,
+        measured=history.measured and not moved and history.updated <= seen,
+    )
 
 
 def counted(cases: Iterable[Case]) -> Counter[tuple[str, str, str]]:

@@ -931,6 +931,13 @@ def played(seed: int, repo: str) -> tuple[Counter[tuple[str, str, str]], Counter
     apart = Counter(split) - Counter(cases) + (Counter(c for c in cases if c.kind != "status") - Counter(split))
     assert not apart, _told(history, list(apart))
     _in_days(_late(history))
+    # compared again, a day keeps its result when nothing is newer, and else no difference that stood goes away
+    begin, end = AT - timedelta(days=9), AT + timedelta(days=9)
+    assert parity.judge_again(history, begin, end, end) == parity.judge(history, begin, end)
+    halfway = parity.judge_again(history, begin, end, AT + timedelta(hours=HOURS / 2))
+    changed = [(old, new) for old, new in zip(parity.judge(history, begin, end), halfway, strict=True) if old != new]
+    assert all(new == replace(old, result="not_judged", cause="seen_later") for old, new in changed)
+    assert {old.result for old, _ in changed} <= {"agree", "explained"}
     for other in (_interrupted(history, random.Random(seed)), replace(history, runs=None)):
         wrong = [case for case in _cases(other) if case.result == "unexplained" and not _expected(world, case)]
         assert not wrong, _told(other, wrong)

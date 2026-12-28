@@ -22,7 +22,7 @@ next one of the same pull request, and `Drive.of` puts them in order as what sto
   row of that: of several that seem to, the one with the newest row does (`together`). From the link of another task
   with the mode on no row keeps which of them drove it: a row without a number is of one of the pull requests the
   task may have had as its newest, and only a head it names says which (`_places`); else nobody knows it (`UNREAD`).
-- While the hub does not lead (`coordinator.store.leads`) an ended reason writes no row, and while a session's turn
+- While the hub does not lead (`parity_led`) an ended reason writes no row, and while a session's turn
   runs the coordinator names nothing. Then only a step and its job say something, and what they do not hold is not
   known (`Standing._unled`).
 
@@ -50,6 +50,10 @@ PASS = timedelta(seconds=120)
 """One pass of the coordinator: twice its interval (`coordinator.jobs.SWEEP_INTERVAL_SECONDS`; a test keeps both equal).
 Every row of a pass has the time the pass began, and with many tasks a pass takes about as long as the interval: so a
 fact may be up to this much younger than the row that answers it, and up to this much older than the next decision."""
+Led = tuple[tuple[datetime, datetime | None], ...]
+"""The times the hub is proven to have led every pull request (`parity_led.led`), in their order and apart; None: until
+today."""
+ALWAYS: Led = ((EVER, None),)
 OFF = "off"
 """The step this module gives the end of the mode: it was switched off, or the task was closed."""
 UNDRIVEN = frozenset({machine.START, machine.HANDED_BACK, machine.CLOSED, OFF})
@@ -382,19 +386,20 @@ class Drive:
         until: datetime | None,
         fact: Said = _unsaid,
         *,
-        leads: bool = True,
+        led: Led = ALWAYS,
     ) -> bool | None:
         """The kept rows forbid an order of `kind` for `head` in each of the `periods` from `since` to `until`, without
         a gap from at most a pass after its begin to its end: who starts to drive the pull request again decides anew,
         and while nobody does nobody owes the order. None where no row says it at some time. `fact`: what the head
-        showed meanwhile; `leads`: the hub led all that time."""
+        showed meanwhile; `led`: when the hub led. Each part of a time counts for itself."""
         said: set[bool | None] = set()
         for first, last in self.periods(since, until):
             for one, end in self._spans():
                 began, over = max(one.at, first), min((at for at in (end, last) if at is not None), default=None)
                 if over is not None and (over <= began or (over <= first + PASS and over != last)):
                     continue  # of another time, or over before the pass that decides
-                said.add(one.held(kind, head, partial(fact, since=began, until=over), leads=leads))
+                for start, stop, leads in _parts(led, began, over):
+                    said.add(one.held(kind, head, partial(fact, since=start, until=stop), leads=leads))
         return False if False in said else None if None in said else True
 
     def cleared(self, times: Iterable[datetime]) -> Drive:
@@ -472,6 +477,25 @@ def _latest(found: Iterable[Standing]) -> Iterable[Standing]:
     """Of what a pass wrote at one time, the last word."""
     kept = {one.at: one for one in found}
     return sorted(kept.values(), key=lambda one: one.at)
+
+
+def _parts(led: Led, since: datetime, until: datetime | None) -> list[tuple[datetime, datetime | None, bool]]:
+    """The time from `since` to `until` cut where the hub began or ceased to lead, each part with whether it led. A part
+    a cut made shorter than a pass is not led: the coordinator may not have decided in it."""
+    found: list[tuple[datetime, datetime | None, bool]] = []
+    at = since
+    for begin, end in led:
+        start = max(begin, at)
+        stop = min((time for time in (end, until) if time is not None), default=None)
+        if stop is not None and (stop <= start or (stop - start < PASS and (start, stop) != (since, until))):
+            continue
+        if start > at:
+            found.append((at, start, False))
+        found.append((start, stop, True))
+        if stop is None:
+            return found
+        at = stop
+    return found if at == until else [*found, (at, until, False)]
 
 
 def _joined(spans: Iterable[tuple[datetime, datetime | None]]) -> list[tuple[datetime, datetime | None]]:

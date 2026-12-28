@@ -3,7 +3,11 @@
 
 Every `INTERVAL_SECONDS` while the switch `hub_pr_orchestration` is on, a pass compares for each listed, coordinated
 core repository its next UTC day that ended at least `SETTLE` ago, so what follows an intent had time to happen: the day
-after the last one it recorded, at most `BACK` days back, else the newest such day. A repository's day is recorded once.
+after the last one it recorded, at most `BACK` days back, else the newest such day. A repository's day is recorded once
+for each number of the rules (`RULES`): a pass without a new day compares the newest of those `BACK` days again whose
+newest result has an older number, or none. What came after the first comparison never takes a difference away then
+(`parity.judge_again`). The earlier rows stay, so whoever reads a day takes its newest `compared` and the rows right
+before it.
 Before the first comparison of a repository the pass records its day (`begun`), so a day that fails is still the next
 one, also when it is the first.
 
@@ -26,7 +30,8 @@ own. The target is the repository's row; the detail names the repository (a priv
   and cause has a fair share (`_listed`);
 - `unread`: a pull request that was not judged, at most `LISTED`;
 - `compared`, always the last row: the day's totals. `no_data` says that no case was compared, which is no parity, and
-  `unlisted` how many unexplained cases and unread pull requests have no row of their own.
+  `unlisted` how many unexplained cases and unread pull requests have no row of their own; `rules` is the number of the
+  rules it was compared by, `led_seconds` how much of the day the hub is proven to have led (`parity_led`).
 """
 
 from __future__ import annotations
@@ -49,12 +54,16 @@ from agent_hub.ghmirror import ci
 from agent_hub.ghmirror import runs as mirror_runs
 from agent_hub.jobs import Job
 
-from . import dispatch, measured, parity, parity_waits, routes
+from . import dispatch, measured, parity, parity_led, parity_waits, routes
 from . import runs as own_runs
 
 LOG = logging.getLogger("agent_hub.prflow")
 ACTION = "pr.parity"
 BEGUN = "begun"
+COMPARED = "compared"
+RULES = 1
+"""The number of the rules a day is compared by, higher with every change that can change a result: a day of the last
+`BACK` days with a lower number, or none, is compared again."""
 INTERVAL_SECONDS = 900.0
 SETTLE = timedelta(hours=6)
 """How long after a day its comparison waits, so what follows its last intents had time to happen."""
@@ -78,19 +87,21 @@ BEFORE_PAGES = 5
 """The statements that look before the time in question for the row that stood when it began."""
 HEADS = 100
 """The heads whose runs one statement reads."""
+RESULTS = 1_000
+"""The rows of earlier results one statement reads."""
 
 REPOS = (
     "SELECT r.id, r.org_id, r.full_name, CASE WHEN r.private IS NOT FALSE THEN coalesce(r.alias, r.full_name)"
     " ELSE r.full_name END, (SELECT w.id FROM hub.wg w WHERE w.org_id = r.org_id AND w.is_default)"
     " FROM hub.core_repo r WHERE r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL ORDER BY r.id"
 )
-NEWEST = (
-    "SELECT a.detail ->> 'day', a.detail ->> 'event', (a.detail ->> 'leads_since')::timestamptz"
-    " FROM hub.audit a WHERE a.org_id = %s AND a.target_id = %s"
-    " AND a.action = 'pr.parity' ORDER BY (- a.seq) LIMIT 1"
+EARLIER = (
+    "SELECT a.seq, a.at, a.detail ->> 'day', a.detail ->> 'event', (a.detail ->> 'rules')::integer FROM hub.audit a"
+    " WHERE a.org_id = %s AND a.target_id = %s AND a.action = 'pr.parity' AND (- a.seq) > %s AND (- a.seq) < %s"
+    " ORDER BY (- a.seq) LIMIT %s"
 )
-"""The day and the event of the repository's newest row, and since when every comparison found that the hub leads, by
-the index `audit_org_target_action_newest`."""
+"""A page of the repository's rows between two positions, the newest first, by the index
+`audit_org_target_action_newest`."""
 OPEN = (
     "SELECT p.number FROM hub.core_pull p WHERE p.repo_id = %s AND p.state = 'open' AND p.number > %s"
     " AND p.created_at < %s ORDER BY p.number LIMIT %s"
@@ -116,7 +127,7 @@ PULL = (
     " CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(f.facts -> 'after_pulls') = 'array'"
     " THEN f.facts -> 'after_pulls' ELSE '[]'::jsonb END) n"
     " JOIN hub.core_pull e ON e.repo_id = p.repo_id AND e.number = n::integer"
-    " WHERE f.repo_id = p.repo_id AND f.number = p.number)"
+    " WHERE f.repo_id = p.repo_id AND f.number = p.number), p.updated_at"
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id WHERE p.repo_id = %s AND p.number = %s"
 )
 """The pull request with what the planner decides its route by (`routes.classify`), whether its head holds the results
@@ -196,7 +207,7 @@ MIRRORED = (
 branch it comes from."""
 RUNS = (
     "SELECT w.head_sha, w.id, w.attempt, w.workflow_file, w.status, w.conclusion, w.event = 'workflow_dispatch',"
-    " w.created_at, w.as_of, w.linked_numbers, w.event, w.head_branch, w.head_repository_id"
+    " w.created_at, w.as_of, w.linked_numbers, w.event, w.head_branch, w.head_repository_id, w.written_at"
     " FROM hub.gh_workflow_run w WHERE w.repository_id = %s"
     " AND w.head_sha = ANY(%s) AND w.owner = %s AND w.workflow_file = ANY(%s) LIMIT %s"
 )
@@ -212,8 +223,8 @@ MERGED = (
     " AND m.state = 'merged' LIMIT %s"
 )
 STATEMENTS = (
-    REPOS, NEWEST, OPEN, ENDED, PULL, INTENTS, STATUSES, CHANGES, REVIEWS, TASKS, JOBS, STOPS, LINKS, FIXES, MIRRORED,
-    RUNS, OTHERS, MERGED,
+    REPOS, EARLIER, OPEN, ENDED, PULL, INTENTS, STATUSES, CHANGES, REVIEWS, TASKS, JOBS, STOPS, LINKS, FIXES, MIRRORED,
+    RUNS, OTHERS, MERGED, *parity_led.STATEMENTS,
 )  # fmt: skip
 """Every statement of the comparison; `tests/platform/hub/prflow/test_parity_timing.py` times each."""
 
@@ -302,7 +313,7 @@ def _named(
     of it could be sent, however long after the run; only the others there from then on, within the hour it can still
     run, count for it. Without it, for a cancel, those there while the run went do."""
     number, branch = pull
-    sha, ident, attempt, file, status, conclusion, _, created, ended, linked, event, name, repository = row
+    sha, ident, attempt, file, status, conclusion, _, created, ended, linked, event, name, repository = row[:13]
     since, until = (created, ended) if sent is None else (sent - parity.CLOCKS, sent)
     there = [o for o in others if o[3] <= until + parity.LEFT_WITHIN and (None in (since, o[4]) or o[4] >= since)]
     shared = any(branch is not None and tuple(o[:2]) == tuple(branch) for o in there)
@@ -343,6 +354,7 @@ def _runs(
     runs = tuple(
         replace(
             parity.Run(*row[:9]),
+            written=row[13],
             rerunnable_at=tuple(
                 (intent.sent, _named(own_runs.own, pull, others, row, intent.sent))
                 for intent in asked
@@ -423,14 +435,14 @@ def read(
     now: datetime,
     mirrored: bool,
     known: Mapping[str, routes.Chain],
-    leads: bool,
+    led: parity_waits.Led,
 ) -> parity.History:
     """What the hub kept of the pull request (`parity.History`); `TooMany` when a statement does not read it whole.
-    `since` is the begin of the compared day, `known` the release chain of every repository (`jobs.chains`), `leads`
-    whether the hub led all of that day."""
+    `since` is the begin of the compared day, `known` the release chain of every repository (`jobs.chains`), `led`
+    when the hub led since then."""
     pull = (repo.id, number)
     row = connection.execute(PULL, pull).fetchone()
-    head, responsible, pull_id, base, ref, alias, fork, measuring, waited, earlier = row
+    head, responsible, pull_id, base, ref, alias, fork, measuring, waited, earlier, updated = row
     lifted = [(parity.PERSON, at) for at in waited]
     lifted += [(parity.EARLIER, earlier)] if earlier is not None else []
     chain = known.get(repo.full_name.lower()) or known.get(f"alias:{alias}")
@@ -480,47 +492,102 @@ def read(
         actors=actors,
         merged_by=events[0][0] if events else None,
         requests=tuple((str(row[0]), str(row[1])) for row in merged),
+        updated=updated,
         lifted=tuple(lifted),
     )
     begin = _judged_from(history, since - parity.LEFT_WITHIN)
     driven = [_driven(connection, pull, task, heads, begin) for task in sorted(tasks)]
     jobs = [job for given, _ in driven for job in given]
     drives = tuple(drive for _, drive in driven)
-    history = replace(history, jobs=(*jobs, *orders), drives=drives, leads=leads)
+    history = replace(history, jobs=(*jobs, *orders), drives=drives, led=led)
     seen = _all(connection, STATUSES, (*pull, touched(history, since - parity.LEFT_WITHIN)))
     statuses = [parity.Intent("status", row[0], row[1], detail={"description": row[2] or ""}) for row in seen]
     return replace(history, intents=(*history.intents, *statuses))
 
 
+def _settled(now: datetime) -> date:
+    """The newest day that ended at least `SETTLE` ago."""
+    return (now.astimezone(UTC) - SETTLE).date() - timedelta(days=1)
+
+
+def _oldest(now: datetime) -> datetime:
+    """A time before every result of the days a pass goes back to."""
+    return datetime.combine(_settled(now) - timedelta(days=BACK), time(), UTC)
+
+
 def due(next_day: date | None, now: datetime) -> date | None:
     """The day to compare: the next one of the repository (`_next`), at most `BACK` days back, or without one the newest
     that settled (module docstring); None while none is due."""
-    last = (now.astimezone(UTC) - SETTLE).date() - timedelta(days=1)
+    last = _settled(now)
     day = last if next_day is None else max(next_day, last - timedelta(days=BACK - 1))
     return day if day <= last else None
 
 
-def _next(connection: Any, repo: Repo) -> date | None:
-    """The day after the last one the repository recorded, or its first one while that is only `begun`; None before."""
-    row = connection.execute(NEWEST, (repo.org_id, str(repo.id))).fetchone()
-    if row is None:
-        return None
-    return date.fromisoformat(row[0]) + timedelta(days=0 if row[1] == BEGUN else 1)
+class Earlier(NamedTuple):
+    """A row that began a day of the repository or ended a result of it (`BEGUN`, `COMPARED`)."""
+
+    seq: int
+    at: datetime
+    day: date
+    event: str
+    rules: int
+    """The number of the rules (`RULES`); 0 in the rows of an older hub."""
 
 
-def _leads_since(connection: Any, repo: Repo, now: datetime, *, leads: bool) -> datetime | None:
-    """Since when every comparison of the repository found that the hub leads (`coordinator.store.leads`), this one at
-    `now` included; None while it does not. The switch changes with a deployment only and no row keeps that, so one
-    that was off for less than the time between two comparisons is not seen."""
-    row = connection.execute(NEWEST, (repo.org_id, str(repo.id))).fetchone() if leads else None
-    return (row[2] if row is not None and row[2] is not None else now) if leads else None
+def _earlier(connection: Any, repo: Repo, since: datetime, position: int = 0) -> list[Earlier]:
+    """The repository's results the newest first, those behind `position` back to `since` and never fewer than the
+    newest page has."""
+    found: list[Earlier] = []
+    before = -MOST
+    while True:
+        rows = connection.execute(EARLIER, (repo.org_id, str(repo.id), before, -position, RESULTS)).fetchall()
+        found += [
+            Earlier(row[0], row[1], date.fromisoformat(row[2]), row[3], row[4] or 0)
+            for row in rows
+            if row[3] in (BEGUN, COMPARED)
+        ]
+        if len(rows) < RESULTS or rows[-1][1] < since:
+            return found
+        before = -int(rows[-1][0])
+
+
+def _next(earlier: Iterable[Earlier]) -> date | None:
+    """The day after the last one the repository recorded, or its first one while that is only `begun`; None before. A
+    day that was compared again never moves it back."""
+    return max((e.day + timedelta(days=0 if e.event == BEGUN else 1) for e in earlier), default=None)
+
+
+class Due(NamedTuple):
+    """A day to compare."""
+
+    day: date
+    seen: datetime | None = None
+    """When it was compared first; None for a new day."""
+    position: int = 0
+    """The position in the audit of the repository's newest result the choice of the day read."""
+
+
+def _due(earlier: Sequence[Earlier], now: datetime) -> Due | None:
+    """The next new day of the repository (`due`), else the newest one within `BACK` whose newest result has an older
+    number of the rules (module docstring); None without either. `earlier`: its results, the newest first."""
+    position = earlier[0].seq if earlier else 0
+    day = due(_next(earlier), now)
+    if day is not None:
+        return Due(day, None, position)
+    last = _settled(now)
+    results: dict[date, list[Earlier]] = {}
+    for one in earlier:
+        if one.event == COMPARED and last - timedelta(days=BACK) < one.day <= last:
+            results.setdefault(one.day, []).append(one)
+    old = [day for day, found in results.items() if found[0].rules < RULES]
+    return Due(max(old), results[max(old)][-1].at, position) if old else None
 
 
 def _begin(pool: Any, repo: Repo, day: date, now: datetime) -> None:
     """Record the repository's first day before it is compared, once."""
     with transaction(pool) as connection:
         connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
-        if _next(connection, repo) is None:
+        if not _earlier(connection, repo, now):
             append_audits(connection, _audited(repo, day, now, [{"event": BEGUN}]))
 
 
@@ -543,7 +610,7 @@ def rows_of(
     *,
     judged: int,
     unread: Sequence[int],
-    led: datetime | None = None,
+    led: parity_waits.Led = (),
 ) -> list[AuditRow]:
     """The audit rows of a repository's day, `compared` last (module docstring)."""
     kept = list(cases)
@@ -570,14 +637,15 @@ def rows_of(
     totals = parity.totals(counts)
     details.append(
         {
-            "event": "compared",
+            "event": COMPARED,
             "pulls": judged,
             "unread": len(unread),
             **totals,
             "listed": len(listed),
             "unlisted": len(differences) - len(listed) + max(len(unread) - LISTED, 0),
             "no_data": totals["compared"] == 0,
-            **({"leads_since": format_time(led)} if led is not None else {}),
+            "rules": RULES,
+            "led_seconds": parity_led.seconds(led, *_span(day)),
         }
     )
     return _audited(repo, day, now, details)
@@ -602,31 +670,41 @@ def _audited(
     ]
 
 
+def _span(day: date) -> tuple[datetime, datetime]:
+    since = datetime.combine(day, time(), UTC)
+    return since, since + timedelta(days=1)
+
+
 def compare(
     pool: Any,
     repo: Repo,
-    day: date,
+    asked: Due,
     now: datetime,
     *,
     mirrored: bool,
     known: Mapping[str, routes.Chain],
-    led: datetime | None = None,
+    leads: bool,
 ) -> dict[str, int]:
-    """Compare a day of the repository and record its result once; the totals (empty when it was recorded already).
-    `led`: since when the hub leads (`_leads_since`)."""
-    since = datetime.combine(day, time(), UTC)
-    until = since + timedelta(days=1)
+    """Compare a day of the repository and record its result once for the number of the rules; the totals (empty when it
+    was recorded already). `leads`: this hub leads every pull request."""
+    day = asked.day
+    since, until = _span(day)
     with transaction(pool) as connection:
         numbers, ended = pulls(connection, repo, since, until)
-    leads = led is not None and led <= since - parity.LEFT_WITHIN
+    with transaction(pool) as connection:
+        led = parity_led.led(connection, repo.org_id, cast(UUID, repo.wg_id), since, now, leads=leads)
     cases: list[tuple[int, parity.Case]] = []
     unread: list[int] = []
     judged = 0
     for number in numbers:
         try:
             with transaction(pool) as connection:
-                history = read(connection, repo, number, since, now=now, mirrored=mirrored, known=known, leads=leads)
-            found = parity.judge(history, since, until)
+                history = read(connection, repo, number, since, now=now, mirrored=mirrored, known=known, led=led)
+            found = (
+                parity.judge(history, since, until)
+                if asked.seen is None
+                else parity.judge_again(history, since, until, asked.seen)
+            )
             cases += [(number, case) for case in found]
             judged += bool(found) or number not in ended  # one that ended before the day counts for its cases alone
         except TooMany:  # it would not read whole the next time either; every other error leaves the day due (`run`)
@@ -634,10 +712,10 @@ def compare(
             unread.append(number)
     rows = rows_of(repo, day, now, cases, judged=judged, unread=unread, led=led)
     with transaction(pool) as connection:
-        # under the lock of the chain, so two hub processes never record the same day twice
+        # under the lock of the chain, so two hub processes never record the same day twice by the same rules
         connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
-        following = _next(connection, repo)
-        if following is not None and following > day:
+        newer = _earlier(connection, repo, since, asked.position)
+        if any(one.event == COMPARED and one.day == day and one.rules >= RULES for one in newer):
             return {}
         append_audits(connection, rows)
     return parity.totals(parity.counted(case for _, case in cases))
@@ -662,20 +740,20 @@ def run(context: Any) -> dict[str, int]:
             continue
         try:
             with transaction(context.pool) as connection:
-                following = _next(connection, repo)
-                led = _leads_since(connection, repo, now, leads=coordinator.leads(switches))
-            day = due(following, now)
-            if day is None:
+                earlier = _earlier(connection, repo, _oldest(now))
+            asked = _due(earlier, now)
+            if asked is None:
                 continue
-            if following is None:
-                _begin(context.pool, repo, day, now)
-            found = compare(context.pool, repo, day, now, mirrored=mirrored, known=known, led=led)
+            if not earlier:
+                _begin(context.pool, repo, asked.day, now)
+            leads = coordinator.leads(switches)
+            found = compare(context.pool, repo, asked, now, mirrored=mirrored, known=known, leads=leads)
         except Exception:  # one repository's failure never stops the others; its day stays due
             LOG.exception("prflow.parity repo=%s failed", repo.id)
             counted["failed"] += 1
             continue
         counted.update({"days": int(bool(found)), **found})
-        LOG.info("prflow.parity repo=%s day=%s %s", repo.id, day, " ".join(f"{k}={v}" for k, v in found.items()))
+        LOG.info("prflow.parity repo=%s day=%s %s", repo.id, asked.day, " ".join(f"{k}={v}" for k, v in found.items()))
     return dict(counted)
 
 
