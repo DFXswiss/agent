@@ -358,6 +358,7 @@ def test_the_same_act_ends_the_unwritten_one_of_another_executor(checkpoints: Ch
     first = acts.ordered("close")
     former, acts.device = acts.device, central_executor(acts.sealer)
     acts.announce(["central.requests", store.KIND])
+    acts.hub.clock.advance(1)
     second = acts.ordered("close")
     assert acts.may(first, device=former)[0] == 403
     states = "SELECT request_id::text, state, outcome FROM hub.person_act ORDER BY created_at, id"
@@ -366,6 +367,7 @@ def test_the_same_act_ends_the_unwritten_one_of_another_executor(checkpoints: Ch
     # one that has its permission may have been written, so the next one leaves it to its executor
     assert acts.may(second)[1]["state"] == "write"
     acts.device = former
+    acts.hub.clock.advance(1)
     third = acts.ordered("close")
     assert acts.desk.rows(states)[1:] == [(second, "waiting", None), (third, "waiting", None)]
 
@@ -375,6 +377,7 @@ def test_the_same_act_again_leaves_the_written_one_its_result(checkpoints: Check
     acts = Acts(checkpoints)
     first = acts.ordered("close")
     assert acts.may(first)[1]["state"] == "write"
+    acts.hub.clock.advance(1)
     second = acts.ordered("close")
     states = "SELECT id::text FROM hub.device_request WHERE state NOT IN ('failed', 'expired')"
     assert {row[0] for row in acts.desk.rows(states)} == {first, second}

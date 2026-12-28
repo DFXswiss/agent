@@ -242,7 +242,7 @@ def test_a_draft_that_goes_into_another_branch_by_now_is_not_merged(store_dsn: s
     """Its head is the same, so GitHub's pin of the merge would let it through. The Ready alone was written as asked;
     red before: `act_unclear`."""
     github, act = GitHub(marked(base="main")), act_of(name)
-    ends(run(store_dsn, github, sealed(act, node=NODE), write(act, NODE)), outcome)
+    assert run(store_dsn, github, sealed(act, node=NODE), write(act, NODE))[1] == outcome
     assert github.calls == [READY_CALL]
 
 

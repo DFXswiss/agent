@@ -19,8 +19,8 @@ import pytest
 
 from agent_hub.errors import HubError
 from agent_hub.merging import executor
-from agent_hub.personacts import release as personal
 from agent_hub.personacts import offers, settle, store
+from agent_hub.personacts import release as personal
 from agent_hub.personacts.store import KIND
 from agent_hub.release import gate, overview
 from agent_hub.release.text import parse
