@@ -18,8 +18,10 @@ Each workgroup has a default combination of agent program, provider family, acce
   among them. A model the request names decides the program by its family (`choice.programs_for`).
 - `view(connection, wg)`: `agent_default` (the combination with `model_id`, `set_by` and `set_at`; for the migrated
   default `agent_program` `auto` - the hub chooses it for each task -, `provider_family` and `access_kind` null - "the
-  creator's current access" - and `model_id`, `set_by` and `set_at` null) and `agent_combinations` (the table,
-  `combinations.published`) of `GET /v1/workgroups/{wg}`, only while the feature `multi_agent` is on (the route asks).
+  creator's current access" - and `model_id`, `set_by` and `set_at` null), `agent_combinations` (the table,
+  `combinations.published`) and `agent_program_choice` (true: this hub chooses the program of a task that names no
+  combination among the first and the second one, and a model of either decides it) of `GET /v1/workgroups/{wg}`, only
+  while the feature `multi_agent` is on (the route asks).
 - `set_default(...)`: `PUT /v1/workgroups/{wg}/agent-default` in the caller's transaction - an admin of the workgroup's
   organization who also writes in the workgroup (`org:admin` and `wg:write`, ADR-1027 section 4: the hub has no
   workgroup admin of its own; the inherited read of an admin does not suffice), never on an archived workgroup
@@ -103,6 +105,8 @@ def within(
     now: datetime | None = None,
     model: str | None = None,
     window: bool = False,
+    handling: str | None = None,
+    starts: bool = False,
 ) -> tuple[Combination, str | None]:
     """The combination and model of a new task that runs only `programs` (None: every program, `for_creator`): an
     admin-set default of one of them as it is, else the creator's current access (`agent_hub.agents.choice`) with the
@@ -110,7 +114,8 @@ def within(
     handled by an orchestrator session run the first and the second program (`combinations.FULL_PROGRAMS`). `model`: the
     model the request names, which decides the program; `now`: the hub's time of the request; `window`: the task is a
     window, which the second program runs only on a device with its terminal (`choice.Asked.window`); `admin_on`: the
-    switch `admin_private_accesses` of the caller's configuration (ADR-1907)."""
+    switch `admin_private_accesses` of the caller's configuration (ADR-1907); `handling` and `starts`: whose role model
+    the task gets and whether it starts now (`choice.Asked`)."""
     from agent_hub.agents import choice  # noqa: PLC0415 - the choice reads the access decision, which imports this one
 
     combination, stored = of(connection, wg)
@@ -118,7 +123,17 @@ def within(
         return combination, stored
     org = rights.wg_org(connection, wg)
     assert org is not None  # the caller checked the creator's write in the workgroup
-    asked = choice.Asked(user, org, wg, root_key, now or datetime.now(UTC), admin_on=admin_on, window=window)
+    asked = choice.Asked(
+        user,
+        org,
+        wg,
+        root_key,
+        now or datetime.now(UTC),
+        admin_on=admin_on,
+        window=window,
+        handling=handling,
+        starts=starts,
+    )
     return choice.decide(connection, asked, choice.programs_for(model, programs)), None
 
 
@@ -132,7 +147,8 @@ MIGRATED = {
 
 
 def view(connection: Connection, wg: UUID) -> dict[str, Any]:
-    """`agent_default` and `agent_combinations` of `GET /v1/workgroups/{wg}` (module docstring)."""
+    """`agent_default`, `agent_combinations` and `agent_program_choice` of `GET /v1/workgroups/{wg}` (module
+    docstring)."""
     row = connection.execute(STORED, (wg,)).fetchone()
     combination, model = of(connection, wg)
     found = dict(MIGRATED) if combination is None else combination.as_json(model)
@@ -141,6 +157,7 @@ def view(connection: Connection, wg: UUID) -> dict[str, Any]:
     return {
         "agent_default": {**found, "set_by": set_by, "set_at": set_at},
         "agent_combinations": combinations.published(),
+        "agent_program_choice": True,
     }
 
 
@@ -169,7 +186,7 @@ def set_default(
     now: datetime,
 ) -> dict[str, Any]:
     """`PUT /v1/workgroups/{wg}/agent-default` (module docstring) inside the caller's transaction; the answer
-    `{agent_default, agent_combinations}`. The caller checked the values (`checked`)."""
+    `{agent_default, agent_combinations, agent_program_choice}`. The caller checked the values (`checked`)."""
     org = rights.wg_org(connection, wg)
     if org is None:
         raise HubError("not_found")

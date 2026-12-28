@@ -2,6 +2,7 @@
 // files and file groups, denied hooks, status items, operation cards and results, subagent items, work-VM jobs and
 // states, test runs, browser sessions) plus items at the event bound and very long lines; the scaling check against a
 // task with 1 000 items per kind.
+import { reportTimes } from '../helpers/time-report.ts';
 import { expect, orgPath, test } from './fixtures.ts';
 import { BUDGET, type Measurement, record } from './budget.ts';
 import { knownGap, UNSEEDABLE } from './gaps.ts';
@@ -165,8 +166,9 @@ test('route:/o/:org/t/:task/sessions/:session/files', async ({ volume }, info) =
 });
 
 test('scale:chat', async ({ volume: _volume }, info) => {
-  // 10 times the items may cost at most twice the heap and three times the time until usable (or at most a second
-  // more: sub-second times are mostly noise of the shared device); both are hard bounds (ADR-086 §4)
+  // 10 times the items may cost at most twice the heap (a hard bound, ADR-086 §4) and three times the time until usable
+  // (or at most a second more: sub-second times are mostly noise of the shared device); the time is reported and fails
+  // no test (ADR-3753, `helpers/time-report.ts`)
   expect(small, 'the 1 000-item chat was measured').not.toBeNull();
   expect(bigResult, 'the 10 000-item chat was measured').not.toBeNull();
   const [low, high] = [small!, bigResult!];
@@ -176,12 +178,12 @@ test('scale:chat', async ({ volume: _volume }, info) => {
   console.log(
     `KOR-35 ${info.project.name} scale:chat: time factor ${time.toFixed(2)} (+${extra} ms), heap factor ${heap.toFixed(2)}`,
   );
-  record({ ...high, id: 'scale:chat', violations: [] });
-  expect
-    .soft(
-      time <= BUDGET.maxTimeScalingFactor || extra <= BUDGET.scalingSlackMs,
-      `time factor ${time.toFixed(2)} (+${extra} ms) 10 000 / 1 000 items per kind`,
-    )
-    .toBe(true);
+  const factor = `time factor ${time.toFixed(2)} (+${extra} ms) 10 000 / 1 000 items per kind`;
+  const overTime =
+    time <= BUDGET.maxTimeScalingFactor || extra <= BUDGET.scalingSlackMs
+      ? []
+      : [`${factor} > ${BUDGET.maxTimeScalingFactor}`];
+  record({ ...high, id: 'scale:chat', violations: [], overTime });
+  reportTimes(`KOR-35 ${info.project.name} scale:chat`, overTime, info);
   expect.soft(heap, 'heap factor 10 000 / 1 000 items per kind').toBeLessThanOrEqual(BUDGET.maxScalingFactor);
 });

@@ -85,6 +85,9 @@ places and their reasons are listed there.
   - Rule: Every authenticated `GET` appends an `audit` row `read.<resource>` before its answer leaves the hub (a read that cannot be recorded is `503 unavailable`); repeats of the same read key (actor, target, scope IDs, result, query) within 300 s are counted in one `audit.repeat` row at the end of the window;
     the position parameters a feed route declares (`read_cursor`: `cursor`, `kinds`, `limit`, `ref` and `heads` of `GET /v1/device/pull`, `after` of `GET /v1/device/github-events`, `after` of `GET /v1/scopes/{scope_id}/events`) are no part of the query in the key, so the polls of one feed by one reader repeat one key (ADR-063 §3, addendum of 2026-12-14, and ADR-3022);
     so is the `order` of `GET /v1/me/subscriptions/summary`, `GET /v1/me/subscriptions/usage/hours` and `GET /v1/orgs/{org}/usage/hours`: a fetch repeats the read that left the order (ADR-063 §3, addendum of 2026-12-27);
+    an answer of these three routes with status 200 (and the `429` of a page of the hours that names no order) holds no figure whose read is not on the disk, so its row commits without waiting for the disk, in windows of their own;
+    the order hands out its figures only once the hub found the rows of the reads that ordered them in a transaction whose commit waited for the disk, and a row a crash of the database lost drops its order (ADR-063 §3, amendment of 2026-12-28);
+    the hub so confirms every such row, also of a read that orders nothing, and the read log forgets a lost one, so the next read of its key stores a row of its own;
     `before`, which pages back through history, stays part of the key;
     `GET /v1/stream` writes `read.stream` and `read.stream.terminal` per watched session (ADR-063 §3).
     The session reads of the GitHub mirror (ADR-2032) leave only `right_age` out, the age of the device's proof; their `after` and `page` stay in the key (ADR-063 §3, addendum of 2026-12-27).
@@ -2703,7 +2706,8 @@ names its own in `combination_detail` (below).
   Absent: the workgroup's `agent_default` is copied into the task at creation; for the migrated default (`agent_program` `auto`, `provider_family` and `access_kind` null) the hub chooses program, family and kind from **the creator's current access** at the creation and stores them with the task.
   The accesses of the first and the second program take part alike (ADR-1027 §5 "One choice across both agent programs", `agent_hub.agents.choice`): the creator's preference and crossing rules, then the best free subscription.
   A `model_id` without a combination decides the program by its family.
-  A task a session captures (`person.request`, `task.capture`, §9) gets its combination in the same way.
+  A repetition without `model_id` and without a combination is the same request when the first one took its model from the workgroup's default, also after an admin changed that default.
+  A task a session captures (`task.capture`, §9) gets its combination in the same way.
   A triple outside the table, a partial triple (each missing field among the pointers) or a model
   outside the combination: `400 request_invalid`.
   A combination whose use waits for the owner (`subscription` of
@@ -2818,7 +2822,8 @@ names its own in `combination_detail` (below).
 - Endpoint: `GET /v1/workgroups/{wg}`
   - Right: wg:read
   - Body / answer: carries in addition (switch on) `agent_default {agent_program, provider_family, access_kind, model_id, set_by, set_at}` - for the migrated default `auto` with the other five null: the hub chooses from the creator's current access - and `agent_combinations` (the rows of the table, each `{agent_program, provider_family, access_kind, runtime_feature, relayed, held}`;
-    `held` is `owner_decision_open` for a combination waiting for the owner, else null - the client shows it and keeps no list of its own)
+    `held` is `owner_decision_open` for a combination waiting for the owner, else null - the client shows it and keeps no list of its own).
+    `agent_program_choice` true: this hub chooses the program of a task without a combination among the first and the second one, so a client may offer the models of both for it; absent from an older hub
 - Endpoint: `PUT /v1/workgroups/{wg}/agent-default`
   - Right: wg:write + org:admin (the workgroup's admins; the vocabulary of §3 has no right of its own for them)
   - Body / answer: `{agent_program, provider_family, access_kind, model_id?}` (an explicit access kind) → `agent_default`; an invalid combination `400 request_invalid`; one waiting for the owner `409 combination_unavailable` (`owner_decision_open`); audit `workgroup.agent_default`; changes no existing task
@@ -3776,7 +3781,13 @@ The figures are read from the stored day rows and equal the sums of the five-min
 Every statement of the hub reads a bounded number of rows in every state, and every answer with figures names `prepared`: false while the hub still sums past hours of the span, so that tokens of older hours may be missing in every figure (SUB-HOURS-PREPARED); that ends by itself.
 Use of the past that is not summed makes it false only when it counts in this answer; use the caller does not see never does (ADR-896 section 2).
 Late use and the hours of a late job never make it false: the answer holds them, however many wait.
-`partial=true`, by which older clients asked for this, changes nothing; any other value is `400 request_invalid` with the pointer `/partial`.
+`partial=true`, by which older clients asked for this, changes nothing in the figures; any other value is `400 request_invalid` with the pointer `/partial`.
+A request with `partial=true` and without `order` comes from a page of before SUB-HOURS-ORDER, which knows no order of this route (PR-3672): it is never answered with null figures, but with `429 rate_limited` and `Retry-After` until an answer is made, and its repetition gets that answer.
+Such a page repeats its read with a new `until`, so its repetition takes the newest made answer whose audit rows are on the disk (below) of such a request of the same user, `since` and `minute` whose `until` lies at most 300 s from its own, kept 300 s after it was made; the answer names its own `until`, and each repetition that takes it orders the figures of its own span for the next one.
+A made answer is handed out only once the audit rows of the reads that ordered it are on the disk; until then the answer is that of an order in the state `working` (ADR-063 §3, amendment of 2026-12-28).
+An order whose read row a crash of the database lost is dropped, and the next request orders the figures anew.
+A failed answer is answered to one request; the next one orders the figures anew.
+A failed order holds no figure, and its failure is answered at once.
 Numbers only: no person, session or subscription.
 Malformed query: `400 request_invalid` with the pointer.
 While the feature `workspace_usage` is on the web client reads `GET /v1/orgs/{org}/usage/hours` of the active organization instead, which counts every session of the workspace on any access (ADR-896 §8) |
