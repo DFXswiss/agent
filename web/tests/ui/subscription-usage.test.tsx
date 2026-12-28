@@ -439,9 +439,19 @@ describe('who used how much: the landing page', () => {
 
   it('names the first ten subscriptions of a person and leads to all of them per subscription', async () => {
     const t = await world();
-    const used = Array.from({ length: 12 }, (_, index) =>
-      entry(t, { subscription_id: sub(index), people: [person(ADA, 100 - index, 1, null)], measured: null }),
+    // of another owner, each with the address its entry carries: one without is not listed (ADR-1892 section 6e)
+    const sealed = await addresses(
+      t.store,
+      t.org,
+      Object.fromEntries(Array.from({ length: 12 }, (_, index) => [sub(index), `used-${index}@example.com`])),
     );
+    const used = Array.from({ length: 12 }, (_, index) => ({
+      ...foreign(t),
+      subscription_id: sub(index),
+      primary: false,
+      address: sealed[sub(index)],
+      people: [person(ADA, 100 - index, 1, null)],
+    }));
     const mine = entry(t, { people: [person(t.me.id, 5, 1, null)], measured: null });
     const people = [
       overall(
