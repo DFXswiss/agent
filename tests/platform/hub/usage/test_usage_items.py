@@ -146,6 +146,48 @@ def test_only_platform_work_spends_the_platform_budget(
     assert meter.rows("SELECT cost_micro_usd FROM hub.usage_counter WHERE session_id = %s", session) == [(250,)]
 
 
+@pytest.mark.parametrize(("access", "basis"), [("subscription", "subscription_equivalent"), ("api_key", "list_price")])
+@pytest.mark.parametrize(
+    ("model", "earlier"),
+    [
+        ("claude-opus-5-5", 250),
+        ("gpt-5.2-codex", 0),  # stored before the catalog named a price (#3612)
+        ("gpt-6.3-astra", 0),
+    ],
+)
+def test_a_use_stored_before_its_model_had_a_price_keeps_its_value(
+    meter: Meter, access: str, basis: str, model: str, earlier: int
+) -> None:
+    """The hub never values a stored use again: a priced use of the same model adds its own value to the counters and
+    to its hour, a repeated item adds nothing, and neither spends the platform's budget."""
+    _task, session = meter.session(access)
+
+    def used(cost: int) -> dict[str, object]:
+        return {**usage_body(session, cost_micro_usd=cost), "cost_basis": basis, "model": model}
+
+    def stored() -> tuple[list[tuple[object, ...]], ...]:
+        return (
+            meter.rows("SELECT requests, input_tokens, cost_micro_usd FROM hub.usage_counter"),
+            meter.rows("SELECT model_id, requests, input_tokens, cost_micro_usd FROM hub.usage_model_counter"),
+            meter.rows("SELECT model_id, quantity, value_micro_usd FROM hub.cost_hour ORDER BY hour"),
+        )
+
+    before, same_hour, next_hour = (item(seq, "usage", used(cost)) for seq, cost in ((1, earlier), (2, 700), (3, 300)))
+    assert meter.outbox.statuses(before) == [(1, "ok", None)]
+    assert stored() == ([(1, 100, earlier)], [(model, 1, 100, earlier)], [(model, 128, earlier)])
+    assert meter.outbox.statuses(same_hour) == [(2, "ok", None)]
+    both = earlier + 700
+    assert stored() == ([(2, 200, both)], [(model, 2, 200, both)], [(model, 256, both)])
+    meter.until(meter.hub.clock() + timedelta(hours=1))
+    assert meter.outbox.statuses(next_hour) == [(3, "ok", None)]
+    total = both + 300
+    after = ([(3, 300, total)], [(model, 3, 300, total)], [(model, 256, both), (model, 128, 300)])
+    assert stored() == after
+    assert meter.outbox.statuses(before, same_hour, next_hour) == [(seq, "replayed", None) for seq in (1, 2, 3)]
+    assert stored() == after
+    assert meter.spent() == []
+
+
 def test_usage_items_and_frames_follow_the_contracts(meter: Meter, published: MemoryPublisher) -> None:
     _task, session = meter.session()
     body = usage_body(session)
