@@ -56,7 +56,7 @@ from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Se
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import cache, cached_property, partial
-from itertools import pairwise, takewhile
+from itertools import takewhile
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -1288,7 +1288,7 @@ class Reader:
         """All that decides how the source is read from the place `at` on."""
         level = self.levels[-1]
         opened = tuple((one.opener, one.name) for one in self.levels)
-        return at, opened, self.signs(), *(token.text for token in level.tokens[-3:])
+        return at, opened, frozenset(self.signs() & {"<", "=", ";"}), *(token.text for token in level.tokens[-3:])
 
     def back(self, saved: Saved) -> None:
         """Go back to a place, to read it in the other way."""
@@ -1417,8 +1417,6 @@ class Reader:
         level = self.levels[-1]
         if word in {"'", '"', "/*"}:
             return self.stop(start, f"{word} has no end")
-        if word == ";" and any(one.text == "of" and two.form == "regex" for one, two in pairwise(self.head())):
-            return self.stop(start, "a loop over values has no ;")  # so its `of` is a name and the `/` divides
         if word in PAIRS.values():
             if PAIRS.get(level.opener) != word:
                 return self.stop(start, f"{word} closes nothing")
@@ -1461,28 +1459,24 @@ class Reader:
         if not self.looping() or self.declares(tokens):
             return False
         if tokens[-1].text == ">":  # it closes a type (`for (a as Array<b> of xs)`) and compares nothing
-            return self.signs() == {"<"}
+            return self.signs() & {"<", "=", ";"} == {"<"}
         return tokens[-1].text == "}" or self.declares(tokens[:-1]) or self.divides(tokens)
 
     def looping(self) -> bool:
         """Whether the reader stands in the head of a loop itself, in no bracket in it."""
         return (self.levels[-1].opener, self.levels[-1].name) == ("(", "for")
 
-    def head(self) -> list[Token]:
+    def signs(self) -> set[str]:
         """The tokens so far of the head of a loop the reader stands in, without what stands in brackets."""
-        depth, found = 0, list[Token]()
+        depth, found = 0, set[str]()
         level = self.levels[-1]
         head = takewhile(lambda token: token.start > level.start, reversed(level.tokens)) if self.looping() else ()
         for token in reversed([*head]):
             depth -= token.text in {")", "]", "}"}
             if depth == 0:
-                found.append(token)
+                found.add(token.text)
             depth += token.text in {"(", "[", "{"}
         return found
-
-    def signs(self) -> frozenset[str]:
-        """What tells in the head of a loop whether a `>` closes a type (`loops`)."""
-        return frozenset({"<", "=", ";"} & {token.text for token in self.head()})
 
     def declares(self, tokens: Sequence[Token]) -> bool:
         """Whether `tokens` end with the word that declares the name behind it. Such a word is a name itself behind

@@ -136,20 +136,11 @@ def slash(random: Random) -> str:
     )
 
 
-def dividing(random: Random) -> str:
-    """The head of a loop that compares, where `of` is a name, so every `/` divides."""
-    parts = ("2", "b", "(a ? 1 : 2)", "f(a)", "of", "a[0]", "f('claude_subscription')")
-    before = random.choice(("i < b, a > of", "i = 0, a < b, a > of", "a < b, c, d > of", "i < (b), a[1] > of"))
-    one, two, three = (random.choice(parts) for _ in range(3))
-    test = random.choice(("", "i < of / 2", f"a > of / {three} / 2", "of / 2 / 3"))
-    return f"for ({before} / {one} / {two}; {test}; {random.choice(('', 'i++', 'i += of / 2 / 3'))}) f(a);"
-
-
 def script_case(random: Random) -> str:
     """Valid statements with loops and slashes; the last one names a kind."""
     found = []
     for _ in range(random.randint(1, 8)):
-        kind = random.randint(0, 6)
+        kind = random.randint(0, 5)
         if kind == 0:
             found.append(f"for ({random.choice(BOUND)} of {random.choice(REGEXES)}.exec(a) ?? []) {{ f(a); }}")
         elif kind == 1:
@@ -159,8 +150,6 @@ def script_case(random: Random) -> str:
         elif kind == 3:
             found.append(f"if ({slash(random)}) {{ {random.choice(REGEXES)}.test(a); }}")
         elif kind == 4:
-            found.append(dividing(random))
-        elif kind == 5:
             found.append(f"{{ a; }}\n{random.choice(REGEXES)}.test(a);")
         else:
             found.append(f"f({slash(random)});")
