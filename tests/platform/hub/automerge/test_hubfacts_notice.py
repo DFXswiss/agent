@@ -1,0 +1,226 @@
+"""ADR-3826, amendment of 2026-12-28 (Review 2 of its pull request): the parts of the hub's judgement of the database
+change notice and of the aggregate of the platform's light checks that need no database.
+
+- The account whose aggregate counts is the CI controller's (`light.controller`), from the versioned identity of the
+  App; an identity that does not load counts none.
+- The build raises `Moved` when its last read shows another text, base or number of changed files at the same head
+  (`hubfacts._moved`), and only then.
+- A failed judgement keeps the triage's runs to start again and whether a check still runs (`hubfacts._notice_failed`).
+- What the build holds the head for itself stands where the refused rows stand (`check_details.HELD`): the judgement of
+  the rows keeps it in front (`ignores.with_reasons`), and the readers of the rows tell it from them
+  (`ignores.refused`, `ignores.unread`, `ignores.judged`).
+"""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_hub.automerge import check_details, hubfacts, ignores
+from agent_hub.automerge.rules import checks, database_notice
+from agent_hub.coordinator import light as platform_light
+from agent_hub.dfx_app import identity
+from tests.platform.hub.automerge import test_hubfacts_backend as world
+from tests.platform.hub.automerge.test_hubfacts_build import HEAD, NOW
+
+# -- the controller's account ------------------------------------------------------------------------------------
+
+
+def test_the_controllers_account_is_the_bot_of_the_versioned_app() -> None:
+    assert platform_light.controller() == f"{identity.load().slug}[bot]"
+
+
+@pytest.mark.parametrize("failure", [identity.IdentityInvalid("app.slug"), OSError("gone")])
+def test_an_identity_that_does_not_load_names_no_account(monkeypatch: pytest.MonkeyPatch, failure: Exception) -> None:
+    def load(path: Path = identity.PATH) -> identity.Identity:
+        raise failure
+
+    monkeypatch.setattr(identity, "load", load)
+    assert platform_light.controller() is None
+
+
+def test_the_aggregate_of_the_controller_replaces_what_github_shows_for_its_context() -> None:
+    combined = [{"context": "agent/format", "state": "success"}, {"context": platform_light.STATUS, "state": "success"}]
+    assert hubfacts.Aggregate(None, check_details.AGGREGATE_FOREIGN).statuses(combined) == combined[:1]
+    assert hubfacts.Aggregate("pending", None, 7).statuses(combined) == [
+        combined[0],
+        {"context": platform_light.STATUS, "state": "pending", "id": 7},
+    ]
+
+
+# -- the last read ------------------------------------------------------------------------------------------------
+
+
+BASE: dict[str, Any] = {"head": {"sha": HEAD}, "body": "text", "base": {"ref": "develop"}, "changed_files": 2}
+
+
+@pytest.mark.parametrize(
+    ("change", "moved"),
+    [
+        ({}, False),
+        ({"head": {"sha": "f" * 40}}, True),
+        ({"body": "text and the line"}, True),
+        ({"body": None}, True),
+        ({"base": {"ref": "next"}}, True),
+        ({"changed_files": 3}, True),
+        ({"title": "another title"}, False),
+    ],
+    ids=["same", "head", "text", "text removed", "base", "files", "title only"],
+)
+def test_the_last_read_moves_the_build_for_what_the_facts_judged(change: dict[str, Any], moved: bool) -> None:
+    assert hubfacts._moved(BASE, {**BASE, **change}, head=HEAD, base_ref="develop") is moved
+
+
+class Edited(world.Answers):
+    """The read of `test_hubfacts_backend` whose last read of the pull request (`AppRead.fresh`) shows `change`."""
+
+    def __init__(self, read: world.Answers, change: dict[str, Any]) -> None:
+        super().__init__(answers=read.answers, files=read.files, pulls=read.pulls)
+        self.change = change
+        self.fresh_reads = 0
+
+    async def fresh(self, path: str, params: Any = None) -> Any:
+        self.fresh_reads += 1
+        return {**(await self.get(path)), **self.change}
+
+
+@pytest.fixture
+def rules(monkeypatch: pytest.MonkeyPatch) -> world.BackendRules:
+    found = world.BackendRules(config={"lifecycle": dict(world.LIFECYCLE)})
+    monkeypatch.setattr(hubfacts, "_rules", found.modules)
+    return found
+
+
+def build(read: world.Answers) -> hubfacts.Built:
+    return asyncio.run(
+        hubfacts.build(read, world.BACKEND, world.NUMBER, protected=(), now=NOW, noticing=world.NOTICING)
+    )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"body": f"Summary\n\n{database_notice.MARKER}"}, {"changed_files": 2}, {"base": {"ref": "staging"}}],
+    ids=["the text got the line", "another file", "retargeted"],
+)
+def test_an_edit_at_the_same_head_during_the_build_moves_it(rules: world.BackendRules, change: dict[str, Any]) -> None:
+    """Finding 5 of Review 2: the head stays, the text, the files or the base change while the build reads: no facts of
+    the old text are kept; the next build judges the new one."""
+    read = Edited(world.backend(files=[world.MIGRATION]), change)
+    with pytest.raises(hubfacts.Moved):
+        build(read)
+    assert read.fresh_reads == 1
+
+
+def test_a_last_read_that_shows_the_same_state_keeps_the_build(rules: world.BackendRules) -> None:
+    read = Edited(world.backend(), {"title": "another title"})
+    assert build(read).facts["checks"] == "success"
+    assert read.fresh_reads == 1
+
+
+# -- a failed judgement -------------------------------------------------------------------------------------------
+
+
+NOTICE = database_notice.Judged(database_notice.CHECK, True, False, (world.MIGRATION,))
+
+
+def facts_of(**extra: Any) -> dict[str, Any]:
+    return {
+        "checks": "pending",
+        "red_checks": False,
+        check_details.KEY: {"not_started": [], "helpers": [], "time_limit": []},
+        **extra,
+    }
+
+
+def test_a_failed_judgement_keeps_the_runs_of_the_triage_and_what_still_runs() -> None:
+    """Hint of Review 1: no repair job goes out while another check runs, and a red run is still started again."""
+    triage = {"checks": "pending", "red": False, "rerun": [[5, 1]], "going": True}
+    alone = {"checks": "success", "red": False}
+    facts = facts_of(triage=dict(triage), **{checks.LIGHT_ALONE: dict(alone)})
+    hubfacts._notice_failed(facts, NOTICE)
+    assert facts["triage"] == {**triage, "checks": "failure", "red": True}
+    assert facts[checks.LIGHT_ALONE] == {"checks": "failure", "red": True}
+    assert (facts["checks"], facts["red_checks"]) == ("failure", True)
+    details = facts[check_details.KEY]
+    assert details[ignores.LIGHT_KEY] == alone  # what the light checks alone said
+    assert details[check_details.HELD] == [[database_notice.CHECK.name, database_notice.MISSING]]
+
+
+def test_a_failed_judgement_without_a_triage_keeps_what_the_checks_said() -> None:
+    facts = facts_of()
+    hubfacts._notice_failed(facts, NOTICE)
+    assert facts[check_details.KEY][ignores.LIGHT_KEY] == {"red": False, "checks": "pending"}
+    assert "triage" not in facts
+
+
+def test_a_passed_judgement_and_no_aggregate_change_nothing() -> None:
+    facts = facts_of()
+    passed = database_notice.Judged(database_notice.CHECK, False, True, ())
+    assert hubfacts._with_platform(facts, None, passed) == facts_of()
+    assert hubfacts._with_platform(facts, None, None) == facts_of()
+
+
+# -- what the build holds the head for, beside the rows ---------------------------------------------------------
+
+
+def built(details: dict[str, Any], **facts: Any) -> hubfacts.Built:
+    found = {"checks": "success", check_details.KEY: details, **facts}
+    return hubfacts.Built(HEAD, "develop", found, None)  # type: ignore[arg-type]
+
+
+HUB = [[database_notice.CHECK.name, database_notice.MISSING], [platform_light.STATUS, check_details.AGGREGATE_EARLIER]]
+ROW = ["hub/tasks", ignores.CLOSED]
+
+
+def test_the_judgement_of_the_rows_keeps_what_the_build_held_in_front() -> None:
+    before = built({check_details.HELD: [*HUB, ["old/row", ignores.UNNAMED]]})
+    after = ignores.with_reasons(before, [ROW])
+    assert after.facts[check_details.KEY][ignores.KEY] == [*HUB, ROW]
+    assert after.facts["checks"] == "failure"
+    kept = ignores.with_reasons(before, [])
+    assert kept.facts[check_details.KEY][ignores.KEY] == HUB
+    assert kept.facts["checks"] == "success"
+
+
+def test_the_readers_of_the_rows_tell_the_builds_own_entries_from_them() -> None:
+    rows = [*HUB, ROW, ["web", ignores.UNREAD]]
+    assert ignores.refused(rows) == (tuple(ROW),)
+    assert (ignores.unread(rows), ignores.unread(HUB), ignores.unread("x"), ignores.unread(None)) == (
+        True,
+        False,
+        False,
+        False,
+    )
+
+
+@pytest.mark.parametrize(
+    ("details", "judged"),
+    [
+        ({}, False),
+        ({ignores.KEY: []}, True),
+        ({ignores.KEY: HUB}, False),
+        ({ignores.KEY: [*HUB, ROW]}, True),
+    ],
+    ids=["no rows read", "rows read, none refused", "only the build's own", "a refused row"],
+)
+def test_only_a_judgement_of_rows_counts_as_one(details: dict[str, Any], judged: bool) -> None:
+    assert ignores.judged(built(details)) is judged
+    assert ignores.judged(hubfacts.Built(HEAD, "develop", {}, None)) is False  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("details", "held"),
+    [
+        ({check_details.HELD: HUB}, True),
+        ({check_details.HELD: [ROW]}, False),
+        ({check_details.HELD: "x"}, False),
+        ({check_details.HELD: [["only one"]]}, False),
+        ({}, False),
+        (None, False),
+    ],
+)
+def test_the_kept_details_say_whether_they_hold_for_a_reason(details: Any, held: bool) -> None:
+    assert check_details.held(details, database_notice.MISSING) is held
