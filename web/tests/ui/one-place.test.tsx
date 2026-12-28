@@ -35,6 +35,41 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/notifications': 'the bell of the header and the bottom bar',
   '/o/:org/t/:task': 'a task, below the lists of the category "Tasks"',
   '/o/:org/t/:task/pulls': 'the full list of the pull requests of the task at a glance, below its task page',
+  '/o/:org/t/:task/links': 'the full list of the links of a task, below its task page: "Show all {n}" of its links',
+  '/o/:org/t/:task/fields': 'the full list of the custom fields of a task, below its task page: "Show all" of them',
+  '/o/:org/t/:task/labels': 'the full list of the labels of a task, below its task page: "Show all" of its labels',
+  '/o/:org/t/:task/queue':
+    'the full list of the waiting instructions of a task, below its task page: "Show all {n}" of the queue of its chat',
+  '/o/:org/t/:task/operations':
+    'the full list of the operations of a task, below its task page: "Show all {n}" of its tab "Operations"',
+  '/o/:org/t/:task/operations/:operation/result':
+    'the full list of what an operation of a task answered with: "Show all" of its card in the chat',
+  '/o/:org/t/:task/sessions':
+    'the full list of the sessions of a task, below its task page: "Show all {n}" of its tab "Sessions"',
+  '/o/:org/t/:task/sessions/:session/record':
+    'the full action record of the browser of a session, below its page: "Show all" of its tab "Browser"',
+  '/o/:org/t/:task/charges':
+    'the full list of the charges of a task per session, below its task page: "Show all" of its tab "Costs"',
+  '/o/:org/t/:task/charges/people':
+    'the full list of the charges of a task per person, below its task page: "Show all" of its tab "Costs"',
+  '/o/:org/t/:task/consumption/sessions':
+    'the full list of the sessions of a task with their consumption: "Show all {n}" of its tab "Consumption"',
+  '/o/:org/t/:task/consumption/machines':
+    'the full list of the work VMs and test runs of a task: "Show all" of its tab "Consumption"',
+  '/o/:org/t/:task/sessions/:session/files':
+    'the full list of a run of file changes of a session: "Show all" of its row in the chat',
+  '/o/:org/t/:task/people':
+    'the full list of the people of a task, below its task page: "Show all {n}" of its tab "People"',
+  '/o/:org/t/:task/history':
+    'the full list of the history of a task, below its task page: "Show all" of its tab "History"',
+  '/o/:org/t/:task/whiteboard':
+    'the whiteboard of a task with every entry, below its task page: "Show all {n}" of its tab "Whiteboard"',
+  '/o/:org/t/:task/whiteboard/:entry/history':
+    'every version of an entry of the whiteboard of a task: "Show all" of the dialog of its history',
+  '/o/:org/whiteboard/:entry/history':
+    'every version of an entry of the organization whiteboard: "Show all" of the dialog of its history',
+  '/o/:org/w/:wg/whiteboard/:entry/history':
+    'every version of an entry of a workgroup whiteboard: "Show all" of the dialog of its history',
   '/o/:org/t/:task/children':
     'the full list of the children of a task (work management, WM-08), below its task page: "Show all {n} children"',
   '/o/:org/t/:task/watchers':
@@ -48,6 +83,12 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/o/:org/s/:session': 'a session, below its task',
   '/support/:org/:wg': 'a released workgroup, below the support page',
   '/support/:org/:wg/:task': 'a task of a released workgroup, below the support page',
+  '/support/:org/:wg/:task/sessions/:session/files':
+    'the full list of a run of file changes, below that task: "Show all" of its row in the conversation',
+  '/support/:org/:wg/:task/operations/:operation/result':
+    'the full list of what an operation answered with, below that task: "Show all" of its card in the conversation',
+  '/community/mutes':
+    'the full list of the muted users of the community, for moderators: "Show all {n}" of its dialog "Muted users"',
   '/monitors': 'the monitors of the user (ADR-940 P4), the link "All monitors" of a task\'s monitor block',
   '/monitors/all': 'the full list of the monitors, below the page "Monitors"',
   '/github/:owner/:repo/pull/:number':
@@ -322,8 +363,14 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     reason: 'the audit of the organization and, on the task page, the rows of that task only',
   },
   Board: {
-    modules: ['src/ui/screens/whiteboard/WhiteboardScreen.tsx', 'src/ui/task-tabs/whiteboard/WhiteboardTab.tsx'],
-    reason: 'the boards of the organization and its workgroups, and the board of a task – different boards',
+    modules: [
+      'src/ui/screens/whiteboard/WhiteboardScreen.tsx',
+      'src/ui/task-tabs/whiteboard/WhiteboardTab.tsx',
+      'src/ui/screens/task/BoardScreen.tsx',
+    ],
+    reason:
+      'the boards of the organization and its workgroups, and the board of a task – different boards; of the board of a ' +
+      'task the tab shows the ten newest entries and the page behind "Show all" every one',
   },
   Timeline: {
     modules: [
@@ -554,19 +601,11 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
       'who works on an entry of the situation view now; the tab "Sessions" is the list where a session is chosen, ' +
       'with its figures',
   },
-  // the whole session tree of a task has one implementation (`TaskSessionTree`), shown on the task's tab "Sessions"
-  // and, collapsed until "Show all", in the card "Sessions" of the session page (the DFX Work design)
-  TaskSessionTree: {
-    modules: ['src/ui/screens/session/SessionGraph.tsx', 'src/ui/task-tabs/sessions/SessionsTab.tsx'],
-    reason:
-      'the tree of the sessions of one task, its one implementation: the body of the tab "Sessions", and on the ' +
-      'session page the card "Sessions" expanded, with the page\'s session marked',
-  },
   CardBody: {
     modules: ['src/ui/chat-items/operation/Card.tsx', 'src/ui/task-tabs/operations/OperationsTab.tsx'],
     reason:
       "an operation as an event of the conversation at its time, and in the task's register of operations with its " +
-      'pages ("Load more") and its detail drawer',
+      'list page and its detail dialog',
   },
   // the memory and CPU timeline of one ended job (JOB-TIMELINE, `screens/monitoring/JobMemory.tsx`)
   OpenJobMemory: {
@@ -756,18 +795,30 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the task page's head (the DFX Work design)
   '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/screens/task/TaskHeadLine.tsx'],
   // the tab "Browser" of a session, the one place of the live picture and the record: the cards of the browser in the two
-  // looks of the conversation, and a question that waits for a sign-in, which mostly stands in that browser (ADR-106)
-  '?tab=browser': ['src/ui/browser/ClaudeState.tsx', 'src/ui/browser/StateCard.tsx', 'src/ui/screens/home/Actions.tsx'],
+  // looks of the conversation, a question that waits for a sign-in, which mostly stands in that browser (ADR-106), and
+  // the way back of the full record
+  '?tab=browser': [
+    'src/ui/browser/ClaudeState.tsx',
+    'src/ui/browser/StateCard.tsx',
+    'src/ui/screens/home/Actions.tsx',
+    'src/ui/screens/task/BrowserRecordScreen.tsx',
+  ],
   // the task's tab "Details": the rows of the task lists
   '?tab=details': [
     'src/ui/screens/tasks/TableView.tsx',
     'src/ui/screens/tasks/TaskCardTable.tsx',
     'src/ui/screens/tasks/TaskItem.tsx',
   ],
-  // the charges total of a task (`charges.ts`) in the card "Activity" of the tab "Details"
-  '?tab=charges': ['src/ui/task-tabs/details/charges.ts'],
-  // the drill-down of the cost monitoring: person -> tasks -> the task's consumption (ADR-1010 section 7)
-  '?tab=consumption': ['src/ui/screens/costs/parts.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
+  // the charges total of a task (`charges.ts`) in the card "Activity" of the tab "Details", and the way back of
+  // the full lists of the charges
+  '?tab=charges': ['src/ui/task-tabs/details/charges.ts', 'src/ui/screens/task/ChargesScreen.tsx'],
+  // the drill-down of the cost monitoring: person -> tasks -> the task's consumption (ADR-1010 section 7), and the
+  // way back of the full lists of the consumption
+  '?tab=consumption': [
+    'src/ui/screens/costs/parts.tsx',
+    'src/ui/task-tabs/details/DetailsTab.tsx',
+    'src/ui/screens/task/ConsumptionScreen.tsx',
+  ],
   // the tab "Sessions" of a task (the start tree of that task) leads to the one of the organization (ADR-715)
   '/o/:org/starts': ['src/ui/task-tabs/sessions/SessionsTab.tsx'],
   // the page "Monitors" (ADR-940 P4): the link "All monitors" of a task's monitor block, and the way back of its full
@@ -921,6 +972,11 @@ const SUB_PAGES: Readonly<
     module: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
     own: "the VMs of one device in the hub's six groups, each a disclosure with its own windowed list",
   },
+  // the muted users: the dialog of the community shows the newest ten
+  '/community/mutes': {
+    landing: '/community',
+    module: 'src/ui/screens/community/MutesScreen.tsx',
+  },
   '/monitors/all': {
     landing: '/monitors',
     module: 'src/ui/screens/monitors/MonitorsScreen.tsx',
@@ -929,6 +985,106 @@ const SUB_PAGES: Readonly<
   '/o/:org/t/:task/pulls': {
     landing: '/o/:org/t/:task',
     module: 'src/ui/screens/task/glance/GlancePullsScreen.tsx',
+  },
+  // the action record of a session's browser: the tab "Browser" of the session shows the newest ten; its address lies
+  // below the task of the session, its way back leads to that tab
+  '/o/:org/t/:task/sessions/:session/record': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/BrowserRecordScreen.tsx',
+  },
+  // the people of a task: the tab "People" shows the first ten
+  '/o/:org/t/:task/people': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/PeopleScreen.tsx',
+  },
+  // what an operation answered with: its card shows the first ten
+  '/o/:org/t/:task/operations/:operation/result': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/ResultScreen.tsx',
+  },
+  // a run of file changes: its row in the chat shows the newest ten
+  '/o/:org/t/:task/sessions/:session/files': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/FilesScreen.tsx',
+  },
+  // the same two lists for a support person, who can read no page of the organization: the pages are rendered by
+  // `screens/support/SupportListScreens.tsx` with the reader of the released workgroup
+  '/support/:org/:wg/:task/operations/:operation/result': {
+    landing: '/support/:org/:wg/:task',
+    module: 'src/ui/screens/task/ResultScreen.tsx',
+  },
+  '/support/:org/:wg/:task/sessions/:session/files': {
+    landing: '/support/:org/:wg/:task',
+    module: 'src/ui/screens/task/FilesScreen.tsx',
+  },
+  // every link of a task to another one (ADR-455): the tab "Details" shows the newest ten
+  '/o/:org/t/:task/links': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/LinksScreen.tsx',
+  },
+  '/o/:org/t/:task/fields': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/CustomFieldsScreen.tsx',
+  },
+  '/o/:org/t/:task/labels': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/LabelsScreen.tsx',
+  },
+  // every waiting instruction of a task (ADR-083): the tabs "Chat" and "Claude Code" show the first ten
+  '/o/:org/t/:task/queue': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/QueueScreen.tsx',
+  },
+  // every operation of a task: the tab "Operations" shows the ten newest
+  '/o/:org/t/:task/operations': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/OperationsScreen.tsx',
+  },
+  // every session of a task: the tab "Sessions" shows the ten newest, the page of a session links to it as well
+  '/o/:org/t/:task/sessions': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/SessionsScreen.tsx',
+  },
+  // every session and every person of the costs of a task: the tab "Costs" shows the first ten of each
+  '/o/:org/t/:task/charges': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/ChargesScreen.tsx',
+  },
+  '/o/:org/t/:task/charges/people': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/ChargesScreen.tsx',
+  },
+  // the sessions and the work VMs and test runs a task consumed: the tab "Consumption" shows the ten newest of each
+  '/o/:org/t/:task/consumption/sessions': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/ConsumptionScreen.tsx',
+  },
+  '/o/:org/t/:task/consumption/machines': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/ConsumptionScreen.tsx',
+  },
+  // every entry of the history of a task: the tab "History" shows the ten newest
+  '/o/:org/t/:task/history': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/HistoryScreen.tsx',
+  },
+  // every entry of the whiteboard of a task (the tab shows the ten newest) and every version of an entry (the dialog of
+  // its history shows the ten newest)
+  '/o/:org/t/:task/whiteboard': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/BoardScreen.tsx',
+  },
+  '/o/:org/t/:task/whiteboard/:entry/history': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/whiteboard/VersionsPage.tsx',
+  },
+  '/o/:org/whiteboard/:entry/history': {
+    landing: '/o/:org/whiteboard',
+    module: 'src/ui/whiteboard/VersionsPage.tsx',
+  },
+  '/o/:org/w/:wg/whiteboard/:entry/history': {
+    landing: '/o/:org/w/:wg/whiteboard',
+    module: 'src/ui/whiteboard/VersionsPage.tsx',
   },
   // every child of a task by rank (WM-08): the tab "Details" shows the first ten
   '/o/:org/t/:task/children': {

@@ -26,6 +26,7 @@
   "page.title": "Watchers of {task}",
   "page.back": "Back to the task",
   "page.search": "Search the watchers",
+  "page.sort.task": "Order of the task",
   "page.loading": "Reading the watchers …",
   "page.empty": "Nobody watches this task.",
   "page.failed": "The watchers could not be read: {reason}",

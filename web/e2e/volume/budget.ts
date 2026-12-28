@@ -265,7 +265,6 @@ const GROW = [
   'button[data-testid$=".older"]',
   'button[data-testid$=".load-more"]',
   'button[data-testid="chat.earlier"]',
-  'button[data-testid="tasks.more"]',
   'button[data-testid="notifications.more"]',
   'button[data-testid="operations.more"]',
   'button[data-testid="audit.more"]',

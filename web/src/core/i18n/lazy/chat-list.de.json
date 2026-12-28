@@ -3,6 +3,12 @@
   "files.summary": "{count} Dateien geändert",
   "files.show": "Dateien anzeigen",
   "files.hide": "Dateien ausblenden",
-  "patch.hide": "Änderungen ausblenden",
-  "files.first": "Zurück zu den ersten Dateien"
+  "files.label": "Geänderte Dateien",
+  "files.page": "Geänderte Dateien von {task}",
+  "files.search": "Nach Pfad suchen",
+  "files.sort.path": "Nach Pfad",
+  "files.loading": "Die Dateien werden geladen …",
+  "files.empty": "Keine Datei wurde geändert.",
+  "files.failed": "Die Dateien konnten nicht geladen werden: {reason}",
+  "patch.hide": "Änderungen ausblenden"
 }

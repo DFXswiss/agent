@@ -735,16 +735,18 @@ def _expired(pool: Pool, begin: datetime, times: int) -> datetime:
 
 
 @pytest.mark.parametrize("led", [True, False])
+@pytest.mark.parametrize("state", ["current", "aged"])
 def test_the_question_follows_once_every_start_expired(
-    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], hub_pool: Pool, *, led: bool
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], hub_pool: Pool, *, led: bool, state: str
 ) -> None:
-    """Also for a pull request no task leads and without a review (`prflow.unled`). Red before: silence."""
+    """Also for a pull request no task leads and without a review (`prflow.unled`), and on facts that are never built
+    again. Red before: silence."""
     now = datetime.now(UTC)
     scene = _scene(writer, owner, APP)
     if led:
         lead(owner, scene)
         decide(writer, review(scene, at=now), FLOW, now=now)
-    _facts(owner, scene)
+    _facts(owner, scene, state)
     last = _expired(hub_pool, now, TRIES)
     assert "ci_lost" not in _asked(owner, scene)
     _expired(hub_pool, last, 3)

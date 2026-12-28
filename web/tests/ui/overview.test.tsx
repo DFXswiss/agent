@@ -1086,6 +1086,15 @@ describe('"My tasks" of the task overview', () => {
     if (mineBox()!.checked !== (value === '1')) fireEvent.click(mineBox()!);
   };
 
+  it('lists the tasks finished today of the address `done_today=1`, named, until it is removed', async () => {
+    const { t } = await ownWorld();
+    mount(t, 'en', '?done_today=1');
+    await waitFor(() => expect(lists(t, t.wg).at(-1)).toBe('done_today=UTC&order=activity'));
+    expect(screen.getByTestId('tasks.filter.reset')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('tasks.filter.reset'));
+    await waitFor(() => expect(lists(t, t.wg).at(-1)).toBe('order=activity'));
+  });
+
   it('is "Only my tasks" of the filter card, a native checkbox, and opens calm', async () => {
     const { t } = await ownWorld();
     mount(t);

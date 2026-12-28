@@ -3442,6 +3442,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "not_judged": [{"type": "integer", "minimum": 0}],
             "compared": [{"type": "integer", "minimum": 0}],
             "listed": [{"type": "integer", "minimum": 0}],
+            "unlisted": [{"type": "integer", "minimum": 0}],
             "no_data": [{"type": "boolean"}],
         },
         "required": ["event", "repository", "day"],

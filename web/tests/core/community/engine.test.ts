@@ -6,12 +6,11 @@
 import { describe, expect, it } from 'vitest';
 import { Prefs, type PrefStorage } from '../../../src/core/account/prefs';
 import { signCert } from '../../../src/core/crypto/agent';
+import { codeOf } from '../../../src/core/community/codes';
 import {
   Community,
   community,
   communityOf,
-  codeOf,
-  MUTES,
   POLL_MS,
   RETRY_FALLBACK_S,
   SERVE_ROUNDS,
@@ -24,7 +23,6 @@ import { random } from '../../../src/core/crypto/subtle';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { uuid7 } from '../../../src/core/encoding/ids';
 import { bodyJson } from '../../../src/core/encoding/json';
-import { formatTime } from '../../../src/core/encoding/time';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { frames, putMessages } from '../../../src/core/store/slices/community';
 import { putEvents } from '../../../src/core/store/slices/events';
@@ -717,6 +715,28 @@ describe('a client behind another page', () => {
     expect(state(reader).messages.map((m) => m.text)).toEqual(['one', 'two', 'three', 'four']);
   });
 
+  it('reads the names for the muted users like a visit, and keeps the messages the screen loaded', async () => {
+    const { hub, a, raw } = await withHolder();
+    for (let i = 0; i < 55; i += 1) await hub.sealed(a, raw, body('Anna', `m${i}`));
+    const reader = connect(hub, hub.signIn(a), true, false);
+    const leave = reader.engine.watch();
+    hub.calls.length = 0;
+    // opened directly: the newest page of messages
+    await reader.engine.visitNames();
+    expect(messageReads(hub)).toEqual(['GET /v1/community/messages?limit=50']);
+    expect(state(reader).messages.at(-1)).toMatchObject({ author: a.id, name: 'Anna' });
+    await reader.engine.loadOlder();
+    leave();
+    await hub.sealed(a, raw, body('Anna B.', 'new'));
+    // after the screen: its older pages stay, and what is newer is pulled
+    reader.engine.watch();
+    hub.calls.length = 0;
+    await reader.engine.visitNames();
+    expect(hub.calls).toEqual(['GET /v1/community/messages?after=55&limit=100']);
+    expect(state(reader).messages).toHaveLength(56);
+    expect(state(reader).messages.at(-1)).toMatchObject({ name: 'Anna B.' });
+  });
+
   it('reads the page with a start that runs already, and none after a failed start', async () => {
     const { hub, a } = await withHolder();
     const late = connect(hub, hub.signIn(a), true, false);
@@ -1015,10 +1035,11 @@ describe('read position, deletion and moderation', () => {
     expect(state(A).unread).toBe(0); // the hub's count after the removal
     hub.failWith('DELETE /v1/community/messages/x', () => ({ deleted: 'author' })); // the old answer form
     expect(await failure(() => A.engine.remove('x'))).toBe('request_invalid');
+    const mutes = async () => (await A.engine.mutes(10)).rows;
     await A.engine.setMuted(b.id, true);
-    expect(await A.engine.mutes()).toEqual([{ user: b.id, mutedAt: T0 }]);
+    expect(await mutes()).toEqual([{ user: b.id, mutedAt: T0 }]);
     await A.engine.setMuted(b.id, false);
-    expect(await A.engine.mutes()).toEqual([]);
+    expect(await mutes()).toEqual([]);
     expect(hub.calls).toContain(`DELETE /v1/community/mutes/${b.id}`);
     // moderation is the person's (ADR-082): a moderator's agent is not muted, a mute named through an agent binds
     // its user, and an unmute through the user frees both
@@ -1034,36 +1055,36 @@ describe('read position, deletion and moderation', () => {
     await A.engine.setMuted(bot.id, true);
     expect(await hub.request(b.id, 'GET', '/v1/community', undefined)).toMatchObject({ member: { muted: true } });
     await A.engine.setMuted(b.id, true); // already muted through the agent: no second row
-    expect(await A.engine.mutes()).toEqual([{ user: bot.id, mutedAt: T0 }]);
+    expect(await mutes()).toEqual([{ user: bot.id, mutedAt: T0 }]);
     await A.engine.setMuted(b.id, false);
-    expect(await A.engine.mutes()).toEqual([]);
+    expect(await mutes()).toEqual([]);
     // the person is a member when any of its IDs joined: a mute through the user's ID while only its agent joined is
     // stored and listed on the agent's row; the stored mute of a moderator's person binds nobody and is not listed
     const c = await hub.user();
     const solo = await agentOf(c);
     await A.engine.setMuted(c.id, true);
-    expect(await A.engine.mutes()).toEqual([{ user: solo.id, mutedAt: T0 }]);
+    expect(await mutes()).toEqual([{ user: solo.id, mutedAt: T0 }]);
     hub.moderators.add(c.id);
-    expect(await A.engine.mutes()).toEqual([]);
+    expect(await mutes()).toEqual([]);
     hub.moderators.delete(c.id);
-    expect(await A.engine.mutes()).toEqual([{ user: solo.id, mutedAt: T0 }]);
+    expect(await mutes()).toEqual([{ user: solo.id, mutedAt: T0 }]);
+    // page by page with the hub's number; above the bound of its count the number says "more"
+    await A.engine.setMuted(b.id, true);
+    const first = await A.engine.mutes(1);
+    expect(first).toMatchObject({ total: 2, nextBefore: '1' });
+    expect(await A.engine.mutes(1, first.nextBefore)).toMatchObject({ total: 2, nextBefore: null });
+    hub.answer.set('GET /v1/community/mutes', (answer) => ({ ...(answer as object), total: 1_001 }));
+    expect((await A.engine.mutes(1)).total).toBe(1_001);
+    hub.answer.clear();
+    await A.engine.setMuted(b.id, false);
     await A.engine.setMuted(c.id, false);
-    expect(await A.engine.mutes()).toEqual([]);
-    // more mutes than one page holds: every page is read, none is left out
-    const many = Array.from({ length: 2 * MUTES + 1 }, () => uuid7());
-    for (const id of many) hub.members.set(id, { last_read: 0, muted: formatTime(T0) });
-    const before = hub.calls.length;
-    expect((await A.engine.mutes()).map((row) => row.user)).toEqual(many);
-    expect(hub.calls.length - before).toBe(3);
-    // a page without a row ends the reading, whatever cursor it names
-    hub.answer.set('GET /v1/community/mutes', () => ({ mutes: [], next_before: 'again' }));
-    expect(await A.engine.mutes()).toEqual([]);
+    expect(await mutes()).toEqual([]);
     hub.answer.set('GET /v1/community/mutes', () => ({ mutes: [null, { user: 1 }, { user: 'x', muted_at: 5 }] }));
-    expect(await A.engine.mutes()).toEqual([{ user: 'x', mutedAt: 0 }]);
+    expect(await mutes()).toEqual([{ user: 'x', mutedAt: 0 }]);
     hub.answer.set('GET /v1/community/mutes', () => ({ mutes: [{ user: 'y', muted_at: 'bad' }] }));
-    expect(await A.engine.mutes()).toEqual([{ user: 'y', mutedAt: 0 }]);
+    expect(await mutes()).toEqual([{ user: 'y', mutedAt: 0 }]);
     hub.answer.set('GET /v1/community/mutes', () => null);
-    expect(await A.engine.mutes()).toEqual([]);
+    expect(await failure(() => A.engine.mutes(10))).toBe('request_invalid');
   });
 });
 

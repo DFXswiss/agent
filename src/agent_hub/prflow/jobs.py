@@ -186,8 +186,9 @@ def _start(
 ) -> list[plan.Intent]:
     """What a pass adds for the start of the light checks while the records decide (`start`): the start on the kept
     facts, whatever their age, while the head has no fresh assessment (with one the planner plans it, in `planned`), or
-    the question of a head whose clean Review 1 record brought no start in time, logged as an error. Each only once per
-    key, and never the question in the pass that plans the start."""
+    the question `ci_lost` once every attempt of that start was lost; else the question of a head whose clean Review 1
+    record brought no start in time, logged as an error. Each only once per key, and never that last question in the
+    pass that adds one of the others."""
     if any(plan.hub_starts(intent) for intent in planned):
         return []
     try:
