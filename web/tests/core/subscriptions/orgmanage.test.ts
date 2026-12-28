@@ -129,7 +129,7 @@ describe("the organization's subscriptions of both providers", () => {
     for (let index = 1; index <= 10; index += 1) await w.put(seat(index), body({ name: `Seat ${index}` }));
     const shown = await loadOrgManaged(w.t.context, w.t.org, true);
     await w.put(seat(11), body());
-    await w.put(seat(1), body({ name: 'Anew' }));
+    await w.put(seat(1), body({ name: 'Anew', email: 'anew@example.com' }));
     const read = (open: readonly string[]) =>
       loadOrgManaged(w.t.context, w.t.org, true, { shown, live: () => true }, () => new Set(open));
     const found = await read([seat(1), seat(5)]);

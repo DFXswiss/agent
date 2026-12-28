@@ -272,7 +272,7 @@
     },
     "primary_held": {
       "type": "boolean",
-      "description": "LISTS-SUBSCRIPTIONS: only with `list=one` and `limit`: the organization holds its primary subscription of the second agent program, whether the page lists it or not"
+      "description": "LISTS-SUBSCRIPTIONS: only with `list=one` and `limit`: the organization holds its primary subscription (ADR-1882), whether the page lists it or not"
     }
   },
   "anyOf": [
