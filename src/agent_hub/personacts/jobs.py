@@ -12,6 +12,7 @@ import asyncio
 import logging
 from dataclasses import dataclass, field
 from typing import Any
+from uuid import UUID
 
 from agent_hub import github_access
 from agent_hub.automerge.hubfacts import AppRead
@@ -65,7 +66,7 @@ def collect(context: Any) -> int:
                 context.clock,
                 app.guard,
                 AppRead(app, context.clock),
-                org,
+                UUID(org),
                 permitted=lambda repo: scope.permits(org, repo),
                 run=PROCESS.loop.run_until_complete,
             )

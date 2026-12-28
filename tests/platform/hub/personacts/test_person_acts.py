@@ -12,7 +12,10 @@ from typing import Any
 
 import pytest
 
+from agent_hub.crypto.ids import uuid7
+from agent_hub.errors import HubError
 from agent_hub.personacts import rights, store
+from agent_hub.workflowruns import store as runs
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import HEAD, freeze_path, local_client, manage, reviewed, session_client
 from tests.platform.hub.model_credentials.test_store import runner
@@ -396,3 +399,59 @@ def test_many_names_go_on_in_the_next_audit_row(checkpoints: Checkpoints) -> Non
     assert len(rows) > 1
     assert all(len(row[3]) <= 256 for row in rows)
     assert acts.desk.rows("SELECT passed_over FROM hub.person_act") == [(held,)]
+
+
+def test_an_act_on_a_draft_waits_for_its_node(checkpoints: Checkpoints) -> None:
+    """Ready and the merge of a draft need the pull request's GraphQL ID; the hub's reader may not have it yet."""
+    acts = Acts(checkpoints)
+    acts.set_pull(draft=True, node_id=None)
+    assert acts.shown("merge")[0] == acts.shown("ready")[0] == "facts_missing"
+    acts.set_pull(draft=False)
+    assert acts.shown("merge") == (None, [])
+
+
+def test_a_merge_a_conflict_holds_is_refused(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints)
+    acts.set_pull(mergeable="conflict", mergeable_head_sha=HEAD)
+    assert reason(acts.ask("merge")) == (409, "conflict", "not_mergeable")
+
+
+def test_a_request_without_its_act_is_ended(checkpoints: Checkpoints) -> None:
+    """Fail closed: an active request whose act is not kept gives no permission, and its outcome changes nothing."""
+    acts = Acts(checkpoints)
+    request = acts.ordered("close")
+    acts.desk.execute("UPDATE hub.person_act SET request_id = %s", uuid7())
+    assert acts.may(request)[1] == {"state": "ended", "reason": "replaced", "act": None, "node_id": None}
+    assert acts.answer(request, "done") == (200, {})
+    assert [row[1] for row in acts.audit()] == ["ordered"]
+
+
+def test_a_start_in_an_unknown_repository_is_a_condition_or_refused(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints)
+    assert acts.ask("dispatch", repo="DFXswiss/unknown", workflow="ci.yaml", branch="feature")[0] in (404, 409)
+    assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]
+
+
+@pytest.mark.parametrize(
+    ("raised", "wanted"),
+    [
+        (HubError("forbidden", detail={"reason": "led_by_other"}), "led_by_other"),
+        (HubError("forbidden"), "forbidden"),
+        (None, None),
+    ],
+)
+def test_what_the_platforms_own_start_refuses_is_the_condition(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, raised: HubError | None, wanted: str | None
+) -> None:
+    acts = Acts(checkpoints)
+
+    def judged(*_args: Any, **_named: Any) -> None:
+        if raised is not None:
+            raise raised
+
+    monkeypatch.setattr(runs, "judge", judged)
+    status, body = acts.ask("dispatch", workflow="ci.yaml", branch="feature")
+    if wanted is None:
+        assert (status, body["act"]["passed_over"]) == (200, [])
+        return
+    assert (status, body["detail"]) == (409, {"reason": "conditions_changed", "open_conditions": [wanted]})
