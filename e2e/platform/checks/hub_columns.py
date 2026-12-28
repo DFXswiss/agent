@@ -11,7 +11,8 @@ which is why the canary scan (`plaintext_scan.py`, whose canaries include a sing
 check for content itself. The other text-like content types (`clear`, `operator`, `hardware`, `host`, `entry`) hold
 words by a recorded decision, and their values are not checked.
 Confidential content is only allowed as ciphertext (`ciphertext` category: sealed under keys the hub never holds,
-04-crypto.md section 4). Columns that section 7 does not name literally are listed in ADR-046 with their reasons.
+04-crypto.md section 4). This map is the complete list; ADR-046 gives the reasons where the row of a column does not
+follow from the text of section 7.
 
 `report(columns, bad)` builds the report from the live columns (`COLUMNS_SQL`) and the result of `values_sql(...)`.
 """
@@ -651,7 +652,7 @@ core_pull: corepulls | id:uuid org_id:uuid repo_id:uuid number:number title:clea
   review1_head_sha:code review1_on_head:flag review2_count:number review2_result:code review2_head_sha:code
   review2_on_head:flag comments:number comment_id:number comment_author:clear comment_at:time class:code counted:flag
   merge_ready:flag release:flag read_at:time written_by:code delivery_seq:number claimed:flag changed_at:time
-  review2_model:code node_id:code responsible_task:uuid changed_files:number changed_files_head:code
+  review2_model:word node_id:code responsible_task:uuid changed_files:number changed_files_head:code
   open_blockers:number todos_left:number contained_open_todos:number record_agreed:number record_differed:number
 core_pull_build_hour: corepulls | hour:time job:code trigger:code mirror:code reason:code missing:code outcome:code
   builds:number requests:number counted:number not_modified:number
@@ -685,7 +686,7 @@ core_repo: corepulls | id:uuid org_id:uuid full_name:code alias:code github_id:n
   read_failure_words:clear read_failure_at:time read_failure_remaining:number read_failure_reset_at:time
   coordinated:flag reconciled_at:time decision_revision:number
 core_review: corepulls | id:uuid org_id:uuid repo_id:uuid number:number comment_id:number run:number head_sha:code
-  result:code defects:number author:clear at:time read_at:time model:code model_read:flag blocks_merge:flag
+  result:code defects:number author:clear at:time read_at:time model:word model_read:flag blocks_merge:flag
   record_id:uuid
 core_skip: corelists | org_id:uuid repo_id:uuid path:clear line:number kind:code gone_at:time
 core_skip_read: corelists | org_id:uuid repo_id:uuid branch:clear started_at:time head_sha:code markers:number
@@ -728,7 +729,7 @@ event_removed: events | scope_id:uuid scope_seq:number id:uuid org_id:uuid wg_id
 fleet_answer: metrics | id:number seq:number began_at:time wanted:flag built_at:time overview:bytes checks:clear
   marks:clear form:number
 gh_a38_review: webhooks | id:number repository_id:number number:number run:number head_sha:code outcome:code
-  defects:number model:code blocks_merge:flag author_login:clear at:time ended:flag seq:number as_of:time
+  defects:number model:word blocks_merge:flag author_login:clear at:time ended:flag seq:number as_of:time
   written_at:time source:code owner:code
 gh_check_run: webhooks | id:number repository_id:number head_sha:code name:clear suite_id:number app_id:number
   app_slug:code status:code conclusion:code fact_digest:bytes seq:number as_of:time written_at:time source:code
@@ -945,7 +946,7 @@ pr_link_pull: corepulls | wg_id:uuid epoch:number tag:code org_id:uuid repo:code
 pull_finding: corepulls | record_id:uuid position:number org_id:uuid class:code harm:code todo_id:uuid
 pull_person_wait: corepulls | pull_id:uuid org_id:uuid login:clear set_at:time ended_at:time ended_by:uuid
 pull_record: corepulls | id:uuid org_id:uuid wg_id:uuid repo_id:uuid number:number kind:code head_sha:code
-  session_id:uuid task_id:uuid at:time run:number passes:number models:codes blockers:number todos:number hints:number
+  session_id:uuid task_id:uuid at:time run:number passes:number models:words blockers:number todos:number hints:number
   base_sha:code ran_at:time runner_version:number ci_private:flag ci_omitted:code ci_jobs:clear ci_outcomes:codes
   ci_exits:numbers ci_durations_ms:numbers ci_timeouts_ms:numbers ci_digests:codes codes:codes login:clear
   release_type:code release_outcome:code release_findings:number release_base:clear visual_base_sha:code
@@ -1010,7 +1011,7 @@ resolution: workflows | id:uuid org_id:uuid position:number created_by:uuid crea
 review2_fallback: tasks | id:uuid task_id:uuid program:code preferred:code model:code reason:code operation_id:uuid
   created_at:time
 review_claim: corepulls | operation_id:uuid wg_id:uuid epoch:number tag:code head:code run:code defects:number
-  blocks_merge:flag created_at:time released_at:time model:code model_read:flag
+  blocks_merge:flag created_at:time released_at:time model:word model_read:flag
 row_history: audit | id:uuid table_name:code op:code row_key:clear old_values:clear sel_kind:code sel_id:uuid
   changed_at:time xact:number
 run_placement: operations | id:uuid work_start:number operation_id:uuid session_id:uuid task_id:uuid source:uuid

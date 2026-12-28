@@ -20,10 +20,11 @@ Status: Accepted (2026-11-22)
   `tasks`, `operations`, `metrics`, `notifications`, `audit`, `credentials`, `settings`), onto `ciphertext` (sealed
   under keys the hub never holds) or onto `internal`.
   E2E-09 compares the live schema with the map in both directions,
-  the SQL type with the content type, and every text-like metadata value (strings and JSON object keys) with a token
-  pattern without white space or non-ASCII letters; a unit test keeps the map equal to the migrations, so a new column
+  the SQL type with the content type, and every value of a checked content type (strings and JSON object keys) with
+  the pattern of that type: tokens without white space or non-ASCII letters, and wider ones for `word` and `detail`
+  (below); a unit test keeps the map equal to the migrations, so a new column
   needs a classification before it can merge.
-- Columns that section 7 does not name literally, with their row:
+- Columns whose row does not follow from the text of section 7, with their row; the map is the complete list, this one gives reasons:
   - `device.os`, `device.arch`, `device.agent_version`, `device.capacity`, `vm.cpus`, `vm.memory_mib`, `vm.disk_gib`
     → **metrics**: capacity and platform facts of an execution device, the scheduler's input (`03-api.md`
     section 4.6.2) and shown on the device page; no user content.
@@ -48,7 +49,7 @@ Status: Accepted (2026-11-22)
     entry's events); `whiteboard_entry.notify` → **notifications**.
   - `schema_version.*` → **internal**: names and checksums of the hub's own migration files; no data about users,
     content or devices, so outside the scope of section 7.
-  - Added on 2026-12-28, for the tables since migration `0060_github_enablement` whose columns had no entry:
+  - Added on 2026-12-28, for tables whose columns had no entry, most of them created since migration `0060_github_enablement`:
     - `audit_count*`, `audit_piece_window`, `audit_prefix_count`, `audit_read_wait` → **audit**: counts of audit rows and rows waiting for their place in the chain.
     - `row_history` → **audit**: the former values of rows the hub overwrites or deletes (E-66); it holds nothing its tables did not hold.
     - `access_candidate*`, `access_pending`, `session_combination`, `task_combination`, `wg_agent_default`, `org_task_handling`, `task_count`, `task_count_*`, `session_open_*`, `report_*`, `task_todo_item`, `urgency_*` → **tasks**: choices and counts derived from tasks and sessions.
@@ -68,22 +69,26 @@ Status: Accepted (2026-11-22)
     - `release_approval*`, `release_exception`, `release_request`, `release_review`, `release_todos_due` and `deploy_*` → **deploys**: also `release_fact` and `release_overview`, the facts of the release pull request and what its page shows of it (ADR-1821).
     - `<table>_removed` → the row of its table: an archive holds the columns of its table with the order and time of the removal; `event_removed` holds a record of the removed event without its content.
     - `core_list`, `core_list_row`, `core_skip`, `core_skip_read` → **corelists**.
-    - The other `core_*`, `merge_*`, `auto_merge_*`, `pull_record`, `pull_record_comparison`, `pull_finding`, `pull_person_wait`, `review_claim`, `ci_start`, `workflow_run_request`, `wg_merge_constraints` → **corepulls**.
+    - The other `core_*`, `merge_*`, `auto_merge_*`, `pr_link_auto_merge`, `pull_record`, `pull_record_comparison`, `pull_finding`, `pull_person_wait`, `review_claim`, `ci_start`, `workflow_run_request`, `wg_merge_constraints` → **corepulls**.
     - `pull_record_pull` → **outsidepulls**: the pull requests outside the core repositories, which the hub keeps in the clear by the last step of [the pull request records](../pull-request-records.md); section 7 has no row of its own for them yet.
       A row of `pull_record`, `pull_finding` or `pull_person_wait` may name one of them by its ID.
+    - `context_start_failure` → **contexts**: checkpoints whose restored start failed.
+    - `pr_link_outcome_booking`, `pr_link_outcome_compare`, `pr_link_outcome_compare_cycle`, `pr_link_outcome_compare_day`, `pr_link_outcome_report_day` → **contexts**: the outcome of the pull requests a session is linked to, as the hub books it and compares it (ADR-1316).
+    - `measuring_setting` → **measuring**: per organization, the task that pays for the measuring VMs and the share of a device's VM memory they leave free (ADR-2852).
     - `gh_*` → **webhooks**: the mirror the hub derives from the deliveries it keeps in the clear (ADR-2032).
 - The content type `clear` marks a name or text the hub holds in the clear by such a decision; its values are not made of tokens and are not checked.
+  The values of `operator`, `hardware`, `host` and `entry` are not checked either.
 - The content type `word` marks one word of printable ASCII, such as a model ID with `@`, a route with braces or `owner/name#number`; `detail` marks the detail of an audit row, whose strings may also hold spaces, as `agent_hub.audit.detail_schemas` bounds them.
 - The run `hub/crypto and db`, which every new migration owes, compares the map with the migrated schema (`tests/platform/hub/db/test_column_map.py`), because `make platform-e2e` runs in no workflow and the map had fallen 3,158 columns behind.
-- Values that fail the token check are counted, never copied into the report (the report is an artefact).
+- Values that fail the check are counted, never copied into the report (the report is an artefact).
 
 ## Consequences
 - Section 7 stays the binding list; this ADR records how its rows cover the concrete schema.
   A later edit of section 7
   may name these columns literally; until then a column that fits no row (or only `internal`) is a deviation that
   E2E-09 and the unit test report.
-- The token check excludes free text with spaces or non-ASCII letters from metadata columns; a single ASCII word would
-  pass, so the canary scan of E2E-09 remains the check for content.
+- The check excludes free text with spaces or non-ASCII letters from the columns of a checked content type, except that
+  `detail` allows spaces; a single ASCII word would pass, so the canary scan of E2E-09 remains the check for content.
 
 ## Alternatives considered
 - Amending `04-crypto.md` section 7 in this package: the specification is owned by the planning documents, not by a
