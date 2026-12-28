@@ -35,7 +35,9 @@ The decision is [ADR-3765](../adr/3765-the-platform-decides-who-reaches-a-reposi
 The entries of Part 1 name only what differs from these rules.
 
 - **Before the cutover** (RA-01 to RA-04 and RA-08 deployed): records, assignments, the proposal, the repository rules and the requests exist, and every decision is still made from today's place.
-- **At the cutover** (the migration of RA-05): what an admin confirmed of the proposal is applied in one transaction, the assignments decide from then on, and the repository rules replace the values of the workgroup.
+- **At the cutover** (a job of RA-05): the repository rules take effect beside the values of the workgroup.
+  Until the workgroup is `done`, a merge needs both the effective rule and the workgroup's own current constraints; from then on the repository rules alone decide.
+  What an admin confirmed of the proposal is applied workgroup by workgroup in short transactions, and the assignments decide for a workgroup once its last one is made (section 10.3 of the specification).
 - **After the cutover**: today's place decides nothing any more.
   It stays stored until RA-10, which ends its writes and removes the code that read it.
   No revert opens what a deployed package closed, and none returns to the sealed list (section 10.5 of the specification).
@@ -147,7 +149,7 @@ The strictest value wins, and the proposal names every difference.
   Different values leave the rule empty and name it in `undecided`.
   `verdict_profile` needs a choice only where `passed_verdicts` is above 0.
 - **The cutover waits for the admins.**
-  RA-05 is released only when no proposed repository has an undecided rule or a stop of merges that no admin has set (section 10.2 of the specification).
+  RA-05 is released only when every contributing workgroup has current and undisputed constraints or an admin set the rules, and no proposed repository has an undecided rule or a stop of merges that no admin has set (section 10.2 of the specification).
   Should an empty rule come into force all the same, it is safe: without a merge account nothing merges by itself, without a fixed task the controller refuses, and a merge that needs verdicts of an unnamed profile is refused.
 
 ### Items 1 to 7: the settings of the workgroup
@@ -288,11 +290,14 @@ Common to all of them today:
   The table ends: the hub holds the rules themselves.
 - **Migration.**
   It is one source of RA-04, for items 2 and 5.
-  A disputed row is no source: the proposal shows the values as unknown.
+  A missing, stale or disputed row is no source: the rules it would give stay undecided, and the hub refuses its merges in the repository, for every workgroup that shares it.
+  The publication, or an admin who sets the rules, ends that (section 2.10 of the specification).
+  The cutover checks it again when it switches a workgroup over, and an assignment made meanwhile brings the constraints of its workgroup in.
 - **After.**
-  The table and its routes stay until RA-10 and decide nothing from RA-05 on.
+  The table and its routes stay until RA-10 and decide nothing for a workgroup that is `done`.
+  Until the last workgroup is `done`, they still count for a repository assigned after that (section 2.10 of the specification).
 - **Package.**
-  RA-04 reads it as a source, RA-05 ends its effect, RA-10 removes the routes.
+  RA-04 reads it as a source, RA-05 ends its effect with the last `done`, RA-10 removes the routes.
 
 ### The cutover of the list
 
@@ -313,7 +318,7 @@ Today's mechanism of item 7 is the model, and four of its properties need a chan
    A list nobody published is unknown: neither empty, which would open every repository, nor silently nothing, which would stop the workgroup's work.
    An admin may enter the list of such a workgroup by hand, and RA-05 waits until no list is unknown or disputed and every workgroup that is not archived has a confirmation by an admin, of any version (section 10.2 of the specification).
    A later change of the list, of the use or of the exclusions never requires a new confirmation.
-   The migration applies the newest confirmation of each workgroup, without what an admin excluded later and without what the newest published list no longer names (section 10.3 of the specification).
+   The cutover applies the newest confirmation of each workgroup, without what an admin excluded or removed later and without what the newest published list no longer names (section 10.3 of the specification).
    An empty list still names everything, so it takes nothing out.
    What is new since the confirmation is not assigned, only reported to the admins.
    A repository first used after the confirmation waits for an admin's release: from the cutover on the task is held with an access request.
@@ -335,6 +340,8 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 | `hub.merge_request.repo`, `hub.merge_grant.repo` | merges and permissions to merge |
 | `hub.auto_merge_order.repo` | standing merge orders |
 
+- A clear name counts only with an ID of GitHub bound to its row (section 2.14 of the specification), because another repository may bear the name today or may have borne it then.
+  Most of these rows have none, so they stay unresolved in the proposal, and what the runners report counts.
 - `hub.operation` is no source for the past: its parameters are sealed, so a repository a task only read left no name at the hub before RA-02.
   A repository only a person's own account reaches and that no task used in the time of collection is missing from the proposal, and its first use after the cutover is held with an access request.
 - `hub.installation_reach` (`M/20261222193000_pr_link_pull.sql:90-95`) is the only clear list of what the installations reach.
@@ -342,7 +349,8 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   RA-01 therefore reads the installations itself and stores the ID of each repository.
 - The proposal is kept in `hub.repository_cutover_proposal`, one row per workgroup and name, with the reason of each entry and with what an admin took out (section 2.9 of the specification).
   The state of a workgroup's list and the counts of its entries are stored in `hub.repository_cutover_count`.
-  What an admin confirmed is kept in `hub.repository_cutover_confirmation`, one row per confirmation; the newest one of a workgroup is the source of the migration, which assigns nothing outside it.
+  What an admin confirmed is kept in `hub.repository_cutover_confirmation`, one row per confirmation; the newest one of a workgroup is the source of the cutover, which assigns nothing outside it.
+  How far the cutover of a workgroup is, is kept in `hub.repository_cutover_state`.
 - A name of a list without a record is not assigned, and the admins see it as unresolved.
 
 ### Items 8 to 14: merging, releasing and checks
@@ -382,7 +390,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - **Target.**
   The same table with `repository_id`; `wg_id` stays as the place of origin and no longer decides.
 - **Migration.**
-  Every open order is kept.
+  Every open order is kept; one whose repository is not proven has no effect until an admin names it (item 18).
   An order that covered one workgroup's pull requests covers all pull requests of the repository afterwards, so the proposal lists each one with this widening, and an admin can end it.
   It has effect only while its person may write to the repository ("When a person may write").
 - **Package.**
@@ -405,7 +413,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   The person needs the grant and must be allowed to write to the repository ("When a person may write"); reading it is not enough.
 - **Migration.**
   Every open grant is kept, and grants of two workgroups with the same person, repository, base and `release` become one with the later end.
-  A grant whose person may not write to the repository has no effect.
+  A grant whose person may not write to the repository has no effect, and neither has one whose repository is not proven, until an admin names it (item 18).
   The proposal names each grant whose effect gets wider.
 - **Package.**
   RA-06.
@@ -427,7 +435,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   A request with `person_act` needs only the reach of its person.
   A merge a session asks for is judged for the workgroup of its task, and the task's owner needs the write right there, as today.
 - **Migration.**
-  Every row gets `repository_id` from its name.
+  A row gets `repository_id` by the proof of item 18; an open request without it merges nothing.
   The executor makes the same decision once more before it merges, so an assignment or a write access removed in between stops the merge.
 - **Package.**
   RA-06.
@@ -445,7 +453,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - **Migration.**
   "Off" on any link becomes "off" of the pull request.
   "On" stays only when no link says "off".
-  A link without a known repository keeps today's row until its repository is known.
+  A link whose repository is not proven keeps today's row until it is, and its "off" holds meanwhile (item 18).
   Until RA-10 every change is also written to `hub.pr_link_auto_merge` of each live link, and a link made later takes over the "off" of its pull request.
 - **Package.**
   RA-06; RA-10 ends the double writes.
@@ -574,11 +582,16 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   `hub.org_repository` with one row per organization and GitHub ID, and `hub.org_repository_name` for old and present names.
   The tables of the first three lines get `repository_id`, and so does `hub.core_repo`.
 - **Migration.**
-  RA-01 creates the records from the installations and joins `hub.core_repo`; RA-06 fills the column of the other tables from today's name.
-  A row whose name has no record keeps `repository_id` empty and is shown to admins only.
+  RA-01 creates the records from the installations and joins `hub.core_repo`; RA-05 adds and fills the column of the other tables, and it decides from RA-06 on.
+  A row gets a repository only by an ID of GitHub bound to the row itself or to an immutable object it refers to, never by its name, nor by number and head of a pull request (section 2.14 of the specification).
+  `hub.core_repo.github_id` binds nothing, because every read overwrites it.
+  The tables that refer to `hub.core_repo` get a column of their own in RA-01, empty for every older row.
+  Only pure copies of GitHub (branches, pull requests, checks, review comments, lists, markers and rights) get it when a full read replaces them.
+  Settings, records, orders, rules, acts and task links from before are never resolved by a later read.
+  A row without such an ID keeps `repository_id` empty, grants nothing and is shown to admins only, who can name the repository or answer "none of these"; an "off" on it still holds in both cases.
   `hub.core_pull_overview` keeps its names, `hub.installation_reach` is replaced by the records in RA-10, and `hub.github_delivery_raw` is never changed after it is written.
 - **Package.**
-  RA-01, RA-06 and RA-10.
+  RA-01, RA-05, RA-06 and RA-10.
 
 #### 19. The responsible task of a pull request
 
