@@ -183,13 +183,7 @@ def _calls(
         todos, ms = _timed(partial(reader.get, base + "/todos"))
         assert todos.status_code == 200, todos.text
         took.setdefault("todos", []).append(ms)
-        # a person's to-do of the task (not measured), done by the pull request at the round's head
-        added = writer.post(f"/v1/tasks/{task}/todos", json={"todo_id": new_id()})
-        assert added.status_code == 200, added.text
-        path = f"/v1/tasks/{task}/todos/{added.json()['todo']['id']}/done"
-        marked, ms = _timed(partial(writer.post, path, json={"repo": REPO, "number": 1, "head_sha": head}))
-        assert marked.status_code == 200, marked.text
-        took.setdefault("todo done", []).append(ms)
+        took.setdefault("todo done", []).append(_todo_done(writer, task, head))
         _device_reads(ops.fleet.client(ops.device), head, _head(ROUNDS + 1), took)
     _reads_the_list(figures)
     _reads_the_rows(figures)
@@ -220,6 +214,17 @@ def test_every_call_outside_the_core_repositories_stays_below_100_ms(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _report(*_calls(ops, owner, migrated_db, monkeypatch))
+
+
+def _todo_done(writer: Any, task: str, head: str) -> float:
+    """The time in ms in which a person's to-do of the task (its creation is not measured) is done by the pull request
+    at the round's head."""
+    added = writer.post(f"/v1/tasks/{task}/todos", json={"todo_id": new_id()})
+    assert added.status_code == 200, added.text
+    path = f"/v1/tasks/{task}/todos/{added.json()['todo']['id']}/done"
+    marked, ms = _timed(partial(writer.post, path, json={"repo": REPO, "number": 1, "head_sha": head}))
+    assert marked.status_code == 200, marked.text
+    return ms
 
 
 def _device_reads(device: Any, head: str, earlier: str, took: dict[str, list[float]]) -> None:
