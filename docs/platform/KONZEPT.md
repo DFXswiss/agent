@@ -4530,7 +4530,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Mehr bekommt er nur mit einer ausdrücklichen Zahl, in der Anforderung (`cpus`) oder in der Ressourcen-Deklaration des Repositorys für den Befehl (`agent-resources`).
   Die Plattform wählt nie von sich aus mehr, rundet nie und weicht nie auf eine andere Zahl aus.
   Gebaut sind dafür die Grössen der Klassentabelle bis zu dem, was das Gerät physisch hat; der RAM wächst nach der Tabelle mit den Kernen.
-  Die Grenze eines Geräts (`decisions.workvm.max_size`, Standard 8) gilt für eine Test-VM nur, wenn ein Mensch sie für dieses eine Gerät gesetzt hat, nie als Standardwert.
+  Die Grenze eines Geräts (`decisions.workvm.max_size`, Standard 8) gilt für eine Test-VM und für die VM eines CI-Checks nur, wenn ein Mensch sie für dieses eine Gerät gesetzt hat, nie als Standardwert.
   Keine Anforderung, keine Deklaration (`agent-resources`) und keine Einstellung bekommt eine grössere Arbeits-VM; eine grössere Anforderung wird abgelehnt, nie abgerundet ([E-84](#e-84) Punkt 2: keine Rundung, kein Ausweichwert).
   Eine Anforderung von 1 Kern oder ohne Grösse bleibt, wie sie ist.
   Der Hub entscheidet ([E-76](#e-76)): Er nennt die Grenze im Gerätezustand, und seine Zulassung der Arbeits-VM-Starts lehnt einen grösseren Start der Art `work` ab, was immer das Gerät verlangt.
@@ -4684,9 +4684,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   wenn ich als admin eine prüfung umgehebn bzw überspringen kann, dann muss ich das auch auf der agent plattform tun können.
   die agent plattform darf niemals strenger sein als die github plattofrm für das ausführen von merges und so.“
 - **Bezug:** Extends to every merge and every comparable action what [ADR-1821](adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 12 says of the release into `main`.
-  An older text that refuses the owner on the platform what GitHub allows is superseded as far as it contradicts this rule.
+  Changes [E-60](#e-60) as far as it binds the owner: the merge grant, and the forks, protected paths and releases it leaves to a merge outside the hub.
+  Changes [E-59](#e-59) as far as its order of reviews and checks holds a merge the owner orders.
+  Any other older text that refuses the owner on the platform what GitHub allows is superseded as far as it contradicts this rule.
 - **Umsetzung:** offen – the rule text is `CONTRIBUTING.md` ("Priority 1 owner rules").
-  A pull request of its own brings the platform and the older texts in line; until then the platform refuses what it refuses today, as listed under [Offene Abweichungen](#d-offen).
+  A pull request of its own brings the platform and the older texts in line; until then the platform refuses what it refuses today; examples stand under [Offene Abweichungen](#d-offen).
 
 <a id="regel-pull-request-records"></a>
 

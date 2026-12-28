@@ -705,7 +705,7 @@ class Area:
         return await handler(body)
 
     async def hub_starts(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
-        """The members' open starts of checks and, as `automatic`, the hub's own starts of the light checks
+        """The open starts of checks, the members' and the hub's own, and as `automatic` the hub's own alone
         (`ci.starts.HubStarts.open`), None from a hub that does not list them apart; `unknown_op` while the device is
         not enrolled, `hub_unavailable` when the hub did not answer. `action`: whether the hub offers the starts (its
         switch `ci_start_action`), from which the controller ends the comment command (`Controller.comments_end`);

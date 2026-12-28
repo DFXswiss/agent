@@ -302,8 +302,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/chat-items/operation/Card.tsx': {
     count: 2,
     reason:
-      'the facts of one operation (a handful) and the first ten labels of one entry (OVERVIEW_LIMIT, the rest at ' +
-      'GitHub); its issues, pull requests and comments are OverviewLists, whole on their list page operation.result',
+      'the facts of one operation (a handful) and the first ten labels of one entry (OVERVIEW_LIMIT); ' +
+      'its labels, issues, pull requests and comments are whole on their list page operation.result',
   },
   'src/ui/claude-items/file-group.tsx': {
     count: 1,
@@ -829,7 +829,6 @@ const NATIVE_SELECTS: Readonly<Record<string, Allowed>> = {
     count: 3,
     reason: 'the two times of the merge, the two choices of whose pull requests and the two for ignored test runs',
   },
-  'src/ui/screens/milestones/MilestonesScreen.tsx': { count: 1, reason: 'the two orders' },
   'src/ui/screens/offers/Offers.tsx': { count: 1, reason: 'the seven sizes of the memory' },
   'src/ui/screens/open-pulls/EveryOpenPull.tsx': { count: 1, reason: 'the four orders (SORTS)' },
   'src/ui/screens/open-pulls/LinkedPulls.tsx': { count: 1, reason: 'the three orders (LINK_SORTS)' },

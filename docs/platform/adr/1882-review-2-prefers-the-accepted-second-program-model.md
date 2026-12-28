@@ -739,8 +739,8 @@ The owner decision of 2026-12-24 in point 1 of "Design"; it had to be built befo
    - The admin's web page says how many checks are open and offers to read again; `subscriptions org` names the subscriptions in `unchecked` while there are any.
      Both check the signature of a record themselves before they open it, whatever the hub says.
    - Not chosen: more kept checks (a changed key still leaves none), stored results (a new statement of trust in the database, see "Decisions of the orchestrator"), and a part of the checks in the request (the request would still make some).
-     The stored verdicts of the access decision ([ADR-1963](1963-the-access-decision-reads-a-prepared-candidate-list.md)) hold only released further records of the first program, and a changed key voids them as well.
-     The decision asks for the verdict of the organization's records of the second program itself, with these kept checks (ADR-1963 section 1b).
+     The stored verdicts of the access decision ([ADR-1963](1963-the-access-decision-reads-a-prepared-candidate-list.md)) hold the released further records of the first program and the released records of the second one, and a changed key voids them as well.
+     The outage check of an organization reads both there; the decision asks for the verdict of the second program's records itself, with these kept checks (ADR-1963 section 1b).
      A job that polls would only be later than the thread right after the answer, and the worker of the notifications would hold those up behind up to 401 checks.
 
 The condition for the switch is point 2 of "Built: the records are managed by ID" above, and a second one: the list must check no signature in the request any more in the two cases that "The checks are made before the first request, not stored" below names.
@@ -1002,6 +1002,8 @@ The owner's order of 2026-12-27: the subscriptions of both programs are treated 
    Every renewal that existed before stays where it runs: the device the hub names renews the second program's logins, a person's and an organization's, and the first program's further subscriptions, an ordinary runner until a central executor measures ([ADR-538](538-a-runner-is-only-hardware.md) step P2).
    Until this change a `403` was reported as `token_refused` or `renewal_failed` for a login of the first program.
    Until this change the first program's further subscriptions reported a renewal that failed for a passing reason as `renewal_failed` for up to 24 hours; now both programs follow the one rule (`agent_runner.quota.renewal`, step 5a).
+   So `renewal_failed` proves a dead login for either program, and the hub places no session on such a record, like on one with `token_expired` or `token_refused` (`access.LOGIN_CAUSES`).
+   A runner from before this change can still report a passing failure of a first-program subscription this way; that record then serves no session until the next settled reading or its next version, at most 24 hours.
 4. Only a settled reading of the current version withdraws a need where the device reads the quota, as with the first program.
    So `since` stays through a restart and through a new login the endpoint refuses as well.
 5. The summary, the tile "Needs a decision", the agent tool and the web show the stored need of a person's record; it goes before what the hub concludes from a block or an unreadable reading.

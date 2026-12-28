@@ -84,6 +84,7 @@ from tests.platform.hub.models.test_admin_private_access_timing import (
 )
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.access_cases import unpinned
+from tests.platform.hub.scheduler.test_reach import crossing
 
 REALISTIC = 1
 """The sessions one request leaves in the common case: the task whose placement a person changes waits alone, an
@@ -374,8 +375,11 @@ def failed_tasks(keys: Keys, trio: Trio) -> tuple[Trio, list[tuple[str, str]]]:
     (`sessions.recovery`); an owner without any model credential - the admin organizations' subscriptions owned by
     others - reaches it in production. The tasks have no pin, as this reason says: the hub pins them by the switch, with
     it off to DFX access, which no stored credential serves. The tasks stay out of `model_retry.FAILED_SQL` (not
-    `failed`) until their request. Built in the fixture's setup."""
+    `failed`) until their request. The owner's setting lets a session cross, else the API key each request stores bars
+    the organizations' subscriptions (`reach.subscriptions`) and no device is judged by the rule. Built in the fixture's
+    setup."""
     with statement_budget.fixture_setup("failed_tasks"):
+        crossing(keys.bill.meter.desk)
         started = _on_source(keys, trio, _count(CREDENTIAL_HEAVY))
         unpinned(keys.bill.meter.desk, *(task for task, _ in started))
         keys.execute(
@@ -490,7 +494,7 @@ def test_a_model_credential_leaving_failed_tasks_of_the_private_organization_to_
         with keys.hub.pool.connection() as connection:
             now = keys.hub.clock()
             walk = reach.walked(connection, started[0][0], writer.id)
-            found = reach.subscriptions(connection, keys.org, writer.id, walk, trio.beside, private=True)
+            found = reach.subscriptions(connection, keys.org, writer.id, walk, trio.beside, now=now, private=True)
             assert reach.lacking(connection, trio.beside, found, now) == set(), found
             released = dataclasses.replace(found, api_key=None)
             assert reach.lacking(connection, trio.beside, released, now) == {trio.private_only.id}, released

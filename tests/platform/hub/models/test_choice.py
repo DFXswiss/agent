@@ -227,6 +227,8 @@ def test_a_member_without_an_own_record_may_choose_the_organizations_subscriptio
     the organization, so a member without an own record of the family sees its models selectable on the organization's
     pool (`choice._family_pool` with `access.org_record`); the API key stays the member's own. Another organization's
     record makes nothing selectable here."""
+    from tests.platform.hub.models.test_access import org_credential  # noqa: PLC0415 - that module imports this one
+
     model = next(item.model_id for item in programs.FAMILY_MODELS["openai"])
     other = new_id()
     now = keys.hub.clock()
@@ -239,12 +241,7 @@ def test_a_member_without_an_own_record_may_choose_the_organizations_subscriptio
         now,
     )
     for owner in (other, keys.org):
-        keys.execute(
-            "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-            " owner_kind, created_at, is_primary) VALUES (%s, %s, 'openai_subscription', 1, 1, '{}', %s, %s, %s,"
-            " 'org', %s, true)",
-            uuid7(), owner, secrets.token_bytes(28), secrets.token_bytes(64), now, now,
-        )  # fmt: skip
+        org_credential(keys, owner, "openai_subscription", primary=True)
         found = _models(keys)
         if owner == other:
             assert _summary(found, model) == ("no_access", None, False)
@@ -323,16 +320,20 @@ def test_a_stale_row_of_another_device_does_not_count(keys: Keys) -> None:
 
 
 def _further(keys: Keys, owner: str, *, orgs: list[str], pool: bool, windows: list[Json] | None, read: bool) -> str:
-    """A further subscription of `owner` with its mirrored `use` and, with `read`, a reading (`windows` None:
-    unreadable); its record ID."""
+    """A further subscription of `owner`, signed by them, with its mirrored `use` and, with `read`, a reading
+    (`windows` None: unreadable); its record ID."""
+    from tests.platform.hub.models.test_access import _sealed  # noqa: PLC0415 - that module imports this one
+
     record, now = uuid7(), keys.hub.clock()
+    header, ct, sig = _sealed(keys, record, owner)
     keys.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
-        " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, '{}', %s, %s, %s, 'user', %s, false)",
+        " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, %s, %s, %s, %s, 'user', %s, false)",
         record,
         owner,
-        secrets.token_bytes(28),
-        secrets.token_bytes(64),
+        header,
+        ct,
+        sig,
         now,
         now,
     )
