@@ -725,7 +725,8 @@ pytest -m timing
 ```
 
 The test marked `volume` (`tests/platform/hub/volume`) measures every call of its table at a volume like production's by the hub's own recording of each request and statement (`agent_hub.http.timing`) and reports every one over 100 ms.
-No test of it fails for a time over a bound ([ADR-3753](docs/platform/adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)): a request, a statement or a step of a job over its bound is reported at the end of the output (`tests/platform/hub/volume/overrun.py`) and in the JSON reports (`AGENT_HUB_VOLUME_REPORT`, `AGENT_HUB_V39_REPORT`), and the measurement of the response times alone judges the rule of 100 ms.
+No test of it fails for a time over a bound ([ADR-3753](docs/platform/adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)): a request, a statement or a step of a job over its bound is reported at the end of the output (`tests/platform/hub/volume/overrun.py`) and in the JSON reports (`AGENT_HUB_VOLUME_REPORT`, `AGENT_HUB_V39_REPORT`).
+The measurement of the response times alone judges the rule of 100 ms.
 What still fails it is a check of what the software does: a wrong answer, a scene or a declared state that is not as built, a row of `KNOWN_OVER` that stands for no known violation, and a failure of the hub's measurement itself.
 It does not measure the other routes (it measures 10 of the inventory's 519 route rows), cold cells with an empty page cache, or the tables its scene leaves empty.
 A call that is not in its list of known violations (`KNOWN_OVER`) is named at the end of the output with one request or statement over 100 ms: strict, no retry, no percentile, no threshold above 100 ms.
