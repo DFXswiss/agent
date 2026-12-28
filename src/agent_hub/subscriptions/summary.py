@@ -94,6 +94,7 @@ releases for the organization (`agent_hub.subscriptions.shared.released_in`: nam
 pool while the verified platform log grants it), built by `shared_rows`, and, while the log grants it the operator's
 subscriptions, the token files of `operator_subscriptions` (`file_row`, once per label by `newest_files`), and the
 subscriptions of a further program's family the organization holds (`shared.org_programs`, their family as provider).
+A stored subscription no list shows yet is in no figure (`shared.listed`, ADR-1892 sections 6d and 6e).
 The headline is one per program (`provider`): a session draws only on its own program's subscriptions, so the mean over
 both would judge it by a quota it cannot use (`agent_hub.urgency.rule.VARIANTS`). No own
 subscription of a member counts: it serves only its owner's sessions. No other module computes this figure.
@@ -127,6 +128,7 @@ from agent_hub.subscriptions.shared import (
     Shared,
     admin_orgs_of,
     admin_within_bound,
+    listed,
     org_programs,
     records_devices,
     released_in,
@@ -1599,7 +1601,8 @@ def org_rows(
     verified platform log grants it the operator's subscriptions, then the further subscriptions the one rule releases
     for it - the order of the rows of a viewer without own records (`subscription_rows`), so both sum alike -, then the
     subscriptions of a further program's family it holds (`_org_programs`), each with the limits of every key it is
-    kept under (`limits.states_of`). `devices`: only the subscriptions whose owner's records one of these devices opens
+    kept under (`limits.states_of`). Of the stored subscriptions only those a list shows (`shared.listed`).
+    `devices`: only the subscriptions whose owner's records one of these devices opens
     (`agent_hub.credentials.eligibility.eligible_owners_of`: the rule of `eligible_owners`, which the decision of a
     session's access applies, `agent_hub.models.access._shared`, in one statement for every device) - the
     subscriptions the sessions on these devices may actually run on; None: all of them. For an admin's private
@@ -1621,10 +1624,10 @@ def org_rows(
         further = {str(item.owner) for item in programs if not item.primary}
         by_id = eligible_owners_of(connection, records_devices(connection, devices), further) if further else set()
         programs = [item for item in programs if item.owner in (opened if item.primary else by_id)]
-    usable = [*(Shared.of(release) for release in releases), *programs]
+    usable = listed(connection, [*(Shared.of(release) for release in releases), *programs])
     keys = {str(item.id): [str(item.id)] for item in usable}
-    for item in programs:
-        if item.primary:
+    for item in usable:
+        if item.primary:  # only a login of a further program names it (`shared.org_programs`)
             keys[str(item.id)].append(limits.own_key(item.owner, provider_of(item.kind)))
     granted = [found for found in served if platform is not None and platform.operator_subscribed(str(found))]
     files = [file_row(entry) for entry in _files(connection, granted, now)]

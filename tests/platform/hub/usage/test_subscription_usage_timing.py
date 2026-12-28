@@ -65,17 +65,22 @@ _USAGE = (
 
 
 def _records(meter: Meter, connection: Any, owner: Actor, count: int, *, shared: bool = False) -> list[str]:
-    """`count` further subscriptions of `owner`, every second one of the second program, `shared` with the scene's
-    organization; each with the outcome of a measurement, without which none is listed (ADR-1892 section 6d)."""
+    """`count` further subscriptions, each with the outcome of a measurement, without which none is listed (ADR-1892
+    section 6d): of the first program and `owner`'s, `shared` with the scene's organization. Of the shared ones every
+    second is of the second program and the organization's own: a person holds no further one of that program
+    (`credential_primary_check`)."""
     now, found = meter.hub.clock(), [new_id() for _ in range(count)]
     for index, record in enumerate(found):
+        of_org = shared and index % 2 == 1
+        holder, holder_kind = (meter.desk.org, "org") if of_org else (owner.id, "user")
+        sealed = (secrets.token_bytes(1500), secrets.token_bytes(64))
         connection.execute(
-            "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-            " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, false)",
-            (record, owner.id, KINDS[index % 2], secrets.token_bytes(1500), secrets.token_bytes(64), now, now),
+            "INSERT INTO hub.credential (id, owner_id, owner_kind, kind, version, epoch, header_text, ct, sig,"
+            " updated_at, created_at, is_primary) VALUES (%s, %s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, false)",
+            (record, holder, holder_kind, KINDS[of_org], *sealed, now, now),
         )
         connection.execute(FAILED, (record,))
-        if shared:
+        if shared and not of_org:
             connection.execute(
                 "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
                 " VALUES (%s, %s, false, %s, %s)",

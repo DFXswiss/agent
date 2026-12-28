@@ -311,17 +311,21 @@ def usable_by(
     ]
     # the organization's subscription login of a further program's family (ADR-1882 as amended on 2026-12-23): held,
     # released and shown like its first-program subscriptions, so it is one of the organization's for every member
-    found += org_programs(connection, orgs)
-    # a subscription is listed and counted only once its measurement has an outcome (ADR-1892 section 6d)
-    waiting = outcomes.pending(connection, [item.id for item in found])
-    found = [item for item in found if item.id not in waiting]
-    # and only with its address stored for one of the organizations the caller sees it through (section 6e)
-    wanted = [addresses.Wanted(item.id, item.workspace()) for item in found]
-    shown = addresses.shown(connection, wanted) if wanted else set()
-    found = [item for item in found if str(item.id) in shown]
+    found = listed(connection, found + org_programs(connection, orgs))
     if len(found) > SHARED_ANSWER:
         LOG.warning("subscriptions_shared_over_answer user=%s count=%d bound=%d", user, len(found), SHARED_ANSWER)
     return found
+
+
+def listed(connection: Connection, found: Sequence[Shared]) -> list[Shared]:
+    """Those of `found` a list shows and a figure counts, in their order (`usable_by` and the figure of an organization,
+    `agent_hub.subscriptions.summary.org_rows`): once the measurement has an outcome (ADR-1892 section 6d), and with the
+    address stored for one of the organizations the subscription is seen through (section 6e)."""
+    waiting = outcomes.pending(connection, [item.id for item in found])
+    measured = [item for item in found if item.id not in waiting]
+    wanted = [addresses.Wanted(item.id, item.workspace()) for item in measured]
+    shown = addresses.shown(connection, wanted) if wanted else set()
+    return [item for item in measured if str(item.id) in shown]
 
 
 def org_programs(connection: Connection, orgs: Sequence[str]) -> list[Shared]:

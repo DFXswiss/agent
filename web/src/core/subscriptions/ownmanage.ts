@@ -13,9 +13,10 @@
 //   not name is in no list, and there is no row before the summary was read. When the summary cannot be read, the row
 //   stays, without a verdict on a login that holds a token (`unchecked`), so a refused one never shows as logged in.
 // - Neither provider waits for the other: every row is handed on as soon as it is read (`Reading.onPart`), a row shown
-//   before stays while it is read again, and a failure stays where it is. A listed record or a summary that cannot be read is its row's (`unchecked`); where nobody can say
-//   which subscriptions of a provider there are - its list, its one record or the keys cannot be read -, the rows of the
-//   other one stay and the list says that it is not whole (`failed`).
+//   before stays while it is read again, and a failure stays where it is. A listed record or a summary that cannot be
+//   read is its row's (`unchecked`); where nobody can say which subscriptions of a provider there are - its list, its
+//   one record or the keys cannot be read -, the rows of the other one stay and the list says that it is not whole
+//   (`failed`).
 import { meOrgs } from '../account/session';
 import {
   byRoom,
