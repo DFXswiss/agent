@@ -168,6 +168,10 @@
               },
               "fable": {
                 "$ref": "#/$defs/percent_or_null"
+              },
+              "openai": {
+                "$ref": "#/$defs/percent_or_null",
+                "description": "the figure of the organization's subscriptions of the second agent program, which its sessions are held by; absent from an older hub"
               }
             },
             "required": [
@@ -280,7 +284,7 @@
       "additionalProperties": false
     },
     "subscription": {
-      "description": "one subscription: an own record (`key` its ID), a token file (`key` `operator:<label>`, with its `entry`) or, while the switch multi_agent is on, the caller's own subscription login of the second agent program (source `program`, `key` its record ID, `provider` its family, with `program`), its category, the client's verdict, its reading's time, the hub's state and release, its one figure (`free_percent` the product of its binding factors, 0 while not usable; `usable`; `at` its release or the reset of its tightest counted window) or null, its counted windows (`factors`) and the windows that are no factor (`uncounted`)",
+      "description": "one subscription: an own record (`key` its ID; with the query list=one of either provider, PR-3381), a token file (`key` `operator:<label>`, with its `entry`) or, while the switch multi_agent is on and without the query list=one, the caller's own subscription login of the second agent program (source `program`, `key` its record ID, `provider` its family, with `program`), its category, the client's verdict, its reading's time, the hub's state and release, its one figure (`free_percent` the product of its binding factors, 0 while not usable; `usable`; `at` its release or the reset of its tightest counted window) or null, its counted windows (`factors`) and the windows that are no factor (`uncounted`)",
       "type": "object",
       "properties": {
         "key": {
@@ -382,37 +386,13 @@
           "$ref": "objects.json#/$defs/operator_subscription"
         },
         "program": {
-          "description": "only with source `program` (the caller's own subscription login of the second agent program, while the switch multi_agent is on; `provider` its family): what it needs before it can be measured or used again, as `need` of `GET /v1/me/subscriptions` names it for a record, or null",
+          "description": "only with source `program`, never in an answer to list=one (the caller's own subscription login of the second agent program, while the switch multi_agent is on; `provider` its family): what it needs before it can be measured or used again, as `need` of `GET /v1/me/subscriptions` names it for a record, or null",
           "type": "object",
           "properties": {
             "need": {
               "anyOf": [
                 {
-                  "type": "object",
-                  "properties": {
-                    "cause": {
-                      "type": "string",
-                      "enum": [
-                        "provider_refused",
-                        "unreadable"
-                      ]
-                    },
-                    "blocker": {
-                      "type": "string",
-                      "enum": [
-                        "manual"
-                      ]
-                    },
-                    "since": {
-                      "$ref": "../common.json#/$defs/time"
-                    }
-                  },
-                  "required": [
-                    "cause",
-                    "blocker",
-                    "since"
-                  ],
-                  "additionalProperties": false
+                  "$ref": "objects.json#/$defs/subscription_need"
                 },
                 {
                   "type": "null"
@@ -551,6 +531,10 @@
               "key": {
                 "type": "string"
               },
+              "provider": {
+                "description": "SUB-PROVIDER: the provider family of this subscription, as `provider` of its item in `subscriptions`; an older hub sends none",
+                "$ref": "#/$defs/provider"
+              },
               "free_percent": {
                 "$ref": "#/$defs/percent_or_null"
               },
@@ -672,6 +656,10 @@
             "properties": {
               "key": {
                 "type": "string"
+              },
+              "provider": {
+                "description": "SUB-PROVIDER: the provider family of this subscription, as `provider` of its item in `subscriptions`; an older hub sends none",
+                "$ref": "#/$defs/provider"
               },
               "free_percent": {
                 "$ref": "#/$defs/percent_or_null"

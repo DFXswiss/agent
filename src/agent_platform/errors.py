@@ -342,7 +342,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "login to another organization."
     ),
     ("invalid_argument", "program_missing"): (
-        "You hold no own subscription login of the second agent program to move (`agent-platform credentials list`); "
+        "You hold no own subscription login of the second agent program to move (`agent-platform subscriptions list`); "
         "nothing was changed."
     ),
     ("invalid_argument", "same_account"): (
@@ -409,7 +409,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("hub_refused", "program_exists"): (
         "The new owner already holds a subscription login of the second agent program, so nothing was moved. A person "
-        "holds one: to take one back, first move or delete your own (`agent-platform credentials list`). An "
+        "holds one: to take one back, first move or remove your own (`agent-platform subscriptions list`). An "
         "organization holds several only on a hub with `org_program_subscriptions` on, which the platform switches per "
         "environment."
     ),
@@ -506,6 +506,14 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("hub_refused", "summary_waiting"): (
         "The hub has not made the figures of the subscriptions within a minute; none are printed. Run the command "
         "again shortly."
+    ),
+    ("hub_refused", "hours_waiting"): (
+        "The hub has not made the token use per hour within a minute; no figure is printed. Run the command again "
+        "shortly."
+    ),
+    ("hub_refused", "usage_waiting"): (
+        "The hub has not made the figures of the span within a minute; none are printed. Run the command again "
+        "shortly, or name a shorter span."
     ),
     ("hub_refused", "course_changing"): (
         "The subscriptions of the course changed between its pages several times in a row (a subscription was added, "
@@ -1266,8 +1274,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("hub_refused", "mode_needs_instruction"): (
         "An agent inside a platform session cannot switch on a mode here: use the operation task.mode with a quote of "
-        "the instruction, or work on without the mode and name in your last answer, as a remaining point, that a "
-        "person switches it on in the task page."
+        "the instruction, or work on without the mode and say in your last answer that it "
+        "stayed off."
     ),
     ("hub_refused", "mode_stays_on"): (
         "An agent inside a platform session cannot switch the coordinator off while the task has an open pull "

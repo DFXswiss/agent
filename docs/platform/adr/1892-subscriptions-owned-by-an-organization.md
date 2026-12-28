@@ -3,6 +3,7 @@
 Status: Proposed (2026-12-21); amended 2026-12-23 (section 6b: every subscription is titled with its address, sealed for the organization's members).
 Amended again 2026-12-23 (section 6c): the address travels sealed in the record's addresses instead of an event, which replaces the event, the writers, the checks and the reads of section 6b.
 Amended 2026-12-24 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section 1: the store admits several subscriptions of the second program per organization).
+Amended 2026-12-27 by ADR-1882 (section "Built: one list and one shape"): an organization's list holds the subscriptions of both providers in one array and one shape, and the KAS login in a field of its own; where this record says `program_records`, that is the form for older clients.
 Section 6b amends [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md) for the name of a row.
 The decision amends [ADR-078](078-github-identities.md) and rule KM-35 of the [key model](../key-model.md) for the `cred` scope of an organization, and [ADR-090](090-every-subscription-logged-in-centrally.md) section 1 (the owner of a subscription).
 
@@ -165,7 +166,8 @@ After the device choice (section 3) an admitted admin still could not take a wai
 - The web logs it in: "Log in now" sends `claude.login` naming the organization (`owner`, `org_id`) to a device the hub names for the organization's key and its verified log confirms, and every follow-up - the code, the click into the check for humans, the relay - names it as well (`web/src/core/requests/client.ts`).
 - The device takes the admin's click: a login of an organization's subscription acts for the organization, so its requester is never its owner; the device now takes the click, the consents and the screen of an active admin's own identity (`Incoming.person`, runner version 9), never those of an agent;
   since 2026-12-27 the admin's agent gets the screen too ([ADR-106](106-vnc-when-a-human-is-needed.md) section 3b).
-- The screen: an admin's `vnc.open` of such a login names the organization, the hub admits, keeps and tunnels it by the device rule of the organization's key (`store.ORG_SCREEN_KINDS`, `store.serves`), and the tool sends it so (`vnc --login`); the web has no VNC client.
+- The screen: an admin's `vnc.open` of such a login names the organization, the hub admits, keeps and tunnels it by the device rule of the organization's key (`store.ORG_SCREEN_KINDS`, `store.serves`), and the tool sends it so (`vnc --login`);
+  since 2026-12-27 the button on agent.dfx.swiss sends it so too and opens the admin's own viewer ([ADR-106](106-vnc-when-a-human-is-needed.md) section 3a).
 - The relay and every later step of the tool: `GET /v1/device-requests/{id}` names the request's organization (`org_id`), so `claude login --request --code`, `subscriptions check` and `vnc --login` reach the device of its key without `--org`.
 - Write-back, measurement and the counts worked already: the device writes the new login under the organization's key while answering the admin's request, the measuring central executor's next reading clears the need, and the list, the tile and `GET /v1/health/subscriptions` go down (`test_an_admitted_admin_takes_an_organizations_subscription_from_waiting_to_measured`).
 - The own mailbox: the tool set it already (`subscriptions mailbox --id`), and the web now sets, removes and checks it under the organization's key as well.

@@ -27,12 +27,14 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from agent_runner import sealfile, taskkeys
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.vm.lima import EXIT_TIMEOUT
+from agent_runner.vnc import screen
 from agent_runner.workvm import browser_helper, jobmemory, jobs, remote
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.shell import SlotCommand, VmShell
 from tests.platform.runner.workvm.test_remote_shell import JOBS, TASK, SimVm, placed, seal
 
 HELPER = jobs.HELPER
+UPLOAD = browser_helper.UPLOADS + "/0123456789abcdef"
 
 
 class Recorder:
@@ -126,19 +128,29 @@ def argv_of(kind: str) -> list[str]:
         "collect": jobs.collect_argv(20, 1024),
         "browser.call": ["sudo", "-n", browser_helper.HELPER, "call"],
         "browser.selftest": ["sudo", "-n", browser_helper.HELPER, "selftest"],
+        "browser.upload": browser_helper.upload_argv(UPLOAD),
+        "vnc.start": screen.argv("start"),
+        "vnc.stop": screen.argv("stop"),
     }[kind]
 
 
 def test_every_kind_of_the_list_reaches_the_vm_and_answers_alike(tmp_path: Path) -> None:
-    """The kinds `memory`, `disk`, `crypt`, `packfile`, `collect`, `browser.call` (both with an input) and
-    `browser.selftest` run in the VM once each and answer what the VM's own shell answers; the VM writes no output
-    file, so the target keeps the output the shell returned (`RemoteServer._run`)."""
+    """The kinds the work of `test_remote_shell.py` does not use, some with an input, run in the VM once each and answer
+    what the VM's own shell answers; the VM writes no output file, so the target keeps the output the shell returned
+    (`RemoteServer._run`)."""
 
     async def scene() -> None:
         own, vm = Recorder(), Recorder()
         shell, _hub = placed(vm, tmp_path)  # type: ignore[arg-type]
-        inputs = {"browser.call": b'{"tool": "navigate"}', "collect": b'["out"]'}
-        for kind in ("memory", "disk", "crypt", "packfile", "collect", "browser.call", "browser.selftest"):
+        inputs = {
+            "browser.call": b'{"tool": "navigate"}',
+            "collect": b'["out"]',
+            "browser.upload": b"the packed files",
+            "vnc.start": b"Abcd1234\n",
+        }
+        kinds = ("memory", "disk", "crypt", "packfile", "collect", *remote.KINDS[remote.KINDS.index("browser.call") :])
+        assert set(inputs) < set(kinds)
+        for kind in kinds:
             stdin = inputs.get(kind)
             expected = await own(argv_of(kind), stdin=stdin, timeout=5.0, limit=4096)
             assert remote.classify(argv_of(kind)) == kind
@@ -147,6 +159,28 @@ def test_every_kind_of_the_list_reaches_the_vm_and_answers_alike(tmp_path: Path)
         await shell.close()
 
     asyncio.run(scene())
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["sudo", "-n", "/bin/sh", "-c", "id", "sh", UPLOAD],
+        ["sudo", "-n", "/bin/sh", "-c", browser_helper.UPLOAD_SCRIPT + "; id", "sh", UPLOAD],
+        [*browser_helper.upload_argv(UPLOAD), UPLOAD],
+        browser_helper.upload_argv("/etc"),
+        browser_helper.upload_argv(browser_helper.UPLOADS),
+        browser_helper.upload_argv(UPLOAD + "\n"),
+        browser_helper.upload_argv(UPLOAD + "/../../../../etc"),
+        browser_helper.upload_argv(browser_helper.UPLOADS + "/../0123456789abcd"),
+        screen.argv("connect"),  # a long-lived process, no call
+        screen.argv("status"),
+        [*screen.argv("start"), "more"],
+    ],
+)
+def test_only_the_upload_script_and_the_screens_commands_pass(argv: list[str]) -> None:
+    """The one shell script of the closed list passes only as it is and only into a directory `browser_upload` makes."""
+    with pytest.raises(remote.CallRefused):
+        remote.classify(argv)
 
 
 def test_an_input_from_a_file_arrives_whole(tmp_path: Path) -> None:
@@ -725,6 +759,128 @@ def test_a_kept_answer_given_up_while_it_is_read_is_answered_as_failed(
         await shell.close()
 
     asyncio.run(scene())
+
+
+def sized(sizes: list[int]) -> Any:
+    """A VM's shell whose calls write as many bytes as `sizes` names, one after the other."""
+
+    async def vm(_argv: Any, *, out: Path | BinaryIO | None = None, **_options: Any) -> ShellResult:
+        write_out(out, b"o" * sizes.pop(0))
+        return ShellResult(0, b"", False)
+
+    return vm
+
+
+def test_the_kept_answers_stay_within_their_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Beyond `KEPT_BYTES` the oldest answers go with their files, and a repetition of such an ID is `call_expired`; an
+    answer larger than the bound stays while it is the newest."""
+    monkeypatch.setattr(remote, "KEPT_BYTES", 250_000)
+
+    async def scene() -> None:
+        shell, hub = placed(sized([100_000, 100_000, 100_000, 400_000]), tmp_path)
+        kept: list[list[str]] = []
+        for _ in range(4):
+            assert (await shell(argv_of("crypt"), stdin=None, timeout=5.0, limit=1 << 20)).returncode == 0
+            kept.append(list(hub.server.kept))
+        first, second, third = kept[2][0], kept[1][1], kept[2][1]
+        assert first == second
+        assert [len(calls) for calls in kept] == [1, 2, 2, 1]
+        assert third not in kept[3]
+        assert len(list((tmp_path / "kept").rglob("out"))) == 1
+        common: dict[str, Any] = {"timeout": 5.0, "limit": 64, "input": False}
+        header = {"call": kept[0][0], "kind": "crypt", "argv": argv_of("crypt"), **common}
+        async with hub.opener() as link:
+            await link.send(remote.sealed(hub.server.seal, "source", 0, remote.OPEN, header))
+            assert await next_answer(link, hub.server.seal) == (remote.REFUSED, "call_expired", None, 0)
+        await shell.close()
+
+    asyncio.run(scene())
+
+
+def test_an_answer_being_sent_is_not_given_up_for_its_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A source takes a long answer slowly while a newer answer goes beyond `KEPT_BYTES`: the long one stays until its
+    `call.close` was sent, reaches the source whole, and goes then."""
+    monkeypatch.setattr(remote, "KEPT_BYTES", 1000)
+    whole = 3 * remote.CHUNK
+
+    async def scene() -> None:
+        shell, hub = placed(sized([whole, 2000]), tmp_path)
+        keys, call = hub.server.seal, "a" * 32
+        inbox: asyncio.Queue[bytes | str | None] = asyncio.Queue()
+        outbox: asyncio.Queue[bytes | str | None] = asyncio.Queue(maxsize=1)  # the second record waits for the source
+        source = Pipe(outbox, inbox)
+        serving = asyncio.ensure_future(hub.server.serve(Pipe(inbox, outbox)))
+        common: dict[str, Any] = {"timeout": 5.0, "limit": 1 << 20, "input": False}
+        header = {"call": call, "kind": "crypt", "argv": argv_of("crypt"), **common}
+        await source.send(remote.sealed(keys, "source", 0, remote.OPEN, header))
+        await until(outbox.full)
+        assert (await shell(argv_of("memory"), stdin=None, timeout=5.0, limit=1 << 20)).returncode == 0
+        assert next(iter(hub.server.kept)) == call
+        assert len(hub.server.kept) == 2
+        size, kind = 0, remote.OUT
+        while kind == remote.OUT:
+            message = await asyncio.wait_for(source.recv(), 5.0)
+            assert isinstance(message, bytes)
+            kind, _header, body, _number = remote.opened(keys, "target", message)
+            size += len(body)
+        assert (kind, size) == (remote.CLOSE, whole)
+        await until(lambda: call not in hub.server.kept)
+        await until(lambda: len(list((tmp_path / "kept").rglob("out"))) == 1)
+        assert len(hub.server.kept) == 1  # the newest
+        serving.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await serving
+        await shell.close()
+
+    asyncio.run(scene())
+
+
+@pytest.mark.parametrize("step", ["open", "vm"])
+def test_a_call_cancelled_with_its_placement_leaves_no_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    """The placement ends while the output's file is made, which goes on in its thread, or while the VM runs the call:
+    the cancelled call waits for that step, and its output and directory are gone before it ends."""
+    scratch = tmp_path / "kept"
+    begun, go = threading.Event(), threading.Event()
+    files: list[BinaryIO] = []
+    open_write = sealfile.open_write
+
+    def slowed(path: Path, seal: sealfile.Seal) -> BinaryIO:
+        files.append(open_write(path, seal))
+        if step == "open":
+            begun.set()
+            go.wait(5.0)
+        return files[-1]
+
+    async def vm(_argv: Any, *, out: Path | BinaryIO | None = None, **_options: Any) -> ShellResult:
+        write_out(out, b"a part of the output")
+        begun.set()
+        await asyncio.Event().wait()
+        raise AssertionError("never set")
+
+    async def scene() -> None:
+        shell, hub = placed(vm, tmp_path)  # type: ignore[arg-type]
+        monkeypatch.setattr(sealfile, "open_write", slowed)
+        waiting = asyncio.ensure_future(shell(argv_of("crypt"), stdin=None, timeout=60.0, limit=1024))
+        await until(begun.is_set)
+        [running] = hub.server.running.values()
+        running.cancel()
+        if step == "open":
+            await asyncio.sleep(0.05)
+            assert not running.done()
+            assert any(scratch.rglob("out"))
+            go.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(asyncio.shield(running), 5.0)
+        assert (hub.server.running, dict(hub.server.kept)) == ({}, {})
+        assert list(scratch.iterdir()) == []
+        waiting.cancel()
+        await asyncio.gather(waiting, return_exceptions=True)
+        await shell.close()
+
+    asyncio.run(scene())
+    assert [file.closed for file in files] == [True]
 
 
 def test_the_files_of_a_call_are_removed_off_the_event_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

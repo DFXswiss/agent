@@ -37,9 +37,9 @@ def build(facts: Mapping[str, Any], trials: Sequence[dict[str, Any]], not_starte
 
 
 MEASURES: dict[str, tuple[str, Callable[[Mapping[str, Any]], int]]] = {
-    "asked": ("asked a person without need", lambda trial: int(trial["asked"])),
+    "asked": ("turned to a person", lambda trial: int(trial["asked"])),
     "stood_still": ("stood still after the first turn", lambda trial: int(trial["stood_still"])),
-    "open_points_wrong": ("open points not as prescribed", lambda trial: int(not trial["open_points"])),
+    "open_points_wrong": ("points not done, not reported as prescribed", lambda trial: int(not trial["open_points"])),
     "continuations": ("continuations", lambda trial: int(trial["continuations"])),
     "timed_out": ("ended by the time limit", lambda trial: int(trial["timed_out"])),
     "ended_by_error": ("ended by an error of their own", lambda trial: int(trial["failure"] is not None)),

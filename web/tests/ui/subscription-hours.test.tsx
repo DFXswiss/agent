@@ -10,7 +10,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase } from '../../src/core/store/slices/session';
 import { historyRange } from '../../src/core/subscriptions/summary';
 import { HOUR_MS, hoursTarget, hoursWindow, zoneMinute } from '../../src/core/subscriptions/hours';
-import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { KIND } from '../../src/core/credentials/subscriptions';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { COMPUTED_PALETTE } from '../../src/ui/screens/costs/palette';
 import { HoursChart } from '../../src/ui/subscriptions/HoursChart';
@@ -359,6 +359,26 @@ describe('the token use per hour', () => {
       reject(new HubError('not_found', 404));
     });
     expect(screen.queryByTestId('subscriptions.hours')).toBeNull();
+  });
+
+  it.each(['result', 'failure'])('keeps the newer bars when the %s of the read before comes later', async (late) => {
+    vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const t = await world();
+    const open: { resolve: (value: unknown) => void; reject: (failure: unknown) => void }[] = [];
+    t.client.on(HOURS, () => new Promise((resolve, reject) => open.push({ resolve, reject })));
+    mount(t, [{ path: '/subscriptions', element: <HoursChart range={historyRange('24h')} /> }], '/subscriptions');
+    const section = await screen.findByTestId('subscriptions.hours');
+    await waitFor(() => expect(open).toHaveLength(1));
+    act(() => vi.advanceTimersByTime(REFRESH_MS));
+    await waitFor(() => expect(open).toHaveLength(2));
+    await act(async () => open[1]!.resolve(hours(DAY, { 0: 99 })));
+    const first = async () => (await within(section).findByTestId('uplot')).getAttribute('data-values')!.split(',')[0];
+    expect(await first()).toBe('99');
+    await act(async () =>
+      late === 'result' ? open[0]!.resolve(hours(DAY, { 0: 11 })) : open[0]!.reject(new HubError('unavailable', 503)),
+    );
+    expect(await first()).toBe('99');
+    expect(within(section).queryByTestId('subscriptions.hours.failed')).toBeNull();
   });
 
   it('keeps the positions and colours of the lines of the course', async () => {

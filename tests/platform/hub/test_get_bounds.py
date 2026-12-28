@@ -258,7 +258,8 @@ BOUNDS: dict[str, str] = {
     "/v1/me/invitees": "capped:1000",
     "/v1/me/quotas": "structural: one row per quota window",
     "/v1/me/subscriptions": (
-        "structural: the own subscriptions (at most 200, agent_hub.credentials.records.MAX_SUBSCRIPTIONS) and every"
+        "structural: the own subscriptions (at most 200, agent_hub.credentials.records.MAX_SUBSCRIPTIONS; with"
+        " `list=one` those of both providers, at most 401, PR-3381) and every"
         " subscription of another owner the caller's sessions may use - never cut, what a session may be placed on is"
         " shown (ADR-788 section 2 l) -, complete by design like the membership: it grows only with the releases of"
         " the members of the caller's organizations, each an explicit act of its owner (the hub logs a caller above"
@@ -278,9 +279,9 @@ BOUNDS: dict[str, str] = {
         " kind (closed list), each line the numbers of those hours"
     ),
     "/v1/me/subscriptions/summary": (
-        "structural: per own subscription (at most 200), per subscription of another owner the caller's sessions"
-        " may use (every one, as `shared` of /v1/me/subscriptions, ADR-788) and per granted token file its figure,"
-        " the totals per category and provider,"
+        "structural: per own subscription (at most 200 per provider), per subscription of another owner the caller's"
+        " sessions may use (every one, as `shared` of /v1/me/subscriptions, ADR-788) and per granted token file its"
+        " figure, the totals per category and provider,"
         " the preview's points and at most 400 steps of the course, figures only (SUB-SUMMARY)"
     ),
     # agent_hub.credentials.records.MAX_MAILBOXES; paged by `before` and `limit` (contracts/changes/LISTS-ACCOUNT.md)
@@ -432,6 +433,9 @@ BOUNDS: dict[str, str] = {
     "/v1/support/releases": "paged",
     "/v1/platform/ui-health": "capped:10000",
     "/v1/platform/fleet": "capped:30000",  # 10 000 devices and VMs, the orgs they name
+    # ADR-3035: one point per step of the range, at most 360 (the contracts' maxItems)
+    "/v1/platform/fleet/series": "capped:360",
+    "/v1/platform/fleet/{device}/series": "capped:360",
     "/v1/platform/github-hooks": "capped:100",  # ADR-798 A1.2: the newest hundred hooks
     # ADR-2032 S1: at most 50 hooks and the newest 50 open gaps; S3a: the mirror's outcomes by name at most 100
     # (`ghmirror.figures.MAX_DELIVERIES`), its other lists closed by the contract's enums

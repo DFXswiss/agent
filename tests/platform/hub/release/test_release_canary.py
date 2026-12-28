@@ -21,13 +21,15 @@ import httpx
 import pytest
 
 from agent_hub import cli as hub_cli
+from agent_hub.agents import combinations
 from agent_hub.billing import credit
 from agent_hub.deploy import sshsig
+from agent_hub.features import FEATURES, MULTI_AGENT, Switches
 from agent_hub.github_budgets import hub_meter
 from agent_hub.merging.github_writer import READ
 from agent_hub.release import approvals, canary, cli, facts, gate, jobs, review, rollout, trust
 from agent_hub.release.text import MAX_VALIDITY
-from agent_hub.scheduler import load
+from agent_hub.scheduler import load, reach
 from agent_hub.sessions.taskstate import lock_task
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
@@ -38,7 +40,8 @@ from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.release.canary_support import BEFORE, COMMIT, MADE, Release, head
 from tests.platform.hub.release.support import NUMBER, path, scene_release, sign_in_key
 from tests.platform.hub.release.test_release_facts import RenewingTokens, Tokens, reader
-from tests.platform.hub.tasks.support import audit_rows
+from tests.platform.hub.scheduler.test_reach import by_default, own_record, program_record, released
+from tests.platform.hub.tasks.support import Desk, audit_rows
 
 RUNNING = cli.EXIT_RUNNING
 Shell = Callable[..., tuple[int, str]]
@@ -189,54 +192,148 @@ def test_without_an_order_no_canary_exists_and_none_starts(checkpoints: Checkpoi
 # ------------------------------------------------------------------------------------- what the page reads beforehand
 
 
+def _says(checkpoints: Checkpoints) -> Any:
+    """`canary` of the page's answer for the scene's writer."""
+    query = {"repo": "DFXswiss/agent", "number": NUMBER}
+    status, body = error(checkpoints.outbox.desk.scene.writer.browser.get(path(checkpoints), params=query))
+    assert status == 200, body
+    return body.get("canary")
+
+
+def _setting(desk: Desk, value: str) -> None:
+    """The writer's access setting."""
+    desk.execute(
+        "INSERT INTO hub.user_settings (user_id, model_access, locale, updated_at) VALUES (%s, %s, 'en', %s)"
+        " ON CONFLICT (user_id) DO UPDATE SET model_access = EXCLUDED.model_access",
+        desk.scene.writer.id,
+        value,
+        desk.hub.clock(),
+    )
+
+
 def test_the_page_learns_before_the_click_whether_the_person_has_a_model_access(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    """Without a default of the workgroup the canary runs on the person's current access."""
+    desk = checkpoints.outbox.desk
     scene_release(checkpoints)
-    writer = desk.scene.writer
+    writer = desk.scene.writer.id
     empty: list[bool] = [False]
     monkeypatch.setattr(credit, "exhausted", lambda *_arguments: empty[0])
-
-    def says() -> Any:
-        query = {"repo": "DFXswiss/agent", "number": NUMBER}
-        status, body = error(writer.browser.get(path(checkpoints), params=query))
-        assert status == 200, body
-        return body.get("canary")
-
-    def setting(value: str) -> None:
-        desk.execute(
-            "INSERT INTO hub.user_settings (user_id, model_access, locale, updated_at) VALUES (%s, %s, 'en', %s)"
-            " ON CONFLICT (user_id) DO UPDATE SET model_access = EXCLUDED.model_access",
-            writer.id,
-            value,
-            hub.clock(),
-        )
-
-    def record(kind: str) -> None:
-        desk.execute(
-            "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-            " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, %s, true)",
-            new_id(),
-            writer.id,
-            kind,
-            b"ct",
-            bytes(64),
-            hub.clock(),
-            hub.clock(),
-        )
-
-    assert says() == {"model_access": True, "created": []}  # no setting: the platform's access, while there is credit
+    # no setting and no record: a task is pinned to a subscription there is none of
+    assert _says(checkpoints) == {"model_access": False, "created": []}
+    desk.execute(
+        "INSERT INTO hub.dfx_key (request_id, org_id, device_id, requested_at) VALUES (%s, %s, %s, %s)",
+        new_id(),
+        desk.org,
+        desk.scene.device.id,
+        desk.hub.clock(),
+    )
+    assert _says(checkpoints) == {"model_access": True, "created": []}  # DFX access, while there is credit
     empty[0] = True
     for value in ("auto", "platform", "subscription", "api_key"):
-        setting(value)
-        assert says() == {"model_access": False, "created": []}, value
-    record("anthropic_api_key")
-    assert says() == {"model_access": True, "created": []}  # api_key
-    setting("subscription")
-    assert says() == {"model_access": False, "created": []}
-    record("claude_subscription")
-    assert says() == {"model_access": True, "created": []}
+        _setting(desk, value)
+        assert _says(checkpoints) == {"model_access": False, "created": []}, value
+    own_record(desk, writer, "anthropic_api_key")
+    assert _says(checkpoints) == {"model_access": True, "created": []}  # api_key
+    _setting(desk, "subscription")
+    assert _says(checkpoints) == {"model_access": False, "created": []}
+    own_record(desk, writer, "claude_subscription")
+    assert _says(checkpoints) == {"model_access": True, "created": []}
+
+
+def _walk(program: str, family: str, kind: str) -> reach.Walk:
+    found = combinations.find(program, family, kind)
+    assert found is not None
+    return reach.Walk(kind, found)
+
+
+RECORDS = {
+    (combinations.CLAUDE_CODE, "subscription"): "claude_subscription",
+    (combinations.CLAUDE_CODE, "api_key"): "anthropic_api_key",
+    (combinations.CODEX, "subscription"): "openai_subscription",
+    (combinations.CODEX, "api_key"): "openai_api_key",
+}
+"""The kind of the record each agent program runs on, by access kind."""
+BOTH = pytest.mark.parametrize(
+    ("program", "family"),
+    [(combinations.CLAUDE_CODE, combinations.CLAUDE), (combinations.CODEX, combinations.OPENAI)],
+    ids=["first-program", "second-program"],
+)
+"""The workgroup's default is the first or the second agent program: both are judged by the same tests."""
+
+
+@BOTH
+@pytest.mark.parametrize(
+    ("kind", "source"),
+    [("subscription", "own"), ("subscription", "organization"), ("api_key", "own")],
+    ids=["own-subscription", "organizations-subscription", "own-api-key"],
+)
+def test_the_page_judges_the_program_and_the_access_the_canary_runs_on(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, *, program: str, family: str, kind: str, source: str
+) -> None:
+    """The workgroup's default decides what the canary runs, so it decides whether an access is there: neither the
+    person's setting for DFX access with credit nor a record of the other program is one."""
+    release = Release.approved(checkpoints)
+    desk, writer = release.desk, release.desk.scene.writer.id
+    monkeypatch.setattr(credit, "exhausted", lambda *_arguments: False)
+    _setting(desk, "platform")
+    walk = _walk(program, family, kind)
+    by_default(desk, walk)
+    other = combinations.CODEX if program == combinations.CLAUDE_CODE else combinations.CLAUDE_CODE
+    own_record(desk, writer, RECORDS[other, kind])
+    assert _says(checkpoints)["model_access"] is False
+    if source == "own":
+        own_record(desk, writer, RECORDS[program, kind])
+    elif walk.program is None:
+        released(desk, desk.org)
+    else:
+        program_record(desk, desk.org, "org")
+    assert _says(checkpoints)["model_access"] is True
+    release.create()
+    stored = "SELECT agent_program, provider_family, access_kind FROM hub.task_combination WHERE task_id = %s"
+    assert desk.rows(stored, release.task) == [(program, family, kind)]
+
+
+@BOTH
+def test_the_operators_subscriptions_are_an_access_of_the_first_program_only(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, program: str, family: str
+) -> None:
+    desk = checkpoints.outbox.desk
+    scene_release(checkpoints)
+    by_default(desk, _walk(program, family, "subscription"))
+    granted: list[Any] = [None]
+    monkeypatch.setattr(canary, "platform_state", lambda *_arguments: granted[0])
+    assert _says(checkpoints)["model_access"] is False  # no platform log
+    granted[0] = SimpleNamespace(operator_subscribed=lambda _org: False)
+    assert _says(checkpoints)["model_access"] is False
+    granted[0] = SimpleNamespace(operator_subscribed=lambda org: org == str(desk.org))
+    assert _says(checkpoints)["model_access"] is (program == combinations.CLAUDE_CODE)
+
+
+def test_without_the_agent_programs_the_persons_setting_decides(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While `multi_agent` is off a new task is not pinned: the setting walks, `auto` to its end."""
+    desk, writer = checkpoints.outbox.desk, checkpoints.outbox.desk.scene.writer.id
+    by_default(desk, _walk(combinations.CODEX, combinations.OPENAI, "subscription"))
+    empty: list[bool] = [False]
+    monkeypatch.setattr(credit, "exhausted", lambda *_arguments: empty[0])
+    config = dataclasses.replace(desk.hub.config, features=Switches("local", frozenset(FEATURES) - {MULTI_AGENT}))
+
+    def there() -> bool:
+        with desk.hub.pool.connection() as connection:
+            now, org, wg = desk.hub.clock(), UUID(str(desk.org)), UUID(str(desk.wg))
+            return canary.access(connection, config, UUID(writer), org=org, wg=wg, now=now)
+
+    assert there()
+    empty[0] = True
+    own_record(desk, writer, "openai_subscription")
+    assert not there()
+    own_record(desk, writer, "claude_subscription")
+    assert there()
+    _setting(desk, "api_key")
+    assert not there()
 
 
 def test_the_page_learns_which_request_has_its_canary(checkpoints: Checkpoints) -> None:

@@ -2,6 +2,7 @@
 // the link without the password, and the progress of the device's answers.
 import { describe, expect, it } from 'vitest';
 import {
+  offerLoginScreen,
   offerScreen,
   screenLink,
   screenPass,
@@ -40,6 +41,15 @@ describe('the bodies of vnc.open', () => {
       expect(validRequestBody('vnc.open', body, false)).toBe(false);
   });
 
+  it('asks for the screen of a login by its request, with the organization that owns the subscription', () => {
+    const asked = { kind: 'login', id: REQUEST };
+    expect(validRequestBody('vnc.open', asked, false)).toBe(true);
+    expect(validRequestBody('vnc.open', { ...asked, owner: SESSION }, false)).toBe(true);
+    expect(validRequestBody('vnc.open', asked, true)).toBe(false);
+    for (const body of [{ kind: 'login' }, { ...asked, id: 'x' }, { ...asked, owner: 'x' }, { ...asked, slot: 'x' }])
+      expect(validRequestBody('vnc.open', body, false)).toBe(false);
+  });
+
   it('reads the offer, every end and a failure, and nothing else', () => {
     expect(checkResponseBody('vnc.open', OFFER)).toEqual(OFFER);
     for (const reason of VNC_ENDS) expect(checkResponseBody('vnc.open', { step: 'done', reason })).not.toBeNull();
@@ -75,6 +85,14 @@ describe('offerScreen', () => {
     ]);
     const opened = await openRequest(device.identity.kem, prepared.envelope, t.me.identity.sigPublic());
     expect(JSON.parse(fromUtf8(opened))).toEqual({ kind: 'session', id: SESSION, browser_id: BROWSER });
+    // the screen of a login: to the login's own device, with the login's request as its slot
+    const login = await offerLoginScreen(t.context, prepared);
+    expect(t.client.of('POST /v1/device-requests').at(-1)!.body).toEqual({
+      envelope: login.envelope,
+      slot: prepared.id,
+    });
+    const screen = await openRequest(device.identity.kem, login.envelope, t.me.identity.sigPublic());
+    expect(JSON.parse(fromUtf8(screen))).toEqual({ kind: 'login', id: prepared.id });
   });
 });
 

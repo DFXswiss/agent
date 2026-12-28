@@ -3,7 +3,9 @@ turn, each from the heads its last answer named, and the figures per request."""
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import json
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -96,3 +98,68 @@ def test_only_the_phase_of_the_pulls_tells_its_figures_per_request(
     assert "Per request" not in capsys.readouterr().out
     load.report("hub", load.PULLS, {**found, "requests": []})  # a phase without an answer has no figure per request
     assert "Per request" not in capsys.readouterr().out
+
+
+def test_the_script_runs_the_phase_of_the_pulls_by_its_name(
+    load: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`--phases pulls` through `main`: the phase has no factor, drives the pulls instead of the mix and reports itself.
+    The database, the scene and the hub's process are stand-ins."""
+    requests = [["GET /v1/device/pull", 5.0, 0.0, 0.0, 0.0, 6]] * 4
+    found = {"seconds": 0.5, "cpu_s": 0.01, "switches": 8, "threads": {}, "requests": requests}
+    orders: list[dict[str, Any]] = []
+
+    class Process:
+        """The hub: it answers an order with the figures and ends its phase at once."""
+
+        pid = 1
+
+        def __init__(self, command: list[str], **_options: Any) -> None:
+            assert command[1:3] == [str(SCRIPT), "--serve"]
+            self.stdin = self
+
+        def write(self, line: bytes) -> None:
+            if line == b"end\n":
+                Path(orders[-1]["result"]).write_text(json.dumps(found), encoding="utf-8")
+                return
+            orders.append(json.loads(line))
+            Path(orders[-1]["result"]).with_suffix(".ready").touch()
+
+        def flush(self) -> None:
+            pass
+
+        def terminate(self) -> None:
+            pass
+
+        def wait(self, timeout: float) -> int:
+            return 0
+
+    def wait_for(ready: Any, _hub: Any, message: str, _log: Path) -> None:
+        assert ready(), message
+
+    built: list[int] = []
+
+    def build(_database: Any, pushes: int) -> Any:
+        built.append(pushes)
+        return SimpleNamespace(org="org")
+
+    monkeypatch.setattr(load.base, "fresh_database", lambda: contextlib.nullcontext(object()))
+    monkeypatch.setattr(load.base, "healthy", lambda: True)
+    monkeypatch.setattr(load.base, "wait_for", wait_for)
+    monkeypatch.setattr(load.lane, "build", build)
+    monkeypatch.setattr(load, "present", lambda _database: None)
+    monkeypatch.setattr(load, "Mix", lambda _scene, index: index)
+    monkeypatch.setattr(load, "pulls", lambda devices, seconds: {f"{len(devices)} devices for {seconds} s": 4})
+    monkeypatch.setattr(load, "drive", lambda *_given: pytest.fail("the phase drove the mix"))
+    monkeypatch.setattr(load.subprocess, "Popen", Process)
+    monkeypatch.setattr("tests.platform.hub.conftest.hub_environ", lambda _database, **named: named)
+    out = tmp_path / "figures.json"
+    monkeypatch.setattr(sys, "argv", ["measure.py", "--phases", "pulls", "--seconds", "0.5", "--out", str(out)])
+    assert load.main() == 0
+    assert built == [7]  # no push in the phase, and what the scene keeps besides
+    [order] = orders
+    assert (order["switch_ms"], order["other"]) == (0.0, 0.0)
+    assert json.loads(out.read_text(encoding="utf-8")) == {"1. pulls": found}
+    told = capsys.readouterr().out
+    assert "Per request: 2.500 ms CPU, 2.00 waits\n" in told
+    assert "8 devices for 0.5 s" in told

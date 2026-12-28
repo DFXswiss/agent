@@ -21,7 +21,13 @@ in the audit row `operation.rejected` like every refusal (`refusal`):
   after ten minutes (the production incident of 2026-12-14, 08:03-09:20 UTC: every `github.update_pull_request` and
   `github.update_issue` of the outdated runners expired that way) -, so it gets `params_invalid`, a code of the closed
   list every runner knows;
-- `label_ci` with `requested` not `false`, `present` not `true` and `review1` not `true`: `label_forbidden` (`CODE`).
+- `label_ci` with `requested` not `false`, `present` not `true` and `review1` not `true`: `label_forbidden` (`CODE`);
+- `label_ci` with `person` `true`: `label_forbidden` as well, whatever the other facts say. `person` says that the
+  labels name `waits-for:<login>` (any case, with surrounding whitespace), so the operation would write on GitHub who
+  waits for whom. That stands only on agent.dfx.swiss (`agent_hub.personwaits`, #3317), so no operation sets such a
+  label or keeps it. A runner before `limits.api` 19 names no `person`: its operation is taken. The hub cannot
+  tell, and to refuse would stop every update of a pull request - its text and its Ready as well - of a device until
+  its update, while the label it may set holds nothing.
 
 Facts are what a device reports (`agent_runner.github.label_ci`, which reads them and refuses nothing itself, KONZEPT
 E-76 and E-78): a device that names false facts is not caught here, since the hub cannot see the parameters; a device
@@ -56,20 +62,23 @@ class LabelFacts(Strict):
     requested: bool
     present: bool | None
     review1: bool | None
+    person: bool = False
 
 
 def refused(operation_type: str, facts: LabelFacts | None) -> bool:
-    """Whether the hub refuses the operation for the label `ci` (module docstring)."""
+    """Whether the hub refuses the operation for a label (module docstring)."""
     if operation_type not in LABEL_TYPES:
         return False
     if facts is None:
+        return True
+    if facts.person:
         return True
     return facts.requested is not False and facts.present is not True and facts.review1 is not True
 
 
 def refusal(operation_type: str, facts: LabelFacts | None) -> str | None:
-    """The error code of the hub's refusal for the label `ci`, None when it does not refuse (module docstring):
-    `OUTDATED_CODE` without facts, `CODE` on facts that would add `ci`."""
+    """The error code of the hub's refusal for a label, None when it does not refuse (module docstring):
+    `OUTDATED_CODE` without facts, `CODE` on facts that would add `ci` or name a person."""
     if not refused(operation_type, facts):
         return None
     return OUTDATED_CODE if facts is None else CODE

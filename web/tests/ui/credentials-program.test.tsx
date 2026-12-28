@@ -35,8 +35,10 @@ async function programWorld(): Promise<CredWorld> {
   return t;
 }
 
-async function shown(multiAgent = true): Promise<CredWorld> {
+/** The section of the user; `stored` is the body of the login their hub holds already. */
+async function shown(multiAgent = true, stored: Record<string, unknown> | null = null): Promise<CredWorld> {
   const t = await programWorld();
+  if (stored !== null) await seed(t, 'openai_subscription', stored);
   t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
   t.client.on('GET /v1/me/model-credentials', () => ({ credentials: [], executors: [] }));
   setConfig(t.store, { models: {}, defaults: {}, features: { multi_agent: multiAgent } } as unknown as PlatformConfig);
@@ -111,6 +113,35 @@ describe('the second agent program’s subscription login', () => {
     noSecrets();
   });
 
+  it('keeps the name and the note of the stored login when a new token replaces it', async () => {
+    const words = { name: 'Seat', note: 'for reviews' };
+    const login = { token: 'test-program-login-before', refresh_token: 'test-program-refresh', kind: 'oauth_login' };
+    const t = await shown(true, { ...login, ...words, email: 'seat@example.com' });
+    const save = async (token: string) => {
+      fireEvent.change(await screen.findByTestId('openai-subscription.input'), { target: { value: token } });
+      fireEvent.click(screen.getByTestId('openai-subscription.save'));
+      expect(await screen.findByTestId('openai-subscription.saved')).toBeVisible();
+    };
+    await save(TOKEN);
+    // the login before goes as a whole, and with it the address: a pasted token names no account
+    expect(await opened(t, 'openai_subscription')).toEqual({ ...words, token: TOKEN });
+    expect(t.hub.records.get('openai_subscription')!.version).toBe(2);
+    noSecrets();
+  });
+
+  it('replaces a stored login that does not open', async () => {
+    const t = await shown();
+    const record = await seed(t, 'openai_subscription', { token: 'test-program-login-before', name: 'Seat' });
+    t.hub.records.set('openai_subscription', {
+      ...t.hub.records.get('openai_subscription')!,
+      record: { ...record, ct: 'AAAA' },
+    });
+    fireEvent.change(await screen.findByTestId('openai-subscription.input'), { target: { value: TOKEN } });
+    fireEvent.click(screen.getByTestId('openai-subscription.save'));
+    expect(await screen.findByTestId('openai-subscription.saved')).toBeVisible();
+    expect(await opened(t, 'openai_subscription')).toEqual({ token: TOKEN });
+  });
+
   it('keeps the token and shows the reason when the hub refuses the save', async () => {
     const t = await shown();
     let puts = 0;
@@ -166,17 +197,25 @@ describe('the second agent program’s subscription login', () => {
     expect(screen.getByTestId('credentials.item.openai_subscription.delete')).toBeVisible();
     expect(screen.queryByTestId('credentials.item.openai_subscription.expiry')).toBeNull();
     expect(item.querySelector('[role="alert"]')).toBeNull();
+    // named like every subscription: by its provider, with the account, or that its address is unknown
+    expect(item).toHaveTextContent('ChatGPT subscription');
+    expect(item).toHaveTextContent('Account: e-mail unknown');
     noSecrets();
   });
 
   it('marks an expired login and deletes it like every record', async () => {
     const t = await programWorld();
-    await seed(t, 'openai_subscription', { token: TOKEN, expires_at: '2020-01-01T00:00:00.000Z' });
+    await seed(t, 'openai_subscription', {
+      token: TOKEN,
+      expires_at: '2020-01-01T00:00:00.000Z',
+      email: 'own@example.com',
+    });
     t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
     setConfig(t.store, { models: {}, defaults: {}, features: { multi_agent: false } } as unknown as PlatformConfig);
     mount(t, [{ path: '/settings', element: <CredentialsSection /> }], '/settings');
     const expiry = await screen.findByTestId('credentials.item.openai_subscription.expiry');
     expect(expiry).toHaveAttribute('data-expired', 'true');
+    expect(screen.getByTestId('credentials.item.openai_subscription')).toHaveTextContent('own@example.com');
     fireEvent.click(screen.getByTestId('credentials.item.openai_subscription.delete'));
     fireEvent.click(await screen.findByTestId('credentials.delete.confirm'));
     await screen.findByTestId('credentials.empty');

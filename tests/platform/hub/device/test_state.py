@@ -56,8 +56,9 @@ EMPTY_SECTIONS: dict[str, Any] = {
         # `github.update_pull_request`, and the visual review records `visual_record` and `visual_comment` (13); the
         # auto-merge class a review confirms in `review_record` (14); the notes about a pull request (15); the query
         # `follows` of the core reviews (16); what a read of
-        # the GitHub mirror is registered for (17)
-        "api": 17,
+        # the GitHub mirror is registered for (17); the query `base` of the core reviews (18); `person` of the label
+        # facts (19)
+        "api": 19,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
@@ -87,7 +88,14 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "remote_children": [],  # ADR-631 section 7
     # KOR-69 (ADR-090 sections 3 and 4), KOR-75 (ADR-103), HOT-39 (ADR-081 section 8); ADR-1907: the switch
     # `admin_private_accesses` (on in the tests' feature file)
-    "subscriptions": {"api": 10, "shared": [], "duplicates": [], "admin_private": True, "usage_unknown": True},
+    "subscriptions": {
+        "api": 10,
+        "shared": [],
+        "duplicates": [],
+        "admin_private": True,
+        "usage_unknown": True,
+        "primary_renewal": True,  # the renewal of a person's own first-program login
+    },
     "vm_switch": [],  # KOR-70 (ADR-093 section 5)
     "vm_switch_at": {},  # HOT-24 (ADR-093 addendum)
     "vm_upgrade_version": 2,
@@ -181,7 +189,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 17,
+        "api": 19,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,

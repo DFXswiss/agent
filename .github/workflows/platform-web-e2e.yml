@@ -235,6 +235,10 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: pyproject.toml
+      # The disk's queue stays short, so no COMMIT waits behind a burst of other writes. No script of the checkout, which
+      # may be an older revision without it (tests/platform/test_ci_small_writeback.py).
+      - name: Write out file changes in small amounts
+        run: sudo sysctl -w vm.dirty_background_bytes=4194304
       # Observability only, no durability option (scripts/ci_postgres_observe.sql): the service records its I/O and
       # WAL flush times, lock waits and statements of 50 ms or more.
       - name: Observe the test database's I/O

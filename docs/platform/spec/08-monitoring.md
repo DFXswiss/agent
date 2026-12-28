@@ -442,8 +442,8 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_ci_github_requests_total` (every GitHub request of the CI controller, by type of work, endpoint and the runner's outcome - `counted`, `not_modified`, `cached`, `fresh`, `coalesced`; one meter for all of the controller's clients and its whole life; the controller's textfile `agent_ci.prom`, ADR-2032 S0)
   - Type: counter
   - Labels: `type`, `endpoint`, `outcome`
-- Metric: `agent_hub_github_deliveries_total` / `agent_hub_github_deliveries_refused_total` (GitHub webhook deliveries the hub stored, by event, and refused, by reason: `headers`, `signature`, `body`, `owner`, `installation`, `replay`; hub textfile) / `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` (the time the payload names to the receipt, deliveries of the last hour)
-  The counters of ADR-798 addendum 1; the reason `installation` since 2026-12-22 (ADR-2032 S2): an `app` hook's delivery without a bound installation.
+- Metric: `agent_hub_github_deliveries_total` / `agent_hub_github_deliveries_refused_total` (GitHub webhook deliveries the hub stored, by event, or refused, by reason: `headers`, `signature`, `body`, `owner`, `owner_unread`, `installation`, `replay`; hub textfile) / `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` (from the time the payload names to the receipt, last hour)
+  The counters of ADR-798 addendum 1; the reason `installation` since 2026-12-22 (ADR-2032 S2): an `app` hook's delivery without a bound installation; the reason `owner_unread` since 2026-12-27: a delivery whose owner cannot be read, refused `400`.
   - Type: counter / gauge
   - Labels: `event` / `reason` / –
 - Metric: `agent_hub_github_handoff_failures_total` (stored GitHub webhook deliveries whose hand-off to the pull reader failed and was rolled back alone, by event; a line per event the hand-off takes, 0 without a failure;
@@ -458,6 +458,15 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   `agent_hub_pull_facts_lag_seconds` (seconds from a change of an open head to the build of its facts) / `agent_hub_pull_facts_late_total` (builds taken more than 120 s after the change); kept in the hub process, hub textfile, `agent_hub.pulls.metrics.Facts`
   - Type: gauge / gauge / histogram / counter
   - Labels: –
+- Metric: `agent_hub_outbox_push_parts` (parts, one transaction each, a push of `POST /v1/device/outbox` stored) / `agent_hub_outbox_pushes_limited_total` (pushes that stored the most parts one push may run, `agent_hub.outbox.process.PARTS`, and still had items left, which the runner sends with its next push);
+  kept in the hub process since its start, no statement; hub textfile, `agent_hub.outbox.parts`; every bucket and the counter are written from 0 on
+  - Counted: every push that stored an item, once, after its last commit, with the parts that stored one; a push of nothing but resends is one part
+  - Not counted: a push that stored nothing, because its first part failed, was refused, or ended before its first new item (another push holds the item's work VM, or the event asks for a reseal)
+  - A push that a later part ended, by a failure or without storing an item, counts with the parts before it and not as limited
+  - Reading: the mean parts of a push are `increase(agent_hub_outbox_push_parts_sum[1d]) / increase(agent_hub_outbox_push_parts_count[1d])`, the share that ended at the limit is `increase(agent_hub_outbox_pushes_limited_total[1d]) / increase(agent_hub_outbox_push_parts_count[1d])`
+  - No alert: the figures measure the limit, and items left behind a push are its intended behaviour
+  - Type: histogram / counter
+  - Labels: `le` / –
 - Metric: `agent_hub_device_start_failures` (sessions whose start failed on a device in the last 30 minutes, each once: sessions that ended `failed` with a start cause before they ever worked (one the runner reports, `delivery_failed` in the start chain included, or `stalled` when the hub's watchdog ended a start that hung),
   and sessions with a `workvm.request` on the device that failed `upstream_error`, the runner's answer to a failed clone, boot or resume of a work VM and to anything else that went wrong unexpectedly in the request - an executor exception, or a code outside the closed list that its pipeline replaces by `upstream_error` (`workvm_unavailable` does not count:
   nothing started, or a resume that failed while the volume was away or its instance could not be confirmed gone, kept stopped with its disk, or a new VM that failed because the network boundary did not hold;
@@ -1296,6 +1305,26 @@ Per device the overview names the starts waiting on it for a VM with their reaso
 A report, sample or queue older than 60 s is shown as not known, never as idle or zero.
 The head and pull request of a CI check reach only a reader who is an active member of its organization (`ci_pulls`), from the hub's own record of that organization's pull requests (E-93); nothing is read from a device or GitHub within the request.
 
+**One state, one load figure, the charts** (ADR-3035, contracts/changes/FLEET-STATE.md).
+Every device has exactly one state (`status.state`): `offline` before `paused` before `restricted` before `online`; `restricted` names an online, open device the hub limits (capacity warning, runner below the minimum version, a device state other than `active`, a newest sample that says it is not reachable).
+Failed starts are no reason of a state (§1.2, "VM lifecycle failures are no host health"): the hub's count of them (`start_failures`) is a detail of the scheduling, shown apart from the state, and changes neither `status` nor `summary.states`.
+`status.reasons` names every reason that applies, also what a state of higher precedence hides, and `summary.states` counts the devices per state, adding up to `summary.devices`.
+Every device has one load figure (`load_use.pct`): 100 less the free figure the hub stores with each load measurement, the smallest of the CPU, memory and disk shares (ADR-2020 D-2020-15), rounded up; null without a figure, never a fallback to the CPU and memory alone.
+The CPU, memory and disk figures of a device, its hardware sizes, the charts of its CPU, memory, disk and load and its VMs in their groups belong to its own page.
+The overview shows per device its state, its one load figure, its last contact, its active work and the count of its VMs per group, and above the devices the charts of the whole platform.
+The charts read only stored steps: the job `monitoring.fleet_steps` (every 300 s, `agent_hub.platform.fleet_steps`) sums each runner device's load measurements per step of 300, 1800, 7200 and 21600 s (`hub.fleet_device_step`) and the platform's per step (`hub.fleet_platform_step`).
+A platform step holds the load figure averaged per device and weighted by its CPU cores, how many devices were measured, and the CPU core-hours the sessions and work VMs measured (the runner usage's term, ADR-477).
+Each measurement's load figure is rounded up to a whole percent before it is added, as the device table rounds it (`agent_hub.scheduler.load.use_pct`), and the step averages those exactly, so table and chart agree.
+Each pass recomputes the last hour, catches up at most six hours after a standstill and back-fills one 21600-s step backwards, down to the oldest measurement or the start of the rollups' 90 days; a step it has not computed is served as such, never as zero.
+Work a 5-minute rollup takes in later reaches its steps too.
+Each pass reads the samples of sessions and work VMs the rollup pass took in since the pass's own cursor (`hub.fleet_step_cursor.received_through`), by `received_at`'s index in at most six slices of 10,000 samples as the rollup pass reads them (`rollup.SLICE_END`).
+It recomputes the platform steps of every 21600-s step they fall in that it computed before, at most eight per pass.
+A step recomputed once more (`redo_before`, set by hub migration `20261227221157_fleet_step_late_and_redo` for the rounded figure) goes one 21600-s step per pass backwards and stays computed meanwhile.
+The central executors' hosts count for neither, also one removed since.
+`GET /v1/platform/fleet/series` and `GET /v1/platform/fleet/{device}/series` (`03-api.md` §4.11) take the ranges of §6.3 and read at most 360 stored rows by their primary key.
+Measured on an estate of 50 devices (`tests/platform/hub/monitoring/test_fleet_series_timing.py`): 1,619,200 device steps and 32,384 platform steps over 92 days, 156,000 load measurements and 576,000 rollups of 8 days.
+There every request of every range took at most 5.7 ms, every statement of a request at most 3.9 ms and every statement of a pass with its back-fill step at most 21.9 ms; the figures hold for this estate only.
+
 Operational data only: no name, no title, no text, and a task only by its ID.
 Names of orgs, workgroups and members are end-to-end
 encrypted; the web shows one only where the admin decrypts it itself (`06-web.md` §7.6).
@@ -1391,7 +1420,7 @@ Nothing measured is null, never 0: a person without a measured CPU value is not 
 
 ### 6.3a Used device capacity per hour (feature `start_device_capacity`, ADR-1291)
 
-Below the chart "Net free over time" of the devices, on the start page and on the monitoring page, two hourly bar charts show the used device capacity: per UTC hour the measured CPU in core hours, one stacked by person and one by kind - Claude sessions (`session`), Ubuntu VMs (`workvm`) and CI runs (`ci`).
+Below the chart "Net free over time" of the devices, on the start page and on the monitoring page, two hourly bar charts show the used device capacity: per UTC hour the measured CPU in core hours, one stacked by person and one by kind - agent sessions (`session`), Ubuntu VMs (`workvm`) and CI runs (`ci`).
 They belong to the hub switch `start_device_capacity` of `src/agent_hub/features.json`; while it is off, the hub is built without the route `GET /v1/monitoring/runner-hours` (`03-api.md` §4.11), and the web client shows neither chart.
 The ranges are those of §6.3; the bars are the UTC hours the range's window touches, from the hour holding its start to the hour holding its end.
 

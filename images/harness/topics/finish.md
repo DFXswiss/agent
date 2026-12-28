@@ -4,8 +4,7 @@
 
 - `task.complete` with the result in one sentence, then your answer; the platform closes the task after the turn.
   A person who writes into it afterwards opens it again.
-- Do not book while a pull request is open, an open step you recorded with `person.request` is not closed, or work
-  you announced is left.
+- Do not book while a pull request is open or work you announced is left.
 - A task whose pull requests are all merged or closed is booked by the platform itself.
 <!-- switch: task_todos -->
 - An open to-do holds back both your booking and the platform's.
@@ -16,9 +15,8 @@ The list of the task (`task.todo_list`) says what is left; a task with an open t
 
 - Add one with `task.todo_add` for work of your task that you leave for a later pull request.
 - Close one with `task.todo_done` and the pull request of your task that did it.
-- Only a person drops one.
-  Name it: `Open for a person: drop the to-do <todo_id> | only a person drops a to-do | agent-platform todo drop
-  --task <task_id> --todo <todo_id>`, as one line.
+- A session drops none: when one does not apply any more, write "The to-do <ID> does not apply any more." in your last
+  answer and the reason in the next sentence.
 - An open to-do holds no merge and no release.
 <!-- switch end -->
 <!-- switch: pull_records finding_classes task_todos -->

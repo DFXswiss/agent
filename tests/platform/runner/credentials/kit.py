@@ -307,7 +307,7 @@ class CredHub(PlatformHub):
         record = body["record"]
         header = credential_format.verify_credential(record, self.device_public)
         if body.get("renewal") is True:  # the renewal write without a request (one renewing device)
-            if kind != "openai_subscription" or owner not in self.renewers:
+            if kind not in ("claude_subscription", "openai_subscription") or owner not in self.renewers:
                 return 403, {"error": "forbidden"}
         else:
             request = self.stored_requests.get(body["request_id"])
