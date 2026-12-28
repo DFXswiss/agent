@@ -293,12 +293,20 @@ class LoginForm:
     """Where the user ends a login of the account."""
     switched: bool
     """Only a hub with the feature `multi_agent` on takes it."""
+    plan: Callable[[dict[str, Any]], str | None]
+    """The plan an opened login names, read only where this provider names it; None when it names none."""
+
+
+def _stored_plan(body: dict[str, Any]) -> str | None:
+    """The plan the record itself holds."""
+    plan: str | None = body.get("subscription_type")
+    return plan
 
 
 LOGIN_FORMS = {
-    "claude": LoginForm("claude.login", (LOGIN, PARALLEL_LOGIN, SCREEN_LOGIN), REVOKE_AT, False),
+    "claude": LoginForm("claude.login", (LOGIN, PARALLEL_LOGIN, SCREEN_LOGIN), REVOKE_AT, False, _stored_plan),
     "openai": LoginForm(
-        PROGRAM_LOGIN, (PROGRAM_LOGIN_PURPOSE, PROGRAM_PARALLEL, PROGRAM_SCREEN), PROGRAM_REVOKE_AT, True
+        PROGRAM_LOGIN, (PROGRAM_LOGIN_PURPOSE, PROGRAM_PARALLEL, PROGRAM_SCREEN), PROGRAM_REVOKE_AT, True, plan_of
     ),
 }
 """The login of each provider family of the registry (`agent_runner.subscription_kinds`)."""
@@ -684,13 +692,10 @@ UNKNOWN_PLAN = "unknown"
 """The `type` of a plan the login does not name, of either provider."""
 
 
-def _plan(body: dict[str, Any]) -> dict[str, Any]:
-    """The plan of an opened login of either provider: the type its record holds (`subscription_type`) or its access
-    token names (`plan_of`), else `UNKNOWN_PLAN`, and the tier where the record holds one (`rate_limit_tier`)."""
-    return {
-        "type": body.get("subscription_type") or plan_of(body) or UNKNOWN_PLAN,
-        "tier": body.get("rate_limit_tier"),
-    }
+def _plan(kind: str, body: dict[str, Any]) -> dict[str, Any]:
+    """The plan of an opened login of `kind`: the type its provider's login names (`LoginForm.plan`), else
+    `UNKNOWN_PLAN`, and the tier where the record holds one (`rate_limit_tier`)."""
+    return {"type": login_form(kind).plan(body) or UNKNOWN_PLAN, "tier": body.get("rate_limit_tier")}
 
 
 UNCHECKED = "unchecked"
@@ -754,7 +759,7 @@ def _entry(
         use="own_sessions" if meta["primary"] else body.get("use") or meta["use"] or {"pool": False, "orgs": []},
         login=body.get("kind"),
         expires_at=body.get("expires_at"),
-        plan=_plan(body),
+        plan=_plan(meta["kind"], body),
         mailbox=body["mailbox"]["email"] if "mailbox" in body else None,
     )
     if meta["primary"] and isinstance(body.get("name"), str):

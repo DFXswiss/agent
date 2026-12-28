@@ -692,7 +692,7 @@ commands and options as `agent-platform <group> --help` lists them):
   - Effect: further subscriptions of both providers logged in on a platform device (ADR-090, ADR-092, ADR-1882).
     `subscriptions list` lists the subscriptions of both agent programs: every entry of `subscriptions` and of `shared[].subscriptions` names its `provider` (`claude` or `openai`, `null` for a shared one of an older hub), and `providers` beside each of these lists counts exactly its entries per provider;
     `summary_counts` says what the counts of `summary` are, which hold a category of the page and not one of the lists; `subscriptions org` names both fields too (ADR-1882 as amended on 2026-12-27).
-    Every command and option below takes a subscription of either program (ADR-1882 as amended on 2026-12-27): `add --program` and `"program": true` in an entry of `add-many` add one of the second program;
+    Every command and option below takes a subscription of either program (ADR-1882 as amended on 2026-12-27): `add --program` and `"program": true` in an entry of `add-many` add a ChatGPT subscription;
     `subscriptions login --request <id> [--wait]` follows the login of either program, and `--code` sends the first program's code from stdin (`invalid_argument` `login_code` for the second one's, whose person enters the shown code at the provider);
     the options of a second-program login need a device of the purpose `program_parallel`, with `--vnc` `program_screen` (`no_device` otherwise);
     an automatic login of the second program is sent with `extended`, also `program login --mode automatic`, so a check for humans waits for the person (`verify` with `next`);
@@ -747,8 +747,8 @@ commands and options as `agent-platform <group> --help` lists them):
     From an older hub there is neither, and a malformed `owner_requests` is `response_invalid`.
     The page's figure "Action needed" counts the rows of the page whose key the hub names, the tool prints the hub's `count`: a written exception of [agent-parity.md](../agent-parity.md) (`subscriptions-summary`).
     While the hub names `urgency_holds` (ADR-1148 §7, switch `urgency_quota_pause` of `src/agent_hub/features.json`), `summary` also gives `urgency_holds` (`agent_platform.urgencyhold`): the thresholds and per organization that holds a task now in the workgroups the caller reads, by ID in the hub's order (the most held first), how many of those tasks the urgency rule holds (`held`),
-    the organization's figure of each variant (`general`, `fable`, and `openai` for the second agent program unless the hub is older: a plain number from 0 to 100, null without one)
-    and its `line` ("Paused by urgency in organization <ID>: 2 tasks held now in the workgroups you read (pauses low below 10%, normal below 6%, high below 3%, urgent never); net free 4.5%, for Fable 3.1%, of the second agent program 12%").
+    the organization's figure of each variant (`general`, `fable`, and `openai` for the ChatGPT subscriptions unless the hub is older: a plain number from 0 to 100, null without one)
+    and its `line` ("Paused by urgency in organization <ID>: 2 tasks held now in the workgroups you read (pauses low below 10%, normal below 6%, high below 3%, urgent never); net free: Claude 4.5%, Claude for Fable 3.1%, ChatGPT 12%").
     An organization out of the hub's shape is left out; without the field, or with malformed thresholds, nothing of it is given.
     `history` gives the hub's course of "net x% free" per category and provider over the range, one point per step and `null` where nothing was measured (ADR-091 §3c), with `--preview` the next 7 days (§3d): per line its points, its milestones and `held`, the subscriptions that do not recover without an action per reason (`blocked`, `unknown_release`; none from a hub that names none).
     The items of that `held` have the form of the items of `not_recovering` of `summary`.

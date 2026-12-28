@@ -478,7 +478,8 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Json, str | None, str | 
         return {"id": "r1", "kind": kind, "device": target[0], "keys": target[1]}
 
     monkeypatch.setattr(creds, "multi_agent_on", lambda _account: True)
-    monkeypatch.setattr(devicereq, "org_serving_device", lambda *args: ("d1", ("kem", "sig"), able(args[-1])))
+    for serving in ("serving_device", "org_serving_device"):
+        monkeypatch.setattr(devicereq, serving, lambda *args: ("d1", ("kem", "sig"), able(args[-1])))
     monkeypatch.setattr(subscriptions, "submit", submit)
     monkeypatch.setattr(subscriptions, "show_in_browser", lambda *_args: None)
     step = {"step": "authorize", "url": "https://example.com/device", "user_code": "ABCD-1234"}
@@ -553,18 +554,27 @@ def test_a_record_is_logged_in_again_by_its_id(routes: Routes, sent: list[tuple[
         assert sent.pop() == ({**root, "subscription_id": rid, "mode": mode}, found.org, rid)
 
 
+FULL_REASON = {KIND: "first_program_full", PROGRAM: "second_program_full"}
+
+
+@pytest.mark.parametrize("of_org", [False, True], ids=["person", "organization"])
 @pytest.mark.parametrize(
     "refusal",
     [
-        ("peer_outdated", {"devices": [uuid7()]}, "program_device_outdated"),
-        ("request_invalid", {"pointers": ["/slot"]}, "program_further_off"),
-        ("size_exceeded", {"reason": "second_program_full"}, "second_program_full"),
+        (PROGRAM, "peer_outdated", {"devices": [uuid7()]}, "program_device_outdated"),
+        (PROGRAM, "request_invalid", {"pointers": ["/slot"]}, "program_further_off"),
+        *((kind, "size_exceeded", {"reason": reason}, reason) for kind, reason in FULL_REASON.items()),
     ],
+    ids=["device", "slot", "full-claude", "full-openai"],
 )
 def test_a_refused_login_says_why(
-    routes: Routes, sent: list[Any], monkeypatch: pytest.MonkeyPatch, refusal: tuple[str, Json, str]
+    routes: Routes,
+    sent: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    refusal: tuple[str, str, Json, str],
+    of_org: bool,
 ) -> None:
-    hub_error, detail, reason = refusal
+    kind, hub_error, detail, reason = refusal
 
     def refuse(*_args: Any, **_options: Any) -> Json:
         error = PlatformError("hub_refused", hub_error=hub_error)
@@ -572,9 +582,21 @@ def test_a_refused_login_says_why(
         raise error
 
     monkeypatch.setattr(subscriptions, "submit", refuse)
-    argv = ("add", "--for-org", routes.account.org, "--program", "--name", "Seat")
-    assert _reason(routes.account, *argv) == ("hub_refused", reason)
+    owner = ("--for-org", routes.account.org) if of_org else ()
+    program = ("--program",) if kind == PROGRAM else ()
+    assert _reason(routes.account, "add", *owner, *program, "--name", "Seat") == ("hub_refused", reason)
     assert sent == []
+    if reason != "program_device_outdated":
+        # the hub names no owner: the text blames neither, and names the list of each
+        text = NEXT_FOR_REASON["hub_refused", reason]
+        assert "The organization already" not in text
+        assert "`agent-platform subscriptions list`" in text
+        assert "`agent-platform subscriptions org --org <org_id>`" in text
+
+
+def test_the_limit_reads_alike_for_both_providers() -> None:
+    first, second = (NEXT_FOR_REASON["hub_refused", FULL_REASON[kind]] for kind in (KIND, PROGRAM))
+    assert first.replace("Claude", "ChatGPT") == second
 
 
 EARLIER = "2026-01-01T00:00:00.000Z"

@@ -5123,7 +5123,7 @@ German addresses the person as "du" and says "Session".
   `program.login {kind: "openai_subscription"}`; the response `authorize` shows the address (opened in a new tab) and,
   where the program shows one, the code to confirm there; the device stores the `openai_subscription` record under
   `CK` itself and answers `done`, and the credentials list reads it again - the token never appears in the UI.
-  It is the dialog of the first program's login (`LoginFlow`): on a device that announced `login.program_options` (`purpose=program_parallel`) it offers the automatic login with its progress, its check for humans in the picture and its fallback, too.
+  It is the dialog of the Claude login (`LoginFlow`): on a device that announced `login.program_options` (`purpose=program_parallel`) it offers the automatic login with its progress, its check for humans in the picture and its fallback, too.
   Alternatively a login's token is pasted (password type, optional expiry) and stored by the browser with the address the token names.
   A token that names none is not stored: the field says so and points to the login on a device.
   Both keep the name, the note and the use of the record they replace (PR-3381); the address of a pasted token replaces the stored one.
@@ -5141,12 +5141,11 @@ German addresses the person as "du" and says "Session".
   spend is in monitoring (§9).
 - Credentials list with version, the time of the last change and "Delete".
   Every row says "Version {version}, changed {time}" with the kit's time label (`TimeSentence`, ADR-796 C7: a relative time, the exact local time on demand).
-  A `claude_subscription` record shows its origin ("long-lived token" for
-  `setup_token`, "from the Claude Code login" for `login_token`, ADR-056) and, for a login token, its expiry
-  (an expired one highlighted).
-  A record of either provider (`claude_subscription`, `openai_subscription`) shows its account's address: the one its body names, else the one the hub holds sealed for its owner.
+  A record of either provider (`claude_subscription`, `openai_subscription`) shows its origin ("Long-lived token" for `setup_token`, "From the Claude Code login" for `login_token`, ADR-056; "Login on an execution device" for `oauth_login`; "Stored login token" for a token whose record names no origin) and, where the record states one, its expiry (an expired one highlighted).
+  A logged-out login whose record keeps no origin shows none.
+  Either also shows its account's address: the one its body names by the rule of its provider (`bodyEmail`: the stored address of a Claude login, the address in the token of a ChatGPT login before the stored one), else the one the hub holds sealed for its owner.
   A record without any address is not listed (ADR-1892 section 6e); while the hub's address cannot be read, nothing stands in its place.
-  An expired `claude_subscription` token also says why the platform cannot renew it.
+  A login of either provider that has ended also says why: the reason its record names (the provider refused the renewal, or it was logged out), else what its origin says of a renewal; for a login on an execution device that the platform renews it by itself when it can be renewed, since a record without a refresh token cannot be.
   The one control of each subscription login is named alike for both providers (`loginLabel`): "Connect subscription", "Connect again" once one is stored, "Log in again" once the stored one has expired.
   A link with `?renew=1` (the action of "My subscriptions" for the own subscription and the notification `subscription.attention` of it) opens that login at once; the mark is taken once and the section's anchor stays.
   `?renew=openai` does the same for the own ChatGPT subscription; a login of it that is already running stays.
