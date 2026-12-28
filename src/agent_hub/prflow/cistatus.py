@@ -57,7 +57,9 @@ GitHub.
 The entry of a head that is no longer the head of an open pull request (pushed over, merged, closed) follows its run
 to the end (`_LEFT`) for `FOLLOW`. One without a run on a head pushed over stays as it is: GitHub shows only the newest
 head's entries on the page. What is left out while the head is open is left out then as well (`_past`), and a failed
-write of a pull request that ended is tried again as before (`_ENDED`).
+write of a pull request that ended is tried again as before (`_ENDED`). The entries that ended without a run are read
+apart from those that still wait (`_FOLLOWED`), and a scan too long for one pass goes on in the next (`_past_heads`), so
+no number of them keeps another one from its turn.
 
 **Writing.** Every `INTERVAL_SECONDS` one pass reads the hub's tables in pages of `PAGE` and posts, outside every
 transaction and every request of the Agent API, only the entries that differ from the last one posted
@@ -80,7 +82,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -108,9 +110,9 @@ LOG = logging.getLogger("agent_hub.prflow")
 CONTEXT = LIGHT_STATUS
 INTERVAL_SECONDS = 15.0
 PAGE = 100
-"""The open pull requests one statement reads at most."""
+"""The heads one statement reads at most."""
 PAGES = 50
-"""The pages one pass reads at most."""
+"""The pages one pass reads at most, of the open pull requests and of each scan of `BEHIND`."""
 POSTS = 15
 """The entries one pass posts at most: 60 a minute, below GitHub's secondary limit of 80 content-creating requests."""
 ROLE, OPERATION = "coordinator", "status.hub"
@@ -314,23 +316,34 @@ _LEFT = _past(
 """One page of the heads left behind whose entry still says "runs", after a position (the partial index
 `core_head_light_running`). A start of another head that ran after the entry was posted is one of a head pushed later,
 whose run never lands here."""
-_ENDED = _past(
-    _ENTRY + ", p.closed_at AS at, p.number"
-    " FROM hub.core_pull p JOIN hub.core_head_light l ON l.repo_id = p.repo_id AND l.head_sha = p.head_sha"
-    " JOIN hub.core_repo r ON r.id = l.repo_id"
-    " WHERE p.state <> 'open' AND (p.closed_at, p.repo_id, p.number) > (%(at)s, %(repo)s, %(number)s)"
-    " AND p.closed_at <= %(until)s AND r.full_name IS NOT NULL"
-    " AND ((l.state IN ('pending', 'error') AND l.run_id IS NULL)"
-    "   OR (l.state = 'error' AND starts_with(l.description, %(missing)s))"
-    "   OR (l.state IS NOT NULL AND l.tries > 0))"
-    " AND NOT EXISTS (SELECT 1 FROM hub.core_pull o WHERE o.repo_id = l.repo_id AND o.head_sha = l.head_sha"
-    "   AND o.state = 'open') ORDER BY p.closed_at, p.repo_id, p.number",
-    order="p.number",
+
+
+def _closed(entry: str) -> str:
+    """The statement of one page of the last heads of the pull requests closed or merged in a time, after a position
+    (the partial index `core_pull_ended`), whose entry `l` meets `entry`, in the columns of `_LEFT`; each entry by the
+    primary key of `hub.core_head_light`."""
+    return _past(
+        _ENTRY + ", p.closed_at AS at, p.number"
+        " FROM hub.core_pull p JOIN hub.core_head_light l ON l.repo_id = p.repo_id AND l.head_sha = p.head_sha"
+        " JOIN hub.core_repo r ON r.id = l.repo_id"
+        " WHERE p.state <> 'open' AND (p.closed_at, p.repo_id, p.number) > (%(at)s, %(repo)s, %(number)s)"
+        " AND p.closed_at <= %(until)s AND r.full_name IS NOT NULL AND (" + entry + ")"
+        " AND NOT EXISTS (SELECT 1 FROM hub.core_pull o WHERE o.repo_id = l.repo_id AND o.head_sha = l.head_sha"
+        "   AND o.state = 'open') ORDER BY p.closed_at, p.repo_id, p.number",
+        order="p.number",
+    )
+
+
+_ENDED = _closed("(l.state = 'pending' AND l.run_id IS NULL) OR (l.state IS NOT NULL AND l.tries > 0)")
+"""The heads whose entry waits for a run or whose last write failed: what the pass still has to post."""
+_FOLLOWED = _closed(
+    "l.state = 'error' AND l.tries = 0 AND (l.run_id IS NULL OR starts_with(l.description, %(missing)s))"
 )
-"""One page of the last heads of the pull requests closed or merged in a time, after a position (the partial index
-`core_pull_ended`), whose entry waits for a run or ended without one, also of only some workflows (`MISSING`), or whose
-last write failed, in the columns of `_LEFT`; each entry by the primary key of `hub.core_head_light`. The ended ones are
-read as long as `FOLLOW`, since a run may arrive in the mirror late."""
+"""The heads whose entry ended without a run, also of only some workflows (`MISSING`), and is posted: followed for
+`FOLLOW`, since a run may arrive in the mirror late. A statement of its own, so none of them ever takes the place of one
+of `_ENDED` in a pass."""
+BEHIND = (_LEFT, _ENDED, _FOLLOWED)
+"""The scans of the heads that are no longer the head of an open pull request, in their order (`_past_heads`)."""
 _RUNS = (
     "SELECT DISTINCT ON (w.repository_id, w.head_sha, w.id) w.repository_id, w.head_sha, w.id, w.workflow_file,"
     " w.status, w.conclusion, w.created_at, w.event, w.attempt"
@@ -354,8 +367,11 @@ _FAILED = (
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (repo_id, head_sha) DO UPDATE SET tries = EXCLUDED.tries,"
     " next_at = EXCLUDED.next_at, failure = EXCLUDED.failure"
 )
-STATEMENTS = (_HEADS, _LEADS, _LEFT, _ENDED, _RUNS, _POSTED, _FAILED)
+STATEMENTS = (_HEADS, _LEADS, *BEHIND, _RUNS, _POSTED, _FAILED)
 """`tests/platform/hub/prflow/test_cistatus_timing.py` times each."""
+_AFTER: dict[str, tuple[datetime, UUID, int, str]] = {}
+"""Where each scan of `BEHIND` goes on that the pass before did not finish: the time, repository, number and head of its
+last row. A position of this process only, never a fact: after a restart every scan begins anew."""
 
 
 @dataclass(frozen=True)
@@ -792,7 +808,7 @@ def _files(paths: Iterable[str] | None) -> frozenset[str]:
 
 
 def _left(row: Sequence[Any]) -> Head | None:
-    """The head of a row of `_LEFT` or `_ENDED`."""
+    """The head of a row of `BEHIND`."""
     if row[6] is None:
         return None
     return Head(
@@ -877,25 +893,34 @@ def _read(pool: Any, now: datetime, known: Mapping[str, routes.Chain]) -> list[t
         if len(rows) < PAGE:
             break
         after = (rows[-1][1], int(rows[-1][2]))
+    for head, own in _past_heads(pool, now):
+        found.setdefault((head.repo_id, head.sha), (head, own))
+    return list(found.values())
+
+
+def _past_heads(pool: Any, now: datetime) -> Iterator[tuple[Head, list[Run]]]:
+    """The heads of `BEHIND` with their runs. A scan with more rows than `PAGES` pages goes on in the next pass after
+    its last row (`_AFTER`) and begins anew once it reached its end, so every row is read again and again while it is
+    there, however many others stay."""
     since = now - FOLLOW
-    for statement in (_LEFT, _ENDED):
-        params = {"since": since, "until": now - NO_RUN, "limit": PAGE, "missing": MISSING, "skew": SKEW}
-        params |= {"at": since, "repo": store.FIRST[0], "number": store.FIRST[1], "head": ""}
+    for statement in BEHIND:
+        at, repo, number, sha = _AFTER.pop(statement, (since, *store.FIRST, ""))
         for _ in range(PAGES):
+            params = {"since": since, "until": now - NO_RUN, "limit": PAGE, "missing": MISSING, "skew": SKEW}
+            params |= {"at": max(at, since), "repo": repo, "number": number, "head": sha}
             page, behind = _behind(pool, statement, params)
-            for head, own in behind:
-                found.setdefault((head.repo_id, head.sha), (head, own))
+            yield from behind
             if len(page) < PAGE:
                 break
-            last = page[-1]
-            params |= {"at": last[14], "repo": last[1], "number": int(last[15]), "head": last[4]}
-    return list(found.values())
+            at, repo, number, sha = page[-1][14], page[-1][1], int(page[-1][15]), str(page[-1][4])
+        else:
+            _AFTER[statement] = (at, repo, number, sha)
 
 
 def _behind(
     pool: Any, statement: str, params: Mapping[str, Any]
 ) -> tuple[Sequence[Sequence[Any]], list[tuple[Head, list[Run]]]]:
-    """The rows of a page of `_LEFT` or `_ENDED`, and their heads with their runs, in a transaction of its own."""
+    """The rows of a page of `BEHIND`, and their heads with their runs, in a transaction of its own."""
     with transaction(pool) as connection:
         rows = connection.execute(statement, params).fetchall()
         heads = [head for row in rows if (head := _left(row)) is not None]

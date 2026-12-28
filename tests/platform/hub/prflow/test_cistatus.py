@@ -154,6 +154,22 @@ def _push(owner: Connection, repo: UUID, head: str) -> None:
     owner.execute("UPDATE hub.core_pull SET head_sha = %s, review1_on_head = false WHERE repo_id = %s", (head, repo))
 
 
+def _second(owner: Connection) -> None:
+    """The pull request 8 at `NEXT`, else as the pull request 7."""
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) SELECT %s, org_id,"
+        " repo_id, 8, title, author, draft, state, base, 'other', %s, created_at, now(), class, counted, merge_ready,"
+        " release, now(), written_by FROM hub.core_pull",
+        (uuid7(), NEXT),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT repo_id, 8, org_id, %s, base_ref, facts, true, now(), now() FROM hub.core_pull_facts",
+        (NEXT,),
+    )
+
+
 def _pass(
     pool: Pool, now: datetime, writer: Posting, known: Mapping[str, routes.Chain] | None = None
 ) -> dict[str, int]:
@@ -486,18 +502,7 @@ def test_one_pass_reads_no_more_than_its_pages(
 ) -> None:
     monkeypatch.setattr(cistatus, "PAGE", 1)
     monkeypatch.setattr(cistatus, "PAGES", 1)
-    owner.execute(
-        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
-        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) SELECT %s, org_id,"
-        " repo_id, 8, title, author, draft, state, base, 'other', %s, created_at, now(), class, counted, merge_ready,"
-        " release, now(), written_by FROM hub.core_pull",
-        (uuid7(), NEXT),
-    )
-    owner.execute(
-        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
-        " source_read_at) SELECT repo_id, 8, org_id, %s, base_ref, facts, true, now(), now() FROM hub.core_pull_facts",
-        (NEXT,),
-    )
+    _second(owner)
     assert _shown(hub_pool, clock())[2] == PAGE_URL
     monkeypatch.setattr(cistatus, "PAGES", 2)
     writer = Posting()
@@ -844,7 +849,7 @@ def test_a_run_of_the_head_s_start_before_a_reopening_is_not_taken_for_a_stray_o
 
 
 def _behind_row(kept: Entry, *starts: Any) -> list[Any]:
-    """A row of `_LEFT` or `_ENDED`: `starts` are when the head's own start ran, when that of another head did, with its
+    """A row of `cistatus.BEHIND`: `starts` are when the head's own start ran, when that of another head did, with its
     outcomes, and the workflows that ran on that other head."""
     row = [ORG, uuid7(), 7, REPO, HEAD, ["ci.yml"], MIRROR_ID, "invented-org", kept.state, kept.description, kept.url]
     return [*row, kept.run_id, 0, None, None, 7, *starts]
@@ -981,18 +986,7 @@ def test_every_page_of_the_pull_requests_that_ended_is_read(
 ) -> None:
     """Two that closed at one time, a page of one: the run of the second one still takes the place of its entry."""
     now = clock()
-    owner.execute(
-        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
-        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) SELECT %s, org_id,"
-        " repo_id, 8, title, author, draft, state, base, 'other', %s, created_at, now(), class, counted, merge_ready,"
-        " release, now(), written_by FROM hub.core_pull",
-        (uuid7(), NEXT),
-    )
-    owner.execute(
-        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
-        " source_read_at) SELECT repo_id, 8, org_id, %s, base_ref, facts, true, now(), now() FROM hub.core_pull_facts",
-        (NEXT,),
-    )
+    _second(owner)
     assert _pass(hub_pool, now, Posting()) == {"done": 2}
     _ended(owner, now)
     late = now + timedelta(minutes=10)
@@ -1002,6 +996,64 @@ def test_every_page_of_the_pull_requests_that_ended_is_read(
     writer = Posting()
     assert _pass(hub_pool, late, writer) == {"done": 1}
     assert writer.posts == [(NEXT, Entry("success", "passed", _run_url(902), 902))]
+
+
+def test_no_number_of_ended_entries_keeps_a_waiting_one_or_a_late_run_from_its_turn(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two that closed at one time, and a pass that reads one row of each scan. Red before: the first one stayed in the
+    query once its end was posted, and every pass began with it, so the second one waited for good."""
+    now, writer = clock(), Posting()
+    _second(owner)
+    assert _pass(hub_pool, now, Posting()) == {"done": 2}
+    _ended(owner, now)
+    late = now + cistatus.NO_RUN
+    monkeypatch.setattr(cistatus, "PAGE", 1)
+    monkeypatch.setattr(cistatus, "PAGES", 1)
+    monkeypatch.setattr(cistatus, "_AFTER", {})
+    for _ in range(4):
+        _pass(hub_pool, late, writer)
+    second = PAGE_URL.removesuffix("7") + "8"
+    said = [(HEAD, Entry("error", cistatus.UNRUN, PAGE_URL)), (NEXT, Entry("error", cistatus.UNRUN, second))]
+    assert writer.posts == said
+    for run, head in ((901, HEAD), (902, NEXT)):
+        _run(owner, run, "completed", now, conclusion="success", head=head)
+    for _ in range(3):
+        _pass(hub_pool, late, writer)
+    green = {(sha, entry.state, entry.run_id) for sha, entry in writer.posts[2:]}
+    assert (len(writer.posts), green) == (4, {(HEAD, "success", 901), (NEXT, "success", 902)})
+
+
+@pytest.mark.parametrize("pages", [1, 2])
+def test_a_scan_longer_than_a_pass_goes_on_in_the_next_one(
+    clock: FixedClock, monkeypatch: pytest.MonkeyPatch, pages: int
+) -> None:
+    """Three rows of one time that stay in every scan, a page of one: each pass goes on after the row the one before
+    ended with, and begins anew behind the last. Red before: every pass read the same first rows."""
+    now, repo = clock(), UUID(str(uuid7()))
+    rows = []
+    for number in (1, 2, 3):
+        row = _behind_row(Entry("error", cistatus.UNRUN, PAGE_URL), None, None, None, [])
+        row[1], row[4], row[14], row[15] = repo, f"{number:040x}", now - timedelta(hours=1), number
+        rows.append(row)
+    monkeypatch.setattr(cistatus, "PAGE", 1)
+    monkeypatch.setattr(cistatus, "PAGES", pages)
+    monkeypatch.setattr(cistatus, "_AFTER", {})
+    seen: dict[str, list[int]] = {}
+
+    def behind(_pool: Any, statement: str, params: Mapping[str, Any]) -> tuple[Any, list[Any]]:
+        assert params["at"] >= params["since"]
+        after = (params["at"], params["repo"], params["number"], params["head"])
+        page = [row for row in rows if (row[14], row[1], row[15], row[4]) > after][: params["limit"]]
+        seen.setdefault(statement, []).extend(row[15] for row in page)
+        return page, [(cistatus._left(row), []) for row in page]
+
+    monkeypatch.setattr(cistatus, "_behind", behind)
+    for _ in range(8 // pages):
+        list(cistatus._past_heads(None, now))
+    assert seen == {statement: [1, 2, 3, 1, 2, 3] for statement in cistatus.BEHIND}
+    list(cistatus._past_heads(None, now))
+    list(cistatus._past_heads(None, now + timedelta(days=2)))  # the kept position is older than what is followed
 
 
 def test_the_read_tells_the_last_refusal_by_the_rate_limit_from_one_that_is_repeated(

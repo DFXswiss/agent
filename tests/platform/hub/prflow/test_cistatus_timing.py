@@ -7,12 +7,13 @@ that keeps the state of `OTHERS` more pull requests and as many hand-backs; `CLO
 for the tasks, one a minute, of each ten one with an entry that still waits for a run, one that ended without any, one
 that ended without that of one workflow and one whose last write failed; `KEPT` entries of heads left behind, of which
 `LEFT` still say that they run. The newest start of every second open one is the last of more refusals by the rate limit
-than its budget, that of the others was never sent, so both looks of `Start.last` are read.
+than its budget, that of the others was never sent, so both looks of `Start.last` are read. Every open one has `CHANGES`
+changes in the reader's feed, `REOPENED` of them reopenings, and its starts are of that open cycle.
 
-Measured, each call and never an average: a page of the
-heads (`_HEADS`) from the start and from the middle, who leads a page (`_LEADS`), the heads left behind (`_LEFT`), the
-last heads of the pull requests that ended without a run (`_ENDED`), the
-runs of a page of heads (`_RUNS`), and the store of a posted and of a failed entry (`_POSTED`, `_FAILED`)."""
+Measured, each call and never an average: a page of the heads (`_HEADS`) from the start and from the middle, who leads a
+page (`_LEADS`), the heads left behind (`_LEFT`), the last heads of the pull requests that ended whose entry waits or
+whose write failed (`_ENDED`) and those whose entry ended without a run (`_FOLLOWED`), the runs of a page of heads
+(`_RUNS`), and the store of a posted and of a failed entry (`_POSTED`, `_FAILED`)."""
 
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ import json
 import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -45,6 +47,10 @@ KEPT = 50_000
 LEFT = 500
 OTHERS = 25
 """More pull requests than any task had open at once on 2026-12-26 (21, read from the audit)."""
+CHANGES = 100
+"""The changes of each open pull request in the reader's feed (`hub.core_pull_change`), every 20th a reopening, as in
+`test_shadow_timing.py`."""
+REOPENED = CHANGES // 20
 ORG = UUID("01930000-0000-7000-8000-000000000005")
 FULL_NAME = "invented-org/invented-volume"
 SHA = "lpad(to_hex(n), 40, '0')"
@@ -52,6 +58,7 @@ V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 SEEDED = (
     "hub.core_repo",
     "hub.core_pull",
+    "hub.core_pull_change",
     "hub.core_pull_facts",
     "hub.core_pull_intent",
     "hub.core_pull_intent_run",
@@ -89,13 +96,24 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
         " FROM generate_series(1, %s::integer) AS n",
         (repo, ORG, now, now, PULLS),
     )
+    # the change feed of each open one: mostly CI and comment changes, every 20th a reopening, the next a draft
+    owner.execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)"
+        " SELECT gen_random_uuid(), %s, %s, n, %s::timestamptz - (k * interval '1 minute'),"
+        " CASE WHEN k %% 20 = 0 THEN 'reopened' WHEN k %% 20 = 1 THEN 'draft' WHEN k %% 2 = 0 THEN 'ci'"
+        "   ELSE 'comment' END,"
+        " CASE WHEN k %% 20 = 0 THEN 'open' WHEN k %% 40 = 1 THEN 'true' WHEN k %% 20 = 1 THEN 'false' ELSE 'x' END,"
+        " 'reconcile' FROM generate_series(1, %s::integer) AS n, generate_series(1, %s::integer) AS k",
+        (ORG, repo, now, PULLS, CHANGES),
+    )
     # the starts of the head and one of another head of each pull request
+    detail = json.dumps({"records": "true", "cycle": str(REOPENED)})
     owner.execute(
         "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
         " SELECT gen_random_uuid(), %s, %s, n, lpad(to_hex(CASE WHEN k = 1 THEN n + 1000000 ELSE n END), 40, '0'),"
-        " 'ci_dispatch', encode(sha256((n || '-' || k)::bytea), 'hex'), 'live', '{\"records\": \"true\"}', %s"
+        " 'ci_dispatch', encode(sha256((n || '-' || k)::bytea), 'hex'), 'live', %s::jsonb, %s"
         " FROM generate_series(1, %s::integer) AS n, generate_series(1, %s::integer) AS k",
-        (ORG, repo, now, PULLS + CLOSED, STARTS),
+        (ORG, repo, detail, now, PULLS + CLOSED, STARTS),
     )
     owner.execute(
         "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
@@ -171,9 +189,9 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
     owner.execute(
         "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
         " SELECT gen_random_uuid(), %s, %s, n, " + SHA + ", 'ci_dispatch',"
-        f" encode(sha256(({newest})::bytea), 'hex'), 'live', '{{\"records\": \"true\"}}', %s"
+        f" encode(sha256(({newest})::bytea), 'hex'), 'live', %s::jsonb, %s"
         " FROM generate_series(1, %s::integer) AS n, generate_series(1, %s::integer) AS k WHERE n %% 2 = 0 OR k = 1",
-        (ORG, repo, now + timedelta(seconds=1), PULLS, LIMITED_TRIES + 1),
+        (ORG, repo, detail, now + timedelta(seconds=1), PULLS, LIMITED_TRIES + 1),
     )
     owner.execute(
         "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
@@ -225,7 +243,7 @@ def _each_call(label: str, call: Callable[[], object]) -> None:
 def _heads_behind(
     writer: psycopg.Connection[Any], fetched: Callable[[str, dict[str, Any]], list[Any]], now: datetime
 ) -> None:
-    """`_LEFT` from the start and from its second page, and `_ENDED` over the whole day at once."""
+    """`_LEFT` from the start and from its second page, `_ENDED` and `_FOLLOWED` each over the whole day at once."""
     since = now - cistatus.FOLLOW
     left = {"since": since, "at": since, "limit": cistatus.PAGE, "skew": cistatus.SKEW}
     left |= {"repo": store.FIRST[0], "number": store.FIRST[1], "head": ""}
@@ -240,12 +258,15 @@ def _heads_behind(
 
     ended = {**left, "until": now - cistatus.NO_RUN, "limit": 1_000}  # beyond the page, so the whole day is read
     ended |= {"missing": cistatus.MISSING}
-    rows = fetched(cistatus._ENDED, ended)
-    assert 560 <= len(rows) <= 576
-    # each with its own newest start and with one of another head, which ran on that head
-    assert all(row[16] is not None and row[17] is not None for row in rows)
-    assert all((sorted(row[18]), row[19]) == (["claimed", "done"], [".github/workflows/ci.yml"]) for row in rows)
-    _each_call("heads that ended without a run", lambda: fetched(cistatus._ENDED, ended))
+    kinds = {cistatus._ENDED: {("pending", 0), ("failure", 1)}, cistatus._FOLLOWED: {("error", 0)}}
+    for label, statement in (("wait", cistatus._ENDED), ("ended without a run", cistatus._FOLLOWED)):
+        rows = fetched(statement, ended)
+        assert 280 <= len(rows) <= 288
+        assert {(row[8], row[12]) for row in rows} == kinds[statement]
+        # each with its own newest start and with one of another head, which ran on that head
+        assert all(row[16] is not None and row[17] is not None for row in rows)
+        assert all((sorted(row[18]), row[19]) == (["claimed", "done"], [".github/workflows/ci.yml"]) for row in rows)
+        _each_call(f"last heads that {label}", partial(fetched, statement, ended))
 
 
 @pytest.mark.timing
@@ -268,7 +289,10 @@ def test_every_statement_of_the_job_stays_within_100_ms(
         assert len(rows) == cistatus.PAGE
         assert all(row[17] is not None and row[20] is not None and row[21] == "success" for row in rows)
         assert all(row[27] == [".github/workflows/ci.yml"] for row in rows)
-        # all of the open cycle; the refused starts of the even ones are counted, those never sent looked up
+        reads = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + cistatus._HEADS, params).fetchall())
+        assert "core_pull_change_cycle" in reads
+        # all of the open cycle, by the count of the reopenings; the refused starts of the even ones are counted, those
+        # never sent looked up
         assert all((row[29], row[30]) == (True, row[2] % 2 == 0) for row in rows)
         _each_call(f"heads, {label}", lambda params=params: fetched(cistatus._HEADS, params))  # type: ignore[misc]
 
