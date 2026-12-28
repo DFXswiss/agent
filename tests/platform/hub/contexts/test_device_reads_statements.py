@@ -150,7 +150,8 @@ def test_the_view_that_admits_the_facts_is_read_after_them(
     def noted(query: Any, seconds: float, **options: Any) -> None:
         done(query, seconds, **options)
         owner = timing.CURRENT.get()
-        if owner is not None and owner.route.endswith(route):
+        mine = owner is not None and owner.route.endswith(route)
+        if mine and not any(word in str(query) for word in GATE):  # the read log writes its row behind the work
             ran.append(str(query))
 
     monkeypatch.setattr(timing, "statement_done", noted)

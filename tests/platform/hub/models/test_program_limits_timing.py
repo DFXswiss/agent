@@ -629,7 +629,7 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
             "_ORDERED (limits.ordered)": _slowest(
                 lambda: results["ordered"].append(limits.ordered(connection, session, 1))
             ),
-            "_PLACED": _slowest(lambda: connection.execute(limits._PLACED, (session,)).fetchone()),
+            "PLACED": _slowest(lambda: connection.execute(limits.PLACED, ([session],)).fetchone()),
             "_REFUSED_ORDER": _slowest(
                 lambda: results["refused"].append(connection.execute(limits._REFUSED_ORDER, (session, 1)).fetchone())
             ),

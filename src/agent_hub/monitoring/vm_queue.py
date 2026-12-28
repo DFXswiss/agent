@@ -1,5 +1,5 @@
 """The VM start queue of devices (VM-QUEUE, 08-monitoring.md section 4.2): the newest queue each device reported with
-its sample (`hub.device_vm_queue`, `agent_hub.outbox.handlers_metrics.store_queue`).
+its sample (`hub.device_vm_queue`, `agent_hub.outbox.handlers_metrics.queue_row`).
 
 `queues(connection, device_ids, now)` gives, per device that reported one, `ts` (the time of its sample), `stale` (older
 than `STALE_SECONDS`, as every sample of the monitoring), `stale_at` (the moment it turns stale,

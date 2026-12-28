@@ -81,7 +81,7 @@ def test_a_usage_item_adds_a_fixed_few_statements_and_the_frames_are_read_once(
     seq = iter(range(1, 100))
     outbox.ok(outbox.usage(next(seq), sessions[0]))  # the first push creates the device's stream row
     totals = {}
-    for size in (1, 12):
+    for size in (3, 12):  # the same three sessions in both: a further one adds the rows of its own keys
         assert counted(outbox, statements, *[outbox.usage(next(seq), sessions[i % 3]) for i in range(size)]) == {
             "ok": size
         }
@@ -92,7 +92,7 @@ def test_a_usage_item_adds_a_fixed_few_statements_and_the_frames_are_read_once(
         # the frames once per push, for every session of it
         assert statements.count(rows.USAGE_OF) == 1
         totals[size] = len(statements.shapes)
-    assert totals[12] - totals[1] <= 11 * PER_ITEM, [shape.text for shape in statements.shapes]
+    assert totals[12] - totals[3] <= 9 * PER_ITEM, [shape.text for shape in statements.shapes]
 
 
 def test_the_frames_of_a_usage_push_carry_its_final_counters(
