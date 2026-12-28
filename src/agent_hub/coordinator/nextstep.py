@@ -324,6 +324,17 @@ class Kept:
         return self.job in REVIEWS and self.delivered is not None
 
     @property
+    def whole(self) -> bool:
+        """The machine counts all work of the task for the step, also work on another pull request: where the hub does
+        not lead the workgroup it tells them apart nowhere (`store._facts_of`), and the step waits for the result of
+        its delivered review or fix job (`machine._run_ended`, `machine._unpushed`) or for a review that runs already
+        (`machine._review_running`). Its question waits for a new head, whoever works."""
+        if self.hub:
+            return False
+        given = self.delivered is not None and self.job in (REVIEWS | machine.REST_KINDS) - {machine.ASK}
+        return given or self.reason == machine.REVIEW_RUNNING
+
+    @property
     def hub_since(self) -> datetime | None:
         """Since when nothing holds the finished head but the hub's own Ready or merge (`machine.State.hub_since`)."""
         return _at(self.value.get("hub_since")) if self.hub else None
@@ -720,6 +731,27 @@ class Task:
         found = max(mains, key=lambda session: (session.created_at, session.id), default=None)
         return None if found is None else (found.id, found.state, None, found.moved)
 
+    def counted(
+        self, kept: Kept | None, key: str, lives: Sequence[Work], checks: tuple[bool, datetime | None]
+    ) -> Around:
+        """The work the machine counts for the pull request `key` in its state `kept`: all of the task (`everywhere`),
+        else what `around` names."""
+        if kept is None:
+            return self.around(key, False, lives, checks)
+        if kept.whole:
+            return self.everywhere(lives, checks[0])
+        return self.around(key, kept.rests, lives, checks, reviews=kept.reviews)
+
+    def everywhere(self, lives: Sequence[Work], checking: bool) -> Around:
+        """The work of the whole task, whatever pull request it is on, as the machine counts it for a step where the
+        hub does not lead the workgroup (`Kept.whole`; `store.helpers_of`, `store.operating`)."""
+        newest = self.newest()
+        moved = [session.moved for session in self.sessions.values() if not session.main]
+        if newest is not None:
+            moved.append(newest[3])
+        quiet = max((at for at in moved if at is not None), default=None)
+        return Around(next((live for _pull, live, _reviewer in lives), None), checking, quiet=quiet)
+
     def lives(self) -> list[Work]:
         """The task's running work, each with the pull request the machine ties it to, the most telling first: a test
         run, another operation, a review, another subagent, the main session; of one sort the newest."""
@@ -902,8 +934,7 @@ def read(connection: Connection, pulls: Mapping[UUID, bool], now: datetime) -> d
             live = next((item for on, item, _reviewer in works if on in here), None)
             session = _named_sessions([] if state is None else [state.value])
             given = task.sessions.get(next(iter(session))) if session else None
-            rests, reviews = state is not None and state.rests, state is not None and state.reviews
-            around = task.around(key, rests, works, checks.get(ident, (False, None)), reviews=reviews)
+            around = task.counted(state, key, works, checks.get(ident, (False, None)))
         machine_state = None if state is None else state.value
         work = derive(pull, machine_state, live, now, given=given, main=main, around=around)
         wgs = {wg for wg in (row[7], None if pull.request is None else row[14]) if wg is not None}

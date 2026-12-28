@@ -429,6 +429,41 @@ def test_a_pull_request_that_cannot_be_worked_out_holds_back_no_other(
         store(desk)
 
 
+@pytest.mark.parametrize(
+    ("error", "ends"),
+    [
+        (psycopg.errors.DeadlockDetected("invented"), False),
+        (psycopg.errors.QueryCanceled("invented"), False),
+        (psycopg.errors.AdminShutdown("invented"), True),
+        (psycopg.errors.ConnectionFailure("invented"), True),
+    ],
+    ids=lambda value: type(value).__name__,
+)
+def test_a_page_the_database_refused_holds_back_no_other_page(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch, error: psycopg.OperationalError, ends: bool
+) -> None:
+    """Red before: a deadlock of the first page ended the pass, so the pages after it kept their old answers. It is not
+    asked again in the same pass; a lost connection ends the pass."""
+    work_world(desk, seed)
+    monkeypatch.setattr(nextstore, "PAGE", 4)
+    real = nextstep.read
+    asked: list[int] = []
+
+    def read(connection: Any, pulls: Any, now: Any) -> Any:
+        asked.append(len(pulls))
+        if len(asked) == 1:
+            raise error
+        return real(connection, pulls, now)
+
+    monkeypatch.setattr(nextstep, "read", read)
+    if ends:
+        with pytest.raises(type(error)):
+            store(desk)
+        assert asked == [4]
+        return
+    assert (store(desk), asked) == (4, [4, 4])
+
+
 def test_a_merge_of_a_hidden_workgroup_is_hidden_and_the_owners_merge_is_not(desk: Desk, seed: Seed) -> None:
     """The answer for a caller who does not read a workgroup of the full one: no word of its merge request, but a merge
     that lies with the owner is shown to everybody."""

@@ -672,6 +672,73 @@ def test_the_work_around_a_job_is_what_the_machine_counts() -> None:
     assert around(busy, rests=False, reviews=True).live == Live(nextstep.SESSION, MAIN, ago(minutes=20))
 
 
+def elsewhere(given: State, *sessions: Session, operations: Any = ()) -> Around:
+    """What counts for pull request 7 in the state `given`, where the hub does not lead, of a task whose subagents and
+    main session work on pull request 9."""
+    began = cases.NOW - timedelta(hours=1)
+    links: list[nextstep.Link] = [(ident, REPO, 9, began) for ident in (SUB, MAIN)]
+    kept = given.json(cases.NOW)
+    main = session(moved=began, created_at=began - timedelta(hours=1))
+    task = Task(kept, {}).with_work(
+        operations, {item.id: item for item in (main, *sessions)}, links, [(REVIEW, REPO, 9, began)], cases.NOW
+    )
+    return task.counted(nextstep.Kept(kept, hub=False), store.key_of(REPO, 7), task.lives(), (False, None))
+
+
+@pytest.mark.parametrize(("ident", "reviews"), [(SUB, False), (REVIEW, True)], ids=["subagent", "review"])
+def test_where_the_hub_does_not_lead_a_review_job_waits_for_every_subagent_of_the_task(
+    ident: UUID, reviews: bool
+) -> None:
+    """The machine itself: it orders the review of pull request 7 again only after the work on 9 ended and
+    `REVIEW_IDLE` passed. Red before: the field named the time after the last work on 7 (Review 1 of #3368)."""
+    found = cases.facts(helpers_read=True)
+    given = cases.delivered(cases.step(found, State()))
+    led, kept, order_id = Pull(found.head, hub=False), given.json(cases.NOW), given.order and given.order.id
+    began, end = cases.NOW + timedelta(minutes=6), cases.NOW + timedelta(minutes=60)
+    runs = session(ident, "working", main=False, reviews=reviews, created_at=began, moved=began)
+    waits = derive(led, kept, None, end, around=elsewhere(given, runs))
+    assert (waits.kind, waits.id, waits.until) == ("waiting", ident, cases.NOW + machine.REVIEW_WAIT)
+    busy = replace(found, helper_busy_since=began, helper_quiet_since=began)
+    same = cases.step(busy, given, end - cases.NOW).order
+    assert same is not None
+    assert same.id == order_id
+    rests = derive(led, kept, None, end, around=elsewhere(given, replace(runs, state="idle", moved=end)))
+    assert (rests.kind, rests.step, rests.until) == ("idle", "review_1", end + machine.REVIEW_IDLE)
+    quiet, waited = replace(found, helper_quiet_since=end), end + machine.REVIEW_IDLE - cases.NOW
+    orders = [cases.step(quiet, given, waited + timedelta(seconds=late)).order for late in (0, 1)]
+    assert [order is not None and order.id == order_id for order in orders] == [True, False]
+
+
+def test_where_the_hub_does_not_lead_a_fix_job_waits_for_every_operation_of_the_task() -> None:
+    """The machine itself: past `FIX_WAIT` it asks, but not while an operation of the task runs. Red before: the field
+    named `FIX_WAIT` although a test run of another pull request held the job."""
+    found = cases.facts(mergeable="conflict", helpers_read=True)
+    given = cases.delivered(cases.step(found, State()))
+    led, kept = Pull(found.head, hub=False), given.json(cases.NOW)
+    test_run = (MAIN, cases.NOW, None, "test.run", OP, cases.NOW)
+    waits = derive(led, kept, None, cases.NOW, around=elsewhere(given, operations=[test_run]))
+    assert (waits.kind, waits.by, waits.until) == ("waiting", "test_run", cases.NOW + machine.CHECKS_WAIT)
+    rests = derive(led, kept, None, cases.NOW, around=elsewhere(given))
+    assert (rests.kind, rests.step, rests.until) == ("idle", "conflict", cases.NOW + machine.FIX_WAIT)
+    late = machine.FIX_WAIT + timedelta(seconds=1)
+    steps = [cases.step(replace(found, operating=operating), given, late).step for operating in (True, False)]
+    assert steps == ["conflict", machine.STEP_OF[machine.ASK]]
+
+
+def test_only_a_step_that_waits_for_work_counts_the_work_of_the_whole_task() -> None:
+    jobs = {kind: nextstep.Kept(job(kind, ago(minutes=5)), hub=False).whole for kind in machine.STEP_OF}
+    assert {kind for kind, whole in jobs.items() if whole} == {
+        "review_1",
+        "review_2",
+        "fix_review",
+        "fix_checks",
+        "conflict",
+    }
+    assert not nextstep.Kept(job("review_1", ago(minutes=5))).whole
+    assert nextstep.Kept(state("review_1", NOW, wait_reason="review_running"), hub=False).whole
+    assert not nextstep.Kept(state("checks", NOW, wait_reason="checks_pending"), hub=False).whole
+
+
 def test_a_review_whose_reads_were_cut_off_counts_for_every_pull_request() -> None:
     """`store.LINKS_MAX`: a read of links that reached its bound is never taken for complete."""
     review = session(REVIEW, "working", main=False, reviews=True, created_at=ago(minutes=30))

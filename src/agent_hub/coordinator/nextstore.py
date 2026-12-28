@@ -9,8 +9,9 @@ with the time alone (a wait whose bound passed), so a pass looks at all of them 
 A pass goes through the pull requests in pages of `PAGE`, each in a transaction of its own, so it holds nothing a
 request needs for longer than one page (ADR-1191 section 3). It writes a row only when its answer changed, and tells
 the browsers of the organization after the commit (the frame `pulls`). A page that fails is taken again one pull
-request at a time, so one that cannot be worked out keeps its last answer and holds back no other. A pull request that
-is no longer open keeps its last row: no page lists it, and nothing is deleted.
+request at a time, so one that cannot be worked out keeps its last answer and holds back no other. A page the database
+refused, for example for a deadlock, waits for the next pass, and the pages after it go on; only a lost connection ends
+the pass (`_lost`). A pull request that is no longer open keeps its last row: no page lists it, and nothing is deleted.
 """
 
 from __future__ import annotations
@@ -35,6 +36,8 @@ Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.coordinator")
 INTERVAL_SECONDS = 5.0
 PAGE = 50
+GONE = frozenset({"53300", "57P01", "57P02", "57P03"})
+"""The states of a server that ends its connections or takes none: too many of them, a shutdown, a crash, a start."""
 OPEN: LiteralString = "SELECT id FROM hub.core_pull WHERE state = 'open' ORDER BY id"
 READY: LiteralString = (
     "SELECT p.id, "
@@ -72,17 +75,28 @@ def keep(connection: Connection, pulls: Sequence[UUID], now: datetime, *, record
     return [org for (org,) in connection.execute(KEEP, {"rows": Jsonb(rows), "now": now})]
 
 
+def _lost(error: Exception) -> bool:
+    """Whether the connection broke or none is to be had, so no other page can be worked out either. An operational error
+    is that without a state of the server, with one of the class 08 or with one of `GONE`; a deadlock, a lock or a
+    statement that timed out concerns its own page alone."""
+    if not isinstance(error, psycopg.OperationalError):
+        return False
+    return error.sqlstate is None or error.sqlstate.startswith("08") or error.sqlstate in GONE
+
+
 def _page(context: Any, pulls: Sequence[UUID]) -> list[UUID]:
     """One page in a transaction of its own (module docstring); the organization of each answer that changed."""
     records = context.config.features.enabled(features.RECORDS_DECIDE)
     try:
         with transaction(context.pool) as connection:
             return keep(connection, pulls, context.clock(), records=records)
-    except psycopg.OperationalError:
-        raise  # the database, not a pull request: the next pass tries again
-    except Exception:
+    except Exception as error:
+        if _lost(error):
+            raise  # the database, not a pull request: the next pass tries again
         LOG.exception("coordinator.next_steps failed for %d pull requests from %s on", len(pulls), pulls[0])
-        return [org for pull in pulls for org in _page(context, [pull])] if len(pulls) > 1 else []
+        if len(pulls) == 1 or isinstance(error, psycopg.OperationalError):
+            return []  # a lock or a time limit: the page waits for the next pass, instead of 50 more such statements
+        return [org for pull in pulls for org in _page(context, [pull])]
 
 
 def run_job(context: Any) -> int:
