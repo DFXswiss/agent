@@ -1732,8 +1732,9 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   The kept results are read until they are known (`runner.runplace results_unread`), and so is the store for each attempt.
   A result this process kept itself is offered by its own run alone, also when the hub's time for it cannot be stored (`runner.runplace time_unkept`): the next process asks the hub for that time.
   A kept file or its directory that cannot be read is read again for two seconds; then it counts as missing (`runner.testrun keep_failed`).
-  A kept workspace is read again the same way, also when the disk fails in the middle of it; one that stays unreadable counts as one that does not match (`runner.testrun snapshot_mismatch`).
-  After the first read that stayed without success every later one has a single try until the runner restarts, so the pauses do not add up on a broken disk; only a read that had begun by then still ends its own two seconds.
+  A kept workspace is read again the same way, also when the disk fails in the middle of it.
+  One that still cannot be taken counts as missing (`runner.testrun keep_failed`), and one whose content stays unreadable as one that does not match (`runner.testrun snapshot_mismatch`).
+  After the first read that stayed without success every later one has a single try until the runner restarts, so the pauses do not add up on a broken disk; a read that had begun by then ends the pause it is in and has one last try.
   An attempt whose VM is gone ends at once (`runner.testrun attempt_ended`): with the end of its run when that was kept, else `vm_lost` with the output kept last.
   A kept attempt nobody takes up has its VM deleted (`restart`) once its job's time and the time a lost attempt is waited for are over, and with a lifetime once its teardown window begins.
   The daemon task `workvm_untaken` looks every 5 seconds, beside the other passes, deletes several VMs side by side and tries a deletion that failed again.
