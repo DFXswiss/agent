@@ -759,6 +759,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     A new value takes the global audit lock, under which it reads the stored value, the admin right and the archived state again before it writes (`agent_hub.coordinator.hubleads.put`).
     So it may wait for an append that holds that lock (a batch of 1,000 entries held it 102.7 to 125.4 ms, [V-PR2943](../hub-call-inventory/V-PR2943.md)), and a refusal or an unchanged answer of that second check comes after the wait.
     The request's write log (`agent_hub.http.writelog.settle`) waits for the same lock.
+    The `GET` waits for neither: its reads lock nothing, and its read audit waits for no holder of the audit lock (`agent_hub.audit.readwait`).
     Both routes read the stored value before they check the right, so an answer holds only what was committed before the right was checked.
 - Endpoint: `GET /v1/workgroups/{wg}/merge-orders` / `POST …/merge-orders` / `POST …/merge-orders/{order}/end` **(ADR-1433)**
   - Right: wg:read / org:admin / org:admin

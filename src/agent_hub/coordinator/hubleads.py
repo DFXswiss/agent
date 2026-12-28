@@ -66,7 +66,9 @@ def _answer(row: tuple[Any, ...] | None) -> dict[str, Any]:
 def answer(connection: Connection, user: UUID, wg: UUID) -> dict[str, Any]:
     """`GET /v1/workgroups/{wg}/hub-leads`: the setting as it is (module docstring). The stored row is read before the
     right is checked and answered only after it passed: each statement reads the newest committed state, so the answer
-    holds only what was committed before the reader's right was checked, never a value written after a removal."""
+    holds only what was committed before the reader's right was checked, never a value written after a removal. Both
+    reads lock nothing, and the read audit of the route waits for no holder of the audit lock
+    (`agent_hub.audit.readwait`), so the `GET` waits for neither the organization's row nor the audit lock."""
     row = connection.execute(_ROW, (wg,)).fetchone()
     rights.require(connection, user, rights.WG_READ, wg_id=wg)
     return _answer(row)
@@ -75,8 +77,11 @@ def answer(connection: Connection, user: UUID, wg: UUID) -> dict[str, Any]:
 def _checked(connection: Connection, user: UUID, wg: UUID, org: UUID, *, session: bool) -> tuple[Any, ...] | None:
     """The stored row (`_ROW`), read first, and then the checks of a change - the admin right, no session, the
     workgroup not archived - each a plain read of the newest committed state. Read in this order, the row returned was
-    committed before the right was checked, so a change never answers a value another admin wrote after the caller lost
-    the right; a refusal keeps its code and the order of the checks."""
+    committed before the right and the archived state were checked, so a change never answers a value another admin
+    wrote after the caller lost the right or the workgroup was archived; a refusal keeps its code and the order of the
+    checks. Under the audit lock (the second call of `put`) nothing of the three can commit: a change of the setting
+    writes only under that lock, and an append to the organization's log that removes, demotes or archives holds it
+    at its commit."""
     row = connection.execute(_ROW, (wg,)).fetchone()
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
     if session:

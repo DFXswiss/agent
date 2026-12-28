@@ -263,20 +263,21 @@ def test_two_admins_who_switch_it_on_at_once_write_it_once(ops: Ops) -> None:
     assert history(desk.hub.pool, "wg_hub_leads") == []
 
 
-def _after_the_first_right_check(monkeypatch: pytest.MonkeyPatch, step: Any) -> None:
-    """Run `step` - committed by connections of its own - once, right after the first check of a right of the
-    `hubleads` call under test passed: the moment Review 2 of #3815 named, at which the old order had not read the
+def _after_the_first_check(monkeypatch: pytest.MonkeyPatch, step: Any, check: str = "require") -> None:
+    """Run `step` - committed by connections of its own - once, right after the first call of `rights.<check>` of the
+    `hubleads` call under test returned: the moment Review 2 of #3815 named, at which the old order had not read the
     stored row yet. Deterministic: no thread and no timing decides where `step` falls."""
-    real = rights.require
+    real = getattr(rights, check)
     done: list[bool] = []
 
-    def require(*args: Any, **options: Any) -> None:
-        real(*args, **options)
+    def checked(*args: Any, **options: Any) -> Any:
+        found = real(*args, **options)
         if not done:
             done.append(True)
             step()
+        return found
 
-    monkeypatch.setattr(rights, "require", require)
+    monkeypatch.setattr(rights, check, checked)
 
 
 def _remove(ops: Ops, member: str) -> None:
@@ -304,7 +305,33 @@ def test_a_change_never_answers_a_value_written_after_its_admin_lost_the_right(
         assert _change(ops, scene.writer.id)["enabled"] is True
 
     with ops.hub.pool.connection() as connection, connection.transaction():
-        _after_the_first_right_check(monkeypatch, removed_then_switched_on)
+        _after_the_first_check(monkeypatch, removed_then_switched_on)
+        now = ops.hub.app.state.hub.clock()
+        with pytest.raises(HubError) as refused:
+            hubleads.put(connection, UUID(scene.admin.id), UUID(desk.wg), enabled=True, now=now)
+    assert refused.value.code == "forbidden"
+    assert _rows(ops) == [(desk.wg, desk.org, True, scene.writer.id)]
+    assert [str(row[1]) for row in audit_rows(desk, hubleads.AUDIT)] == [scene.writer.id]
+
+
+def test_a_change_never_answers_a_value_written_before_its_workgroup_was_archived_after_the_check(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The archived state in the same place: admin A's checks find the workgroup not archived, then admin B switches the
+    setting on and the workgroup is archived. Read after the checks, the stored row would be B's, and A would get it as
+    an `unchanged` 200 for a workgroup archived by then. Read before them, A's stored row is off: A goes on to the audit
+    lock, the second check finds the workgroup archived and refuses, and only B's change is written and audited."""
+    desk, scene = ops.desk, ops.scene
+    desk.execute(
+        "UPDATE hub.org_member SET role = 'admin' WHERE org_id = %s AND principal_id = %s", desk.org, scene.writer.id
+    )
+
+    def switched_on_then_archived() -> None:
+        assert _change(ops, scene.writer.id)["enabled"] is True
+        desk.execute("UPDATE hub.wg SET archived_seq = 1 WHERE id = %s", desk.wg)
+
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        _after_the_first_check(monkeypatch, switched_on_then_archived, "wg_archived")
         now = ops.hub.app.state.hub.clock()
         with pytest.raises(HubError) as refused:
             hubleads.put(connection, UUID(scene.admin.id), UUID(desk.wg), enabled=True, now=now)
@@ -326,7 +353,7 @@ def test_a_read_never_answers_a_value_written_after_its_reader_lost_the_right(
         assert _change(ops, scene.admin.id)["enabled"] is True
 
     with ops.hub.pool.connection() as connection, connection.transaction():
-        _after_the_first_right_check(monkeypatch, removed_then_switched_on)
+        _after_the_first_check(monkeypatch, removed_then_switched_on)
         read = hubleads.answer(connection, UUID(scene.reader.id), UUID(desk.wg))
     assert read == DEFAULT
     assert _rows(ops) == [(desk.wg, desk.org, True, scene.admin.id)]
