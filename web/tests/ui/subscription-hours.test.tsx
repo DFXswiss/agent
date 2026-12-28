@@ -451,6 +451,27 @@ describe('the token use per hour', () => {
     ]);
   });
 
+  it('shows nothing of the read of the range before when the range changes while that read waits for its order', async () => {
+    const t = await world();
+    const ofDay = (target: string) => target.startsWith(hoursTarget(DAY));
+    t.client.on(HOURS, (_body, target) =>
+      ofDay(target) ? { order: { id: ORDER, state: 'waiting' } } : hours(spanOf(target)),
+    );
+    page(t);
+    const section = await screen.findByTestId('subscriptions.hours');
+    await waitFor(() => expect(t.client.of(HOURS).length).toBeGreaterThan(1)); // the read of 24 h asks by its order
+    fireEvent.click(screen.getByTestId('subscriptions.history.range.7d'));
+    await waitFor(() => expect(section).toHaveAttribute('data-range', '7d'));
+    expect(await within(section).findByTestId('uplot')).toBeVisible();
+    // the read of 24 h was replaced: it asks for nothing more, and its end (`unavailable`) is not shown
+    const day = () => t.client.of(HOURS).filter((call) => ofDay(call.target)).length;
+    const asked = day();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 700)));
+    expect(day()).toBe(asked);
+    expect(within(section).queryByTestId('subscriptions.hours.failed')).toBeNull();
+    expect(within(section).getByTestId('uplot')).toBeVisible();
+  });
+
   it('shows a failure that lasts with its code and the reload, and keeps the bars read before', async () => {
     vi.useFakeTimers({ now: NOW, shouldAdvanceTime: true });
     const t = await world();

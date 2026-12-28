@@ -7,13 +7,15 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
 
-/** The pauses before the figures are asked for again in ms, the last one for every later time. */
-const ORDER_PAUSES: readonly number[] = [100, 150, 250, 400, 500];
+/** The pauses before the figures are asked for again in ms, the last one for every later time: short while a quick
+ *  order is likely, then once a second, so a page with several reads and a second tab stays well below the hub's limit
+ *  of requests per session (`agent_hub.http.limits`, 600 a minute) even while every order takes half a minute. */
+const ORDER_PAUSES: readonly number[] = [100, 150, 250, 400, 500, 750, 1000];
 /** How long the figures are asked for again in ms, from the first request on, however long the answers take; time in
  *  which the page did not run (a pause that ended later than `LATE_MS` after its time) does not count. */
 const ORDER_MS = 60_000;
 /** How often they are asked for again at most: the pauses of about a minute. */
-const ORDER_ASKS = 120;
+const ORDER_ASKS = 60;
 /** The pauses after a passing failure in ms, one per failure in a row; the read fails with the next one. */
 const FAILURE_PAUSES: readonly number[] = [250, 750, 1500, 2500];
 /** How long the pauses of the failures in a row may take together in ms, one the answer asks for (`Retry-After`)
@@ -27,9 +29,14 @@ const unavailable = (): never => {
 };
 
 /** Whether a failure may pass: no answer (status 0) or a status of 500 and above. A refusal (4xx, `rate_limited`
- *  included), a malformed or unverified answer and an aborted request are final. */
+ *  included, but see `throttled`), a malformed or unverified answer and an aborted request are final. */
 const passing = (failure: unknown): failure is HubError =>
   failure instanceof HubError && (failure.status === 0 || failure.status >= 500);
+
+/** Whether a failure is the hub's limit of requests with the time to wait (429 `Retry-After`): it passes on a request
+ *  that names an order, which the hub keeps making meanwhile, and is final on the first one, which leaves no order. */
+const throttled = (failure: unknown): failure is HubError =>
+  failure instanceof HubError && failure.status === 429 && typeof failure.retryAfter === 'number';
 
 /** The order an answer without figures names, null for one with figures. */
 function orderOf(body: unknown): string | null {
@@ -43,8 +50,9 @@ function orderOf(body: unknown): string | null {
  *  longer keeps; `unavailable` after `ORDER_MS` or `ORDER_ASKS` times, or once the read was replaced (`live`, asked
  *  before and after every pause, so a replaced read sends nothing more). A passing failure (`passing`) of any request
  *  is asked again with the same order after the pauses of `FAILURE_PAUSES`, or the longer one of its `Retry-After`
- *  while it fits in `FAILURE_MS` and in the time left; an answer starts the count of failures in a row anew. A failure
- *  that lasts, or any other one, fails the read with itself. A pause that ends late (a tab in the background, a
+ *  while it fits in `FAILURE_MS` and in the time left; so is the hub's limit of requests (`throttled`) on a request that
+ *  names an order of an answer, after its `Retry-After` while that fits in the time left. An answer starts the count of
+ *  failures in a row anew. A failure that lasts, or any other one, fails the read with itself (`rate_limited` too). A pause that ends late (a tab in the background, a
  *  computer that slept) does not count against `ORDER_MS`. `first`: the `order` of the first request, for a route that
  *  is ordered only when asked to. An older hub names no order: its first answer holds the figures. */
 export async function ordered(
@@ -70,16 +78,20 @@ export async function ordered(
   let turn = 0;
   let failures = 0;
   let failed = 0;
+  let naming = false;
   for (;;) {
     let body: unknown;
     try {
       body = await context.client.request('GET', asked);
     } catch (failure) {
-      if (!passing(failure) || failures === FAILURE_PAUSES.length || asks === ORDER_ASKS) throw failure;
+      const limited = naming && throttled(failure);
+      if (!(failure instanceof HubError) || !(limited || passing(failure))) throw failure;
+      if (failures === FAILURE_PAUSES.length || asks === ORDER_ASKS) throw failure;
       const wait = Math.max(FAILURE_PAUSES[failures]!, (failure.retryAfter ?? 0) * 1000);
-      if (failed + wait > FAILURE_MS || !(await rest(wait))) throw failure;
+      // the hub's limit holds only the time left of the read; every other failure also the time of `FAILURE_MS`
+      if ((!limited && failed + wait > FAILURE_MS) || !(await rest(wait))) throw failure;
       failures += 1;
-      failed += wait;
+      if (!limited) failed += wait;
       asks += 1;
       continue;
     }
@@ -92,6 +104,7 @@ export async function ordered(
     if (asks === ORDER_ASKS || !(await rest(wait))) return unavailable();
     asks += 1;
     asked = named(order);
+    naming = true;
   }
 }
 

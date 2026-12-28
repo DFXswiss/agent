@@ -1,7 +1,8 @@
 // U-WEB-subscriptions (SUB-HOURS-ORDER): a read that waits for its order beside the next refresh – a read that was
 // replaced while it paused asks for nothing more, the newest read that ended counts, and an older one that ends later
-// changes nothing; a passing failure (no answer, 5xx) is asked again a few times, a refusal never, and a pause that
-// ends late (a tab in the background) does not end the read.
+// changes nothing; a passing failure (no answer, 5xx) is asked again a few times, and so is the limit of requests (429
+// with its time) on a request that names an order, a refusal never; a pause that ends late (a tab in the background) does
+// not end the read; and how many requests an order takes.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { ordered, refreshed } from '../../../src/core/subscriptions/orders';
@@ -65,7 +66,28 @@ describe('a read by its order', () => {
     await vi.advanceTimersByTimeAsync(2500); // the last answer may come up to 500 ms after the minute
     expect(ended).toBe(true);
     await read;
-    expect(asked).toBeLessThan(65); // 121 without the limit of time
+    expect(asked).toBeLessThan(45); // 61 without the limit of time
+  });
+
+  it.each([
+    [1000, 6],
+    [5000, 10],
+    [30_000, 35],
+  ])('asks an order the hub makes in %i ms with %i requests in all', async (ms, requests) => {
+    const start = Date.now();
+    let asked = 0;
+    const context = {
+      client: {
+        request: async () => {
+          asked += 1;
+          return Date.now() - start < ms ? { order: { id: ORDER, state: 'working' } } : FIGURES;
+        },
+      },
+    } as never;
+    const read = ordered(context, '/v1/figures', () => true);
+    await vi.advanceTimersByTimeAsync(ms + 1000);
+    await expect(read).resolves.toEqual(FIGURES);
+    expect(asked).toBe(requests);
   });
 
   it('goes on after a pause that ends long after its time, as in a tab in the background', async () => {
@@ -126,7 +148,7 @@ describe('a read by its order', () => {
       await vi.advanceTimersByTimeAsync(500);
     }
     await read;
-    expect(asked).toBe(121); // the first request and 120 more
+    expect(asked).toBe(61); // the first request and 60 more
   });
 });
 
@@ -250,12 +272,50 @@ describe('a read through a passing failure', () => {
 
   it('asks a failure no more once the read has asked as often as it may', async () => {
     const down = new HubError('unavailable', 503);
-    const answers: unknown[] = Array.from({ length: 120 }, () => waiting);
+    const answers: unknown[] = Array.from({ length: 60 }, () => waiting);
     const { asked, context } = hub(...answers, down);
     const read = expect(ordered(context, '/v1/figures', () => true)).rejects.toBe(down);
     await vi.advanceTimersByTimeAsync(65_000);
     await read;
-    expect(asked).toHaveLength(121);
+    expect(asked).toHaveLength(61);
+  });
+
+  it('waits the time the limit of requests names on a request that names an order, also beyond a few seconds', async () => {
+    const { asked, context } = hub(waiting, new HubError('rate_limited', 429, null, 8), FIGURES);
+    const read = ordered(context, '/v1/figures', () => true);
+    await vi.advanceTimersByTimeAsync(8099); // the first answer, 100 ms, the 429, then its 8 s
+    expect(asked).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(read).resolves.toEqual(FIGURES);
+    const named = `/v1/figures?order=${ORDER}`;
+    expect(asked).toEqual(['/v1/figures', named, named]);
+  });
+
+  it('ends with rate_limited when the limit of requests lasts', async () => {
+    const limited = new HubError('rate_limited', 429, null, 1);
+    const { asked, context } = hub(waiting, limited);
+    const read = expect(ordered(context, '/v1/figures', () => true)).rejects.toBe(limited);
+    await vi.advanceTimersByTimeAsync(6100); // 100 ms, then 1 s, 1 s, 1.5 s and 2.5 s
+    await read;
+    expect(asked).toHaveLength(6);
+  });
+
+  it.each([
+    ['without the time to wait', new HubError('rate_limited', 429)],
+    ['with more time to wait than the read has left', new HubError('rate_limited', 429, null, 60)],
+  ])('does not wait for the limit of requests %s', async (_name, limited) => {
+    const { asked, context } = hub(waiting, limited, FIGURES);
+    const read = expect(ordered(context, '/v1/figures', () => true)).rejects.toBe(limited);
+    await vi.advanceTimersByTimeAsync(100);
+    await read;
+    expect(asked).toHaveLength(2);
+  });
+
+  it('does not wait for the limit of requests on the first order of a route that is ordered only when asked to', async () => {
+    const limited = new HubError('rate_limited', 429, null, 1);
+    const { asked, context } = hub(limited, FIGURES);
+    await expect(ordered(context, '/v1/figures', () => true, 'new')).rejects.toBe(limited);
+    expect(asked).toEqual(['/v1/figures?order=new']);
   });
 
   it('fails with the failure when the time of the read is up', async () => {
