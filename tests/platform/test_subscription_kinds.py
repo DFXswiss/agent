@@ -222,7 +222,7 @@ def test_a_rule_of_a_contract_for_some_kinds_is_found_and_a_complete_enumeration
     start = "contracts/api/a.json: "
     assert [place.removeprefix(start) for place in found(tmp_path)] == [
         "title | text | program record",
-        "allOf.0.if.properties.kind.enum | kind | claude_subscription",
+        "allOf.0.if.properties.kind.const | kind | claude_subscription",
         "properties.account.description | kind | claude_subscription",
         "properties.one.enum | kind | openai_subscription",
         "properties.family.enum | value | claude",
@@ -245,7 +245,7 @@ def test_a_rule_of_a_contract_for_some_kinds_is_found_and_a_complete_enumeration
         f"{start}{place}"
         for place in (
             "description | kind | claude_subscription",
-            "oneOf.*.properties.kind.enum | kind | openai_subscription",
+            "oneOf.*.properties.kind.const | kind | openai_subscription",
             "properties.every.enum | kind | claude_subscription",
             "properties.families.enum | value | openai",
             "properties.both.pattern | value | claude,openai",
@@ -271,11 +271,60 @@ def test_only_the_branches_of_one_choice_share_an_enumeration_out(tmp_path: Path
     tree(tmp_path, {"contracts/api/a.json": json.dumps(schema)})
     start = "contracts/api/a.json: "
     assert [place.removeprefix(start) for place in found(tmp_path)] == [
-        "all.allOf.0.properties.kind.enum | kind | claude_subscription",
-        "all.allOf.1.properties.kind.enum | kind | openai_subscription",
-        "deep.allOf.1.if.properties.kind.enum | kind | openai_subscription",
-        "tuple.prefixItems.0.enum | kind | claude_subscription",
-        "tuple.prefixItems.1.enum | kind | openai_subscription",
+        "all.allOf.0.properties.kind.const | kind | claude_subscription",
+        "all.allOf.1.properties.kind.const | kind | openai_subscription",
+        "deep.allOf.1.if.properties.kind.const | kind | openai_subscription",
+        "tuple.prefixItems.0.const | kind | claude_subscription",
+        "tuple.prefixItems.1.const | kind | openai_subscription",
+    ]
+
+
+def test_the_rules_of_one_schema_hold_together_and_alternatives_are_joined(tmp_path: Path) -> None:
+    first, second = FIRST["kind"], SECOND["kind"]
+    both = {"enum": [first, second]}
+    fields = {first: {}, second: {}}
+    schema = {
+        "beside": {**both, "const": first},
+        "choice": {**both, "oneOf": [{"const": first}, {"const": "kas"}]},
+        "shared": {"oneOf": [{**both, "const": first}, {"const": second}]},
+        "narrow": {"anyOf": [{"enum": ["claude", "openai"], "const": "claude"}, {"type": "null"}]},
+        "tuple": {"const": [first, second]},
+        "number": {**both, "const": 1},
+        "undeclared": {"required": [first, "id"]},
+        "provider": {"required": ["claude"]},
+        "declared": {"properties": {first: {}, "program_records": {}}, "required": [first, "program_records"]},
+        "declared_provider": {"properties": {"claude": {}, "kas": {}}, "required": ["claude"]},
+        "above": {"properties": {first: {}}, "anyOf": [{"required": [first]}, {"required": ["id"]}]},
+        "sibling": {"allOf": [{"properties": {first: {}}}, {"if": {"required": [first]}}]},
+        "one_of_both": {"properties": fields, "required": [first]},
+        "all_of_both": {"properties": fields, "required": [first, second]},
+        "either": {"properties": fields, "anyOf": [{"required": [first]}, {"required": [second]}]},
+        "deeper": {"properties": {first: {"required": [first]}}},
+        "exactly": {"pattern": f"^{first}$"},
+        "word": {"pattern": rf"\b{first}\b"},
+        "patterns": {"pattern": f"^{first}$|^{second}$"},
+        "keys": {"patternProperties": {f"^{first}$": {}}},
+        "every_key": {"patternProperties": {f"^{first}$": {}, f"^{second}$": {}}},
+    }
+    tree(tmp_path, {"contracts/api/a.json": json.dumps(schema)})
+    start, kind = "contracts/api/a.json: ", f"kind | {first}"
+    assert [place.removeprefix(start) for place in found(tmp_path)] == [
+        f"beside.const | {kind}",
+        f"choice.oneOf.*.const | {kind}",
+        "narrow.anyOf.*.const | value | claude",
+        f"undeclared.required.* | {kind}",
+        "provider.required.* | value | claude",
+        f"declared.properties.{first} | {kind}",
+        "declared.properties.program_records | term | program_records",
+        "declared_provider.properties | provider | claude",
+        f"above.properties.{first} | {kind}",
+        f"sibling.allOf.0.properties.{first} | {kind}",
+        f"one_of_both.required.* | {kind}",
+        f"deeper.properties.{first} | {kind}",
+        f"deeper.properties.{first}.required.* | {kind}",
+        f"exactly.pattern | {kind}",
+        f"word.pattern | {kind}",
+        f"keys.patternProperties.^{first}$ | {kind}",
     ]
 
 
@@ -373,6 +422,12 @@ def test_a_kind_below_another_operator_or_a_call_is_judged_by_itself(tmp_path: P
     """What stands inside a gap of a joined text is read by nobody else."""
     code = f'ENDING = "_subscription"\n\n\ndef use(root: object, family: str) -> object:\n    return {text}\n'
     assert python(tmp_path, code) == ["use | built | _subscription"]
+
+
+@pytest.mark.parametrize("gap", ["{0.x}", "{0[x]}", "{x!r}", "{x:>3}", "{}", "%s", "%r", "%-5s", "%(x)s", "%(x).3s"])
+def test_every_format_string_that_fills_a_kind_is_found(tmp_path: Path, gap: str) -> None:
+    assert python(tmp_path, f'TEXT = "a {gap}_subscription"') == ["TEXT | built | _subscription"]
+    assert python(tmp_path, f'TEXT = "a {gap}_subscriptions"') == []
 
 
 def test_an_imported_ending_and_a_text_that_goes_on_are_found(tmp_path: Path) -> None:
@@ -817,6 +872,13 @@ HIDING = {
     "a regular expression behind a word": "function f() { return /`/; }",
     "a regular expression behind a block": "{ a; }\n/[/`]\\//.test(a);",
     "a private member named like a word": "const u = this.#with(1) / 2 + this.#in / 2 + g(a) / 2; // it's `",
+    "a division by a name called `of`": "const u = of / (kind === 1 ? 2 : 3) / 2 + of / 2 + (of ? /`/ : 1); // it's `",
+    "a name called `of` in the head of a loop": "for (const of of xs) f(of / 2); for (let i = of / 2; ;) g; // it's `",
+    "a regular expression a loop goes over": "for (const [a] of /`/.exec(b)) f(a); for await (const c of /'/g) f(c);",
+    "a division by a name of another script": "const u = π / 2 + größe / 2 + \\u0061b / 2 + \\u{f6} / 2; // it's `",
+    "a division behind an object": "const u = {} / 'a/b' / 2;",
+    "a division behind one without another slash": "const u = {} / 2;",
+    "a division behind a type": "const u = a as Array<b> / 2 + c / 'd';",
     "a division": "const u = (a) / 2 + b[0] / 2 + c++ / 2 + d.in / 2 + 1.5 / 2; // it's `",
     "a comment in an expression": "const u = `${/* ` ' */ a}\\`$`;",
     "a comment of several lines": "/* it's\n// ` */",
@@ -871,6 +933,8 @@ export const below = ONE;
         ("const a = `a${b", "line 1: ${ has no end"),
         ("\nconst a = `a${b}", "line 2: ` has no end"),
         ("const a = `\\", "line 1: ` has no end"),
+        ("{} / 'a", "line 1: ' has no end"),
+        ("{}/a/;" * 70 + "'b", "line 1: ' has no end"),
         ("const a = 'b", "line 1: ' has no end"),
         ("a\n/* b", "line 2: /* has no end"),
         ("const a = /b", "line 1: the regular expression has no end"),
@@ -895,6 +959,25 @@ def test_a_script_that_is_not_read_to_its_end_fails_the_check(
     write(tmp_path, {source: f"const kind = 'claude_subscription';\n{text}"})
     code, output = check(tmp_path, capsys)
     assert (code, output.count("cannot read the file")) == (1, 1)
+
+
+@pytest.mark.parametrize("between", ["", " ", "\n  ", " /* a (b) */ ", " // it's\n"])
+@pytest.mark.parametrize("behind", ["", " const page = <T>it's</T>;", " const page = <T>a</T>, more = <T>b</T>;"])
+def test_a_type_parameter_before_a_parenthesis_begins_no_element(tmp_path: Path, between: str, behind: str) -> None:
+    code = f"export type Identity = <T>{between}(x: T) => T;\nexport const own = 'claude_subscription';{behind}\n"
+    assert problem(code, elements=True) == ""
+    tree(tmp_path, {"web/src/rule.tsx": f"{code}export const use = (x: string) => x === own;\n"})
+    assert found(tmp_path) == [
+        "web/src/rule.tsx: own | kind | claude_subscription",
+        "web/src/rule.tsx: use | alias | own",
+    ]
+
+
+def test_what_a_doubtful_regular_expression_holds_is_read_as_code() -> None:
+    names = "const OWN = 'claude_subscription';\n"
+    for start in ("const y = {}", "const y = a as Array<b>", "yield"):
+        code = f"{names}{start} / (kind === OWN ? 2 : `a`) / 2;\n"
+        assert here("web/src/rule.ts", code, 2, {}) == {"alias": 1}, start
 
 
 def test_every_script_of_the_web_is_read_to_its_end() -> None:
@@ -1062,6 +1145,12 @@ FORMS = [
 ]
 """An expression, the constant it reads and what stands there; `x` is no constant."""
 PLAIN = {
+    "a function with a lambda as default": "def use(x, row, fn=lambda NAME, *a: NAME):\n    return @",
+    "behind a lambda in a comprehension": "def use(x, row):\n    print([lambda: (NAME := z) for z in x])\n    return @",
+    "a class in a class with a field of the same name": (
+        "class Rule:\n    NAME = 'z'\n\n    class Inner:\n        a = 1\n        y = @"
+    ),
+    "a class without a name in such a class": "class Rule:\n    NAME = 'z'\n\n    class Inner:\n        print(@)",
     "a module": "y = @",
     "a function": "def use(x, row):\n    return @",
     "a method": "class Rule:\n    def use(self, x, row):\n        return @",
@@ -1088,6 +1177,9 @@ DOUBT = {
     "behind a branch of a class body": "class Rule:\n    if rows:\n        NAME = 'z'\n    y = @",
     "behind a loop of a class body": "class Rule:\n    for NAME in rows:\n        pass\n    y = @",
     "behind a `del` in a class body": "class Rule:\n    NAME = 'z'\n    del NAME\n    y = @",
+    "behind a caught error of a class body": (
+        "class Rule:\n    NAME = 'z'\n    try:\n        pass\n    except ValueError as NAME:\n        pass\n    y = @"
+    ),
     "a function that sets the name of the module": "def use(x, row):\n    global NAME\n    NAME = x\n    return @",
     "beside a function that sets the name of the module": "def put(x):\n    global NAME\n    NAME = x\ny = @",
     "behind a loop of the module": "for NAME in rows:\n    pass\ny = @",
@@ -1209,6 +1301,10 @@ CONTRACT_FORMS = [
     ({"enum": ["claude", "google"]}, {"value": 1}),
     ({"default": "claude"}, {"value": 1}),
     ({"pattern": "^(claude|agy)$"}, {"value": 1}),
+    ({"pattern": "^claude_subscription$"}, {"kind": 1}),
+    ({"enum": ["claude_subscription", "openai_subscription"], "const": "claude_subscription"}, {"kind": 1}),
+    ({"required": ["claude_subscription"]}, {"kind": 1}),
+    ({"properties": {"claude_subscription": {}}, "required": ["claude_subscription"]}, {"kind": 1}),
     ({"by_family": {"claude": 1}}, {"provider": 1}),
     ({"title": "a program record"}, {"text": 1}),
     ({"properties": {"program_records": {}}}, {"term": 1}),
@@ -1284,6 +1380,19 @@ def test_nothing_behind_the_ending_hides_a_kind_in_python(before: str) -> None:
             if (got := here("src/agent_hub/rule.py", text, line, {})) != {"built": 1}:
                 wrong[code, form] = got
     assert wrong == {}
+
+
+def test_each_kind_of_a_template_counts_once() -> None:
+    names = "const OTHER = 'x';\nconst ENDING = '_subscription';\n"
+    for form, count in (
+        ("`${OTHER}_subscription/${x}${ENDING}`", 2),
+        ("`${x}_subscription/${x}${ENDING}`", 2),
+        ("`${x}${ENDING}/${OTHER}_subscription/${`${x}_subscription`}`", 3),
+        ("'a' + `${OTHER}_subscription/${x}${ENDING}`", 2),
+        ("`${OTHER}${ENDING}`", 0),
+    ):
+        text, line = placed(names, "const u = @;", form)
+        assert here("web/src/rule.ts", text, line, {}).get("built", 0) == count, form
 
 
 @pytest.mark.parametrize("place", CONTRACT_PLACES)
